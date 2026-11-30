@@ -1,11 +1,12 @@
 import {
   DepthTexture, FogExp2, Group, Matrix4, MeshDepthMaterial, OrthographicCamera, RedFormat,
-  Scene, UnsignedIntType, Vector3, WebGLRenderer, WebGLRenderTarget, type Camera,
+  Scene, UnsignedIntType, Vector3, WebGLRenderTarget, type Camera, type WebGLRenderer,
 } from 'three'
 import { addAtmosphere } from './atmosphere'
 import { EnvironmentKit } from './kit'
 import { EnvironmentMaterials, staticShadowLayer } from './materials'
-import { palette, quality, readQuality, style } from './palette'
+import { makeGameRenderer } from '../game-renderer'
+import { palette, readQuality, style } from './palette'
 
 function bakeSun(renderer: WebGLRenderer, scene: Scene, materials: EnvironmentMaterials, center: Vector3, span: number, resolution: number) {
   const camera = new OrthographicCamera(-span / 2, span / 2, span / 2, -span / 2, 1, span * 175 / 116)
@@ -27,9 +28,8 @@ function bakeSun(renderer: WebGLRenderer, scene: Scene, materials: EnvironmentMa
 
 export function makeStage(canvas: HTMLCanvasElement, build: (kit: EnvironmentKit) => void,
   shadowCenter: readonly [number, number, number], tier = readQuality(window.location.search)) {
-  const renderer = new WebGLRenderer({ canvas, powerPreference: 'high-performance', antialias: tier === 'high' })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality[tier].pixelRatio))
-  renderer.info.autoReset = false
+  const game = makeGameRenderer(canvas, tier)
+  const { renderer } = game
 
   const scene = new Scene()
   scene.fog = new FogExp2(palette.skyHorizon, style.fog.actorDensity)
@@ -49,11 +49,10 @@ export function makeStage(canvas: HTMLCanvasElement, build: (kit: EnvironmentKit
   return {
     scene,
     renderer,
-    resize(width: number, height: number) { renderer.setSize(width, height, false) },
+    resize: game.resize,
     render(camera: Camera) {
       atmosphere.update(camera)
-      renderer.info.reset()
-      renderer.render(scene, camera)
+      game.render(scene, camera)
     },
   }
 }

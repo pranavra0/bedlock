@@ -50,6 +50,8 @@ This serves the built client and the game endpoint at `http://localhost:2567`. T
 
 ## Look development
 
+Open `/?lookdev=character` to orbit and zoom the gameplay pilot. The camera and animation selectors cover turnarounds, gameplay distance, and aerial motions. Pause or replay an animation while adjusting the key and rim lights, shadow bands, specular intensity, and outline width. Use Production, Soft fill, and Hard key to compare from the same angle. [Character screenshots and treatment comparison](docs/character-lookdev/README.md)
+
 On the Vite development server, open `?lookdev=ground&quality=medium` for the fixed ground camera in the seeded pilot-side practice battle. Use `ramp`, `high`, `down`, or `mech` for the other fixed cameras. Add `&light=soft` to compare a lower-contrast treatment from the same viewpoint. Drop the query parameters to return to normal play.
 
 ## Verification

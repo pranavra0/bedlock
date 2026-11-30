@@ -1,31 +1,42 @@
 import {
-  Box3, Group, Mesh, MeshStandardMaterial, Vector3,
-  type Object3D, type SkinnedMesh,
+  Box3, Group, Mesh, MeshStandardMaterial, SkinnedMesh, Vector3,
+  type MeshBasicMaterial, type Object3D,
 } from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
+import { pilotFinish, pilotOutline } from '../character/lighting'
 import { CelMaterial } from '../environment/materials'
 import type { PilotWeapon } from '../../../packages/content/weapons/pilot'
 
 const loader = new GLTFLoader()
 const models = new Map<string, GLTF>()
-const filenames = ['pilot', 'hair', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'capsule', 'credits', 'health',
+const filenames = ['pilot', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'capsule', 'credits', 'health',
   'support', 'chimney', 'switchhouse', 'mech-george']
+const combatModels = new Set(['pilot', 'drone', 'mech-george', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher'])
+const sceneryModels = new Set(['support', 'chimney', 'switchhouse'])
 
-export async function loadModels() {
-  await Promise.all(filenames.map(async name => {
+const outlineMaterials = new Map<CelMaterial, MeshBasicMaterial>()
+
+export async function loadModels(names: readonly string[] = filenames) {
+  await Promise.all(names.map(async name => {
     const asset = await loader.loadAsync(import.meta.env.BASE_URL + 'models/' + name + '.glb')
+    const finish = combatModels.has(name) ? 'gear' : sceneryModels.has(name) ? 0.18 : 1
     const palette = new Map<MeshStandardMaterial, CelMaterial>()
     asset.scene.traverse(node => {
       if (!(node instanceof Mesh)) return
       const toon = (source: MeshStandardMaterial) => {
         let material = palette.get(source)
         if (!material) {
+          const surface = name === 'pilot' ? pilotFinish(source) : finish
           material = new CelMaterial({
             name: source.name, color: source.color, map: source.map, vertexColors: source.vertexColors, side: source.side,
             transparent: source.transparent, alphaTest: source.alphaTest, opacity: source.opacity,
             emissive: source.emissive, emissiveIntensity: source.emissiveIntensity, emissiveMap: source.emissiveMap,
-          }, ['support', 'chimney', 'switchhouse'].includes(name) ? 0.18 : 1)
+          }, surface)
+          if (name === 'pilot' && typeof surface !== 'number') {
+            const outline = pilotOutline(surface, source)
+            if (outline) outlineMaterials.set(material, outline)
+          }
           palette.set(source, material)
         }
         return material
@@ -49,10 +60,21 @@ export function model(name: string, skinned = false) {
   if (skinned) {
     const sourceSkins: SkinnedMesh[] = []
     scene.traverse(node => { if ((node as SkinnedMesh).isSkinnedMesh) sourceSkins.push(node as SkinnedMesh) })
-    instance.traverse(node => {
-      const skin = node as SkinnedMesh
-      if (skin.isSkinnedMesh) skin.boundingSphere = sourceSkins.shift()!.boundingSphere?.clone() ?? null
+    const outlineSkins: { skin: SkinnedMesh; material: MeshBasicMaterial }[] = []
+    instance.traverse(skin => {
+      if (!(skin instanceof SkinnedMesh)) return
+      skin.boundingSphere = sourceSkins.shift()!.boundingSphere?.clone() ?? null
+      if (skin.material instanceof CelMaterial) {
+        const material = outlineMaterials.get(skin.material)
+        if (material) outlineSkins.push({ skin, material })
+      }
     })
+    for (const { skin, material } of outlineSkins) {
+      const outline = new SkinnedMesh(skin.geometry, material)
+      outline.bind(skin.skeleton, skin.bindMatrix)
+      outline.boundingSphere = skin.boundingSphere?.clone() ?? null
+      skin.add(outline)
+    }
   }
   return instance
 }

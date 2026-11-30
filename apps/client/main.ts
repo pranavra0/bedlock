@@ -37,6 +37,11 @@ const message = element('pause-message')
 const search = new URL(location.href).searchParams
 
 async function start() {
+  if (search.get('lookdev') === 'character') {
+    const { startCharacterLookdev } = await import('./character/lookdev')
+    await startCharacterLookdev(canvas, search)
+    return
+  }
   await Promise.all([RAPIER.init(), loadModels()])
   const review = import.meta.env.DEV ? reviewView(search.get('lookdev')) : undefined
   const stage = makeStage(canvas, buildFlightYard, [0, 0, 0])
@@ -622,6 +627,14 @@ async function start() {
 
 start().catch(error => {
   console.error(error)
+  if (search.get('lookdev') === 'character') {
+    const status = document.createElement('p')
+    status.className = 'character-controls'
+    status.setAttribute('role', 'alert')
+    status.textContent = 'Could not initialize character look development. Check WebGL 2 support and reload.'
+    canvas.parentElement!.append(status)
+    return
+  }
   playLabel.textContent = 'Unavailable'
   message.hidden = false
   message.textContent = 'Could not initialize the arena. Check WebGL 2 support and reload the game.'

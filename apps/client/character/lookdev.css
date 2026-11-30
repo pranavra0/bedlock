@@ -1,0 +1,76 @@
+.character-lookdev {
+  background: #626c78;
+}
+.character-lookdev #view {
+  cursor: grab;
+  touch-action: none;
+}
+.character-lookdev #view:active {
+  cursor: grabbing;
+}
+.character-controls {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+  box-sizing: border-box;
+  width: min(17rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  overflow: auto;
+  display: grid;
+  gap: .55rem;
+  padding: 1rem;
+  border: 1px solid #78818a;
+  border-radius: 6px;
+  color: #e9eff2;
+  background: #202a33f2;
+  box-shadow: 0 8px 30px #10192748;
+  font: 13px/1.35 system-ui, sans-serif;
+  color-scheme: dark;
+}
+.character-controls h1 {
+  margin: 0 0 .35rem;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.character-controls label {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: .15rem .5rem;
+}
+.character-controls select,
+.character-controls button {
+  box-sizing: border-box;
+  border: 1px solid #667581;
+  border-radius: 3px;
+  padding: .27rem .36rem;
+  background: #34414e;
+  color: inherit;
+  font: inherit;
+}
+.character-controls .character-companion {
+  grid-template-columns: auto 1fr;
+}
+.character-controls output {
+  font-variant-numeric: tabular-nums;
+  color: #c2d8e6;
+}
+.character-controls input[type="range"] {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 0;
+  accent-color: #b8cbd9;
+}
+.character-playback {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .38rem;
+}
+@media (max-width: 640px) {
+  .character-controls {
+    top: auto;
+    bottom: .6rem;
+    right: .6rem;
+    max-height: 42%;
+  }
+}

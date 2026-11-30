@@ -1,0 +1,137 @@
+import {
+  BackSide, Color, MeshBasicMaterial, Vector3, Vector4, type MeshStandardMaterial,
+} from 'three'
+
+export const characterLooks = {
+  production: { keyAzimuth: -37, keyElevation: 38, rimAzimuth: 136, rimElevation: 32,
+    threshold: 0.16, fill: 0.40, softness: 0.009, rim: 0.68, specular: 0.72, outline: 1 },
+  soft: { keyAzimuth: -30, keyElevation: 35, rimAzimuth: 136, rimElevation: 32,
+    threshold: 0.07, fill: 0.63, softness: 0.09, rim: 0.24, specular: 0.35, outline: 0.55 },
+  hard: { keyAzimuth: -68, keyElevation: 32, rimAzimuth: 116, rimElevation: 24,
+    threshold: 0.26, fill: 0.22, softness: 0.002, rim: 0.83, specular: 0.95, outline: 1.22 },
+} as const
+
+export type CharacterLook = { -readonly [K in keyof typeof characterLooks.production]: number }
+export type CharacterLookName = keyof typeof characterLooks
+
+const rimTint = { value: new Color(0xcee6f6) }
+const pilotLighting = {
+  uActorKey: { value: new Vector3() },
+  uActorRim: { value: new Vector3() },
+  uActorRimTint: rimTint,
+  uActorBands: { value: new Vector4() },
+  uActorSpecular: { value: 0 },
+}
+const outlineStrength = { value: 1 }
+
+function direction(out: Vector3, azimuth: number, elevation: number) {
+  const az = azimuth * Math.PI / 180
+  const el = elevation * Math.PI / 180
+  out.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el))
+}
+
+export function setCharacterLook(look: CharacterLook) {
+  direction(pilotLighting.uActorKey.value, look.keyAzimuth, look.keyElevation)
+  direction(pilotLighting.uActorRim.value, look.rimAzimuth, look.rimElevation)
+  pilotLighting.uActorBands.value.set(look.threshold, look.fill, look.softness, look.rim)
+  pilotLighting.uActorSpecular.value = look.specular
+  outlineStrength.value = look.outline
+}
+setCharacterLook(characterLooks.production)
+
+const companionLighting = {
+  uActorKey: { value: new Vector3(-0.59, 0.74, 0.34).normalize() },
+  uActorRim: { value: new Vector3(0.66, 0.48, -0.57).normalize() },
+  uActorRimTint: { value: new Color(0xcef0ff) },
+  uActorBands: { value: new Vector4(0.18, 0.31, 0, 0.76) },
+  uActorSpecular: { value: 0 },
+}
+
+const finishes = {
+  gear: { shadow: [0.24 / 0.31, 1, 0.48 / 0.31], base: [0.003, 0.006, 0.014],
+    light: [1.16, 1.10, 1.03], lift: [0.011, 0.011, 0.013], response: [0, 0, 1, 0.22], spec: [1, 0, 0] },
+  skin: { shadow: [1.35, 0.93, 0.88], base: [0.023, 0.009, 0.008],
+    light: [0.97, 0.94, 0.93], lift: [0.018, 0.012, 0.009], response: [-0.20, 0.13, 0.40, 0.18], spec: [0.98, 0.024, 0] },
+  faceDetail: { shadow: [1.32, 1.13, 1.12], base: [0, 0, 0],
+    light: [1.025, 1.00, 0.98], lift: [0, 0, 0], response: [-0.21, 0.21, 0, 0.18], spec: [1, 0, 0] },
+  hair: { shadow: [0.90, 0.85, 1.23], base: [0.008, 0.008, 0.014],
+    light: [1.16, 1.06, 0.99], lift: [0.018, 0.010, 0.008], response: [-0.015, 0, 0.57, 0.19], spec: [0.925, 0.14, 0.55] },
+  suit: { shadow: [0.74, 0.91, 1.18], base: [0.006, 0.008, 0.016],
+    light: [1.19, 1.18, 1.13], lift: [0.018, 0.022, 0.024], response: [0.01, 0, 0.62, 0.22], spec: [0.95, 0.059, 0] },
+  armor: { shadow: [0.73, 0.89, 1.13], base: [0.007, 0.010, 0.017],
+    light: [1.20, 1.15, 1.07], lift: [0.025, 0.023, 0.020], response: [0, 0.015, 0.84, 0.20], spec: [0.965, 0.27, 0] },
+}
+
+export type CharacterFinish = keyof typeof finishes
+
+export function pilotFinish(material: MeshStandardMaterial): CharacterFinish {
+  if (material.name.startsWith('Armor |')) return 'armor'
+  if (material.name.startsWith('Suit |')) return 'suit'
+  if (material.name.includes('_HAIR')) return 'hair'
+  return material.name.includes('_SKIN') ? 'skin' : 'faceDetail'
+}
+
+export function characterUniforms(finish: CharacterFinish) {
+  const { shadow, base, light, lift, response, spec } = finishes[finish]
+  return {
+    ...(finish === 'gear' ? companionLighting : pilotLighting),
+    uFinishShadow: { value: new Vector3(...shadow) },
+    uFinishBase: { value: new Vector3(...base) },
+    uFinishLight: { value: new Vector3(...light) },
+    uFinishLift: { value: new Vector3(...lift) },
+    uFinishResponse: { value: new Vector4(...response) },
+    uFinishSpec: { value: new Vector3(...spec) },
+  }
+}
+
+export const characterLightingGLSL = /* glsl */ `
+  uniform vec3 uActorKey, uActorRim, uActorRimTint;
+  uniform vec3 uFinishShadow, uFinishBase, uFinishLight, uFinishLift, uFinishSpec;
+  uniform vec4 uActorBands, uFinishResponse;
+  uniform float uActorSpecular;
+
+  vec3 shadeActor(vec3 paint, vec3 normal, vec3 eye) {
+    float incidence = dot(normal, uActorKey);
+    float aa = clamp(0.5 * fwidth(incidence), 0.002, 0.055) + uActorBands.z;
+    float edgeAt = uActorBands.x + uFinishResponse.x;
+    float lit = smoothstep(edgeAt - aa, edgeAt + aa, incidence);
+    vec3 shadow = paint * uFinishShadow * (uActorBands.y + uFinishResponse.y) + uFinishBase;
+    vec3 light = paint * uFinishLight + uFinishLift;
+
+    // Hair stretches the highlight vertically across the combed silhouette.
+    vec3 halfVector = normalize(uActorKey + eye + vec3(0.0, 0.0001, 0.0));
+    float anisotropy = uFinishSpec.z;
+    vec3 specNormal = normalize(normal * vec3(1.0 - anisotropy, 1.0, 1.0 - anisotropy));
+    float highlight = dot(specNormal, halfVector);
+    float specAA = clamp(0.5 * fwidth(highlight), 0.004, 0.045);
+    float spec = smoothstep(uFinishSpec.x - specAA, uFinishSpec.x + specAA, highlight) * lit
+      * smoothstep(0.20, 0.36, abs(dot(normal, eye)));
+    light += vec3(1.0, 0.86, 0.75) * spec * uFinishSpec.y * uActorSpecular;
+
+    float edge = abs(dot(normal, eye));
+    float edgeAA = clamp(0.5 * fwidth(edge), 0.006, 0.07);
+    float rim = 1.0 - smoothstep(uFinishResponse.w - edgeAA, uFinishResponse.w + edgeAA, edge);
+    rim *= smoothstep(0.34, 0.56, dot(normal, uActorRim));
+    return mix(mix(shadow, light, lit), uActorRimTint, rim * uActorBands.w * uFinishResponse.z);
+  }
+`
+
+export function pilotOutline(finish: CharacterFinish, source: MeshStandardMaterial) {
+  if (source.alphaTest || (finish !== 'hair' && finish !== 'armor' && finish !== 'suit')) return
+  const color = finish === 'hair' ? 0x30222d : finish === 'armor' ? 0x232f3c : 0x192732
+  const outline = new MeshBasicMaterial({ color, name: 'Pilot outline', side: BackSide, toneMapped: false, fog: false })
+  outline.onBeforeCompile = shader => {
+    shader.uniforms.uOutlineStrength = outlineStrength
+    shader.vertexShader = 'uniform float uOutlineStrength;\n' + shader.vertexShader
+      .replace('#include <project_vertex>', /* glsl */ `
+        #include <project_vertex>
+        // BackSide flips transformedNormal. Keep the extrusion perpendicular to the view.
+        float width = 0.0023 * uOutlineStrength * (1.0 - smoothstep(6.0, 18.0, -mvPosition.z));
+        mvPosition.xy -= normalize(transformedNormal).xy * width;
+        gl_Position = projectionMatrix * mvPosition;
+      `)
+    shader.fragmentShader = 'uniform float uOutlineStrength;\n' + shader.fragmentShader
+      .replace('void main() {', 'void main() { if (uOutlineStrength <= 0.0) discard;')
+  }
+  return outline
+}

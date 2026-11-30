@@ -1,6 +1,7 @@
 import {
   Color, Matrix4, MeshToonMaterial, ShaderMaterial, Vector3, Vector4, type DepthTexture, type MeshToonMaterialParameters,
 } from 'three'
+import { characterLightingGLSL, characterUniforms, type CharacterFinish } from '../character/lighting'
 import { palette, style } from './palette'
 
 export const staticShadowLayer = 1
@@ -104,25 +105,38 @@ const lightingGLSL = /* glsl */ `
 `
 
 export class CelMaterial extends MeshToonMaterial {
-  constructor(parameters?: MeshToonMaterialParameters, private readonly rim = 1) {
+  constructor(parameters?: MeshToonMaterialParameters, private readonly finish: number | CharacterFinish = 1) {
     super(parameters)
     this.fog = false
     this.toneMapped = false
   }
 
   override onBeforeCompile(shader: Parameters<MeshToonMaterial['onBeforeCompile']>[0]) {
-    Object.assign(shader.uniforms, lighting, { uRimScale: { value: this.rim } })
+    const actor = typeof this.finish !== 'number'
+    Object.assign(shader.uniforms, actor ? { ...atmosphere, ...characterUniforms(this.finish as CharacterFinish) }
+      : { ...lighting, uRimScale: { value: this.finish } })
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <lights_toon_pars_fragment>', lightingGLSL + '\nvarying vec3 vViewPosition;')
+      .replace('#include <lights_toon_pars_fragment>',
+        (actor ? atmosphereGLSL + characterLightingGLSL : lightingGLSL) + '\nvarying vec3 vViewPosition;')
       .replace(/#include <lights_toon_fragment>[\s\S]*?(?=#include <opaque_fragment>)/, /* glsl */ `
         mat3 toWorld = transpose(mat3(viewMatrix));
         vec3 fromEye = toWorld * -vViewPosition;
         float distanceToEye = length(fromEye);
         vec3 world = cameraPosition + fromEye;
         vec3 ray = fromEye / max(distanceToEye, 0.001);
-        vec3 outgoingLight = aerial(cel(diffuseColor.rgb, world, normalize(toWorld * normal), -ray)
-          + totalEmissiveRadiance, world, ray, distanceToEye);
+        vec3 worldNormal = normalize(toWorld * normal);
+        ${actor ? /* glsl */ `
+          vec3 outgoingLight = mix(shadeActor(diffuseColor.rgb, worldNormal, -ray) + totalEmissiveRadiance,
+            horizonColor(ray), 0.16 * veil(cameraPosition, world, distanceToEye));
+        ` : /* glsl */ `
+          vec3 outgoingLight = aerial(cel(diffuseColor.rgb, world, worldNormal, -ray)
+            + totalEmissiveRadiance, world, ray, distanceToEye);
+        `}
       `)
+  }
+
+  override customProgramCacheKey() {
+    return typeof this.finish !== 'number' ? 'cel-actor' : 'cel-world'
   }
 }
 

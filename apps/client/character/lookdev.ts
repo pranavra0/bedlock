@@ -1,0 +1,254 @@
+import './lookdev.css'
+import { Color, Scene, Vector3 } from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { pilotMovement } from '../../../packages/shared/movement/pilot'
+import { loadModels } from '../assets/models'
+import { FollowCamera } from '../camera'
+import { makeGameRenderer } from '../game-renderer'
+import { Runner } from '../rendering'
+import { characterLooks, setCharacterLook, type CharacterLook, type CharacterLookName } from './lighting'
+
+const cameraViews = {
+  front: [0, 1.14, -3.65], rear: [0, 1.14, 3.65], side: [-3.65, 1.14, 0],
+  'three-quarter': [-1.94, 1.18, -3.12], gameplay: [0.66, 1.68, 4.75],
+} as const
+
+interface PreviewMotion { label: string; air?: boolean; velocity?: number[]; thrust?: number[]; replay?: number }
+
+const motions = {
+  idle: { label: 'Idle' }, run: { label: 'Run', velocity: [0, 0, -6] },
+  jump: { label: 'Launch', air: true, velocity: [0, 5, -4], replay: 1.1 },
+  drift: { label: 'Drift', air: true, velocity: [0, -1, -5] },
+  fall: { label: 'Descent', air: true, velocity: [0, -8, -4] },
+  land: { label: 'Land', replay: 1.1 },
+  boost: { label: 'Forward boost', air: true, velocity: [0, 0, -17], thrust: [0, 0, -1] },
+  climb: { label: 'Climbing boost', air: true, velocity: [0, 14, -5], thrust: [0, 0.94, -0.34] },
+  strafe: { label: 'Lateral boost', air: true, velocity: [-16, 0, -4], thrust: [-0.97, 0, -0.24] },
+  slash: { label: 'Sword slash', replay: 1.25 },
+  slashAlt: { label: 'Alternate slash', replay: 1.25 },
+  plunge: { label: 'Sword dive', air: true, velocity: [0, -12, -6], replay: 1.25 },
+  impact: { label: 'Hit reaction', replay: 1.1 },
+  death: { label: 'Knockout', replay: 2.3 },
+} satisfies Record<string, PreviewMotion>
+
+const controlsSpec = [
+  ['keyAzimuth', 'Key azimuth', -180, 180, 1],
+  ['keyElevation', 'Key elevation', -30, 85, 1],
+  ['rimAzimuth', 'Rim azimuth', -180, 180, 1],
+  ['rimElevation', 'Rim elevation', -30, 85, 1],
+  ['threshold', 'Shadow cutoff', -0.25, 0.55, 0.01],
+  ['fill', 'Shadow fill', 0.15, 0.8, 0.01],
+  ['softness', 'Edge softness', 0, 0.16, 0.002],
+  ['rim', 'Rim intensity', 0, 1, 0.01],
+  ['specular', 'Specular intensity', 0, 1.4, 0.01],
+  ['outline', 'Outline width', 0, 2, 0.01],
+] as const
+
+type ViewName = keyof typeof cameraViews
+type MotionName = keyof typeof motions
+
+function selected<T extends object>(options: T, value: string | null, fallback: keyof T): keyof T {
+  return value && Object.hasOwn(options, value) ? value as keyof T : fallback
+}
+
+export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: URLSearchParams) {
+  const game = canvas.parentElement!
+  game.classList.add('character-lookdev')
+  game.querySelectorAll<HTMLElement>(':scope > :not(canvas)').forEach(element => { element.hidden = true })
+  const panel = document.createElement('aside')
+  panel.className = 'character-controls'
+  panel.setAttribute('aria-label', 'Character look development controls')
+  const title = document.createElement('h1')
+  title.textContent = 'Character look development'
+  panel.append(title)
+  game.append(panel)
+
+  const capture = query.get('capture') === '1'
+  panel.hidden = capture
+  canvas.setAttribute('aria-label', 'Orbitable pilot preview')
+  const scene = new Scene()
+  scene.background = new Color(0x626c78)
+  const display = makeGameRenderer(canvas)
+  const camera = new FollowCamera().view
+  const gameFov = camera.fov
+  const orbit = new OrbitControls(camera, canvas)
+  orbit.enablePan = false
+  orbit.enableDamping = true
+  orbit.minDistance = 0.58
+  orbit.maxDistance = 9
+  orbit.minPolarAngle = 0.16
+  orbit.maxPolarAngle = Math.PI - 0.16
+
+  let view = selected(cameraViews, query.get('view'), 'three-quarter')
+  let motion = selected(motions, query.get('motion'), 'idle')
+  let treatment = selected(characterLooks, query.get('light'), 'production')
+  let look: CharacterLook = { ...characterLooks[treatment] }
+  let playing = !capture
+  let showCompanion = view === 'gameplay'
+  let runner: Runner
+  let age = 0
+  const velocity = new Vector3()
+  const boost = new Vector3()
+  const position = new Vector3()
+  const facing = new Vector3(0, 0, -1)
+  const origin = new Vector3()
+  const pose = { height: pilotMovement.standingHeight, velocity, grounded: true, boost, plunging: false }
+
+  function step(elapsed: number) {
+    if (age === 0) {
+      const animation: PreviewMotion = motions[motion]
+      pose.grounded = !animation.air
+      pose.plunging = motion === 'plunge'
+      velocity.fromArray(animation.velocity ?? [0, 0, 0])
+      boost.fromArray(animation.thrust ?? [0, 0, 0])
+      position.set(0, animation.air ? 0.15 : 0, 0)
+      if (motion === 'jump' || motion === 'land') {
+        runner.update(origin, { ...pose, grounded: !pose.grounded }, 0, facing, 0, true, false)
+      }
+      if (motion === 'slash' || motion === 'slashAlt' || motion === 'plunge') runner.melee(motion === 'plunge', motion === 'slashAlt')
+      if (motion === 'impact') runner.hurt()
+    }
+    runner.update(position, pose, 0, facing, elapsed, motion !== 'death', false)
+    age += elapsed
+  }
+
+  function restart() {
+    runner.resetCombatPose()
+    age = 0
+    // When paused, sample past the transition so a newly selected pose is visible.
+    const frames = !playing && !capture ? 10 : 1
+    for (let i = 0; i < frames; i++) step(1 / 60)
+  }
+
+  function setView(name: ViewName) {
+    view = name
+    camera.fov = view === 'gameplay' ? gameFov : 35
+    camera.position.fromArray(cameraViews[view])
+    if (view === 'gameplay') orbit.target.set(0.66, 1.46, -4)
+    else orbit.target.set(0, 1.03, 0)
+    camera.updateProjectionMatrix()
+    orbit.update()
+  }
+
+  function choice<T extends string>(label: string, options: readonly [T, string][], value: T, change: (next: T) => void) {
+    const input = document.createElement('select')
+    options.forEach(([key, name]) => input.add(new Option(name, key)))
+    input.value = value
+    input.addEventListener('change', () => change(input.value as T))
+    const field = document.createElement('label')
+    field.append(label, input)
+    panel.append(field)
+    return input
+  }
+
+  const resize = () => {
+    display.resize(game.clientWidth, game.clientHeight)
+    camera.aspect = game.clientWidth / game.clientHeight
+    camera.updateProjectionMatrix()
+  }
+  window.addEventListener('resize', resize)
+  resize()
+
+  await loadModels(['pilot', 'drone', 'katana', 'rifle'])
+  runner = new Runner(scene, showCompanion, false)
+  restart()
+  setView(view)
+  setCharacterLook(look)
+
+  if (!capture) {
+    const viewSelect = choice('Camera', [['three-quarter', 'Three-quarter'], ['front', 'Front'], ['rear', 'Rear'],
+      ['side', 'Side'], ['gameplay', 'Gameplay distance']], view, next => {
+      setView(next)
+      if ((next === 'gameplay') !== showCompanion) companion.click()
+    })
+    choice('Animation', (Object.keys(motions) as MotionName[]).map(name => [name, motions[name].label]), motion, next => {
+      motion = next
+      restart()
+    })
+    const playback = document.createElement('div')
+    playback.className = 'character-playback'
+    const play = document.createElement('button')
+    play.type = 'button'
+    play.textContent = 'Pause'
+    play.onclick = () => { playing = !playing; play.textContent = playing ? 'Pause' : 'Play' }
+    const reset = document.createElement('button')
+    reset.type = 'button'
+    reset.textContent = 'Replay'
+    reset.onclick = restart
+    const recenter = document.createElement('button')
+    recenter.type = 'button'
+    recenter.textContent = 'Reset camera'
+    recenter.onclick = () => setView(viewSelect.value as ViewName)
+    playback.append(play, reset, recenter)
+    panel.append(playback)
+    const companion = document.createElement('input')
+    companion.type = 'checkbox'
+    companion.checked = showCompanion
+    companion.onchange = () => {
+      showCompanion = companion.checked
+      runner.dispose()
+      runner = new Runner(scene, showCompanion, false)
+      restart()
+    }
+    const companionLabel = document.createElement('label')
+    companionLabel.className = 'character-companion'
+    companionLabel.append(companion, 'Show gunbot')
+    panel.append(companionLabel)
+
+    const presets: [CharacterLookName, string][] = [
+      ['production', 'Production'], ['soft', 'Soft fill'], ['hard', 'Hard key'],
+    ]
+    const preset = choice('Lighting', presets, treatment, next => {
+      if (!Object.hasOwn(characterLooks, next)) return
+      treatment = next
+      look = { ...characterLooks[treatment] }
+      setCharacterLook(look)
+      syncSliders()
+    })
+    const custom = new Option('Custom', 'custom')
+    custom.disabled = true
+    preset.add(custom)
+    const ranges = controlsSpec.map(([key, name, min, max, increment]) => {
+      const label = document.createElement('label')
+      const value = document.createElement('output')
+      const input = document.createElement('input')
+      input.id = 'character-' + key
+      input.type = 'range'
+      input.min = String(min)
+      input.max = String(max)
+      input.step = String(increment)
+      value.htmlFor = input.id
+      input.oninput = () => {
+        look[key] = Number(input.value)
+        setCharacterLook(look)
+        value.value = input.value
+        preset.value = 'custom'
+      }
+      label.className = 'character-range'
+      label.append(name, value, input)
+      panel.append(label)
+      return { key, input, value }
+    })
+    function syncSliders() {
+      for (const { key, input, value } of ranges) input.value = value.value = String(look[key])
+    }
+    syncSliders()
+  } else {
+    const frames = motion === 'jump' || motion === 'slash' || motion === 'slashAlt' || motion === 'land' || motion === 'impact' ? 11 : 36
+    for (let i = 1; i < frames; i++) step(1 / 60)
+  }
+
+  let last = performance.now()
+  display.renderer.setAnimationLoop(now => {
+    const elapsed = Math.min(0.05, Math.max(0, (now - last) / 1000))
+    last = now
+    if (playing && elapsed > 0) {
+      const animation: PreviewMotion = motions[motion]
+      if (animation.replay && age > animation.replay) restart()
+      else step(elapsed)
+    }
+    orbit.update()
+    display.render(scene, camera)
+    if (!document.body.dataset.ready) document.body.dataset.ready = 'true'
+  })
+}

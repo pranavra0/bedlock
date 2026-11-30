@@ -1,5 +1,5 @@
 import {
-  AnimationMixer, Box3, BufferAttribute, BufferGeometry, CircleGeometry, ConeGeometry, DataTexture, DoubleSide, Group,
+  AnimationMixer, Box3, BufferAttribute, BufferGeometry, CircleGeometry, Color, ConeGeometry, DataTexture, DoubleSide, Group,
   IcosahedronGeometry, LoopOnce, MathUtils, Mesh, MeshBasicMaterial, Quaternion, Vector3,
   type AnimationAction, type Object3D, type Scene, type SkinnedMesh,
 } from 'three'
@@ -11,18 +11,30 @@ import { animationClips, model, weaponModel } from './assets/models'
 
 const names = {
   idle: 'Idle_Loop', run: 'Jog_Fwd_Loop', jump: 'Jump_Start', fall: 'Jump_Loop', land: 'Jump_Land',
-  boost: 'NinjaJump_Idle_Loop', slash: 'Sword_Regular_A', slashAlt: 'Sword_Attack', plunge: 'Sword_Dash',
+  // Use the upright airborne loop while thrusting; the ninja jump clip pitches
+  // her into a horizontal dive, which reads as a fall instead of controlled flight.
+  boost: 'Jump_Loop',
+  slash: 'Sword_Regular_A', slashAlt: 'Sword_Attack', plunge: 'Sword_Dash',
   impact: 'Hit_Chest', death: 'Death01',
 }
 type Motion = keyof typeof names
 
 const oneShots = new Set<Motion>(['jump', 'land', 'slash', 'slashAlt', 'plunge', 'impact', 'death'])
+const pilotRestHeight = 1.631
 const up = new Vector3(0, 1, 0)
 const forward = new Vector3(0, 0, -1)
 const contactShape = new CircleGeometry(0.49, 20)
 contactShape.rotateX(-Math.PI / 2)
 const flameShape = new ConeGeometry(1, 1, 8)
-flameShape.translate(0, -0.5, 0)
+flameShape.rotateX(Math.PI).translate(0, -0.5, 0)
+const flameColor = new Color()
+const flameBase = new Color(0xffedcf)
+const flameTip = new Color(0xe39150)
+const flameColors = new Float32Array(flameShape.attributes.position.count * 3)
+for (let i = 0; i < flameShape.attributes.position.count; i++) {
+  flameColor.copy(flameBase).lerp(flameTip, -flameShape.attributes.position.getY(i)).toArray(flameColors, i * 3)
+}
+flameShape.setAttribute('color', new BufferAttribute(flameColors, 3))
 const smokeShape = new IcosahedronGeometry(1, 1)
 const smokeVertices = smokeShape.attributes.position
 for (let index = 0; index < smokeVertices.count; index++) {
@@ -216,14 +228,14 @@ export class Runner {
   private readonly tool = new Group()
   private readonly blade = new Group()
   private readonly sheath = new Group()
-  private readonly feet: Object3D[]
+  private readonly jetSockets: Object3D[]
   private readonly head: Object3D
   private readonly spine: Object3D
   private readonly nozzles: Mesh<ConeGeometry, MeshBasicMaterial>[]
   private readonly shadow = new Mesh(contactShape, new MeshBasicMaterial({ color: 0x364650, transparent: true,
     map: shadowMap, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }))
   private readonly trail: BladeTrail
-  private readonly boostTrail: BoostCloudTrail
+  private readonly boostTrail?: BoostCloudTrail
   private readonly facing = new Vector3()
   private readonly exhaust = new Vector3()
   private readonly aim = new Vector3()
@@ -255,21 +267,16 @@ export class Runner {
   private strideRate = 1
   private weapon?: PilotWeapon
   private lastHeight = 0
-  private readonly jetMaterial = new MeshBasicMaterial({ color: 0xffcb91, transparent: true, opacity: 0.8,
+  private readonly jetMaterial = new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.88,
     depthWrite: false })
 
-  constructor(scene: Scene, private readonly companion = true) {
+  constructor(scene: Scene, private readonly companion = true, showBoostClouds = true) {
     this.head = this.pilot.getObjectByName('Head')!
     this.spine = this.pilot.getObjectByName('spine_01')!
-    this.feet = ['foot_l', 'foot_r'].map(name => this.pilot.getObjectByName(name)!)
+    this.jetSockets = ['JetLeft', 'JetRight'].map(name => this.pilot.getObjectByName(name)!)
     this.body.add(this.lean)
     this.lean.add(this.pilot)
-    const hair = model('hair')
-    hair.position.set(0, -0.023, -0.018)
-    this.pilot.add(hair)
-    this.head.attach(hair)
     // The source character faces +Z. Simulation yaw zero faces -Z.
-    this.pilot.rotation.y = Math.PI
     const katana = model('katana')
     const bounds = new Box3().setFromObject(katana, true)
     const bladeScale = 1.08 / (bounds.max.y - bounds.min.y)
@@ -277,15 +284,12 @@ export class Runner {
     katana.position.y -= (bounds.min.y + (bounds.max.y - bounds.min.y) * 0.13) * bladeScale
     this.blade.add(katana)
     this.sheath.add(katana.clone(true))
-    this.sheath.position.set(0.19, 0.08, -0.12)
-    this.sheath.rotation.set(-0.18, 0.12, 2.58)
-    this.pilot.getObjectByName('spine_03')!.add(this.sheath)
-    this.blade.position.y = 0.07
-    this.blade.rotation.set(0.26, 0, -1.38)
-    this.pilot.getObjectByName('hand_r')!.add(this.blade)
+    this.pilot.getObjectByName('BladeStow')!.add(this.sheath)
+    this.pilot.getObjectByName('BladeGrip')!.add(this.blade)
     this.blade.visible = false
 
     const clips = animationClips('pilot')
+    this.pilot.rotation.y = Math.PI
     for (const name of Object.keys(names) as Motion[]) {
       const clip = clips.find(clip => clip.name === names[name])!
       const action = this.mixer.clipAction(clip)
@@ -302,14 +306,14 @@ export class Runner {
     this.drone.add(this.droneModel, this.gun)
     this.gun.add(this.tool)
     if (companion) scene.add(this.drone)
-    this.nozzles = this.feet.map(() => {
+    this.nozzles = this.jetSockets.map(() => {
       const nozzle = new Mesh(flameShape, this.jetMaterial)
       nozzle.visible = false
       scene.add(nozzle)
       return nozzle
     })
     this.trail = new BladeTrail(scene)
-    this.boostTrail = new BoostCloudTrail(scene)
+    if (showBoostClouds) this.boostTrail = new BoostCloudTrail(scene)
     scene.add(this.shadow, this.body)
     this.setWeapon('rifle')
   }
@@ -324,14 +328,14 @@ export class Runner {
 
   fire() { this.recoil = 0.13 }
 
-  melee(heavy: boolean) {
+  melee(heavy: boolean, alternate = this.side) {
     if (heavy && this.motion === 'plunge') {
       this.gesture = 'plunge'
       this.gestureFor = 0.16
       this.trailFor = 0.15
       return
     }
-    this.gesture = heavy ? 'plunge' : this.side ? 'slashAlt' : 'slash'
+    this.gesture = heavy ? 'plunge' : alternate ? 'slashAlt' : 'slash'
     this.side = !this.side
     this.gestureFor = heavy ? 0.38 : 0.44
     this.trailFor = this.gestureFor * 0.79
@@ -357,16 +361,16 @@ export class Runner {
     this.droneOrbit = 0
     this.dronePlaced = false
     this.droneBounce = this.droneBounceVelocity = 0
-    this.lean.rotation.set(0, 0, 0)
+    this.lean.rotation.set(0, 0, 0, 'YXZ')
     this.trail.idle()
-    this.boostTrail.clear()
+    this.boostTrail?.clear()
   }
 
   update(position: Vec3, pose: Pose, yaw: number, direction: Vec3, elapsed: number, alive: boolean,
     reloading: boolean, charging = false, ground?: Vec3, aiming = false,
     groundAt?: (position: Vec3) => Vec3 | undefined) {
     const { grounded, velocity, boost, plunging, height } = pose
-    if (!alive) this.boostTrail.clear()
+    if (!alive) this.boostTrail?.clear()
     const landed = grounded && this.grounded === false
     this.time += elapsed
     const action = this.motion && this.actions.get(this.motion)
@@ -402,11 +406,11 @@ export class Runner {
     this.body.position.copy(position)
     this.body.rotation.y = yaw + this.yawOffset
     this.lean.rotation.x = MathUtils.damp(this.lean.rotation.x, alive
-      ? plunging ? -0.31 : boosting ? -0.18 : MathUtils.clamp(this.localVelocity.z * 0.014, -0.13, 0.13) : 0, 9, elapsed)
+      ? plunging ? -0.31 : boosting ? 0 : MathUtils.clamp(this.localVelocity.z * 0.014, -0.13, 0.13) : 0, 9, elapsed)
     this.lean.rotation.z = MathUtils.damp(this.lean.rotation.z,
       alive ? MathUtils.clamp(-this.localVelocity.x * (boosting ? 0.023 : 0.013), -0.24, 0.24) : 0, 10, elapsed)
     if (height !== this.lastHeight) {
-      this.pilot.scale.setScalar(height / 1.77)
+      this.pilot.scale.setScalar(height / pilotRestHeight)
       this.lastHeight = height
     }
 
@@ -431,13 +435,13 @@ export class Runner {
     for (const [index, nozzle] of this.nozzles.entries()) {
       nozzle.visible = alive && boosting
       if (!nozzle.visible) continue
-      this.feet[index].localToWorld(nozzle.position.set(0, 0.075, 0))
+      this.jetSockets[index].localToWorld(nozzle.position.set(0, 0, 0))
       this.exhaust.copy(boost).normalize()
       nozzle.quaternion.setFromUnitVectors(up, this.exhaust)
-      const length = 0.45 + 0.17 * Math.sin(this.time * 70 + index * 2.5)
-      nozzle.scale.set(0.065, length, 0.065)
+      const length = 0.45 + 0.14 * Math.sin(this.time * 70 + index * 2.5)
+      nozzle.scale.set(0.043, length, 0.043)
     }
-    this.boostTrail.update(this.body.position, boost, alive && boosting, elapsed, ground, groundAt)
+    this.boostTrail?.update(this.body.position, boost, alive && boosting, elapsed, ground, groundAt)
 
     this.shadow.visible = alive && Boolean(ground && position.y - ground.y < 3)
     if (ground && this.shadow.visible) {
@@ -519,14 +523,14 @@ export class Runner {
     this.drone.visible = this.shadow.visible = false
     this.nozzles.forEach(nozzle => { nozzle.visible = false })
     this.trail.idle()
-    this.boostTrail.clear()
+    this.boostTrail?.clear()
   }
 
   dispose() {
     this.mixer.uncacheRoot(this.pilot)
     this.droneMixer.uncacheRoot(this.droneModel)
     this.trail.dispose()
-    this.boostTrail.dispose()
+    this.boostTrail?.dispose()
     for (const root of [this.body, this.drone]) {
       root.traverse(node => { if ((node as SkinnedMesh).isSkinnedMesh) (node as SkinnedMesh).skeleton.dispose() })
       root.removeFromParent()

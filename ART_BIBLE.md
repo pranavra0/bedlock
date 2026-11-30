@@ -72,18 +72,9 @@ These sRGB hex colors are suggested swatches, not mandatory material values. Tun
 
 Muted environment colors are the baseline, not a ban on interesting color. Favor complementary warm stone and cool shadow tones. Pilots can use distinct fashion colors; critical effects and pickups get priority. Avoid a universal color-grading filter that removes those differences.
 
-## 5. Character design — adult anime fashion, not spacesuits
+## 5. Character design
 
-Pilots should look like stylish adult anime action characters rather than military troopers, generic astronauts or armored superheroes. Aim for a slightly provocative, confident streetwear/action-fashion sensibility: fitted or cropped jackets, shorts or fitted separates, asymmetrical layers, exposed shoulders or midriff where appropriate, tall boots, distinctive hair and expressive poses. Use taste and intentional silhouette design rather than gratuitous exposure or body-focused camera framing.
-
-- One strong silhouette, one dominant clothing shape and one or two memorable details. Hair, jacket hems and boots should read in normal gameplay framing.
-- Prefer recognizable clothing construction to painted-on panel lines. Rocket boots, sword and gunbot supply the sci-fi identity; the clothes do not need to look futuristic.
-- Use mature adult proportions, readable anatomy and expressive posture. Avoid juvenile-looking characters, exaggerated sexual anatomy and generic tactical equipment.
-- Keep the existing rig and animation compatibility where practical. If a new licensed adult character is a better fit, inspect the actual mesh, license and animation compatibility before replacing the current GLB. Make authored model and material changes in a normal asset editor; do not generate clothing or pseudo-detail by painting UV atlases from Python.
-- Character variation should come from coherent colorways, clothing and hair, not a blanket glowing tint. Check team readability and color contrast against the arena.
-
-Character direction — anime tactical pilot suit
-Pilots should look like stylish adult anime combat pilots, with a silhouette inspired by high-mobility tactical pilot suits rather than generic superheroes, astronauts, or casual streetwear.
+Pilot silhouettes draw on high-mobility anime flight suits. Use mature proportions, expressive posture, and one or two details that read from the gameplay camera. Keep armor panels and other silhouette details in the modeled asset. Retarget the combat clips to the pilot rig and record the asset and animation licenses in `ASSETS.md`.
 
 The target feel is:
 - sleek
