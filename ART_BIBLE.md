@@ -26,6 +26,21 @@ Reference images are targets for specific decisions, never a request to reproduc
 
 Exactly two primary diffuse lighting tones: lit and shadow. The boundary is crisp with enough antialiasing to avoid shimmer. Shadow color is intentionally cooler than the lit color rather than pure black or a neutral multiplier. Ambient fill must not wash out the separation. Texture color variation may remain; it must not create additional artificial shading bands.
 
+Cel shading rules
+The cel shading must look graphic and intentional, not merely flattened.
+
+Requirements:
+- one clear lit tone and one clear shadow tone
+- noticeably stronger value separation between lit and shadowed areas
+- shadow tone must be cooler and darker, not just slightly dimmer
+- character shading must read cleanly at gameplay distance
+- atmospheric fog must not erase the light/shadow read on pilots
+- directional rim light should separate the character from the background
+- key silhouettes should remain readable in motion and at range
+- avoid muddy midtones and excessive desaturation on the character
+- do not let the environment and characters collapse into the same value range
+The pilot, gunbot and mech should visually pop against the environment through controlled contrast, rim light, and a cleaner tone split.
+
 ### Rim light
 
 A clearly visible, directional edge light on pilots, drones and mechs, keyed to a consistent light direction. Favor a pale cool-white or blue-white edge that reads against dark ruins. Use a narrow rim with a strong graphic shape, not a full-body glow or a uniform Fresnel halo. Use more restrained rims on selected foreground structures.
@@ -66,6 +81,36 @@ Pilots should look like stylish adult anime action characters rather than milita
 - Use mature adult proportions, readable anatomy and expressive posture. Avoid juvenile-looking characters, exaggerated sexual anatomy and generic tactical equipment.
 - Keep the existing rig and animation compatibility where practical. If a new licensed adult character is a better fit, inspect the actual mesh, license and animation compatibility before replacing the current GLB. Make authored model and material changes in a normal asset editor; do not generate clothing or pseudo-detail by painting UV atlases from Python.
 - Character variation should come from coherent colorways, clothing and hair, not a blanket glowing tint. Check team readability and color contrast against the arena.
+
+Character direction — anime tactical pilot suit
+Pilots should look like stylish adult anime combat pilots, with a silhouette inspired by high-mobility tactical pilot suits rather than generic superheroes, astronauts, or casual streetwear.
+
+The target feel is:
+- sleek
+- mature
+- fitted
+- dramatic
+- slightly sensual
+- combat-ready
+- high-mobility
+Use a design language based on:
+- close-fitting bodysuit foundations
+- segmented armor or hard-surface panels on shoulders, forearms, hips, thighs, knees and boots
+- elegant leg silhouette and strong boot design
+- narrow waist and confident torso framing
+- optional cropped jacket, harness or asymmetrical upper-body detail
+- anime-tech details such as neck seals, connectors, seam lines, small emitters and compact utility hardware
+- expressive adult hairstyle or distinctive headgear / visor
+- visual balance between exposed fitted surfaces and structured armor pieces
+Avoid:
+- generic superhero spandex
+- Western comic-book “spandex hero” proportions
+- bulky military plate carriers
+- casual hoodie/streetwear looks
+- plain civilian clothing
+- childish or school-uniform-coded silhouettes
+- overcomplicated greebles and excessive hard-surface noise
+The pilot’s sci-fi identity should come from the suit construction, boots, drone, sword and motion language. The character should immediately read as an anime heroine built for extreme mobility and aerial combat.
 
 ### Gunbot
 

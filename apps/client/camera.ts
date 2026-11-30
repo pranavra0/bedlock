@@ -13,7 +13,7 @@ export class FollowCamera {
   private readonly lookAt = new Vector3()
   private meleeKick = 0
 
-  confirmMelee() { this.meleeKick = 1.1 }
+  confirmMelee() { this.meleeKick = 2.1 }
 
   spectate(operator: OperatorState, arena: CombatArena, elapsed: number) {
     const { position, height, aim } = operator

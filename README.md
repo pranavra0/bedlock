@@ -15,7 +15,7 @@ Open the Vite URL and select **Play** to compete against seven bots in the brows
 
 - **WASD** steers, **Space** jumps, and **Shift** boosts. Look up for more lift. Boost uphill on the pale-edged ramps to carry speed off the lip.
 - **Left mouse** fires the gunbot weapon and **right mouse** aims. **R** reloads, **E** switches slots, and **G** or **backtick** drops the secondary.
-- Tap **F** to slash. Aerial slashes soften momentum once per airtime. Hold **F** in the air to plunge.
+- Tap **F** to slash. Aerial slashes soften momentum once per airtime. Hold **F** to charge a directional heavy melee lunge, on the ground or in the air.
 - Destroy descending supply capsules to release chips, credit or health pickups, and occasional secondary weapons. Loot collects on contact. Drop your secondary first if you want to take another.
 - Each chip adds 10 HP. Death drops one-third of held chips rounded up and awards 25 credits. Kills and ending streaks award additional credits. While waiting to respawn, use **1–4** to spend credits on a secondary. Press **Esc** to release the mouse if you prefer the weapon buttons. The respawn timer keeps running.
 - **Tab** shows chips, kills, deaths, and public bounties. **C** swaps shoulders and **H** opens movement telemetry. In solo, **F2** toggles bot debug, **M** shows routes while debug is active, and **F4** watches a bot. Use **[** and **]** to switch the watched pilot.

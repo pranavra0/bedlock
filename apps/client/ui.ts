@@ -146,7 +146,7 @@ export class Hud {
     text(this.ammo, String(a.ammo).padStart(2, '0'))
     this.ammo.classList.toggle('low', a.ammo <= 5)
     text(this.state, a.reloadRemaining ? 'Reloading · ' + a.reloadRemaining.toFixed(1) + ' s'
-      : a.chargingMelee ? 'Plunge windup' : a.ammo === 0 ? 'R  Reload' : rocket.fuel < 10 ? 'Low fuel' : '')
+      : a.chargingMelee ? 'Heavy melee charge' : a.ammo === 0 ? 'R  Reload' : rocket.fuel < 10 ? 'Low fuel' : '')
     this.reload.hidden = !a.reloadRemaining
     this.reload.style.scale = (1 - a.reloadRemaining / a.weapon.reload) + ' 1'
     text(element('stats-kills'), String(a.kills))

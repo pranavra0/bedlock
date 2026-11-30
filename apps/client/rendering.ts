@@ -338,7 +338,7 @@ export class Runner {
   }
 
   confirmMelee() {
-    if ((this.gestureFor > 0 && this.gesture !== 'impact') || this.motion === 'plunge') this.hitHold = 0.055
+    if ((this.gestureFor > 0 && this.gesture !== 'impact') || this.motion === 'plunge') this.hitHold = 0.095
   }
 
   hurt() {

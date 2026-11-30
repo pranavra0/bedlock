@@ -97,7 +97,7 @@ These are starting values, not original game constants. Store in a mode-specific
 
 **Slope launches and surface interaction:** use collision normals to project ground-directed motion tangentially along ramps; allow release from convex edges to carry vertical momentum. Rocket-assisted surface contacts may redirect velocity and gain elevation. Do not multiply speed on every collision or create uncontrolled repeated bounce loops. Tune with recorded input traces and labeled test ramps.
 
-**Sword movement:** an aerial slash briefly brakes momentum and grants the player an opportunity to change direction. A charged aerial attack instead commits to a downward plunge; on impact, resolve bounded area or direct damage and a recovery window. Do not let repeated attacks create infinite flight. Use collision sweeps for the plunge.
+**Sword movement:** an aerial slash briefly brakes momentum and grants the player an opportunity to change direction. Holding melee on the ground or in the air charges a telegraphed heavy attack, then commits the pilot to a long directional gap-closing lunge with a stronger swept hit. Do not let repeated attacks create infinite flight; use the shared collision solver and bounded recovery.
 
 **Movement experiments:** the controller supports optional slide, mantle and wall jump through pilot tuning. The competitive input set uses jump and rocket propulsion.
 
@@ -114,7 +114,7 @@ These are starting values, not original game constants. Store in a mode-specific
 | Left mouse | Fire current drone weapon |
 | Right mouse | Aim / tighter camera |
 | F (tap) | Sword slash |
-| F (hold airborne) | Plunge attack |
+| F (hold) | Charge heavy melee lunge |
 | R | Reload |
 | E | Switch primary / secondary weapon |
 | G or backtick | Drop secondary weapon |
@@ -154,7 +154,7 @@ Each weapon defines delivery mode, damage, range, fire interval, spread, recoil,
 
 Tap **F** for a 2.7 m base reach and a 108° swept arc, with a 0.115 s active window and a 0.18 s input buffer. Each victim can take one hit per swing. The 0.55 s repeat interval and 30 damage apply to ground and aerial slashes. A short lunge uses the shared collision solver and the blade can adjust slightly toward exposed frontal targets. Geometry occludes each sweep.
 
-An air tap softens momentum once per airtime. Hold **F** airborne for 0.25 s to plunge at about 30 m/s, with up to 60 damage at the center and falloff inside a 2.6 m radius. Landing commits the pilot to recovery. Bots and players use the same validation. Confirmed hits can hold the attacking pilot's pose briefly and cue an impact star, sound and small camera response while simulation continues.
+An air tap softens momentum once per airtime. Hold **F** for 0.25 s on the ground or in the air to charge a heavy melee, then lunge a long distance in the aimed direction for a stronger swept hit. The attack is telegraphed during its windup and shares collision, damage and validation with normal slashes. Confirmed hits can hold the attacking pilot's pose briefly and cue an impact star, sound and small camera response while simulation continues.
 
 ## 9. Economy and upgrades
 

@@ -78,6 +78,7 @@ interface SwordSwing {
   start: number
   direction: Vec3
   struck: string[]
+  heavy?: boolean
 }
 
 export interface ArenaState {
@@ -306,8 +307,9 @@ export class CombatArena {
     const movement = { ...input.movement, facing: facingOf(this.aim.yaw), pitch: this.aim.pitch }
     if (this.role === 'pilot') this.prepareSword(combat)
     const swing = this.swordSwing
-    const lunge = swing && this.tick - swing.start < swordTuning.lungeTicks
-      ? scale(unit(flat(swing.direction)), swordTuning.lunge * (grounded ? 1 : 0.72)) : undefined
+    const lunge = swing && this.tick - swing.start < (swing.heavy ? swordTuning.heavyLungeTicks : swordTuning.lungeTicks)
+      ? scale(unit(flat(swing.direction)), (swing.heavy ? swordTuning.heavyLunge : swordTuning.lunge)
+        * (grounded ? 1 : 0.72)) : undefined
     const before = m.position
     m.step(movement, lunge)
     if (m.position.y < -10) {
@@ -345,7 +347,8 @@ export class CombatArena {
 
   private prepareSword(input: CombatInput) {
     const m = this.movement
-    if (this.swordSwing && this.tick >= this.swordSwing.start + ticks(swordTuning.active)) this.swordSwing = undefined
+    if (this.swordSwing && this.tick >= this.swordSwing.start
+      + ticks(this.swordSwing.heavy ? swordTuning.heavyActive : swordTuning.active)) this.swordSwing = undefined
     if (!input.melee) this.meleeConsumed = false
     if (input.meleePressed) this.meleeBufferedUntil = this.tick + ticks(swordTuning.buffer)
     if (this.tick < this.meleeAt || m.rocket.plunge > 0 || m.rocket.recovery > 0) return
@@ -353,16 +356,20 @@ export class CombatArena {
       if (this.meleeBufferedUntil < this.tick && !(input.melee && !this.meleeConsumed)) return
       this.meleeBufferedUntil = 0
       this.meleeSince = this.tick
-    }
-    if (input.melee && !m.grounded) {
-      if (this.tick - this.meleeSince < ticks(swordTuning.windup)) return
-      if (m.startPlunge()) {
-        this.meleeSince = 0
-        this.meleeAt = this.tick + ticks(swordTuning.repeat)
-        this.meleeConsumed = true
+      if (input.melee) {
         this.emit({ type: 'telegraph', from: this.chest(), source: this.id, attack: 'heavy' })
-        return
       }
+    }
+    if (input.melee) {
+      if (this.tick - this.meleeSince < ticks(swordTuning.windup)) return
+      this.meleeSince = 0
+      this.meleeAt = this.tick + ticks(swordTuning.repeat)
+      this.meleeConsumed = true
+      m.swordBrake()
+      const pitch = clamp(this.aim.pitch, -0.35, 0.35)
+      const direction = plus(scale(facingOf(this.aim.yaw), Math.cos(pitch)), vec(0, Math.sin(pitch)))
+      this.swordSwing = { start: this.tick, direction, struck: [], heavy: true }
+      return
     }
     this.meleeSince = 0
     this.meleeAt = this.tick + ticks(swordTuning.repeat)
@@ -391,11 +398,9 @@ export class CombatArena {
       this.options.dropWeapon?.(weapon, this.movement.position)
     } else if (input.switchWeapon) switchSlot(arsenal, now)
     slot = activeSlot(arsenal)
-    if (this.movement.plunged) this.pilotPlunge(point)
     if (this.swordSwing) this.pilotSlash(point, this.swordSwing)
-    // Slashes and melee windup can overlap gunfire. Only a rocket plunge locks
-    // the weapon, since that attack owns the pilot's full movement/action.
-    if (this.movement.rocket.plunge > 0 || this.movement.rocket.recovery > 0) return
+    // Slashes and melee windup can overlap gunfire. A heavy lunge briefly owns
+    // the attack animation, but does not pause the authoritative simulation.
 
     if (input.fire) this.fireBufferedUntil = now + ticks(0.08)
     const firing = this.fireBufferedUntil >= now
@@ -414,7 +419,7 @@ export class CombatArena {
   }
 
   private pilotSlash(origin: Vec3, swing: SwordSwing) {
-    const { reach } = swordTuning
+    const reach = swing.heavy ? swordTuning.heavyReach : swordTuning.reach
     const targets = this.combatTargets().filter(target => !target.health.dead && !swing.struck.includes(target.id)
       && length(flat(minus(target.position, origin))) <= reach + (target.mech ? 2.6 : 0.85)
       && (!target.peer || this.tick >= target.peer.spawnProtectedUntil)
@@ -435,7 +440,7 @@ export class CombatArena {
     }
     if (this.tick === swing.start) {
       this.emit({ type: 'melee', from: origin, to: plus(origin, scale(direction, this.wallDistance(origin, direction, reach))),
-        source: this.id, heavy: false })
+        source: this.id, heavy: Boolean(swing.heavy) })
     }
     if (!targets.length) return
     for (const { sin, cos } of slashAngles) {
@@ -447,21 +452,10 @@ export class CombatArena {
         const impact = this.sweepTarget(swordShape, origin, ray, target, reach)
         if (impact === undefined || wall && impact >= wall.time_of_impact) continue
         this.applyDamage({ source: this.id, target: target.id, point: plus(origin, scale(ray, impact)),
-          amount: swordTuning.damage, damageType: 'true', delivery: 'melee' })
+          amount: swing.heavy ? swordTuning.heavyDamage : swordTuning.damage,
+          damageType: 'true', delivery: 'melee' })
         swing.struck.push(target.id)
       }
-    }
-  }
-
-  private pilotPlunge(chest: Vec3) {
-    const point = this.movement.position
-    this.emit({ type: 'melee', from: chest, to: point, source: this.id, heavy: true })
-    this.emit({ type: 'area', point, radius: swordTuning.radius })
-    for (const target of this.combatTargets()) {
-      const distance = length(minus(target.position, point))
-      if (target.health.dead || distance >= swordTuning.radius || !this.visible(chest, target.strikeOrigin)) continue
-      this.applyDamage({ source: this.id, target: target.id, point: target.strikeOrigin,
-        amount: swordTuning.plungeDamage * (1 - distance / swordTuning.radius), damageType: 'true', delivery: 'melee' })
     }
   }
 
