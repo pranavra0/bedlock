@@ -117,6 +117,17 @@ describe('movement playground', () => {
     expect(player.stamina).toBe(3)
   })
 
+  it('charges a second stamina bar for an air dash jump', () => {
+    const player = setup()
+    advance(player, 1, { jump: true })
+    advance(player, 1, { dash: true })
+    expect(player.stamina).toBe(2)
+    advance(player, 8)
+    advance(player, 1, { jump: true })
+    expect(player.mode).toBe('Dash jump')
+    expect(player.stamina).toBe(1)
+  })
+
   it('pushes off a wall without stamina and blocks a repeat off the same face', () => {
     const wall: StageBox = { center: vec(0, 3, -1), size: vec(8, 6, 0.4), tone: 'wall' }
     const player = setup([floor, wall])
@@ -150,6 +161,60 @@ describe('movement playground', () => {
         expect(player.stamina).toBe(3)
       }
     }
+  })
+
+  it('exits a crouch-held mantle into a momentum carrying slide', () => {
+    const ledge: StageBox = { center: vec(0, 0.85, -2), size: vec(4, 1.7, 2.4), tone: 'ledge' }
+    const player = setup([floor, ledge])
+    advance(player, 1, { ...go, jump: true })
+    advance(player, 10, go)
+    advance(player, 1, { ...go, jump: true, crouch: true })
+    expect(player.mode).toBe('Mantle')
+    for (let tick = 0; player.mode === 'Mantle' && tick < 40; tick++) {
+      advance(player, 1, { ...go, crouch: true })
+    }
+    expect(player.mode).toBe('Slide')
+    expect(player.grounded).toBe(true)
+    expect(length(flat(player.velocity))).toBeGreaterThan(player.tuning.slideStartSpeed)
+  })
+
+  it('restores a mid-mantle snapshot and replays the same movement', () => {
+    const ledge: StageBox = { center: vec(0, 0.85, -2), size: vec(4, 1.7, 2.4), tone: 'ledge' }
+    const player = setup([floor, ledge])
+    advance(player, 1, { ...go, jump: true })
+    advance(player, 10, go)
+    advance(player, 1, { ...go, jump: true })
+    advance(player, 5)
+    const snapshot = player.getSnapshot()
+    const replay = new MovementController(worlds[worlds.length - 1], player.position)
+    replay.restoreSnapshot(snapshot)
+    for (let tick = 0; tick < 20; tick++) {
+      player.step({ ...idle, ...go, crouch: tick > 5 })
+      replay.step({ ...idle, ...go, crouch: tick > 5 })
+    }
+    expect(replay.getSnapshot()).toEqual(player.getSnapshot())
+  })
+
+  it('stays crouched under a low ceiling, then stands after clearing it', () => {
+    const ceiling: StageBox = { center: vec(0, 1.4, 0), size: vec(4, 0.2, 4), tone: 'steel' }
+    const player = setup([floor, ceiling])
+    advance(player, 1, { crouch: true })
+    advance(player, 1)
+    expect(player.height).toBe(player.tuning.crouchingHeight)
+    advance(player, 75, go)
+    expect(player.height).toBe(player.tuning.standingHeight)
+  })
+
+  it('rejects non-finite movement directions before simulation', () => {
+    const player = setup()
+    player.step({
+      ...idle,
+      wish: vec(Number.NaN, 0, Number.POSITIVE_INFINITY),
+      facing: vec(Number.NaN, 0, 0),
+    })
+    expect(Number.isFinite(player.velocity.x)).toBe(true)
+    expect(Number.isFinite(player.velocity.y)).toBe(true)
+    expect(Number.isFinite(player.velocity.z)).toBe(true)
   })
 
   it('accelerates a slide downhill and follows the ramp down to the floor', () => {

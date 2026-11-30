@@ -5,6 +5,7 @@ import {
 } from 'three'
 import { playground, stations } from '../../packages/content/maps/playground'
 import type { MovementController } from '../../packages/shared/movement/controller'
+import type { Vec3 } from '../../packages/shared/movement/math'
 import { flat, length } from '../../packages/shared/movement/math'
 
 type Material = MeshBasicMaterial | MeshStandardMaterial
@@ -141,6 +142,7 @@ export class Runner {
   private readonly visor = lightMaterial(0x9cf5d9)
   private phase = 0
   private bearing = 0
+  private aimBearing = 0
   private readonly dashColor = new Color(0xffcc87)
   private readonly idleColor = new Color(0x9cf5d9)
 
@@ -178,16 +180,21 @@ export class Runner {
     scene.add(this.body, this.shadow)
   }
 
-  update(position: Vector3, player: MovementController, elapsed: number, cameraDistance: number) {
+  update(position: Vector3, player: MovementController, aim: Vec3, elapsed: number, cameraDistance: number) {
     this.body.position.copy(position)
     const horizontal = flat(player.velocity)
     const speed = length(horizontal)
     if (speed > 0.25) this.bearing = Math.atan2(-horizontal.x, -horizontal.z)
+    this.aimBearing = Math.atan2(-aim.x, -aim.z)
     const rotation = Math.atan2(Math.sin(this.bearing - this.body.rotation.y), Math.cos(this.bearing - this.body.rotation.y))
     this.body.rotation.y += rotation * (1 - Math.exp(-elapsed * 16))
+    const localAim = Math.atan2(Math.sin(this.aimBearing - this.body.rotation.y), Math.cos(this.aimBearing - this.body.rotation.y))
+    this.chest.rotation.y = MathUtils.damp(this.chest.rotation.y, localAim, 18, elapsed)
     const crouch = player.height < player.tuning.standingHeight
     this.body.scale.y = MathUtils.damp(this.body.scale.y, crouch ? 0.65 : 1, 19, elapsed)
-    this.chest.rotation.x = MathUtils.damp(this.chest.rotation.x, player.sliding ? -0.35 : speed > 9 ? -0.15 : 0, 13, elapsed)
+    const aimPitch = Math.asin(MathUtils.clamp(aim.y, -1, 1))
+    const posture = player.sliding ? -0.35 : speed > 9 ? -0.15 : 0
+    this.chest.rotation.x = MathUtils.damp(this.chest.rotation.x, aimPitch + posture, 13, elapsed)
     this.phase += elapsed * speed * 1.85
     const stride = player.grounded && !player.sliding
       ? Math.sin(this.phase) * Math.min(speed / 7, 1) * 0.58

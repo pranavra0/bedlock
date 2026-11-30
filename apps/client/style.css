@@ -1,12 +1,13 @@
 :root {
   color-scheme: dark;
-  font-family: 'IBM Plex Mono', 'SFMono-Regular', Consolas, monospace;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-synthesis: none;
-  color: #e8ece9;
+  color: #f1f2ef;
   background: #111514;
-  --accent: #b7e6d2;
-  --muted: #9aa6a0;
+  --accent: #d5e2d8;
+  --muted: #c1c8c2;
   --line: #ffffff24;
+  --panel: #101412d9;
 }
 
 * { box-sizing: border-box; }
@@ -16,58 +17,58 @@ html, body, #game { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 #view, .vignette { position: absolute; inset: 0; width: 100%; height: 100%; }
 .vignette {
   pointer-events: none;
-  background: linear-gradient(0deg, #080b0a70, transparent 34%), linear-gradient(145deg, #080b0a40, transparent 35%);
+  background: linear-gradient(0deg, #080b0a55, transparent 30%);
 }
 h1, h2, p, dl, dd { margin: 0; }
 
 .brand { position: absolute; top: 20px; left: 22px; display: flex; align-items: center; gap: 10px; }
-.brand h1 { font-size: 13px; line-height: 1; font-weight: 600; letter-spacing: .12em; }
+.brand h1 { font-size: 14px; line-height: 1; font-weight: 550; letter-spacing: .01em; }
 .mark { display: none; }
 
-.panel { background: #101513d9; border: 1px solid var(--line); }
-.telemetry { position: absolute; top: 18px; right: 20px; width: 218px; padding: 10px 12px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; backdrop-filter: blur(12px); }
+.telemetry { position: absolute; top: 18px; right: 20px; width: 205px; padding: 12px 14px; }
 .telemetry-title { display: flex; align-items: center; justify-content: space-between; }
-.telemetry h2, .stamina h2 { color: var(--muted); font-family: inherit; font-size: 10px; font-weight: 600; line-height: 1.3; letter-spacing: .1em; }
+.telemetry h2, .stamina h2 { color: var(--muted); font-family: inherit; font-size: 11px; font-weight: 500; line-height: 1.3; letter-spacing: 0; }
 .telemetry dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 5px 0; font-size: 11px; }
 .telemetry dl > div + div { border-top: 1px solid #ffffff12; }
 .telemetry dt { color: var(--muted); }
 .telemetry dd { text-align: right; }
-.telemetry .speed { padding: 8px 0 6px; }
-.speed dd { color: var(--accent); font-size: 18px; line-height: 1; }
+.telemetry .speed { padding: 9px 0 7px; }
+.speed dd { color: var(--accent); font-size: 20px; line-height: 1; font-variant-numeric: tabular-nums; }
 .speed small { color: var(--muted); font-size: 10px; }
-kbd { color: var(--muted); border: 1px solid var(--line); padding: 2px 4px; border-radius: 2px; font-family: inherit; font-size: 10px; }
+kbd { color: #e3e7e3; border: 1px solid #ffffff30; padding: 2px 5px; border-radius: 4px; font-family: inherit; font-size: 10px; font-weight: 450; }
 
-.launch { position: absolute; left: 50%; top: 50%; width: min(260px, calc(100% - 32px)); padding: 18px; transform: translate(-50%, -50%); }
-.launch h2 { font-size: 12px; font-weight: 500; letter-spacing: .12em; }
-#pause-message { margin-top: 10px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.launch { position: absolute; left: 50%; top: 50%; width: min(280px, calc(100% - 32px)); padding: 22px; transform: translate(-50%, -50%); }
+.launch h2 { font-size: 15px; font-weight: 550; letter-spacing: 0; }
+#pause-message { margin-top: 10px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 button {
-  appearance: none; width: 100%; margin-top: 14px; padding: 10px 12px;
-  border: 1px solid var(--accent); background: var(--accent); color: #101513;
-  font-family: inherit; font-size: 11px; font-weight: 600; letter-spacing: .06em; cursor: pointer;
+  appearance: none; width: 100%; margin-top: 16px; padding: 10px 12px;
+  border: 0; border-radius: 5px; background: #e5e9e5; color: #171a18;
+  font: inherit; font-size: 12px; font-weight: 550; cursor: pointer;
 }
-button:hover { background: #d1f3e4; }
+button:hover { background: #fff; }
 button:disabled { opacity: .55; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-details { margin-top: 12px; color: var(--muted); font-size: 11px; }
+details { margin-top: 14px; color: var(--muted); font-size: 12px; }
 summary { cursor: pointer; }
-details label { display: flex; justify-content: space-between; margin: 10px 0 3px; }
+details label { display: flex; justify-content: space-between; margin: 11px 0 4px; }
 details input { width: 100%; accent-color: var(--accent); }
 
 .stamina { position: absolute; left: 20px; bottom: 20px; width: 160px; }
-.stamina-label { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
-.stamina-label span { color: var(--accent); font-size: 11px; }
+.stamina-label { display: flex; align-items: center; justify-content: space-between; margin-bottom: 7px; }
+.stamina-label span { color: var(--accent); font-size: 11px; font-variant-numeric: tabular-nums; }
 .charges { display: flex; gap: 4px; }
-.charge { position: relative; flex: 1; height: 5px; background: #ffffff29; }
+.charge { position: relative; flex: 1; height: 3px; background: #ffffff40; border-radius: 2px; overflow: hidden; }
 .charge > i { display: block; height: 100%; width: 100%; background: var(--accent); transform-origin: left; }
 
-.controls { position: absolute; right: 20px; bottom: 18px; display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 7px 12px; padding: 8px 10px; }
-.controls div { display: flex; align-items: center; gap: 4px; white-space: nowrap; color: var(--muted); font-size: 10px; }
+.controls { position: absolute; right: 20px; bottom: 18px; display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 7px 12px; padding: 8px 10px; background: transparent; border: 0; backdrop-filter: none; }
+.controls div { display: flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--muted); font-size: 11px; }
 .reticle { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; transform: translate(-50%, -50%); border: 1px solid #e8ece9; border-radius: 50%; pointer-events: none; }
 
 @media (max-width: 760px) {
-  .telemetry { top: 54px; right: 12px; width: 182px; padding: 8px; }
+  .telemetry { top: 52px; right: 12px; width: 182px; padding: 9px 10px; }
   .brand { top: 16px; left: 14px; }
   .launch { top: auto; bottom: 100px; transform: translateX(-50%); }
   .stamina { left: 14px; bottom: 14px; width: 120px; }
-  .controls { left: 14px; right: 14px; bottom: 40px; justify-content: flex-start; gap: 6px 9px; padding: 7px; }
+  .controls { left: 14px; right: 14px; bottom: 40px; justify-content: flex-start; gap: 6px 9px; padding: 7px 0; }
 }

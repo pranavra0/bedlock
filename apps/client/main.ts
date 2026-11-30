@@ -140,7 +140,7 @@ async function start() {
     }) : 1
     rendered.lerpVectors(previous, current, blend)
     camera.update(rendered, controller, input, elapsed)
-    runner.update(rendered, controller, elapsed, camera.view.position.distanceTo(rendered))
+    runner.update(rendered, controller, input.aimDirection(), elapsed, camera.view.position.distanceTo(rendered))
     if (now - lastHud > 60) {
       updateHud()
       lastHud = now

@@ -38,7 +38,11 @@ export const movementTuning = {
   mantleMaxHeight: 2.05,
   mantleReach: 0.9,
   mantleInset: 0.48,
-  mantleSpeed: 10,
+  mantleBaseDuration: 0.21,
+  mantleHeightTime: 0.11,
+  mantleMinDuration: 0.25,
+  mantleMaxDuration: 0.46,
+  mantleSlideBoost: 1.25,
   staminaCharges: 3,
   staminaRecharge: 3,
 }

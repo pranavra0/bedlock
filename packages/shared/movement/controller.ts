@@ -10,12 +10,47 @@ export interface MovementInput {
   wish: Vec3
   facing: Vec3
   jump: boolean
+  /** True while jump remains held; lets ledges catch a buffered, held jump. */
+  jumpHeld?: boolean
   dash: boolean
   crouch: boolean
 }
 
-type MovementMode = 'Idle' | 'Run' | 'Crouch' | 'Slide' | 'Jump' | 'Dash' | 'Air dash'
+export type MovementMode = 'Idle' | 'Run' | 'Crouch' | 'Slide' | 'Jump' | 'Dash' | 'Air dash'
   | 'Dash jump' | 'Double jump' | 'Wall jump' | 'Mantle' | 'Airborne'
+
+export interface MovementState {
+  position: Vec3
+  velocity: Vec3
+  acceleration: Vec3
+  grounded: boolean
+  surfaceNormal: Vec3
+  height: number
+  stamina: number
+  recharge: number
+  dashTimer: number
+  dashGrace: number
+  jumpBuffer: number
+  coyoteTime: number
+  sliding: boolean
+  airDashUsed: boolean
+  doubleJumpUsed: boolean
+  jumpCount: number
+  mode: MovementMode
+  dashMode: MovementMode
+  airMode: MovementMode
+  lastWall: number | null
+  lastWallNormal: Vec3 | null
+  mantle: null | {
+    start: Vec3
+    midpoint: Vec3
+    end: Vec3
+    elapsed: number
+    duration: number
+    exitVelocity: Vec3
+    slideOnExit: boolean
+  }
+}
 
 export class MovementController {
   position: Vec3
@@ -47,8 +82,7 @@ export class MovementController {
   private dashMode: MovementMode = 'Dash'
   private airMode: MovementMode = 'Airborne'
   private lastWall: number | null = null
-  private mantlePath: Vec3[] = []
-  private mantleExitVelocity = vec()
+  private mantle: MovementState['mantle'] = null
 
   constructor(
     private readonly world: RAPIER.World,
@@ -84,7 +118,7 @@ export class MovementController {
     this.dashGrace = 0
     this.jumpBuffer = 0
     this.coyote = 0
-    this.mantlePath = []
+    this.mantle = null
     this.mode = 'Idle'
     this.airMode = 'Airborne'
     this.resetAirMoves()
@@ -92,10 +126,11 @@ export class MovementController {
 
   step(input: MovementInput) {
     const t = this.tuning
+    input = this.validatedInput(input)
     const previousVelocity = this.velocity
     this.regenerate()
-    if (this.mantlePath.length) {
-      this.advanceMantle(previousVelocity)
+    if (this.mantle) {
+      this.advanceMantle(previousVelocity, input)
       return
     }
 
@@ -103,7 +138,9 @@ export class MovementController {
     if (input.jump) this.jumpBuffer = t.jumpBuffer
     this.coyote = this.grounded ? t.coyoteTime : Math.max(0, this.coyote - TICK)
     this.dashGrace = Math.max(0, this.dashGrace - TICK)
-    this.updateCrouch(input.crouch)
+    // Keep a standing capsule throughout the climb, even when crouch is held
+    // to request the mantle glide at the exit.
+    if (!input.crouch) this.updateCrouch(false)
 
     if (input.dash && this.dashTimer <= 0 && (this.grounded || !this.airDashUsed) && this.spend()) {
       const direction = length(input.wish) ? input.wish : input.facing
@@ -115,13 +152,17 @@ export class MovementController {
       if (!this.grounded) this.airDashUsed = true
     }
 
+    if (!this.grounded && (this.jumpBuffer > 0 || input.jumpHeld) && this.tryMantle(input)) {
+      this.advanceMantle(previousVelocity, input)
+      return
+    }
+
+    this.updateCrouch(input.crouch)
     if (this.jumpBuffer > 0 && this.dashTimer <= t.dashJumpWindow) {
       if (this.coyote > 0 || this.dashTimer > 0 || this.dashGrace > 0) {
         const dashJump = this.dashTimer > 0 || this.dashGrace > 0
-        this.launch(t.jumpHeight, dashJump ? 'Dash jump' : 'Jump')
-      } else if (this.tryMantle(input)) {
-        this.advanceMantle(previousVelocity)
-        return
+        // A dash jump is a second stamina action on top of the dash itself.
+        if (!dashJump || this.spend()) this.launch(t.jumpHeight, dashJump ? 'Dash jump' : 'Jump')
       } else if (!this.tryWallJump(input) && !this.doubleJumpUsed && this.spend()) {
         this.doubleJumpUsed = true
         this.launch(t.doubleJumpHeight, 'Double jump')
@@ -150,6 +191,54 @@ export class MovementController {
     this.mode = dashing ? this.dashMode : this.grounded ? this.groundMode() : this.airMode
   }
 
+  getSnapshot(): MovementState {
+    return {
+      position: { ...this.position }, velocity: { ...this.velocity }, acceleration: { ...this.acceleration },
+      grounded: this.grounded, surfaceNormal: { ...this.surface }, height: this.height,
+      stamina: this.stamina, recharge: this.recharge, dashTimer: this.dashTimer,
+      dashGrace: this.dashGrace, jumpBuffer: this.jumpBuffer, coyoteTime: this.coyote,
+      sliding: this.sliding, airDashUsed: this.airDashUsed, doubleJumpUsed: this.doubleJumpUsed,
+      jumpCount: this.jumpCount, mode: this.mode, dashMode: this.dashMode, airMode: this.airMode,
+      lastWall: this.lastWall, lastWallNormal: this.lastWallNormal && { ...this.lastWallNormal },
+      mantle: this.mantle && {
+        start: { ...this.mantle.start }, midpoint: { ...this.mantle.midpoint }, end: { ...this.mantle.end },
+        elapsed: this.mantle.elapsed, duration: this.mantle.duration,
+        exitVelocity: { ...this.mantle.exitVelocity }, slideOnExit: this.mantle.slideOnExit,
+      },
+    }
+  }
+
+  restoreSnapshot(state: MovementState) {
+    const t = this.tuning
+    this.position = { ...state.position }
+    this.velocity = { ...state.velocity }
+    this.acceleration = { ...state.acceleration }
+    this.grounded = state.grounded
+    this.surface = { ...state.surfaceNormal }
+    this.setHeight(state.height === t.crouchingHeight ? t.crouchingHeight : t.standingHeight)
+    this.stamina = Math.max(0, Math.min(t.staminaCharges, Math.floor(state.stamina)))
+    this.recharge = Math.max(0, Math.min(t.staminaRecharge, state.recharge))
+    this.dashTimer = Math.max(0, state.dashTimer)
+    this.dashGrace = Math.max(0, state.dashGrace)
+    this.jumpBuffer = Math.max(0, state.jumpBuffer)
+    this.coyote = Math.max(0, state.coyoteTime)
+    this.sliding = state.sliding
+    this.airDashUsed = state.airDashUsed
+    this.doubleJumpUsed = state.doubleJumpUsed
+    this.jumpCount = state.jumpCount
+    this.mode = state.mode
+    this.dashMode = state.dashMode
+    this.airMode = state.airMode
+    this.lastWall = state.lastWall
+    this.lastWallNormal = state.lastWallNormal && { ...state.lastWallNormal }
+    this.mantle = state.mantle && {
+      start: { ...state.mantle.start }, midpoint: { ...state.mantle.midpoint }, end: { ...state.mantle.end },
+      elapsed: state.mantle.elapsed, duration: state.mantle.duration,
+      exitVelocity: { ...state.mantle.exitVelocity }, slideOnExit: state.mantle.slideOnExit,
+    }
+    this.syncCollider()
+  }
+
   cameraDistance(origin: Vec3, direction: Vec3, distance: number) {
     const hit = this.cast(origin, direction, this.cameraProbe, distance, 0)
     return hit ? hit.time_of_impact : distance
@@ -161,6 +250,19 @@ export class MovementController {
     if (this.recharge + 1e-8 >= this.tuning.staminaRecharge) {
       this.stamina += 1
       this.recharge = Math.max(0, this.recharge - this.tuning.staminaRecharge)
+    }
+  }
+
+  private validatedInput(input: MovementInput): MovementInput {
+    const finite = (value: Vec3 | undefined) => Boolean(value)
+      && Number.isFinite(value!.x) && Number.isFinite(value!.y) && Number.isFinite(value!.z)
+    const wish = finite(input.wish) ? unit(flat(input.wish)) : vec()
+    const facing = finite(input.facing) ? unit(flat(input.facing)) : vec(0, 0, -1)
+    return {
+      wish: length(wish) > 1 ? unit(wish) : wish,
+      facing: length(facing) ? facing : vec(0, 0, -1),
+      jump: Boolean(input.jump), jumpHeld: Boolean(input.jumpHeld),
+      dash: Boolean(input.dash), crouch: Boolean(input.crouch),
     }
   }
 
@@ -251,7 +353,7 @@ export class MovementController {
 
   private tryMantle(input: MovementInput) {
     const t = this.tuning
-    if (!length(input.wish) || input.crouch || this.height !== t.standingHeight) return false
+    if (!length(input.wish)) return false
     const direction = input.wish
     const reach = t.radius + t.mantleReach
     const front = plus(this.position, vec(0, t.mantleMinHeight))
@@ -269,29 +371,61 @@ export class MovementController {
     if (this.cast(this.center(), up, this.standing, raised.y - this.position.y)
       || this.cast(this.center(raised), direction, this.standing, length(forward))) return false
 
-    this.mantlePath = [raised, plus(raised, forward)]
-    this.mantleExitVelocity = flat(this.velocity)
+    const end = plus(raised, forward)
+    const start = { ...this.position }
+    // Lift fully clear of the lip before crossing it. This keeps the sweep
+    // from scraping the wall while still easing through both phases.
+    const midpoint = raised
+    const carriedSpeed = Math.max(0, dot(flat(this.velocity), direction))
+    const exitSpeed = Math.max(carriedSpeed, input.crouch ? t.slideStartSpeed + t.mantleSlideBoost : t.runSpeed * 0.82)
+    const exitVelocity = scale(direction, exitSpeed)
+    this.mantle = {
+      start, midpoint, end, elapsed: 0,
+      duration: Math.max(t.mantleMinDuration, Math.min(t.mantleMaxDuration, t.mantleBaseDuration + rise * t.mantleHeightTime)),
+      exitVelocity, slideOnExit: input.crouch,
+    }
+    this.setHeight(t.standingHeight)
     this.jumpBuffer = 0
     this.grounded = false
     this.sliding = false
     return true
   }
 
-  private advanceMantle(previousVelocity: Vec3) {
-    const target = this.mantlePath[0]
+  private advanceMantle(previousVelocity: Vec3, input: MovementInput) {
+    const mantle = this.mantle
+    if (!mantle) return
+    mantle.slideOnExit = input.crouch
+    const exitDirection = unit(flat(mantle.exitVelocity))
+    const exitSpeed = Math.max(dot(flat(mantle.exitVelocity), exitDirection),
+      mantle.slideOnExit ? this.tuning.slideStartSpeed + this.tuning.mantleSlideBoost : this.tuning.runSpeed * 0.82)
+    mantle.exitVelocity = scale(exitDirection, exitSpeed)
+    mantle.elapsed = Math.min(mantle.duration, mantle.elapsed + TICK)
+    const progress = mantle.elapsed / mantle.duration
+    const phase = progress < 0.58 ? progress / 0.58 : (progress - 0.58) / 0.42
+    const eased = phase * phase * (3 - 2 * phase)
+    const from = progress < 0.58 ? mantle.start : mantle.midpoint
+    const to = progress < 0.58 ? mantle.midpoint : mantle.end
+    const target = plus(scale(from, 1 - eased), scale(to, eased))
     const delta = minus(target, this.position)
-    const travel = Math.min(length(delta), this.tuning.mantleSpeed * TICK)
     const before = this.position
-    const offset = scale(unit(delta), travel)
-    this.move(offset, false, false)
+    this.move(delta, false, false)
     this.velocity = scale(minus(this.position, before), 1 / TICK)
     this.mode = 'Mantle'
     this.airMode = 'Airborne'
-    if (length(minus(target, this.position)) < 1e-4) {
-      this.mantlePath.shift()
-      if (!this.mantlePath.length) this.velocity = this.mantleExitVelocity
-    } else if (length(minus(offset, minus(this.position, before))) > this.tuning.collisionMargin) {
-      this.mantlePath = []
+    if (progress >= 1 - 1e-6) {
+      this.position = { ...mantle.end }
+      this.syncCollider()
+      this.mantle = null
+      this.velocity = { ...mantle.exitVelocity }
+      this.grounded = true
+      this.surface = up
+      this.setHeight(mantle.slideOnExit ? this.tuning.crouchingHeight : this.tuning.standingHeight)
+      this.sliding = mantle.slideOnExit
+      this.mode = mantle.slideOnExit ? 'Slide' : 'Run'
+      this.resetAirMoves()
+    } else if (length(minus(delta, minus(this.position, before))) > this.tuning.collisionMargin * 2) {
+      this.mantle = null
+      this.velocity = vec()
     }
     this.acceleration = scale(minus(this.velocity, previousVelocity), 1 / TICK)
   }

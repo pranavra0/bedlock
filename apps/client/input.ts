@@ -45,7 +45,7 @@ export class Input {
   }
 
   sample(): MovementInput {
-    const facing = vec(-Math.sin(this.yaw), 0, -Math.cos(this.yaw))
+    const facing = this.facing()
     const right = vec(Math.cos(this.yaw), 0, -Math.sin(this.yaw))
     const ahead = Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS'))
     const across = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA'))
@@ -53,12 +53,22 @@ export class Input {
       facing,
       wish: unit(plus(scale(facing, ahead), scale(right, across))),
       jump: this.jump,
+      jumpHeld: this.keys.has('Space'),
       dash: this.dash,
       crouch: this.keys.has('ControlLeft') || this.keys.has('ControlRight') || this.keys.has('KeyX'),
     }
     this.jump = false
     this.dash = false
     return input
+  }
+
+  facing() {
+    return vec(-Math.sin(this.yaw), 0, -Math.cos(this.yaw))
+  }
+
+  aimDirection() {
+    const pitchCos = Math.cos(this.pitch)
+    return vec(-Math.sin(this.yaw) * pitchCos, Math.sin(this.pitch), -Math.cos(this.yaw) * pitchCos)
   }
 
   private clear() {
