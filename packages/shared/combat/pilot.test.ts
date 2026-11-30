@@ -96,3 +96,44 @@ it('sweeps a finite-speed rocket and caps direct damage at 55 including splash',
   expect(arena.targets[0].health.value).toBe(45)
   expect(events.filter(event => event.type === 'area')).toHaveLength(1)
 })
+
+it('connects after a high-speed approach enters reach and retains hit history through reconciliation', () => {
+  const start = vec(0, 6, 0)
+  const target = vec(0.68, 5.9, -4.8)
+  const attack = pilot(target, [], start)
+  attack.arena.movement.impulse(vec(0, 0, -28))
+  attack.step({ meleePressed: true })
+  expect(attack.arena.movement.velocity.z).toBeLessThan(-20)
+  expect(attack.arena.targets[0].health.value).toBe(100)
+  attack.step({}, 6)
+  expect(attack.events.filter(event => event.type === 'melee')).toHaveLength(1)
+  expect(attack.arena.targets[0].health.value).toBe(70)
+
+  const state = attack.arena.snapshot()
+  expect(state.swordSwing?.struck).toEqual(['target'])
+  attack.arena.restore(state)
+  attack.step({}, 4)
+  expect(attack.arena.targets[0].health.value).toBe(70)
+})
+
+it('buffers a follow-up, uses the movement collider for its lunge, and respects cover for the whole window', () => {
+  const wall: StageBox = { center: vec(0, 0.9, -0.7), size: vec(4, 1.8, 0.14), tone: 'wall' }
+  const { arena, events, step } = pilot(vec(0, 0, -1.6), [wall])
+  step({ meleePressed: true })
+  step({}, ticks(0.42))
+  step({ meleePressed: true })
+  step({}, ticks(0.3))
+  expect(events.filter(event => event.type === 'melee')).toHaveLength(2)
+  expect(arena.movement.position.z).toBeGreaterThan(-0.61)
+  expect(arena.targets[0].health.value).toBe(100)
+})
+
+it('charges a deliberately held plunge after slash recovery, even if the tap buffer expired', () => {
+  const { arena, events, step } = pilot(vec(0.8, 0, 0), [], vec(0, 12, 0))
+  step({ meleePressed: true })
+  step({}, 2)
+  step({ meleePressed: true, melee: true })
+  step({ melee: true }, ticks(0.8))
+  expect(arena.movement.mode).toBe('Plunge')
+  expect(events.filter(event => event.type === 'telegraph' && event.attack === 'heavy')).toHaveLength(1)
+})

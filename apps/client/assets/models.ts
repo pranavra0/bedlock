@@ -1,34 +1,31 @@
 import {
-  Box3, DataTexture, Group, Mesh, MeshStandardMaterial, MeshToonMaterial, NearestFilter, RedFormat, Vector3,
+  Box3, Group, Mesh, MeshStandardMaterial, Vector3,
   type Object3D, type SkinnedMesh,
 } from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
+import { CelMaterial } from '../environment/materials'
 import type { PilotWeapon } from '../../../packages/content/weapons/pilot'
 
 const loader = new GLTFLoader()
 const models = new Map<string, GLTF>()
-const ramp = new DataTexture(new Uint8Array([74, 139, 200, 245]), 4, 1, RedFormat)
-ramp.magFilter = ramp.minFilter = NearestFilter
-ramp.needsUpdate = true
-
 const filenames = ['pilot', 'hair', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'capsule', 'credits', 'health',
-  'support', 'mech-george']
+  'support', 'chimney', 'switchhouse', 'mech-george']
 
 export async function loadModels() {
   await Promise.all(filenames.map(async name => {
     const asset = await loader.loadAsync(import.meta.env.BASE_URL + 'models/' + name + '.glb')
-    const palette = new Map<MeshStandardMaterial, MeshToonMaterial>()
+    const palette = new Map<MeshStandardMaterial, CelMaterial>()
     asset.scene.traverse(node => {
       if (!(node instanceof Mesh)) return
       const toon = (source: MeshStandardMaterial) => {
         let material = palette.get(source)
         if (!material) {
-          material = new MeshToonMaterial({
-            name: source.name, color: source.color, map: source.map, gradientMap: ramp, side: source.side,
-            transparent: source.transparent, alphaTest: source.alphaTest,
+          material = new CelMaterial({
+            name: source.name, color: source.color, map: source.map, vertexColors: source.vertexColors, side: source.side,
+            transparent: source.transparent, alphaTest: source.alphaTest, opacity: source.opacity,
             emissive: source.emissive, emissiveIntensity: source.emissiveIntensity, emissiveMap: source.emissiveMap,
-          })
+          }, ['support', 'chimney', 'switchhouse'].includes(name) ? 0.18 : 1)
           palette.set(source, material)
         }
         return material

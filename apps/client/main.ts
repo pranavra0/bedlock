@@ -18,6 +18,7 @@ import { GameAudio } from './audio'
 import { FollowCamera } from './camera'
 import { CombatView } from './combat-view'
 import { buildFlightYard, addYardModules } from './environment/flight-yard'
+import { reviewView } from './environment/lookdev'
 import { makeStage } from './environment/stage'
 import { FlightView } from './flight-view'
 import { Input } from './input'
@@ -37,6 +38,7 @@ const search = new URL(location.href).searchParams
 
 async function start() {
   await Promise.all([RAPIER.init(), loadModels()])
+  const review = import.meta.env.DEV ? reviewView(search.get('lookdev')) : undefined
   const stage = makeStage(canvas, buildFlightYard, [0, 0, 0])
   const { scene, renderer } = stage
   addYardModules(scene)
@@ -221,6 +223,10 @@ async function start() {
       if (event.type === 'shot') mechView.event('shot')
       if (event.type === 'melee') mechView.event('melee')
     }
+    if (own && phase !== 'predicted' && event.type === 'hit' && event.melee && arena.role === 'pilot') {
+      runner.confirmMelee()
+      if (input.locked && !spectating && !input.aiming) camera.confirmMelee()
+    }
     if (own && event.type === 'hurt') {
       if (arena.role !== 'mech') runner.hurt()
     }
@@ -253,6 +259,7 @@ async function start() {
     skipElapsed = true
     events.length = 0
     runner.resetCombatPose()
+    mechView.hide()
     effects.setArena(next, next === range)
     hud.setArena(next, Boolean(connection))
     death.update(arena, false)
@@ -494,9 +501,16 @@ async function start() {
   resize()
   switchArena(range)
   resetJoin()
+  if (review) {
+    connection = MatchConnection.practiceBattle(handlers(), 'pilot')
+    if (connection.arena) switchArena(connection.arena)
+    input.yaw = review.yaw
+    element('compass').hidden = element('player-hud').hidden = true
+  }
 
   let last = performance.now()
   let lastHud = last
+  let reviewFramed = false
   renderer.setAnimationLoop(now => {
     const elapsed = skipElapsed ? 0 : Math.min(0.15, Math.max(0, (now - last) / 1000))
     skipElapsed = false
@@ -509,7 +523,7 @@ async function start() {
     const dead = arena.player.dead
     const simulate = connection?.isSolo ? Boolean(selecting || (live || boss) && (input.locked || dead))
       : Boolean(connection?.arena || practice && (input.locked || dead))
-    const blend = simulate ? clock.advance(elapsed, () => {
+    const blend = simulate && !review ? clock.advance(elapsed, () => {
       previous.copy(current)
       const command = { movement: input.sample(), combat: input.sampleCombat(), aim: input.sampleAim() }
       if (connection) connection.step(command, input.locked && !watching)
@@ -529,21 +543,30 @@ async function start() {
     const weapon = activeSlot(arena.arsenal).weapon
     const aim = camera.update(rendered, arena, input, elapsed, weapon)
     if (spectating) camera.spectate(spectating, arena, elapsed)
+    let viewElapsed = elapsed
+    if (review) {
+      viewElapsed = reviewFramed ? 0 : 1
+      reviewFramed = true
+      review.frame(camera.view)
+      rendered.fromArray(review.pilot)
+    }
     const m = arena.movement
     const rocket = m.rocket
     const alive = !arena.player.dead
     if (arena.role === 'mech') {
-      runner.setVisible(false)
+      runner.visible(false)
       mechView.update({ position: rendered, velocity: m.velocity, aim: arena.aimInput, health: arena.player.value,
         maxHealth: arena.player.max }, elapsed)
     } else {
-      runner.setVisible(true)
+      if (mechView.root.visible) mechView.hide()
+      runner.visible(true)
       runner.setWeapon(weapon)
-      runner.update(rendered, { height: m.height, velocity: m.velocity, grounded: m.grounded, boost: rocket.direction,
-        plunging: rocket.plunge > 0 }, input.yaw, aim, elapsed, alive, arena.reloadRemaining > 0, arena.chargingMelee,
+      runner.update(rendered, { height: m.height, velocity: m.velocity, grounded: review?.grounded ?? m.grounded,
+        boost: rocket.direction,
+        plunging: rocket.plunge > 0 }, input.yaw, aim, viewElapsed, alive, arena.reloadRemaining > 0, arena.chargingMelee,
       m.grounded ? rendered : groundAt(rendered), input.aiming, groundAt)
     }
-    opponents.update(remote, camera.view.quaternion, elapsed, groundAt)
+    opponents.update(remote, camera.view.quaternion, viewElapsed, groundAt)
     effects.update(elapsed, camera.view.quaternion, blend)
     field.update(state?.pickups ?? [], state?.supplies ?? [], remote,
       arena.arsenal.projectiles, now, elapsed, camera.view.quaternion)
@@ -552,11 +575,11 @@ async function start() {
     field.routes(debugVisible && showRoutes ? state?.bots : undefined)
     if (debugVisible) text(element('debug-match'), `Seed ${options?.seed} · ${options?.difficulty} · ${connection?.speed}×`)
 
-    const gameplay = (live || boss || practice) && alive && input.locked && !spectating
+    const gameplay = !review && (live || boss || practice) && alive && input.locked && !spectating
     hud.visible(Boolean(gameplay), arena.role === 'mech')
     element('game').dataset.spectating = String(Boolean(spectating))
     element('pilot-round').hidden = !(live || selecting) || (!input.locked && !dead && !selecting)
-    element('boss-hud').hidden = !boss
+    element('boss-hud').hidden = !boss || Boolean(review)
     if (boss && state) {
       const mech = connection?.operators.find(player => player.id === state.candidate)
       const remaining = Math.ceil(state.remaining)
@@ -581,7 +604,7 @@ async function start() {
       text(element('boss-label'), mech ? `${pilotName(mech.seat, mech.id, arena.id)} · MECH` : 'MECH')
     }
     death.update(arena, Boolean(live || boss || practice), live ? connection?.credits : undefined, deathKiller)
-    pause.hidden = (input.locked || !death.panel.hidden) && priorStatus !== 'finished'
+    pause.hidden = Boolean(review) || (input.locked || !death.panel.hidden) && priorStatus !== 'finished'
     hud.animate(now, camera.view.fov, canvas.clientHeight, spectating?.aim.yaw ?? input.yaw, input.aiming, weapon)
     audio.updateBoost(Boolean(input.locked && alive && rocket.boosting && !spectating && (live || practice)))
     if (now - lastHud > 42) {
@@ -593,7 +616,7 @@ async function start() {
       }
       lastHud = now
     }
-    stage.render(camera.view, now)
+    stage.render(camera.view)
   })
 }
 

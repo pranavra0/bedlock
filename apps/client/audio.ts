@@ -74,6 +74,9 @@ export class GameAudio {
         this.play('reload', point, listener, facing, 0.23, event.phase === 'start' ? 0.83 : 1)
         break
       case 'melee': this.play('sword', point, listener, facing, 0.37, event.heavy ? 0.75 : 1.15); break
+      case 'hit':
+        if (event.melee) this.play('impact', point, listener, facing, 0.62, event.killed ? 0.83 : 1.13)
+        break
       case 'footstep': this.play('footstep', point, listener, facing, event.heavy ? 0.34 : 0.13, event.heavy ? 0.58 : 1); break
       case 'land': this.play('land', point, listener, facing, 0.24); break
       case 'boost': this.play('boost', point, listener, facing, 0.27); break

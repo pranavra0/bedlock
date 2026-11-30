@@ -29,7 +29,10 @@ export const pilotWeapons = {
 export type PilotWeapon = keyof typeof pilotWeapons
 export type SecondaryWeapon = Exclude<PilotWeapon, 'rifle'>
 export const rocketTuning = { speed: 28, radius: 3, sweepRadius: 0.12, selfScale: 0.45, impulse: 9 }
-export const swordTuning = { damage: 30, reach: 2, repeat: 0.55, windup: 0.25, radius: 2.6, plungeDamage: 60 }
+export const swordTuning = {
+  damage: 30, reach: 2.7, sweepRadius: 0.34, halfArc: 0.94, active: 0.115, buffer: 0.18,
+  lunge: 0.095, lungeTicks: 4, repeat: 0.55, windup: 0.25, radius: 2.6, plungeDamage: 60,
+}
 
 export const secondaryWeapons = ['smg', 'shotgun', 'precision', 'launcher'] as const satisfies readonly SecondaryWeapon[]
 export const isSecondaryWeapon = (weapon: unknown): weapon is SecondaryWeapon =>

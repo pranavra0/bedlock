@@ -66,6 +66,7 @@ interface Peer {
 }
 
 const artifacts = process.env.BEDLOCK_PLAYTEST_DIR
+const video = process.env.BEDLOCK_PLAYTEST_VIDEO
 const quality = process.env.BEDLOCK_PLAYTEST_QUALITY ?? 'medium'
 const size = { width: 1152, height: 720 }
 const errors: string[] = []
@@ -123,11 +124,12 @@ const browser = await chromium.launch({
   executablePath: process.env.BEDLOCK_CHROMIUM,
   args: ['--enable-webgl', '--ignore-gpu-blocklist', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 })
+const context = await browser.newContext({ viewport: size, recordVideo: video ? { dir: video, size } : undefined })
 const peers: Peer[] = []
 let drive: ReturnType<typeof setInterval> | undefined
 
 try {
-  const page = await browser.newPage({ viewport: size })
+  const page = await context.newPage()
   page.setDefaultTimeout(18000)
   page.on('pageerror', error => { errors.push(error.message); console.error('Browser page error', error.message) })
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
@@ -223,6 +225,17 @@ try {
   await page.locator('#aim-hud').waitFor()
   await page.waitForTimeout(350)
   await capture(page, 'practice-ground')
+  await page.keyboard.down('w')
+  try {
+    await page.waitForTimeout(1030)
+    await page.keyboard.press('f')
+    await waitText(page, '#hit-damage', '30', 4000)
+    await capture(page, 'melee-contact')
+  } finally { await page.keyboard.up('w') }
+  await unlocked(page)
+  await page.locator('#reset-range').click()
+  await page.locator('#play').click()
+  await locked(page)
   await page.evaluate(() => document.dispatchEvent(new MouseEvent('mousemove', { movementY: -174 })))
   await capture(page, 'practice-upward')
   await page.evaluate(() => document.dispatchEvent(new MouseEvent('mousemove', { movementY: 174 })))
@@ -264,7 +277,7 @@ try {
   await page.locator('#leave-match').click()
   assert.deepEqual(gameRequests, [])
   page.off('request', record)
-  console.log('Chromium solo FFA-to-mech results, bot spectating, both immediate mech practice roles, and range inputs passed offline.')
+  console.log('Chromium solo FFA-to-mech results, bot spectating, both immediate mech practice roles, a confirmed sword hit, and range inputs passed offline.')
 
   await page.locator('#join-match').click()
   await waitText(page, '#lobby-status', '1 / 8')
@@ -374,6 +387,7 @@ try {
   console.log('Chromium plus seven Colyseus peers passed at 120 ms simulated RTT. Shared loot and ranking, private credits, death purchase, respawn, selection and rematch agreed.')
 } finally {
   if (drive) clearInterval(drive)
+  await context.close()
   await browser.close()
   await Promise.allSettled(peers.map(peer => peer.room.leave()))
   await vite.close()

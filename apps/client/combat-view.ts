@@ -1,5 +1,5 @@
 import {
-  BoxGeometry, ConeGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, OctahedronGeometry, type BufferGeometry,
+  BoxGeometry, BufferGeometry, ConeGeometry, DoubleSide, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, OctahedronGeometry,
   Quaternion, RingGeometry, Scene, Vector3,
 } from 'three'
 import type { CombatArena, CombatEvent } from '../../packages/shared/combat/arena'
@@ -15,6 +15,31 @@ const ring = new RingGeometry(0.92, 1, 32)
 const mechRocketBody = new ConeGeometry(0.16, 0.62, 7)
 const mechRocketMaterial = new MeshBasicMaterial({ color: 0xffd49b })
 const mechRocketFlame = new MeshBasicMaterial({ color: 0xff7947 })
+const forward = new Vector3(0, 0, -1)
+
+const burst = new BufferGeometry()
+const spokes = [1, 0.34, 0.79, 0.27, 0.63, 0.3, 0.91, 0.34, 0.76, 0.28, 0.57, 0.29]
+const burstVertices: number[] = []
+for (let index = 0; index < spokes.length; index++) {
+  burstVertices.push(0, 0, 0)
+  for (const point of [index, (index + 1) % spokes.length]) {
+    const angle = point * Math.PI * 2 / spokes.length
+    burstVertices.push(Math.cos(angle) * spokes[point], Math.sin(angle) * spokes[point], 0)
+  }
+}
+burst.setAttribute('position', new Float32BufferAttribute(burstVertices, 3))
+
+const crescent = new RingGeometry(0.73, 1, 17, 1, -Math.PI * 0.5 - 0.92, 1.84)
+const arc = crescent.attributes.position
+for (let i = 0; i < arc.count; i++) {
+  const angle = Math.atan2(arc.getX(i), -arc.getY(i))
+  const radius = Math.hypot(arc.getX(i), arc.getY(i))
+  const taper = 1 - Math.pow(Math.abs(angle) / 0.93, 1.5)
+  const r = 1 - (1 - radius) * taper
+  arc.setXYZ(i, Math.sin(angle) * r, 0, -Math.cos(angle) * r)
+}
+crescent.computeBoundingSphere()
+
 const up = new Vector3(0, 1, 0)
 const barMaterial = new MeshBasicMaterial({ color: 0x18182b })
 class Pulse {
@@ -22,6 +47,8 @@ class Pulse {
   private duration = 1
   private opacity = 1
   private growth = 0
+  private billboard = false
+  private justShown = false
   private readonly mesh = new Mesh<BufferGeometry, MeshBasicMaterial>(box, new MeshBasicMaterial({
     transparent: true, depthWrite: false, fog: false, side: DoubleSide,
   }))
@@ -59,6 +86,26 @@ class Pulse {
     this.show(color, duration, 0.85, radius)
   }
 
+  slash(from: Vec3, to: Vec3) {
+    const axis = this.direction.copy(to).sub(from)
+    const reach = axis.length()
+    if (reach < 0.52) return
+    this.mesh.geometry = crescent
+    this.mesh.position.copy(from)
+    this.mesh.scale.setScalar(reach * 0.83)
+    this.mesh.quaternion.setFromUnitVectors(forward, axis.normalize())
+    this.mesh.rotateZ(0.23)
+    this.show(0xffeccb, 0.145, 0.84)
+  }
+
+  hitStar(point: Vec3, color: number, size: number, duration: number) {
+    this.mesh.geometry = burst
+    this.mesh.position.copy(point)
+    this.mesh.scale.setScalar(size * 0.57)
+    this.show(color, duration, 1, size)
+    this.billboard = true
+  }
+
   hide() { this.mesh.visible = false }
 
   private show(color: number, duration: number, opacity = 1, growth = 0) {
@@ -67,10 +114,21 @@ class Pulse {
     this.mesh.visible = true
     this.life = this.duration = duration
     this.growth = growth
+    this.billboard = false
+    this.justShown = true
   }
 
-  update(elapsed: number) {
+  update(elapsed: number, camera: Quaternion) {
     if (!this.mesh.visible) return
+    if (this.billboard) {
+      this.mesh.quaternion.copy(camera)
+      this.mesh.rotateZ(Math.PI * 0.13)
+    }
+    // Combat events are delivered before this update. Render newly shown pulses once at full strength.
+    if (this.justShown) {
+      this.justShown = false
+      return
+    }
     this.life -= elapsed
     this.mesh.visible = this.life > 0
     const fraction = Math.max(0, this.life / this.duration)
@@ -169,8 +227,18 @@ export class CombatView {
         if (phase !== 'confirmed') this.pulse().flash(event.from, 0xffc373, own ? 0.115 : 0.15, 0.074)
         break
       }
+      case 'melee':
+        if (!event.heavy) this.pulse().slash(event.from, event.to)
+        else if (event.to.y < event.from.y - 0.4) {
+          this.pulse().hitStar(plus(event.to, vec(0, 0.24)), 0xf2b878, 1.1, 0.21)
+          this.pulse().wave(event.to, 1.8, 0xffedc9, 0.24)
+        }
+        break
       case 'hit':
-        this.pulse().flash(event.point, event.headshot ? 0xffbf64 : 0xc7fff6, event.killed ? 0.28 : 0.14, 0.16)
+        if (event.melee) {
+          this.pulse().hitStar(event.point, 0xe69c4f, event.killed ? 0.92 : 0.68, 0.22)
+          this.pulse().hitStar(event.point, 0xfff0cc, 0.42, 0.135)
+        } else this.pulse().flash(event.point, event.headshot ? 0xffbf64 : 0xc7fff6, event.killed ? 0.28 : 0.14, 0.16)
         break
       case 'area':
         this.pulse().wave(event.point, event.radius, 0xe5cfa9, event.authoritative ? 0.48 : 1.14)
@@ -206,7 +274,7 @@ export class CombatView {
   update(elapsed: number, cameraRotation: Quaternion, blend: number) {
     const { arena } = this
     if (this.training) for (const target of this.targets) target.update(cameraRotation, blend, arena.tick, elapsed, plus(arena.movement.position, vec(0, 1.35)))
-    for (const pulse of this.pulses) pulse.update(elapsed)
+    for (const pulse of this.pulses) pulse.update(elapsed, cameraRotation)
     for (let index = this.mechRockets.length - 1; index >= 0; index--) {
       const rocket = this.mechRockets[index]
       rocket.elapsed += elapsed

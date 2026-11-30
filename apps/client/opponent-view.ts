@@ -41,13 +41,13 @@ class OpponentView {
       this.runner.resetCombatPose()
     }
     if (operator.role === 'mech') {
-      this.runner.setVisible(false)
+      this.runner.visible(false)
       this.mech ??= new MechView(this.scene)
       this.mech.update(operator, elapsed)
     } else {
       this.mech?.dispose()
       this.mech = undefined
-      this.runner.setVisible(true)
+      this.runner.visible(true)
       this.runner.setWeapon(operator.weapon)
       this.runner.update(position, operator, aim.yaw, direction, elapsed, alive, operator.reloading, operator.charging, ground)
     }

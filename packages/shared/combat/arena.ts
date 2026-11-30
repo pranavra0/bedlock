@@ -74,6 +74,12 @@ export interface ArenaOptions {
   onDamaged?: (damage: Damage, amount: number) => void
 }
 
+interface SwordSwing {
+  start: number
+  direction: Vec3
+  struck: string[]
+}
+
 export interface ArenaState {
   tick: number
   movement: MovementState
@@ -87,6 +93,8 @@ export interface ArenaState {
   fireAt: number
   fireBufferedUntil: number
   meleeAt: number
+  meleeBufferedUntil: number
+  swordSwing?: SwordSwing
   meleeSince: number
   meleeConsumed: boolean
   shots: number
@@ -101,7 +109,7 @@ export type CombatEvent =
   | { type: 'shot'; from: Vec3; to: Vec3; source: string; surface: boolean; weapon: PilotWeapon }
   | { type: 'melee'; from: Vec3; to: Vec3; source: string; heavy: boolean }
   | { type: 'mechRocket'; from: Vec3; to: Vec3; duration: number }
-  | { type: 'hit'; point: Vec3; headshot: boolean; killed: boolean; amount: number; target: string }
+  | { type: 'hit'; point: Vec3; headshot: boolean; killed: boolean; amount: number; target: string; melee?: boolean }
   | { type: 'hurt'; from: Vec3; amount: number }
   | { type: 'telegraph'; from: Vec3; source: string; attack: 'rifle' | 'melee' | 'heavy' }
   | { type: 'impact' | 'death' | 'respawn' | 'boost' | 'land'; point: Vec3 }
@@ -116,7 +124,9 @@ const playerHead = new RAPIER.Cuboid(0.205, 0.2, 0.205)
 const mechBody = new RAPIER.Cuboid(2.05, 3.15, 1.65)
 const mechCannonShape = new RAPIER.Ball(0.28)
 const rocketShape = new RAPIER.Ball(rocketTuning.sweepRadius)
-const swordShape = new RAPIER.Ball(0.17)
+const swordShape = new RAPIER.Ball(swordTuning.sweepRadius)
+const slashAngles = Array.from({ length: 9 }, (_, index) => (index / 4 - 1) * swordTuning.halfArc)
+  .map(angle => ({ sin: Math.sin(angle), cos: Math.cos(angle) }))
 const still = vec()
 
 export class CombatArena {
@@ -139,7 +149,8 @@ export class CombatArena {
   private stride = 0
   private impactAt = 0
   arsenal = freshArsenal()
-  private slashing = false
+  private meleeBufferedUntil = 0
+  private swordSwing?: SwordSwing
   spawnProtectedUntil = 0
   killer?: string
   role: 'pilot' | 'mech' = 'pilot'
@@ -196,13 +207,15 @@ export class CombatArena {
       tick: this.tick, movement: this.movement.getSnapshot(), aim: { ...this.aim }, aimRig: this.aimRig.snapshot(),
       vitals: this.player.snapshot(), kills: this.kills, deaths: this.deaths, recoil: this.recoil, revision: this.revision,
       fireAt: this.fireAt, fireBufferedUntil: this.fireBufferedUntil, meleeAt: this.meleeAt,
+      meleeBufferedUntil: this.meleeBufferedUntil,
+      swordSwing: this.swordSwing && { ...this.swordSwing, struck: [...this.swordSwing.struck] },
       meleeSince: this.meleeSince, meleeConsumed: this.meleeConsumed, shots: this.shots, stride: this.stride,
       arsenal: copyArsenal(this.arsenal), spawnProtectedUntil: this.spawnProtectedUntil, killer: this.killer, role: this.role,
     }
   }
 
   restore(state: ArenaState) {
-    const { tick, movement, aim, aimRig, vitals, arsenal, killer, role, ...combat } = state
+    const { tick, movement, aim, aimRig, vitals, arsenal, killer, role, swordSwing, meleeBufferedUntil, ...combat } = state
     this.tick = tick
     this.setRole(role ?? 'pilot')
     this.movement.restoreSnapshot(movement)
@@ -211,7 +224,8 @@ export class CombatArena {
     this.player.restore(vitals)
     this.arsenal = copyArsenal(arsenal)
     this.killer = killer
-    this.slashing = false
+    this.swordSwing = swordSwing && { ...swordSwing, struck: [...swordSwing.struck] }
+    this.meleeBufferedUntil = meleeBufferedUntil ?? 0
     Object.assign(this, combat)
   }
 
@@ -231,9 +245,9 @@ export class CombatArena {
   dispose() { this.world.free() }
 
   clearBufferedInput() {
-    this.meleeSince = this.fireBufferedUntil = 0
+    this.meleeSince = this.meleeBufferedUntil = this.fireBufferedUntil = 0
     this.meleeConsumed = false
-    this.slashing = false
+    this.swordSwing = undefined
   }
 
   resetRange() {
@@ -290,9 +304,12 @@ export class CombatArena {
     const grounded = m.grounded
     const mode = m.mode
     const movement = { ...input.movement, facing: facingOf(this.aim.yaw), pitch: this.aim.pitch }
-    this.prepareSword(combat)
+    if (this.role === 'pilot') this.prepareSword(combat)
+    const swing = this.swordSwing
+    const lunge = swing && this.tick - swing.start < swordTuning.lungeTicks
+      ? scale(unit(flat(swing.direction)), swordTuning.lunge * (grounded ? 1 : 0.72)) : undefined
     const before = m.position
-    m.step(movement)
+    m.step(movement, lunge)
     if (m.position.y < -10) {
       this.applyDamage({ source: 'fall', target: this.id, amount: this.player.max,
         damageType: 'true', delivery: 'environment' })
@@ -328,13 +345,15 @@ export class CombatArena {
 
   private prepareSword(input: CombatInput) {
     const m = this.movement
-    this.slashing = false
+    if (this.swordSwing && this.tick >= this.swordSwing.start + ticks(swordTuning.active)) this.swordSwing = undefined
     if (!input.melee) this.meleeConsumed = false
+    if (input.meleePressed) this.meleeBufferedUntil = this.tick + ticks(swordTuning.buffer)
     if (this.tick < this.meleeAt || m.rocket.plunge > 0 || m.rocket.recovery > 0) return
-    if (this.meleeSince === 0 && (input.meleePressed || input.melee && !this.meleeConsumed)) {
+    if (!this.meleeSince) {
+      if (this.meleeBufferedUntil < this.tick && !(input.melee && !this.meleeConsumed)) return
+      this.meleeBufferedUntil = 0
       this.meleeSince = this.tick
     }
-    if (!this.meleeSince) return
     if (input.melee && !m.grounded) {
       if (this.tick - this.meleeSince < ticks(swordTuning.windup)) return
       if (m.startPlunge()) {
@@ -349,7 +368,10 @@ export class CombatArena {
     this.meleeAt = this.tick + ticks(swordTuning.repeat)
     this.meleeConsumed = input.melee
     m.swordBrake()
-    this.slashing = true
+    const verticalLimit = m.grounded ? 0.42 : 0.92
+    const pitch = clamp(this.aim.pitch, -verticalLimit, verticalLimit)
+    const direction = plus(scale(facingOf(this.aim.yaw), Math.cos(pitch)), vec(0, Math.sin(pitch)))
+    this.swordSwing = { start: this.tick, direction, struck: [] }
   }
 
   private resolvePilotCombat(input: CombatInput, arsenal: PilotCombatState) {
@@ -370,8 +392,10 @@ export class CombatArena {
     } else if (input.switchWeapon) switchSlot(arsenal, now)
     slot = activeSlot(arsenal)
     if (this.movement.plunged) this.pilotPlunge(point)
-    if (this.slashing) this.pilotSlash(point)
-    if (this.slashing || this.meleeSince || this.movement.rocket.plunge > 0 || this.movement.rocket.recovery > 0) return
+    if (this.swordSwing) this.pilotSlash(point, this.swordSwing)
+    // Slashes and melee windup can overlap gunfire. Only a rocket plunge locks
+    // the weapon, since that attack owns the pilot's full movement/action.
+    if (this.movement.rocket.plunge > 0 || this.movement.rocket.recovery > 0) return
 
     if (input.fire) this.fireBufferedUntil = now + ticks(0.08)
     const firing = this.fireBufferedUntil >= now
@@ -389,28 +413,44 @@ export class CombatArena {
     }
   }
 
-  private pilotSlash(origin: Vec3) {
-    const { direction } = this.aimRig.pose(this.movement, this.movement.position, this.aim, this.recoil)
-    const reach = swordTuning.reach
-    const targets = this.combatTargets()
-    const struck = new Set<string>()
-    // Sweep a thick blade across the aim arc. Geometry wins ties with the blade.
-    for (let index = -4; index <= 4; index++) {
-      const angle = index * Math.PI / 24
-      const ray = vec(direction.x * Math.cos(angle) + direction.z * Math.sin(angle), direction.y,
-        direction.z * Math.cos(angle) - direction.x * Math.sin(angle))
+  private pilotSlash(origin: Vec3, swing: SwordSwing) {
+    const { reach } = swordTuning
+    const targets = this.combatTargets().filter(target => !target.health.dead && !swing.struck.includes(target.id)
+      && length(flat(minus(target.position, origin))) <= reach + (target.mech ? 2.6 : 0.85)
+      && (!target.peer || this.tick >= target.peer.spawnProtectedUntil)
+      && (!this.options.canDamage || this.options.canDamage(this.id, target.id))
+      && this.visible(origin, target.strikeOrigin))
+    let direction = swing.direction
+    let best = 0.91
+    // A small pull inside the frontal cone helps connect during a fast pass.
+    // It changes the blade aim only. The lunge follows the same input on both peers.
+    for (const target of targets) {
+      const offset = minus(target.strikeOrigin, origin)
+      if (length(offset) > reach + 0.45) continue
+      const towards = unit(offset)
+      const alignment = dot(swing.direction, towards)
+      if (alignment <= best) continue
+      best = alignment
+      direction = unit(plus(scale(swing.direction, 0.68), scale(towards, 0.32)))
+    }
+    if (this.tick === swing.start) {
+      this.emit({ type: 'melee', from: origin, to: plus(origin, scale(direction, this.wallDistance(origin, direction, reach))),
+        source: this.id, heavy: false })
+    }
+    if (!targets.length) return
+    for (const { sin, cos } of slashAngles) {
+      const ray = vec(direction.x * cos + direction.z * sin, direction.y, direction.z * cos - direction.x * sin)
       const wall = this.world.castShape(origin, upright, ray, swordShape, 0, reach, true,
         undefined, undefined, this.movement.collider)
       for (const target of targets) {
-        if (target.health.dead || struck.has(target.id) || !this.visible(origin, target.strikeOrigin)) continue
-        if (this.sweepTarget(swordShape, origin, ray, target, wall?.time_of_impact ?? reach) === undefined) continue
-        struck.add(target.id)
-        this.applyDamage({ source: this.id, target: target.id, point: target.strikeOrigin,
+        if (swing.struck.includes(target.id) || target.health.dead) continue
+        const impact = this.sweepTarget(swordShape, origin, ray, target, reach)
+        if (impact === undefined || wall && impact >= wall.time_of_impact) continue
+        this.applyDamage({ source: this.id, target: target.id, point: plus(origin, scale(ray, impact)),
           amount: swordTuning.damage, damageType: 'true', delivery: 'melee' })
+        swing.struck.push(target.id)
       }
     }
-    this.emit({ type: 'melee', from: origin, to: plus(origin, scale(direction, this.wallDistance(origin, direction, reach))),
-      source: this.id, heavy: false })
   }
 
   private pilotPlunge(chest: Vec3) {
@@ -628,11 +668,11 @@ export class CombatArena {
     const killed = vitals.dead
     if (target?.structure) {
       target.structure.damaged(damage)
-      this.emit({ type: 'hit', point, headshot: false, killed, amount, target: damage.target })
+      this.emit({ type: 'hit', point, headshot: false, killed, amount, target: damage.target, ...(damage.delivery === 'melee' && { melee: true }) })
       return
     }
     if (playerDealt) {
-      this.emit({ type: 'hit', point, headshot: Boolean(damage.headshot), killed, amount, target: damage.target })
+      this.emit({ type: 'hit', point, headshot: Boolean(damage.headshot), killed, amount, target: damage.target, ...(damage.delivery === 'melee' && { melee: true }) })
       if (killed) this.kills++
     }
     if (target instanceof TargetDummy && killed) this.cancelStrike(target)

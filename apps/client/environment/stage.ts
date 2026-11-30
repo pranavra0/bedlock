@@ -1,5 +1,5 @@
 import {
-  AmbientLight, DepthTexture, DirectionalLight, FogExp2, Group, Matrix4, MeshDepthMaterial, OrthographicCamera, RedFormat,
+  DepthTexture, FogExp2, Group, Matrix4, MeshDepthMaterial, OrthographicCamera, RedFormat,
   Scene, UnsignedIntType, Vector3, WebGLRenderer, WebGLRenderTarget, type Camera,
 } from 'three'
 import { addAtmosphere } from './atmosphere'
@@ -33,12 +33,8 @@ export function makeStage(canvas: HTMLCanvasElement, build: (kit: EnvironmentKit
 
   const scene = new Scene()
   scene.fog = new FogExp2(palette.skyHorizon, style.fog.actorDensity)
-  const materials = new EnvironmentMaterials()
-  scene.add(new AmbientLight(palette.rim, 0.92))
-  const sun = new DirectionalLight(palette.sun, 1.65)
-  sun.position.copy(materials.atmosphere.uSun.value)
-  scene.add(sun)
-
+  const materials = new EnvironmentMaterials(import.meta.env.DEV
+    && new URLSearchParams(location.search).get('light') === 'soft')
   const root = new Group()
   const kit = new EnvironmentKit(root, materials)
   build(kit)
@@ -54,7 +50,7 @@ export function makeStage(canvas: HTMLCanvasElement, build: (kit: EnvironmentKit
     scene,
     renderer,
     resize(width: number, height: number) { renderer.setSize(width, height, false) },
-    render(camera: Camera, _now: number) {
+    render(camera: Camera) {
       atmosphere.update(camera)
       renderer.info.reset()
       renderer.render(scene, camera)

@@ -16,10 +16,10 @@ Current implementation covers P0–P3 and the pilot portion of P4. The four-minu
 | Perspective | Over-the-shoulder third person |
 | Progression | Collect upgrade chips, earn credits, equip secondary weapons |
 | Objective | Earn the mech, survive its assault or defeat it with the other pilots |
-| Art direction | Minimal stylized anime-industrial science fiction, cel shading and atmospheric scale |
+| Art direction | Hard two-tone anime shading, fashionable pilots and immense ruined industrial infrastructure |
 | Distribution | Free browser game; no persistent power progression |
 
-Each player controls a small, agile android accompanied by a floating weapon drone. Rocket propulsion, shooting, sword attacks and terrain interaction are the core verbs. During the first phase, players compete for upgrades and weapons in a shared arena. The most upgraded player becomes a giant piloted mech for a timed finale; everyone else becomes a team trying to destroy it.
+Each player controls a small, agile pilot accompanied by a floating weapon drone. Rocket propulsion, shooting, sword attacks and terrain interaction are the core verbs. During the first phase, players compete for upgrades and weapons in a shared arena. The most upgraded player becomes a giant piloted mech for a timed finale; everyone else becomes a team trying to destroy it.
 
 This is an independently implemented spiritual successor to SideArms, not an official revival. Do not copy proprietary code, meshes, textures, sounds, names, maps or UI artwork. Retain Bedlock as the working name until a separate naming decision is made.
 
@@ -152,9 +152,9 @@ Each weapon defines delivery mode, damage, range, fire interval, spread, recoil,
 
 ### 8.3 Sword
 
-Tap: quick close-range arc, initial damage 30, range 2 m, repeat interval 0.55 s. Use a swept volume and line-of-sight check, not a camera-only ray. A target may be struck once per swing. Air tap also performs the movement brake. Hold airborne: after a short 0.25 s windup, dive with downward speed around 25 m/s; impact can hit for up to 60 damage in a small readable radius, with recovery and fuel/velocity limits. Starting values only. A plunge that misses must expose the attacker.
+Tap **F** for a 2.7 m base reach and a 108° swept arc, with a 0.115 s active window and a 0.18 s input buffer. Each victim can take one hit per swing. The 0.55 s repeat interval and 30 damage apply to ground and aerial slashes. A short lunge uses the shared collision solver and the blade can adjust slightly toward exposed frontal targets. Geometry occludes each sweep.
 
-The sword is not a separate class, has no inventory cost and is always available to pilots. Bots and humans use identical validation and attack windows.
+An air tap softens momentum once per airtime. Hold **F** airborne for 0.25 s to plunge at about 30 m/s, with up to 60 damage at the center and falloff inside a 2.6 m radius. Landing commits the pilot to recovery. Bots and players use the same validation. Confirmed hits can hold the attacking pilot's pose briefly and cue an impact star, sound and small camera response while simulation continues.
 
 ## 9. Economy and upgrades
 
@@ -214,13 +214,9 @@ Run deterministic all-bot matches with different seeds and difficulty. Track kil
 
 ## 13. Character and asset direction
 
-One artist-made stylized humanoid/android base mesh, shared skeleton and material set. Small, slightly exaggerated proportions, readable head and hands, simple clothing or armor, modest rocket boots and sword silhouette. Keep the player nimble and approachable rather than a detailed military trooper, bulky cyberpunk hero or generic box robot. Neutral base clothing with one or two color panels. Eight colors or identifiable player accents; no emissive outline on the whole body by default.
+[ART_BIBLE.md](ART_BIBLE.md) governs pilot, gunbot and mech design. Use artist-made, licensed meshes and recognizable garment construction. Preserve the shared skeletal animation and attachment pipeline. A pilot's hair, outerwear and tall boots need to read in motion. The gunbot needs a distinct front and weapon mount. The mech relies on scale, silhouette and attack telegraphs.
 
-The companion drone is a simple floating mechanical object with a distinct weapon attachment and a readable front. A gunbot is an essential part of the pilot silhouette. The mech contrasts with the small pilot: broad simple masses, visible locomotion joints and weapon mounts. It should be exciting through scale, animation and silhouette, not ornamentation.
-
-Asset-first approach: browse artist-made packs from [Quaternius](https://quaternius.com/), [Kenney](https://kenney.nl/assets), [Poly Pizza](https://poly.pizza/) and other compatible libraries. Evaluate the actual preview and rig before choosing a pack. Use Blender only for necessary retargeting, simplification, recolor, attachment bones or export. Quaternius animation packs or Mixamo are candidates for licensed motion clips. Do not ask a coding agent to sculpt detailed characters procedurally or generate a final mesh from text. Use an intentionally simple placeholder until a suitable asset is available.
-
-GLB/glTF is the runtime format. Normalize units, axes, bind poses, material slots, scale and origin. Document asset URLs, author, license, modifications and redistribution conditions in an asset manifest; only commit distributable assets to the public repo. If raw asset redistribution is prohibited, keep it out of Git and provide permitted acquisition instructions. Original game media is reference only.
+Use GLB/glTF for runtime assets. Record original names, licenses and modifications in [ASSETS.md](ASSETS.md).
 
 ## 14. Animation and feedback
 
@@ -230,32 +226,9 @@ Use animation events for cosmetic sound/effects only; actual hit windows, cooldo
 
 ## 15. Environment, lighting and visual rules
 
-Target SideArms' approachable stylization and oversized surroundings, interpreted through the natural daylight and atmospheric depth of the supplied references. Keep the post-cleanup repo's neutral baseline. No return to purple-and-yellow occult art. The world is a simple science-fiction industrial landscape, with a mild anime influence and a sense of openness. Use art direction through geometry, proportions, composition and color before shader tricks.
+[ENVIRONMENT_STYLE.md](ENVIRONMENT_STYLE.md) and [ART_BIBLE.md](ART_BIBLE.md) govern the palette, lighting and environment. Use the shared two-tone response, a single directional key and rim, cached static shadows, illustrated cloud masses and aerial perspective. Compose huge broken structures around the Yard's existing flight and mech routes. Author any collision changes in the shared map descriptors.
 
-### 15.1 Palette and composition
-
-- Neutral concrete, chalky stone, muted steel, dusty olive and ochre earth, charcoal recesses, pale blue sky. Example palette: concrete #B4B4AA, steel #777F82, earth #A79A78, foliage #67795E, shade #555D66, sky #A8C5DD. Tune in a look-development scene; these are not a forced grade.
-- Saturated color belongs to players, pickups, warnings, weapons and the boss; do not saturate the environment uniformly. Use value and shape in addition to hue. Avoid ubiquitous colored trim.
-- Large simple volumes, open sky, long sightlines punctuated by cover and massive distant structures. Detail in selected authored modules, not random vents and neon rectangles on every surface. Distant terrain and architecture should dwarf the pilot and mech.
-
-### 15.2 Rendering
-
-| Element | Approach |
-|---|---|
-| Lighting | One directional sun and restrained ambient fill; 2–3 soft-edged toon bands; grounded contact shadows |
-| Rim | Thin directional light on sun-facing silhouettes; no universal emissive Fresnel halo |
-| Haze | Distance/height-aware fog matching sky; stronger beyond playable range; no loss of combat readability |
-| Outlines | Optional thin toon outline on characters after A/B testing, off on most environment |
-| Sky | Simple gradient or licensed stylized sky; a few large cloud masses, no visual clutter |
-| Surfaces | Flat matte materials, selective vertex variation, lightly weathered broad regions; no noisy high-frequency textures |
-| Post | Neutral grade; selective bloom only if needed for an actual emissive source; grain, vignette, aberration and decorative particles disabled by default |
-| Scale | Instanced distant scenery, layered terrain, haze and silhouette; no gameplay collision outside arena |
-
-The environment uses `EnvironmentKit`, the shared palette and materials, and height-aware atmospheric haze. Imported assets must inherit a common shading treatment while preserving author textures where appropriate. Build with the existing batching system or suitable glTF instancing. Use a single canonical look-dev scene with pilot, drone, mech, terrain, concrete and steel in one view. Inspect several actual gameplay viewpoints, including upward and downward views. Capture comparison screenshots, not just a hero render.
-
-### 15.3 Anti-slop rules
-
-No unnecessary fictional brands or place names, marketing copy, glowing edge strips, arbitrary floating shapes, overdesigned HUD, noisy procedural greeble, thick outlines around everything, aggressive screen effects or gratuitous fantasy lore. No decorative atmosphere that masks threats. Allow tasteful purposeful effects: directional exhaust, sword arc, impact, smoke from damage and clear rocket trails. Keep the UI like a professionally unfinished development build even when the world gains art.
+Use the repeatable practice-battle cameras documented in [README.md](README.md) for lighting comparisons. Use the normal gameplay cameras for route readability, combat and performance checks.
 
 ## 16. Interface and audio
 

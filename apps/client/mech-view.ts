@@ -1,4 +1,4 @@
-import { AnimationMixer, Box3, Group, LoopOnce, Mesh, MeshToonMaterial, Vector3, type Scene, type SkinnedMesh } from 'three'
+import { AnimationMixer, Box3, Group, LoopOnce, Vector3, type Scene, type SkinnedMesh } from 'three'
 import { model, animationClips, fitModel, weaponModel } from './assets/models'
 import type { OperatorState } from '../../packages/shared/match/protocol'
 import { length, flat } from '../../packages/shared/movement/math'
@@ -19,22 +19,13 @@ export class MechView {
   private readonly droneAim = new Vector3()
   private current = ''
   private yaw = 0
+  private time = 0
   private reveal = 0
   private attackUntil = 0
   private gunRecoil = 0
-  private readonly materials: MeshToonMaterial[] = []
 
   constructor(private readonly scene: Scene) {
     this.body = fitModel(model('mech-george', true), 6.4)
-    this.body.traverse(node => {
-      if (!(node instanceof Mesh)) return
-      const cloneMaterial = (material: MeshToonMaterial) => {
-        const copy = material.clone()
-        this.materials.push(copy)
-        return copy
-      }
-      node.material = Array.isArray(node.material) ? node.material.map(cloneMaterial) : cloneMaterial(node.material as MeshToonMaterial)
-    })
     const katana = model('katana')
     const bounds = new Box3().setFromObject(katana, true)
     const bladeHeight = bounds.max.y - bounds.min.y
@@ -64,12 +55,13 @@ export class MechView {
     }
     scene.add(this.root)
     this.play('Idle')
-    this.root.visible = false
+    this.hide()
   }
 
   update(operator: Pick<OperatorState, 'position' | 'velocity' | 'aim' | 'health' | 'maxHealth'>, elapsed: number) {
+    this.time += elapsed
     this.root.position.set(operator.position.x, operator.position.y, operator.position.z)
-    this.root.visible = true
+    this.drone.visible = this.root.visible = true
     this.reveal = Math.min(1, this.reveal + elapsed / 0.82)
     this.root.scale.setScalar(0.02 + 0.98 * this.reveal)
     const speed = length(flat(operator.velocity))
@@ -80,13 +72,13 @@ export class MechView {
       this.play(operator.health <= 0 ? 'Death' : speed > 3.6 ? 'Run' : speed > 0.7 ? 'Walk' : 'Idle')
     }
     this.mixer.update(elapsed)
-    this.body.position.y = Math.sin(performance.now() * 0.0022) * (speed < 0.35 ? 0.015 : 0.045)
+    this.body.position.y = Math.sin(this.time * 2.2) * (speed < 0.35 ? 0.015 : 0.045)
     this.droneMixer.update(elapsed)
     const faceX = -Math.sin(operator.aim.yaw)
     const faceZ = -Math.cos(operator.aim.yaw)
     this.drone.position.set(operator.position.x - faceZ * 2.5, operator.position.y + 4.7,
       operator.position.z + faceX * 2.5)
-    this.drone.position.y += Math.sin(performance.now() * 0.003) * 0.12
+    this.drone.position.y += Math.sin(this.time * 3) * 0.12
     this.droneAim.set(Math.cos(operator.aim.pitch) * faceX, Math.sin(operator.aim.pitch),
       Math.cos(operator.aim.pitch) * faceZ)
     this.drone.quaternion.setFromUnitVectors(this.droneForward, this.droneAim)
@@ -102,14 +94,20 @@ export class MechView {
     }
   }
 
+  hide() {
+    this.drone.visible = this.root.visible = false
+    this.time = this.reveal = this.attackUntil = this.gunRecoil = 0
+  }
+
   dispose() {
     this.mixer.stopAllAction()
     this.droneMixer.stopAllAction()
     this.droneMixer.uncacheRoot(this.droneModel)
     this.scene.remove(this.root)
     this.scene.remove(this.drone)
-    this.drone.traverse(node => { if ((node as SkinnedMesh).isSkinnedMesh) (node as SkinnedMesh).skeleton.dispose() })
-    this.materials.forEach(material => material.dispose())
+    for (const root of [this.root, this.drone]) {
+      root.traverse(node => { if ((node as SkinnedMesh).isSkinnedMesh) (node as SkinnedMesh).skeleton.dispose() })
+    }
   }
 
   private play(name: string) {

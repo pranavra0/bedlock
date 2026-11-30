@@ -156,7 +156,7 @@ export class MovementController {
     return true
   }
 
-  step(input: MovementInput) {
+  step(input: MovementInput, lunge?: Vec3) {
     input = this.validatedInput(input)
     const tuning = this.tuning.rocket
     const rocket = this.rocket
@@ -222,7 +222,8 @@ export class MovementController {
     if (!this.grounded) this.velocity = plus(this.velocity, vec(0, -this.tuning.gravity * TICK))
     if (diving) this.velocity = { ...this.velocity, y: -tuning.plungeSpeed }
     this.capSpeed(tuning.maxSpeed)
-    this.move(scale(this.velocity, TICK), this.grounded, this.grounded || this.velocity.y <= 0)
+    const travel = scale(this.velocity, TICK)
+    this.move(lunge ? plus(travel, lunge) : travel, this.grounded, this.grounded || this.velocity.y <= 0)
     this.capSpeed(tuning.maxSpeed)
     if (!this.grounded && this.coyote > 0 && this.velocity.y > 0 && rocket.boosting) this.airMode = 'Launch'
     if (diving) {
