@@ -4,7 +4,7 @@ import {
 
 export const characterLooks = {
   production: { keyAzimuth: -37, keyElevation: 38, rimAzimuth: 136, rimElevation: 32,
-    threshold: 0.16, fill: 0.40, softness: 0.009, rim: 0.68, specular: 0.72, outline: 1 },
+    threshold: 0.16, fill: 0.34, softness: 0.009, rim: 0.72, specular: 0.78, outline: 0.82 },
   soft: { keyAzimuth: -30, keyElevation: 35, rimAzimuth: 136, rimElevation: 32,
     threshold: 0.07, fill: 0.63, softness: 0.09, rim: 0.24, specular: 0.35, outline: 0.55 },
   hard: { keyAzimuth: -68, keyElevation: 32, rimAzimuth: 116, rimElevation: 24,
@@ -55,7 +55,7 @@ const finishes = {
   faceDetail: { shadow: [1.32, 1.13, 1.12], base: [0, 0, 0],
     light: [1.025, 1.00, 0.98], lift: [0, 0, 0], response: [-0.21, 0.21, 0, 0.18], spec: [1, 0, 0] },
   hair: { shadow: [0.90, 0.85, 1.23], base: [0.008, 0.008, 0.014],
-    light: [1.16, 1.06, 0.99], lift: [0.018, 0.010, 0.008], response: [-0.015, 0, 0.57, 0.19], spec: [0.925, 0.14, 0.55] },
+    light: [1.16, 1.06, 0.99], lift: [0.018, 0.010, 0.008], response: [-0.015, 0, 0.57, 0.19], spec: [0.925, 0.13, 1] },
   suit: { shadow: [0.74, 0.91, 1.18], base: [0.006, 0.008, 0.016],
     light: [1.19, 1.18, 1.13], lift: [0.018, 0.022, 0.024], response: [0.01, 0, 0.62, 0.22], spec: [0.95, 0.059, 0] },
   armor: { shadow: [0.73, 0.89, 1.13], base: [0.007, 0.010, 0.017],
@@ -95,16 +95,17 @@ export const characterLightingGLSL = /* glsl */ `
     float aa = clamp(0.5 * fwidth(incidence), 0.002, 0.055) + uActorBands.z;
     float edgeAt = uActorBands.x + uFinishResponse.x;
     float lit = smoothstep(edgeAt - aa, edgeAt + aa, incidence);
-    vec3 shadow = paint * uFinishShadow * (uActorBands.y + uFinishResponse.y) + uFinishBase;
+    float cameraFill = max(dot(normal, eye), 0.0) * 0.055;
+    vec3 shadow = paint * uFinishShadow * (uActorBands.y + uFinishResponse.y + cameraFill) + uFinishBase;
     vec3 light = paint * uFinishLight + uFinishLift;
 
-    // Hair stretches the highlight vertically across the combed silhouette.
     vec3 halfVector = normalize(uActorKey + eye + vec3(0.0, 0.0001, 0.0));
-    float anisotropy = uFinishSpec.z;
-    vec3 specNormal = normalize(normal * vec3(1.0 - anisotropy, 1.0, 1.0 - anisotropy));
-    float highlight = dot(specNormal, halfVector);
+    float highlight = dot(normal, halfVector);
     float specAA = clamp(0.5 * fwidth(highlight), 0.004, 0.045);
-    float spec = smoothstep(uFinishSpec.x - specAA, uFinishSpec.x + specAA, highlight) * lit
+    float sharpSpec = smoothstep(uFinishSpec.x - specAA, uFinishSpec.x + specAA, highlight);
+    float broadHairSpec = smoothstep(0.16, 0.68, dot(normal, uActorKey))
+      * smoothstep(0.18, 0.76, max(dot(normal, eye), 0.0));
+    float spec = mix(sharpSpec, broadHairSpec, step(0.5, uFinishSpec.z)) * lit
       * smoothstep(0.20, 0.36, abs(dot(normal, eye)));
     light += vec3(1.0, 0.86, 0.75) * spec * uFinishSpec.y * uActorSpecular;
 

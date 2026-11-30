@@ -1,5 +1,5 @@
 import {
-  AnimationMixer, Box3, BufferAttribute, BufferGeometry, CircleGeometry, Color, ConeGeometry, DataTexture, DoubleSide, Group,
+  AnimationClip, AnimationMixer, Box3, BufferAttribute, BufferGeometry, CircleGeometry, Color, ConeGeometry, DataTexture, DoubleSide, Group,
   IcosahedronGeometry, LoopOnce, MathUtils, Mesh, MeshBasicMaterial, Quaternion, Vector3,
   type AnimationAction, type Object3D, type Scene, type SkinnedMesh,
 } from 'three'
@@ -10,10 +10,8 @@ import { CelMaterial } from './environment/materials'
 import { animationClips, model, weaponModel } from './assets/models'
 
 const names = {
-  idle: 'Idle_Loop', run: 'Jog_Fwd_Loop', jump: 'Jump_Start', fall: 'Jump_Loop', land: 'Jump_Land',
-  // Use the upright airborne loop while thrusting; the ninja jump clip pitches
-  // her into a horizontal dive, which reads as a fall instead of controlled flight.
-  boost: 'Jump_Loop',
+  idle: 'Idle_Loop', run: 'Jog_Fwd_Loop', jump: 'Jump_Start', drift: 'Idle_Loop',
+  fall: 'NinjaJump_Idle_Loop', land: 'Jump_Land', boost: 'Jump_Loop',
   slash: 'Sword_Regular_A', slashAlt: 'Sword_Attack', plunge: 'Sword_Dash',
   impact: 'Hit_Chest', death: 'Death01',
 }
@@ -291,7 +289,16 @@ export class Runner {
     const clips = animationClips('pilot')
     this.pilot.rotation.y = Math.PI
     for (const name of Object.keys(names) as Motion[]) {
-      const clip = clips.find(clip => clip.name === names[name])!
+      const source = clips.find(clip => clip.name === names[name])!
+      // The source jump clips bake both a ~90° pelvis pitch and a large pelvis
+      // translation into a rig whose gameplay position is physics authoritative.
+      // Those channels tip the body and move the rendered feet below the floor.
+      // Keep the limb animation; let gameplay control the pilot's position and lean.
+      const clipTracks = ['jump', 'drift', 'fall', 'boost'].includes(name)
+        ? source.tracks.filter(track => !/pelvis\.(?:quaternion|position)$/i.test(track.name)
+          && !/spine_0[1-3]\.quaternion$/i.test(track.name))
+        : source.tracks
+      const clip = new AnimationClip(`${source.name}:${name}`, source.duration, clipTracks)
       const action = this.mixer.clipAction(clip)
       if (oneShots.has(name)) {
         action.setLoop(LoopOnce, 1)
@@ -394,7 +401,8 @@ export class Runner {
       : this.gestureFor && this.gesture ? this.gesture
         : boosting ? 'boost'
           : grounded ? this.grounded === false || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
-            : this.grounded && velocity.y > 1.2 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'fall'
+            : this.grounded && velocity.y > 1.2 || this.motion === 'jump' && this.blendFor > 0 ? 'jump'
+              : velocity.y > -3.8 ? 'drift' : 'fall'
     if (plunging && this.motion !== 'plunge') this.trailFor = 0.22
     const targetRate = MathUtils.clamp(speed / 4.9, 0.42, 1.65) * (reverse ? -1 : 1)
     this.strideRate = MathUtils.damp(this.strideRate, targetRate, 15, elapsed)
@@ -405,10 +413,15 @@ export class Runner {
     this.hipYaw = MathUtils.damp(this.hipYaw, motion === 'run' ? -travelTurn * 0.55 : 0, 12, elapsed)
     this.body.position.copy(position)
     this.body.rotation.y = yaw + this.yawOffset
+    const localThrustZ = -boost.x * Math.sin(yaw) - boost.z * Math.cos(yaw)
+    const airPitch = motion === 'jump' ? -0.10 : motion === 'boost' ? -0.12 - localThrustZ * 0.08
+      : motion === 'drift' ? 0.045 : motion === 'fall' ? 0.11 : 0
     this.lean.rotation.x = MathUtils.damp(this.lean.rotation.x, alive
-      ? plunging ? -0.31 : boosting ? 0 : MathUtils.clamp(this.localVelocity.z * 0.014, -0.13, 0.13) : 0, 9, elapsed)
+      ? plunging ? -0.31 : !grounded ? airPitch + MathUtils.clamp(this.localVelocity.z * 0.006, -0.055, 0.055)
+        : MathUtils.clamp(this.localVelocity.z * 0.014, -0.13, 0.13) : 0, 9, elapsed)
     this.lean.rotation.z = MathUtils.damp(this.lean.rotation.z,
-      alive ? MathUtils.clamp(-this.localVelocity.x * (boosting ? 0.023 : 0.013), -0.24, 0.24) : 0, 10, elapsed)
+      alive ? MathUtils.clamp(-this.localVelocity.x * (boosting ? 0.026 : 0.013), boosting ? -0.28 : -0.20,
+        boosting ? 0.28 : 0.20) : 0, 10, elapsed)
     if (height !== this.lastHeight) {
       this.pilot.scale.setScalar(height / pilotRestHeight)
       this.lastHeight = height
@@ -502,7 +515,7 @@ export class Runner {
       const previous = this.motion && this.actions.get(this.motion)
       const fade = motion === 'death' || motion === 'slash' || motion === 'slashAlt' ? 0.065 : 0.12
       action.reset().setEffectiveWeight(1).play()
-      if (previous) {
+      if (previous && previous !== action) {
         previous.fadeOut(fade)
         action.fadeIn(fade)
       }

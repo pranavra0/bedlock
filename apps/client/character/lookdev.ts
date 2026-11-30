@@ -10,7 +10,7 @@ import { characterLooks, setCharacterLook, type CharacterLook, type CharacterLoo
 
 const cameraViews = {
   front: [0, 1.14, -3.65], rear: [0, 1.14, 3.65], side: [-3.65, 1.14, 0],
-  'three-quarter': [-1.94, 1.18, -3.12], gameplay: [0.66, 1.68, 4.75],
+  'three-quarter': [-1.94, 1.18, -3.12], gameplay: [0.66, 1.68, 3.45],
 } as const
 
 interface PreviewMotion { label: string; air?: boolean; velocity?: number[]; thrust?: number[]; replay?: number }
@@ -22,6 +22,7 @@ const motions = {
   fall: { label: 'Descent', air: true, velocity: [0, -8, -4] },
   land: { label: 'Land', replay: 1.1 },
   boost: { label: 'Forward boost', air: true, velocity: [0, 0, -17], thrust: [0, 0, -1] },
+  fuel: { label: 'Fuel out transition', air: true, velocity: [0, 4, -5], thrust: [0, 0, -1], replay: 2.25 },
   climb: { label: 'Climbing boost', air: true, velocity: [0, 14, -5], thrust: [0, 0.94, -0.34] },
   strafe: { label: 'Lateral boost', air: true, velocity: [-16, 0, -4], thrust: [-0.97, 0, -0.24] },
   slash: { label: 'Sword slash', replay: 1.25 },
@@ -107,6 +108,18 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
       }
       if (motion === 'slash' || motion === 'slashAlt' || motion === 'plunge') runner.melee(motion === 'plunge', motion === 'slashAlt')
       if (motion === 'impact') runner.hurt()
+    }
+    if (motion === 'fuel') {
+      if (age < 0.58) {
+        velocity.set(0, 4, -7)
+        boost.set(0, 0, -1)
+      } else if (age < 1.36) {
+        velocity.set(0, -1.4, -5)
+        boost.set(0, 0, 0)
+      } else {
+        velocity.set(0, -7, -4)
+        boost.set(0, 0, 0)
+      }
     }
     runner.update(position, pose, 0, facing, elapsed, motion !== 'death', false)
     age += elapsed
@@ -234,7 +247,8 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
     }
     syncSliders()
   } else {
-    const frames = motion === 'jump' || motion === 'slash' || motion === 'slashAlt' || motion === 'land' || motion === 'impact' ? 11 : 36
+    const frames = motion === 'fuel' ? 90
+      : motion === 'jump' || motion === 'slash' || motion === 'slashAlt' || motion === 'land' || motion === 'impact' ? 11 : 36
     for (let i = 1; i < frames; i++) step(1 / 60)
   }
 
