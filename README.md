@@ -1,0 +1,3 @@
+# Bedlock
+
+Bedlock is a fast-paced multiplayer game that blends third-person shooting, fluid movement, and deep itemization with a fight for survival. Eight players enter, each with a Patron to protect and a city full of resources to contest. Dash, slide, and wall-jump across rooftops, assemble powerful combinations of weapons and active items, and develop your own playstyle as the match unfolds. Defend your Patron, destroy your rivals', and remember: once your Patron falls, your next death is your last. No teams, no predetermined roles, just eight players and endless ways to play. Be the last one standing.

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Bedlock's third-person movement playground." />
+    <meta name="theme-color" content="#182524" />
+    <title>Bedlock · Movement Playground</title>
+  </head>
+  <body>
+    <main id="game" aria-label="Bedlock movement playground">
+      <canvas id="view" aria-label="3D training yard"></canvas>
+      <div class="vignette"></div>
+
+      <header class="brand">
+        <div class="mark" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div><h1>BEDLOCK</h1></div>
+      </header>
+
+      <aside id="telemetry" class="panel telemetry" aria-label="Movement telemetry">
+        <div class="telemetry-title"><h2>DEBUG</h2><kbd>H</kbd></div>
+        <dl>
+          <div class="speed"><dt>Speed</dt><dd><span id="speed">0.0</span> <small>m/s</small></dd></div>
+          <div><dt>Velocity XYZ</dt><dd id="velocity">0.0 / 0.0 / 0.0</dd></div>
+          <div><dt>Stamina</dt><dd id="debug-stamina">3 / 3</dd></div>
+          <div><dt>Grounded</dt><dd id="grounded">Yes</dd></div>
+          <div><dt>Mode</dt><dd id="mode">Idle</dd></div>
+        </dl>
+      </aside>
+
+      <div id="reticle" class="reticle" aria-hidden="true" hidden></div>
+
+      <section id="pause" class="panel launch" aria-labelledby="pause-title">
+        <h2 id="pause-title">BEDLOCK</h2>
+        <p id="pause-message" hidden></p>
+        <button id="play" type="button" disabled>Loading…</button>
+        <details>
+          <summary>Settings</summary>
+          <label for="sensitivity">Sensitivity <output id="sensitivity-value" for="sensitivity">1.0×</output></label>
+          <input id="sensitivity" type="range" min="0.3" max="2.5" step="0.1" value="1" />
+          <label for="fov">Field of view <output id="fov-value" for="fov">70°</output></label>
+          <input id="fov" type="range" min="55" max="95" value="70" />
+        </details>
+      </section>
+
+      <section class="stamina" aria-label="Stamina">
+        <div class="stamina-label"><h2>Stamina</h2><span id="stamina-count">3 / 3</span></div>
+        <div class="charges" id="charges" aria-hidden="true"></div>
+      </section>
+
+      <aside class="panel controls" aria-label="Controls">
+        <div><kbd>WASD</kbd> Move</div>
+        <div><kbd>Space</kbd> Jump / mantle</div>
+        <div><kbd>Shift</kbd> Dash</div>
+        <div><kbd>Ctrl</kbd><kbd>X</kbd> Slide</div>
+        <div><kbd>C</kbd> Shoulder</div>
+        <div><kbd>R</kbd> Reset</div>
+        <div><kbd>Esc</kbd> Pause</div>
+      </aside>
+    </main>
+    <script type="module" src="/apps/client/main.ts"></script>
+  </body>
+</html>
