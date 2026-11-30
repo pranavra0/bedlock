@@ -2,7 +2,8 @@ import './style.css'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { Vector3 } from 'three'
 import { vesperItems } from '../../packages/content/items/vesper'
-import type { MatchState } from '../../packages/shared/match/protocol'
+import { botDifficulties, type MatchState, type SoloOptions } from '../../packages/shared/match/protocol'
+import { clamp } from '../../packages/shared/combat/rules'
 import { facingOf } from '../../packages/shared/combat/aim'
 import { sandboxItems } from '../../packages/content/items/sandbox'
 import { playground, spawn, trainingTargets } from '../../packages/content/maps/playground'
@@ -70,6 +71,45 @@ async function start() {
   const search = new URL(location.href).searchParams
   const joinMatch = element<HTMLButtonElement>('join-match')
   const matchLabel = element('join-match-label')
+  const practiceButton = element<HTMLButtonElement>('practice')
+  const restartButton = element<HTMLButtonElement>('restart-solo')
+  const seed = element<HTMLInputElement>('solo-seed')
+  const botCount = element<HTMLInputElement>('solo-count')
+  const difficulty = element<HTMLSelectElement>('solo-difficulty')
+  const speed = element<HTMLSelectElement>('solo-speed')
+  const botDebug = element<HTMLInputElement>('solo-debug')
+  let practice = false
+  let watchingBots = false
+  let soloOptions: SoloOptions | undefined
+  const newSeed = () => String(crypto.getRandomValues(new Uint32Array(1))[0])
+  seed.value = newSeed()
+  try {
+    const saved = JSON.parse(localStorage.getItem('bedlock-solo') ?? '{}')
+    if (typeof saved.seed === 'number') seed.value = saved.seed
+    if (typeof saved.bots === 'number') botCount.value = saved.bots
+    if (botDifficulties.includes(saved.difficulty)) difficulty.value = saved.difficulty
+    if ([0.5, 1, 2, 4, 8, 16, 32].includes(saved.speed)) speed.value = saved.speed
+    botDebug.checked = saved.debug === true
+  } catch { /* Settings are optional if storage is unavailable. */ }
+
+  function readSoloOptions(): SoloOptions {
+    const options = {
+      seed: Math.trunc(clamp(seed.valueAsNumber || 0, 0, 0xffffffff)),
+      bots: Math.trunc(clamp(botCount.valueAsNumber || 7, 1, 7)),
+      difficulty: botDifficulties.find(value => value === difficulty.value) ?? 'Normal',
+    } satisfies SoloOptions
+    seed.value = String(options.seed)
+    botCount.value = String(options.bots)
+    return options
+  }
+
+  function saveSettings() {
+    const selected = readSoloOptions()
+    try {
+      localStorage.setItem('bedlock-solo', JSON.stringify({ ...selected, speed: Number(speed.value), debug: botDebug.checked }))
+    } catch { /* The current session can still use these settings. */ }
+  }
+
   const roundReady = element<HTMLButtonElement>('round-ready')
   const scrimInvite = search.get('scrim')
   const matchInvite = search.get('match')
@@ -92,7 +132,7 @@ async function start() {
   }
 
   function cycleSpectator(direction: number) {
-    if (!arena.player.dead || online?.match?.status !== 'live') return
+    if ((!arena.player.dead && !watchingBots) || online?.match?.status !== 'live') return
     const candidates = availableSpectators()
     if (!candidates.length) return
     const index = candidates.findIndex(player => player.id === followed)
@@ -100,7 +140,7 @@ async function start() {
   }
 
   const input = new Input(canvas, locked => {
-    if (!online) {
+    if (!online || online.isSolo) {
       clock.reset()
       ignoreElapsed = true
       previous.copy(current)
@@ -117,15 +157,29 @@ async function start() {
     if (entered) {
       if (online?.match) syncLobby(online.match)
       else {
-        element('pause-title').textContent = online ? 'Scrim menu' : 'Paused'
-        playLabel.textContent = online ? 'Return to scrim' : 'Resume'
+        element('pause-title').textContent = online ? 'Scrim' : 'Paused'
+        playLabel.textContent = 'Resume'
       }
-      if (shop.panel.hidden) play.focus()
+      if (shop.panel.hidden) (play.hidden && online?.isSolo ? restartButton : play).focus()
     }
   }, code => {
     if (code === 'KeyC') input.shoulder *= -1
     if (code === 'KeyH') element('telemetry').hidden = !element('telemetry').hidden
     if (code === 'KeyB' || (code === 'KeyE' && online?.match?.shop)) openShop()
+    if (online?.isSolo) {
+      if (code === 'F2') {
+        botDebug.checked = !botDebug.checked
+        updateSoloTools()
+      }
+      if (code === 'F3') restartSolo()
+      if (code === 'F4') {
+        watchingBots = !watchingBots
+        if (watchingBots && !botDebug.checked) {
+          botDebug.checked = true
+          updateSoloTools()
+        }
+      }
+    }
     if (code === 'KeyM' && online?.match) matchHud.toggleMap()
     if (code === 'BracketLeft') cycleSpectator(-1)
     if (code === 'BracketRight') cycleSpectator(1)
@@ -161,7 +215,7 @@ async function start() {
   function openShop() {
     if (online?.match && !online.match.shop) {
       if (input.locked && online.match.status === 'live' && !arena.player.dead) {
-        matchHud.notice('Visit your Armory or a neutral Exchange', performance.now())
+        matchHud.notice('Visit your base shop or a neutral shop', performance.now())
       }
       return
     }
@@ -241,18 +295,23 @@ async function start() {
     hud.setArena(next, connected, relay)
     shop.setArena(next)
     element('game').dataset.mode = relay ? 'match' : connected ? 'scrim' : 'yard'
-    element('close-shop').textContent = relay ? 'Return to match' : connected ? 'Return to scrim' : 'Return to yard'
-    element('pause-title').textContent = relay ? 'Vesper Relay' : 'Lambda'
-    element('room-tools').hidden = !connected
+    element('pause-title').textContent = relay ? 'Match' : connected ? 'Scrim' : practice ? 'Practice' : 'Bedlock'
+    element('room-tools').hidden = !connected || Boolean(online?.isSolo)
     element('round-lobby').hidden = roundReady.hidden = !relay
+    element('lobby-roster').hidden = Boolean(online?.isSolo)
     element('invite-field').hidden = true
     invite.textContent = 'Copy invite'
-    joinMatch.hidden = join.hidden = reset.hidden = connected
-    leave.hidden = netStatus.hidden = !connected
-    leave.textContent = relay ? 'Leave match' : 'Leave scrim'
-    playLabel.textContent = relay ? 'Enter district' : connected ? 'Enter scrim' : 'Enter yard'
-    play.hidden = open.hidden = relay
-    play.disabled = open.disabled = reset.disabled = join.disabled = joinMatch.disabled = false
+    joinMatch.hidden = join.hidden = practiceButton.hidden = connected || practice
+    reset.hidden = !practice || connected
+    restartButton.hidden = !online?.isSolo
+    leave.hidden = !connected && !practice
+    netStatus.hidden = !connected || Boolean(online?.isSolo)
+    leave.textContent = 'Main menu'
+    playLabel.textContent = connected || practice ? 'Resume' : 'Play'
+    play.hidden = relay
+    open.hidden = relay || (!connected && !practice)
+    element('solo-settings').hidden = connected && !online?.isSolo
+    play.disabled = open.disabled = reset.disabled = join.disabled = joinMatch.disabled = practiceButton.disabled = false
     element('game').dataset.spectating = 'false'
   }
 
@@ -264,6 +323,19 @@ async function start() {
     const counting = state.status === 'countdown'
     const finished = state.status === 'finished'
     ownSeat = self.seat
+    if (online?.isSolo) {
+      element('round-lobby').hidden = !finished
+      element('lobby-roster').hidden = true
+      roundReady.hidden = true
+      play.hidden = finished
+      open.hidden = finished
+      open.disabled = !state.shop
+      setText(playLabel, self.status === 'eliminated' ? 'Spectate' : 'Resume')
+      setText(element('pause-title'), finished ? resultTitle(state, self.seat) : 'Paused')
+      setText(element('lobby-status'), state.result === 'limit' ? 'Time limit' : 'Match complete')
+      return
+    }
+    element('lobby-roster').hidden = false
     element('round-lobby').hidden = !(waiting || counting || finished)
     roundReady.hidden = !waiting && !finished
     play.hidden = waiting || finished
@@ -271,21 +343,84 @@ async function start() {
     open.disabled = !state.shop
     setText(roundReady, finished ? self.ready ? 'Cancel rematch vote' : 'Vote rematch'
       : self.ready ? 'Cancel ready' : 'Ready')
-    setText(playLabel, self.status === 'eliminated' ? 'Spectate' : entered ? 'Return to match' : 'Enter district')
+    setText(playLabel, self.status === 'eliminated' ? 'Spectate' : entered ? 'Resume' : 'Enter match')
     if (waiting || counting) {
-      setText(element('pause-title'), 'Vesper Relay')
+      setText(element('pause-title'), 'Multiplayer')
       setText(element('lobby-status'), counting ? 'Round begins in ' + Math.ceil(state.countdown)
         : `${count} / 8 connected · ${ready} ready`)
     } else if (finished) {
-      const title = state.winner === null ? 'Draw' : state.winner === self.seat ? 'Victory' : factions[state.winner].name + ' wins'
+      const title = resultTitle(state, self.seat)
       setText(element('pause-title'), title)
       const faction = state.winner === null ? 'No survivors' : factions[state.winner].marker + ' ' + factions[state.winner].name
       setText(element('lobby-status'), `${faction} · ${state.result === 'limit' ? 'Time limit' : 'Round complete'} · Rematch ${ready} / ${count}`)
-    } else setText(element('pause-title'), 'Vesper Relay')
+    } else setText(element('pause-title'), 'Multiplayer')
+  }
+
+  function resultTitle(state: MatchState, seat: number) {
+    return state.winner === null ? 'Draw' : state.winner === seat ? 'Victory' : factions[state.winner].name + ' wins'
+  }
+
+  function connectionHandlers(mode: OnlineMode): Parameters<typeof ScrimConnection.solo>[0] {
+    const relay = mode === 'match'
+    return {
+      ready(next) {
+        const connection = online
+        if (!connection) return
+        const own = connection.operators.find(operator => operator.id === next.id)!
+        switchArena(next, (relay ? factions : scrimSeats)[own.seat].color)
+        element('room-code').textContent = 'Room ' + connection.code
+        if (!connection.isSolo) (relay ? roundReady : play).focus()
+      },
+      snapshot(snapshot, snapped) {
+        if (snapped) previous.copy(arena.movement.position)
+        else previous.add(arena.movement.position).sub(current)
+        current.copy(arena.movement.position)
+        if (!snapshot.match) {
+          hud.updateScrimScore(snapshot.operators, arena.id)
+          return
+        }
+        const state = snapshot.match
+        if (state.round !== matchRound) {
+          matchRound = state.round
+          matchHud.reset()
+          followed = undefined
+          input.yaw = arena.spawnYaw
+          input.pitch = arena.spawnPitch
+          runner.resetCombatPose()
+          runner.equip(arena.loadout.items)
+          shop.setArena(arena)
+          if (!shop.panel.hidden) closeShop(false)
+          if (state.status === 'lobby' && input.locked) document.exitPointerLock()
+        }
+        matchHud.score(state, arena.id, arena)
+        matchHud.debug(state)
+        const now = performance.now()
+        matchHud.messagesFor(state.events, now)
+        audio.match(state.events, now)
+        if (priorStatus !== state.status && state.status === 'finished') {
+          if (input.locked) document.exitPointerLock()
+          shop.close()
+          pause.hidden = false
+          const action = online?.isSolo ? restartButton : roundReady
+          action.focus()
+        }
+        priorStatus = state.status
+        syncLobby(state)
+        if (!shop.panel.hidden) {
+          if (arena.player.dead) closeShop(false)
+          else shop.updateWallet()
+        }
+      },
+      event(event, phase, owner) {
+        if (online?.isSolo && online.speed > 4 && phase === 'remote') return
+        handleEvent(event, performance.now(), phase, owner)
+      },
+      closed() { exitOnline(true) },
+    }
   }
 
   async function joinOnline(mode: OnlineMode) {
-    play.disabled = open.disabled = reset.disabled = join.disabled = joinMatch.disabled = true
+    play.disabled = open.disabled = reset.disabled = join.disabled = joinMatch.disabled = practiceButton.disabled = true
     const relay = mode === 'match'
     const label = relay ? matchLabel : joinLabel
     const code = relay ? matchInvite : scrimInvite
@@ -293,88 +428,89 @@ async function start() {
     message.hidden = true
     soloAim = input.sampleAim()
     try {
-      const endpoint = import.meta.env.VITE_BEDLOCK_ENDPOINT || import.meta.env.VITE_SCRIM_ENDPOINT || `${location.protocol}//${location.hostname}:2567`
+      const endpoint = import.meta.env.VITE_BEDLOCK_ENDPOINT || import.meta.env.VITE_SCRIM_ENDPOINT
+        || `${location.protocol}//${location.hostname}:2567`
       let connection: ScrimConnection | undefined
+      const handlers = connectionHandlers(mode)
       connection = await ScrimConnection.connect(endpoint, code, {
-        ready(next) {
-          if (!connection || online !== connection) return
-          const own = connection.operators.find(operator => operator.id === next.id)!
-          switchArena(next, (relay ? factions : scrimSeats)[own.seat].color)
-          element('room-code').textContent = 'Room ' + connection.code
-          if (relay) roundReady.focus()
-          else play.focus()
-        },
-        snapshot(snapshot, snapped) {
-          if (snapped) previous.copy(arena.movement.position)
-          else previous.add(arena.movement.position).sub(current)
-          current.copy(arena.movement.position)
-          if (!snapshot.match) {
-            hud.updateScrimScore(snapshot.operators, arena.id)
-            return
-          }
-          const state = snapshot.match
-          if (state.round !== matchRound) {
-            matchRound = state.round
-            matchHud.reset()
-            followed = undefined
-            input.yaw = arena.spawnYaw
-            input.pitch = arena.spawnPitch
-            runner.resetCombatPose()
-            runner.equip(arena.loadout.items)
-            shop.setArena(arena)
-            if (!shop.panel.hidden) closeShop(false)
-            if (state.status === 'lobby' && input.locked) document.exitPointerLock()
-          }
-          matchHud.score(state, arena.id, arena)
-          const now = performance.now()
-          matchHud.messagesFor(state.events, now)
-          audio.match(state.events, now)
-          if (priorStatus !== state.status && state.status === 'finished') {
-            if (input.locked) document.exitPointerLock()
-            shop.close()
-            pause.hidden = false
-            roundReady.focus()
-          }
-          priorStatus = state.status
-          syncLobby(state)
-          if (!shop.panel.hidden) {
-            if (arena.player.dead) closeShop(false)
-            else shop.updateWallet()
-          }
-        },
-        event(event, phase, owner) { handleEvent(event, performance.now(), phase, owner) },
-        closed() { if (connection && online === connection) exitOnline(true) },
+        ...handlers,
+        closed() { if (connection && online === connection) handlers.closed() },
       }, mode)
       online = connection
     } catch {
       message.hidden = false
-      message.textContent = code ? 'This room is full, underway, or unreachable.' : 'Couldn’t connect to the Bedlock server.'
-      play.disabled = open.disabled = reset.disabled = join.disabled = joinMatch.disabled = false
+      message.textContent = code ? 'Could not join this room.' : 'Could not connect to the game server.'
+      play.disabled = open.disabled = reset.disabled = join.disabled = joinMatch.disabled = practiceButton.disabled = false
       resetJoinLabels()
     }
   }
 
+  function updateSoloTools() {
+    if (online?.isSolo) {
+      online.speed = Number(speed.value)
+      online.setBotDebug(botDebug.checked)
+      if (!botDebug.checked) watchingBots = false
+      element('bot-debug').hidden = !botDebug.checked
+    }
+    saveSettings()
+  }
+
+  function restartSolo() {
+    if (!online?.isSolo) return
+    if (!input.locked) void lock()
+    soloOptions = readSoloOptions()
+    updateSoloTools()
+    message.hidden = true
+    clock.reset()
+    input.clear()
+    online.restart(soloOptions)
+  }
+
   function resetJoinLabels() {
-    joinLabel.textContent = scrimInvite ? 'Join scrim invite' : 'Online scrim'
-    matchLabel.textContent = matchInvite ? 'Join Vesper Relay invite' : 'Vesper Relay · 8 players'
+    joinLabel.textContent = scrimInvite ? 'Join scrim invite' : 'Scrim'
+    matchLabel.textContent = matchInvite ? 'Join multiplayer invite' : 'Multiplayer'
   }
 
   function exitOnline(disconnected: boolean) {
     const connection = online
-    if (!connection) return
+    if (!connection && !practice) return
     online = undefined
-    if (!disconnected) void connection.leave()
+    practice = watchingBots = false
+    soloOptions = undefined
+    element('bot-debug').hidden = true
+    if (!disconnected) void connection?.leave()
     if (input.locked) document.exitPointerLock()
     shop.close()
     pause.hidden = false
     switchArena(solo)
     resetJoinLabels()
     message.hidden = !disconnected
-    message.textContent = 'Lost connection to the ' + (connection.mode === 'match' ? 'match.' : 'scrim.')
+    message.textContent = 'Lost connection to the ' + (connection?.mode === 'match' ? 'match.' : 'scrim.')
     play.focus()
   }
 
-  play.addEventListener('click', lock)
+  play.addEventListener('click', () => {
+    if (online || practice) {
+      void lock()
+      return
+    }
+    message.hidden = true
+    soloAim = input.sampleAim()
+    online = ScrimConnection.solo(connectionHandlers('match'))
+    restartSolo()
+  })
+  practiceButton.addEventListener('click', () => {
+    practice = true
+    switchArena(solo)
+    void lock()
+  })
+  restartButton.addEventListener('click', restartSolo)
+  element('new-seed').addEventListener('click', () => {
+    seed.value = newSeed()
+    saveSettings()
+  })
+  for (const control of [seed, botCount, difficulty]) control.addEventListener('change', saveSettings)
+  for (const control of [speed, botDebug]) control.addEventListener('change', updateSoloTools)
   join.addEventListener('click', () => { void joinOnline('scrim') })
   joinMatch.addEventListener('click', () => { void joinOnline('match') })
   roundReady.addEventListener('click', () => {
@@ -435,8 +571,7 @@ async function start() {
   window.addEventListener('resize', resize)
   resize()
   hud.update()
-  play.disabled = open.disabled = reset.disabled = join.disabled = joinMatch.disabled = false
-  playLabel.textContent = 'Enter yard'
+  switchArena(solo)
   resetJoinLabels()
 
   let last = performance.now()
@@ -446,20 +581,23 @@ async function start() {
     ignoreElapsed = false
     last = now
     if (online?.arena) online.advanceView(now)
-    const blend = input.locked || online?.arena ? clock.advance(elapsed, () => {
+    const localActive = online?.isSolo && online.match?.status === 'live' && (input.locked || !shop.panel.hidden)
+    const simulate = online?.isSolo ? localActive : input.locked || online?.arena
+    const blend = simulate ? clock.advance(elapsed, () => {
       previous.copy(current)
       const command = { movement: input.sample(), combat: input.sampleCombat(), aim: input.sampleAim() }
-      if (online) online.step(command, input.locked)
+      if (online) online.step(command, input.locked && !watchingBots)
       else arena.step(command)
       current.copy(arena.movement.position)
       if (length(minus(current, previous)) > 2) previous.copy(current)
       for (const event of events.splice(0)) handleEvent(event, now)
-    }) : 1
+    }, online?.speed) : 1
+    online?.flushSolo()
     rendered.lerpVectors(previous, current, blend)
     online?.applyCorrection(rendered, elapsed)
     const match = online?.match
     const remote = online?.remoteOperators() ?? []
-    if (match?.status === 'live' && arena.player.dead && !arena.player.respawnAt) {
+    if (match?.status === 'live' && (watchingBots || arena.player.dead && !arena.player.respawnAt)) {
       const candidates = availableSpectators()
       const target = candidates.find(player => player.id === followed) ?? candidates[0]
       followed = target?.id
@@ -490,7 +628,7 @@ async function start() {
       hud.update()
       if (online?.arena) {
         const ready = match ? match.status === 'live' : online.operators.length === 2
-        const state = match ? match.status === 'live' ? 'Vesper Relay' : `${online.operators.length} / 8 · Round ${match.round}`
+        const state = match ? match.status === 'live' ? 'Match in progress' : `${online.operators.length} / 8 · Round ${match.round}`
           : ready ? 'Opponent connected' : 'Waiting for opponent'
         const ping = online.rtt === undefined ? '' : `${online.rtt} ms`
         if (population.textContent !== state) population.textContent = state
@@ -499,6 +637,9 @@ async function start() {
       }
       lastHud = now
     }
+    const debug = online?.isSolo && botDebug.checked && input.locked
+    element('bot-debug').hidden = !debug
+    if (debug) setText(element('debug-match'), `Seed ${soloOptions?.seed} · ${soloOptions?.difficulty} · ${online?.speed}×`)
     drawRunners(scene)
     stage.render(camera.view, now)
   })

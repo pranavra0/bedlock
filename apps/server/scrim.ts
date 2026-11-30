@@ -141,6 +141,8 @@ export class ArenaSession {
     this.afterStep()
   }
 
+  protected receivesSnapshots(_id: string) { return true }
+
   snapshots(): Map<string, ScrimSnapshot> {
     const operators = [...this.operators.values()].map(({ seat, arena }): OperatorState => ({
       id: arena.id, seat, position: arena.movement.position, velocity: arena.movement.velocity,
@@ -153,11 +155,16 @@ export class ArenaSession {
     }))
     const events = this.events
     this.events = []
-    return new Map([...this.operators].map(([id, player]) => [id, {
-      tick: this.tick, ack: player.ack, self: player.arena.snapshot(), operators,
-      events: events.filter(({ owner, event }) => owner === id || this.publicEvent(event)),
-      shop: player.replies.splice(0),
-    }]))
+    const snapshots = new Map<string, ScrimSnapshot>()
+    for (const [id, player] of this.operators) {
+      const shop = player.replies.splice(0)
+      if (!this.receivesSnapshots(id)) continue
+      snapshots.set(id, {
+        tick: this.tick, ack: player.ack, self: player.arena.snapshot(), operators,
+        events: events.filter(({ owner, event }) => owner === id || this.publicEvent(event)), shop,
+      })
+    }
+    return snapshots
   }
 
   protected publicEvent(event: CombatEvent) {

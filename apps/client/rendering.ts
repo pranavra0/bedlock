@@ -14,9 +14,9 @@ const shadow = new CircleGeometry(0.52, 24)
 type RunnerPose = Pick<MovementController, 'velocity' | 'height' | 'grounded' | 'sliding' | 'mode'>
 
 const materials = {
-  shell: new MeshStandardMaterial({ color: 0x414461, roughness: 0.82, flatShading: true }),
+  shell: new MeshStandardMaterial({ color: 0x51595d, roughness: 0.82, flatShading: true }),
   suit: new MeshStandardMaterial({ roughness: 0.7 }),
-  trim: new MeshStandardMaterial({ color: 0xd4b088, roughness: 0.66 }),
+  trim: new MeshStandardMaterial({ color: 0xa3a9aa, roughness: 0.66 }),
   light: new MeshBasicMaterial(),
   outline: new MeshBasicMaterial({ side: BackSide }),
 }
@@ -75,7 +75,7 @@ class RunnerBatches {
 
 const outlineScale = new Vector3(1.06, 1.055, 1.07)
 const actorBatches = new WeakMap<Scene, RunnerBatches>()
-const gearLight = new Color(0xa0b9ff)
+const gearLight = new Color(0xaac0c5)
 const muzzleLight = new Color(0xffad74)
 
 export function drawRunners(scene: Scene) { actorBatches.get(scene)?.draw() }
@@ -93,7 +93,7 @@ export class Runner {
   private readonly rightArm = new Group()
   private readonly weapon = new Group()
   private readonly attachments = new Map<NonNullable<ItemDefinition['attachment']>, Object3D[]>()
-  private readonly visor = new Color(0x9cf5d9)
+  private readonly visor = new Color(0xbad2d2)
   private phase = 0
   private bearing = 0
   private recoil = 0
@@ -102,8 +102,8 @@ export class Runner {
   private reloading = false
   private reloadPose = 0
   private readonly dashColor = new Color(0xffcc87)
-  private readonly idleColor = new Color(0x9cf5d9)
-  private readonly suit = new Color(0xb56941)
+  private readonly idleColor = new Color(0xbad2d2)
+  private readonly suit = new Color(0x728084)
 
   constructor(scene: Scene, faction?: number, public outlined = false) {
     let batch = actorBatches.get(scene)
@@ -163,9 +163,9 @@ export class Runner {
   }
 
   setFaction(color?: number) {
-    this.idleColor.setHex(color ?? 0x9cf5d9)
+    this.idleColor.setHex(color ?? 0xbad2d2)
     this.factionTint.copy(this.idleColor)
-    this.suit.setHex(color ?? 0xb56941)
+    this.suit.setHex(color ?? 0x728084)
     if (color !== undefined) this.suit.multiplyScalar(0.62)
   }
 

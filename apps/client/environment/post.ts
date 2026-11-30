@@ -81,6 +81,15 @@ const gradeShader = /* glsl */ `
 
 export function makePost(renderer: WebGLRenderer, materials: EnvironmentMaterials, tier: Quality) {
   const settings = quality[tier]
+  if (!settings.bloom && !settings.finish) {
+    return {
+      resize(width: number, height: number) { renderer.setSize(width, height, false) },
+      render(scene: Scene, camera: Camera, _now: number) {
+        renderer.info.reset()
+        renderer.render(scene, camera)
+      },
+    }
+  }
   const depth = settings.bloom ? new DepthTexture(1, 1, UnsignedIntType) : null
   const beauty = new WebGLRenderTarget(1, 1, {
     type: renderer.extensions.has('EXT_color_buffer_float') ? HalfFloatType : undefined,

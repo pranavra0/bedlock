@@ -29,7 +29,7 @@ export const vesperItems: readonly ItemDefinition[] = [
     id: 'relay-heart', name: 'Relay Heart', category: 'Vitality', tier: 'Legendary',
     price: { souls: 500, relics: 2 },
     tags: ['Shield', 'Stamina', 'Active'], attachment: 'pack', statModifiers: [], passiveEffects: [],
-    description: 'Draw power from the Relay. Gain a 105-point shield for 5 seconds and instantly restore 2 stamina charges.',
+    description: 'Gain a 105-point shield for 5 seconds and restore 2 stamina charges.',
     activeAbility: {
       id: 'overdrive', cooldown: 32, castTime: 0, charges: 1, targetingType: 'self', range: 0,
       activationRequirements: [], cancellationRules: [], presentation: 'overdrive',

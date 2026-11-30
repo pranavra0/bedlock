@@ -2,7 +2,7 @@ import { sandboxPresets } from '../../packages/content/items/sandbox'
 import type { CombatArena } from '../../packages/shared/combat/arena'
 import { combatTuning } from '../../packages/shared/combat/rules'
 import { ACTIVE_SLOTS, EQUIPMENT_SLOTS, type ItemDefinition, type LoadoutCommand, type ShopResult } from '../../packages/shared/items/loadout'
-import { element, icon } from './ui'
+import { element } from './ui'
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, label = '') {
   const result = document.createElement(tag)
@@ -24,7 +24,7 @@ const price = (item: ItemDefinition) => [
   item.price.relics ? item.price.relics + ' Relics' : '',
 ].filter(Boolean).join(' + ')
 
-const categoryIcons: Record<string, string> = { Mobility: 'blink', Weapon: 'rifle', Vitality: 'health', Spirit: 'lock' }
+const tierLabel = (item: ItemDefinition) => item.tier === 'Legendary' ? item.tier : 'Tier ' + item.tier
 
 export class Shop {
   readonly panel = element('shop')
@@ -149,9 +149,7 @@ export class Shop {
       const card = button('', 'shop-card', () => this.select(item.id, focus))
       card.dataset.shopFocus = focus
       card.setAttribute('aria-pressed', String(item.id === this.selected))
-      card.append(icon(item.activeAbility?.presentation ?? categoryIcons[item.category] ?? 'gear'),
-        node('span', 'item-type', `${item.category} · Tier ${item.tier}`),
-        node('strong', '', item.name), node('span', 'card-price', owned ? 'Equipped' : price(item)))
+      card.append(node('strong', '', item.name), node('span', 'card-price', owned ? 'Equipped' : price(item)))
       return card
     })
     this.results.replaceChildren(...cards)
@@ -188,8 +186,8 @@ export class Shop {
     const owned = loadout.owned.includes(item.id)
     const ability = item.activeAbility
     const parts: HTMLElement[] = [
-      node('div', 'item-type', `${item.category} / Tier ${item.tier} / ${ability ? 'Active' : 'Passive'}`),
       node('h3', '', item.name),
+      node('div', 'item-type', `${item.category} · ${tierLabel(item)} · ${ability ? 'Active' : 'Passive'}`),
       node('p', '', item.description),
     ]
     if (ability) parts.push(node('p', 'item-type', `${ability.cooldown} s cooldown${ability.range ? ' · ' + ability.range + ' m range' : ''}`))

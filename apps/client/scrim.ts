@@ -2,7 +2,7 @@ import type { Room } from '@colyseus/sdk'
 import { Vector3 } from 'three'
 import { vesperItems } from '../../packages/content/items/vesper'
 import { vesperBoxes, vesperSeats, vesperTraversal } from '../../packages/content/maps/vesper'
-import { MATCH_ROOM, type MatchState } from '../../packages/shared/match/protocol'
+import { MATCH_ROOM, type MatchState, type SoloOptions } from '../../packages/shared/match/protocol'
 import { sandboxItems } from '../../packages/content/items/sandbox'
 import { playground } from '../../packages/content/maps/playground'
 import { CombatArena, type ArenaInput, type CombatEvent } from '../../packages/shared/combat/arena'
@@ -12,9 +12,10 @@ import { length, minus, plus, scale } from '../../packages/shared/movement/math'
 import { TICK } from '../../packages/shared/movement/tuning'
 import { createStage } from '../../packages/shared/physics/stage'
 import {
-  decodeInput, encodeInput, INTERPOLATION_TICKS, SCRIM_ROOM, SCRIM_SPAWN_PITCH, scrimSeats,
+  decodeInput, encodeInput, INTERPOLATION_TICKS, SCRIM_ROOM, SCRIM_SPAWN_PITCH, SNAPSHOT_INTERVAL, scrimSeats,
   type InputCommand, type OperatorState, type ScrimEvent, type ScrimSnapshot,
 } from '../../packages/shared/scrim/protocol'
+import { RelayMatch } from '../server/match'
 
 export type OnlineMode = 'scrim' | 'match'
 export type EventPhase = 'predicted' | 'confirmed' | 'remote'
@@ -46,15 +47,19 @@ export class ScrimConnection {
   private replaying = false
   private leaving = false
   private readonly shops = new Map<number, (result: ShopResult) => void>()
-  private startupTimer: number
+  private startupTimer?: number
+  private local?: RelayMatch
+  private debug = false
+  speed = 1
   private readonly correction = new Vector3()
   arena?: CombatArena
   rtt?: number
   operators: OperatorState[] = []
   match?: MatchState
 
-  private constructor(private readonly room: Room, private readonly handlers: Handlers, readonly mode: OnlineMode) {
-    this.room.reconnection.enabled = false
+  private constructor(private readonly handlers: Handlers, readonly mode: OnlineMode, private readonly room?: Room) {
+    if (!room) return
+    room.reconnection.enabled = false
     this.startupTimer = window.setTimeout(() => { void this.leave() }, 6000)
     room.onMessage<ScrimSnapshot>('snapshot', snapshot => this.receive(snapshot))
     room.onLeave(() => {
@@ -62,8 +67,7 @@ export class ScrimConnection {
       this.handlers.closed()
       this.arena?.dispose()
       this.arena = undefined
-      for (const finish of this.shops.values()) finish({ ok: false, reason: 'Room disconnected.' })
-      this.shops.clear()
+      this.cancelShops('Room disconnected.')
     })
     room.send('ready')
   }
@@ -77,26 +81,65 @@ export class ScrimConnection {
       await room.leave()
       throw new Error('This invite is for a different game mode.')
     }
-    return new ScrimConnection(room, handlers, mode)
+    return new ScrimConnection(handlers, mode, room)
   }
 
-  get id() { return this.room.sessionId }
-  get code() { return this.room.roomId }
+  static solo(handlers: Handlers) { return new ScrimConnection(handlers, 'match') }
+
+  get isSolo() { return !this.room }
+  get id() { return this.room?.sessionId ?? 'local' }
+  get code() { return this.room?.roomId ?? '' }
+
+  restart(options: SoloOptions) {
+    if (!this.isSolo) return
+    this.cancelShops('Match restarted.')
+    this.local?.dispose()
+    this.local = new RelayMatch(undefined, options, (this.match?.round ?? 0) + 1)
+    this.local.debugBots = this.debug
+    this.local.startSolo(this.id)
+    this.receive(this.local.snapshots().get(this.id)!)
+  }
+
+  setBotDebug(value: boolean) {
+    this.debug = value
+    if (this.local) this.local.debugBots = value
+  }
 
   leave() {
     this.leaving = true
-    return this.room.leave()
+    if (this.room) return this.room.leave()
+    this.local?.dispose()
+    this.local = undefined
+    this.arena?.dispose()
+    this.arena = undefined
+    this.cancelShops('Match ended.')
   }
 
-  ready(value: boolean) { this.room.send('roundReady', value) }
+  private cancelShops(reason: string) {
+    for (const finish of this.shops.values()) finish({ ok: false, reason })
+  }
+
+  ready(value: boolean) { this.room?.send('roundReady', value) }
 
   step(input: ArenaInput, active: boolean) {
-    if (!this.arena || (this.match && (this.match.status !== 'live' || this.arena.player.dead))) return
-    const command = encodeInput(++this.sequence, this.operators.length > 1 ? this.viewTick : 0, input, active)
-    this.pending.push(command)
-    if (this.pending.length > 120) this.pending.shift()
-    this.room.send('input', command)
-    this.predict(command)
+    if (!this.arena || this.match && this.match.status !== 'live' || this.local && this.local.status !== 'live') return
+    if (!this.match || !this.arena.player.dead) {
+      const command = encodeInput(++this.sequence, this.operators.length > 1 ? this.viewTick : 0, input, active)
+      this.pending.push(command)
+      if (this.pending.length > 120) this.pending.shift()
+      if (this.local) this.local.input(this.id, command)
+      else this.room?.send('input', command)
+      this.predict(command)
+    }
+    this.local?.step()
+  }
+
+  flushSolo() {
+    if (!this.local) return
+    const gap = this.local.tick - (this.frames.at(-1)?.tick ?? 0)
+    if (gap >= SNAPSHOT_INTERVAL || (gap > 0 && this.local.status === 'finished')) {
+      this.receive(this.local.snapshots().get(this.id)!)
+    }
   }
 
   shop(command: LoadoutCommand): Promise<ShopResult> {
@@ -108,7 +151,8 @@ export class ScrimConnection {
         this.shops.delete(id)
         resolve(result)
       })
-      this.room.send('shop', { id, command })
+      if (this.local) this.local.shop(this.id, { id, command })
+      else this.room?.send('shop', { id, command })
     })
   }
 
@@ -122,7 +166,7 @@ export class ScrimConnection {
     const latest = this.frames.at(-1)
     if (!latest) return
     const age = now - this.receivedAt + (this.rtt ?? 0) / 2
-    const estimated = latest.tick + age / (1000 * TICK) - INTERPOLATION_TICKS
+    const estimated = latest.tick + age * this.speed / (1000 * TICK) - INTERPOLATION_TICKS
     this.viewTick = clamp(Math.max(this.viewTick, estimated), this.frames[0].tick, latest.tick)
     const currentIds = new Set(this.operators.map(operator => operator.id))
     while (this.remoteEvents.length && this.remoteEvents[0].tick <= this.viewTick) {
@@ -131,7 +175,7 @@ export class ScrimConnection {
     }
     if (now - this.lastPingAt >= 2000) {
       this.lastPingAt = now
-      this.room.ping(ms => { this.rtt = Math.round(ms) })
+      this.room?.ping(ms => { this.rtt = Math.round(ms) })
     }
   }
 
@@ -157,8 +201,9 @@ export class ScrimConnection {
   }
 
   private receive(snapshot: ScrimSnapshot) {
-    if (this.leaving || snapshot.tick <= (this.frames.at(-1)?.tick ?? 0)) return
     const roundChanged = snapshot.match?.round !== this.match?.round
+    const resetTick = this.isSolo && roundChanged
+    if (this.leaving || (!resetTick && snapshot.tick <= (this.frames.at(-1)?.tick ?? -1))) return
     if (roundChanged) {
       this.pending.length = this.remoteEvents.length = this.frames.length = 0
       this.viewTick = 0

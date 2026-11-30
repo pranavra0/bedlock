@@ -3,7 +3,6 @@ import type { StageBox } from '../../shared/physics/stage'
 
 const names = ['Red', 'Blue', 'Green', 'Yellow', 'Purple', 'Orange', 'Cyan', 'White'] as const
 const markers = ['◆', '▲', '■', '✚', '✦', '▼', '⬢', '●'] as const
-export const districtNames = ['Foundry', 'Switchyard', 'Greenhouse', 'Dynamo', 'Spindle', 'Furnace', 'Condenser', 'Observatory'] as const
 
 export function districtPoint(seat: number, x: number, y: number, z: number) {
   const yaw = seat * Math.PI / 4
@@ -11,10 +10,10 @@ export function districtPoint(seat: number, x: number, y: number, z: number) {
 }
 
 export const vesperSeats = names.map((name, seat) => ({
-  name, marker: markers[seat], district: districtNames[seat],
+  name, marker: markers[seat],
   yaw: seat * Math.PI / 4, spawn: districtPoint(seat, 0, 0.018, 61),
   patron: districtPoint(seat, 0, 0, 68), shop: districtPoint(seat, -5, 0, 64),
-  heal: districtPoint(seat, 5, 0, 64), soul: districtPoint(seat, 0, 0, 64),
+  heal: districtPoint(seat, 5, 0, 64),
 }))
 
 export type Resource = 'souls' | 'essence' | 'relics'
@@ -42,7 +41,8 @@ function box(seat: number, x: number, y: number, z: number, width: number, heigh
     rotation: { x: s * Math.cos(yaw / 2), y: c * Math.sin(yaw / 2), z: -s * Math.sin(yaw / 2), w: c * Math.cos(yaw / 2) } })
 }
 
-function ramp(seat: number, x: number, z0: number, z1: number, y0: number, y1: number, width: number) {
+function ramp(seat: number, x: number, z0: number, z1: number, y0: number, y1: number, width: number): void {
+  if (z0 > z1) return ramp(seat, x, z1, z0, y1, y0, width)
   const pitch = Math.atan2(y0 - y1, z1 - z0)
   const depth = Math.hypot(y1 - y0, z1 - z0)
   box(seat, x, (y0 + y1) / 2 - 0.2 * Math.cos(pitch), (z0 + z1) / 2 - 0.2 * Math.sin(pitch),
@@ -109,18 +109,18 @@ for (const [seat] of vesperSeats.entries()) {
   box(seat, -3.6, -2.55, 30, 1.2, 2.9, 4.5, 'wall')
   box(seat, -6.8, -2.55, 23, 1.2, 2.9, 5, 'wall')
   ramp(seat, -7.6, 20, 11.5, -4, 0, 3.8)
-  vesperTraversal.pads.push({ position: districtPoint(seat, -6.8, -4, 30.1),
-    velocity: districtPoint(seat, 6, 21, -3) })
+  vesperTraversal.pads.push({ position: districtPoint(seat, -6.7, -4, 27.6),
+    velocity: districtPoint(seat, 2.7, 21, -2) })
 
   // The exchange has stair-free entry on each concourse and an upper annulus.
   box(seat, 0, -0.37, 5, 11, 0.74, 19.2, 'floor')
   box(seat, 0, 4.28, 9.9, 6.6, 0.64, 5.45, 'steel')
   chord(seat, 10, 4.25, 3.05, 'steel')
   box(seat, 2.2, 2.6, 6.4, 1.25, 5.2, 1.26, 'wall')
-  ramp(seat, -4, 13.7, 6, 0, 4.6, 2.65)
+  ramp(seat, -2.5, 21.5, 12.55, 0, 4.6, 2.4)
   box(seat, 5.5, 0.64, 12.4, 2, 1.28, 0.67, 'steel')
-  vesperTraversal.pads.push({ position: districtPoint(seat, 0, 0, 13.7),
-    velocity: districtPoint(seat, 0, 16, -5.4) })
+  vesperTraversal.pads.push({ position: districtPoint(seat, 0, 0, 15.15),
+    velocity: districtPoint(seat, 0, 17.5, -3.5) })
 }
 
 // Two crossed cores give every approach the same cover and roof overhang.

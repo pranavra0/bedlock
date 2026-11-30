@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="Fight for survival in Vesper Relay, an eight-player Bedlock match." />
-    <meta name="theme-color" content="#151628" />
+    <meta name="description" content="Bedlock development game" />
+    <meta name="theme-color" content="#202426" />
     <link rel="icon" href="data:," />
     <title>Bedlock</title>
   </head>
@@ -43,10 +43,6 @@
       <canvas id="view" aria-label="3D combat arena"></canvas>
       <div id="hurt" aria-hidden="true"><i id="hurt-dir"></i></div>
 
-      <header class="brand">
-        <svg class="icon" aria-hidden="true"><use href="#icon-lock"></use></svg>
-        <h1>BEDLOCK</h1>
-      </header>
       <div id="compass" aria-label="Compass"></div>
       <div id="faction-compass" aria-label="Patron bearings" hidden></div>
       <aside id="scrim-status" class="scrim-status" aria-label="Room status" hidden>
@@ -63,6 +59,15 @@
         </dl>
       </aside>
 
+      <aside id="bot-debug" class="panel" aria-label="Bot debug" hidden>
+        <div><strong>Bots</strong> <span id="debug-match"></span></div>
+        <table>
+          <thead><tr><th>Faction / Build</th><th>Intent</th><th>Target</th><th>Next / Y</th><th>Retries</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p><kbd>M</kbd> Routes <kbd>F4</kbd> Watch <kbd>[</kbd><kbd>]</kbd> Cycle</p>
+      </aside>
+
       <div id="reticle" class="reticle" aria-hidden="true" hidden>
         <i></i><i></i><i></i><i></i><b></b>
         <div id="melee-threat" hidden><strong></strong><i></i></div>
@@ -70,7 +75,7 @@
       </div>
 
       <section id="pause" class="launch" aria-labelledby="pause-title">
-        <h2 id="pause-title">Lambda</h2>
+        <h1 id="pause-title">Bedlock</h1>
         <p id="pause-message" role="status" hidden></p>
         <div id="round-lobby" hidden>
           <p id="lobby-status" role="status"></p>
@@ -78,11 +83,12 @@
         </div>
         <div class="launch-modes">
           <button id="play" type="button" class="command command-primary" disabled><span id="play-label">Loading…</span></button>
-          <button id="join-match" type="button" class="command" disabled><span id="join-match-label">Vesper Relay · 8 players</span></button>
+          <button id="practice" type="button" class="command" disabled>Practice</button>
+          <button id="join-match" type="button" class="command" disabled><span id="join-match-label">Multiplayer</span></button>
           <button id="round-ready" type="button" class="command command-primary" hidden>Ready</button>
-          <button id="join-scrim" type="button" class="command" disabled><span id="join-label">Online scrim</span></button>
-          <button id="open-shop" type="button" class="command" disabled>
-            <span>Loadout shop</span><kbd>B</kbd>
+          <button id="join-scrim" type="button" class="command" disabled><span id="join-label">Scrim</span></button>
+          <button id="open-shop" type="button" class="command" disabled hidden>
+            <span>Shop</span><kbd>B</kbd>
           </button>
         </div>
         <div id="room-tools" class="room-tools" hidden>
@@ -93,11 +99,21 @@
           </label>
         </div>
         <div class="launch-actions">
-          <button id="reset-range" type="button" class="subtle" disabled>Reset range</button>
+          <button id="restart-solo" type="button" class="subtle" hidden>Restart</button>
+          <button id="reset-range" type="button" class="subtle" disabled hidden>Reset practice</button>
           <button id="leave-scrim" type="button" class="subtle" hidden>Leave scrim</button>
         </div>
         <details>
           <summary>Settings</summary>
+          <fieldset id="solo-settings">
+            <legend>Solo match</legend>
+            <label>Seed <span class="seed-controls"><input id="solo-seed" type="number" min="0" max="4294967295" step="1" /><button id="new-seed" type="button" class="subtle">New seed</button></span></label>
+            <label>Bots <input id="solo-count" type="number" min="1" max="7" value="7" step="1" /></label>
+            <label>Difficulty <select id="solo-difficulty"><option>Easy</option><option selected>Normal</option><option>Hard</option></select></label>
+            <label>Match speed <select id="solo-speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option></select></label>
+            <label class="check"><input id="solo-debug" type="checkbox" /> Bot debug <kbd>F2</kbd></label>
+            <p>Seed, bots, and difficulty apply on restart.</p>
+          </fieldset>
           <label for="sensitivity">Mouse sensitivity <output id="sensitivity-value" for="sensitivity">1.0×</output></label>
           <input id="sensitivity" type="range" min="0.3" max="2.5" step="0.1" value="1" />
           <label for="fov">Field of view <output id="fov-value" for="fov">70°</output></label>
@@ -116,7 +132,8 @@
             <span><kbd>F</kbd> Parry</span><span><kbd>C</kbd> Shoulder</span>
             <span><kbd>H</kbd> Stats</span><span><kbd>Tab</kbd> Results</span>
             <span><kbd>B</kbd><kbd>E</kbd> Shop</span><span><kbd>M</kbd> Map</span>
-            <span><kbd>[</kbd><kbd>]</kbd> Cycle spectators</span><span><kbd>Esc</kbd> Pause</span>
+            <span><kbd>[</kbd><kbd>]</kbd> Cycle players</span><span><kbd>Esc</kbd> Menu</span>
+            <span><kbd>F3</kbd> Restart solo</span><span><kbd>F4</kbd> Watch bots</span>
           </div>
         </details>
       </section>
@@ -134,9 +151,9 @@
         </div>
         <div id="relay-prompt" class="panel" role="status" hidden></div>
         <div id="relay-feed" aria-live="polite"></div>
-        <section id="relay-map" class="panel" aria-label="Vesper Relay map">
+        <section id="relay-map" class="panel" aria-label="Match map">
           <canvas id="district-map" width="480" height="480"></canvas>
-          <p>◆ Patron · ▣ Exchange · ● Resource · ▴ Operator <kbd>M</kbd></p>
+          <p>◆ Patron · ▣ Shop · ● Resource · ▴ Player <kbd>M</kbd></p>
         </section>
       </section>
       <section id="respawn" class="panel respawn" aria-label="Respawn" hidden>
@@ -146,7 +163,7 @@
         <h2 id="scoreboard-title">Range results</h2>
         <dl id="range-score"><div><dt>Targets down</dt><dd id="stats-kills">0</dd></div><div><dt>Deaths</dt><dd id="stats-deaths">0</dd></div></dl>
         <table id="scrim-score" hidden>
-          <thead><tr><th scope="col">Operator</th><th scope="col">Kills</th><th scope="col">Deaths</th></tr></thead>
+          <thead><tr><th scope="col">Player</th><th scope="col">Kills</th><th scope="col">Deaths</th></tr></thead>
           <tbody></tbody>
         </table>
         <table id="relay-score" hidden>
@@ -155,7 +172,7 @@
         </table>
       </section>
 
-      <section id="player-hud" class="player-hud" aria-label="Operator status">
+      <section id="player-hud" class="player-hud" aria-label="Player status">
         <div class="vitals-head">
           <svg class="icon" aria-hidden="true"><use href="#icon-health"></use></svg>
           <h2 class="sr-only">Health</h2><strong id="health-number">300 / 300</strong><span id="shield-number"></span>
@@ -178,9 +195,9 @@
       <div id="shop" class="shop-overlay" hidden>
         <section class="panel shop" role="dialog" aria-modal="true" aria-labelledby="shop-title">
           <header class="shop-header">
-            <h2 id="shop-title">Loadout shop</h2>
+            <h2 id="shop-title">Shop</h2>
             <p id="shop-wallet" class="wallet">∞ Souls <span>∞ Essence</span> <span>∞ Relics</span></p>
-            <button id="close-shop" type="button" class="subtle">Return to yard</button>
+            <button id="close-shop" type="button" class="subtle">Close</button>
           </header>
           <div class="shop-content">
             <section class="catalogue" aria-label="Item catalogue">
@@ -191,8 +208,8 @@
                 <select id="shop-kind" aria-label="Activation"><option value="">All types</option><option value="active">Active</option><option value="passive">Passive</option></select>
               </div>
               <div id="shop-results"></div>
-              <section id="shop-detail" aria-label="Item details"></section>
             </section>
+            <section id="shop-detail" aria-label="Item details"></section>
             <aside class="inventory" aria-labelledby="inventory-title">
               <div class="inventory-header"><h3 id="inventory-title">Equipment</h3><span id="shop-count"></span></div>
               <p id="shop-stats"></p>

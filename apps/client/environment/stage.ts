@@ -28,14 +28,14 @@ function bakeSun(renderer: WebGLRenderer, scene: Scene, materials: EnvironmentMa
 
 export function makeStage(canvas: HTMLCanvasElement, build: (kit: EnvironmentKit) => void,
   shadowCenter: readonly [number, number, number], tier = readQuality(window.location.search)) {
-  const renderer = new WebGLRenderer({ canvas, powerPreference: 'high-performance' })
+  const renderer = new WebGLRenderer({ canvas, powerPreference: 'high-performance', antialias: tier === 'high' })
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, quality[tier].pixelRatio))
   renderer.info.autoReset = false
 
   const scene = new Scene()
   scene.fog = new FogExp2(palette.skyHorizon, style.fog.actorDensity)
   const materials = new EnvironmentMaterials()
-  // Legacy actor materials take the same sun direction and a cool ambient fill.
+  // Legacy actor materials take the same sun direction and neutral ambient fill.
   scene.add(new AmbientLight(palette.rim, 1.62))
   const sun = new DirectionalLight(palette.sun, 2.3)
   sun.position.copy(materials.atmosphere.uSun.value)
@@ -53,8 +53,9 @@ export function makeStage(canvas: HTMLCanvasElement, build: (kit: EnvironmentKit
       level(kit)
       kit.build()
       scene.add(next)
+      const limit = tier === 'low' ? 1024 : tier === 'medium' ? 2048 : resolution
       layout = { root: next, sunlight: bakeSun(renderer, scene, materials, new Vector3(...center), span,
-        Math.min(resolution, renderer.capabilities.maxTextureSize)) }
+        Math.min(resolution, limit, renderer.capabilities.maxTextureSize)) }
       levels.set(level, layout)
     }
     root = layout.root
@@ -73,7 +74,7 @@ export function makeStage(canvas: HTMLCanvasElement, build: (kit: EnvironmentKit
     setLevel,
     resize: post.resize,
     render(camera: Camera, now: number) {
-      atmosphere.update(camera, now)
+      atmosphere.update(camera)
       post.render(scene, camera, now)
     },
   }

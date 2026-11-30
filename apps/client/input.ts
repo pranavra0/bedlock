@@ -3,7 +3,7 @@ import type { MovementInput } from '../../packages/shared/movement/controller'
 import type { CombatInput } from '../../packages/shared/combat/arena'
 import type { AimInput } from '../../packages/shared/combat/aim'
 
-const shortcutKeys = new Set(['Tab', 'KeyB', 'KeyE', 'KeyM', 'BracketLeft', 'BracketRight'])
+const shortcutKeys = new Set(['Tab', 'KeyB', 'KeyE', 'KeyM', 'BracketLeft', 'BracketRight', 'F2', 'F3', 'F4'])
 
 const movementKeys = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight',

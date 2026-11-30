@@ -21,7 +21,7 @@ const rail = new PlaneGeometry(0.47, 0.038)
 const shell = new IcosahedronGeometry(1, 1)
 const cylinder = new CylinderGeometry(1, 1, 1, 6)
 const up = new Vector3(0, 1, 0)
-const backing = new MeshBasicMaterial({ color: 0x22243c, polygonOffset: true, polygonOffsetFactor: 1 })
+const backing = new MeshBasicMaterial({ color: 0x303638, polygonOffset: true, polygonOffsetFactor: 1 })
 
 class OpponentView {
   readonly runner: Runner

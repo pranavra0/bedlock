@@ -17,9 +17,9 @@ export const trainingTargets: TargetDefinition[] = [
 export const stations = [
   { name: 'SPARRING', center: vec(-6.1, 0, -1.1), mark: 'lane' },
   { name: 'FIRING LINE', center: vec(3.7, 0, -6.8), mark: 'lane' },
-  { name: 'WEST GALLERY', center: vec(-14, 0, -5.5), mark: 'trim' },
-  { name: 'EAST STACKS', center: vec(12, 0, -7), mark: 'lane' },
-  { name: 'UPPER YARD', center: vec(3.3, 0, -24.5), mark: 'trim' },
+  { name: 'WALL JUMPS', center: vec(-14, 0, -5.5), mark: 'trim' },
+  { name: 'MANTLE', center: vec(12, 0, -7), mark: 'lane' },
+  { name: 'UPPER DECK', center: vec(3.3, 0, -24.5), mark: 'trim' },
 ] as const
 
 export const playground: StageBox[] = [

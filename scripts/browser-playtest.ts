@@ -59,6 +59,7 @@ const vite = await createVite({ server: { host: '127.0.0.1', port: 0, strictPort
 await vite.listen()
 
 const browser = await chromium.launch({
+  channel: process.env.BEDLOCK_CHROMIUM ? undefined : 'chromium',
   executablePath: process.env.BEDLOCK_CHROMIUM,
   args: ['--enable-webgl', '--ignore-gpu-blocklist', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 })
@@ -70,6 +71,7 @@ let releaseGreen = false
 
 try {
   page = await browser.newPage({ viewport: { width: 1152, height: 720 } })
+  page.setDefaultTimeout(18000)
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => {
     if (message.type() === 'error') errors.push(message.text())
@@ -94,7 +96,69 @@ try {
   ` })
   const origin = 'http://127.0.0.1:' + (vite.httpServer!.address() as AddressInfo).port
   await page.goto(origin + '/?quality=' + quality)
+  await capture(page, 'main-menu')
+  const gameRequests: string[] = []
+  const trackGameRequest = (request: { url(): string }) => {
+    if (request.url().startsWith(endpoint)) gameRequests.push(request.url())
+  }
+  page.on('request', trackGameRequest)
   await page.locator('#play').click()
+  await locked(page)
+  await waitText(page, '#relay-survivors', '8 remaining')
+  assert.equal(await page.locator('#round-lobby').isVisible(), false)
+  assert.equal(await page.locator('#room-tools').isVisible(), false)
+  await page.keyboard.down('Tab')
+  try {
+    await page.locator('#relay-score').waitFor()
+    assert.equal(await page.locator('#relay-score th').filter({ hasText: '· Bot' }).count(), 7)
+  } finally { await page.keyboard.up('Tab') }
+  await capture(page, 'solo-start')
+  await reachBaseShop(page)
+  await page.keyboard.press('e')
+  await page.locator('#shop').waitFor()
+  await page.locator('#shop-results').getByText('Reinforced Armor', { exact: true }).click()
+  await page.getByRole('button', { name: 'Equip · 100 Souls' }).click()
+  await waitText(page, '#health-number', '365 / 365')
+  await capture(page, 'solo-shop')
+  await page.locator('#close-shop').click()
+  await locked(page)
+  await page.keyboard.press('F2')
+  await page.locator('#bot-debug').waitFor()
+  await page.waitForFunction(() => document.querySelector('#bot-debug tbody')?.children.length === 7)
+  await page.keyboard.press('F4')
+  await waitText(page, '#relay-prompt', 'Spectating')
+  await page.keyboard.press('m')
+  await capture(page, 'solo-routes')
+  await page.keyboard.press('m')
+  await capture(page, 'solo-spectate')
+  await page.evaluate(() => document.exitPointerLock())
+  await page.locator('#pause').waitFor()
+  await page.getByText('Settings', { exact: true }).click()
+  await page.locator('#solo-speed').selectOption('32')
+  await page.locator('#solo-seed').fill('37')
+  await page.locator('#restart-solo').click()
+  await locked(page)
+  await waitText(page, '#debug-match', 'Seed 37')
+  await page.waitForFunction(() => /wins|Victory|Draw/.test(document.querySelector('#pause-title')?.textContent ?? ''),
+    undefined, { timeout: 180000 })
+  await capture(page, 'solo-result')
+  await page.locator('#solo-count').fill('3')
+  await page.locator('#solo-difficulty').selectOption('Hard')
+  await page.locator('#solo-speed').selectOption('1')
+  await page.locator('#restart-solo').click()
+  await locked(page)
+  await waitText(page, '#relay-survivors', '4 remaining')
+  await waitText(page, '#debug-match', 'Hard')
+  await page.keyboard.press('F3')
+  await waitText(page, '#relay-protection', '1:29')
+  await page.evaluate(() => document.exitPointerLock())
+  await page.locator('#leave-scrim').click()
+  assert.deepEqual(gameRequests, [])
+  page.off('request', trackGameRequest)
+  await page.getByText('Settings', { exact: true }).click()
+  console.log('Chromium solo launch, bot debugging, full match, speed, difficulty and restart passed.')
+
+  await page.locator('#practice').click()
   await locked(page)
   await page.keyboard.press('b')
   await page.locator('#shop').waitFor()
@@ -104,6 +168,7 @@ try {
   await page.keyboard.press('Escape')
   await page.locator('#pause').waitFor()
 
+  await page.locator('#leave-scrim').click()
   await page.locator('#join-scrim').click()
   await waitText(page, '#scrim-population', 'Waiting for opponent')
   const scrimCode = (await page.locator('#room-code').innerText()).split(' ')[1]
@@ -166,12 +231,9 @@ try {
   await locked(page)
   await page.waitForFunction(() => document.querySelector<HTMLElement>('#scrim-status')?.dataset.ready === 'true')
   await page.keyboard.press('b')
-  await waitText(page, '#relay-feed', 'Visit your Armory')
+  await waitText(page, '#relay-feed', 'Visit your base shop')
   await page.evaluate(() => { (window as unknown as { drawReports: number[] }).drawReports.length = 0 })
-  await page.keyboard.down('a')
-  await page.keyboard.down('s')
-  try { await waitText(page, '#relay-prompt', 'Armory', 8000) }
-  finally { await page.keyboard.up('a'); await page.keyboard.up('s') }
+  await reachBaseShop(page)
   await page.keyboard.press('e')
   await page.locator('#shop').waitFor()
   await waitText(page, '#shop-wallet', '0 Essence')
@@ -223,9 +285,12 @@ try {
   assert.deepEqual(errors, [])
   console.log('Chromium spectating, victory and rematch passed at 120 ms simulated RTT.')
 } catch (error) {
+  console.error(error)
   if (page!) {
-    if (visuals) await capture(page, 'vesper-failure')
-    console.error('Match display', await page.locator('#pause-title').textContent(), await page.locator('#relay-phase').textContent())
+    if (visuals) await capture(page, 'vesper-failure').catch(() => {})
+    const title = await page.locator('#pause-title').textContent({ timeout: 2000 }).catch(() => '')
+    const phase = await page.locator('#relay-phase').textContent({ timeout: 2000 }).catch(() => '')
+    console.error('Match display', title, phase)
   }
   if (errors.length) console.error(errors.join('\n'))
   throw error
@@ -235,4 +300,15 @@ try {
   await Promise.allSettled([...bots.map(bot => bot.room.leave()), scrim?.leave()])
   await vite.close()
   await game.gracefullyShutdown(false)
+}
+
+async function reachBaseShop(page: Page) {
+  await page.keyboard.down('a')
+  await page.keyboard.down('s')
+  try {
+    await waitText(page, '#relay-prompt', 'Base shop', 8000)
+  } finally {
+    await page.keyboard.up('a')
+    await page.keyboard.up('s')
+  }
 }

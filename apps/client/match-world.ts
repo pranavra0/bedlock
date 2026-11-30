@@ -8,7 +8,8 @@ import { emissionLayer, type EnvironmentMaterials } from './environment/material
 import { palette } from './environment/palette'
 import { factions } from './environment/vesper'
 
-const bands = new TorusGeometry(0.5, 0.026, 5, 12)
+const bands = new TorusGeometry(0.5, 0.018, 4, 16)
+const column = new CylinderGeometry(0.47, 0.55, 1, 8)
 const prism = new OctahedronGeometry(0.5)
 const shard = new TetrahedronGeometry(0.5)
 const coin = new CylinderGeometry(0.5, 0.5, 0.2, 8)
@@ -16,7 +17,7 @@ const coin = new CylinderGeometry(0.5, 0.5, 0.2, 8)
 export class MatchWorld {
   private readonly root = new Group()
   private readonly hearts: InstancedMesh
-  private readonly halos: InstancedMesh
+  private readonly bands: InstancedMesh
   private readonly shields: InstancedMesh
   private readonly souls: InstancedMesh
   private readonly restoration: InstancedMesh
@@ -38,8 +39,8 @@ export class MatchWorld {
       this.root.add(mesh)
       return mesh
     }
-    this.hearts = batch(prism, 8, 'objective')
-    this.halos = batch(bands, 16, 'trim')
+    this.hearts = batch(column, 8, 'slate')
+    this.bands = batch(column, 8, 'objective')
     this.shields = batch(bands, 8, 'lamp')
     this.souls = batch(coin, 16, 'amber')
     this.restoration = batch(bands, 8, 'objective')
@@ -63,21 +64,17 @@ export class MatchWorld {
   update(state: MatchState | undefined, now: number) {
     this.root.visible = Boolean(state)
     if (!state) return
-    const meshes = [this.hearts, this.halos, this.shields, this.souls, this.restoration, this.essence, this.relics]
+    const meshes = [this.hearts, this.bands, this.shields, this.souls, this.restoration, this.essence, this.relics]
     for (const mesh of meshes) mesh.count = 0
     const t = now / 1000
     for (const { seat, patron } of state.seats) {
       if (!patron) continue
-      const { color, yaw, patron: p, soul, heal } = factions[seat]
-      this.place(this.hearts, vec(p.x, 3.78 + Math.sin(t * 1.7 + seat) * 0.16, p.z),
-        vec(2.18, 4.88, 2.18), 0.13, yaw + t * 0.48, 0.09, color)
-      this.place(this.halos, vec(p.x, 3.82, p.z), vec(4.2, 4.2, 5.3), 0.22, yaw, 0.16)
-      this.place(this.halos, vec(p.x, 2.62, p.z), vec(3.52, 3.52, 4.3), 1.37, yaw + t * 0.3, 0.1)
-      if (state.protectedFor > 0) this.place(this.shields, vec(p.x, 4.25, p.z),
-        vec(4.04, 4.04, 3.2), -0.24, yaw + t * 0.22, -0.12)
+      const { color, yaw, patron: p, heal } = factions[seat]
+      this.place(this.hearts, vec(p.x, 3.43, p.z), vec(2.2, 6.24, 2.2), 0, yaw, 0)
+      this.place(this.bands, vec(p.x, 5.79, p.z), vec(2.23, 1.42, 2.23), 0, yaw, 0, color)
+      if (state.protectedFor > 0) this.place(this.shields, vec(p.x, 6.6, p.z),
+        vec(2.45, 2.45, 2.3), Math.PI / 2, 0, 0)
       if (state.status === 'live') {
-        this.place(this.souls, vec(soul.x, 0.48 + Math.sin(t * 4) * 0.075, soul.z),
-          vec(0.46, 0.46, 0.46), 1.5, t * 1.7, 0)
         this.place(this.restoration, vec(heal.x, heal.y + 0.11, heal.z),
           vec(1.89, 1.89, 0.54), Math.PI / 2, 0, 0, 0x8df0d9)
       }

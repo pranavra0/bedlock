@@ -33,6 +33,26 @@ export type RoundStatus = 'lobby' | 'countdown' | 'live' | 'finished'
 export type MatchPhase = 'Awakening' | 'Escalation' | 'Collapse' | 'Sudden death'
 export type ContestantStatus = 'alive' | 'respawning' | 'eliminated' | 'disconnected'
 
+export const botDifficulties = ['Easy', 'Normal', 'Hard'] as const
+export type BotDifficulty = typeof botDifficulties[number]
+
+export interface SoloOptions {
+  seed: number
+  bots: number
+  difficulty: BotDifficulty
+}
+
+export interface BotReport {
+  seat: number
+  build: string
+  intent: string
+  target: number | null
+  position: Vec3
+  goal: Vec3 | null
+  route: { position: Vec3; move: string }[]
+  recoveries: number
+}
+
 export interface Pickup {
   id: string
   currency: Resource
@@ -51,6 +71,7 @@ export interface MatchSeatState {
   equipment: readonly string[]
   value: number
   ready: boolean
+  bot?: boolean
 }
 
 export type MatchEvent =
@@ -75,4 +96,5 @@ export interface MatchState {
   shop: 'base' | 'neutral' | null
   healing: boolean
   events: MatchEvent[]
+  bots?: BotReport[]
 }

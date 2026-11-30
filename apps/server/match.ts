@@ -8,11 +8,13 @@ import { clamp, seconds, ticks, Vitals, type Damage } from '../../packages/share
 import type { LoadoutCommand, ShopResult } from '../../packages/shared/items/loadout'
 import {
   matchRules, PATRON_HEALTH, type ContestantStatus, type MatchEvent, type MatchPhase, type MatchRules,
-  type MatchState, type Pickup, type RoundStatus,
+  type MatchState, type Pickup, type RoundStatus, type SoloOptions,
 } from '../../packages/shared/match/protocol'
 import { flat, length, minus, plus, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { TICK } from '../../packages/shared/movement/tuning'
 import { ArenaSession, type Operator } from './scrim'
+import { encodeInput } from '../../packages/shared/scrim/protocol'
+import { MatchBot, seededRandom } from './bot'
 
 interface Contestant {
   id: string
@@ -32,7 +34,7 @@ const inReach = (from: Vec3, to: Vec3, horizontal: number, vertical = 1.25) =>
 
 export class RelayMatch extends ArenaSession {
   status: RoundStatus = 'lobby'
-  private round = 1
+  private round: number
   private startAt = 0
   private countdownUntil = 0
   private elapsed = 0
@@ -47,9 +49,26 @@ export class RelayMatch extends ArenaSession {
   private nextRelic = 0
   private relicWave = 0
   private readonly valueOf = new Map(vesperItems.map(item => [item.id, item.price.souls]))
+  private readonly bots = new Map<string, MatchBot>()
+  private readonly relicOffset: number
+  debugBots = false
 
-  constructor(private readonly rules: MatchRules = matchRules) {
+  constructor(private readonly rules: MatchRules = matchRules, private readonly solo?: SoloOptions, round = 1) {
     super({ seats: vesperSeats, boxes: vesperBoxes, items: vesperItems, sandbox: false })
+    this.round = round
+    this.relicOffset = solo ? Math.floor(seededRandom(solo.seed ^ 0x1ec1c)() * 4) : 0
+  }
+
+  startSolo(id: string) {
+    if (!this.solo || !this.join(id, 0)) throw new Error('Solo match could not start.')
+    const { bots, difficulty, seed } = this.solo
+    for (let index = 0; index < bots; index++) {
+      const seat = Math.round((index + 1) * vesperSeats.length / (bots + 1))
+      const botId = 'bot-' + seat
+      this.join(botId, seat)
+      this.bots.set(botId, new MatchBot(seat, seed, difficulty))
+    }
+    this.beginRound()
   }
 
   override join(id: string, assignedSeat?: number) {
@@ -98,11 +117,12 @@ export class RelayMatch extends ArenaSession {
   override dispose() {
     for (const id of this.operators.keys()) super.leave(id)
     this.contestants.clear()
+    this.bots.clear()
   }
 
   ready(id: string, ready: boolean) {
     const player = this.contestants.get(id)
-    if (!player || !this.operators.has(id) || (this.status !== 'lobby' && this.status !== 'finished')) return
+    if (this.solo || !player || !this.operators.has(id) || (this.status !== 'lobby' && this.status !== 'finished')) return
     player.ready = ready
     if (this.status === 'lobby' && this.operators.size === vesperSeats.length
       && [...this.contestants.values()].every(other => other.ready)) {
@@ -130,9 +150,7 @@ export class RelayMatch extends ArenaSession {
 
   protected override beforeStep() {
     if (this.status === 'countdown' && this.tick >= this.countdownUntil) {
-      this.status = 'live'
-      this.startAt = this.tick
-      this.nextRelic = ticks(this.rules.relicStart)
+      this.beginRound()
     }
     if (this.status !== 'live') return
     this.elapsed = this.tick - this.startAt
@@ -146,7 +164,34 @@ export class RelayMatch extends ArenaSession {
       const progress = clamp((this.elapsed - ticks(this.rules.suddenDeath)) / ticks(this.rules.contraction), 0, 1)
       this.radius = this.rules.initialRadius + (this.rules.finalRadius - this.rules.initialRadius) * progress
     }
+    if (this.bots.size) this.driveBots()
   }
+
+  private beginRound() {
+    this.status = 'live'
+    this.startAt = this.tick
+    this.nextRelic = ticks(this.rules.relicStart)
+  }
+
+  private driveBots() {
+    const players = [...this.operators.values()].map(({ seat, arena }) => ({
+      seat, arena, patron: this.contestants.get(arena.id)!.patron.health.value,
+    }))
+    const pickups = [...this.pickups.values()]
+    for (const [id, bot] of this.bots) {
+      const operator = this.operators.get(id)
+      if (!operator || operator.arena.player.dead) continue
+      const patron = this.contestants.get(id)!.patron.health
+      const input = bot.step(operator.arena, {
+        tick: this.tick, elapsed: seconds(this.elapsed), protected: this.elapsed < ticks(this.rules.protection),
+        radius: this.radius, shop: Boolean(this.shopAt(operator)), patronHit: patron.lastDamageAt,
+        ownPatron: patron.value, pickups, rivals: players.filter(player => player.seat !== bot.seat),
+      }, item => this.shop(id, { id: this.tick, command: { type: 'buy', item } }))
+      this.input(id, encodeInput(this.tick, 0, input, true))
+    }
+  }
+
+  protected override receivesSnapshots(id: string) { return !this.bots.has(id) }
 
   protected override afterStep() {
     if (this.status !== 'live') return
@@ -195,6 +240,7 @@ export class RelayMatch extends ArenaSession {
         patron: Math.ceil(player.patron.health.value), kills: arena?.kills ?? player.retained?.kills ?? 0,
         deaths: arena?.deaths ?? player.retained?.deaths ?? 0, equipment: [...equipment],
         value: equipment.reduce((sum, item) => sum + (this.valueOf.get(item) ?? 0), 0), ready: player.ready,
+        bot: this.bots.has(player.id) || undefined,
       }
     })
     for (const [id, snapshot] of snapshots) {
@@ -206,6 +252,7 @@ export class RelayMatch extends ArenaSession {
         radius: this.radius, winner: this.winner, result: this.result, seats, pickups: [...this.pickups.values()],
         shop: this.shopAt(operator), healing: this.healingAt(operator),
         events: this.notices.filter(notice => !notice.to || notice.to === id).map(notice => notice.event),
+        bots: this.debugBots ? [...this.bots].map(([id, bot]) => bot.report(this.operators.get(id)!.arena)) : undefined,
       }
     }
     this.notices = []
@@ -231,7 +278,7 @@ export class RelayMatch extends ArenaSession {
     if (this.elapsed >= this.nextRelic) {
       // Each wave replaces missed deposits and opens a pair of diametrically opposite sites.
       for (const key of this.pickups.keys()) if (key.startsWith('relic-')) this.pickups.delete(key)
-      const first = (this.round - 1 + this.relicWave++) % 4
+      const first = ((this.solo ? this.relicOffset : this.round - 1) + this.relicWave++) % 4
       for (const index of [first, first + 4]) {
         const id = 'relic-' + index
         this.pickups.set(id, { id, currency: 'relics', amount: 1, position: relicSites[index] })
@@ -328,7 +375,7 @@ export class RelayMatch extends ArenaSession {
   }
 
   private startRematchIfReady() {
-    if (this.status !== 'finished' || !this.operators.size) return
+    if (this.solo || this.status !== 'finished' || !this.operators.size) return
     const returning = [...this.contestants.values()].filter(player => this.operators.has(player.id))
     if (!returning.every(player => player.ready)) return
     for (const { id } of returning) super.leave(id)

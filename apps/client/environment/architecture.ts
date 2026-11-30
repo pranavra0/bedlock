@@ -10,68 +10,20 @@ const faces: Record<StageBox['tone'], Finish> = {
 export function addStageBox(kit: EnvironmentKit, { center, rotation, size, tone }: StageBox) {
   const { x: w, y: h, z: d } = size
   const frame = kit.frame(center.x, center.y, center.z, rotation && new Quaternion(rotation.x, rotation.y, rotation.z, rotation.w))
-  const perimeter = tone === 'ledge' && Math.max(w, d) > 50
-  const capped = tone !== 'floor' && tone !== 'ramp'
-  frame.part(faces[tone], [0, capped ? -0.09 : 0, 0], [w, capped ? h - 0.18 : h, d],
-    'box', undefined, tone !== 'floor')
+  frame.part(faces[tone], [0, 0, 0], [w, h, d], 'box', undefined, tone !== 'floor')
   if (tone === 'floor') return
   if (tone === 'ramp') {
     for (const side of [-1, 1]) {
-      frame.part('lane', [side * (w / 2 - 0.21), h / 2 + 0.007, 0], [0.095, 0.01, d - 0.08])
-      for (const end of [-1, 1]) {
-        frame.part('hazard', [side * (w / 2 - 0.42), h / 2 + 0.008, end * (d / 2 - 0.33)], [0.54, 0.01, 0.18])
-      }
+      frame.part('lane', [side * (w / 2 - 0.18), h / 2 + 0.008, 0], [0.07, 0.01, d - 0.12])
     }
     return
   }
-
-  // Paint and facing stay flush to the authoritative collision volumes.
-  const cap = perimeter ? 'steel' : 'roof'
-  frame.part(cap, [0, h / 2 - 0.09, 0], [w + 0.012, 0.18, d + 0.012], 'box', undefined, true)
-  for (const side of [-1, 1]) {
-    const band = perimeter ? 'hazard' : 'trim'
-    frame.part(band, [0, h / 2 - 0.21, side * (d / 2 + 0.007)], [w - 0.06, 0.064, 0.012])
-    frame.part(band, [side * (w / 2 + 0.007), h / 2 - 0.21, 0], [0.012, 0.064, d - 0.06])
-  }
-
-  if (perimeter) return
-  if ((tone === 'wall' || tone === 'facade') && h > 4) {
+  const edge = tone === 'ledge' && Math.max(w, d) > 50 ? 'hazard' : 'trim'
+  if (tone === 'ledge' || tone === 'steel' && center.y > 2 && h < 0.8) {
     for (const side of [-1, 1]) {
-      for (let z = -d / 2 + 0.72; z < d / 2; z += 2.35) {
-        frame.part('slate', [side * (w / 2 + 0.01), -0.12, z], [0.02, h - 0.77, 0.22])
-      }
-      frame.part('recess', [side * (w / 2 + 0.016), -h / 2 + 0.34, 0], [0.02, 0.24, d - 0.08])
+      frame.part(edge, [0, h / 2 + 0.008, side * (d / 2 - 0.05)], [w, 0.01, Math.min(d, 0.08)])
+      frame.part(edge, [side * (w / 2 - 0.05), h / 2 + 0.009, 0], [Math.min(w, 0.08), 0.01, d])
     }
-    frame.part('hazard', [0, tone === 'facade' ? h / 2 - 0.52 : 0, d / 2 + 0.016],
-      [w * 0.70, tone === 'facade' ? 0.14 : h - 0.52, 0.018])
-    for (const z of [-d / 2 + 1.34, d / 2 - 1.34]) {
-      frame.part('steel', [0, h / 2 - 0.087, z], [w + 0.035, 0.15, 1.42])
-      frame.part('lane', [0, h / 2 + 0.008, z], [w * 0.72, 0.012, 0.105])
-    }
-    return
-  }
-
-  if (h < 0.8 && center.y > 2) {
-    // The girder and repeating joints read as catwalks while their decks stay open.
-    frame.part('recess', [0, -h * 0.42, 0], [w, h * 0.18, d])
-    for (let x = -w / 2 + 0.55; x < w / 2; x += 1.26) {
-      for (const side of [-1, 1]) {
-        frame.part('slate', [x, -0.075, side * (d / 2 + 0.016)], [0.16, h * 0.63, 0.025])
-      }
-    }
-    return
-  }
-
-  if (w > 2.4 && h > 0.85) {
-    for (const x of [-w / 2 + 0.28, w / 2 - 0.28]) {
-      frame.part('slate', [x, -0.09, d / 2 + 0.014], [0.23, h - 0.42, 0.025])
-      frame.part('hazard', [x, h / 2 - 0.38, d / 2 + 0.021], [0.14, 0.18, 0.02])
-      if (h > 2.1) {
-        frame.part('recess', [x * 0.82, -0.04, d / 2 + 0.013], [0.063, h - 0.81, 0.026])
-        frame.part('slate', [Math.sign(x) * (w / 2 + 0.014), -0.06, d * 0.26], [0.025, h - 0.52, 0.25])
-      }
-    }
-    if (h > 1.7) frame.vent(0, -h / 2 + 0.61, d / 2 + 0.015, w * 0.44, 0.46)
   }
 }
 
