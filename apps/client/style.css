@@ -13,8 +13,7 @@
 html, body, #game { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 #game { position: relative; isolation: isolate; }
 [hidden] { display: none !important; }
-#view, .vignette, #hurt { position: absolute; inset: 0; width: 100%; height: 100%; }
-.vignette { pointer-events: none; background: linear-gradient(0deg, #080915b3, transparent 21%, transparent 88%, #08091555); }
+#view, #hurt { position: absolute; inset: 0; width: 100%; height: 100%; }
 #hurt { pointer-events: none; opacity: 0; box-shadow: inset 0 0 116px 20px #b0292d90; }
 #hurt.shield-hit { box-shadow: inset 0 0 105px 16px #62dcff70; }
 #hurt-dir { position: absolute; inset: calc(50% - 86px) auto auto calc(50% - 74px); width: 148px; height: 172px; }

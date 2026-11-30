@@ -8,3 +8,5 @@ Run `npm install` and `npm run dev`, then select **Enter yard**. Use **B** to op
 Shoot the stationary target from the marked lane, practice blocking the sparring dummy with **F**, or follow the terraces to fight armed patrols. Tap **Q** for light melee or hold it for a charged strike. Press **H** to inspect movement speed and stamina while testing combinations.
 
 `npm test` runs the shared simulation tests. `npm run build` creates the static site in `dist/`. The browser and future server can use the same 60 Hz `CombatArena` to resolve input, purchases, and effects. The browser owns rendering, audio, and input collection.
+
+For environment assets and lighting, use the [Bedlock environment style guide](ENVIRONMENT_STYLE.md) and check the result in the Vesper Relay combat yard.

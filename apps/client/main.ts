@@ -11,7 +11,9 @@ import { GameAudio } from './audio'
 import { FollowCamera } from './camera'
 import { CombatView } from './combat-view'
 import { Input } from './input'
-import { makeStage, Runner } from './rendering'
+import { makeStage } from './environment/stage'
+import { buildYard } from './environment/yard'
+import { Runner } from './rendering'
 import { Shop } from './shop'
 import { element, Hud } from './ui'
 
@@ -22,7 +24,8 @@ const message = element('pause-message')
 
 async function start() {
   await RAPIER.init()
-  const { scene, renderer } = makeStage(canvas)
+  const stage = makeStage(canvas, buildYard, [0, 0, -10])
+  const { scene, renderer } = stage
   const events: CombatEvent[] = []
   const arena = new CombatArena(createStage(playground), spawn, trainingTargets, sandboxItems,
     event => events.push(event), true)
@@ -173,7 +176,7 @@ async function start() {
   const resize = () => {
     camera.view.aspect = canvas.clientWidth / canvas.clientHeight
     camera.view.updateProjectionMatrix()
-    renderer.setSize(canvas.clientWidth, canvas.clientHeight, false)
+    stage.resize(canvas.clientWidth, canvas.clientHeight)
   }
   window.addEventListener('resize', resize)
   resize()
@@ -204,7 +207,7 @@ async function start() {
       hud.update()
       lastHud = now
     }
-    renderer.render(scene, camera.view)
+    stage.render(camera.view, now)
   })
 }
 
