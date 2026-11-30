@@ -3,11 +3,10 @@ import type { MovementInput } from '../../packages/shared/movement/controller'
 import type { CombatInput } from '../../packages/shared/combat/arena'
 import type { AimInput } from '../../packages/shared/combat/aim'
 
-const shortcutKeys = new Set(['Tab', 'KeyB', 'KeyE', 'KeyM', 'BracketLeft', 'BracketRight', 'F2', 'F3', 'F4'])
+const shortcutKeys = new Set(['Tab', 'KeyE', 'KeyM', 'BracketLeft', 'BracketRight', 'F2', 'F3', 'F4'])
 
 const movementKeys = new Set([
-  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight',
-  'KeyX',
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight',
 ])
 
 export class Input {
@@ -17,18 +16,14 @@ export class Input {
   shoulder = 1
   locked = false
   aiming = false
-  pilot = false
   private readonly keys = new Set<string>()
   private jump = false
-  private dash = false
   private fireHeld = false
   private firePressed = false
   private reload = false
   private meleePressed = false
-  private parry = false
   private switchWeapon = false
   private dropWeapon = false
-  private readonly abilities = new Set<number>()
 
   constructor(
     public readonly canvas: HTMLCanvasElement,
@@ -63,16 +58,10 @@ export class Input {
       if (event.repeat) return
       this.keys.add(event.code)
       if (event.code === 'Space') this.jump = true
-      if (event.code.startsWith('Shift')) this.dash = true
       if (event.code === 'KeyR') this.reload = true
-      if (!this.pilot && event.code === 'KeyQ') this.meleePressed = true
-      if (event.code === 'KeyF') {
-        if (this.pilot) this.meleePressed = true
-        else this.parry = true
-      }
-      if (this.pilot && event.code === 'KeyE') this.switchWeapon = true
-      if (this.pilot && (event.code === 'KeyG' || event.code === 'Backquote')) this.dropWeapon = true
-      if (/^Digit[1-3]$/.test(event.code)) this.abilities.add(Number(event.code.at(-1)) - 1)
+      if (event.code === 'KeyF') this.meleePressed = true
+      if (event.code === 'KeyE') this.switchWeapon = true
+      if (event.code === 'KeyG' || event.code === 'Backquote') this.dropWeapon = true
       onShortcut(event.code)
     })
     window.addEventListener('keyup', (event) => this.keys.delete(event.code))
@@ -82,16 +71,13 @@ export class Input {
     const input = {
       fire: this.fireHeld || this.firePressed,
       reload: this.reload,
-      melee: this.keys.has(this.pilot ? 'KeyF' : 'KeyQ'),
+      melee: this.keys.has('KeyF'),
       meleePressed: this.meleePressed,
-      parry: this.parry,
-      abilities: [...this.abilities],
       switchWeapon: this.switchWeapon,
       dropWeapon: this.dropWeapon,
     }
-    this.firePressed = this.reload = this.meleePressed = this.parry = false
+    this.firePressed = this.reload = this.meleePressed = false
     this.switchWeapon = this.dropWeapon = false
-    this.abilities.clear()
     return input
   }
 
@@ -109,12 +95,10 @@ export class Input {
       wish: unit(plus(scale(facing, ahead), scale(right, across))),
       jump: this.jump,
       jumpHeld: this.keys.has('Space'),
-      dash: this.dash,
-      boost: this.pilot && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')),
-      crouch: this.keys.has('ControlLeft') || this.keys.has('ControlRight') || this.keys.has('KeyX'),
+      boost: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
+      crouch: false,
     }
     this.jump = false
-    this.dash = false
     return input
   }
 
@@ -125,9 +109,7 @@ export class Input {
   clear() {
     this.keys.clear()
     this.jump = false
-    this.dash = false
-    this.fireHeld = this.firePressed = this.reload = this.meleePressed = this.parry = this.aiming = false
+    this.fireHeld = this.firePressed = this.reload = this.meleePressed = this.aiming = false
     this.switchWeapon = this.dropWeapon = false
-    this.abilities.clear()
   }
 }

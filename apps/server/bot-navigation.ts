@@ -1,8 +1,8 @@
-import { navigation as vesperNavigation, type Move, type NavigationNode } from '../../packages/content/maps/vesper-navigation'
+import { yardNavigation, type Move, type NavigationNode } from '../../packages/content/maps/yard'
 import type { CombatArena } from '../../packages/shared/combat/arena'
 import { flat, length, minus, plus, vec, type Vec3 } from '../../packages/shared/movement/math'
 
-export interface RouteStep { position: Vec3; move: Move; node: number }
+export interface RouteStep { position: Vec3; move: Move }
 
 const distance = (a: Vec3, b: Vec3) => length(minus(a, b))
 const footLine = vec(0, 0.6)
@@ -37,9 +37,9 @@ function anchors(arena: CombatArena, position: Vec3, navigation: readonly Naviga
     .filter(({ index }) => clearWalk(arena, position, navigation[index].position)).slice(0, 3)
 }
 
-export function findRoute(arena: CombatArena, from: Vec3, to: Vec3, blocked: ReadonlyMap<number, number>,
-  navigation: readonly NavigationNode[] = vesperNavigation): RouteStep[] {
-  if (distance(from, to) < 15 && clearWalk(arena, from, to)) return [{ position: to, move: 'run', node: -1 }]
+export function findRoute(arena: CombatArena, from: Vec3, to: Vec3): RouteStep[] {
+  const navigation = yardNavigation
+  if (distance(from, to) < 15 && clearWalk(arena, from, to)) return [{ position: to, move: 'run' }]
   const sources = anchors(arena, from, navigation)
   const destinations = anchors(arena, to, navigation)
   const closest = (point: Vec3) => navigation.reduce((best, node, i) =>
@@ -53,7 +53,7 @@ export function findRoute(arena: CombatArena, from: Vec3, to: Vec3, blocked: Rea
   const actions: Move[] = []
   const frontier = new Set<number>()
   for (const { index, cost } of sources) {
-    costs[index] = cost + (blocked.has(index) ? 24 : 0)
+    costs[index] = cost
     frontier.add(index)
   }
   let destination = -1
@@ -69,7 +69,7 @@ export function findRoute(arena: CombatArena, from: Vec3, to: Vec3, blocked: Rea
       best = total
     }
     for (const { to: next, cost, move } of navigation[current].edges) {
-      const candidate = costs[current] + cost + (blocked.has(next) ? 28 : 0)
+      const candidate = costs[current] + cost
       if (candidate >= costs[next]) continue
       costs[next] = candidate
       parents[next] = current
@@ -79,9 +79,9 @@ export function findRoute(arena: CombatArena, from: Vec3, to: Vec3, blocked: Rea
   }
   const route: RouteStep[] = []
   for (let i = destination; i >= 0; i = parents[i]) {
-    route.push({ position: navigation[i].position, move: actions[i] ?? 'run', node: i })
+    route.push({ position: navigation[i].position, move: actions[i] ?? 'run' })
   }
   route.reverse()
-  if (precise) route.push({ position: to, move: 'run', node: -1 })
+  if (precise) route.push({ position: to, move: 'run' })
   return route
 }

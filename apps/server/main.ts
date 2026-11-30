@@ -4,10 +4,8 @@ import express from 'express'
 import { Server } from '@colyseus/core'
 import { WebSocketTransport } from '@colyseus/ws-transport'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { SCRIM_ROOM } from '../../packages/shared/scrim/protocol'
-import { MATCH_ROOM } from '../../packages/shared/match/protocol'
 import { FFA_ROOM } from '../../packages/shared/match/ffa'
-import { PilotRoom, RelayRoom, ScrimRoom } from './room'
+import { PilotRoom } from './room'
 
 await RAPIER.init()
 
@@ -25,8 +23,6 @@ const server = new Server({
     app.use(express.static(dist, { maxAge: 0 }))
   } : undefined,
 })
-server.define(SCRIM_ROOM, ScrimRoom)
-server.define(MATCH_ROOM, RelayRoom)
 server.define(FFA_ROOM, PilotRoom)
 await server.listen(port, host)
 console.log(`Bedlock ${serveClient ? 'game and web' : 'game'} server listening on ${host}:${port}`)

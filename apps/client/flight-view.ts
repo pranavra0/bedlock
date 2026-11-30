@@ -1,34 +1,45 @@
-import { BoxGeometry, BufferGeometry, ConeGeometry, Group, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial,
-  TorusGeometry, Vector3, type Scene } from 'three'
-import type { SecondaryWeapon } from '../../packages/content/weapons/pilot'
+import { BufferGeometry, ConeGeometry, Group, LineBasicMaterial, LineSegments, MathUtils, Mesh, MeshBasicMaterial,
+  OctahedronGeometry, PlaneGeometry, RingGeometry, Vector3, type Scene } from 'three'
 import type { PilotProjectile } from '../../packages/shared/combat/pilot'
-import type { WeaponPickup } from '../../packages/shared/match/ffa'
-import type { OperatorState } from '../../packages/shared/scrim/protocol'
-import type { BotReport } from '../../packages/shared/match/protocol'
+import type { BotReport, Loot, ProgressEvent, SupplyState } from '../../packages/shared/match/ffa'
+import type { OperatorState } from '../../packages/shared/match/protocol'
+import { fitModel, model, weaponModel } from './assets/models'
 
-const ring = new TorusGeometry(0.48, 0.065, 6, 16)
-const weapon = new BoxGeometry(1, 1, 1)
-const nose = new ConeGeometry(0.125, 0.44, 7)
-const trail = new ConeGeometry(0.14, 0.8, 7)
+const ring = new RingGeometry(0.48, 0.51, 32)
+ring.rotateX(-Math.PI / 2)
+const healthRail = new PlaneGeometry(0.88, 0.043)
+const rocketShape = new ConeGeometry(0.10, 0.38, 7)
+const exhaustShape = new ConeGeometry(0.12, 0.68, 7)
 const rocketShell = new MeshBasicMaterial({ color: 0xffdfb0 })
 const rocketTrail = new MeshBasicMaterial({ color: 0xff8149, transparent: true, opacity: 0.64, depthWrite: false })
-const materials: Record<SecondaryWeapon, MeshBasicMaterial> = {
-  smg: new MeshBasicMaterial({ color: 0x93cfb7 }), shotgun: new MeshBasicMaterial({ color: 0xd9a571 }),
-  precision: new MeshBasicMaterial({ color: 0x9bbfea }), launcher: new MeshBasicMaterial({ color: 0xe57f6b }),
+const chip = new OctahedronGeometry(0.20)
+const chipMaterial = new MeshBasicMaterial({ color: 0x8bdee9 })
+const colors = {
+  chip: new MeshBasicMaterial({ color: 0x77cbe6 }), credits: new MeshBasicMaterial({ color: 0xd9ad64 }),
+  health: new MeshBasicMaterial({ color: 0x8bb778 }), weapon: new MeshBasicMaterial({ color: 0xddaa7e }),
 }
-const shape: Record<SecondaryWeapon, [number, number, number]> = {
-  smg: [0.16, 0.28, 0.52], shotgun: [0.20, 0.20, 0.72], precision: [0.16, 0.17, 0.92], launcher: [0.31, 0.31, 0.72],
-}
+const capsuleMaterial = new MeshBasicMaterial({ color: 0xd6b67c })
+const rangeMaterial = new MeshBasicMaterial({ color: 0x413f38 })
 
 export class FlightView {
-  private readonly weapons = new Map<number, Group>()
+  private readonly loot = new Map<number, { root: Group; model: Group }>()
+  private readonly capsules = new Map<string, { root: Group; shell: Group; marker: Group; health: Mesh }>()
   private readonly rockets: Group[] = []
+  private readonly bursts = Array.from({ length: 5 }, () => {
+    const ringMesh = new Mesh(ring, new MeshBasicMaterial({ color: 0xe7b877, transparent: true, depthWrite: false }))
+    ringMesh.visible = false
+    return { mesh: ringMesh, remaining: 0 }
+  })
   private readonly up = new Vector3(0, 1, 0)
   private readonly direction = new Vector3()
   private readonly route = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0xe5c58b }))
   private lastRoutes?: readonly BotReport[]
+  private nextBurst = 0
 
-  constructor(private readonly scene: Scene) { scene.add(this.route) }
+  constructor(private readonly scene: Scene) {
+    scene.add(this.route, ...this.bursts.map(({ mesh }) => mesh))
+    this.route.visible = false
+  }
 
   routes(bots?: readonly BotReport[]) {
     this.route.visible = Boolean(bots?.length)
@@ -42,43 +53,104 @@ export class FlightView {
         from = position
       }
     }
-    const previous = this.route.geometry
-    this.route.geometry = new BufferGeometry().setFromPoints(points)
-    previous.dispose()
+    if (points.length !== this.route.geometry.getAttribute('position')?.count) {
+      this.route.geometry.dispose()
+      this.route.geometry = new BufferGeometry().setFromPoints(points)
+    } else this.route.geometry.setFromPoints(points)
+    if (points.length) this.route.geometry.computeBoundingSphere()
   }
 
-  update(pickups: readonly WeaponPickup[], actors: readonly OperatorState[], own: readonly PilotProjectile[], now: number) {
-    for (const [id, marker] of this.weapons) {
+  event(event: ProgressEvent) {
+    if (event.type !== 'supplyArrival' && event.type !== 'supplyBreak') return
+    const burst = this.bursts[this.nextBurst++ % this.bursts.length]
+    burst.remaining = 0.48
+    burst.mesh.position.copy(event.position)
+    burst.mesh.position.y += 0.05
+  }
+
+  update(pickups: readonly Loot[], supplies: readonly SupplyState[], actors: readonly OperatorState[],
+    own: readonly PilotProjectile[], now: number, elapsed: number, camera: Scene['quaternion']) {
+    for (const [id, item] of this.loot) {
       if (pickups.some(pickup => pickup.id === id)) continue
-      marker.removeFromParent()
-      this.weapons.delete(id)
+      item.root.removeFromParent()
+      this.loot.delete(id)
     }
     for (const pickup of pickups) {
-      let marker = this.weapons.get(pickup.id)
-      if (!marker) {
-        marker = new Group()
-        const material = materials[pickup.weapon]
-        const base = new Mesh(ring, material)
-        base.rotation.x = -Math.PI / 2
-        const model = new Mesh(weapon, material)
-        model.scale.set(...shape[pickup.weapon])
-        marker.add(base, model)
-        this.weapons.set(pickup.id, marker)
-        this.scene.add(marker)
+      let item = this.loot.get(pickup.id)
+      if (!item) {
+        const root = new Group()
+        const base = new Mesh(ring, colors[pickup.kind])
+        const display = pickup.kind === 'weapon' ? weaponModel(pickup.weapon) : pickup.kind === 'chip'
+          ? new Mesh(chip, chipMaterial) : fitModel(model(pickup.kind), pickup.kind === 'credits' ? 0.28 : 0.36)
+        const pivot = new Group()
+        if (pickup.kind === 'weapon') display.position.z = -0.36
+        pivot.add(display)
+        root.add(base, pivot)
+        item = { root, model: pivot }
+        this.loot.set(pickup.id, item)
+        this.scene.add(root)
       }
-      marker.position.copy(pickup.position)
-      marker.children[1].position.y = 0.63 + Math.sin(now * 0.003 + pickup.id) * 0.07
-      marker.children[1].rotation.y = now * 0.0015
+      item.root.position.copy(pickup.position)
+      item.root.position.y -= 0.088
+      item.model.position.y = 0.48 + Math.sin(now * 0.003 + pickup.id) * 0.065
+      item.model.rotation.y = now * 0.0015
     }
+    for (const [id, item] of this.capsules) {
+      if (supplies.some(supply => supply.id === id)) continue
+      item.root.removeFromParent()
+      this.capsules.delete(id)
+    }
+    for (const supply of supplies) {
+      let item = this.capsules.get(supply.id)
+      if (!item) {
+        const root = new Group()
+        const modelPivot = new Group()
+        modelPivot.add(fitModel(model('capsule'), 1.31))
+        const scale = modelPivot.children[0].scale
+        scale.x *= 1.20
+        scale.z *= 1.20
+        const marker = new Group()
+        const track = new Mesh(healthRail, rangeMaterial)
+        const health = new Mesh(healthRail, capsuleMaterial)
+        health.position.z = 0.01
+        marker.position.y = 1.52
+        marker.add(track, health)
+        root.position.copy(supply.position)
+        root.position.y -= supply.height
+        modelPivot.position.y = supply.height
+        const pad = new Mesh(ring, capsuleMaterial)
+        pad.scale.setScalar(1.6)
+        root.add(pad, modelPivot)
+        modelPivot.add(marker)
+        this.scene.add(root)
+        item = { root, shell: modelPivot, marker, health }
+        this.capsules.set(supply.id, item)
+      }
+      item.shell.position.y = MathUtils.damp(item.shell.position.y, supply.height, 18, elapsed)
+      item.marker.quaternion.copy(camera)
+      const fraction = supply.health / supply.maxHealth
+      item.health.scale.x = fraction
+      item.health.position.x = -0.44 * (1 - fraction)
+    }
+
+    for (const burst of this.bursts) {
+      burst.remaining = Math.max(0, burst.remaining - elapsed)
+      burst.mesh.visible = burst.remaining > 0
+      if (burst.mesh.visible) {
+        burst.mesh.scale.setScalar(1 + (1 - burst.remaining / 0.48) * 5)
+        burst.mesh.material.opacity = burst.remaining * 1.7
+      }
+    }
+
     let count = 0
     const draw = (rocket: PilotProjectile) => {
       let mesh = this.rockets[count]
       if (!mesh) {
         mesh = new Group()
-        const flame = new Mesh(trail, rocketTrail)
+        const flame = new Mesh(exhaustShape, rocketTrail)
         flame.rotation.x = Math.PI
-        flame.position.y = -0.45
-        mesh.add(new Mesh(nose, rocketShell), flame)
+        flame.position.y = -0.38
+        mesh.add(new Mesh(rocketShape, rocketShell), flame)
         this.scene.add(mesh)
         this.rockets.push(mesh)
       }
@@ -88,7 +160,7 @@ export class FlightView {
       count++
     }
     for (const rocket of own) draw(rocket)
-    for (const actor of actors) actor.rockets?.forEach(draw)
+    for (const actor of actors) actor.rockets.forEach(draw)
     for (let index = count; index < this.rockets.length; index++) this.rockets[index].visible = false
   }
 }

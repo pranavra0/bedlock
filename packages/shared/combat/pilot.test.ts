@@ -9,9 +9,9 @@ import { ticks } from './rules'
 const arenas: CombatArena[] = []
 const floor: StageBox = { center: vec(0, -0.5), size: vec(150, 1, 150), tone: 'floor' }
 const idle: ArenaInput = {
-  movement: { wish: vec(), facing: vec(0, 0, -1), jump: false, dash: false, crouch: false },
+  movement: { wish: vec(), facing: vec(0, 0, -1), jump: false, crouch: false },
   aim: { yaw: 0, pitch: -0.033, shoulder: 1, ads: true },
-  combat: { fire: false, melee: false, meleePressed: false, reload: false, parry: false, abilities: [] },
+  combat: { fire: false, melee: false, meleePressed: false, reload: false },
 }
 
 beforeAll(async () => { await RAPIER.init() })
@@ -19,8 +19,8 @@ afterEach(() => { for (const arena of arenas.splice(0)) arena.dispose() })
 
 function pilot(target = vec(0.65, 0, -8), obstacles: StageBox[] = [], start = vec(0, 0.018, 0)) {
   const events: CombatEvent[] = []
-  const arena = new CombatArena(createStage([floor, ...obstacles]), start, [{ id: 'target', position: target }], [],
-    event => events.push(event), true, 42, { pilot: true })
+  const arena = new CombatArena(createStage([floor, ...obstacles]), start, [{ id: 'target', position: target }],
+    event => events.push(event), true, 42)
   arenas.push(arena)
   const step = (combat: Partial<ArenaInput['combat']> = {}, count = 1, aim = idle.aim) => {
     for (let index = 0; index < count; index++) arena.step({ ...idle, aim, combat: { ...idle.combat, ...combat } })
@@ -35,12 +35,12 @@ it('fires from the drone anchor and checks obstruction between pilot and muzzle'
   expect(good.arena.player.max).toBe(100)
   expect(good.events).toContainEqual(expect.objectContaining({ type: 'shot',
     from: droneMuzzle(movement.position, movement.height, idle.movement.facing) }))
-  expect(good.arena.targets[0].health.value).toBeLessThan(300)
+  expect(good.arena.targets[0].health.value).toBeLessThan(100)
 
   const blocked = pilot(vec(0.65, 0, -8), [{ center: vec(0.51, 1.5, -0.13), size: vec(0.2, 3, 0.65), tone: 'wall' }])
   blocked.step({ fire: true })
   expect(blocked.events).toContainEqual(expect.objectContaining({ type: 'shot', surface: true }))
-  expect(blocked.arena.targets[0].health.value).toBe(300)
+  expect(blocked.arena.targets[0].health.value).toBe(100)
 })
 
 it('tracks independent ammunition, cancels reload when switching, and clears a dropped slot', () => {
@@ -67,9 +67,9 @@ it('tracks independent ammunition, cancels reload when switching, and clears a d
 it('sweeps the sword, hits each victim once, and resolves one plunge on impact', () => {
   const slash = pilot(vec(-0.42, 0, -1.65))
   slash.step({ meleePressed: true })
-  expect(slash.arena.targets[0].health.value).toBe(270)
+  expect(slash.arena.targets[0].health.value).toBe(70)
   slash.step({ meleePressed: true })
-  expect(slash.arena.targets[0].health.value).toBe(270)
+  expect(slash.arena.targets[0].health.value).toBe(70)
 
   const plunge = pilot(vec(0.8, 0, 0), [], vec(0, 8, 0))
   plunge.step({ meleePressed: true, melee: true })
@@ -79,8 +79,8 @@ it('sweeps the sword, hits each victim once, and resolves one plunge on impact',
   expect(plunge.arena.movement.mode).toBe('Plunge')
   plunge.step({ melee: true }, 68)
   expect(plunge.events.filter(event => event.type === 'melee' && event.heavy)).toHaveLength(1)
-  expect(plunge.arena.targets[0].health.value).toBeLessThan(270)
-  expect(plunge.arena.targets[0].health.value).toBeGreaterThanOrEqual(240)
+  expect(plunge.arena.targets[0].health.value).toBeLessThan(70)
+  expect(plunge.arena.targets[0].health.value).toBeGreaterThanOrEqual(40)
 })
 
 it('sweeps a finite-speed rocket and caps direct damage at 55 including splash', () => {
@@ -90,9 +90,9 @@ it('sweeps a finite-speed rocket and caps direct damage at 55 including splash',
   step({}, 12)
   step({ fire: true })
   expect(arena.arsenal?.projectiles).toHaveLength(1)
-  expect(arena.targets[0].health.value).toBe(300)
+  expect(arena.targets[0].health.value).toBe(100)
   step({}, 35)
   expect(arena.arsenal?.projectiles).toHaveLength(0)
-  expect(arena.targets[0].health.value).toBe(245)
+  expect(arena.targets[0].health.value).toBe(45)
   expect(events.filter(event => event.type === 'area')).toHaveLength(1)
 })

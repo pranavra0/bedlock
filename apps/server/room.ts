@@ -1,20 +1,30 @@
 import { Room, type Client } from '@colyseus/core'
-import { vesperSeats } from '../../packages/content/maps/vesper'
 import { yardSeats } from '../../packages/content/maps/yard'
-import { SNAPSHOT_INTERVAL, scrimSeats } from '../../packages/shared/scrim/protocol'
-import { RelayMatch } from './match'
+import { SNAPSHOT_INTERVAL } from '../../packages/shared/match/protocol'
 import { PilotFfa } from './ffa'
-import { Scrim, type ArenaSession } from './scrim'
 
-abstract class ArenaRoom extends Room {
+export class PilotRoom extends Room {
+  maxClients = yardSeats.length
   maxMessagesPerSecond = 150
-  protected abstract readonly session: ArenaSession
+  protected readonly session = this.createMatch()
+  protected createMatch() { return new PilotFfa() }
   private readonly subscribed = new Set<string>()
+  private roundLocked = false
 
   onCreate() {
     this.onMessage('ready', client => { this.subscribed.add(client.sessionId) })
     this.onMessage('input', (client, message: unknown) => { this.session.input(client.sessionId, message) })
-    this.onMessage('shop', (client, message: unknown) => { this.session.shop(client.sessionId, message) })
+    this.onMessage('shop', (client, message: unknown) => {
+      if (this.session.shop(client.sessionId, message)) return
+      if (typeof message === 'object' && message && 'id' in message && Number.isSafeInteger(message.id)) {
+        client.send('purchase', { id: message.id, ok: false })
+      }
+    })
+    this.onMessage('roundReady', (client, ready: unknown) => {
+      if (typeof ready !== 'boolean') return
+      this.session.ready(client.sessionId, ready)
+      this.updateLock()
+    })
     this.setFixedTimestep(() => {
       this.session.step()
       if (this.session.tick % SNAPSHOT_INTERVAL) return
@@ -34,34 +44,10 @@ abstract class ArenaRoom extends Room {
   onLeave(client: Client) {
     this.subscribed.delete(client.sessionId)
     this.session.leave(client.sessionId)
-  }
-
-  onDispose() { this.session.dispose() }
-}
-
-export class ScrimRoom extends ArenaRoom {
-  maxClients = scrimSeats.length
-  protected readonly session = new Scrim()
-}
-
-abstract class MatchRoom extends ArenaRoom {
-  protected abstract override readonly session: ArenaSession & Pick<RelayMatch, 'status' | 'ready'>
-
-  override onCreate() {
-    super.onCreate()
-    this.onMessage('roundReady', (client, ready: unknown) => {
-      if (typeof ready !== 'boolean') return
-      this.session.ready(client.sessionId, ready)
-      this.updateLock()
-    })
-  }
-
-  override onLeave(client: Client) {
-    super.onLeave(client)
     this.updateLock()
   }
 
-  private roundLocked = false
+  onDispose() { this.session.dispose() }
 
   private updateLock() {
     const lock = this.session.status !== 'lobby'
@@ -70,18 +56,4 @@ abstract class MatchRoom extends ArenaRoom {
     if (lock) void this.lock()
     else if (this.clients.length < this.maxClients) void this.unlock()
   }
-}
-
-export class RelayRoom extends MatchRoom {
-  maxClients = vesperSeats.length
-  protected readonly session = this.createMatch()
-
-  protected createMatch() { return new RelayMatch() }
-}
-
-export class PilotRoom extends MatchRoom {
-  maxClients = yardSeats.length
-  protected readonly session = this.createMatch()
-
-  protected createMatch() { return new PilotFfa() }
 }

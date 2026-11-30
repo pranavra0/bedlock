@@ -1,275 +1,389 @@
 import {
-  BackSide, BoxGeometry, CircleGeometry, Color, DodecahedronGeometry, DynamicDrawUsage, Group, InstancedMesh,
-  MathUtils, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, Scene, Vector3,
+  AnimationMixer, Box3, BufferAttribute, BufferGeometry, CircleGeometry, Color, ConeGeometry, DataTexture, DoubleSide, Group,
+  LoopOnce, MathUtils, Mesh, MeshBasicMaterial, MeshToonMaterial, Quaternion, Vector3,
+  type AnimationAction, type Object3D, type Scene, type SkinnedMesh,
 } from 'three'
-import type { MovementController } from '../../packages/shared/movement/controller'
-import type { Vec3 } from '../../packages/shared/movement/math'
-import type { ItemDefinition } from '../../packages/shared/items/loadout'
-import { flat, length } from '../../packages/shared/movement/math'
-import { movementTuning } from '../../packages/shared/movement/tuning'
 import { droneMuzzle } from '../../packages/shared/combat/pilot'
 import type { PilotWeapon } from '../../packages/content/weapons/pilot'
+import type { Vec3 } from '../../packages/shared/movement/math'
+import { animationClips, model, weaponModel } from './assets/models'
 
-const box = new BoxGeometry(1, 1, 1)
-const helmet = new DodecahedronGeometry(0.255)
-const shadow = new CircleGeometry(0.52, 24)
-type RunnerPose = Pick<MovementController, 'velocity' | 'height' | 'grounded' | 'sliding' | 'mode'>
-
-const materials = {
-  shell: new MeshStandardMaterial({ color: 0x51595d, roughness: 0.82, flatShading: true }),
-  suit: new MeshStandardMaterial({ roughness: 0.7 }),
-  trim: new MeshStandardMaterial({ color: 0xa3a9aa, roughness: 0.66 }),
-  light: new MeshBasicMaterial(),
-  outline: new MeshBasicMaterial({ side: BackSide }),
+const names = {
+  idle: 'Idle_Loop', run: 'Jog_Fwd_Loop', jump: 'Jump_Start', fall: 'Jump_Loop', land: 'Jump_Land',
+  boost: 'NinjaJump_Idle_Loop', slash: 'Sword_Regular_A', slashAlt: 'Sword_Attack', plunge: 'Sword_Dash',
+  impact: 'Hit_Chest', death: 'Death01',
 }
-type Finish = keyof typeof materials
-type RunnerPart = { pose: Object3D; finish: Finish; form: 'box' | 'helmet'; tint?: Color; outline?: boolean }
+type Motion = keyof typeof names
 
-class RunnerBatches {
-  readonly runners = new Set<Runner>()
-  private readonly batches = new Map<string, InstancedMesh>()
-  private readonly silhouette = new Matrix4()
-  private readonly edge = new Color()
+const oneShots = new Set<Motion>(['jump', 'land', 'slash', 'slashAlt', 'plunge', 'impact', 'death'])
+const up = new Vector3(0, 1, 0)
+const forward = new Vector3(0, 0, -1)
+const contactShape = new CircleGeometry(0.49, 20)
+contactShape.rotateX(-Math.PI / 2)
+const flameShape = new ConeGeometry(1, 1, 8)
+flameShape.translate(0, -0.5, 0)
+const tint = new Map<number, MeshToonMaterial>()
+const shadowFalloff = new Uint8Array(32 * 32 * 4)
+for (let index = 0; index < 32 * 32; index++) {
+  const radius = Math.hypot((index % 32 - 15.5) / 15.5, (Math.floor(index / 32) - 15.5) / 15.5)
+  shadowFalloff.set([255, 255, 255, Math.round(255 * (1 - MathUtils.smoothstep(radius, 0.25, 1)))], index * 4)
+}
+const shadowMap = new DataTexture(shadowFalloff, 32, 32)
+shadowMap.needsUpdate = true
 
-  constructor(private readonly scene: Scene) {}
-
-  private batch(finish: Finish, form: RunnerPart['form']) {
-    const key = finish + ':' + form
-    let mesh = this.batches.get(key)
-    if (!mesh) {
-      mesh = new InstancedMesh(form === 'box' ? box : helmet, materials[finish], 256)
-      mesh.count = 0
-      mesh.frustumCulled = false
-      mesh.instanceMatrix.setUsage(DynamicDrawUsage)
-      this.batches.set(key, mesh)
-      this.scene.add(mesh)
-    }
-    return mesh
-  }
-
-  private place(finish: Finish, form: RunnerPart['form'], transform: Matrix4, tint?: Color) {
-    const batch = this.batch(finish, form)
-    const index = batch.count++
-    batch.setMatrixAt(index, transform)
-    if (tint) batch.setColorAt(index, tint)
-  }
-
-  draw() {
-    for (const batch of this.batches.values()) batch.count = 0
-    for (const runner of this.runners) {
-      if (!runner.body.visible) continue
-      runner.body.updateMatrixWorld(true)
-      for (const { pose, finish, form, tint, outline } of runner.parts) {
-        if (!pose.visible || !pose.parent?.visible) continue
-        this.place(finish, form, pose.matrixWorld, tint)
-        if (outline && runner.outlined) {
-          this.silhouette.copy(pose.matrixWorld).scale(outlineScale)
-          this.place('outline', form, this.silhouette, this.edge.copy(runner.factionTint).multiplyScalar(0.29))
-        }
-      }
-    }
-    for (const batch of this.batches.values()) {
-      batch.instanceMatrix.needsUpdate = true
-      if (batch.instanceColor) batch.instanceColor.needsUpdate = true
-    }
-  }
+interface Pose {
+  height: number
+  velocity: Vec3
+  grounded: boolean
+  boost: Vec3
+  plunging: boolean
 }
 
-const outlineScale = new Vector3(1.06, 1.055, 1.07)
-const actorBatches = new WeakMap<Scene, RunnerBatches>()
-const gearLight = new Color(0xaac0c5)
-const muzzleLight = new Color(0xffad74)
+class BladeTrail {
+  private readonly count = 12
+  private readonly points = Array.from({ length: this.count }, () => [new Vector3(), new Vector3()])
+  private readonly geometry = new BufferGeometry()
+  private readonly vertices = new BufferAttribute(new Float32Array(this.count * 6), 3)
+  private readonly material = new MeshBasicMaterial({ color: 0xffe1af, opacity: 0.68, transparent: true,
+    depthWrite: false, side: DoubleSide })
+  private readonly mesh = new Mesh(this.geometry, this.material)
+  private size = 0
 
-export function drawRunners(scene: Scene) { actorBatches.get(scene)?.draw() }
-
-export class Runner {
-  readonly body = new Group()
-  readonly parts: RunnerPart[] = []
-  readonly factionTint = new Color()
-  private readonly batch: RunnerBatches
-  readonly shadow: Mesh<CircleGeometry, MeshBasicMaterial>
-  private readonly chest = new Group()
-  private readonly leftLeg = new Group()
-  private readonly rightLeg = new Group()
-  private readonly leftArm = new Group()
-  private readonly rightArm = new Group()
-  private readonly weapon = new Group()
-  private readonly drone = new Group()
-  private readonly droneTip: Object3D
-  private readonly blade: Object3D
-  private readonly exhaust: Object3D[] = []
-  private readonly dronePoint = new Vector3()
-  private readonly droneLook = new Vector3()
-  private droneTime = 0
-  pilotWeapon?: PilotWeapon
-  private readonly attachments = new Map<NonNullable<ItemDefinition['attachment']>, Object3D[]>()
-  private readonly visor = new Color(0xbad2d2)
-  private phase = 0
-  private bearing = 0
-  private recoil = 0
-  private swing = 0
-  private swingSpeed = 4.5
-  private reloading = false
-  private reloadPose = 0
-  private readonly dashColor = new Color(0xffcc87)
-  private readonly idleColor = new Color(0xbad2d2)
-  private readonly suit = new Color(0x728084)
-
-  constructor(scene: Scene, faction?: number, public outlined = false) {
-    let batch = actorBatches.get(scene)
-    if (!batch) {
-      batch = new RunnerBatches(scene)
-      actorBatches.set(scene, batch)
+  constructor(scene: Scene) {
+    const indices = []
+    for (let index = 0; index < this.count - 1; index++) {
+      const base = index * 2
+      indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2)
     }
-    this.batch = batch
-    batch.runners.add(this)
-    const block = (parent: Group, finish: Finish, x: number, y: number, z: number,
-      width: number, height: number, depth: number, tint?: Color, outline?: boolean) =>
-      this.part(parent, finish, 'box', x, y, z, width, height, depth, tint, outline)
-    const head = this.part(this.chest, 'shell', 'helmet', 0, 1.52, 0, 0.91, 0.9, 0.93, undefined, true)
-    head.rotation.y = Math.PI / 5
-    block(this.chest, 'light', 0, 1.55, -0.12, 0.23, 0.045, 0.095, this.visor)
-    block(this.chest, 'light', 0, 1.54, 0.207, 0.145, 0.032, 0.015, this.visor)
-    block(this.chest, 'suit', 0, 1.13, 0, 0.46, 0.47, 0.26, this.suit, true)
-    block(this.chest, 'shell', 0, 0.83, 0, 0.35, 0.18, 0.25)
-    block(this.chest, 'shell', 0, 1.16, 0.18, 0.29, 0.34, 0.16)
-    block(this.chest, 'light', 0, 1.18, 0.268, 0.16, 0.046, 0.018, this.visor)
-    for (const [side, leg, arm] of [[-1, this.leftLeg, this.leftArm], [1, this.rightLeg, this.rightArm]] as const) {
-      leg.position.set(side * 0.12, 0.78, 0)
-      block(leg, 'shell', 0, -0.27, 0, 0.185, 0.54, 0.19)
-      block(leg, 'suit', 0, -0.39, -0.07, 0.19, 0.3, 0.1, this.suit)
-      block(leg, 'shell', 0, -0.66, -0.055, 0.2, 0.20, 0.32)
-      this.exhaust.push(block(leg, 'light', 0, -0.64, 0.22, 0.08, 0.08, 0.28, muzzleLight))
-      arm.position.set(side * 0.29, 1.28, 0)
-      block(arm, 'trim', 0, -0.05, 0, 0.17, 0.18, 0.23)
-      block(arm, 'suit', 0, -0.24, 0, 0.15, 0.30, 0.16, this.suit)
-      block(arm, 'shell', 0, -0.43, 0, 0.14, 0.14, 0.16)
-      this.chest.add(arm)
-      this.body.add(leg)
-    }
-    this.weapon.position.set(0.31, 1.27, -0.33)
-    block(this.weapon, 'shell', 0, 0, 0, 0.14, 0.15, 0.42)
-    block(this.weapon, 'trim', 0, 0.047, -0.22, 0.085, 0.07, 0.22)
-    block(this.weapon, 'light', 0, 0.081, -0.038, 0.07, 0.03, 0.15, this.visor)
-    block(this.weapon, 'shell', 0, -0.10, 0, 0.075, 0.19, 0.10)
-    this.attachments.set('boots', [
-      block(this.leftLeg, 'light', -0.103, -0.61, -0.06, 0.022, 0.09, 0.22, gearLight),
-      block(this.rightLeg, 'light', 0.103, -0.61, -0.06, 0.022, 0.09, 0.22, gearLight),
-    ])
-    this.attachments.set('pack', [block(this.chest, 'light', 0.215, 1.19, 0.19, 0.09, 0.30, 0.14, gearLight)])
-    this.attachments.set('armor', [
-      block(this.chest, 'trim', -0.29, 1.29, 0, 0.21, 0.13, 0.24),
-      block(this.chest, 'trim', 0.29, 1.29, 0, 0.21, 0.13, 0.24),
-    ])
-    this.attachments.set('barrel', [block(this.weapon, 'light', 0, 0.06, -0.37, 0.1, 0.08, 0.07, muzzleLight)])
-    this.equip([])
-    this.chest.add(this.weapon)
-    this.body.add(this.chest)
-    this.body.add(this.drone)
-    this.part(this.drone, 'shell', 'helmet', 0, 0, 0, 1.48, 0.94, 1.38)
-    block(this.drone, 'trim', 0, -0.08, -0.18, 0.2, 0.12, 0.24)
-    this.droneTip = block(this.drone, 'shell', 0, -0.08, -0.28, 0.1, 0.08, 0.08)
-    block(this.drone, 'light', 0, 0.07, -0.21, 0.25, 0.04, 0.05, this.visor)
-    this.blade = block(this.leftArm, 'trim', -0.025, -0.75, -0.045, 0.045, 0.76, 0.11)
-    this.shadow = new Mesh(shadow, new MeshBasicMaterial({
-      color: 0x131e1d, transparent: true, opacity: 0.44, depthWrite: false,
-    }))
-    this.shadow.rotation.x = -Math.PI / 2
-    scene.add(this.shadow)
-    this.setFaction(faction)
+    this.geometry.setIndex(indices)
+    this.geometry.setAttribute('position', this.vertices)
+    this.mesh.frustumCulled = false
+    this.mesh.visible = false
+    scene.add(this.mesh)
   }
 
-  setFaction(color?: number) {
-    this.idleColor.setHex(color ?? 0xbad2d2)
-    this.factionTint.copy(this.idleColor)
-    this.suit.setHex(color ?? 0x728084)
-    if (color !== undefined) this.suit.multiplyScalar(0.62)
+  idle() {
+    this.size = 0
+    this.mesh.visible = false
   }
 
-  private part(parent: Group, finish: Finish, form: RunnerPart['form'], x: number, y: number, z: number,
-    width: number, height: number, depth: number, tint?: Color, outline?: boolean) {
-    const pose = new Object3D()
-    pose.position.set(x, y, z)
-    pose.scale.set(width, height, depth)
-    parent.add(pose)
-    this.parts.push({ pose, finish, form, tint, outline })
-    return pose
+  sample(grip: Object3D, length: number, remaining: number) {
+    const pair = this.points.pop()!
+    grip.localToWorld(pair[0].set(0, 0.17, 0))
+    grip.localToWorld(pair[1].set(0, length, 0))
+    this.points.unshift(pair)
+    this.size = Math.min(this.size + 1, this.count)
+    for (let index = 0; index < this.size; index++) {
+      const [root, tip] = this.points[index]
+      const width = 1 - (index / this.size) * 0.8
+      this.vertices.setXYZ(index * 2, root.x, root.y, root.z)
+      this.vertices.setXYZ(index * 2 + 1, MathUtils.lerp(root.x, tip.x, width),
+        MathUtils.lerp(root.y, tip.y, width), MathUtils.lerp(root.z, tip.z, width))
+    }
+    this.vertices.needsUpdate = true
+    this.geometry.setDrawRange(0, (this.size - 1) * 6)
+    this.material.opacity = Math.min(0.67, remaining * 13)
+    this.mesh.visible = this.size > 1
   }
 
   dispose() {
-    this.batch.runners.delete(this)
+    this.mesh.removeFromParent()
+    this.geometry.dispose()
+    this.material.dispose()
+  }
+}
+
+export class Runner {
+  private readonly body = new Group()
+  private readonly lean = new Group()
+  private readonly pilot = model('pilot', true)
+  private readonly mixer = new AnimationMixer(this.pilot)
+  private readonly actions = new Map<Motion, AnimationAction>()
+  private readonly drone = new Group()
+  private readonly droneModel = model('drone', true)
+  private readonly droneMixer = new AnimationMixer(this.droneModel)
+  private readonly gun = new Group()
+  private readonly tool = new Group()
+  private readonly blade = new Group()
+  private readonly sheath = new Group()
+  private readonly feet: Object3D[]
+  private readonly head: Object3D
+  private readonly spine: Object3D
+  private readonly nozzles: Mesh<ConeGeometry, MeshBasicMaterial>[]
+  private readonly shadow = new Mesh(contactShape, new MeshBasicMaterial({ color: 0x364650, transparent: true,
+    map: shadowMap, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }))
+  private readonly trail: BladeTrail
+  private readonly facing = new Vector3()
+  private readonly exhaust = new Vector3()
+  private readonly aim = new Vector3()
+  private readonly barrel = new Vector3()
+  private readonly localVelocity = new Vector3()
+  private readonly targetRotation = new Quaternion()
+  private readonly headPose = new Quaternion()
+  private readonly spinePose = new Quaternion()
+  private posed = false
+  private motion?: Motion
+  private gesture?: Motion
+  private gestureFor = 0
+  private trailFor = 0
+  private recoil = 0
+  private reloadPose = 0
+  private time = 0
+  private grounded?: boolean
+  private alive = true
+  private side = false
+  private yawOffset = 0
+  private hipYaw = 0
+  private blendFor = 0
+  private strideRate = 1
+  private weapon?: PilotWeapon
+  private lastHeight = 0
+  private readonly jetMaterial = new MeshBasicMaterial({ color: 0xffcb91, transparent: true, opacity: 0.8,
+    depthWrite: false })
+
+  constructor(scene: Scene, color: number, private readonly companion = true) {
+    this.head = this.pilot.getObjectByName('Head')!
+    this.spine = this.pilot.getObjectByName('spine_01')!
+    this.feet = ['foot_l', 'foot_r'].map(name => this.pilot.getObjectByName(name)!)
+    this.body.add(this.lean)
+    this.lean.add(this.pilot)
+    const hair = model('hair')
+    hair.position.set(0, -0.023, -0.018)
+    this.pilot.add(hair)
+    this.head.attach(hair)
+    // The source character faces +Z. Simulation yaw zero faces -Z.
+    this.pilot.rotation.y = Math.PI
+    const katana = model('katana')
+    const bounds = new Box3().setFromObject(katana, true)
+    const bladeScale = 1.08 / (bounds.max.y - bounds.min.y)
+    katana.scale.multiplyScalar(bladeScale)
+    katana.position.y -= (bounds.min.y + (bounds.max.y - bounds.min.y) * 0.13) * bladeScale
+    this.blade.add(katana)
+    this.sheath.add(katana.clone(true))
+    this.sheath.position.set(0.19, 0.08, -0.12)
+    this.sheath.rotation.set(-0.18, 0.12, 2.58)
+    this.pilot.getObjectByName('spine_03')!.add(this.sheath)
+    this.blade.position.y = 0.07
+    this.blade.rotation.set(0.26, 0, -1.38)
+    this.pilot.getObjectByName('hand_r')!.add(this.blade)
+    this.blade.visible = false
+
+    const clips = animationClips('pilot')
+    for (const name of Object.keys(names) as Motion[]) {
+      const clip = clips.find(clip => clip.name === names[name])!
+      const action = this.mixer.clipAction(clip)
+      if (oneShots.has(name)) {
+        action.setLoop(LoopOnce, 1)
+        action.clampWhenFinished = true
+      }
+      this.actions.set(name, action)
+    }
+    if (companion) this.droneMixer.clipAction(animationClips('drone').find(clip => clip.name === 'Idle')!).play()
+    this.droneModel.scale.setScalar(0.56)
+    this.droneModel.rotation.y = Math.PI
+    this.droneModel.position.set(0, 0.22, 0.37)
+    this.drone.add(this.droneModel, this.gun)
+    this.gun.add(this.tool)
+    if (companion) scene.add(this.drone)
+    this.nozzles = this.feet.map(() => {
+      const nozzle = new Mesh(flameShape, this.jetMaterial)
+      nozzle.visible = false
+      scene.add(nozzle)
+      return nozzle
+    })
+    this.trail = new BladeTrail(scene)
+    scene.add(this.shadow, this.body)
+    this.setColor(color)
+    this.setWeapon('rifle')
+  }
+
+  setColor(color: number) {
+    this.pilot.traverse(node => {
+      if (!(node instanceof Mesh) || Array.isArray(node.material) || !node.material.name.match(/Superhero_Female/)) return
+      let material = tint.get(color)
+      if (!material) {
+        material = node.material.clone() as MeshToonMaterial
+        const accent = new Color(color).multiplyScalar(1.24)
+        material.onBeforeCompile = shader => {
+          shader.uniforms.flightAccent = { value: accent }
+          shader.fragmentShader = 'uniform vec3 flightAccent;\n' + shader.fragmentShader.replace('#include <map_fragment>', `
+            #include <map_fragment>
+            vec3 albedo = diffuseColor.rgb;
+            float mask = smoothstep(0.09, 0.20, min(albedo.g, albedo.b) - albedo.r * 2.8);
+            diffuseColor.rgb = mix(albedo, flightAccent * (0.52 + albedo.b), mask);
+          `)
+        }
+        tint.set(color, material)
+      }
+      node.material = material
+    })
+  }
+
+  setWeapon(id: PilotWeapon) {
+    if (this.weapon === id) return
+    this.weapon = id
+    this.tool.traverse(node => { if ((node as SkinnedMesh).isSkinnedMesh) (node as SkinnedMesh).skeleton.dispose() })
+    this.tool.clear()
+    this.tool.add(weaponModel(id))
+  }
+
+  fire() { this.recoil = 0.13 }
+
+  melee(heavy: boolean) {
+    if (heavy && this.motion === 'plunge') {
+      this.trailFor = 0.12
+      return
+    }
+    this.gesture = heavy ? 'plunge' : this.side ? 'slashAlt' : 'slash'
+    this.side = !this.side
+    this.gestureFor = heavy ? 0.38 : 0.44
+    this.trailFor = this.gestureFor * 0.79
+  }
+
+  hurt() {
+    if (!this.alive || this.gestureFor > 0 || this.motion === 'plunge' || this.blendFor > 0) return
+    this.gesture = 'impact'
+    this.gestureFor = 0.21
+  }
+
+  resetCombatPose() {
+    this.mixer.stopAllAction()
+    this.motion = this.gesture = undefined
+    this.grounded = undefined
+    this.gestureFor = this.blendFor = this.trailFor = this.recoil = this.reloadPose = this.yawOffset = this.hipYaw = this.lastHeight = 0
+    this.posed = false
+    this.alive = true
+    this.lean.rotation.set(0, 0, 0)
+    this.trail.idle()
+  }
+
+  update(position: Vec3, pose: Pose, yaw: number, direction: Vec3, elapsed: number, alive: boolean,
+    reloading: boolean, charging = false, ground?: Vec3) {
+    const { grounded, velocity, boost, plunging, height } = pose
+    this.time += elapsed
+    this.blendFor = Math.max(0, this.blendFor - elapsed)
+    this.gestureFor = Math.max(0, this.gestureFor - elapsed)
+    this.trailFor = Math.max(0, this.trailFor - elapsed)
+    const boosting = boost.x !== 0 || boost.y !== 0 || boost.z !== 0
+    const speed = Math.hypot(velocity.x, velocity.z)
+    this.facing.set(-Math.sin(yaw), 0, -Math.cos(yaw))
+    this.localVelocity.copy(velocity).applyAxisAngle(up, -yaw)
+    const running = grounded && speed > 0.48 && !boosting
+    const reverse = this.localVelocity.z > 0.18
+    const strafe = Math.atan2(this.localVelocity.x, Math.abs(this.localVelocity.z) + 0.25)
+    const travelTurn = running ? strafe * (reverse ? 0.57 : -0.68) : 0
+    const motion: Motion = !alive ? 'death' : plunging ? 'plunge'
+      : this.gestureFor && this.gesture ? this.gesture
+        : boosting ? 'boost'
+          : grounded ? this.grounded === false || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
+            : this.grounded && velocity.y > 1.2 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'fall'
+    if (plunging && this.motion !== 'plunge') this.trailFor = 0.22
+    const targetRate = MathUtils.clamp(speed / 4.9, 0.42, 1.65) * (reverse ? -1 : 1)
+    this.strideRate = MathUtils.damp(this.strideRate, targetRate, 15, elapsed)
+    this.play(motion)
+    this.grounded = grounded
+    this.alive = alive
+    this.yawOffset = MathUtils.damp(this.yawOffset, motion === 'run' ? travelTurn : 0, 12, elapsed)
+    this.hipYaw = MathUtils.damp(this.hipYaw, motion === 'run' ? -travelTurn * 0.55 : 0, 12, elapsed)
+    this.body.position.copy(position)
+    this.body.rotation.y = yaw + this.yawOffset
+    this.lean.rotation.x = MathUtils.damp(this.lean.rotation.x, alive
+      ? plunging ? -0.31 : boosting ? -0.18 : MathUtils.clamp(this.localVelocity.z * 0.014, -0.13, 0.13) : 0, 9, elapsed)
+    this.lean.rotation.z = MathUtils.damp(this.lean.rotation.z,
+      alive ? MathUtils.clamp(-this.localVelocity.x * (boosting ? 0.023 : 0.013), -0.24, 0.24) : 0, 10, elapsed)
+    if (height !== this.lastHeight) {
+      this.pilot.scale.setScalar(height / 1.77)
+      this.lastHeight = height
+    }
+
+    // Procedural aim is applied after mixer sampling and removed before it samples again.
+    const aimPitch = alive && !plunging && motion !== 'slash' && motion !== 'slashAlt' ? Math.asin(direction.y) : 0
+    if (this.posed) {
+      this.head.quaternion.copy(this.headPose)
+      this.spine.quaternion.copy(this.spinePose)
+    }
+    this.mixer.update(elapsed)
+    this.headPose.copy(this.head.quaternion)
+    this.spinePose.copy(this.spine.quaternion)
+    this.posed = true
+    this.head.rotateX(MathUtils.clamp(aimPitch * 0.35, -0.28, 0.25))
+    this.spine.rotateY(this.hipYaw)
+    this.blade.visible = alive && (motion === 'slash' || motion === 'slashAlt' || motion === 'plunge' || charging)
+    this.sheath.visible = !this.blade.visible
+    this.body.updateMatrixWorld(true)
+    if (alive && this.trailFor > 0) this.trail.sample(this.blade, 0.93, this.trailFor)
+    else this.trail.idle()
+    for (const [index, nozzle] of this.nozzles.entries()) {
+      nozzle.visible = alive && boosting
+      if (!nozzle.visible) continue
+      this.feet[index].localToWorld(nozzle.position.set(0, 0.075, 0))
+      this.exhaust.copy(boost).normalize()
+      nozzle.quaternion.setFromUnitVectors(up, this.exhaust)
+      const length = 0.45 + 0.17 * Math.sin(this.time * 70 + index * 2.5)
+      nozzle.scale.set(0.065, length, 0.065)
+    }
+
+    this.shadow.visible = alive && Boolean(ground && position.y - ground.y < 3)
+    if (ground && this.shadow.visible) {
+      this.shadow.position.set(position.x, ground.y + 0.036, position.z)
+      this.shadow.material.opacity = Math.max(0.025, 0.40 - Math.max(0, position.y - ground.y) * 0.11)
+    }
+
+    this.drone.visible = alive && this.companion
+    if (!this.drone.visible) return
+    this.droneMixer.update(elapsed)
+    this.barrel.copy(droneMuzzle(position, height, this.facing))
+    this.aim.copy(direction)
+    this.targetRotation.setFromUnitVectors(forward, this.aim)
+    this.drone.position.copy(this.barrel)
+    this.drone.quaternion.slerp(this.targetRotation, this.recoil > 0.05 ? 1 : 1 - Math.exp(-elapsed * 34))
+    this.droneModel.position.y = 0.23 + Math.sin(this.time * 4.1) * 0.034
+    this.droneModel.position.z = 0.35 + this.recoil * 0.35
+    this.recoil = MathUtils.damp(this.recoil, 0, 20, elapsed)
+    this.reloadPose = MathUtils.damp(this.reloadPose, reloading ? 0.28 : 0, 11, elapsed)
+    this.gun.rotation.x = -this.reloadPose
+    this.gun.position.z = this.recoil
+  }
+
+  private play(motion: Motion) {
+    const action = this.actions.get(motion)!
+    if (motion !== this.motion) {
+      const previous = this.motion && this.actions.get(this.motion)
+      const fade = motion === 'death' || motion === 'slash' || motion === 'slashAlt' ? 0.065 : 0.12
+      action.reset().setEffectiveWeight(1).play()
+      if (previous) {
+        previous.fadeOut(fade)
+        action.fadeIn(fade)
+      }
+      if (motion === 'jump' || motion === 'land') this.blendFor = motion === 'jump' ? 0.22 : 0.21
+      this.motion = motion
+    }
+    const duration = action.getClip().duration
+    if (motion === 'run') action.setEffectiveTimeScale(this.strideRate)
+    else if (motion === 'slash' || motion === 'slashAlt' || motion === 'plunge') action.setEffectiveTimeScale(duration / 0.42)
+    else if (motion === 'impact') action.setEffectiveTimeScale(duration / 0.23)
+    else if (motion === 'jump' || motion === 'land') action.setEffectiveTimeScale(duration / 0.22)
+  }
+
+  visible(value: boolean) {
+    this.body.visible = value
+    if (value) return
+    this.drone.visible = this.shadow.visible = false
+    this.nozzles.forEach(nozzle => { nozzle.visible = false })
+    this.trail.idle()
+  }
+
+  dispose() {
+    this.mixer.uncacheRoot(this.pilot)
+    this.droneMixer.uncacheRoot(this.droneModel)
+    this.trail.dispose()
+    for (const root of [this.body, this.drone]) {
+      root.traverse(node => { if ((node as SkinnedMesh).isSkinnedMesh) (node as SkinnedMesh).skeleton.dispose() })
+      root.removeFromParent()
+    }
     this.shadow.removeFromParent()
     this.shadow.material.dispose()
-  }
-
-  fire() { this.recoil = 0.082 }
-  melee(heavy: boolean) {
-    this.swing = 1
-    this.swingSpeed = heavy ? 3.3 : 5.9
-  }
-  reload(active: boolean) { this.reloading = active }
-  resetCombatPose() {
-    this.recoil = this.swing = this.reloadPose = 0
-    this.reloading = false
-  }
-
-  equip(items: readonly ItemDefinition[]) {
-    for (const [type, meshes] of this.attachments) {
-      const show = items.some(item => item.attachment === type)
-      for (const mesh of meshes) mesh.visible = show
-    }
-  }
-
-  update(position: Vec3, player: RunnerPose, aim: Vec3, elapsed: number,
-    cameraDistance: number, alive: boolean, parrying: boolean, charging: boolean) {
-    this.body.position.copy(position)
-    const horizontal = flat(player.velocity)
-    const speed = length(horizontal)
-    this.bearing = speed > 0.25 ? Math.atan2(-horizontal.x, -horizontal.z) : Math.atan2(-aim.x, -aim.z)
-    const rotation = Math.atan2(Math.sin(this.bearing - this.body.rotation.y), Math.cos(this.bearing - this.body.rotation.y))
-    this.body.rotation.y += rotation * (1 - Math.exp(-elapsed * 16))
-    this.chest.rotation.y = Math.atan2(-aim.x, -aim.z) - this.body.rotation.y
-    const crouch = player.height < movementTuning.standingHeight
-    this.body.scale.y = MathUtils.damp(this.body.scale.y, crouch ? 0.65 : 1, 19, elapsed)
-    const aimPitch = Math.asin(MathUtils.clamp(aim.y, -1, 1))
-    const posture = player.sliding ? -0.35 : speed > 9 ? -0.15 : 0
-    this.chest.rotation.x = MathUtils.damp(this.chest.rotation.x, aimPitch + posture, 13, elapsed)
-    this.phase += elapsed * speed * 1.85
-    const stride = player.grounded && !player.sliding
-      ? Math.sin(this.phase) * Math.min(speed / 7, 1) * 0.58
-      : 0.3
-    this.leftLeg.rotation.x = MathUtils.damp(this.leftLeg.rotation.x, stride, 20, elapsed)
-    this.rightLeg.rotation.x = -this.leftLeg.rotation.x
-    this.recoil = MathUtils.damp(this.recoil, 0, 30, elapsed)
-    this.swing = Math.max(0, this.swing - elapsed * this.swingSpeed)
-    this.reloadPose = MathUtils.damp(this.reloadPose, Number(this.reloading), 15, elapsed)
-    this.weapon.position.z = -0.33 + this.recoil
-    this.weapon.rotation.x = this.reloadPose * -0.48
-    this.leftArm.rotation.x = parrying ? 2 : charging ? 0.12 : 0.95 + Math.sin(this.swing * Math.PI) * 1.5
-    const pilot = Boolean(this.pilotWeapon)
-    this.rightArm.rotation.x = pilot ? -this.leftLeg.rotation.x * 0.6 : 1.48 - this.reloadPose * 0.35
-    if (pilot) this.leftArm.rotation.x = charging ? -0.5 : -this.rightLeg.rotation.x * 0.6 + Math.sin(this.swing * Math.PI) * 1.8
-    this.weapon.visible = !pilot
-    this.drone.visible = pilot
-    this.blade.visible = pilot
-    for (const exhaust of this.exhaust) exhaust.visible = pilot && player.mode === 'Boost'
-    if (pilot) {
-      this.droneTime += elapsed
-      const horizontal = Math.hypot(aim.x, aim.z) || 1
-      const length = this.pilotWeapon === 'launcher' ? 0.48 : this.pilotWeapon === 'precision' ? 0.45 : 0.32
-      this.droneTip.scale.set(this.pilotWeapon === 'launcher' ? 0.18 : 0.10, 0.09, length - 0.23)
-      this.droneTip.position.z = -(0.23 + length) / 2
-      this.dronePoint.copy(droneMuzzle(position, player.height, { x: aim.x / horizontal, y: 0, z: aim.z / horizontal }))
-        .addScaledVector(aim, -length + this.recoil)
-      this.dronePoint.y += Math.sin(this.droneTime * 5) * 0.035 + this.reloadPose * 0.13 + 0.08
-      this.droneLook.copy(this.dronePoint).addScaledVector(aim, -1)
-      this.body.updateMatrixWorld(true)
-      this.drone.position.copy(this.body.worldToLocal(this.dronePoint))
-      this.drone.lookAt(this.droneLook)
-    }
-    this.visor.copy(player.mode.includes('Dash') || player.mode === 'Boost' || charging ? this.dashColor : this.idleColor)
-    this.body.visible = alive && cameraDistance > 1.15
-    this.shadow.position.set(position.x, position.y + 0.014, position.z)
-    this.shadow.visible = alive && player.grounded
+    this.nozzles.forEach(nozzle => nozzle.removeFromParent())
+    this.jetMaterial.dispose()
   }
 }

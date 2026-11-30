@@ -1,24 +1,70 @@
 import type { SecondaryWeapon } from '../../content/weapons/pilot'
 import type { Vec3 } from '../movement/math'
-import type { BotReport, RoundStatus } from './protocol'
 
 export const FFA_ROOM = 'bedlock_ffa'
-export const ffaRules = { duration: 120, countdown: 3, respawn: 3, pickupRadius: 1.35,
-  weaponReturn: 18, droppedWeaponLifetime: 24, pickupGrace: 0.9 }
+export const ffaRules = {
+  duration: 240, countdown: 3, transition: 5, respawn: 3,
+  pickupRadius: 1.35, lootLifetime: 24, pickupGrace: 0.9,
+  baseHealth: 100, chipHealth: 10, chipCap: 15,
+  startingCredits: 100, killCredits: 50, deathCredits: 25,
+  streakCredits: 10, streakCap: 50, bountyThreshold: 3, bountyCredits: 20, bountyCap: 100,
+  supplyInterval: 12, supplyLimit: 3, supplyHealth: 60, supplyDescent: 2.5, supplyHeight: 13,
+  supplyChipsMin: 2, supplyChipsMax: 4, supplyWeaponChance: 0.65,
+  supplyCreditsMin: 25, supplyCreditsMax: 50, supplyHealChance: 0.35, supplyHeal: 40,
+}
 
-export interface WeaponPickup {
-  id: number
+export type RoundStatus = 'lobby' | 'countdown' | 'live' | 'transition' | 'finished'
+export const botDifficulties = ['Easy', 'Normal', 'Hard'] as const
+export type BotDifficulty = typeof botDifficulties[number]
+export interface SoloOptions { seed: number; bots: number; difficulty: BotDifficulty }
+
+export interface BotReport {
+  seat: number
+  weapon: string
+  intent: string
+  target: number | null
   position: Vec3
-  weapon: SecondaryWeapon
+  goal: Vec3 | null
+  route: { position: Vec3; move: string }[]
+  recoveries: number
+}
+
+export type Loot = { id: number; position: Vec3 } & (
+  | { kind: 'weapon'; weapon: SecondaryWeapon }
+  | { kind: 'chip' | 'credits' | 'health'; amount: number }
+)
+
+export interface SupplyState {
+  id: string
+  position: Vec3
+  height: number
+  health: number
+  maxHealth: number
+}
+
+export interface Rank {
+  id: string
+  chips: number
+  kills: number
+  deaths: number
+  streak: number
+  bounty: number
 }
 
 export interface FfaState {
   round: number
   status: RoundStatus
   remaining: number
-  countdown: number
   ready: string[]
-  winner: string | null
-  pickups: WeaponPickup[]
+  candidate: string | null
+  ranking: Rank[]
+  pickups: Loot[]
+  supplies: SupplyState[]
   bots?: BotReport[]
 }
+
+export type ProgressEvent =
+  | { type: 'pickup'; kind: Loot['kind']; position: Vec3 }
+  | { type: 'supplyArrival' | 'supplyBreak'; position: Vec3 }
+  | { type: 'bounty'; position: Vec3 }
+  | { type: 'selection' }

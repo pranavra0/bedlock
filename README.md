@@ -1,6 +1,6 @@
 # Bedlock
 
-Bedlock is a third-person movement arena shooter. The current build is a two-minute pilot free-for-all set in an industrial graybox. [nuSPEC.md](nuSPEC.md) defines the upgrade economy and mech finale planned for the full game.
+Bedlock is a third-person movement arena shooter inspired by SideArms.io. In the current build, eight pilots compete for upgrade chips in a four-minute free-for-all. The pilot holding the most chips at the end earns the mech slot. Ties go to kills, fewest deaths, then seeded seat order. The round ends after the selection announcement. The playable mech finale is P3.
 
 ## Launch
 
@@ -11,54 +11,50 @@ npm ci
 npm run dev
 ```
 
-Open the URL Vite prints and select **Play** for a browser-only match against seven bots. **Settings** controls the seed, bot count, difficulty, and solo simulation speed. Press **Esc** to pause and **F3** to restart with the current settings.
+Open the Vite URL and select **Play** to compete against seven bots in the browser. **Settings** controls the seed, bot count, difficulty, and solo simulation speed. **Esc** pauses solo and opens the menu online. **F3** restarts solo.
 
-- **WASD** to steer, **Space** to jump, and hold **Shift** to boost. Look up for more lift. Running into the labeled launch ramp while boosting carries speed into the air.
-- **Left mouse** fires the drone weapon and **right mouse** aims. Press **R** to reload. Walk over a weapon pickup with an empty secondary slot, press **E** to switch slots, and press **G** or **backtick** to drop the secondary. The weapon remains available to other pilots.
-- Tap **F** to slash. A slash in the air brakes momentum once per airtime. Hold **F** while airborne to plunge. Press **Tab** for the scoreboard and **C** to swap the camera shoulder.
-- Press **H** for movement telemetry, **F2** for bot debug, **M** to show bot routes while debug is active, and **F4** to watch a bot. Use **[** and **]** to cycle pilots.
+- **WASD** steers, **Space** jumps, and **Shift** boosts. Look up for more lift. Boost uphill on the labeled ramps to carry speed off the lip.
+- **Left mouse** fires the gunbot weapon and **right mouse** aims. **R** reloads, **E** switches slots, and **G** or **backtick** drops the secondary.
+- Tap **F** to slash. An aerial slash brakes momentum once per airtime. Hold **F** in the air to plunge.
+- Destroy descending supply capsules to release chips, credit or health pickups, and occasional secondary weapons. Loot collects on contact. Drop your secondary first if you want to take another.
+- Each chip adds 10 HP. Death drops one-third of held chips rounded up and awards 25 credits. Kills and ending streaks award additional credits. While waiting to respawn, use **1–4** to spend credits on a secondary. Press **Esc** to release the mouse if you prefer the weapon buttons. The respawn timer keeps running.
+- **Tab** shows chips, kills, deaths, and public bounties. **C** swaps shoulders and **H** opens movement telemetry. In solo, **F2** toggles bot debug, **M** shows routes while debug is active, and **F4** watches a bot. Use **[** and **]** to switch the watched pilot.
 
-**Practice** opens the same arena with targets, labeled traversal obstacles, and a reset button. Use the pause menu to choose a secondary. Adjust gravity or thrust under **Settings → Pilot range tuning**. Choose **Training sandbox** in the pause menu for the original range and free loadouts.
+**Practice** uses the same yard with stationary and moving targets, free secondary selection, and a reset button. Look under **Settings → Pilot range tuning** for gravity and thrust.
 
 ## Multiplayer
 
-Run `npm run server` alongside Vite and select **Multiplayer**. Copy the invite and share it with up to seven other people. When everyone in a room of at least two players selects **Ready**, the countdown starts. Select **Enter match** to capture the mouse. After the round, vote for a rematch.
+Run `npm run server` alongside Vite and select **Multiplayer**. Copy the invite to share with up to seven other people. When everyone in a room of at least two pilots selects **Ready**, select **Enter match** to capture the mouse. At the results screen, vote for a rematch. Each pilot's credits remain private.
 
-For LAN play, run `npm run dev -- --host` and open the client at the host's LAN address before copying the invite. The browser connects to the same hostname on port `2567`. Both ports must be reachable by the other players.
-
-### Production
+For LAN play, run `npm run dev -- --host` and open the Vite URL using the host's LAN address before copying the invite. Peers need access to the client port and the game server on port `2567`.
 
 ```sh
 npm run build
 SERVE_CLIENT=1 npm run server
 ```
 
-Open `http://localhost:2567`. To host `dist/` separately, run the game server on a persistent Node host. Set `VITE_BEDLOCK_ENDPOINT` at build time if the game server URL differs from the client hostname on port `2567`. The existing `VITE_SCRIM_ENDPOINT` setting also works. For HTTPS, expose the game endpoint over HTTPS with WebSocket upgrades. The server accepts `HOST` and `PORT` overrides.
-
-## Patron archive
-
-The local Git tag `patron-v0.1` preserves commit `51cc47d` and its original launch and rules documentation. Append `?mode=patron` to the client URL to play Patron or open a scrim using the current build.
+This serves the built client and the game endpoint at `http://localhost:2567`. To host `dist/` separately, set `VITE_BEDLOCK_ENDPOINT` at build time if the server URL differs from the client hostname on port `2567`. Use HTTPS and WebSocket upgrades for an HTTPS client. The server accepts `HOST` and `PORT` overrides.
 
 ## Migration checklist
 
-- [x] P0 · Preserve the Patron baseline, switch the default routes to pilot play, and add a labeled movement and weapon range with tuning controls.
-- [x] P1 implementation · Share the rocket controller and drone, sword, and weapon simulation across the local and online FFA. Wire the graybox, bot routing and combat, respawns, HUD, results, practice, and restart.
-- [ ] P1 playtest · Tune movement, arena encounter frequency, and weapon handling through repeated human playtests.
-- [ ] P2 · Add chips, credits, death purchases, streaks, and supply capsules to the competitive round.
-- [ ] P3 · Add mech selection and transformation, boss combat and bot roles, and finale results.
-- [ ] P4–P6 · Replace placeholders with licensed assets, balance the complete loop, and verify release readiness.
+- [x] P0 · Pilot entry points and range. The previous game is archived in Git history.
+- [x] P1 · Shared rocket movement, drone aiming, sword and weapon combat, bot routes, and multiplayer prediction and reconciliation.
+- [x] P2 · Four-minute chip ranking, health scaling and death drops, private credits, streaks, bounties, death shop, destructible capsules, bot progression and mech candidate selection.
+- [ ] P3 · Playable mech, cooperative pilot team, boss AI, finale scoring and practice mech.
+- [x] Early P4 · Licensed pilots, swords, gunbots, secondary models, terrain modules and positional audio. In-place clips and effects run on one shared pilot presentation.
+- [ ] Remaining P4–P6 · Mech look development, deeper art and balance playtests, hardware profiling, and release readiness.
+
+[Game specification](nuSPEC.md) · [Asset manifest and rebuild instructions](ASSETS.md) · [Environment style](ENVIRONMENT_STYLE.md)
 
 ## Verification
 
 ```sh
 npm test
 npm run build
-npx playwright install chromium
+npx playwright install --with-deps chromium
 npm run test:browser
 ```
 
-The unit tests cover pilot movement traces and replay, combat and pickup validation, seeded bot rounds, and Patron regressions. The Chromium playtest exercises solo Play, practice, online rounds and rematches at 120 ms simulated RTT, and the archived Patron and scrim routes.
+Vitest covers fixed-tick movement, replay, combat, progression races and resets, and seeded bot competition. Chromium exercises offline solo and practice, an eight-client online round at 120 ms simulated RTT, and a rematch. It also reports render frame times and WebGL draw calls with eight pilots moving in view.
 
-Set `BEDLOCK_PLAYTEST_DIR` to save Chromium screenshots and `BEDLOCK_PLAYTEST_QUALITY=high` to run the browser check on High. In a normal browser, append `?quality=medium` or `?quality=low` to reduce rendering cost.
-
-The arenas use the shared environment kit described in [ENVIRONMENT_STYLE.md](ENVIRONMENT_STYLE.md).
+Set `BEDLOCK_PLAYTEST_DIR` to save screenshots and `BEDLOCK_PLAYTEST_QUALITY` to choose a render tier. Append `?quality=medium` or `?quality=low` in a normal browser to reduce rendering cost.

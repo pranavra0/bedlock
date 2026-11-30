@@ -3,13 +3,12 @@ import type { CombatArena } from '../../packages/shared/combat/arena'
 import { flat, length, type Vec3 } from '../../packages/shared/movement/math'
 import { facingOf } from '../../packages/shared/combat/aim'
 import { plus, scale, unit, vec } from '../../packages/shared/movement/math'
-import type { OperatorState } from '../../packages/shared/scrim/protocol'
+import type { OperatorState } from '../../packages/shared/match/protocol'
 import type { Input } from './input'
 
 export class FollowCamera {
-  readonly view = new PerspectiveCamera(70, 1, 0.09, 190)
+  readonly view = new PerspectiveCamera(70, 1, 0.09, 300)
   fov = 70
-  recoil = true
   private readonly lookAt = new Vector3()
 
   spectate(operator: OperatorState, arena: CombatArena, elapsed: number) {
@@ -35,7 +34,6 @@ export class FollowCamera {
     const aim = arena.aimRig.pose(m, position, input.sampleAim(), arena.recoil)
     this.view.position.copy(aim.origin)
     this.view.lookAt(this.lookAt.copy(aim.origin).add(aim.direction))
-    if (this.recoil && !arena.arsenal) this.view.rotateZ(-arena.recoil * 0.28)
 
     const ads = arena.aimRig.ads
     const boost = MathUtils.clamp((length(flat(m.velocity)) - 7) * 0.58, 0, 7)

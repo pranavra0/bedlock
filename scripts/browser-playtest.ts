@@ -9,84 +9,132 @@ import { WebSocketTransport } from '@colyseus/ws-transport'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { chromium, type Page } from 'playwright'
 import { createServer as createVite } from 'vite'
-import { RelayMatch } from '../apps/server/match'
 import { PilotFfa } from '../apps/server/ffa'
-import { PilotRoom, RelayRoom, ScrimRoom } from '../apps/server/room'
-import { vesperSeats } from '../packages/content/maps/vesper'
+import { PilotRoom } from '../apps/server/room'
 import { facingOf } from '../packages/shared/combat/aim'
-import { MATCH_ROOM, matchRules } from '../packages/shared/match/protocol'
 import { FFA_ROOM, ffaRules } from '../packages/shared/match/ffa'
-import { vec } from '../packages/shared/movement/math'
-import { encodeInput, SCRIM_ROOM, type ScrimSnapshot } from '../packages/shared/scrim/protocol'
+import { encodeInput, type MatchSnapshot } from '../packages/shared/match/protocol'
+import { minus, plus, unit, vec } from '../packages/shared/movement/math'
 
-class BrowserRelayRoom extends RelayRoom {
-  protected override createMatch() {
-    return new RelayMatch({
-      ...matchRules, countdown: 4, protection: 2, awakening: 4, collapse: 10, relicStart: 5,
-      suddenDeath: 27, hardLimit: 49, finalRadius: 23, contraction: 9, stormDamage: 145,
-    })
+class TestRound extends PilotFfa {
+  private placed = false
+
+  protected override beforeStep() {
+    super.beforeStep()
+    if (this.status !== 'live' || this.placed) return
+    this.placed = true
+    // Place the browser and seven peers in the same yard clearing for the visual profile.
+    const marks = [vec(0, 0.018, 29), vec(-5.8, 0.018, 21), vec(-3.5, 0.018, 22.5), vec(-1.7, 0.018, 24),
+      vec(0.9, 0.018, 22.4), vec(2.9, 0.018, 23.6), vec(5.1, 0.018, 22.5), vec(7.1, 0.018, 21)]
+    for (const { arena, seat } of this.operators.values()) arena.movement.reset(marks[seat])
+  }
+
+  placeAt(id: string, position: ReturnType<typeof vec>) {
+    this.operators.get(id)!.arena.movement.reset(position)
+  }
+
+  directionFor(id: string, point: ReturnType<typeof vec>) {
+    const { arena } = this.operators.get(id)!
+    const { origin } = arena.aimRig.pose(arena.movement, arena.movement.position, arena.aimInput, arena.recoil)
+    return unit(minus(point, origin))
+  }
+
+  hasSecondary(id: string) {
+    return Boolean(this.operators.get(id)!.arena.arsenal.secondary)
+  }
+
+  forceFall(seat: number) {
+    const player = [...this.operators.values()].find(actor => actor.seat === seat)!
+    player.arena.environmentDamage('fall', 250)
   }
 }
 
-class BrowserPilotRoom extends PilotRoom {
-  protected override createMatch() { return new PilotFfa({ ...ffaRules, countdown: 1, duration: 9 }) }
+let testRound!: TestRound
+class TestRoom extends PilotRoom {
+  protected override createMatch() {
+    testRound = new TestRound({ ...ffaRules, countdown: 1, duration: 36, transition: 1.5, supplyInterval: 7,
+      supplyDescent: 1.2, supplyHealth: 25, supplyChipsMin: 4, supplyChipsMax: 4 }, undefined, 1, 47)
+    return testRound
+  }
 }
 
-interface Pilot { room: Room; sequence: number; snapshot?: ScrimSnapshot }
-const visuals = process.env.BEDLOCK_PLAYTEST_DIR
+interface Peer {
+  room: Room
+  sequence: number
+  snapshot?: MatchSnapshot
+  received: Map<number, MatchSnapshot>
+}
+
+const artifacts = process.env.BEDLOCK_PLAYTEST_DIR
 const quality = process.env.BEDLOCK_PLAYTEST_QUALITY ?? 'medium'
+const size = { width: 1152, height: 720 }
 const errors: string[] = []
-
 const capture = async (page: Page, name: string) => {
-  if (visuals) await page.screenshot({ path: join(visuals, name + '.png') })
+  if (artifacts) await page.screenshot({ path: join(artifacts, name + '.png') })
 }
-async function waitText(page: Page, selector: string, value: string, timeout = 15000) {
-  await page.waitForFunction(([id, target]) => document.querySelector(id)?.textContent?.includes(target),
+const waitText = (page: Page, selector: string, value: string, timeout = 15000) =>
+  page.waitForFunction(([selector, value]) => document.querySelector(selector)?.textContent?.includes(value),
     [selector, value], { timeout })
-}
-async function locked(page: Page) {
+const locked = async (page: Page) => {
   await page.waitForFunction(() => document.pointerLockElement?.id === 'view')
   await page.locator('#pause').waitFor({ state: 'hidden' })
 }
+const unlocked = async (page: Page) => {
+  await page.evaluate(() => document.exitPointerLock())
+  await page.locator('#pause').waitFor()
+}
+
+async function until<T>(read: () => T | undefined | false, timeout = 12000): Promise<T> {
+  const start = Date.now()
+  do {
+    const result = read()
+    if (result) return result
+    await new Promise(resolve => setTimeout(resolve, 35))
+  } while (Date.now() - start < timeout)
+  throw new Error('Timed out waiting for authoritative state.')
+}
+
+function send(peer: Peer, yaw: number, pitch: number, movement = vec(), fire = false, boost = false) {
+  if (!peer.snapshot) return
+  peer.room.send('input', encodeInput(++peer.sequence, peer.snapshot.tick - 5, {
+    aim: { yaw, pitch, shoulder: 1, ads: fire },
+    movement: { facing: facingOf(yaw), wish: movement, boost, jump: false, crouch: false },
+    combat: { fire, melee: false, meleePressed: false, reload: false },
+  }, true, peer.snapshot.self.revision))
+}
 
 await RAPIER.init()
-if (visuals) await mkdir(visuals, { recursive: true })
+if (artifacts) await mkdir(artifacts, { recursive: true })
 const http = createServer()
 const game = new Server({
   transport: new WebSocketTransport({ server: http, maxPayload: 4096 }), greet: false, gracefullyShutdown: false,
 })
-game.define(MATCH_ROOM, BrowserRelayRoom)
-game.define(SCRIM_ROOM, ScrimRoom)
-game.define(FFA_ROOM, BrowserPilotRoom)
+game.define(FFA_ROOM, TestRoom)
 await game.listen(0, '127.0.0.1')
 game.simulateLatency(120)
 const endpoint = 'http://127.0.0.1:' + (http.address() as AddressInfo).port
 process.env.VITE_BEDLOCK_ENDPOINT = endpoint
 const vite = await createVite({ server: { host: '127.0.0.1', port: 0, strictPort: true, watch: null, hmr: false } })
 await vite.listen()
+const origin = 'http://127.0.0.1:' + (vite.httpServer!.address() as AddressInfo).port
 
 const browser = await chromium.launch({
   channel: process.env.BEDLOCK_CHROMIUM ? undefined : 'chromium',
   executablePath: process.env.BEDLOCK_CHROMIUM,
   args: ['--enable-webgl', '--ignore-gpu-blocklist', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 })
-const bots: Pilot[] = []
-let scrim: Room | undefined
-let flightPeer: Room | undefined
-let driving: ReturnType<typeof setInterval> | undefined
-let page: Page
-let releaseGreen = false
+const peers: Peer[] = []
+let drive: ReturnType<typeof setInterval> | undefined
 
 try {
-  page = await browser.newPage({ viewport: { width: 1152, height: 720 } })
+  const page = await browser.newPage({ viewport: size })
   page.setDefaultTimeout(18000)
-  page.on('pageerror', error => errors.push(error.message))
-  page.on('console', message => {
-    if (message.type() === 'error') errors.push(message.text())
-  })
+  page.on('pageerror', error => { errors.push(error.message); console.error('Browser page error', error.message) })
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
   await page.addInitScript({ content: `
     let calls = 0
-    window.drawReports = []
+    let sampledAt
+    window.frameReports = []
     for (const key of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
       const original = WebGL2RenderingContext.prototype[key]
       WebGL2RenderingContext.prototype[key] = function (...args) {
@@ -94,327 +142,206 @@ try {
         return Reflect.apply(original, this, args)
       }
     }
-    function countDraws() {
-      if (calls) window.drawReports.push(calls)
-      if (window.drawReports.length > 120) window.drawReports.shift()
+    requestAnimationFrame(function sample(now) {
+      if (calls && sampledAt !== undefined) window.frameReports.push({ calls, ms: now - sampledAt })
+      if (window.frameReports.length > 240) window.frameReports.shift()
+      sampledAt = now
       calls = 0
-      requestAnimationFrame(countDraws)
-    }
-    requestAnimationFrame(countDraws)
+      requestAnimationFrame(sample)
+    })
   ` })
-  const origin = 'http://127.0.0.1:' + (vite.httpServer!.address() as AddressInfo).port
-  await page.goto(origin + '/?quality=' + quality)
-  await capture(page, 'pilot-menu')
   const gameRequests: string[] = []
-  const trackGameRequest = (request: { url(): string }) => {
+  const record = (request: { url(): string }) => {
     if (request.url().startsWith(endpoint)) gameRequests.push(request.url())
   }
-  page.on('request', trackGameRequest)
+  page.on('request', record)
+  await page.goto(origin + '/?quality=' + quality)
+  await page.locator('#play:enabled').waitFor()
+  await page.evaluate(() => localStorage.setItem('bedlock-solo', JSON.stringify({ seed: 44, bots: 7, difficulty: 'Normal', speed: 1 })))
+  await page.reload()
+  await page.locator('#play:enabled').waitFor()
+  await capture(page, 'menu')
   await page.locator('#play').click()
   await locked(page)
-  await waitText(page, '#pilot-rank', '/ 8')
-  await waitText(page, '#health-number', '100 / 100')
-  assert.equal(await page.locator('#relay-hud').isVisible(), false)
-  assert.equal(await page.locator('#ability-bar').isVisible(), false)
+  await waitText(page, '#pilot-rank', '/ 8 · 0 chips · 100 cr')
+  await waitText(page, '#pilot-time', '4:0')
   await page.keyboard.down('Tab')
-  try { assert.equal(await page.locator('#scrim-score th').filter({ hasText: '· Bot' }).count(), 7) }
-  finally { await page.keyboard.up('Tab') }
-  await capture(page, 'pilot-ffa')
+  try {
+    await page.getByRole('columnheader', { name: 'Bounty' }).waitFor()
+    assert.equal(await page.locator('#match-score tbody th').filter({ hasText: '· Bot' }).count(), 7)
+  } finally { await page.keyboard.up('Tab') }
   await page.keyboard.press('F2')
   await page.waitForFunction(() => document.querySelector('#bot-debug tbody')?.children.length === 7)
   await page.keyboard.press('F4')
   await page.waitForFunction(() => document.querySelector('#game')?.getAttribute('data-spectating') === 'true')
-  await page.keyboard.press('m')
-  await capture(page, 'pilot-bot-routes')
-  await page.evaluate(() => document.exitPointerLock())
-  await page.locator('#pause').waitFor()
-  await page.getByText('Settings', { exact: true }).click()
+  await capture(page, 'solo-bots')
+  await unlocked(page)
+  await page.locator('#pause summary').filter({ hasText: 'Settings' }).click()
   await page.locator('#solo-speed').selectOption('32')
-  await page.locator('#solo-seed').fill('44')
   await page.locator('#restart-solo').click()
   await locked(page)
-  await waitText(page, '#lobby-status', 'Free-for-all complete', 30000)
+  await page.locator('#selection').waitFor({ timeout: 120000 })
+  await waitText(page, '#lobby-status', 'Free-for-all complete', 25000)
   assert.equal(await page.locator('#lobby-roster li').count(), 8)
-  await capture(page, 'pilot-result')
-  await page.locator('#leave-scrim').click()
+  assert.match(await page.locator('#lobby-roster').innerText(), /[1-9]\d* chips/)
+  await capture(page, 'solo-results')
+  await page.locator('#leave-match').click()
 
   await page.locator('#practice').click()
   await locked(page)
+  await page.locator('#aim-hud').waitFor()
+  await page.waitForTimeout(350)
+  await capture(page, 'practice-ground')
+  await page.evaluate(() => document.dispatchEvent(new MouseEvent('mousemove', { movementY: -174 })))
+  await capture(page, 'practice-upward')
+  await page.evaluate(() => document.dispatchEvent(new MouseEvent('mousemove', { movementY: 174 })))
   await page.keyboard.press('h')
   await page.mouse.down()
   try { await page.waitForFunction(() => Number(document.querySelector('#ammo')?.textContent) < 24) }
   finally { await page.mouse.up() }
+  await page.keyboard.press('f')
   await page.keyboard.press('Space')
   await page.keyboard.down('Shift')
   try {
     await waitText(page, '#mode', 'Boost')
-    await page.waitForFunction(() => (document.querySelector('#fuel-fill') as HTMLMeterElement).value < 82)
-    await capture(page, 'pilot-boost')
+    await page.waitForFunction(() => (document.querySelector('#fuel-fill') as HTMLMeterElement).value < 83)
+    await capture(page, 'boost-ground')
+    await page.mouse.move(580, 520)
+    await capture(page, 'boost-downward')
   } finally { await page.keyboard.up('Shift') }
   await page.keyboard.down('f')
-  try { await waitText(page, '#mode', 'Plunge') }
-  finally { await page.keyboard.up('f') }
-  await page.evaluate(() => document.exitPointerLock())
+  try {
+    await waitText(page, '#mode', 'Plunge')
+    await capture(page, 'plunge')
+  } finally { await page.keyboard.up('f') }
+  await unlocked(page)
   await page.locator('#practice-secondary').selectOption('launcher')
   await page.locator('#reset-range').click()
   await page.locator('#play').click()
   await locked(page)
+  await page.locator('#aim-hud').waitFor()
   await page.keyboard.press('e')
-  await waitText(page, '#pilot-weapon', 'Rocket launcher')
+  await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent?.startsWith('Rocket launcher'))
+  await waitText(page, '#ammo-capacity', '/ 3')
+  await capture(page, 'practice-launcher')
   await page.mouse.down()
   try { await page.waitForFunction(() => Number(document.querySelector('#ammo')?.textContent) < 3) }
   finally { await page.mouse.up() }
   await page.keyboard.press('g')
-  await waitText(page, '#pilot-weapon', 'Rifle')
-  await page.evaluate(() => document.exitPointerLock())
-  await page.locator('#range-switch').click()
-  await page.locator('#open-shop').waitFor()
-  await page.locator('#leave-scrim').click()
+  await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent === 'Rifle')
+  await unlocked(page)
+  await page.locator('#leave-match').click()
   assert.deepEqual(gameRequests, [])
-  page.off('request', trackGameRequest)
-  console.log('Chromium pilot solo, bots, results, boost, plunge, and practice weapons passed without a server connection.')
+  page.off('request', record)
+  console.log('Chromium solo, full 240-second progression, bot spectating, selection, plus practice inputs passed offline.')
 
   await page.locator('#join-match').click()
   await waitText(page, '#lobby-status', '1 / 8')
-  const flightCode = (await page.locator('#room-code').innerText()).split(' ')[1]
-  flightPeer = await new Client(endpoint).joinById(flightCode)
-  let flightSnapshot: ScrimSnapshot | undefined
-  flightPeer.onMessage<ScrimSnapshot>('snapshot', snapshot => { flightSnapshot = snapshot })
-  flightPeer.send('ready')
-  await waitText(page, '#lobby-status', '2 / 8')
-  flightPeer.send('roundReady', true)
-  await page.locator('#round-ready').click()
-  await page.locator('#play').click()
-  await locked(page)
-  await page.waitForFunction(() => document.querySelector('#scrim-status')?.getAttribute('data-ready') === 'true')
-  await page.keyboard.down('Shift')
-  try {
-    await page.waitForFunction(() => (document.querySelector('#fuel-fill') as HTMLMeterElement).value < 90)
-    const active = flightSnapshot as ScrimSnapshot | undefined
-    assert.equal(active?.ffa?.status, 'live')
-    assert.ok((active?.operators.length ?? 0) === 2)
-    assert.ok(active?.self.movement.rocket)
-  } finally { await page.keyboard.up('Shift') }
-  await waitText(page, '#lobby-status', 'Free-for-all complete')
-  flightPeer.send('roundReady', true)
-  await page.locator('#round-ready').click()
-  await waitText(page, '#scrim-population', 'Round 2')
-  await page.locator('#leave-scrim').click()
-  await flightPeer.leave()
-  flightPeer = undefined
-  console.log('Chromium pilot multiplayer, fuel reconciliation and rematch passed at 120 ms simulated RTT.')
-
-  await page.evaluate(() => localStorage.removeItem('bedlock-solo'))
-  await page.goto(origin + '/?mode=patron&quality=' + quality)
-  await capture(page, 'patron-menu')
-  page.on('request', trackGameRequest)
-  await page.locator('#play').click()
-  await locked(page)
-  await waitText(page, '#relay-survivors', '8 remaining')
-  assert.equal(await page.locator('#round-lobby').isVisible(), false)
-  assert.equal(await page.locator('#room-tools').isVisible(), false)
-  await page.keyboard.down('Tab')
-  try {
-    await page.locator('#relay-score').waitFor()
-    assert.equal(await page.locator('#relay-score th').filter({ hasText: '· Bot' }).count(), 7)
-  } finally { await page.keyboard.up('Tab') }
-  await capture(page, 'solo-start')
-  await reachBaseShop(page)
-  await page.keyboard.press('e')
-  await page.locator('#shop').waitFor()
-  await page.locator('#shop-results').getByText('Reinforced Armor', { exact: true }).click()
-  await page.getByRole('button', { name: 'Equip · 100 Souls' }).click()
-  await waitText(page, '#health-number', '365 / 365')
-  await capture(page, 'solo-shop')
-  await page.locator('#close-shop').click()
-  await locked(page)
-  await page.keyboard.press('F2')
-  await page.locator('#bot-debug').waitFor()
-  await page.waitForFunction(() => document.querySelector('#bot-debug tbody')?.children.length === 7)
-  await page.keyboard.press('F4')
-  await waitText(page, '#relay-prompt', 'Spectating')
-  await page.keyboard.press('m')
-  await capture(page, 'solo-routes')
-  await page.keyboard.press('m')
-  await capture(page, 'solo-spectate')
-  await page.evaluate(() => document.exitPointerLock())
-  await page.locator('#pause').waitFor()
-  await page.getByText('Settings', { exact: true }).click()
-  await page.locator('#solo-speed').selectOption('32')
-  await page.locator('#solo-seed').fill('37')
-  await page.locator('#restart-solo').click()
-  await locked(page)
-  await waitText(page, '#debug-match', 'Seed 37')
-  await page.waitForFunction(() => /wins|Victory|Draw/.test(document.querySelector('#pause-title')?.textContent ?? ''),
-    undefined, { timeout: 180000 })
-  await capture(page, 'solo-result')
-  await page.locator('#solo-count').fill('3')
-  await page.locator('#solo-difficulty').selectOption('Hard')
-  await page.locator('#solo-speed').selectOption('1')
-  await page.locator('#restart-solo').click()
-  await locked(page)
-  await waitText(page, '#relay-survivors', '4 remaining')
-  await waitText(page, '#debug-match', 'Hard')
-  await page.keyboard.press('F3')
-  await waitText(page, '#relay-protection', '1:29')
-  await page.evaluate(() => document.exitPointerLock())
-  await page.locator('#leave-scrim').click()
-  assert.deepEqual(gameRequests, [])
-  page.off('request', trackGameRequest)
-  await page.getByText('Settings', { exact: true }).click()
-  console.log('Chromium solo launch, bot debugging, full match, speed, difficulty and restart passed.')
-
-  await page.locator('#practice').click()
-  await locked(page)
-  await page.keyboard.press('b')
-  await page.locator('#shop').waitFor()
-  await waitText(page, '#shop-wallet', '∞ Souls')
-  await page.getByRole('button', { name: 'Speed Demon', exact: true }).click()
-  await waitText(page, '#shop-count', '5 / 8')
-  await page.keyboard.press('Escape')
-  await page.locator('#pause').waitFor()
-
-  await page.locator('#leave-scrim').click()
-  await page.locator('#join-scrim').click()
-  await waitText(page, '#scrim-population', 'Waiting for opponent')
-  const scrimCode = (await page.locator('#room-code').innerText()).split(' ')[1]
-  scrim = await new Client(endpoint).joinById(scrimCode)
-  scrim.onMessage('snapshot', () => {})
-  scrim.send('ready')
-  await waitText(page, '#scrim-population', 'Opponent connected')
-  await page.locator('#play').click()
-  await locked(page)
-  await page.keyboard.down('Tab')
-  try {
-    await page.locator('#scoreboard').waitFor()
-    await waitText(page, '#scrim-score', 'Mint')
-  } finally { await page.keyboard.up('Tab') }
-  await page.evaluate(() => document.exitPointerLock())
-  await page.locator('#leave-scrim').click()
-  await scrim.leave()
-  scrim = undefined
-  console.log('Chromium practice and scrim passed.')
-
-  await page.locator('#join-match').click()
-  await waitText(page, '#lobby-status', '1 / 8')
-  const room = (await page.locator('#room-code').innerText()).split(' ')[1]
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
-  await page.locator('#invite-scrim').click()
-  await waitText(page, '#invite-scrim', 'Invite copied')
-  assert.equal(new URL(await page.evaluate(() => navigator.clipboard.readText())).searchParams.get('match'), room)
-  for (let seat = 1; seat < 8; seat++) {
-    const peer = await new Client(endpoint).joinById(room)
-    const bot: Pilot = { room: peer, sequence: 0 }
-    peer.onMessage<ScrimSnapshot>('snapshot', snapshot => { bot.snapshot = snapshot })
-    peer.send('ready')
-    bots.push(bot)
+  const code = (await page.locator('#room-code').innerText()).split(' ')[1]
+  for (let index = 0; index < 7; index++) {
+    const room = await new Client(endpoint).joinById(code)
+    const peer: Peer = { room, sequence: 0, received: new Map() }
+    peers.push(peer)
+    room.onMessage<MatchSnapshot>('snapshot', snapshot => {
+      peer.snapshot = snapshot
+      peer.received.set(snapshot.tick, snapshot)
+      if (peer.received.size > 80) peer.received.delete(peer.received.keys().next().value!)
+    })
+    room.send('ready')
+    room.send('roundReady', true)
   }
   await waitText(page, '#lobby-status', '8 / 8')
-  await capture(page, 'vesper-lobby')
-  driving = setInterval(() => {
-    for (const [index, bot] of bots.entries()) {
-      const state = bot.snapshot
-      if (state?.match?.status !== 'live' || !state.self.vitals.value) continue
-      const seat = index + 1
-      const { yaw } = vesperSeats[seat]
-      const facing = facingOf(yaw)
-      const position = state.self.movement.position
-      const radius = Math.hypot(position.x, position.z)
-      const target = seat === 1 ? 15 : seat === 2 ? 17 : 61
-      const leaving = seat === 2 && releaseGreen
-      const wish = leaving ? radius < 46 ? vec(-facing.x, 0, -facing.z) : vec()
-        : radius > target ? facing : vec()
-      bot.room.send('input', encodeInput(++bot.sequence, 0, {
-        aim: { yaw, pitch: 0, ads: false, shoulder: 1 },
-        movement: { wish, facing, crouch: false, dash: false, jump: false },
-        combat: { fire: false, melee: false, meleePressed: false, reload: false, parry: false, abilities: [] },
-      }, true))
-    }
-  }, 17)
-  for (const bot of bots) bot.room.send('roundReady', true)
   await page.locator('#round-ready').click()
+  await page.locator('#play').waitFor()
   await page.locator('#play').click()
   await locked(page)
-  await page.waitForFunction(() => document.querySelector<HTMLElement>('#scrim-status')?.dataset.ready === 'true')
-  await page.keyboard.press('b')
-  await waitText(page, '#relay-feed', 'Visit your base shop')
-  await page.evaluate(() => { (window as unknown as { drawReports: number[] }).drawReports.length = 0 })
-  await reachBaseShop(page)
-  await page.keyboard.press('e')
-  await page.locator('#shop').waitFor()
-  await waitText(page, '#shop-wallet', '0 Essence')
-  assert.equal(await page.locator('#shop-search').inputValue(), '')
-  await page.locator('#shop-results').getByText('Reinforced Armor', { exact: true }).click({ timeout: 7000 })
-  await page.getByRole('button', { name: 'Equip · 100 Souls' }).click()
-  await waitText(page, '#health-number', '365 / 365')
-  await capture(page, 'vesper-shop')
-  await page.locator('#close-shop').click()
-  await locked(page)
-  await page.keyboard.press('m')
-  await page.locator('#relay-map.expanded').waitFor()
-  await capture(page, 'vesper-map')
-  await page.keyboard.press('m')
-  await page.keyboard.down('Tab')
+  await waitText(page, '#network-population', 'Match in progress')
+  const atStart = await until(() => peers[0].snapshot?.ffa.status === 'live' && peers[0].snapshot)
+  const browserId = atStart.operators.find(player => player.seat === 0)!.id
+  drive = setInterval(() => {
+    for (const [index, peer] of peers.entries()) {
+      const sign = Math.sin(Date.now() / 310 + index * 0.73) > 0 ? 1 : -1
+      send(peer, index * 0.33, 0, vec(sign, 0, 0))
+    }
+  }, 42)
+  await page.evaluate(() => {
+    (window as unknown as { frameReports: unknown[] }).frameReports.length = 0
+  })
+  await page.waitForTimeout(750)
+  await capture(page, 'eight-pilots')
+  await page.waitForTimeout(2800)
+  const frames = await page.evaluate(() => (window as unknown as { frameReports: { calls: number; ms: number }[] }).frameReports)
+  const percentile = (value: number[], p: number) => value.sort((a, b) => a - b)[Math.round((value.length - 1) * p)]
+  const peak = Math.max(...frames.map(frame => frame.calls))
+  assert.ok(frames.length >= 8, 'Expected a sample of rendered frames')
+  assert.ok(peak > 25 && peak < 200, 'Unexpected draw-call count: ' + peak)
+  console.log(`Eight-pilot profile (${size.width}×${size.height} ${quality}, ${frames.length} frames). WebGL draws p50 ${percentile(frames.map(f => f.calls), 0.5)}, peak ${peak}. Frame time p50 ${percentile(frames.map(f => f.ms), 0.5).toFixed(1)} ms, p95 ${percentile(frames.map(f => f.ms), 0.95).toFixed(1)} ms.`)
+  clearInterval(drive)
+  drive = undefined
+  await page.keyboard.down('Shift')
   try {
-    await page.locator('#relay-score').waitFor()
-    assert.equal(await page.locator('#relay-score tbody tr').count(), 8)
-    await waitText(page, '#relay-score', 'Reinforced Armor')
-  } finally { await page.keyboard.up('Tab') }
-  await page.mouse.down()
-  try { await page.waitForFunction(() => Number(document.querySelector('#ammo')?.textContent) < 24) }
-  finally { await page.mouse.up() }
-  await capture(page, 'vesper-court')
-  await page.evaluate(() => document.dispatchEvent(new MouseEvent('mousemove', { movementX: 1428, movementY: -98 })))
-  await page.waitForTimeout(250)
-  await capture(page, 'vesper-patron')
-  await page.evaluate(() => document.dispatchEvent(new MouseEvent('mousemove', { movementX: -1428, movementY: 98 })))
-  const draws = await page.evaluate(() => [...(window as unknown as { drawReports: number[] }).drawReports])
-  assert.ok(draws.some(count => count > 40))
-  assert.ok(Math.max(...draws) < 200, 'Draw calls per frame exceeded 200: ' + Math.max(...draws))
-  console.log('Chromium match lobby, restricted shop, itemization, map, scoreboard and firing passed. Peak draw calls ' + Math.max(...draws) + '.')
+    await page.waitForFunction(() => (document.querySelector('#fuel-fill') as HTMLMeterElement).value < 87)
+    await until(() => peers[0].snapshot?.operators.some(actor => actor.id === browserId && Math.hypot(actor.boost.x, actor.boost.y, actor.boost.z) > 0.8))
+  } finally { await page.keyboard.up('Shift') }
 
-  await waitText(page, '#relay-prompt', 'Spectating', 35000)
-  const first = await page.locator('#relay-prompt').innerText()
-  await page.keyboard.press('BracketRight')
-  await page.waitForFunction(prior => {
-    const value = document.querySelector('#relay-prompt')?.textContent
-    return value?.includes('Spectating') && value !== prior
-  }, first)
-  await capture(page, 'vesper-spectating')
-  releaseGreen = true
-  await waitText(page, '#pause-title', 'Blue wins', 12000)
-  await capture(page, 'vesper-victory')
-  for (const bot of bots) bot.room.send('roundReady', true)
-  await page.locator('#round-ready').click()
-  await waitText(page, '#lobby-status', 'Round begins')
-  await waitText(page, '#scrim-population', 'Round 2')
-  assert.deepEqual(errors, [])
-  console.log('Chromium spectating, victory and rematch passed at 120 ms simulated RTT.')
-} catch (error) {
-  console.error(error)
-  if (page!) {
-    if (visuals) await capture(page, 'vesper-failure').catch(() => {})
-    const title = await page.locator('#pause-title').textContent({ timeout: 2000 }).catch(() => '')
-    const phase = await page.locator('#relay-phase').textContent({ timeout: 2000 }).catch(() => '')
-    console.error('Match display', title, phase)
+  const supplier = peers[0]
+  const supply = await until(() => supplier.snapshot?.ffa.supplies.find(item => item.height === 0))
+  const shooter = supplier.room.sessionId
+  testRound.placeAt(shooter, plus(supply.position, vec(0, 0.02, 3.5)))
+  testRound.placeAt(browserId, plus(supply.position, vec(0, 0.02, 5.2)))
+  const point = plus(supply.position, vec(0, 0.66))
+  const shoot = setInterval(() => {
+    const direction = testRound.directionFor(shooter, point)
+    send(supplier, Math.atan2(-direction.x, -direction.z), Math.asin(direction.y), vec(), true)
+  }, 20)
+  await capture(page, 'supply-capsule')
+  const broken = await until(() => Boolean(supplier.snapshot?.ffa.pickups.length) && supplier.snapshot).finally(() => clearInterval(shoot))
+  const chip = broken.ffa.pickups.find(item => item.kind === 'chip')!
+  const duplicate = await until(() => peers[1].received.get(broken.tick))
+  assert.deepEqual(broken.ffa, duplicate.ffa)
+  assert.deepEqual(broken.operators, duplicate.operators)
+  testRound.placeAt(browserId, chip.position)
+  await waitText(page, '#pilot-rank', 'chips ·')
+  await page.waitForFunction(() => Number(document.querySelector('#health-number')?.textContent?.split('/')[1]) > 100)
+  const progressed = await until(() => supplier.snapshot?.ffa.ranking.find(row => row.id === browserId && row.chips > 0))
+  assert.equal(progressed.id, browserId)
+  await capture(page, 'loot-and-health')
+  const balance = Number((await page.locator('#pilot-rank').innerText()).match(/(\d+) cr/)![1])
+  if ((await page.locator('#pilot-weapon').innerText()).includes(' · E ')) {
+    await page.keyboard.press('g')
+    await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent === 'Rifle')
+    await until(() => !testRound.hasSecondary(browserId))
+    testRound.placeAt(browserId, plus(chip.position, vec(0, 0.018, 6)))
   }
-  if (errors.length) console.error(errors.join('\n'))
-  throw error
+  testRound.forceFall(0)
+  await page.locator('#death-weapons button:enabled').first().waitFor()
+  await waitText(page, '#respawn-time', 'Fall')
+  await capture(page, 'death-shop')
+  await page.keyboard.press('1')
+  await waitText(page, '#shop-feedback', 'Equipped for next life')
+  await waitText(page, '#death-credits', (balance + 25 - 120) + ' cr')
+  const privateMatch = await until(() => supplier.snapshot?.ffa.ranking.find(row => row.id === browserId && row.deaths === 1) && supplier.snapshot)
+  assert.equal(privateMatch.credits, 100)
+  await page.locator('#respawn').waitFor({ state: 'hidden' })
+  await page.keyboard.press('e')
+  await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent?.startsWith('SMG'))
+  await capture(page, 'purchased-smg')
+  await page.locator('#selection').waitFor({ timeout: 50000 })
+  await waitText(page, '#selection-name', 'earned the mech')
+  await waitText(page, '#lobby-status', 'Free-for-all complete')
+  for (const peer of peers) peer.room.send('roundReady', true)
+  await page.locator('#round-ready').click()
+  await waitText(page, '#network-population', 'Round 2')
+  const rematch = await until(() => supplier.snapshot?.ffa.round === 2 && supplier.snapshot)
+  assert.equal(rematch.credits, 100)
+  assert.equal(rematch.ffa.candidate, null)
+  assert.ok(rematch.ffa.ranking.every(row => !row.chips && !row.kills && !row.deaths))
+  assert.deepEqual(errors, [])
+  console.log('Chromium plus seven Colyseus peers passed at 120 ms simulated RTT. Shared loot and ranking, private credits, death purchase, respawn, selection and rematch agreed.')
 } finally {
-  clearInterval(driving)
+  if (drive) clearInterval(drive)
   await browser.close()
-  await Promise.allSettled([...bots.map(bot => bot.room.leave()), scrim?.leave(), flightPeer?.leave()])
+  await Promise.allSettled(peers.map(peer => peer.room.leave()))
   await vite.close()
   await game.gracefullyShutdown(false)
-}
-
-async function reachBaseShop(page: Page) {
-  await page.keyboard.down('a')
-  await page.keyboard.down('s')
-  try {
-    await waitText(page, '#relay-prompt', 'Base shop', 8000)
-  } finally {
-    await page.keyboard.up('a')
-    await page.keyboard.up('s')
-  }
 }

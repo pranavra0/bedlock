@@ -4,36 +4,25 @@ import {
 import { palette, style } from './palette'
 
 export const staticShadowLayer = 1
-export const emissionLayer = 2
 
-const pattern = { plain: 0, slabs: 1, facade: 2, panels: 3, tread: 4 } as const
+const pattern = { plain: 0, slabs: 1, panels: 2, tread: 3 } as const
 type Surface = {
   color: number
   pattern?: keyof typeof pattern
   edge?: number
-  emit?: number
   unlit?: boolean
-  cloud?: boolean
 }
 const surfaces = {
   pavement: { color: palette.pavement, pattern: 'slabs' },
   concrete: { color: palette.concrete, pattern: 'panels', edge: 0.8 },
-  slate: { color: palette.slate, edge: 0.7 },
   steel: { color: palette.steel, pattern: 'panels', edge: 0.8 },
   roof: { color: palette.roof, edge: 1 },
   ramp: { color: palette.roof, pattern: 'tread', edge: 0.8 },
   trim: { color: palette.trim, edge: 0.45 },
-  recess: { color: palette.recess },
-  facade: { color: palette.facade, pattern: 'facade', edge: 0.72 },
+  facade: { color: palette.facade, pattern: 'panels', edge: 0.72 },
   distance: { color: palette.distance, edge: 0.32 },
   hazard: { color: palette.hazard, edge: 0.31 },
   lane: { color: palette.lane },
-  amber: { color: palette.amber, emit: style.emission.fixture },
-  window: { color: palette.amber, emit: style.emission.distantWindow },
-  lamp: { color: palette.lampCore, emit: style.emission.fixture },
-  relic: { color: palette.relic, emit: style.emission.landmark },
-  objective: { color: palette.signInk, edge: 0.66, emit: style.emission.landmark },
-  cloud: { color: palette.cloud, cloud: true },
   sign: { color: palette.signInk, unlit: true },
 } as const satisfies Record<string, Surface>
 
@@ -78,8 +67,6 @@ export class EnvironmentMaterials {
     uShadowTint: { value: new Color(palette.shadow) },
     uSunTint: { value: new Color(palette.sun) },
     uRimTint: { value: new Color(palette.rim) },
-    uWindow: { value: new Color(palette.amber) },
-    uCloudLight: { value: new Color(palette.cloudLight) },
     uBands: { value: new Vector2(...style.sun.bands) },
     uRim: { value: new Vector4(style.rim.threshold, style.rim.inner, style.rim.strength, style.rim.width) },
     uShade: { value: style.shadow.tint },
@@ -87,9 +74,6 @@ export class EnvironmentMaterials {
     uSunMatrix: { value: new Matrix4() },
     uShadowBias: { value: style.shadow.bias },
     uShadowTexel: { value: 1 / style.shadow.resolution },
-    uSceneDepth: { value: null as DepthTexture | null },
-    uViewport: { value: new Vector2() },
-    uEmissionPass: { value: false },
   }
 
   private readonly cache = new Map<Finish, ShaderMaterial>()
@@ -109,41 +93,22 @@ export class EnvironmentMaterials {
     return material
   }
 
-  emits(finish: Finish) {
-    return 'emit' in surfaces[finish]
-  }
-
   setSunDepth(depth: DepthTexture, matrix: Matrix4) {
     this.shared.uSunDepth.value = depth
     this.shared.uShadowTexel.value = 1 / (depth.image.width ?? style.shadow.resolution)
     this.shared.uSunMatrix.value.copy(matrix)
   }
 
-  setViewport(width: number, height: number) {
-    this.shared.uViewport.value.set(width, height)
-  }
-
-  emissionPass(depth: DepthTexture | null) {
-    // Keep the sampler unbound when this texture is the active depth attachment.
-    this.shared.uSceneDepth.value = depth
-    this.shared.uEmissionPass.value = depth !== null
-    for (const material of this.cache.values()) {
-      if (material.uniforms.uEmit.value > 0) material.uniformsNeedUpdate = true
-    }
-  }
-
   private create(surface: Surface) {
     return new ShaderMaterial({
       toneMapped: false,
       defines: {
-        PATTERN: pattern[surface.pattern ?? 'plain'], CLOUD: Number(!!surface.cloud),
-        UNLIT: Number(!!surface.unlit), EMITTER: Number(!!surface.emit),
+        PATTERN: pattern[surface.pattern ?? 'plain'], UNLIT: Number(!!surface.unlit),
       },
       uniforms: {
         ...this.shared,
         uColor: { value: new Color(surface.color) },
         uEdge: { value: surface.edge ?? 0 },
-        uEmit: { value: surface.emit ?? 0 },
       },
       vertexShader, fragmentShader,
     })
@@ -152,7 +117,7 @@ export class EnvironmentMaterials {
 
 const vertexShader = /* glsl */ `
   varying vec3 vWorld, vNormal, vLocal, vLocalNormal;
-  flat varying vec3 vSize, vAnchor;
+  flat varying vec3 vSize;
   varying vec2 vUv;
   varying vec3 vDye;
 
@@ -164,11 +129,7 @@ const vertexShader = /* glsl */ `
     mat3 basis = mat3(transform);
     vec3 scaleSquared = vec3(dot(basis[0], basis[0]), dot(basis[1], basis[1]), dot(basis[2], basis[2]));
     vSize = sqrt(scaleSquared);
-    #if CLOUD == 1
-      vNormal = normalize(basis * (normal / vSize));
-    #else
-      vNormal = normalize(basis * (normal / scaleSquared));
-    #endif
+    vNormal = normalize(basis * (normal / scaleSquared));
     vDye = vec3(1.0);
     #ifdef USE_INSTANCING_COLOR
       vDye = instanceColor;
@@ -176,7 +137,6 @@ const vertexShader = /* glsl */ `
     vLocal = position;
     vLocalNormal = normal;
     vWorld = (transform * vec4(position, 1.0)).xyz;
-    vAnchor = transform[3].xyz;
     vUv = uv;
     gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
   }
@@ -184,18 +144,17 @@ const vertexShader = /* glsl */ `
 
 const fragmentShader = /* glsl */ `
   ${atmosphereGLSL}
-  uniform vec3 uColor, uShadowTint, uSunTint, uRimTint, uWindow, uCloudLight;
-  uniform vec2 uBands, uViewport;
+  uniform vec3 uColor, uShadowTint, uSunTint, uRimTint;
+  uniform vec2 uBands;
   uniform vec4 uRim;
-  uniform float uShade, uEdge, uEmit, uShadowBias, uShadowTexel;
-  uniform bool uEmissionPass;
-  uniform sampler2D uSunDepth, uSceneDepth;
+  uniform float uShade, uEdge, uShadowBias, uShadowTexel;
+  uniform sampler2D uSunDepth;
   uniform mat4 uSunMatrix;
   #ifdef INK
     uniform sampler2D uInk;
   #endif
   varying vec3 vWorld, vNormal, vLocal, vLocalNormal;
-  flat varying vec3 vSize, vAnchor;
+  flat varying vec3 vSize;
   varying vec2 vUv;
   varying vec3 vDye;
 
@@ -226,17 +185,6 @@ const fragmentShader = /* glsl */ `
     float distanceToEye = length(toEye);
     vec3 ray = -toEye / max(distanceToEye, 0.001);
     float mist = veil(cameraPosition, vWorld, distanceToEye);
-    vec3 emission = uColor * vDye * uEmit;
-
-    #if EMITTER == 1
-      if (uEmissionPass) {
-        float depth = texture2D(uSceneDepth, gl_FragCoord.xy / uViewport).r;
-        if (gl_FragCoord.z - 0.0000015 > depth) discard;
-        gl_FragColor = vec4(emission * (1.0 - mist), 1.0);
-        return;
-      }
-    #endif
-
     vec3 normal = normalize(vNormal);
     float incidence = dot(normal, uSun);
     float fresnel = 1.0 + dot(normal, ray);
@@ -259,25 +207,11 @@ const fragmentShader = /* glsl */ `
       }
     #elif PATTERN == 2
       if (vertical) {
-        vec2 bay = (face + vec2(0.21, 0.0)) / vec2(2.35, 3.5);
-        vec2 cell = fract(bay) - 0.5;
-        float detail = 1.0 - smoothstep(42.0, 105.0, distanceToEye);
-        float pilaster = 1.0 - boxMask(vec2(cell.x, 0.0), vec2(0.445, 1.0));
-        float belt = 1.0 - boxMask(vec2(0.0, cell.y), vec2(1.0, 0.446));
-        float recess = boxMask(cell - vec2(0.0, 0.04), vec2(0.30, 0.32));
-        float pane = boxMask(cell - vec2(0.0, 0.05), vec2(0.228, 0.241));
-        float mullion = boxMask(vec2(cell.x, 0.0), vec2(0.031, 1.0));
-        float occupied = step(0.83, hash(floor(bay) + floor(vAnchor.xz * 0.87 + 0.4)));
-        paint *= 1.0 + detail * (pilaster * 0.12 - belt * 0.11 - recess * 0.39);
-        paint = mix(paint, uWindow * 0.35, occupied * pane * (1.0 - mullion) * detail * 0.65);
-      }
-    #elif PATTERN == 3
-      if (vertical) {
         vec2 bay = face / vec2(1.85, max(vSize.y, 0.1));
         float inset = boxMask(fract(bay) - 0.5, vec2(0.43, 0.31));
         paint *= 1.0 - (1.0 - smoothstep(18.0, 47.0, distanceToEye)) * inset * 0.20;
       }
-    #elif PATTERN == 4
+    #elif PATTERN == 3
       if (!vertical) {
         float joint = 1.0 - boxMask(vec2(fract(metric.z / 0.78) - 0.5, 0.0), vec2(0.477, 1.0));
         paint *= 1.0 - joint * 0.18 * (1.0 - smoothstep(17.0, 39.0, distanceToEye));
@@ -288,13 +222,7 @@ const fragmentShader = /* glsl */ `
       paint *= texture2D(uInk, vUv).rgb;
     #endif
 
-    #if CLOUD == 1
-      float cap = step(-0.34, incidence) * 0.37 + step(0.13, incidence) * 0.49;
-      paint = mix(paint * 0.64, uCloudLight, cap);
-      float lip = step(0.77, fresnel) * step(-0.37, incidence);
-      paint = mix(paint, uCloudLight, lip * 0.53);
-      mist *= 0.32;
-    #elif UNLIT == 0
+    #if UNLIT == 0
       float reach = middle > 0.0 ? sunlight(normal, incidence) : 0.0;
       vec3 shadow = mix(paint * 0.69, uShadowTint, uShade);
       vec3 halfTone = mix(paint, uShadowTint, 0.12);
@@ -312,7 +240,7 @@ const fragmentShader = /* glsl */ `
       paint = mix(paint, uRimTint, rim * facingSun * uRim.z * uEdge);
     #endif
 
-    gl_FragColor = vec4(mix(paint + emission, horizonColor(ray), mist), 1.0);
+    gl_FragColor = vec4(mix(paint, horizonColor(ray), mist), 1.0);
     #include <colorspace_fragment>
   }
 `

@@ -1,100 +1,127 @@
-import type { Resource } from '../../content/maps/vesper'
-import type { Vec3 } from '../movement/math'
+import { isSecondaryWeapon, type PilotWeapon, type SecondaryWeapon } from '../../content/weapons/pilot'
+import { facingOf, validateAim, type AimInput } from '../combat/aim'
+import type { ArenaInput, ArenaState, CombatEvent } from '../combat/arena'
+import type { PilotProjectile } from '../combat/pilot'
+import { clamp, ticks } from '../combat/rules'
+import type { FfaState, ProgressEvent } from '../match/ffa'
+import { vec, type Vec3 } from '../movement/math'
 
-export const MATCH_ROOM = 'vesper_relay'
-export const PATRON_HEALTH = 900
+export const SNAPSHOT_INTERVAL = 3
+export const INTERPOLATION_TICKS = ticks(0.1)
+export const MAX_REWIND_TICKS = ticks(0.15)
+export const SPAWN_PITCH = -0.021
 
-export const matchRules = {
-  countdown: 8,
-  protection: 90,
-  awakening: 180,
-  collapse: 600,
-  suddenDeath: 1200,
-  hardLimit: 1800,
-  relicStart: 240,
-  relicInterval: 60,
-  respawn: 8,
-  patronSouls: 2,
-  killSouls: 60,
-  patronBounty: 150,
-  repeatKillWindow: 90,
-  healDelay: 4,
-  healPerSecond: 35,
-  repairDelay: 8,
-  repairLimit: 300,
-  initialRadius: 78,
-  finalRadius: 8,
-  contraction: 240,
-  stormDamage: 22,
+export interface InputCommand {
+  sequence: number
+  viewTick: number
+  moveX: number
+  moveZ: number
+  yaw: number
+  pitch: number
+  shoulder: number
+  buttons: number
+  revision: number
 }
 
-export type MatchRules = typeof matchRules
-export type RoundStatus = 'lobby' | 'countdown' | 'live' | 'finished'
-export type MatchPhase = 'Awakening' | 'Escalation' | 'Collapse' | 'Sudden death'
-export type ContestantStatus = 'alive' | 'respawning' | 'eliminated' | 'disconnected'
+const button = {
+  active: 1 << 0, jump: 1 << 1, jumpHeld: 1 << 2, ads: 1 << 3, fire: 1 << 4,
+  reload: 1 << 5, melee: 1 << 6, meleePressed: 1 << 7, boost: 1 << 8,
+  switchWeapon: 1 << 9, dropWeapon: 1 << 10,
+}
+const maxButtons = (button.dropWeapon << 1) - 1
 
-export const botDifficulties = ['Easy', 'Normal', 'Hard'] as const
-export type BotDifficulty = typeof botDifficulties[number]
-
-export interface SoloOptions {
-  seed: number
-  bots: number
-  difficulty: BotDifficulty
+export function encodeInput(sequence: number, viewTick: number, input: ArenaInput, active: boolean, revision: number): InputCommand {
+  const { movement, combat, aim } = input
+  let buttons = 0
+  if (active) {
+    buttons = button.active
+    const flags = { ...movement, ...combat, ads: aim.ads }
+    for (const key of ['jump', 'jumpHeld', 'ads', 'fire', 'reload', 'melee', 'meleePressed',
+      'boost', 'switchWeapon', 'dropWeapon'] as const) {
+      if (flags[key]) buttons |= button[key]
+    }
+  }
+  return { sequence, viewTick, moveX: active ? movement.wish.x : 0, moveZ: active ? movement.wish.z : 0,
+    yaw: aim.yaw, pitch: aim.pitch, shoulder: aim.shoulder, buttons, revision }
 }
 
-export interface BotReport {
-  seat: number
-  build: string
-  intent: string
-  target: number | null
-  position: Vec3
-  goal: Vec3 | null
-  route: { position: Vec3; move: string }[]
-  recoveries: number
+const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object'
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+const integer = (value: unknown): value is number => finite(value) && Number.isSafeInteger(value)
+
+export function validateInput(value: unknown): InputCommand | undefined {
+  if (!record(value)) return
+  const { sequence, viewTick, moveX, moveZ, yaw, pitch, shoulder, buttons, revision } = value
+  if (!integer(sequence) || sequence < 1 || !finite(viewTick) || viewTick < 0
+    || !finite(moveX) || !finite(moveZ) || !finite(yaw) || !finite(pitch) || !finite(shoulder)
+    || !integer(buttons) || buttons < 0 || buttons > maxButtons || !integer(revision) || revision < 0) return
+  const aim = validateAim({ yaw, pitch, shoulder, ads: false })
+  return { sequence, viewTick, moveX: clamp(moveX, -1, 1), moveZ: clamp(moveZ, -1, 1),
+    yaw: aim.yaw, pitch: aim.pitch, shoulder: aim.shoulder, buttons, revision }
 }
 
-export interface Pickup {
+export function decodeInput(command: InputCommand, hold = false): ArenaInput & { active: boolean } {
+  const active = Boolean(command.buttons & button.active)
+  const pressed = (flag: number) => active && (command.buttons & flag) !== 0
+  const edge = (flag: number) => !hold && pressed(flag)
+  return {
+    active,
+    movement: {
+      wish: active ? vec(command.moveX, 0, command.moveZ) : vec(),
+      facing: facingOf(command.yaw), jump: edge(button.jump), jumpHeld: pressed(button.jumpHeld),
+      crouch: false, boost: pressed(button.boost),
+    },
+    combat: {
+      fire: edge(button.fire), reload: edge(button.reload), melee: pressed(button.melee),
+      meleePressed: edge(button.meleePressed), switchWeapon: edge(button.switchWeapon), dropWeapon: edge(button.dropWeapon),
+    },
+    aim: { yaw: command.yaw, pitch: command.pitch, shoulder: command.shoulder, ads: pressed(button.ads) },
+  }
+}
+
+export function idleInput(aim: Pick<AimInput, 'yaw' | 'pitch' | 'shoulder'>, revision: number): InputCommand {
+  return { sequence: 0, viewTick: 0, moveX: 0, moveZ: 0, buttons: 0,
+    yaw: aim.yaw, pitch: aim.pitch, shoulder: aim.shoulder, revision }
+}
+
+export interface ShopRequest { id: number; revision: number; weapon: SecondaryWeapon }
+export interface ShopReply { id: number; ok: boolean }
+
+export function validateShop(value: unknown): ShopRequest | undefined {
+  if (!record(value) || !integer(value.id) || value.id < 1 || !integer(value.revision)
+    || value.revision < 0 || !isSecondaryWeapon(value.weapon)) return
+  return { id: value.id, revision: value.revision, weapon: value.weapon }
+}
+
+export interface OperatorState {
   id: string
-  currency: Resource
-  amount: number
-  position: Vec3
-}
-
-export interface MatchSeatState {
-  id: string
   seat: number
-  connected: boolean
-  status: ContestantStatus
-  patron: number
-  kills: number
-  deaths: number
-  equipment: readonly string[]
-  value: number
-  ready: boolean
-  bot?: boolean
+  position: Vec3
+  velocity: Vec3
+  height: number
+  grounded: boolean
+  aim: AimInput
+  charging: boolean
+  reloading: boolean
+  boost: Vec3
+  plunging: boolean
+  health: number
+  maxHealth: number
+  revision: number
+  weapon: PilotWeapon
+  rockets: readonly PilotProjectile[]
 }
 
-export type MatchEvent =
-  | { type: 'patronLost'; seat: number; attacker?: number }
-  | { type: 'patronHit'; seat: number }
-  | { type: 'eliminated'; seat: number }
-  | { type: 'phase'; phase: MatchPhase }
-  | { type: 'resource'; currency: Resource; amount: number }
+export interface MatchCombatEvent { owner: string; tick: number; revision: number; event: CombatEvent }
 
-export interface MatchState {
-  round: number
-  status: RoundStatus
-  phase: MatchPhase
-  elapsed: number
-  countdown: number
-  protectedFor: number
-  radius: number | null
-  winner: number | null
-  result: 'survival' | 'limit' | 'draw' | null
-  seats: MatchSeatState[]
-  pickups: Pickup[]
-  shop: 'base' | 'neutral' | null
-  healing: boolean
-  events: MatchEvent[]
-  bots?: BotReport[]
+export interface MatchSnapshot {
+  tick: number
+  ack: number
+  self: ArenaState
+  operators: OperatorState[]
+  events: MatchCombatEvent[]
+  shop: ShopReply[]
+  credits: number
+  progression: ProgressEvent[]
+  ffa: FfaState
 }

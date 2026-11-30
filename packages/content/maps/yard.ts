@@ -1,8 +1,6 @@
 import type { TargetDefinition } from '../../shared/combat/targets'
 import { length, minus, vec, type Vec3 } from '../../shared/movement/math'
 import type { StageBox } from '../../shared/physics/stage'
-import type { NavigationNode, Move } from './vesper-navigation'
-import type { SecondaryWeapon } from '../weapons/pilot'
 
 export const yardEdge = 52
 const box = (x: number, y: number, z: number, width: number, height: number, depth: number,
@@ -36,9 +34,9 @@ export const yardSeats = [vec(-8, 0.018, 40), vec(20, 0.018, 37), vec(43, 0.018,
   vec(8, 0.018, -40), vec(-20, 0.018, -37), vec(-43, 0.018, -12), vec(-36, 0.018, 27)]
   .map(spawn => ({ spawn, yaw: Math.atan2(spawn.x, spawn.z) }))
 
-export const weaponSites: readonly { position: Vec3; weapon: SecondaryWeapon }[] = [
-  { position: vec(13, 0.12, 12), weapon: 'smg' }, { position: vec(-13, 0.12, -12), weapon: 'shotgun' },
-  { position: vec(-4, 6.12, 0), weapon: 'precision' }, { position: vec(32, 0.12, 1), weapon: 'launcher' },
+export const supplySites = [
+  vec(13, 0, 12), vec(-13, 0, -12), vec(-4, 6, 0), vec(32, 0, 1),
+  vec(-32, 0, 1), vec(-22, 0, 27), vec(22, 0, -27), vec(0, 0, 29), vec(0, 0, -29),
 ]
 
 export const pilotRangeSpawn = vec(4, 0.018, 30)
@@ -48,6 +46,9 @@ export const pilotRangeTargets: TargetDefinition[] = [
   { id: 'patrol', position: vec(18, 0, 11), behavior: 'drone',
     patrol: { offset: vec(3.2, 0, 0), period: 5.4 } },
 ]
+
+export type Move = 'run' | 'ramp' | 'launch' | 'drop'
+export interface NavigationNode { position: Vec3; edges: { to: number; cost: number; move: Move }[] }
 
 const points = {
   south: vec(0, 0, 29), north: vec(0, 0, -29), midSouth: vec(0, 0, 9), midNorth: vec(0, 0, -9),

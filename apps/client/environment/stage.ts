@@ -6,7 +6,6 @@ import { addAtmosphere } from './atmosphere'
 import { EnvironmentKit } from './kit'
 import { EnvironmentMaterials, staticShadowLayer } from './materials'
 import { palette, quality, readQuality, style } from './palette'
-import { makePost } from './post'
 
 function bakeSun(renderer: WebGLRenderer, scene: Scene, materials: EnvironmentMaterials, center: Vector3, span: number, resolution: number) {
   const camera = new OrthographicCamera(-span / 2, span / 2, span / 2, -span / 2, 1, span * 175 / 116)
@@ -35,47 +34,30 @@ export function makeStage(canvas: HTMLCanvasElement, build: (kit: EnvironmentKit
   const scene = new Scene()
   scene.fog = new FogExp2(palette.skyHorizon, style.fog.actorDensity)
   const materials = new EnvironmentMaterials()
-  // Legacy actor materials take the same sun direction and neutral ambient fill.
-  scene.add(new AmbientLight(palette.rim, 1.62))
-  const sun = new DirectionalLight(palette.sun, 2.3)
+  scene.add(new AmbientLight(palette.rim, 0.92))
+  const sun = new DirectionalLight(palette.sun, 1.65)
   sun.position.copy(materials.atmosphere.uSun.value)
   scene.add(sun)
 
-  const levels = new Map<typeof build, { root: Group; sunlight: ReturnType<typeof bakeSun> }>()
-  let root: Group | undefined
-  function setLevel(level: typeof build, center: readonly [number, number, number], span: number = style.shadow.span, resolution: number = style.shadow.resolution) {
-    root?.removeFromParent()
-    let layout = levels.get(level)
-    if (!layout) {
-      const next = new Group()
-      next.name = level.name
-      const kit = new EnvironmentKit(next, materials)
-      level(kit)
-      kit.build()
-      scene.add(next)
-      const limit = tier === 'low' ? 1024 : tier === 'medium' ? 2048 : resolution
-      layout = { root: next, sunlight: bakeSun(renderer, scene, materials, new Vector3(...center), span,
-        Math.min(resolution, limit, renderer.capabilities.maxTextureSize)) }
-      levels.set(level, layout)
-    }
-    root = layout.root
-    scene.add(root)
-    materials.setSunDepth(layout.sunlight.depth, layout.sunlight.matrix)
-  }
-
-  setLevel(build, shadowCenter)
+  const root = new Group()
+  const kit = new EnvironmentKit(root, materials)
+  build(kit)
+  kit.build()
+  scene.add(root)
+  const resolution = tier === 'low' ? 1024 : style.shadow.resolution
+  const sunlight = bakeSun(renderer, scene, materials, new Vector3(...shadowCenter), style.shadow.span,
+    Math.min(resolution, renderer.capabilities.maxTextureSize))
+  materials.setSunDepth(sunlight.depth, sunlight.matrix)
   const atmosphere = addAtmosphere(scene, materials)
-  const post = makePost(renderer, materials, tier)
 
   return {
     scene,
     renderer,
-    materials,
-    setLevel,
-    resize: post.resize,
-    render(camera: Camera, now: number) {
+    resize(width: number, height: number) { renderer.setSize(width, height, false) },
+    render(camera: Camera, _now: number) {
       atmosphere.update(camera)
-      post.render(scene, camera, now)
+      renderer.info.reset()
+      renderer.render(scene, camera)
     },
   }
 }

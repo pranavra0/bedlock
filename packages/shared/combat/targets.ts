@@ -59,12 +59,11 @@ export class TargetDummy {
     const wave = patrol ? Math.sin(2 * Math.PI * (now * TICK / patrol.period + (patrol.phase ?? 0))) : 0
     const goal = patrol ? plus(this.definition.position, scale(patrol.offset, wave)) : this.definition.position
     const toward = minus(goal, this.position)
-    const speed = this.health.hasStatus('stun') ? 0 : this.health.movementScale
     const walking = !this.knocked && (patrol || length(toward) > 0.04)
     if (!walking && !this.knocked) return
     if (walking) {
       const stride = unit(vec(toward.x, 0, toward.z))
-      const limit = (patrol ? Math.max(2.5, 2 * Math.PI * length(patrol.offset) / patrol.period) : 2) * speed
+      const limit = (patrol ? Math.max(2.5, 2 * Math.PI * length(patrol.offset) / patrol.period) : 2)
       const pace = Math.min(limit, Math.hypot(toward.x, toward.z) / TICK)
       this.velocity = scale(stride, pace)
     }

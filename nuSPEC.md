@@ -2,7 +2,7 @@
 
 *Version 0.2 · SideArms-inspired pivot · 30 November 2026*
 
-Status: proposed replacement for v0.1. Repository baseline: [`51cc47d`](https://github.com/pranavra0/bedlock/commit/51cc47d1c257681ebacba86243603ec72948d6bd). Keep the current Patron mode in an archived branch/tag or isolated legacy mode; this document governs the new main game. All numeric tuning below is proposed for Bedlock, not recovered SideArms data.
+Current implementation covers P0–P2 and the pilot portion of P4. The four-minute FFA ends with a five-second candidate announcement and results. P3 adds the playable finale. All numeric tuning in this document is Bedlock design data.
 
 ## 1. Game overview
 
@@ -56,7 +56,7 @@ For fewer players, scale boss health using the number of opposing pilots at phas
 
 ### 4.2 Secondary modes
 
-- **Practice:** shooting targets, traversal obstacles, freely select weapons, toggle bot opponents, spawn/control the mech, reset position. Keep the existing sandbox available through this mode.
+- **Practice:** shooting targets, traversal obstacles, freely select weapons, toggle bot opponents, spawn/control the mech, reset position. The current yard provides stationary and moving targets, adjustable thrust and gravity, and free secondary selection. The practice mech follows in P3.
 - **Deathmatch:** optional short FFA using the same pilot rules, no boss phase.
 - **Team Battle (later):** two teams, timed score race. Base kill points plus a bounded bonus for high-upgrade or high-bounty opponents. Friendly damage off. Defer MVP voting and social features until the main mode is fun.
 
@@ -74,7 +74,7 @@ The visible world extends far beyond the arena: a quarry or industrial valley, e
 
 ## 6. Movement
 
-Replace the main mode's stamina-charge dash with rocket propulsion. Preserve fixed ticks, capsule sweeps, ground normals, coyote time, buffering, collision robustness and snapshot/replay support from the current controller. The goal is a loose, responsive low-gravity controller, not a conventional sprint or jetpack that only goes up.
+Rocket propulsion runs on fixed ticks with capsule sweeps, ground normals, coyote time, jump buffering and snapshot/replay support. The goal is a loose, responsive low-gravity controller, not a conventional sprint or jetpack that only goes up.
 
 | Parameter | Initial Bedlock tuning |
 |---|---:|
@@ -99,7 +99,7 @@ These are starting values, not original game constants. Store in a mode-specific
 
 **Sword movement:** an aerial slash briefly brakes momentum and grants the player an opportunity to change direction. A charged aerial attack instead commits to a downward plunge; on impact, resolve bounded area or direct damage and a recovery window. Do not let repeated attacks create infinite flight. Use collision sweeps for the plunge.
 
-**Existing mechanics:** retain slide, mantle and wall jump as configurable experiments, not required inputs in the first SideArms-style mode. Disable separate air-dash charges, double jump and item grappling by default; evaluate whether any improve rocket movement without diluting it. Keep legacy tests and tuning for the archived ruleset.
+**Movement experiments:** the controller supports optional slide, mantle and wall jump through pilot tuning. The competitive input set uses jump and rocket propulsion.
 
 **Feel gates:** standing jump, uphill boost, wall climb, ramp launch, aerial reversal, sword brake and plunge are all independently reproducible. No movement animation drives physics. No clipping, wall sticking, infinite speed or invalid state on death, teleport, boost depletion or phase transition.
 
@@ -122,7 +122,7 @@ These are starting values, not original game constants. Store in a mode-specific
 | Esc | Pause solo / menu online |
 | F2 / F3 / F4 | Bot debug / restart solo / inspect bot (development) |
 
-Keep shoulder swap and FOV/sensitivity controls. Add remapping later. Eliminate active item hotkeys and shop interaction while alive in the main mode. Pickup behavior is automatic when appropriate; a filled secondary slot requires a swap confirmation or deliberate drop, never silently destroys a weapon.
+Keep shoulder swap and FOV/sensitivity controls. Add remapping later. Reserve the weapon shop for the respawn window. Pickup behavior is automatic when appropriate; a filled secondary slot requires a swap confirmation or deliberate drop, never silently destroys a weapon.
 
 Camera is stable, collision-aware, a little farther from the pilot than a tactical shooter, and shows the whole readable silhouette and drone when not aiming. Smooth camera movement without delaying aim. Optional modest speed FOV and recoil, no aggressive camera roll or shake. Preserve crosshair-to-world target then weapon-origin obstruction validation. Drone presentation and camera must agree on the shot origin; the camera cannot grant shots through cover.
 
@@ -154,11 +154,11 @@ Each weapon defines delivery mode, damage, range, fire interval, spread, recoil,
 
 Tap: quick close-range arc, initial damage 30, range 2 m, repeat interval 0.55 s. Use a swept volume and line-of-sight check, not a camera-only ray. A target may be struck once per swing. Air tap also performs the movement brake. Hold airborne: after a short 0.25 s windup, dive with downward speed around 25 m/s; impact can hit for up to 60 damage in a small readable radius, with recovery and fuel/velocity limits. Starting values only. A plunge that misses must expose the attacker.
 
-The sword is not a separate class, has no inventory cost and is always available to pilots. Disable the old parry system in the new default mode until playtesting establishes a need. Bots and humans use identical validation and attack windows.
+The sword is not a separate class, has no inventory cost and is always available to pilots. Bots and humans use identical validation and attack windows.
 
 ## 9. Economy and upgrades
 
-Use one match currency, **credits**, plus collectible **upgrade chips** that are not spendable. No Souls, Essence, Relics, tier trees, eight-slot builds or passive base income in the new mode.
+Use **credits** as the match currency. Held **upgrade chips** determine health and rank.
 
 | Event | Initial reward |
 |---|---:|
@@ -206,7 +206,7 @@ Implement transformation as an authoritative entity/profile transition. Preserve
 
 Play starts the same ruleset locally against 1–7 bots, seven by default. Reuse the existing in-browser authoritative-session path; no external server, account or network required. Preserve seed, difficulty, speed, restart, bot inspection and route debug. All AI decisions execute through the same movement/combat/purchase/pickup command interface and obey cooldowns, fuel, line of sight and budgets.
 
-Adapt the existing bot perception and navigation framework, replacing Patron siege/defend/repair intents with patrol, pursue, disengage, collect chips, contest capsule, seek health, choose weapon and position. Use weighted utility goals with hysteresis rather than every bot choosing the same nearest target. Bots fight each other. Navigation edges should encode jump, boost, slope launch and drop requirements; use simpler alternate routes when fuel or execution skill is insufficient. Update tactical decisions at 5–10 Hz and movement commands at simulation rate.
+Bots use perception and navigation for patrol, pursuit, disengagement, chip collection, capsule contests, health recovery and weapon choice. Use weighted utility goals with hysteresis rather than every bot choosing the same nearest target. Bots fight each other. Navigation edges should encode jump, boost, slope launch and drop requirements; use simpler alternate routes when fuel or execution skill is insufficient. Update tactical decisions at 5–10 Hz and movement commands at simulation rate.
 
 Difficulty changes aim error, reaction delay, burst discipline, resource planning and traversal competence, not damage or secret information. Contacts decay after lost visibility; use shared observable cues. Bots should be able to earn the mech and use its profile. During the boss phase, pilot AI spreads out, alternates ranged and close pressure, uses cover and retreats when injured; mech AI prioritizes groups, vulnerable pilots and repositioning.
 
@@ -251,7 +251,7 @@ Target SideArms' approachable stylization and oversized surroundings, interprete
 | Post | Neutral grade; selective bloom only if needed for an actual emissive source; grain, vignette, aberration and decorative particles disabled by default |
 | Scale | Instanced distant scenery, layered terrain, haze and silhouette; no gameplay collision outside arena |
 
-The existing `EnvironmentKit`, shared palette/materials, atmospheric and post modules are the foundation. Imported assets must inherit a common shading treatment while preserving author textures where appropriate. Build with the existing batching system or suitable glTF instancing. Use a single canonical look-dev scene with pilot, drone, mech, terrain, concrete and steel in one view. Inspect several actual gameplay viewpoints, including upward and downward views. Capture comparison screenshots, not just a hero render.
+The environment uses `EnvironmentKit`, the shared palette and materials, and height-aware atmospheric haze. Imported assets must inherit a common shading treatment while preserving author textures where appropriate. Build with the existing batching system or suitable glTF instancing. Use a single canonical look-dev scene with pilot, drone, mech, terrain, concrete and steel in one view. Inspect several actual gameplay viewpoints, including upward and downward views. Capture comparison screenshots, not just a hero render.
 
 ### 15.3 Anti-slop rules
 
@@ -276,12 +276,10 @@ Audio: distinguish footfalls, boost thrust, fuel exhaustion, reload, each weapon
 | Shared simulation | TypeScript gameplay-only modules; deterministic ticks and restorable snapshots |
 | Networking | Colyseus, existing input sequencing, prediction, reconciliation, interpolation and bounded rewind |
 | Offline | Existing local authoritative session, same commands and snapshots |
-| Testing | Vitest and Playwright, existing movement and legacy regression tests |
+| Testing | Vitest and Playwright, pilot movement, combat, progression and network regression tests |
 | Build | Vite; browser-only solo, Node.js server for online |
 
-Current baseline inspection: `apps/server/match.ts` contains the Patron rules (`RelayMatch`); `apps/server/scrim.ts` provides `ArenaSession`; `apps/server/bot.ts` and `bot-navigation.ts` provide AI and routing; `apps/client/main.ts` and `scrim.ts` implement local and online entry points. `packages/shared/combat/arena.ts`, `movement/controller.ts`, and their tests provide reusable simulation. `packages/shared/items` and `effects` have reusable modifier/effect primitives, but the old loadout is not the new player-facing progression. `packages/content/maps/vesper.ts` and navigation data are an old mode map, not the required new arena. `ENVIRONMENT_STYLE.md` is now neutral and utilitarian. `apps/client/rendering.ts` still uses placeholder character geometry. Source reviewed; build and tests were not independently executed for this spec.
-
-Do not rewrite the engine or duplicate movement/physics for bots. Isolate legacy game rules before replacing the default flow. Extract shared interfaces incrementally; keep meaningful tests. Archive the v0.1 document, map and mode as desired. Remove old mechanics from the new mode UI rather than allowing them to leak into the design. Avoid maintaining two full product experiences long term.
+The competitive rules live in `apps/server/ffa.ts` and the authoritative tick and rewind logic live in `apps/server/session.ts`. `apps/client/connection.ts` runs the same session locally or connects to a Colyseus room. The pilot controller, collision, aim and combat live in `packages/shared`. The yard uses shared render and collision descriptors. The client uses a shared skinned pilot view for humans and bots, with asset provenance and conversion details in [ASSETS.md](ASSETS.md).
 
 Suggested module boundaries (adapt naming to existing code):
 
@@ -337,15 +335,15 @@ Target 60 FPS at 1080p with eight pilots or one mech plus seven pilots on repres
 
 ### P0 — Pivot and preservation
 
-Archive old spec and Patron mode at the current commit; establish this as the default design. Extract mode-specific rules, preserve tested primitives and offline/online connection paths. Write an explicit migration checklist. Make a compact movement/weapon test map and add tuning controls. Do not start a 40-item expansion.
+Establish the pilot design, share pilot simulation across offline and multiplayer, and provide a compact movement and weapon practice range with tuning controls.
 
-### P1 — Pilot experience (next implementation milestone)
+### P1 — Pilot experience
 
 Deliver the low-gravity rocket controller, fuel, ramp launches, aerial sword brake/plunge, a floating drone with authoritative shot origin, primary/secondary switching, weapon definitions, and one human versus bots in a short FFA on a new purpose-built graybox. Keep practice and instant restart. Add deterministic movement/combat tests, bot navigation and a minimal HUD. Reuse current placeholders only until the pilot experience works. Acceptance: moving and fighting is satisfying without any match progression; bots can chase, dodge, traverse and defeat one another; all new mechanics reconcile correctly.
 
 ### P2 — Complete competitive loop
 
-Add chip gain/loss, health scaling, credits, respawn shop, streaks/bounties, supply capsules, loot and timed FFA ranking. Implement one round with actual combat and resource contention. Acceptance: no idle income or legacy Patron UI; human and bots can earn progression through fighting or loot, deaths matter without eliminating anyone, and late players can contest the lead.
+Add chip gain/loss, health scaling, credits, respawn shop, streaks/bounties, supply capsules, loot and timed FFA ranking. Implement one round with actual combat and resource contention. Accept when humans and bots can earn progression through combat or loot, respawns preserve competition, and late leaders can still be overtaken.
 
 ### P3 — Mech finale (first complete game)
 
@@ -373,7 +371,7 @@ Reconnection, room lifecycle, exploit hardening, accessibility, performance chec
 
 ## 23. MVP exclusions
 
-No Patrons, base sieges, passive Souls economy, MOBA lanes, eight-slot builds, ability item catalogue, permanent elimination or shrinking battle royale circle in the new main mode. No story campaign, complex classes, elaborate perk trees, full rigid-body mech physics, destructible city, cosmetic store, seasonal pass, ranked matchmaking, procedural open world or elaborate cinematic intro. Historical SideArms cosmetics, emotes, challenges and seasonal rewards are deferred; the studio's [October 2019 announcement](https://bluewizard.com/celebrating-our-sidearms/) establishes they existed, not that Bedlock needs them at MVP.
+No story campaign, complex classes, elaborate perk trees, full rigid-body mech physics, destructible city, cosmetic store, seasonal pass, ranked matchmaking, procedural open world or elaborate cinematic intro. Historical SideArms cosmetics, emotes, challenges and seasonal rewards are deferred; the studio's [October 2019 announcement](https://bluewizard.com/celebrating-our-sidearms/) establishes they existed, not that Bedlock needs them at MVP.
 
 ## 24. Definition of success
 
@@ -388,20 +386,17 @@ No Patrons, base sieges, passive Souls economy, MOBA lanes, eight-slot builds, a
 
 **Central principle: master movement, win the right to become the boss, then survive the players you just defeated.**
 
-## Appendix A — Repository migration summary
+## Appendix A — Implementation through P2
 
-| Existing capability | New treatment |
+| System | Current state |
 |---|---|
-| Fixed-tick movement, kinematic collision, snapshots | Keep; extend with rocket fuel and role profiles |
-| Dash/slide/wall-jump/mantle | Keep as legacy/experimental tuning; replace default dash with propulsion |
-| Combat arena, camera, rewind, vitals | Reuse; simplify pilot combat and add secondary/projectiles/sword |
-| Item modifiers/effects | Keep useful internal primitives; remove old item UI and progression from main mode |
-| Patron, shops, resources, zone | Archive legacy; replace with deathmatch loot, credits, mech phase |
-| Eight-seat Colyseus session | Keep; use new mode controller and role state |
-| Local solo path, AI and debug | Keep; adapt goals, navigation and boss roles |
-| Industrial environment kit, palette, post | Keep; compose new arena, choose natural colors |
-| Primitive humanoid | Temporary; replace with licensed GLB rig and animation |
-| Vitest/Playwright | Keep useful coverage; add new rule suites and browser path |
+| Movement | Fixed-tick rocket controller, collision sweeps, buffering, snapshots and experimental slide, mantle and wall jump tuning |
+| Combat | Gunbot muzzle obstruction, ammo and reload, two weapon slots, swept sword and rockets |
+| Competitive | Four-minute FFA, progression pickups, death shop, private wallet, ranking and seeded mech selection |
+| Play modes | Browser-local solo, one online FFA room type, pilot practice |
+| Presentation | Shared animated pilot rig, authored weapon and gunbot GLBs, surface shading, positional audio and industrial yard |
+| P3 | Mech profile, roles, boss combat, finale results and practice mech |
+| P4 onward | Mech presentation, deeper character and environment look development, balance and hardware profiling |
 
 ## Appendix B — Research provenance
 

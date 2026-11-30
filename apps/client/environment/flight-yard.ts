@@ -1,3 +1,5 @@
+import { InstancedMesh, Mesh, Object3D, type Scene } from 'three'
+import { model } from '../assets/models'
 import { yardBoxes, yardEdge } from '../../../packages/content/maps/yard'
 import { addStageBox } from './architecture'
 import type { EnvironmentKit } from './kit'
@@ -25,4 +27,26 @@ export function buildFlightYard(kit: EnvironmentKit) {
     tower.part('distance', [0, 24, 0], [19, 56, 19], 'duct')
     tower.part('distance', [0, 53, 0], [20, 2.5, 20], 'duct')
   }
+}
+
+export function addYardModules(scene: Scene) {
+  const bracket = model('support')
+  bracket.updateMatrixWorld(true)
+  const placements = [
+    ...[-19, -11, -4, 4, 11, 19].flatMap(x => [-4.35, 4.35].map(z => [x, 5.55, z, 1, 1.3, 1])),
+    ...[-51, -34, -17, 0, 17, 34, 51].map(x => [x, -3, -86.4, 8, 9, 11]),
+  ]
+  const transform = new Object3D()
+  bracket.traverse(object => {
+    if (!(object instanceof Mesh)) return
+    const braces = new InstancedMesh(object.geometry, object.material, placements.length)
+    for (const [index, [x, y, z, sx, sy, sz]] of placements.entries()) {
+      transform.position.set(x, y, z)
+      transform.rotation.set(0, 0, -Math.PI / 2)
+      transform.scale.set(sx, sy, sz)
+      transform.updateMatrix()
+      braces.setMatrixAt(index, transform.matrix.multiply(object.matrixWorld))
+    }
+    scene.add(braces)
+  })
 }

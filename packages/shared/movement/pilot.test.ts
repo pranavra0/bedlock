@@ -8,7 +8,7 @@ import { pilotMovement } from './pilot'
 
 const worlds: RAPIER.World[] = []
 const forward = vec(0, 0, -1)
-const idle = { wish: vec(), facing: forward, jump: false, dash: false, crouch: false }
+const idle = { wish: vec(), facing: forward, jump: false, crouch: false }
 
 beforeAll(async () => { await RAPIER.init() })
 afterEach(() => { for (const world of worlds.splice(0)) world.free() })
@@ -27,10 +27,10 @@ it('runs at eight meters per second and jumps about two meters without dash or a
   const controller = pilot()
   step(controller, 16, { wish: vec(1) })
   expect(length(flat(controller.velocity))).toBeCloseTo(8)
-  step(controller, 1, { jump: true, dash: true })
+  step(controller, 1, { jump: true })
   expect(controller.velocity.y).toBeCloseTo(6.8)
   const floor = controller.position.y
-  step(controller, 15, { jump: true, dash: true })
+  step(controller, 15, { jump: true })
   expect(controller.velocity.y).toBeCloseTo(3.8)
   step(controller, 19)
   expect(controller.position.y - floor).toBeCloseTo(1.87, 1)
