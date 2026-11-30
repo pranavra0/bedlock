@@ -62,7 +62,7 @@ export function model(name: string, skinned = false) {
 
 // The barrels point down -Z and terminate at the group origin.
 const weaponSize: Record<PilotWeapon, readonly [number, number]> = {
-  rifle: [0.77, -Math.PI / 2], smg: [0.54, 0], shotgun: [0.73, 0],
+  rifle: [0.77, -Math.PI / 2], smg: [0.48, Math.PI / 2], shotgun: [0.48, 0],
   precision: [0.94, -Math.PI / 2], launcher: [0.68, Math.PI],
 }
 const weapons = new Map<PilotWeapon, Group>()
