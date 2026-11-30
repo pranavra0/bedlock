@@ -1,5 +1,7 @@
 import { plus, scale, unit, vec } from '../../packages/shared/movement/math'
 import type { MovementInput } from '../../packages/shared/movement/controller'
+import type { CombatInput } from '../../packages/shared/combat/arena'
+import type { AimInput } from '../../packages/shared/combat/aim'
 
 const movementKeys = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight',
@@ -8,12 +10,20 @@ const movementKeys = new Set([
 
 export class Input {
   yaw = 0
-  pitch = -0.16
+  pitch = -0.07
   sensitivity = 1
+  shoulder = 1
   locked = false
+  aiming = false
   private readonly keys = new Set<string>()
   private jump = false
   private dash = false
+  private fireHeld = false
+  private firePressed = false
+  private reload = false
+  private meleePressed = false
+  private parry = false
+  private readonly abilities = new Set<number>()
 
   constructor(
     public readonly canvas: HTMLCanvasElement,
@@ -26,6 +36,16 @@ export class Input {
       onLock(this.locked)
     })
     window.addEventListener('blur', () => this.clear())
+    canvas.addEventListener('contextmenu', event => event.preventDefault())
+    document.addEventListener('mousedown', event => {
+      if (!this.locked) return
+      if (event.button === 0) this.fireHeld = this.firePressed = true
+      if (event.button === 2) this.aiming = true
+    })
+    document.addEventListener('mouseup', event => {
+      if (event.button === 0) this.fireHeld = false
+      if (event.button === 2) this.aiming = false
+    })
     document.addEventListener('mousemove', (event) => {
       if (!this.locked) return
       this.yaw -= event.movementX * 0.0022 * this.sensitivity
@@ -34,14 +54,36 @@ export class Input {
     window.addEventListener('keydown', (event) => {
       if (!this.locked) return
       if (event.code === 'Escape') document.exitPointerLock()
-      if (movementKeys.has(event.code)) event.preventDefault()
+      if (movementKeys.has(event.code) || event.code === 'Tab') event.preventDefault()
       if (event.repeat) return
       this.keys.add(event.code)
       if (event.code === 'Space') this.jump = true
       if (event.code.startsWith('Shift')) this.dash = true
+      if (event.code === 'KeyR') this.reload = true
+      if (event.code === 'KeyQ') this.meleePressed = true
+      if (event.code === 'KeyF') this.parry = true
+      if (/^Digit[1-3]$/.test(event.code)) this.abilities.add(Number(event.code.at(-1)) - 1)
       onShortcut(event.code)
     })
     window.addEventListener('keyup', (event) => this.keys.delete(event.code))
+  }
+
+  sampleCombat(): CombatInput {
+    const input = {
+      fire: this.fireHeld || this.firePressed,
+      reload: this.reload,
+      melee: this.keys.has('KeyQ'),
+      meleePressed: this.meleePressed,
+      parry: this.parry,
+      abilities: [...this.abilities],
+    }
+    this.firePressed = this.reload = this.meleePressed = this.parry = false
+    this.abilities.clear()
+    return input
+  }
+
+  sampleAim(): AimInput {
+    return { yaw: this.yaw, pitch: this.pitch, ads: this.aiming, shoulder: this.shoulder }
   }
 
   sample(): MovementInput {
@@ -66,14 +108,11 @@ export class Input {
     return vec(-Math.sin(this.yaw), 0, -Math.cos(this.yaw))
   }
 
-  aimDirection() {
-    const pitchCos = Math.cos(this.pitch)
-    return vec(-Math.sin(this.yaw) * pitchCos, Math.sin(this.pitch), -Math.cos(this.yaw) * pitchCos)
-  }
-
-  private clear() {
+  clear() {
     this.keys.clear()
     this.jump = false
     this.dash = false
+    this.fireHeld = this.firePressed = this.reload = this.meleePressed = this.parry = this.aiming = false
+    this.abilities.clear()
   }
 }

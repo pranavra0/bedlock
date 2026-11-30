@@ -43,6 +43,11 @@ export const movementTuning = {
   mantleMinDuration: 0.25,
   mantleMaxDuration: 0.46,
   mantleSlideBoost: 1.25,
+  pullGroundControl: 0.42,
+  pullDetachSpeed: 0.14,
+  pullDetachSlope: 0.15,
+  pullFullGravityAssistSlope: 0.18,
+  blinkMinHorizontalDirection: 0.15,
   staminaCharges: 3,
   staminaRecharge: 3,
 }

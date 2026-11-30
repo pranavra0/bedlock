@@ -16,6 +16,12 @@ export interface MovementInput {
   crouch: boolean
 }
 
+export interface MovementForces {
+  speedScale?: number
+  pull?: { target: Vec3; acceleration: number; maxSpeed: number; gravityAssist: number }
+  verticalSpeed?: number
+}
+
 export type MovementMode = 'Idle' | 'Run' | 'Crouch' | 'Slide' | 'Jump' | 'Dash' | 'Air dash'
   | 'Dash jump' | 'Double jump' | 'Wall jump' | 'Mantle' | 'Airborne'
 
@@ -62,6 +68,7 @@ export class MovementController {
   height: number
   mode: MovementMode = 'Idle'
   stamina: number
+  staminaCapacity: number
   recharge = 0
   dashTimer = 0
   jumpCount = 0
@@ -83,6 +90,7 @@ export class MovementController {
   private airMode: MovementMode = 'Airborne'
   private lastWall: number | null = null
   private mantle: MovementState['mantle'] = null
+  private slideFriction: number
 
   constructor(
     private readonly world: RAPIER.World,
@@ -93,6 +101,8 @@ export class MovementController {
     this.position = spawn
     this.height = t.standingHeight
     this.stamina = t.staminaCharges
+    this.staminaCapacity = t.staminaCharges
+    this.slideFriction = t.slideFriction
     this.walkableNormal = Math.cos(t.maxSlope)
     this.standing = new RAPIER.Capsule(t.standingHeight / 2 - t.radius, t.radius)
     this.crouching = new RAPIER.Capsule(t.crouchingHeight / 2 - t.radius, t.radius)
@@ -112,7 +122,7 @@ export class MovementController {
     this.grounded = false
     this.surface = up
     this.sliding = false
-    this.stamina = this.tuning.staminaCharges
+    this.stamina = this.staminaCapacity
     this.recharge = 0
     this.dashTimer = 0
     this.dashGrace = 0
@@ -124,7 +134,43 @@ export class MovementController {
     this.resetAirMoves()
   }
 
-  step(input: MovementInput) {
+  setEquipment(staminaCapacity: number, slideFriction: number) {
+    this.stamina = this.stamina === this.staminaCapacity ? staminaCapacity : Math.min(staminaCapacity, this.stamina)
+    this.staminaCapacity = staminaCapacity
+    this.slideFriction = slideFriction
+    if (this.stamina === staminaCapacity) this.recharge = 0
+  }
+
+  get mantling() { return this.mantle !== null }
+
+  blinkDestination(direction: Vec3, range: number) {
+    if (this.grounded && direction.y < 0 && length(flat(direction)) > this.tuning.blinkMinHorizontalDirection) {
+      direction = unit(reject(direction, this.surface))
+    }
+    const shape = this.height === this.tuning.standingHeight ? this.standing : this.crouching
+    const hit = this.cast(this.center(), direction, shape, range, 0)
+    const distance = hit ? Math.max(0, hit.time_of_impact - 2 * this.tuning.collisionMargin) : range
+    return plus(this.position, scale(direction, distance))
+  }
+
+  reposition(position: Vec3) {
+    this.position = { ...position }
+    this.syncCollider()
+    this.grounded = false
+    this.surface = up
+    this.sliding = false
+    this.mantle = null
+  }
+
+  impulse(velocity: Vec3) {
+    this.velocity = plus(this.velocity, velocity)
+    if (velocity.y > 0) {
+      this.grounded = false
+      this.coyote = 0
+    }
+  }
+
+  step(input: MovementInput, forces: MovementForces = {}) {
     const t = this.tuning
     input = this.validatedInput(input)
     const previousVelocity = this.velocity
@@ -152,13 +198,14 @@ export class MovementController {
       if (!this.grounded) this.airDashUsed = true
     }
 
-    if (!this.grounded && (this.jumpBuffer > 0 || input.jumpHeld) && this.tryMantle(input)) {
+    if (forces.verticalSpeed === undefined && !this.grounded
+      && (this.jumpBuffer > 0 || input.jumpHeld) && this.tryMantle(input)) {
       this.advanceMantle(previousVelocity, input)
       return
     }
 
     this.updateCrouch(input.crouch)
-    if (this.jumpBuffer > 0 && this.dashTimer <= t.dashJumpWindow) {
+    if (forces.verticalSpeed === undefined && this.jumpBuffer > 0 && this.dashTimer <= t.dashJumpWindow) {
       if (this.coyote > 0 || this.dashTimer > 0 || this.dashGrace > 0) {
         const dashJump = this.dashTimer > 0 || this.dashGrace > 0
         // A dash jump is a second stamina action on top of the dash itself.
@@ -177,16 +224,27 @@ export class MovementController {
         this.dashGrace = t.dashJumpGrace
       }
     } else if (this.grounded) {
-      this.accelerateOnGround(input.wish)
+      this.accelerateOnGround(input.wish, forces.speedScale ?? 1, Boolean(forces.pull))
     } else {
-      this.accelerateInAir(input.wish)
+      this.accelerateInAir(input.wish, forces.speedScale ?? 1)
     }
 
+    const pull = forces.pull
+    const pullDirection = pull ? unit(minus(pull.target, this.center())) : undefined
     if (!this.grounded && !dashing) {
-      this.velocity.y = Math.max(-t.maxFallSpeed, this.velocity.y - t.gravity * TICK)
+      const slope = (pullDirection?.y ?? 0) / t.pullFullGravityAssistSlope
+      const assist = (pull?.gravityAssist ?? 0) * Math.max(0, Math.min(1, slope))
+      this.velocity.y = Math.max(-t.maxFallSpeed, this.velocity.y - t.gravity * (1 - assist) * TICK)
     }
 
-    this.move(scale(this.velocity, TICK), this.grounded)
+    let lifting = false
+    if (pull && pullDirection) {
+      const room = Math.max(0, pull.maxSpeed - dot(this.velocity, pullDirection))
+      this.velocity = plus(this.velocity, scale(pullDirection, Math.min(room, pull.acceleration * TICK)))
+      lifting = this.velocity.y > t.pullDetachSpeed && pullDirection.y > t.pullDetachSlope
+    }
+    if (forces.verticalSpeed !== undefined) this.velocity.y = forces.verticalSpeed
+    this.move(scale(this.velocity, TICK), this.grounded && !lifting, !lifting || this.velocity.y <= 0)
     this.acceleration = scale(minus(this.velocity, previousVelocity), 1 / TICK)
     this.mode = dashing ? this.dashMode : this.grounded ? this.groundMode() : this.airMode
   }
@@ -216,7 +274,7 @@ export class MovementController {
     this.grounded = state.grounded
     this.surface = { ...state.surfaceNormal }
     this.setHeight(state.height === t.crouchingHeight ? t.crouchingHeight : t.standingHeight)
-    this.stamina = Math.max(0, Math.min(t.staminaCharges, Math.floor(state.stamina)))
+    this.stamina = Math.max(0, Math.min(this.staminaCapacity, Math.floor(state.stamina)))
     this.recharge = Math.max(0, Math.min(t.staminaRecharge, state.recharge))
     this.dashTimer = Math.max(0, state.dashTimer)
     this.dashGrace = Math.max(0, state.dashGrace)
@@ -245,7 +303,7 @@ export class MovementController {
   }
 
   private regenerate() {
-    if (this.stamina >= this.tuning.staminaCharges) return
+    if (this.stamina >= this.staminaCapacity) return
     this.recharge += TICK
     if (this.recharge + 1e-8 >= this.tuning.staminaRecharge) {
       this.stamina += 1
@@ -285,13 +343,13 @@ export class MovementController {
     }
   }
 
-  private accelerateOnGround(wish: Vec3) {
+  private accelerateOnGround(wish: Vec3, speedScale: number, pulled: boolean) {
     const t = this.tuning
     const tangent = unit(reject(wish, this.surface))
     const carried = reject(this.velocity, this.surface)
     if (this.sliding) {
       const downhill = scale(reject(down, this.surface), t.gravity * TICK)
-      const speed = Math.max(0, length(carried) - t.slideFriction * TICK)
+      const speed = Math.max(0, length(carried) - this.slideFriction * TICK)
       // Steering rotates the carried velocity and cannot add speed on flat ground.
       const steered = unit(plus(scale(unit(carried), speed), scale(tangent, t.slideSteer * TICK)))
       this.velocity = plus(scale(steered, speed), downhill)
@@ -299,15 +357,15 @@ export class MovementController {
     }
     if (this.dashGrace > 0) return
     const speed = this.height === t.standingHeight ? t.runSpeed : t.crouchSpeed
-    const difference = minus(scale(tangent, speed), carried)
-    const rate = length(wish) ? t.groundAcceleration : t.groundFriction
+    const difference = minus(scale(tangent, speed * speedScale), carried)
+    const rate = (length(wish) ? t.groundAcceleration : t.groundFriction) * (pulled ? t.pullGroundControl : 1)
     this.velocity = plus(carried, scale(unit(difference), Math.min(length(difference), rate * TICK)))
   }
 
-  private accelerateInAir(wish: Vec3) {
+  private accelerateInAir(wish: Vec3, speedScale: number) {
     const t = this.tuning
     const horizontal = flat(this.velocity)
-    const added = Math.min(t.airAcceleration * TICK, Math.max(0, t.airSpeed - dot(horizontal, wish)))
+    const added = Math.min(t.airAcceleration * TICK, Math.max(0, t.airSpeed * speedScale - dot(horizontal, wish)))
     const next = plus(horizontal, scale(wish, added))
     const limit = Math.max(t.airSpeed, Math.min(t.airMomentumLimit, length(horizontal)))
     const speed = length(next)
