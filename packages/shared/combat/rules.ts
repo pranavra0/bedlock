@@ -71,6 +71,15 @@ export interface Status {
   lineage?: readonly string[]
 }
 
+export interface VitalsState {
+  value: number
+  max: number
+  respawnAt: number
+  lastDamageAt: number
+  shields: Shield[]
+  statuses: Status[]
+}
+
 export class Vitals {
   value: number
   respawnAt = 0
@@ -84,6 +93,22 @@ export class Vitals {
 
   get dead() { return this.value <= 0 }
   get shield() { return this.shields.reduce((sum, shield) => sum + shield.remaining, 0) }
+
+  snapshot(): VitalsState {
+    return {
+      value: this.value, max: this.max, respawnAt: this.respawnAt, lastDamageAt: this.lastDamageAt,
+      shields: this.shields.map(shield => ({ ...shield })), statuses: this.statuses.map(status => ({ ...status })),
+    }
+  }
+
+  restore(state: VitalsState) {
+    this.value = state.value
+    this.max = state.max
+    this.respawnAt = state.respawnAt
+    this.lastDamageAt = state.lastDamageAt
+    this.shields.splice(0, this.shields.length, ...state.shields.map(shield => ({ ...shield })))
+    this.statuses.splice(0, this.statuses.length, ...state.statuses.map(status => ({ ...status })))
+  }
 
   reset() {
     this.value = this.max

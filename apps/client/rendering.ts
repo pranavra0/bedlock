@@ -1,13 +1,17 @@
 import {
   BoxGeometry, CircleGeometry, Color, DodecahedronGeometry, Group, MathUtils, Mesh, MeshBasicMaterial,
-  MeshStandardMaterial, OctahedronGeometry, Scene, Vector3,
+  MeshStandardMaterial, Scene,
 } from 'three'
 import type { MovementController } from '../../packages/shared/movement/controller'
 import type { Vec3 } from '../../packages/shared/movement/math'
 import type { ItemDefinition } from '../../packages/shared/items/loadout'
 import { flat, length } from '../../packages/shared/movement/math'
+import { movementTuning } from '../../packages/shared/movement/tuning'
 
 const box = new BoxGeometry(1, 1, 1)
+const helmet = new DodecahedronGeometry(0.255)
+const shadow = new CircleGeometry(0.52, 24)
+type RunnerPose = Pick<MovementController, 'velocity' | 'height' | 'grounded' | 'sliding' | 'mode'>
 
 function block(parent: Group, material: MeshBasicMaterial | MeshStandardMaterial, x: number, y: number, z: number,
   width: number, height: number, depth: number) {
@@ -42,12 +46,13 @@ export class Runner {
   private reloadPose = 0
   private readonly dashColor = new Color(0xffcc87)
   private readonly idleColor = new Color(0x9cf5d9)
+  private readonly suit = new MeshStandardMaterial({ color: 0xb56941, roughness: 0.7 })
 
-  constructor(scene: Scene) {
-    const suit = new MeshStandardMaterial({ color: 0xb56941, roughness: 0.7 })
+  constructor(scene: Scene, faction?: number) {
+    const suit = this.suit
     const shell = new MeshStandardMaterial({ color: 0x414461, roughness: 0.82, flatShading: true })
     const trim = new MeshStandardMaterial({ color: 0xd4b088, roughness: 0.66 })
-    const head = new Mesh(new DodecahedronGeometry(0.255), shell)
+    const head = new Mesh(helmet, shell)
     head.position.y = 1.52
     head.scale.set(0.91, 0.9, 0.93)
     head.rotation.y = Math.PI / 5
@@ -89,11 +94,32 @@ export class Runner {
     this.equip([])
     this.chest.add(this.weapon)
     this.body.add(this.chest)
-    this.shadow = new Mesh(new CircleGeometry(0.52, 24), new MeshBasicMaterial({
+    this.shadow = new Mesh(shadow, new MeshBasicMaterial({
       color: 0x131e1d, transparent: true, opacity: 0.44, depthWrite: false,
     }))
     this.shadow.rotation.x = -Math.PI / 2
     scene.add(this.body, this.shadow)
+    this.setFaction(faction)
+  }
+
+  setFaction(color?: number) {
+    this.idleColor.setHex(color ?? 0x9cf5d9)
+    this.suit.color.setHex(color ?? 0xb56941)
+    if (color !== undefined) this.suit.color.multiplyScalar(0.62)
+  }
+
+  dispose() {
+    this.body.removeFromParent()
+    this.shadow.removeFromParent()
+    const materials = new Set<MeshBasicMaterial | MeshStandardMaterial>()
+    const collect = (object: unknown) => {
+      if (object instanceof Mesh) {
+        for (const material of [object.material].flat()) materials.add(material)
+      }
+    }
+    collect(this.shadow)
+    this.body.traverse(collect)
+    for (const material of materials) material.dispose()
   }
 
   fire() { this.recoil = 0.082 }
@@ -114,16 +140,16 @@ export class Runner {
     }
   }
 
-  update(position: Vector3, player: MovementController, aim: Vec3, elapsed: number,
+  update(position: Vec3, player: RunnerPose, aim: Vec3, elapsed: number,
     cameraDistance: number, alive: boolean, parrying: boolean, charging: boolean) {
     this.body.position.copy(position)
     const horizontal = flat(player.velocity)
     const speed = length(horizontal)
-    if (speed > 0.25) this.bearing = Math.atan2(-horizontal.x, -horizontal.z)
+    this.bearing = speed > 0.25 ? Math.atan2(-horizontal.x, -horizontal.z) : Math.atan2(-aim.x, -aim.z)
     const rotation = Math.atan2(Math.sin(this.bearing - this.body.rotation.y), Math.cos(this.bearing - this.body.rotation.y))
     this.body.rotation.y += rotation * (1 - Math.exp(-elapsed * 16))
     this.chest.rotation.y = Math.atan2(-aim.x, -aim.z) - this.body.rotation.y
-    const crouch = player.height < player.tuning.standingHeight
+    const crouch = player.height < movementTuning.standingHeight
     this.body.scale.y = MathUtils.damp(this.body.scale.y, crouch ? 0.65 : 1, 19, elapsed)
     const aimPitch = Math.asin(MathUtils.clamp(aim.y, -1, 1))
     const posture = player.sliding ? -0.35 : speed > 9 ? -0.15 : 0

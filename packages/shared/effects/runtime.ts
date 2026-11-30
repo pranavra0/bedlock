@@ -49,19 +49,49 @@ interface Pending {
   resolveAt: number
 }
 
+type Landing = Running<{ context: EffectContext; effects: readonly Effect[] }>
+
+export interface EffectState {
+  cooldowns: [string, number[]][]
+  procAt: [string, number][]
+  damageHistory: [string, { tick: number; amount: number }[]][]
+  landings: Landing[]
+  pull?: Running<NonNullable<MovementForces['pull']> & { stopDistance: number }>
+  descent?: Running<number>
+  pending?: Pending
+}
+
 export class EffectRuntime {
-  private readonly cooldowns = new Map<string, number[]>()
-  private readonly procAt = new Map<string, number>()
-  private readonly damageHistory = new Map<string, { tick: number; amount: number }[]>()
-  private readonly landings: Running<{ context: EffectContext; effects: readonly Effect[] }>[] = []
-  private pull: Running<NonNullable<MovementForces['pull']> & { stopDistance: number }> | undefined
-  private descent: Running<number> | undefined
-  private pending: Pending | undefined
+  private cooldowns = new Map<string, number[]>()
+  private procAt = new Map<string, number>()
+  private damageHistory = new Map<string, { tick: number; amount: number }[]>()
+  private landings: Landing[] = []
+  private pull: EffectState['pull']
+  private descent: EffectState['descent']
+  private pending: EffectState['pending']
 
   constructor(private readonly loadout: Loadout, private readonly host: EffectHost) {}
 
   get tether() { return this.pull?.value.target }
   get diving() { return Boolean(this.descent) }
+
+  snapshot(): EffectState {
+    return structuredClone({
+      cooldowns: [...this.cooldowns], procAt: [...this.procAt], damageHistory: [...this.damageHistory],
+      landings: this.landings, pull: this.pull, descent: this.descent, pending: this.pending,
+    })
+  }
+
+  restore(state: EffectState) {
+    const { cooldowns, procAt, damageHistory, landings, pull, descent, pending } = structuredClone(state)
+    this.cooldowns = new Map(cooldowns)
+    this.procAt = new Map(procAt)
+    this.damageHistory = new Map(damageHistory)
+    this.landings = landings
+    this.pull = pull
+    this.descent = descent
+    this.pending = pending
+  }
 
   cooldown(id: string) {
     const ability = this.loadout.catalog.get(id)?.activeAbility

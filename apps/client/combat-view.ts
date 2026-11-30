@@ -3,6 +3,7 @@ import {
   Quaternion, RingGeometry, Scene, SphereGeometry, Vector3,
 } from 'three'
 import type { CombatArena, CombatEvent } from '../../packages/shared/combat/arena'
+import type { EventPhase } from './scrim'
 import { targetZones, type TargetDummy } from '../../packages/shared/combat/targets'
 import { plus, vec, type Vec3 } from '../../packages/shared/movement/math'
 
@@ -157,6 +158,11 @@ class DummyView {
       this.threat.line(plus(this.body.position, vec(0, 1.05)), target.aimPoint, 0xff834f, 0.014, 1, 0.23 + 0.5 * pulse)
     } else this.threat.hide()
   }
+
+  hide() {
+    this.body.visible = this.pad.visible = false
+    this.threat.hide()
+  }
 }
 
 export class CombatView {
@@ -169,7 +175,9 @@ export class CombatView {
   }))
   private next = 0
 
-  constructor(scene: Scene, private readonly arena: CombatArena) {
+  private training = true
+
+  constructor(scene: Scene, private arena: CombatArena) {
     this.targets = arena.targets.map(target => new DummyView(scene, target))
     this.pulses = Array.from({ length: 36 }, () => new Pulse(scene))
     this.tether = new Pulse(scene)
@@ -177,13 +185,22 @@ export class CombatView {
     scene.add(this.defense)
   }
 
-  event(event: CombatEvent) {
+  setArena(arena: CombatArena, training: boolean) {
+    this.arena = arena
+    this.training = training
+    if (!training) for (const target of this.targets) target.hide()
+    for (const pulse of this.pulses) pulse.hide()
+  }
+
+  event(event: CombatEvent, phase?: EventPhase) {
     switch (event.type) {
       case 'shot': {
         const own = event.source === 'player'
-        this.pulse().line(event.from, event.to, own ? 0xffe5ad : 0xff8a61, own ? 0.018 : 0.028, own ? 0.066 : 0.13)
-        this.pulse().flash(event.from, 0xffc373, own ? 0.115 : 0.15, 0.074)
-        if (event.surface) this.pulse().flash(event.to, 0xffcd9a, 0.082, 0.14)
+        if (phase !== 'predicted') {
+          this.pulse().line(event.from, event.to, own ? 0xffe5ad : 0xff8a61, own ? 0.018 : 0.028, own ? 0.066 : 0.13)
+          if (event.surface) this.pulse().flash(event.to, 0xffcd9a, 0.082, 0.14)
+        }
+        if (phase !== 'confirmed') this.pulse().flash(event.from, 0xffc373, own ? 0.115 : 0.15, 0.074)
         break
       }
       case 'melee':
@@ -213,15 +230,17 @@ export class CombatView {
       case 'dash':
         this.pulse().wave(event.point, 0.95, 0xffb477, 0.2)
         break
+      case 'death':
       case 'respawn':
-        for (const pulse of this.pulses) pulse.hide()
+        if (phase === 'remote') this.pulse().flash(event.point, 0xffbf94, 0.36, 0.25)
+        else if (event.type === 'respawn') for (const pulse of this.pulses) pulse.hide()
         break
     }
   }
 
   update(elapsed: number, cameraRotation: Quaternion, blend: number, position: Vec3) {
     const { arena } = this
-    for (const target of this.targets) target.update(cameraRotation, blend, arena.tick)
+    if (this.training) for (const target of this.targets) target.update(cameraRotation, blend, arena.tick)
     for (const pulse of this.pulses) pulse.update(elapsed)
     const center = plus(position, vec(0, arena.movement.height * 0.66))
     const anchor = arena.effects.tether

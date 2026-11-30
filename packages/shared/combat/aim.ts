@@ -17,11 +17,24 @@ export function facingOf(yaw: number) { return vec(-Math.sin(yaw), 0, -Math.cos(
 
 const damp = (from: number, to: number, rate: number) => to + (from - to) * Math.exp(-rate * TICK)
 
+export interface AimState { ads: number; shoulder: number; height: number; distance: number }
+
 export class AimRig {
   ads = 0
   private shoulder = 0.72
   private height = 1.43
   private distance = 4.8
+
+  snapshot(): AimState {
+    return { ads: this.ads, shoulder: this.shoulder, height: this.height, distance: this.distance }
+  }
+
+  restore(state: AimState) {
+    this.ads = state.ads
+    this.shoulder = state.shoulder
+    this.height = state.height
+    this.distance = state.distance
+  }
 
   reset(shoulder = 1) {
     this.ads = 0

@@ -1,12 +1,12 @@
 import RAPIER from '@dimforge/rapier3d-compat'
-import { EffectRuntime, type EffectContext, type EffectHost } from '../effects/runtime'
+import { EffectRuntime, type EffectContext, type EffectHost, type EffectState } from '../effects/runtime'
 import type { AbilityDefinition, Effect, TriggerContext } from '../effects/definitions'
-import { Loadout, type ItemDefinition, type LoadoutCommand } from '../items/loadout'
-import { MovementController, type MovementInput } from '../movement/controller'
+import { Loadout, type ItemDefinition, type LoadoutCommand, type LoadoutState } from '../items/loadout'
+import { MovementController, type MovementInput, type MovementState } from '../movement/controller'
 import { dot, flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { TICK } from '../movement/tuning'
-import { AimRig, facingOf, validateAim, type AimInput } from './aim'
-import { clamp, combatTuning as t, seconds, ticks, Vitals, type Damage, type Status } from './rules'
+import { AimRig, facingOf, validateAim, type AimInput, type AimState } from './aim'
+import { clamp, combatTuning as t, seconds, ticks, Vitals, type Damage, type Status, type VitalsState } from './rules'
 import { targetHitboxes, TargetDummy, targetZones, upright, type TargetDefinition } from './targets'
 
 export interface CombatInput {
@@ -26,9 +26,57 @@ export interface ArenaInput {
 
 interface Trace {
   point: Vec3
-  target?: TargetDummy
+  target?: CombatTarget
   headshot: boolean
   surface: boolean
+}
+
+export interface CombatPose {
+  position: Vec3
+  height: number
+}
+
+interface CombatTarget {
+  id: string
+  position: Vec3
+  strikeOrigin: Vec3
+  health: Vitals
+  knockback(velocity: Vec3): void
+  peer?: CombatArena
+  height?: number
+}
+
+interface ArenaOptions {
+  id?: string
+  spawnYaw?: number
+  spawnPitch?: number
+  opponents?: () => readonly CombatArena[]
+  rewind?: (opponent: CombatArena) => CombatPose | undefined
+}
+
+export interface ArenaState {
+  tick: number
+  movement: MovementState
+  aim: AimInput
+  aimRig: AimState
+  vitals: VitalsState
+  loadout: LoadoutState
+  effects: EffectState
+  ammo: number
+  kills: number
+  deaths: number
+  recoil: number
+  revision: number
+  reloadAt: number
+  fireAt: number
+  fireBufferedUntil: number
+  meleeAt: number
+  meleeSince: number
+  meleeConsumed: boolean
+  parryAt: number
+  parryUntil: number
+  shots: number
+  stride: number
 }
 
 export type CombatEvent =
@@ -43,9 +91,7 @@ export type CombatEvent =
   | { type: 'abilityDenied'; message: string }
   | { type: 'area'; point: Vec3; radius: number }
 
-const PLAYER = 'player'
 const cut = 0.002
-const down = vec(0, -1)
 const playerBody = new RAPIER.Cuboid(0.29, 0.61, 0.26)
 const playerCrouchBody = new RAPIER.Cuboid(0.29, 0.35, 0.26)
 const playerHead = new RAPIER.Cuboid(0.205, 0.2, 0.205)
@@ -62,6 +108,7 @@ export class CombatArena {
   deaths = 0
   recoil = 0
   tick = 0
+  revision = 0
   private aim: AimInput = { yaw: 0, pitch: -0.07, ads: false, shoulder: 1 }
   private reloadAt = 0
   private fireAt = 0
@@ -82,15 +129,22 @@ export class CombatArena {
     private readonly emit: (event: CombatEvent) => void = () => {},
     sandbox = false,
     private readonly seed = 0x4b39a221,
+    private readonly options: ArenaOptions = {},
   ) {
     this.movement = new MovementController(world, spawn)
     this.targets = definitions.map(definition => new TargetDummy(definition))
     for (const target of this.targets) target.reset(0)
     this.loadout = new Loadout(items, sandbox)
     this.effects = new EffectRuntime(this.loadout, this.effectHost())
-    this.movement.step({ wish: vec(), facing: facingOf(0), jump: false, dash: false, crouch: false })
+    this.aim.yaw = this.spawnYaw
+    this.aim.pitch = this.spawnPitch
+    this.movement.step({ wish: vec(), facing: facingOf(this.spawnYaw), jump: false, dash: false, crouch: false })
   }
 
+  get id() { return this.options.id ?? 'player' }
+  get spawnYaw() { return this.options.spawnYaw ?? 0 }
+  get spawnPitch() { return this.options.spawnPitch ?? -0.07 }
+  get aimInput(): Readonly<AimInput> { return this.aim }
   get reloadRemaining() { return seconds(this.reloadAt - this.tick) }
   get parrying() { return this.parryUntil > this.tick }
   get parryRemaining() { return seconds(this.parryAt - this.tick) }
@@ -98,7 +152,9 @@ export class CombatArena {
   get chargingMelee() { return this.meleeSince > 0 }
   get incomingMelee() {
     const target = this.targets.find(candidate => candidate.behavior === 'sparring' && candidate.strikeAt)
-    return target ? { remaining: target.strikeAt - this.tick, facing: this.facingAttacker(target.strikeOrigin) } : undefined
+    return target ? {
+      remaining: target.strikeAt - this.tick, window: ticks(t.dummyWindup), facing: this.facingAttacker(target.strikeOrigin),
+    } : undefined
   }
   get spread() {
     const speed = length(flat(this.movement.velocity))
@@ -110,13 +166,43 @@ export class CombatArena {
     const result = this.loadout.apply(command)
     if (result.ok) {
       this.player.resize(this.loadout.stat('maxHealth', t.health))
-      const tuning = this.movement.tuning
-      this.movement.setEquipment(this.loadout.stat('staminaCharges', tuning.staminaCharges),
-        this.loadout.stat('slideFriction', tuning.slideFriction))
+      this.updateMovementEquipment()
       this.effects.prune()
       for (const item of result.bought) this.effects.trigger({ trigger: 'itemPurchased', item })
     }
     return result
+  }
+
+  snapshot(): ArenaState {
+    return {
+      tick: this.tick, movement: this.movement.getSnapshot(), aim: { ...this.aim }, aimRig: this.aimRig.snapshot(),
+      vitals: this.player.snapshot(), loadout: this.loadout.snapshot(), effects: this.effects.snapshot(),
+      ammo: this.ammo, kills: this.kills, deaths: this.deaths, recoil: this.recoil, revision: this.revision,
+      reloadAt: this.reloadAt, fireAt: this.fireAt, fireBufferedUntil: this.fireBufferedUntil, meleeAt: this.meleeAt,
+      meleeSince: this.meleeSince, meleeConsumed: this.meleeConsumed, parryAt: this.parryAt, parryUntil: this.parryUntil,
+      shots: this.shots, stride: this.stride,
+    }
+  }
+
+  restore(state: ArenaState) {
+    const { tick, movement, aim, aimRig, vitals, loadout, effects, ...combat } = state
+    this.tick = tick
+    this.loadout.restore(loadout)
+    this.updateMovementEquipment()
+    this.movement.restoreSnapshot(movement)
+    this.aim = { ...aim }
+    this.aimRig.restore(aimRig)
+    this.player.restore(vitals)
+    this.effects.restore(effects)
+    Object.assign(this, combat)
+  }
+
+  dispose() { this.world.free() }
+
+  private updateMovementEquipment() {
+    const tuning = this.movement.tuning
+    this.movement.setEquipment(this.loadout.stat('staminaCharges', tuning.staminaCharges),
+      this.loadout.stat('slideFriction', tuning.slideFriction))
   }
 
   clearBufferedInput() {
@@ -134,8 +220,11 @@ export class CombatArena {
   }
 
   private respawn() {
+    this.revision++
     this.player.reset()
     this.movement.reset(this.spawn)
+    this.aim.yaw = this.spawnYaw
+    this.aim.pitch = this.spawnPitch
     this.aimRig.reset(this.aim.shoulder)
     this.ammo = t.magazine
     this.recoil = this.stride = 0
@@ -147,7 +236,15 @@ export class CombatArena {
   }
 
   step(input: ArenaInput) {
+    this.beginTick()
+    if (this.advance(input)) this.resolve(input.combat)
+  }
+
+  beginTick() {
     this.tick++
+  }
+
+  advance(input: ArenaInput) {
     this.aim = validateAim(input.aim)
     if (this.tick > this.fireAt + ticks(0.035)) this.recoil = Math.max(0, this.recoil - t.recoilRecovery * TICK)
     for (const target of this.targets) {
@@ -155,10 +252,10 @@ export class CombatArena {
       this.advanceVitals(target.id, target.health)
       target.move(this.tick, this.world, this.movement.collider)
     }
-    this.advanceVitals(PLAYER, this.player)
+    this.advanceVitals(this.id, this.player)
     if (this.player.dead) {
       if (this.tick >= this.player.respawnAt) this.respawn()
-      return
+      return false
     }
 
     const { combat } = input
@@ -166,6 +263,11 @@ export class CombatArena {
     const grounded = m.grounded
     const mode = m.mode
     const stunned = this.player.hasStatus('stun')
+    if (!stunned && combat.parry && this.tick >= this.parryAt) {
+      this.parryUntil = this.tick + ticks(t.parryWindow)
+      this.parryAt = this.tick + ticks(t.parryCooldown)
+      this.emit({ type: 'parry', point: this.chest() })
+    }
     const movement = { ...input.movement, facing: facingOf(this.aim.yaw) }
     if (stunned) {
       movement.wish = vec()
@@ -181,13 +283,18 @@ export class CombatArena {
     const before = m.position
     m.step(movement, { ...this.effects.movement(), speedScale: this.player.movementScale })
     if (m.position.y < -10) {
-      this.applyDamage({ source: 'fall', target: PLAYER, amount: this.player.max + this.player.shield,
+      this.applyDamage({ source: 'fall', target: this.id, amount: this.player.max + this.player.shield,
         damageType: 'true', delivery: 'environment', proc: 0 })
-      return
+      return false
     }
     this.movementEvents(before, grounded, mode)
     this.aimRig.step(m, this.aim, this.recoil)
-    this.resolvePlayerCombat(combat, stunned)
+    return true
+  }
+
+  resolve(combat: CombatInput) {
+    if (this.player.dead) return
+    this.resolvePlayerCombat(combat, this.player.hasStatus('stun'))
     for (const target of this.targets) {
       if (this.player.dead) break
       if (!target.health.dead && target.behavior !== 'static') this.enemyCombat(target)
@@ -236,15 +343,9 @@ export class CombatArena {
       this.reloadAt = now + ticks(t.reloadTime)
       this.emit({ type: 'reload', phase: 'start', point })
     }
-    if (input.parry && now >= this.parryAt) {
-      this.parryUntil = now + ticks(t.parryWindow)
-      this.parryAt = now + ticks(t.parryCooldown)
-      this.emit({ type: 'parry', point })
-    }
-
     if ((input.meleePressed || input.melee) && now >= this.meleeAt && !this.meleeSince && !this.meleeConsumed) {
       this.meleeSince = now
-      if (input.melee) this.emit({ type: 'telegraph', from: point, source: PLAYER, attack: 'heavy' })
+      if (input.melee) this.emit({ type: 'telegraph', from: point, source: this.id, attack: 'heavy' })
     }
     if (this.meleeSince) {
       const heavy = now - this.meleeSince >= ticks(t.heavyWindup)
@@ -276,20 +377,21 @@ export class CombatArena {
     const right = vec(-aim.facing.z, 0, aim.facing.x)
     const barrel = plus(scale(right, 0.32), scale(aim.facing, 0.46))
     const muzzle = plus(chest, barrel)
-    const blocked = this.trace(chest, unit(barrel), length(barrel))
-    const intended = this.trace(aim.origin, aim.direction, t.weaponRange)
+    const targets = this.combatTargets(true)
+    const blocked = this.trace(chest, unit(barrel), length(barrel), targets)
+    const intended = this.trace(aim.origin, aim.direction, t.weaponRange, targets)
     const delta = minus(intended.point, muzzle)
     const ahead = dot(delta, aim.direction) > cut
     const from = blocked.surface || blocked.target || !ahead ? chest : muzzle
     const direction = this.spreadDirection(ahead && from === muzzle ? unit(delta) : aim.direction)
-    const trace = blocked.surface || blocked.target ? blocked : this.trace(from, direction, t.weaponRange)
+    const trace = blocked.surface || blocked.target ? blocked : this.trace(from, direction, t.weaponRange, targets)
     this.recoil = Math.min(t.recoilLimit, this.recoil + t.recoilPerShot * (this.aim.ads ? 0.68 : 1))
-    this.emit({ type: 'shot', from, to: trace.point, source: PLAYER, surface: trace.surface })
+    this.emit({ type: 'shot', from, to: trace.point, source: this.id, surface: trace.surface })
     this.effects.trigger({ trigger: 'fire', point: from })
     if (!trace.target) return
     const distance = length(minus(trace.point, from))
     const falloff = clamp((distance - t.falloffStart) / (t.falloffEnd - t.falloffStart), 0, 1)
-    this.applyDamage({ source: PLAYER, target: trace.target.id, delivery: 'weapon', damageType: 'ballistic',
+    this.applyDamage({ source: this.id, target: trace.target.id, delivery: 'weapon', damageType: 'ballistic',
       amount: t.weaponDamage * (1 - falloff * (1 - t.minimumDamageScale))
         * (trace.headshot ? t.headshotMultiplier : 1),
       headshot: trace.headshot, point: trace.point })
@@ -313,9 +415,9 @@ export class CombatArena {
 
   private melee(origin: Vec3, direction: Vec3, heavy: boolean) {
     let closest = heavy ? t.heavyRange : t.meleeRange
-    let victim: TargetDummy | undefined
+    let victim: CombatTarget | undefined
     let end = plus(origin, scale(direction, this.wallDistance(origin, direction, Math.min(1.5, closest))))
-    for (const target of this.targets) {
+    for (const target of this.combatTargets()) {
       if (target.health.dead) continue
       const delta = minus(target.strikeOrigin, origin)
       const distance = length(delta)
@@ -325,9 +427,17 @@ export class CombatArena {
       closest = distance
       end = target.strikeOrigin
     }
-    this.emit({ type: 'melee', from: origin, to: end, source: PLAYER, heavy })
+    this.emit({ type: 'melee', from: origin, to: end, source: this.id, heavy })
     if (victim) {
-      this.applyDamage({ source: PLAYER, target: victim.id, amount: heavy ? t.heavyDamage : t.meleeDamage,
+      const defender = victim.peer
+      if (defender?.parrying && defender.facingAttacker(origin)) {
+        defender.parryUntil = 0
+        this.status(this.player, 'stun', defender.id, t.parryStagger, 1)
+        this.movement.impulse(plus(scale(unit(flat(minus(origin, end))), 3), vec(0, 0.8)))
+        defender.emit({ type: 'parried', point: origin })
+        return
+      }
+      this.applyDamage({ source: this.id, target: victim.id, amount: heavy ? t.heavyDamage : t.meleeDamage,
         damageType: 'true', delivery: 'melee', point: end })
       if (heavy && !victim.health.dead) victim.knockback(plus(scale(unit(flat(minus(end, origin))), 5.5), vec(0, 2)))
     }
@@ -362,11 +472,11 @@ export class CombatArena {
       if (this.parrying && this.facingAttacker(origin)) {
         this.parryUntil = 0
         target.readyAt += ticks(t.parryStagger)
-        this.status(target.health, 'stun', PLAYER, t.parryStagger, 1)
+        this.status(target.health, 'stun', this.id, t.parryStagger, 1)
         target.knockback(plus(scale(unit(flat(delta)), -3), vec(0, 0.8)))
         this.emit({ type: 'parried', point: origin })
       } else {
-        this.applyDamage({ source: target.id, target: PLAYER, amount: t.dummyDamage, damageType: 'true',
+        this.applyDamage({ source: target.id, target: this.id, amount: t.dummyDamage, damageType: 'true',
           delivery: 'melee', point: chest })
       }
     }
@@ -378,22 +488,16 @@ export class CombatArena {
     if (length(dir) < cut) return
     const ray = new RAPIER.Ray(from, dir)
     const max = t.droneRange + 2
-    const trace = this.trace(from, dir, max, target.id)
+    const trace = this.trace(from, dir, max, this.targets, target.id)
     let distance = length(minus(trace.point, from))
-    const { height, position } = this.movement
-    const crouched = height < this.movement.tuning.standingHeight
-    const body = (crouched ? playerCrouchBody : playerBody)
-      .castRay(ray, plus(position, vec(0, crouched ? 0.41 : 0.75)), upright, distance, true)
-    const head = playerHead.castRay(ray, plus(position, vec(0, height - 0.2)), upright, distance, true)
-    const hitHead = head >= 0 && head < distance && (body < 0 || head < body)
-    const hitBody = body >= 0 && body < distance
-    if (hitHead || hitBody) distance = hitHead ? head : body
+    const playerHit = this.castPlayer(ray, this.movement, distance)
+    if (playerHit) distance = playerHit.distance
     const point = ray.pointAt(distance)
-    this.emit({ type: 'shot', from, to: point, source: target.id, surface: !hitHead && !hitBody && trace.surface })
-    const victim = hitHead || hitBody ? PLAYER : trace.target?.id
+    this.emit({ type: 'shot', from, to: point, source: target.id, surface: !playerHit && trace.surface })
+    const victim = playerHit ? this.id : trace.target?.id
+    const headshot = playerHit ? playerHit.headshot : trace.headshot
     if (victim) this.applyDamage({ source: target.id, target: victim, damageType: 'ballistic', delivery: 'weapon',
-      amount: t.droneDamage * (hitHead || (victim !== PLAYER && trace.headshot) ? t.headshotMultiplier : 1),
-      headshot: hitHead || (victim !== PLAYER && trace.headshot), point })
+      amount: t.droneDamage * (headshot ? t.headshotMultiplier : 1), headshot, point })
   }
 
   private cancelStrike(target: TargetDummy) {
@@ -420,10 +524,11 @@ export class CombatArena {
   }
 
   private applyDamage(damage: Damage) {
-    const target = this.targets.find(dummy => dummy.id === damage.target)
-    const vitals = damage.target === PLAYER ? this.player : target?.health
+    const self = damage.target === this.id
+    const target = self ? undefined : this.combatTargets().find(candidate => candidate.id === damage.target)
+    const vitals = self ? this.player : target?.health
     if (!vitals || vitals.dead) return
-    const playerDealt = damage.source === PLAYER
+    const playerDealt = damage.source === this.id
     const point = damage.point ?? target?.strikeOrigin ?? this.chest()
     const context: Omit<TriggerContext, 'trigger'> = { damage, point, target: damage.target }
     if (playerDealt) this.effects.trigger({ ...context, trigger: 'beforeDamage' })
@@ -442,28 +547,65 @@ export class CombatArena {
         this.effects.trigger({ ...confirmed, trigger: 'kill' })
       }
     }
-    if (target && killed) this.cancelStrike(target)
-    if (damage.target === PLAYER) {
-      this.effects.trigger({ ...confirmed, trigger: 'damageTaken' })
-      const from = this.targets.find(candidate => candidate.id === damage.source)?.strikeOrigin ?? point
-      this.emit({ type: 'hurt', from, amount, shield: result.absorbed > 0 && result.health === 0 })
-      if (killed) {
-        this.deaths++
-        this.effects.trigger({ ...confirmed, trigger: 'death' })
-        this.effects.clearTransient()
-        this.emit({ type: 'death', point })
-      }
+    if (target instanceof TargetDummy && killed) this.cancelStrike(target)
+    const receiver = self ? this : target?.peer
+    if (receiver) {
+      const from = playerDealt ? this.chest()
+        : this.combatTargets().find(candidate => candidate.id === damage.source)?.strikeOrigin ?? point
+      receiver.damageTaken(confirmed, from, point, killed)
     }
   }
 
-  private trace(origin: Vec3, direction: Vec3, range: number, ignore?: string): Trace {
+  private damageTaken(confirmed: Omit<TriggerContext, 'trigger'> & { healthDamage: number; shieldDamage: number },
+    from: Vec3, point: Vec3, killed: boolean) {
+    const { healthDamage, shieldDamage } = confirmed
+    this.effects.trigger({ ...confirmed, trigger: 'damageTaken' })
+    this.emit({ type: 'hurt', from, amount: healthDamage + shieldDamage, shield: !healthDamage })
+    if (killed) {
+      this.deaths++
+      this.effects.trigger({ ...confirmed, trigger: 'death' })
+      this.effects.clearTransient()
+      this.emit({ type: 'death', point })
+    }
+  }
+
+  private combatTargets(rewind = false): readonly CombatTarget[] {
+    if (!this.options.opponents) return this.targets
+    return this.options.opponents().map(peer => {
+      const { position, height } = (rewind && this.options.rewind?.(peer)) || peer.movement
+      return {
+        id: peer.id, health: peer.player, position, height, strikeOrigin: plus(position, vec(0, height * 0.74)),
+        knockback: velocity => peer.movement.impulse(velocity), peer,
+      }
+    })
+  }
+
+  private castPlayer(ray: RAPIER.Ray, { position, height }: CombatPose, limit: number) {
+    const crouched = height < this.movement.tuning.standingHeight
+    const body = (crouched ? playerCrouchBody : playerBody)
+      .castRay(ray, plus(position, vec(0, crouched ? 0.41 : 0.75)), upright, limit, true)
+    const head = playerHead.castRay(ray, plus(position, vec(0, height - 0.2)), upright, limit, true)
+    if (head >= 0 && head < limit && (body < 0 || head < body)) return { distance: head, headshot: true }
+    if (body >= 0 && body < limit) return { distance: body, headshot: false }
+  }
+
+  private trace(origin: Vec3, direction: Vec3, range: number, targets: readonly CombatTarget[], ignore?: string): Trace {
     const ray = new RAPIER.Ray(origin, direction)
     const wall = this.world.castRay(ray, range, true, undefined, undefined, this.movement.collider)
     let distance = wall?.timeOfImpact ?? range
-    let hit: TargetDummy | undefined
+    let hit: CombatTarget | undefined
     let headshot = false
-    for (const target of this.targets) {
+    for (const target of targets) {
       if (target.health.dead || target.id === ignore) continue
+      if (target.height !== undefined) {
+        const playerHit = this.castPlayer(ray, { position: target.position, height: target.height }, distance)
+        if (playerHit) {
+          distance = playerHit.distance
+          headshot = playerHit.headshot
+          hit = target
+        }
+        continue
+      }
       for (const [i, zone] of targetZones.entries()) {
         const impact = targetHitboxes[i].castRay(ray, plus(target.position, zone.center), upright, distance, true)
         if (impact >= 0 && impact < distance) {
@@ -503,11 +645,11 @@ export class CombatArena {
     const point = context.point ?? this.movement.position
     const origin = plus(point, vec(0, 0.28))
     this.emit({ type: 'area', point, radius: effect.radius })
-    for (const target of this.targets) {
+    for (const target of this.combatTargets()) {
       if (target.health.dead || length(minus(target.position, point)) > effect.radius
         || !this.visible(origin, target.strikeOrigin)) continue
       const amount = effect.damage * this.loadout.stat('abilityPower', 1)
-      this.applyDamage({ source: PLAYER, target: target.id, amount, damageType: effect.damageType, delivery: 'ability',
+      this.applyDamage({ source: this.id, target: target.id, amount, damageType: effect.damageType, delivery: 'ability',
         proc: effect.proc ?? 0, lineage: context.lineage, point: target.strikeOrigin })
       if (!target.health.dead && effect.knockback) {
         const direction = unit(flat(minus(target.position, point)))
@@ -532,7 +674,10 @@ export class CombatArena {
       surfaceTarget: range => this.surfaceTarget(range),
       blinkTarget: range => m.blinkDestination(this.aimRig.pose(m, m.position, this.aim, this.recoil).direction, range),
       visible: (from, to) => this.visible(from, to),
-      teleport: point => m.reposition(point),
+      teleport: point => {
+        this.revision++
+        m.reposition(point)
+      },
       impulse: velocity => m.impulse(velocity),
       addShield: (source, amount, duration) => {
         player.addShield(source, amount, this.tick + ticks(duration))
@@ -541,9 +686,9 @@ export class CombatArena {
       heal: amount => player.heal(amount),
       restoreStamina: amount => { m.stamina = Math.min(m.staminaCapacity, m.stamina + amount) },
       applyStatus: (effect, context) => {
-        const victim = this.targets.find(target => target.id === context.event?.target)
+        const victim = this.combatTargets().find(target => target.id === context.event?.target)
         const vitals = victim?.health ?? player
-        this.status(vitals, effect.status, PLAYER + ':' + context.source, effect.duration, effect.strength,
+        this.status(vitals, effect.status, this.id + ':' + context.source, effect.duration, effect.strength,
           effect.maxStacks, effect.interval, context.lineage)
       },
       areaDamage: (effect, context) => this.areaDamage(effect, context),

@@ -2,6 +2,7 @@ import type { CombatArena, CombatEvent } from '../../packages/shared/combat/aren
 import { combatTuning, ticks } from '../../packages/shared/combat/rules'
 import { ACTIVE_SLOTS } from '../../packages/shared/items/loadout'
 import { dot, flat, minus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
+import { scrimSeats, type OperatorState } from '../../packages/shared/scrim/protocol'
 
 export function element<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T
@@ -42,7 +43,7 @@ export class Hud {
   private hitTime = 0
   private hitTotal = 0
 
-  constructor(private readonly arena: CombatArena) {
+  constructor(private arena: CombatArena) {
     const bar = element('ability-bar')
     this.slots = Array.from({ length: ACTIVE_SLOTS }, (_, index) => {
       const root = document.createElement('div')
@@ -64,6 +65,37 @@ export class Hud {
 
   showScore(active: boolean) { this.scoreboard.hidden = !active }
 
+  setArena(arena: CombatArena, online: boolean) {
+    this.arena = arena
+    this.noticeUntil = this.hitUntil = this.hurtUntil = this.hitTime = this.hitTotal = 0
+    this.deniedNotice = false
+    element('range-score').hidden = online
+    element('scrim-score').hidden = !online
+    text(element('scoreboard-title'), online ? 'Scrim results' : 'Range results')
+    this.update()
+  }
+
+  updateScrimScore(operators: readonly OperatorState[], id: string) {
+    const body = element<HTMLTableElement>('scrim-score').tBodies[0]
+    if (body.rows.length !== operators.length) {
+      body.replaceChildren(...operators.map(() => {
+        const row = document.createElement('tr')
+        const label = document.createElement('th')
+        label.scope = 'row'
+        row.append(label, document.createElement('td'), document.createElement('td'))
+        return row
+      }))
+    }
+    for (const [index, operator] of operators.entries()) {
+      const row = body.rows[index]
+      const { marker, name, color } = scrimSeats[operator.seat]
+      row.style.setProperty('--operator', '#' + color.toString(16))
+      text(row.cells[0], marker + ' ' + name + (operator.id === id ? ' · You' : ''))
+      text(row.cells[1], String(operator.kills))
+      text(row.cells[2], String(operator.deaths))
+    }
+  }
+
   event(event: CombatEvent, facing: Vec3, now: number) {
     if (event.type === 'hit') {
       const close = now - this.hitTime < 230
@@ -72,7 +104,7 @@ export class Hud {
       text(this.damage, String(Math.round(this.hitTotal)))
       this.hit.className = event.killed ? 'kill' : event.headshot ? 'critical' : ''
       this.hitUntil = now + (event.killed ? 480 : 230)
-      if (event.killed) this.showNotice('Target down', now, 900)
+      if (event.killed) this.showNotice(this.arena.id === 'player' ? 'Target down' : 'Opponent down', now, 900)
     } else if (event.type === 'hurt') {
       this.hurtUntil = now + 365
       this.hurt.classList.toggle('shield-hit', event.shield)
@@ -134,7 +166,7 @@ export class Hud {
       const open = attack.facing && attack.remaining < ticks(combatTuning.parryWindow) && !a.parryRemaining
       this.threat.classList.toggle('parry-window', open)
       text(this.threatLabel, open ? 'F  Parry' : attack.facing ? 'Incoming melee' : 'Turn to parry')
-      this.threatMeter.style.scale = (1 - attack.remaining / ticks(combatTuning.dummyWindup)) + ' 1'
+      this.threatMeter.style.scale = (1 - attack.remaining / attack.window) + ' 1'
     }
     a.loadout.slots.forEach((id, index) => {
       const slot = this.slots[index]

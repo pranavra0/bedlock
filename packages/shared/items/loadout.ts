@@ -34,6 +34,12 @@ export type LoadoutCommand =
 
 export type ShopResult = { ok: true; bought: readonly string[] } | { ok: false; reason: string }
 
+export interface LoadoutState {
+  equipment: readonly string[]
+  bindings: readonly (string | null)[]
+  wallet: Required<Price>
+}
+
 export class Loadout {
   private equipment: string[] = []
   private bindings: (string | null)[] = Array.from({ length: ACTIVE_SLOTS }, () => null)
@@ -50,6 +56,16 @@ export class Loadout {
   get owned(): readonly string[] { return this.equipment }
   get slots(): readonly (string | null)[] { return this.bindings }
   get items() { return this.equipment.map(id => this.catalog.get(id)!) }
+
+  snapshot(): LoadoutState {
+    return { equipment: [...this.equipment], bindings: [...this.bindings], wallet: { ...this.wallet } }
+  }
+
+  restore(state: LoadoutState) {
+    this.equipment = [...state.equipment]
+    this.bindings = [...state.bindings]
+    Object.assign(this.wallet, state.wallet)
+  }
 
   stat(name: Stat, base: number, items = this.items) {
     let flat = base

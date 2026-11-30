@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="Bedlock's third-person combat and loadout sandbox." />
+    <meta name="description" content="Practice third-person movement and loadouts or challenge another player in Bedlock's Vesper Relay." />
     <meta name="theme-color" content="#151628" />
     <link rel="icon" href="data:," />
     <title>Bedlock</title>
@@ -13,8 +13,11 @@
       <canvas id="view" aria-label="3D combat arena"></canvas>
       <div id="hurt" aria-hidden="true"><i id="hurt-dir"></i></div>
 
-      <header class="brand"><i aria-hidden="true"></i><h1>BEDLOCK</h1><span>Combat yard</span></header>
+      <header class="brand"><i aria-hidden="true"></i><h1>BEDLOCK</h1><span id="mode-label">Combat yard</span></header>
       <div id="compass" aria-label="Compass"></div>
+      <aside id="scrim-status" class="scrim-status" aria-label="Room status" hidden>
+        <i aria-hidden="true"></i><span id="scrim-population" role="status"></span><span id="scrim-rtt"></span>
+      </aside>
       <aside id="telemetry" class="panel telemetry" aria-label="Movement telemetry" hidden>
         <div class="telemetry-title"><h2>Movement</h2><kbd>H</kbd></div>
         <dl>
@@ -34,14 +37,25 @@
       </div>
 
       <section id="pause" class="panel launch" aria-labelledby="pause-title">
-        <p class="eyebrow">Training facility</p>
-        <h2 id="pause-title">Combat yard</h2>
+        <p class="eyebrow" id="launch-eyebrow">Training facility</p>
+        <h2 id="pause-title">Vesper Relay</h2>
         <p id="pause-message" role="status" hidden></p>
         <p id="launch-copy">Track patrols, fight through the terraces, and swap gear freely between runs.</p>
-        <button id="play" type="button" disabled>Loading…</button>
+        <div class="launch-modes">
+          <button id="play" type="button" disabled>Loading…</button>
+          <button id="join-scrim" type="button" class="subtle" disabled>Online scrim</button>
+        </div>
+        <div id="room-tools" class="room-tools" hidden>
+          <span id="room-code"></span>
+          <button id="invite-scrim" type="button" class="subtle">Copy invite</button>
+          <label class="invite-link" id="invite-field" hidden>Room invite link
+            <input id="invite-link" type="text" readonly />
+          </label>
+        </div>
         <div class="launch-actions">
           <button id="open-shop" type="button" class="subtle" disabled>Open shop <kbd>B</kbd></button>
           <button id="reset-range" type="button" class="subtle" disabled>Reset range</button>
+          <button id="leave-scrim" type="button" class="subtle" hidden>Leave scrim</button>
         </div>
         <details>
           <summary>Settings</summary>
@@ -58,9 +72,13 @@
       <section id="respawn" class="panel respawn" aria-label="Respawn" hidden>
         <strong>Operator down</strong><p>Returning to start in <span id="respawn-time"></span></p>
       </section>
-      <section id="scoreboard" class="panel scoreboard" aria-label="Range results" hidden>
-        <h2>Range results</h2>
-        <dl><div><dt>Targets down</dt><dd id="stats-kills">0</dd></div><div><dt>Deaths</dt><dd id="stats-deaths">0</dd></div></dl>
+      <section id="scoreboard" class="panel scoreboard" aria-labelledby="scoreboard-title" hidden>
+        <h2 id="scoreboard-title">Range results</h2>
+        <dl id="range-score"><div><dt>Targets down</dt><dd id="stats-kills">0</dd></div><div><dt>Deaths</dt><dd id="stats-deaths">0</dd></div></dl>
+        <table id="scrim-score" hidden>
+          <thead><tr><th scope="col">Operator</th><th scope="col">Kills</th><th scope="col">Deaths</th></tr></thead>
+          <tbody></tbody>
+        </table>
       </section>
 
       <section id="player-hud" class="player-hud" aria-label="Operator status">
@@ -89,7 +107,7 @@
       <div id="shop" class="shop-overlay" hidden>
         <section class="panel shop" role="dialog" aria-modal="true" aria-labelledby="shop-title">
           <header class="shop-header">
-            <div><p class="eyebrow">Combat yard</p><h2 id="shop-title">Loadout shop</h2></div>
+            <div><p class="eyebrow" id="shop-mode">Combat yard</p><h2 id="shop-title">Loadout shop</h2></div>
             <p class="wallet">∞ Souls <span>∞ Essence</span> <span>∞ Relics</span></p>
             <button id="close-shop" type="button" class="subtle">Return to yard</button>
           </header>

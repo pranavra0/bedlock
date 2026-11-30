@@ -1,7 +1,7 @@
 import { sandboxPresets } from '../../packages/content/items/sandbox'
 import type { CombatArena } from '../../packages/shared/combat/arena'
 import { combatTuning } from '../../packages/shared/combat/rules'
-import { ACTIVE_SLOTS, EQUIPMENT_SLOTS, type ItemDefinition, type LoadoutCommand } from '../../packages/shared/items/loadout'
+import { ACTIVE_SLOTS, EQUIPMENT_SLOTS, type ItemDefinition, type LoadoutCommand, type ShopResult } from '../../packages/shared/items/loadout'
 import { element } from './ui'
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, label = '') {
@@ -35,8 +35,13 @@ export class Shop {
   private readonly inventory = element('shop-inventory')
   private readonly feedback = element('shop-feedback')
   private selected: string | undefined
+  private pending = false
 
-  constructor(private readonly arena: CombatArena, private readonly onChange: () => void) {
+  constructor(
+    private arena: CombatArena,
+    private readonly request: (command: LoadoutCommand) => ShopResult | Promise<ShopResult>,
+    private readonly onChange: () => void,
+  ) {
     const items = [...arena.loadout.catalog.values()]
     for (const value of new Set(items.map(item => item.category))) {
       this.category.add(new Option(value, value))
@@ -69,10 +74,30 @@ export class Shop {
 
   close() { this.panel.hidden = true }
 
-  private apply(command: LoadoutCommand) {
-    const result = this.arena.shop(command)
+  setArena(arena: CombatArena) {
+    this.arena = arena
+    this.pending = false
+    this.panel.removeAttribute('aria-busy')
+    this.render()
+  }
+
+  private async apply(command: LoadoutCommand) {
+    if (this.pending) return
+    const arena = this.arena
+    const request = this.request(command)
+    let result: ShopResult
+    if (request instanceof Promise) {
+      this.pending = true
+      this.panel.setAttribute('aria-busy', 'true')
+      this.feedback.textContent = 'Updating loadout…'
+      result = await request
+      if (arena !== this.arena) return
+      this.pending = false
+      this.panel.removeAttribute('aria-busy')
+    } else result = request
     if (!result.ok) {
       this.feedback.textContent = result.reason
+      this.render()
       return
     }
     const name = command.type === 'replace' ? '' : (this.arena.loadout.catalog.get(command.item)?.name ?? '')

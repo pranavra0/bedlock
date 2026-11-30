@@ -1,5 +1,6 @@
 import type { CombatEvent } from '../../packages/shared/combat/arena'
 import { dot, flat, length, minus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
+import type { EventPhase } from './scrim'
 
 type Tone = readonly [start: number, end: number, duration: number, gain: number, kind?: OscillatorType]
 const sounds = {
@@ -59,17 +60,21 @@ export class GameAudio {
     if (this.context && this.output) this.output.gain.setTargetAtTime(volume, this.context.currentTime, 0.04)
   }
 
-  event(event: CombatEvent, listener: Vec3, facing: Vec3) {
+  event(event: CombatEvent, listener: Vec3, facing: Vec3, phase?: EventPhase) {
     if (!this.context || this.context.state !== 'running' || this.volume === 0) return
+    const origin = phase === 'remote' ? ('from' in event ? event.from : 'point' in event ? event.point : undefined) : undefined
     const play = (name: keyof typeof sounds, point?: Vec3, noise = 0) => {
-      const offset = point ? minus(point, listener) : vec()
+      const source = point ?? origin
+      const offset = source ? minus(source, listener) : vec()
       const pan = dot(unit(flat(offset)), vec(-facing.z, 0, facing.x))
       this.play(sounds[name], length(offset), pan, noise)
     }
     switch (event.type) {
       case 'shot':
-        play(event.source === 'player' ? 'shot' : 'enemyShot', event.source === 'player' ? undefined : event.from, 0.24)
-        if (event.surface) play('impact', event.to, 0.08)
+        if (phase !== 'confirmed') {
+          play(event.source === 'player' ? 'shot' : 'enemyShot', event.source === 'player' ? undefined : event.from, 0.24)
+        }
+        if (phase !== 'predicted' && event.surface) play('impact', event.to, 0.08)
         break
       case 'hit': play(event.killed ? 'kill' : event.headshot ? 'head' : 'hit'); break
       case 'melee': play(event.heavy ? 'heavy' : 'melee', event.from, 0.09); break
