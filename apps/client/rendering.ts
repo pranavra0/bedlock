@@ -1,6 +1,6 @@
 import {
   AnimationMixer, Box3, BufferAttribute, BufferGeometry, CircleGeometry, ConeGeometry, DataTexture, DoubleSide, Group,
-  LoopOnce, MathUtils, Mesh, MeshBasicMaterial, Quaternion, Vector3,
+  IcosahedronGeometry, LoopOnce, MathUtils, Mesh, MeshBasicMaterial, MeshToonMaterial, NearestFilter, Quaternion, Vector3,
   type AnimationAction, type Object3D, type Scene, type SkinnedMesh,
 } from 'three'
 import type { PilotWeapon } from '../../packages/content/weapons/pilot'
@@ -21,6 +21,25 @@ const contactShape = new CircleGeometry(0.49, 20)
 contactShape.rotateX(-Math.PI / 2)
 const flameShape = new ConeGeometry(1, 1, 8)
 flameShape.translate(0, -0.5, 0)
+const smokeShape = new IcosahedronGeometry(1, 1)
+const smokeVertices = smokeShape.attributes.position
+for (let index = 0; index < smokeVertices.count; index++) {
+  const x = smokeVertices.getX(index)
+  const y = smokeVertices.getY(index)
+  const z = smokeVertices.getZ(index)
+  const distortion = 1 + Math.sin(x * 7 + y * 4) * 0.14 + Math.cos(z * 6 + y * 3) * 0.12
+  smokeVertices.setXYZ(index, x * distortion, y * distortion, z * distortion)
+}
+smokeVertices.needsUpdate = true
+smokeShape.computeBoundingSphere()
+const smokeRamp = new DataTexture(new Uint8Array([
+  110, 110, 110, 255, 215, 215, 215, 255, 255, 255, 255, 255,
+]), 3, 1)
+smokeRamp.magFilter = NearestFilter
+smokeRamp.minFilter = NearestFilter
+smokeRamp.needsUpdate = true
+const smokeMaterial = new MeshToonMaterial({ color: 0xffffff, gradientMap: smokeRamp, emissive: 0xffffff,
+  emissiveIntensity: 0.18, transparent: false, opacity: 1, depthWrite: true, toneMapped: false })
 const shadowFalloff = new Uint8Array(32 * 32 * 4)
 for (let index = 0; index < 32 * 32; index++) {
   const radius = Math.hypot((index % 32 - 15.5) / 15.5, (Math.floor(index / 32) - 15.5) / 15.5)
@@ -91,6 +110,123 @@ class BladeTrail {
   }
 }
 
+interface SmokeCloud {
+  group: Group
+  material: MeshToonMaterial
+  velocity: Vector3
+  age: number
+  life: number
+  floorY: number
+  active: boolean
+}
+
+class BoostCloudTrail {
+  private readonly clouds: SmokeCloud[] = []
+  private readonly backward = new Vector3()
+  private readonly puffOffsets = [
+    [0, 0, 0, 0.38], [0.34, 0.09, 0.12, 0.27], [-0.29, 0.12, -0.09, 0.3],
+    [0.11, 0.23, -0.18, 0.22], [-0.15, -0.03, 0.3, 0.19], [0.06, -0.2, -0.29, 0.22],
+  ] as const
+  private untilNext = 0
+  private sequence = 0
+
+  constructor(private readonly scene: Scene) {
+    for (let index = 0; index < 36; index++) {
+      const group = new Group()
+      const material = smokeMaterial.clone()
+      for (const [x, y, z, size] of this.puffOffsets) {
+        const puff = new Mesh(smokeShape, material)
+        puff.position.set(x, y, z)
+        puff.scale.set(size * MathUtils.randFloat(1, 1.4), size * MathUtils.randFloat(0.4, 0.7),
+          size * MathUtils.randFloat(0.85, 1.2))
+        puff.rotation.set(MathUtils.randFloat(-0.4, 0.4), Math.random() * Math.PI * 2,
+          MathUtils.randFloat(-0.4, 0.4))
+        group.add(puff)
+      }
+      group.visible = false
+      scene.add(group)
+      this.clouds.push({ group, material, velocity: new Vector3(), age: 0, life: 1, floorY: -Infinity, active: false })
+    }
+  }
+
+  update(position: Vector3, boost: Vec3, boosting: boolean, elapsed: number, ground?: Vec3,
+    groundAt?: (position: Vec3) => Vec3 | undefined) {
+    if (boosting) {
+      this.untilNext -= elapsed
+      while (this.untilNext <= 0) {
+        this.emit(position, boost, ground)
+        this.untilNext += 0.09
+      }
+    } else this.untilNext = 0
+
+    for (const cloud of this.clouds) {
+      if (!cloud.active) continue
+      cloud.age += elapsed
+      const progress = Math.min(1, cloud.age / cloud.life)
+      cloud.group.position.addScaledVector(cloud.velocity, elapsed)
+      cloud.velocity.multiplyScalar(Math.exp(-elapsed * 2.3))
+      const floor = groundAt?.(cloud.group.position)
+      if (floor) cloud.floorY = floor.y
+      const grow = MathUtils.smoothstep(progress, 0, 0.20)
+      const dissipate = MathUtils.smoothstep(progress, 0.35, 1)
+      const scale = (0.65 + grow * 0.50) * (1 - dissipate * 0.95)
+      cloud.group.scale.setScalar(scale)
+      cloud.group.position.y = Math.max(cloud.group.position.y, cloud.floorY + scale * 0.28)
+      cloud.material.opacity = 1
+      cloud.group.rotation.y += elapsed * 0.65
+      for (const puff of cloud.group.children) puff.position.multiplyScalar(Math.exp(elapsed * 0.7))
+      if (progress >= 1) {
+        cloud.active = false
+        cloud.group.visible = false
+      }
+    }
+  }
+
+  clear() {
+    this.untilNext = 0
+    for (const cloud of this.clouds) {
+      cloud.active = false
+      cloud.group.visible = false
+    }
+  }
+
+  dispose() {
+    this.clear()
+    for (const cloud of this.clouds) {
+      cloud.group.removeFromParent()
+      cloud.material.dispose()
+    }
+  }
+
+  private emit(position: Vector3, boost: Vec3, ground?: Vec3) {
+    const cloud = this.clouds.find(candidate => !candidate.active)
+    if (!cloud) return
+    const turn = this.sequence++
+    this.backward.set(-boost.x, -boost.y, -boost.z).normalize()
+    cloud.group.position.copy(position).addScaledVector(this.backward, 0.34)
+    cloud.group.position.x += MathUtils.randFloat(-0.15, 0.15)
+    cloud.group.position.z += MathUtils.randFloat(-0.15, 0.15)
+    cloud.group.scale.setScalar(0.65)
+    cloud.group.rotation.set(0, turn * 2.39996, 0)
+    cloud.group.children.forEach((puff, index) => {
+      const [x, y, z, size] = this.puffOffsets[index]
+      puff.position.set(x + MathUtils.randFloat(-0.08, 0.08), y + MathUtils.randFloat(-0.06, 0.06),
+        z + MathUtils.randFloat(-0.08, 0.08))
+      puff.scale.set(size * MathUtils.randFloat(1, 1.4), size * MathUtils.randFloat(0.4, 0.7),
+        size * MathUtils.randFloat(0.85, 1.2))
+      puff.rotation.set(MathUtils.randFloat(-0.4, 0.4), Math.random() * Math.PI * 2,
+        MathUtils.randFloat(-0.4, 0.4))
+    })
+    cloud.age = 0
+    cloud.life = MathUtils.randFloat(0.75, 1.25)
+    cloud.floorY = ground?.y ?? -Infinity
+    cloud.velocity.set(this.backward.x * 0.9, 0.18 + this.backward.y * 0.15, this.backward.z * 0.9)
+    cloud.material.opacity = 1
+    cloud.active = true
+    cloud.group.visible = true
+  }
+}
+
 export class Runner {
   private readonly body = new Group()
   private readonly lean = new Group()
@@ -111,6 +247,7 @@ export class Runner {
   private readonly shadow = new Mesh(contactShape, new MeshBasicMaterial({ color: 0x364650, transparent: true,
     map: shadowMap, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }))
   private readonly trail: BladeTrail
+  private readonly boostTrail: BoostCloudTrail
   private readonly facing = new Vector3()
   private readonly exhaust = new Vector3()
   private readonly aim = new Vector3()
@@ -195,6 +332,7 @@ export class Runner {
       return nozzle
     })
     this.trail = new BladeTrail(scene)
+    this.boostTrail = new BoostCloudTrail(scene)
     scene.add(this.shadow, this.body)
     this.setWeapon('rifle')
   }
@@ -238,13 +376,16 @@ export class Runner {
     this.droneBounce = this.droneBounceVelocity = 0
     this.lean.rotation.set(0, 0, 0)
     this.trail.idle()
+    this.boostTrail.clear()
   }
 
   setVisible(visible: boolean) { this.body.visible = visible }
 
   update(position: Vec3, pose: Pose, yaw: number, direction: Vec3, elapsed: number, alive: boolean,
-    reloading: boolean, charging = false, ground?: Vec3, aiming = false) {
+    reloading: boolean, charging = false, ground?: Vec3, aiming = false,
+    groundAt?: (position: Vec3) => Vec3 | undefined) {
     const { grounded, velocity, boost, plunging, height } = pose
+    if (!alive) this.boostTrail.clear()
     const landed = grounded && this.grounded === false
     this.time += elapsed
     this.blendFor = Math.max(0, this.blendFor - elapsed)
@@ -308,6 +449,7 @@ export class Runner {
       const length = 0.45 + 0.17 * Math.sin(this.time * 70 + index * 2.5)
       nozzle.scale.set(0.065, length, 0.065)
     }
+    this.boostTrail.update(this.body.position, boost, alive && boosting, elapsed, ground, groundAt)
 
     this.shadow.visible = alive && Boolean(ground && position.y - ground.y < 3)
     if (ground && this.shadow.visible) {
@@ -388,12 +530,14 @@ export class Runner {
     this.drone.visible = this.shadow.visible = false
     this.nozzles.forEach(nozzle => { nozzle.visible = false })
     this.trail.idle()
+    this.boostTrail.clear()
   }
 
   dispose() {
     this.mixer.uncacheRoot(this.pilot)
     this.droneMixer.uncacheRoot(this.droneModel)
     this.trail.dispose()
+    this.boostTrail.dispose()
     for (const root of [this.body, this.drone]) {
       root.traverse(node => { if ((node as SkinnedMesh).isSkinnedMesh) (node as SkinnedMesh).skeleton.dispose() })
       root.removeFromParent()

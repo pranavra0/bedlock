@@ -541,7 +541,7 @@ async function start() {
       runner.setWeapon(weapon)
       runner.update(rendered, { height: m.height, velocity: m.velocity, grounded: m.grounded, boost: rocket.direction,
         plunging: rocket.plunge > 0 }, input.yaw, aim, elapsed, alive, arena.reloadRemaining > 0, arena.chargingMelee,
-      m.grounded ? rendered : groundAt(rendered), input.aiming)
+      m.grounded ? rendered : groundAt(rendered), input.aiming, groundAt)
     }
     opponents.update(remote, camera.view.quaternion, elapsed, groundAt)
     effects.update(elapsed, camera.view.quaternion, blend)
