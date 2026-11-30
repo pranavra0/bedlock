@@ -57,7 +57,7 @@ async function start() {
       play.blur()
     } else if (entered) {
       element('pause-title').textContent = 'Paused'
-      play.textContent = 'Resume run'
+      play.textContent = 'Resume'
       play.focus()
     }
   }, (code) => {
@@ -79,7 +79,8 @@ async function start() {
     try {
       await canvas.requestPointerLock()
     } catch {
-      message.textContent = 'Mouse capture was blocked. Click Enter yard to try again.'
+      message.hidden = false
+      message.textContent = 'Pointer lock unavailable. Click to retry.'
     }
   })
   const sensitivity = element<HTMLInputElement>('sensitivity')
@@ -124,7 +125,7 @@ async function start() {
   previous.copy(current)
   updateHud()
   play.disabled = false
-  play.textContent = 'Enter yard'
+  play.textContent = 'Play'
 
   let last = performance.now()
   let lastHud = last
@@ -150,6 +151,7 @@ async function start() {
 
 start().catch((error) => {
   console.error(error)
-  play.textContent = 'Yard unavailable'
-  message.textContent = 'The 3D yard could not start. Open Bedlock in a desktop browser with WebGL 2 enabled.'
+  play.textContent = 'Unavailable'
+  message.hidden = false
+  message.textContent = 'WebGL 2 required.'
 })
