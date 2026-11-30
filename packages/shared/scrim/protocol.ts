@@ -6,7 +6,7 @@ import { ACTIVE_SLOTS, EQUIPMENT_SLOTS, type LoadoutCommand, type ShopResult } f
 import type { MovementMode } from '../movement/controller'
 import { vec, type Vec3 } from '../movement/math'
 
-export const SCRIM_ROOM = 'vesper_scrim'
+export const SCRIM_ROOM = 'lambda_scrim'
 export const SNAPSHOT_INTERVAL = 3
 export const INTERPOLATION_TICKS = ticks(0.1)
 export const MAX_REWIND_TICKS = ticks(0.15)

@@ -2,7 +2,7 @@ import { sandboxPresets } from '../../packages/content/items/sandbox'
 import type { CombatArena } from '../../packages/shared/combat/arena'
 import { combatTuning } from '../../packages/shared/combat/rules'
 import { ACTIVE_SLOTS, EQUIPMENT_SLOTS, type ItemDefinition, type LoadoutCommand, type ShopResult } from '../../packages/shared/items/loadout'
-import { element } from './ui'
+import { element, icon } from './ui'
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, label = '') {
   const result = document.createElement(tag)
@@ -23,6 +23,8 @@ const price = (item: ItemDefinition) => [
   item.price.essence ? item.price.essence + ' Essence' : '',
   item.price.relics ? item.price.relics + ' Relics' : '',
 ].filter(Boolean).join(' + ')
+
+const categoryIcons: Record<string, string> = { Mobility: 'blink', Weapon: 'rifle', Vitality: 'health', Spirit: 'lock' }
 
 export class Shop {
   readonly panel = element('shop')
@@ -130,7 +132,8 @@ export class Shop {
       const card = button('', 'shop-card', () => this.select(item.id, focus))
       card.dataset.shopFocus = focus
       card.setAttribute('aria-pressed', String(item.id === this.selected))
-      card.append(node('span', 'item-type', `${item.category} · Tier ${item.tier}`),
+      card.append(icon(item.activeAbility?.presentation ?? categoryIcons[item.category] ?? 'gear'),
+        node('span', 'item-type', `${item.category} · Tier ${item.tier}`),
         node('strong', '', item.name), node('span', 'card-price', owned ? 'Equipped' : price(item)))
       return card
     })
@@ -146,6 +149,7 @@ export class Shop {
       const focus = 'equipped-' + item.id
       const select = button(item.name, 'inventory-item', () => this.select(item.id, focus))
       select.dataset.shopFocus = focus
+      select.setAttribute('aria-pressed', String(item.id === this.selected))
       row.append(select)
       if (slot >= 0) {
         const assign = node('select', 'slot-select')

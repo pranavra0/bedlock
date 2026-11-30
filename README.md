@@ -2,7 +2,7 @@
 
 Bedlock is a fast-paced multiplayer game that blends third-person shooting, fluid movement, and deep itemization with a fight for survival. Eight players enter, each with a Patron to protect and a city full of resources to contest. Dash, slide, and wall-jump across rooftops, assemble powerful combinations of weapons and active items, and develop your own playstyle as the match unfolds. Defend your Patron, destroy your rivals', and remember: once your Patron falls, your next death is your last. No teams, no predetermined roles, just eight players and endless ways to play. Be the last one standing.
 
-## Play Vesper Relay
+## Play Lambda
 
 With Node.js 22.12 or later, run `npm install` followed by `npm run dev`. **Enter yard** opens solo practice. For a two-player fight, also run `npm run server` in a second terminal, choose **Online scrim**, and share **Copy invite** with the second player. Both players use **Enter scrim** to capture the mouse. **Tab** shows kills and deaths, and **Esc** opens the menu while the room stays live.
 
@@ -16,4 +16,4 @@ Shoot the stationary target from the marked lane, practice blocking the sparring
 
 `npm test` covers the shared simulation and scrim rules. `npm run build` creates the static client in `dist/`. In a scrim, the server resolves combat and equipment at 60 Hz. The client predicts local movement, replays inputs after each server snapshot, and interpolates the other operator.
 
-For environment assets and lighting, use the [Bedlock environment style guide](ENVIRONMENT_STYLE.md) and check the result in the Vesper Relay combat yard.
+For environment assets and lighting, use the [Bedlock environment style guide](ENVIRONMENT_STYLE.md) and check the result in the Lambda combat yard.

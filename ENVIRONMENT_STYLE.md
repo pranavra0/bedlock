@@ -1,6 +1,6 @@
 # Bedlock environment style
 
-Vesper Relay is the visual baseline for Bedlock. Treat the combat yard as a rooftop in a painted occult-industrial city. Give the player a dark, readable foreground, a few amber cues at human scale, and silhouettes that lighten into lavender with distance.
+Lambda is the visual baseline for Bedlock. Treat the combat yard as a rooftop in a painted industrial city. Give the player a dark, readable foreground, a few amber cues at human scale, and silhouettes that lighten into lavender with distance.
 
 ## Color and light
 

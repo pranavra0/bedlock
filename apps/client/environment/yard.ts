@@ -108,14 +108,14 @@ function intake(kit: EnvironmentKit) {
   frame.sign('SERVICE INTAKE', [0, 5.74, -1.59], 3.6, palette.trim, [0, Math.PI, 0])
 }
 
-function relay(kit: EnvironmentKit) {
+function landmark(kit: EnvironmentKit) {
   const z = -46.7
   const frame = kit.frame(1.2, 0, z)
   frame.part('facade', [0, -2.8, 0], [19.2, 9.7, 10], 'box', undefined, true)
   frame.part('steel', [0, 2.12, 0], [20, 0.62, 10.8])
   frame.part('concrete', [0, 2.94, 0], [15.2, 1.1, 8.5])
   frame.part('recess', [0, 3.04, 4.31], [8.4, 0.72, 0.17])
-  frame.sign('VESPER RELAY', [0, 3.12, 4.41], 3.88, palette.lane)
+  frame.sign('LAMBDA', [0, 3.12, 4.41], 3.88, palette.lane)
   frame.fixture(-4.9, 3.01, 4.30, 1.35)
   frame.fixture(4.9, 3.01, 4.30, 1.35)
   for (const side of [-1, 1]) {
@@ -165,7 +165,7 @@ export function buildYard(kit: EnvironmentKit) {
   for (const collider of playground) addStageBox(kit, collider)
   paintRoutes(kit)
   buildCity(kit)
-  relay(kit)
+  landmark(kit)
   intake(kit)
   clouds(kit)
 }

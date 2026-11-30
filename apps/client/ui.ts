@@ -8,12 +8,24 @@ export function element<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T
 }
 
+export function icon(name: string) {
+  const namespace = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(namespace, 'svg')
+  const use = document.createElementNS(namespace, 'use')
+  svg.classList.add('icon')
+  svg.setAttribute('aria-hidden', 'true')
+  use.setAttribute('href', '#icon-' + name)
+  svg.append(use)
+  return svg
+}
+
 const text = (node: HTMLElement, value: string) => {
   if (node.textContent !== value) node.textContent = value
 }
 
 export class Hud {
   private readonly reticle = element('reticle')
+  private readonly aimHud = element('aim-hud')
   private readonly health = element('health-fill')
   private readonly shield = element('shield-fill')
   private readonly healthText = element('health-number')
@@ -34,7 +46,7 @@ export class Hud {
   private readonly parry = element('parry-state')
   private readonly death = element('respawn')
   private readonly scoreboard = element('scoreboard')
-  private readonly slots: { root: HTMLElement; name: HTMLElement; cooldown: HTMLElement }[]
+  private readonly slots: { root: HTMLElement; name: HTMLElement; cooldown: HTMLElement; emblem: SVGUseElement }[]
   private charges: HTMLElement[] = []
   private noticeUntil = 0
   private deniedNotice = false
@@ -50,16 +62,18 @@ export class Hud {
       root.className = 'ability'
       const key = document.createElement('kbd')
       key.textContent = String(index + 1)
+      const glyph = icon('lock')
       const name = document.createElement('span')
       const cooldown = document.createElement('i')
-      root.append(key, name, cooldown)
+      root.append(glyph, key, cooldown, name)
       bar.append(root)
-      return { root, name, cooldown }
+      return { root, name, cooldown, emblem: glyph.querySelector('use')! }
     })
   }
 
   visible(active: boolean) {
     this.reticle.hidden = !active
+    this.aimHud.hidden = !active
     if (!active) this.scoreboard.hidden = true
   }
 
@@ -156,10 +170,10 @@ export class Hud {
     this.ammo.classList.toggle('low', a.ammo <= 5)
     text(this.state, a.reloadRemaining ? 'Reloading · ' + a.reloadRemaining.toFixed(1) + ' s'
       : a.chargingMelee ? 'Charging heavy melee'
-        : a.ammo === 0 ? 'R  Reload' : 'Automatic rifle')
+        : a.ammo === 0 ? 'R  Reload' : '')
     this.reload.hidden = !a.reloadRemaining
     this.reload.style.scale = (1 - a.reloadRemaining / combatTuning.reloadTime) + ' 1'
-    text(this.parry, a.parrying ? 'F  Parrying' : a.parryRemaining ? 'F  Parry · ' + a.parryRemaining.toFixed(1) : 'F  Parry ready')
+    text(this.parry, a.parrying ? 'Parrying' : a.parryRemaining ? 'Parry · ' + a.parryRemaining.toFixed(1) + ' s' : '')
     const attack = a.incomingMelee
     this.threat.hidden = !attack || a.player.dead
     if (attack) {
@@ -175,7 +189,11 @@ export class Hud {
       text(slot.name, item?.name ?? 'Empty')
       slot.root.classList.toggle('empty', !item)
       slot.root.classList.toggle('cooling', remaining > 0)
-      slot.root.dataset.kind = item?.activeAbility?.presentation ?? ''
+      const kind = item?.activeAbility?.presentation ?? ''
+      if (slot.root.dataset.kind !== kind) {
+        slot.root.dataset.kind = kind
+        slot.emblem.setAttribute('href', '#icon-' + (kind || 'lock'))
+      }
       text(slot.cooldown, remaining ? remaining.toFixed(1) + 's' : '')
     })
     if (this.charges.length !== m.staminaCapacity) {
@@ -189,7 +207,7 @@ export class Hud {
       this.chargeList.replaceChildren(...this.charges.map(fill => fill.parentElement!))
     }
     const stamina = `${m.stamina} / ${m.staminaCapacity}`
-    text(this.stamina, stamina)
+    text(this.stamina, 'Stamina ' + stamina)
     for (const [index, fill] of this.charges.entries()) {
       const fraction = index < m.stamina ? 1 : index === m.stamina ? m.recharge / m.tuning.staminaRecharge : 0
       fill.style.scale = fraction + ' 1'

@@ -22,6 +22,7 @@ import { element, Hud } from './ui'
 
 const canvas = element<HTMLCanvasElement>('view')
 const play = element<HTMLButtonElement>('play')
+const playLabel = element('play-label')
 const pause = element('pause')
 const message = element('pause-message')
 
@@ -51,6 +52,7 @@ async function start() {
   const open = element<HTMLButtonElement>('open-shop')
   const reset = element<HTMLButtonElement>('reset-range')
   const join = element<HTMLButtonElement>('join-scrim')
+  const joinLabel = element('join-label')
   const leave = element<HTMLButtonElement>('leave-scrim')
   const invite = element<HTMLButtonElement>('invite-scrim')
   const invitesFromUrl = new URL(location.href).searchParams.get('scrim')
@@ -79,7 +81,7 @@ async function start() {
     }
     if (entered) {
       element('pause-title').textContent = online ? 'Scrim menu' : 'Paused'
-      play.textContent = online ? 'Return to scrim' : 'Resume'
+      playLabel.textContent = online ? 'Return to scrim' : 'Resume'
       if (shop.panel.hidden) play.focus()
     }
   }, code => {
@@ -182,27 +184,21 @@ async function start() {
     hud.setArena(next, scrim)
     shop.setArena(next)
     document.querySelector('main')!.dataset.mode = scrim ? 'scrim' : 'yard'
-    element('mode-label').textContent = scrim ? 'Online scrim' : 'Combat yard'
-    element('launch-eyebrow').textContent = scrim ? 'Two-player scrim' : 'Training facility'
-    element('shop-mode').textContent = scrim ? 'Online scrim' : 'Combat yard'
     element('close-shop').textContent = scrim ? 'Return to scrim' : 'Return to yard'
-    element('pause-title').textContent = 'Vesper Relay'
-    element('launch-copy').textContent = scrim
-      ? 'Fight across the yard and test any build. The scrim stays live while you’re in the menu.'
-      : 'Track patrols, fight through the terraces, and swap gear freely between runs.'
+    element('pause-title').textContent = 'Lambda'
     element('room-tools').hidden = !scrim
     element('invite-field').hidden = true
     invite.textContent = 'Copy invite'
     join.hidden = reset.hidden = scrim
     leave.hidden = netStatus.hidden = !scrim
-    play.textContent = scrim ? 'Enter scrim' : 'Enter yard'
+    playLabel.textContent = scrim ? 'Enter scrim' : 'Enter yard'
     play.disabled = open.disabled = reset.disabled = join.disabled = false
     if (!scrim) opponents.update([], camera.view.quaternion, 0)
   }
 
   async function joinScrim() {
     play.disabled = open.disabled = reset.disabled = join.disabled = true
-    join.textContent = 'Connecting…'
+    joinLabel.textContent = 'Connecting…'
     message.hidden = true
     soloAim = input.sampleAim()
     try {
@@ -230,7 +226,7 @@ async function start() {
       message.hidden = false
       message.textContent = invitesFromUrl ? 'This scrim is full, closed, or unreachable.' : 'Couldn’t connect to the scrim server.'
       play.disabled = open.disabled = reset.disabled = join.disabled = false
-      join.textContent = invitesFromUrl ? 'Join invite' : 'Online scrim'
+      joinLabel.textContent = invitesFromUrl ? 'Join invite' : 'Online scrim'
     }
   }
 
@@ -243,7 +239,7 @@ async function start() {
     shop.close()
     pause.hidden = false
     switchArena(solo)
-    join.textContent = invitesFromUrl ? 'Join invite' : 'Online scrim'
+    joinLabel.textContent = invitesFromUrl ? 'Join invite' : 'Online scrim'
     message.hidden = !disconnected
     message.textContent = 'Lost connection to the scrim.'
     play.focus()
@@ -304,8 +300,8 @@ async function start() {
   resize()
   hud.update()
   play.disabled = open.disabled = reset.disabled = join.disabled = false
-  play.textContent = 'Enter yard'
-  join.textContent = invitesFromUrl ? 'Join invite' : 'Online scrim'
+  playLabel.textContent = 'Enter yard'
+  joinLabel.textContent = invitesFromUrl ? 'Join invite' : 'Online scrim'
 
   let last = performance.now()
   let lastHud = last
@@ -352,7 +348,7 @@ async function start() {
 
 start().catch(error => {
   console.error(error)
-  play.textContent = 'Unavailable'
+  playLabel.textContent = 'Unavailable'
   message.hidden = false
   message.textContent = 'Could not initialize the 3D arena. A WebGL 2 browser is required.'
 })
