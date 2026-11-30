@@ -85,7 +85,7 @@ class DummyView {
   private readonly material = new MeshBasicMaterial()
 
   constructor(scene: Scene, private readonly target: TargetDummy) {
-    this.runner = new Runner(scene, target.behavior === 'drone' ? 0xd48370 : 0x84b9bd, target.behavior === 'drone')
+    this.runner = new Runner(scene, target.behavior === 'drone')
     const rail = new Mesh(box, barMaterial)
     rail.scale.set(0.64, 0.065, 0.02)
     this.fill = new Mesh(box, this.material)

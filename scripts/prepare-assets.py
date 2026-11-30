@@ -7,7 +7,7 @@ import struct
 from zipfile import ZipFile
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image
 
 QUAT = (0, 0, 0, 1)
 LOCOMOTION = ('Idle_Loop', 'Jog_Fwd_Loop', 'Jump_Start', 'Jump_Loop', 'Jump_Land', 'Death01', 'Hit_Chest', 'Sword_Attack')
@@ -71,67 +71,6 @@ def emit(path, doc, binary):
                      + struct.pack('<I4s', len(binary), b'BIN\0') + binary)
 
 
-def paint_flight_suit(image, doc, binary):
-    # Preserve facial detail from the source atlas and lay a flight suit over the body UV islands.
-    primitive = next(node['mesh'] for node in doc['nodes'] if node['name'] == 'Superhero_Female')
-    primitive = doc['meshes'][primitive]['primitives'][0]
-    attributes = primitive['attributes']
-    positions = np.array(read_floats(doc, binary, attributes['POSITION']))
-    uvs = np.array(read_floats(doc, binary, attributes['TEXCOORD_0'])) * (image.width - 1, image.height - 1)
-    accessor = doc['accessors'][primitive['indices']]
-    raw = view_data(doc, binary, accessor['bufferView'])
-    indices = np.frombuffer(raw, dtype={5123: '<u2', 5125: '<u4'}[accessor['componentType']],
-                            count=accessor['count'], offset=accessor.get('byteOffset', 0))
-    base = np.array(image)
-    suit = base.copy()
-    coverage = np.zeros(base.shape[:2], dtype=np.uint8)
-    for triangle in indices.reshape(-1, 3):
-        uv = uvs[triangle]
-        lower = np.maximum(0, np.floor(uv.min(axis=0)).astype(int))
-        upper = np.minimum((image.width - 1, image.height - 1), np.ceil(uv.max(axis=0)).astype(int))
-        yy, xx = np.mgrid[lower[1]:upper[1] + 1, lower[0]:upper[0] + 1]
-        (u0, v0), (u1, v1), (u2, v2) = uv
-        area = (v1 - v2) * (u0 - u2) + (u2 - u1) * (v0 - v2)
-        if abs(area) < 0.001:
-            continue
-        a = ((v1 - v2) * (xx - u2) + (u2 - u1) * (yy - v2)) / area
-        b = ((v2 - v0) * (xx - u2) + (u0 - u2) * (yy - v2)) / area
-        c = 1 - a - b
-        inside = (a >= -1e-5) & (b >= -1e-5) & (c >= -1e-5)
-        if not inside.any():
-            continue
-        pos = np.stack([a[inside], b[inside], c[inside]], axis=1) @ positions[triangle]
-        x, y, z = np.abs(pos[:, 0]), pos[:, 1], pos[:, 2]
-        px, py = xx[inside], yy[inside]
-        color = np.tile((63, 79, 98), (len(px), 1))
-        color[(y < 0.27) | (x > 0.67) | ((y > 0.78) & (y < 0.88))] = (39, 50, 64)
-        color[(y > 1.21) & (y < 1.48) & (x < 0.30)] = (177, 182, 184)
-        color[(y > 0.29) & (y < 0.45) & (z > 0.035)] = (146, 155, 164)
-        accent = ((x > 0.285) & (x < 0.395) & (y > 1.34)) | ((y > 0.17) & (y < 0.253))
-        accent |= (y > 1.20) & (y < 1.37) & (np.abs(z) > 0.085) & (x < 0.11)
-        color[accent] = (37, 176, 201)
-        source = base[py, px, :3]
-        detail = 0.82 + source.mean(axis=1) / 850
-        color = np.clip(color * detail[:, None], 0, 255).astype(np.uint8)
-        collar = np.clip((1.52 - y) / 0.027, 0, 1)
-        suit[py, px, :3] = (source * (1 - collar[:, None]) + color * collar[:, None]).astype(np.uint8)
-        coverage[py, px] = 255
-
-    # Pad UV edges to avoid skin-colored seams when the renderer samples smaller mip levels.
-    for _ in range(5):
-        expanded = np.asarray(Image.fromarray(coverage).filter(ImageFilter.MaxFilter(3)))
-        missing = (expanded > 0) & (coverage == 0)
-        for axis in (0, 1):
-            for offset in (-1, 1):
-                adjacent = np.roll(coverage, offset, axis=axis)
-                fill = missing & (adjacent > 0)
-                suit[fill] = np.roll(suit, offset, axis=axis)[fill]
-                missing &= ~fill
-        coverage = expanded.copy()
-        coverage[missing] = 0
-    return Image.fromarray(suit)
-
-
 def archive_model(archive, leaf, texture_size=512):
     filename = next(name for name in archive.namelist() if name.endswith('/' + leaf + '.gltf'))
     folder = PurePosixPath(filename).parent
@@ -156,8 +95,6 @@ def archive_model(archive, leaf, texture_size=512):
             uri = next(name for name in archive.namelist() if '/Textures/' in name and name.endswith('/' + original['uri']))
         img = Image.open(io.BytesIO(archive.read(uri))).convert('RGBA')
         img.thumbnail((texture_size, texture_size), Image.Resampling.LANCZOS)
-        if leaf == 'Superhero_Female_FullBody' and 'Female_Dark_BaseColor' in original['uri']:
-            img = paint_flight_suit(img, doc, binary)
         if leaf == 'Hair_SimpleParted' and img.mode == 'RGBA':
             rgb = img.convert('RGB').point(lambda pixel: min(255, int(pixel * 0.36)))
             rgb.putalpha(img.getchannel('A'))

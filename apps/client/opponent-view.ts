@@ -17,7 +17,7 @@ class OpponentView {
   private revision?: number
 
   constructor(scene: Scene, color: number) {
-    this.runner = new Runner(scene, color)
+    this.runner = new Runner(scene)
     const signal = new MeshBasicMaterial({ color })
     const border = new Mesh(glyph, backing)
     border.scale.setScalar(1.23)

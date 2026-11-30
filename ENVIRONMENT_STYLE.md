@@ -6,7 +6,7 @@ Build the pilot arena around three routes: open ground, banks and launch ramps, 
 
 - Use neutral concrete, chalky stone, muted steel, dusty earth, and dark recesses. Separate overlapping surfaces by value. Keep the sky pale blue and the shadows neutral.
 - Use one sun, restrained fill, and cached static shadows. Match haze to the sky and reserve stronger haze for the scenery beyond the arena. The palette and environment kit provide shared materials, batching, and lighting.
-- Use authored pilots and equipment with a shared cel-shading ramp. A soft contact shadow keeps each pilot grounded, and warm exhaust reads against the pale sky. The flight suit uses muted blue fabric with a seat-color panel.
+- Use authored pilots and equipment with a shared cel-shading ramp. A soft contact shadow keeps each pilot grounded, and warm exhaust reads against the pale sky. Keep the pilot's original base appearance.
 - Reserve saturated color for pilots, pickups, hazards, and combat feedback. Give pickups shape as well as color. Use sparse edge warnings and signs for routes that benefit from a label.
 
 ## Building a space

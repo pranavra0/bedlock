@@ -45,7 +45,7 @@ async function start() {
     true, undefined, { pilotTuning: rangeTuning })
   let arena = range
   let connection: MatchConnection | undefined
-  const runner = new Runner(scene, pilots[0].color)
+  const runner = new Runner(scene)
   const opponents = new OpponentViews(scene)
   const effects = new CombatView(scene, arena)
   const hud = new Hud(arena)
@@ -215,7 +215,7 @@ async function start() {
 
   const groundAt = (position: Vec3) => arena.groundPosition(position, 3.4)
 
-  function switchArena(next: CombatArena, color = pilots[0].color) {
+  function switchArena(next: CombatArena) {
     arena = next
     const online = Boolean(connection && !connection.isSolo)
     input.clear()
@@ -235,7 +235,6 @@ async function start() {
     skipElapsed = true
     events.length = 0
     runner.resetCombatPose()
-    runner.setColor(color)
     effects.setArena(next, next === range)
     hud.setArena(next, Boolean(connection))
     death.update(arena, false)
@@ -336,7 +335,7 @@ async function start() {
     return {
       ready(next) {
         const player = connection?.operators.find(actor => actor.id === next.id)
-        switchArena(next, pilots[player?.seat ?? 0].color)
+        switchArena(next)
         text(element('room-code'), 'Room ' + (connection?.code ?? ''))
         if (connection && !connection.isSolo) ready.focus()
       },

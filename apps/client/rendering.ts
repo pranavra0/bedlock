@@ -1,9 +1,8 @@
 import {
-  AnimationMixer, Box3, BufferAttribute, BufferGeometry, CircleGeometry, Color, ConeGeometry, DataTexture, DoubleSide, Group,
-  LoopOnce, MathUtils, Mesh, MeshBasicMaterial, MeshToonMaterial, Quaternion, Vector3,
+  AnimationMixer, Box3, BufferAttribute, BufferGeometry, CircleGeometry, ConeGeometry, DataTexture, DoubleSide, Group,
+  LoopOnce, MathUtils, Mesh, MeshBasicMaterial, Quaternion, Vector3,
   type AnimationAction, type Object3D, type Scene, type SkinnedMesh,
 } from 'three'
-import { droneMuzzle } from '../../packages/shared/combat/pilot'
 import type { PilotWeapon } from '../../packages/content/weapons/pilot'
 import type { Vec3 } from '../../packages/shared/movement/math'
 import { animationClips, model, weaponModel } from './assets/models'
@@ -22,7 +21,6 @@ const contactShape = new CircleGeometry(0.49, 20)
 contactShape.rotateX(-Math.PI / 2)
 const flameShape = new ConeGeometry(1, 1, 8)
 flameShape.translate(0, -0.5, 0)
-const tint = new Map<number, MeshToonMaterial>()
 const shadowFalloff = new Uint8Array(32 * 32 * 4)
 for (let index = 0; index < 32 * 32; index++) {
   const radius = Math.hypot((index % 32 - 15.5) / 15.5, (Math.floor(index / 32) - 15.5) / 15.5)
@@ -119,6 +117,7 @@ export class Runner {
   private readonly barrel = new Vector3()
   private readonly localVelocity = new Vector3()
   private readonly targetRotation = new Quaternion()
+  private readonly droneBank = new Quaternion()
   private readonly headPose = new Quaternion()
   private readonly spinePose = new Quaternion()
   private posed = false
@@ -129,6 +128,10 @@ export class Runner {
   private recoil = 0
   private reloadPose = 0
   private time = 0
+  private droneOrbit = 0
+  private dronePlaced = false
+  private droneBounce = 0
+  private droneBounceVelocity = 0
   private grounded?: boolean
   private alive = true
   private side = false
@@ -141,7 +144,7 @@ export class Runner {
   private readonly jetMaterial = new MeshBasicMaterial({ color: 0xffcb91, transparent: true, opacity: 0.8,
     depthWrite: false })
 
-  constructor(scene: Scene, color: number, private readonly companion = true) {
+  constructor(scene: Scene, private readonly companion = true) {
     this.head = this.pilot.getObjectByName('Head')!
     this.spine = this.pilot.getObjectByName('spine_01')!
     this.feet = ['foot_l', 'foot_r'].map(name => this.pilot.getObjectByName(name)!)
@@ -179,9 +182,9 @@ export class Runner {
       this.actions.set(name, action)
     }
     if (companion) this.droneMixer.clipAction(animationClips('drone').find(clip => clip.name === 'Idle')!).play()
-    this.droneModel.scale.setScalar(0.56)
+    this.droneModel.scale.setScalar(0.37)
     this.droneModel.rotation.y = Math.PI
-    this.droneModel.position.set(0, 0.22, 0.37)
+    this.droneModel.position.set(0, 0.16, 0.2)
     this.drone.add(this.droneModel, this.gun)
     this.gun.add(this.tool)
     if (companion) scene.add(this.drone)
@@ -193,30 +196,7 @@ export class Runner {
     })
     this.trail = new BladeTrail(scene)
     scene.add(this.shadow, this.body)
-    this.setColor(color)
     this.setWeapon('rifle')
-  }
-
-  setColor(color: number) {
-    this.pilot.traverse(node => {
-      if (!(node instanceof Mesh) || Array.isArray(node.material) || !node.material.name.match(/Superhero_Female/)) return
-      let material = tint.get(color)
-      if (!material) {
-        material = node.material.clone() as MeshToonMaterial
-        const accent = new Color(color).multiplyScalar(1.24)
-        material.onBeforeCompile = shader => {
-          shader.uniforms.flightAccent = { value: accent }
-          shader.fragmentShader = 'uniform vec3 flightAccent;\n' + shader.fragmentShader.replace('#include <map_fragment>', `
-            #include <map_fragment>
-            vec3 albedo = diffuseColor.rgb;
-            float mask = smoothstep(0.09, 0.20, min(albedo.g, albedo.b) - albedo.r * 2.8);
-            diffuseColor.rgb = mix(albedo, flightAccent * (0.52 + albedo.b), mask);
-          `)
-        }
-        tint.set(color, material)
-      }
-      node.material = material
-    })
   }
 
   setWeapon(id: PilotWeapon) {
@@ -253,6 +233,9 @@ export class Runner {
     this.gestureFor = this.blendFor = this.trailFor = this.recoil = this.reloadPose = this.yawOffset = this.hipYaw = this.lastHeight = 0
     this.posed = false
     this.alive = true
+    this.droneOrbit = 0
+    this.dronePlaced = false
+    this.droneBounce = this.droneBounceVelocity = 0
     this.lean.rotation.set(0, 0, 0)
     this.trail.idle()
   }
@@ -260,6 +243,7 @@ export class Runner {
   update(position: Vec3, pose: Pose, yaw: number, direction: Vec3, elapsed: number, alive: boolean,
     reloading: boolean, charging = false, ground?: Vec3) {
     const { grounded, velocity, boost, plunging, height } = pose
+    const landed = grounded && this.grounded === false
     this.time += elapsed
     this.blendFor = Math.max(0, this.blendFor - elapsed)
     this.gestureFor = Math.max(0, this.gestureFor - elapsed)
@@ -332,13 +316,39 @@ export class Runner {
     this.drone.visible = alive && this.companion
     if (!this.drone.visible) return
     this.droneMixer.update(elapsed)
-    this.barrel.copy(droneMuzzle(position, height, this.facing))
+    this.droneOrbit += elapsed * (1.15 + Math.min(speed * 0.2, 1.15) + (boosting ? 0.7 : 0))
+    const orbitSin = Math.sin(this.droneOrbit)
+    const orbitCos = Math.cos(this.droneOrbit)
+    const radiusX = 1.06 + Math.sin(this.droneOrbit * 1.7) * 0.16 + Math.min(speed * 0.035, 0.22)
+      + (boosting ? 0.12 : 0)
+    const radiusZ = 0.95 + Math.cos(this.droneOrbit * 1.3) * 0.12
+    this.barrel.set(position.x, position.y + height * 0.68, position.z)
+    this.aim.set(-this.facing.z, 0, this.facing.x)
+    const sideSway = MathUtils.clamp(-this.localVelocity.x * 0.06, -0.38, 0.38)
+    const forwardLag = MathUtils.clamp(this.localVelocity.z * 0.06, -0.42, 0.42)
+    this.barrel.addScaledVector(this.aim, orbitCos * radiusX + sideSway)
+    this.barrel.addScaledVector(this.facing, orbitSin * radiusZ + forwardLag)
+    this.barrel.y += Math.sin(this.droneOrbit * 2.1) * 0.2 + Math.sin(this.time * 3.7) * 0.08
+      + MathUtils.clamp(velocity.y * 0.025, -0.13, 0.16)
+    if (landed) this.droneBounceVelocity = -1.7
+    this.droneBounceVelocity += (-this.droneBounce * 46 - this.droneBounceVelocity * 12) * elapsed
+    this.droneBounce += this.droneBounceVelocity * elapsed
+    this.barrel.y += this.droneBounce
     this.aim.copy(direction)
     this.targetRotation.setFromUnitVectors(forward, this.aim)
-    this.drone.position.copy(this.barrel)
+    this.targetRotation.multiply(this.droneBank.setFromAxisAngle(forward,
+      MathUtils.clamp(-this.localVelocity.x * 0.025 + orbitCos * 0.12, -0.24, 0.24)))
+    if (!this.dronePlaced) {
+      this.drone.position.copy(this.barrel)
+      this.dronePlaced = true
+    } else {
+      this.drone.position.x = MathUtils.damp(this.drone.position.x, this.barrel.x, 8.5, elapsed)
+      this.drone.position.y = MathUtils.damp(this.drone.position.y, this.barrel.y, 8.5, elapsed)
+      this.drone.position.z = MathUtils.damp(this.drone.position.z, this.barrel.z, 8.5, elapsed)
+    }
     this.drone.quaternion.slerp(this.targetRotation, this.recoil > 0.05 ? 1 : 1 - Math.exp(-elapsed * 34))
-    this.droneModel.position.y = 0.23 + Math.sin(this.time * 4.1) * 0.034
-    this.droneModel.position.z = 0.35 + this.recoil * 0.35
+    this.droneModel.position.y = 0.16 + Math.sin(this.time * 4.1) * 0.028
+    this.droneModel.position.z = 0.2 + this.recoil * 0.25
     this.recoil = MathUtils.damp(this.recoil, 0, 20, elapsed)
     this.reloadPose = MathUtils.damp(this.reloadPose, reloading ? 0.28 : 0, 11, elapsed)
     this.gun.rotation.x = -this.reloadPose
