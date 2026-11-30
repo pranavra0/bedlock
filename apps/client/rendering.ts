@@ -243,7 +243,7 @@ export class Runner {
   setVisible(visible: boolean) { this.body.visible = visible }
 
   update(position: Vec3, pose: Pose, yaw: number, direction: Vec3, elapsed: number, alive: boolean,
-    reloading: boolean, charging = false, ground?: Vec3) {
+    reloading: boolean, charging = false, ground?: Vec3, aiming = false) {
     const { grounded, velocity, boost, plunging, height } = pose
     const landed = grounded && this.grounded === false
     this.time += elapsed
@@ -321,13 +321,14 @@ export class Runner {
     this.droneOrbit += elapsed * (1.15 + Math.min(speed * 0.2, 1.15) + (boosting ? 0.7 : 0))
     const orbitSin = Math.sin(this.droneOrbit)
     const orbitCos = Math.cos(this.droneOrbit)
-    const radiusX = 1.06 + Math.sin(this.droneOrbit * 1.7) * 0.16 + Math.min(speed * 0.035, 0.22)
-      + (boosting ? 0.12 : 0)
-    const radiusZ = 0.95 + Math.cos(this.droneOrbit * 1.3) * 0.12
+    const orbitScale = 1 - Number(aiming) * 0.86
+    const radiusX = (1.06 + Math.sin(this.droneOrbit * 1.7) * 0.16 + Math.min(speed * 0.035, 0.22)
+      + (boosting ? 0.12 : 0)) * orbitScale
+    const radiusZ = (0.95 + Math.cos(this.droneOrbit * 1.3) * 0.12) * orbitScale
     this.barrel.set(position.x, position.y + height * 0.68, position.z)
     this.aim.set(-this.facing.z, 0, this.facing.x)
-    const sideSway = MathUtils.clamp(-this.localVelocity.x * 0.06, -0.38, 0.38)
-    const forwardLag = MathUtils.clamp(this.localVelocity.z * 0.06, -0.42, 0.42)
+    const sideSway = MathUtils.clamp(-this.localVelocity.x * 0.06, -0.38, 0.38) * (1 - Number(aiming) * 0.9)
+    const forwardLag = MathUtils.clamp(this.localVelocity.z * 0.06, -0.42, 0.42) * (1 - Number(aiming) * 0.9)
     this.barrel.addScaledVector(this.aim, orbitCos * radiusX + sideSway)
     this.barrel.addScaledVector(this.facing, orbitSin * radiusZ + forwardLag)
     this.barrel.y += Math.sin(this.droneOrbit * 2.1) * 0.2 + Math.sin(this.time * 3.7) * 0.08
@@ -336,6 +337,8 @@ export class Runner {
     this.droneBounceVelocity += (-this.droneBounce * 46 - this.droneBounceVelocity * 12) * elapsed
     this.droneBounce += this.droneBounceVelocity * elapsed
     this.barrel.y += this.droneBounce
+    if (aiming) this.barrel.set(position.x + this.facing.x * 0.9, position.y + height * 0.68,
+      position.z + this.facing.z * 0.9)
     this.aim.copy(direction)
     this.targetRotation.setFromUnitVectors(forward, this.aim)
     this.targetRotation.multiply(this.droneBank.setFromAxisAngle(forward,
@@ -344,11 +347,13 @@ export class Runner {
       this.drone.position.copy(this.barrel)
       this.dronePlaced = true
     } else {
-      this.drone.position.x = MathUtils.damp(this.drone.position.x, this.barrel.x, 8.5, elapsed)
-      this.drone.position.y = MathUtils.damp(this.drone.position.y, this.barrel.y, 8.5, elapsed)
-      this.drone.position.z = MathUtils.damp(this.drone.position.z, this.barrel.z, 8.5, elapsed)
+      const followRate = aiming ? 24 : 8.5
+      this.drone.position.x = MathUtils.damp(this.drone.position.x, this.barrel.x, followRate, elapsed)
+      this.drone.position.y = MathUtils.damp(this.drone.position.y, this.barrel.y, followRate, elapsed)
+      this.drone.position.z = MathUtils.damp(this.drone.position.z, this.barrel.z, followRate, elapsed)
     }
     this.drone.quaternion.slerp(this.targetRotation, this.recoil > 0.05 ? 1 : 1 - Math.exp(-elapsed * 34))
+    this.droneModel.visible = !aiming
     this.droneModel.position.y = 0.16 + Math.sin(this.time * 4.1) * 0.028
     this.droneModel.position.z = 0.2 + this.recoil * 0.25
     this.recoil = MathUtils.damp(this.recoil, 0, 20, elapsed)

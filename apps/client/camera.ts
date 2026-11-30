@@ -5,6 +5,7 @@ import { facingOf } from '../../packages/shared/combat/aim'
 import { plus, scale, unit, vec } from '../../packages/shared/movement/math'
 import type { OperatorState } from '../../packages/shared/match/protocol'
 import type { Input } from './input'
+import type { PilotWeapon } from '../../packages/content/weapons/pilot'
 
 export class FollowCamera {
   readonly view = new PerspectiveCamera(70, 1, 0.09, 300)
@@ -29,7 +30,7 @@ export class FollowCamera {
     this.view.updateProjectionMatrix()
   }
 
-  update(position: Vec3, arena: CombatArena, input: Input, elapsed: number) {
+  update(position: Vec3, arena: CombatArena, input: Input, elapsed: number, weapon?: PilotWeapon) {
     const m = arena.movement
     if (arena.role === 'mech') {
       const facing = facingOf(input.yaw)
@@ -52,7 +53,8 @@ export class FollowCamera {
 
     const ads = arena.aimRig.ads
     const boost = MathUtils.clamp((length(flat(m.velocity)) - 7) * 0.58, 0, 7)
-    this.fovToward(this.fov + boost * (1 - ads) - 12 * ads, elapsed)
+    const aimedFov = weapon === 'precision' ? 22 : 52
+    this.fovToward(this.fov + boost * (1 - ads) + (aimedFov - this.fov) * ads, elapsed)
     return aim.direction
   }
 }

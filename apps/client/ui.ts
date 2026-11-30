@@ -15,6 +15,7 @@ export const text = (node: HTMLElement, value: string) => {
 
 export class Hud {
   private readonly reticle = element('reticle')
+  private readonly scope = element('sniper-scope')
   private readonly aimHud = element('aim-hud')
   private readonly health = element('health-fill')
   private readonly healthText = element('health-number')
@@ -33,11 +34,16 @@ export class Hud {
   private hurtUntil = 0
   private hitTime = 0
   private hitTotal = 0
+  private mech = false
+  private active = false
 
   constructor(private arena: CombatArena) {}
 
   visible(active: boolean, mech = false) {
+    this.active = active
+    this.mech = mech
     this.reticle.hidden = !active
+    this.scope.hidden = !active
     this.aimHud.hidden = !active
     element('pilot-combat-hud').hidden = mech
     element('mech-combat-hud').hidden = !mech
@@ -111,10 +117,15 @@ export class Hud {
     this.noticeUntil = now + 1100
   }
 
-  animate(now: number, fov: number, height: number, yaw: number, ads: boolean) {
+  animate(now: number, fov: number, height: number, yaw: number, ads: boolean, weapon: string) {
     const offset = this.arena.spread * height * 0.5 / Math.tan(fov * Math.PI / 360)
     this.reticle.style.setProperty('--spread', Math.max(4, offset).toFixed(1) + 'px')
     this.reticle.classList.toggle('ads', ads)
+    const scope = this.active && !this.mech && ads && weapon === 'precision'
+    const irons = this.active && !this.mech && ads && !scope
+    this.scope.hidden = !scope
+    this.reticle.classList.toggle('iron', irons)
+    this.reticle.classList.toggle('scoped', scope)
     this.hit.hidden = this.hitUntil <= now
     this.hurt.style.opacity = String(Math.max(0, (this.hurtUntil - now) / 365))
     this.notice.hidden = this.noticeUntil <= now

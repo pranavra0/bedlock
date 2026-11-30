@@ -218,11 +218,13 @@ export class CombatArena {
   setRole(role: 'pilot' | 'mech') {
     if (this.role === role) return
     this.role = role
+    if (role === 'mech') this.aim.ads = false
     this.movement.setProfile(role === 'mech' ? mechMovement : pilotMovement)
   }
 
   setAim(aim: AimInput) {
     this.aim = validateAim(aim)
+    if (this.role === 'mech') this.aim.ads = false
     this.aimRig.reset(this.aim.shoulder)
   }
 
@@ -272,6 +274,7 @@ export class CombatArena {
 
   advance(input: ArenaInput) {
     this.aim = validateAim(input.aim)
+    if (this.role === 'mech') this.aim.ads = false
     if (this.tick > this.fireAt + ticks(0.035)) this.recoil = Math.max(0, this.recoil - t.recoilRecovery * TICK)
     for (const target of this.targets) {
       if (target.health.dead && this.tick >= target.health.respawnAt) target.reset(this.tick)

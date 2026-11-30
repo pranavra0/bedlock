@@ -526,7 +526,8 @@ async function start() {
     const target = candidates.find(player => player.id === followed) ?? candidates[0]
     followed = target?.id
     spectating = target && (remote.find(player => player.id === target.id && player.health > 0) ?? target)
-    const aim = camera.update(rendered, arena, input, elapsed)
+    const weapon = activeSlot(arena.arsenal).weapon
+    const aim = camera.update(rendered, arena, input, elapsed, weapon)
     if (spectating) camera.spectate(spectating, arena, elapsed)
     const m = arena.movement
     const rocket = m.rocket
@@ -537,10 +538,10 @@ async function start() {
         maxHealth: arena.player.max }, elapsed)
     } else {
       runner.setVisible(true)
-      runner.setWeapon(activeSlot(arena.arsenal).weapon)
+      runner.setWeapon(weapon)
       runner.update(rendered, { height: m.height, velocity: m.velocity, grounded: m.grounded, boost: rocket.direction,
         plunging: rocket.plunge > 0 }, input.yaw, aim, elapsed, alive, arena.reloadRemaining > 0, arena.chargingMelee,
-      m.grounded ? rendered : groundAt(rendered))
+      m.grounded ? rendered : groundAt(rendered), input.aiming)
     }
     opponents.update(remote, camera.view.quaternion, elapsed, groundAt)
     effects.update(elapsed, camera.view.quaternion, blend)
@@ -581,7 +582,7 @@ async function start() {
     }
     death.update(arena, Boolean(live || boss || practice), live ? connection?.credits : undefined, deathKiller)
     pause.hidden = (input.locked || !death.panel.hidden) && priorStatus !== 'finished'
-    hud.animate(now, camera.view.fov, canvas.clientHeight, spectating?.aim.yaw ?? input.yaw, input.aiming)
+    hud.animate(now, camera.view.fov, canvas.clientHeight, spectating?.aim.yaw ?? input.yaw, input.aiming, weapon)
     audio.updateBoost(Boolean(input.locked && alive && rocket.boosting && !spectating && (live || practice)))
     if (now - lastHud > 42) {
       hud.update()
