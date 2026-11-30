@@ -1,6 +1,6 @@
 # Bedlock
 
-Protect your Patron, buy equipment, destroy rival Patrons, and become the last player standing.
+Bedlock is a third-person movement arena shooter. The current build is a two-minute pilot free-for-all set in an industrial graybox. [nuSPEC.md](nuSPEC.md) defines the upgrade economy and mech finale planned for the full game.
 
 ## Launch
 
@@ -11,42 +11,42 @@ npm ci
 npm run dev
 ```
 
-Open the URL Vite prints and select **Play**. A full match starts immediately against seven bots. Solo and **Practice** run in the browser without a game server.
+Open the URL Vite prints and select **Play** for a browser-only match against seven bots. **Settings** controls the seed, bot count, difficulty, and solo simulation speed. Press **Esc** to pause and **F3** to restart with the current settings.
 
-Use **Settings** to set a seed, bot count from one to seven, difficulty, or match speed. Speed changes take effect when you resume. Press **F3** or select **Restart** to start again with the current settings. Press **Esc** to pause a solo match and open the menu.
+- **WASD** to steer, **Space** to jump, and hold **Shift** to boost. Look up for more lift. Running into the labeled launch ramp while boosting carries speed into the air.
+- **Left mouse** fires the drone weapon and **right mouse** aims. Press **R** to reload. Walk over a weapon pickup with an empty secondary slot, press **E** to switch slots, and press **G** or **backtick** to drop the secondary. The weapon remains available to other pilots.
+- Tap **F** to slash. A slash in the air brakes momentum once per airtime. Hold **F** while airborne to plunge. Press **Tab** for the scoreboard and **C** to swap the camera shoulder.
+- Press **H** for movement telemetry, **F2** for bot debug, **M** to show bot routes while debug is active, and **F4** to watch a bot. Use **[** and **]** to cycle pilots.
 
-Press **F2** to see bot builds, intents, current targets, altitude, and navigation retries. Press **M** with bot debug enabled to see routes on the expanded map. Press **F4** to follow a bot and use **[** and **]** to cycle players. Press **F4** again to return to your player while alive.
+**Practice** opens the same arena with targets, labeled traversal obstacles, and a reset button. Use the pause menu to choose a secondary. Adjust gravity or thrust under **Settings → Pilot range tuning**. Choose **Training sandbox** in the pause menu for the original range and free loadouts.
 
 ## Multiplayer
 
-Run `npm run server` alongside Vite. Select **Multiplayer**, copy the invite, and share it with seven other players. Once all eight players select **Ready**, the eight-second countdown begins. Select **Enter match** to capture the mouse.
+Run `npm run server` alongside Vite and select **Multiplayer**. Copy the invite and share it with up to seven other people. When everyone in a room of at least two players selects **Ready**, the countdown starts. Select **Enter match** to capture the mouse. After the round, vote for a rematch.
 
 For LAN play, run `npm run dev -- --host` and open the client at the host's LAN address before copying the invite. The browser connects to the same hostname on port `2567`. Both ports must be reachable by the other players.
 
 ### Production
-
-To serve the built client and game from one process, run these commands and open `http://localhost:2567`.
 
 ```sh
 npm run build
 SERVE_CLIENT=1 npm run server
 ```
 
-You can also host `dist/` independently and run `npm run server` on a persistent Node host. Set `VITE_BEDLOCK_ENDPOINT` at build time to the public game server URL if it differs from the client hostname on port `2567`. The existing `VITE_SCRIM_ENDPOINT` setting remains supported. For HTTPS hosting, expose the game endpoint over HTTPS with WebSocket upgrades enabled. The game server accepts `HOST` and `PORT` overrides.
+Open `http://localhost:2567`. To host `dist/` separately, run the game server on a persistent Node host. Set `VITE_BEDLOCK_ENDPOINT` at build time if the game server URL differs from the client hostname on port `2567`. The existing `VITE_SCRIM_ENDPOINT` setting also works. For HTTPS, expose the game endpoint over HTTPS with WebSocket upgrades. The server accepts `HOST` and `PORT` overrides.
 
-## Match rules
+## Patron archive
 
-- Use the outer streets to reach a neighboring base, the service ramps and tunnels to reach neutral shops, or the roof approaches to contest Essence. Run onto a launch pad to gain height. Hold **Ctrl** or **X** and steer along a tram rail to grind across a gap. Press **Space** to jump off.
-- Your Patron pays 2 Souls per second and enables eight-second respawns. Neutral Soul and Essence deposits sit between bases. Two Relics appear in the center at minute four and every minute thereafter. Carried Relics drop on death. Souls, Essence, and equipment carry through a respawn.
-- Press **B** or **E** beside your base shop or a neutral shop to shop. Stand by your healing station to recover health after four seconds without taking damage. The base shop and healing station shut down when your Patron falls.
-- Patrons have 900 HP and are protected for the first 90 seconds. At 20 minutes, all surviving Patrons fall and the safe zone shrinks toward the center. At 30 minutes, remaining health plus shield decides the win, with kills and then faction order breaking an exact tie.
-- Hold **Tab** to inspect every faction's Patron status, kills, deaths, and gear. Press **M** to expand the map. After elimination, use **[** and **]** to switch between surviving players. When all remaining connected players vote for a rematch, a full room counts down again. A room with open seats returns to the lobby.
+The local Git tag `patron-v0.1` preserves commit `51cc47d` and its original launch and rules documentation. Append `?mode=patron` to the client URL to play Patron or open a scrim using the current build.
 
-## Practice and scrims
+## Migration checklist
 
-**Practice** opens the training range. Press **B** anywhere for free loadout changes and practice builds. Use **Reset practice** to reset the arena with your equipped gear. Shoot the stationary target, parry the sparring dummy with **F**, or follow the terraces to fight armed patrols. Tap **Q** for light melee or hold it for a charged strike. Press **H** to inspect speed, stamina, and movement state.
-
-**Scrim** opens the two-player training range. Share the scrim invite and select **Resume**. Both players retain free loadout changes and three-second respawns.
+- [x] P0 · Preserve the Patron baseline, switch the default routes to pilot play, and add a labeled movement and weapon range with tuning controls.
+- [x] P1 implementation · Share the rocket controller and drone, sword, and weapon simulation across the local and online FFA. Wire the graybox, bot routing and combat, respawns, HUD, results, practice, and restart.
+- [ ] P1 playtest · Tune movement, arena encounter frequency, and weapon handling through repeated human playtests.
+- [ ] P2 · Add chips, credits, death purchases, streaks, and supply capsules to the competitive round.
+- [ ] P3 · Add mech selection and transformation, boss combat and bot roles, and finale results.
+- [ ] P4–P6 · Replace placeholders with licensed assets, balance the complete loop, and verify release readiness.
 
 ## Verification
 
@@ -57,10 +57,8 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-`npm test` covers the movement controller and authoritative combat, economy, shops, respawns, traversal, victory, and rematches. It runs two complete seeded bot matches with the production match rules and checks an eight-client match at 120 ms simulated RTT.
+The unit tests cover pilot movement traces and replay, combat and pickup validation, seeded bot rounds, and Patron regressions. The Chromium playtest exercises solo Play, practice, online rounds and rematches at 120 ms simulated RTT, and the archived Patron and scrim routes.
 
-The Chromium playtest launches a full solo match, exercises debug viewing and restart settings, then verifies practice, scrim, and online multiplayer. The multiplayer test uses shorter timers to exercise sudden death and rematches.
+Set `BEDLOCK_PLAYTEST_DIR` to save Chromium screenshots and `BEDLOCK_PLAYTEST_QUALITY=high` to run the browser check on High. In a normal browser, append `?quality=medium` or `?quality=low` to reduce rendering cost.
 
-Use `COLYSEUS_LATENCY=120 npm run server` to simulate 120 ms RTT in a manual session. Set `BEDLOCK_PLAYTEST_DIR` to save Chromium screenshots and `BEDLOCK_PLAYTEST_QUALITY=high` to run the browser check on High. In a normal browser, use `?quality=medium` or `?quality=low` to reduce rendering cost.
-
-Both maps use the shared environment kit. Follow [ENVIRONMENT_STYLE.md](ENVIRONMENT_STYLE.md) when extending either map.
+The arenas use the shared environment kit described in [ENVIRONMENT_STYLE.md](ENVIRONMENT_STYLE.md).

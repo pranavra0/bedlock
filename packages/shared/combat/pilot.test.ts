@@ -1,0 +1,98 @@
+import RAPIER from '@dimforge/rapier3d-compat'
+import { afterEach, beforeAll, expect, it } from 'vitest'
+import { vec } from '../movement/math'
+import { createStage, type StageBox } from '../physics/stage'
+import { CombatArena, type ArenaInput, type CombatEvent } from './arena'
+import { droneMuzzle } from './pilot'
+import { ticks } from './rules'
+
+const arenas: CombatArena[] = []
+const floor: StageBox = { center: vec(0, -0.5), size: vec(150, 1, 150), tone: 'floor' }
+const idle: ArenaInput = {
+  movement: { wish: vec(), facing: vec(0, 0, -1), jump: false, dash: false, crouch: false },
+  aim: { yaw: 0, pitch: -0.033, shoulder: 1, ads: true },
+  combat: { fire: false, melee: false, meleePressed: false, reload: false, parry: false, abilities: [] },
+}
+
+beforeAll(async () => { await RAPIER.init() })
+afterEach(() => { for (const arena of arenas.splice(0)) arena.dispose() })
+
+function pilot(target = vec(0.65, 0, -8), obstacles: StageBox[] = [], start = vec(0, 0.018, 0)) {
+  const events: CombatEvent[] = []
+  const arena = new CombatArena(createStage([floor, ...obstacles]), start, [{ id: 'target', position: target }], [],
+    event => events.push(event), true, 42, { pilot: true })
+  arenas.push(arena)
+  const step = (combat: Partial<ArenaInput['combat']> = {}, count = 1, aim = idle.aim) => {
+    for (let index = 0; index < count; index++) arena.step({ ...idle, aim, combat: { ...idle.combat, ...combat } })
+  }
+  return { arena, events, step }
+}
+
+it('fires from the drone anchor and checks obstruction between pilot and muzzle', () => {
+  const good = pilot()
+  good.step({ fire: true })
+  const { movement } = good.arena
+  expect(good.arena.player.max).toBe(100)
+  expect(good.events).toContainEqual(expect.objectContaining({ type: 'shot',
+    from: droneMuzzle(movement.position, movement.height, idle.movement.facing) }))
+  expect(good.arena.targets[0].health.value).toBeLessThan(300)
+
+  const blocked = pilot(vec(0.65, 0, -8), [{ center: vec(0.51, 1.5, -0.13), size: vec(0.2, 3, 0.65), tone: 'wall' }])
+  blocked.step({ fire: true })
+  expect(blocked.events).toContainEqual(expect.objectContaining({ type: 'shot', surface: true }))
+  expect(blocked.arena.targets[0].health.value).toBe(300)
+})
+
+it('tracks independent ammunition, cancels reload when switching, and clears a dropped slot', () => {
+  const { arena, step } = pilot()
+  expect(arena.equipSecondary('smg')).toBe(true)
+  expect(arena.equipSecondary('shotgun')).toBe(false)
+  step({ fire: true })
+  step({ reload: true })
+  expect(arena.reloadRemaining).toBeGreaterThan(0)
+  step({ switchWeapon: true })
+  expect(arena.arsenal?.primary.reloadAt).toBe(0)
+  step({}, 12)
+  step({ fire: true })
+  expect(arena.ammo).toBe(31)
+  expect(arena.arsenal?.primary.ammo).toBe(23)
+  step({ reload: true })
+  step({}, ticks(1.5))
+  expect(arena.ammo).toBe(32)
+  step({ dropWeapon: true })
+  expect(arena.arsenal?.secondary).toBeUndefined()
+  expect(arena.ammo).toBe(23)
+})
+
+it('sweeps the sword, hits each victim once, and resolves one plunge on impact', () => {
+  const slash = pilot(vec(-0.42, 0, -1.65))
+  slash.step({ meleePressed: true })
+  expect(slash.arena.targets[0].health.value).toBe(270)
+  slash.step({ meleePressed: true })
+  expect(slash.arena.targets[0].health.value).toBe(270)
+
+  const plunge = pilot(vec(0.8, 0, 0), [], vec(0, 8, 0))
+  plunge.step({ meleePressed: true, melee: true })
+  plunge.step({ melee: true }, ticks(0.25) - 1)
+  expect(plunge.arena.chargingMelee).toBe(true)
+  plunge.step({ melee: true })
+  expect(plunge.arena.movement.mode).toBe('Plunge')
+  plunge.step({ melee: true }, 68)
+  expect(plunge.events.filter(event => event.type === 'melee' && event.heavy)).toHaveLength(1)
+  expect(plunge.arena.targets[0].health.value).toBeLessThan(270)
+  expect(plunge.arena.targets[0].health.value).toBeGreaterThanOrEqual(240)
+})
+
+it('sweeps a finite-speed rocket and caps direct damage at 55 including splash', () => {
+  const { arena, events, step } = pilot()
+  arena.equipSecondary('launcher')
+  step({ switchWeapon: true })
+  step({}, 12)
+  step({ fire: true })
+  expect(arena.arsenal?.projectiles).toHaveLength(1)
+  expect(arena.targets[0].health.value).toBe(300)
+  step({}, 35)
+  expect(arena.arsenal?.projectiles).toHaveLength(0)
+  expect(arena.targets[0].health.value).toBe(245)
+  expect(events.filter(event => event.type === 'area')).toHaveLength(1)
+})

@@ -3,6 +3,9 @@ import { combatTuning, ticks } from '../../packages/shared/combat/rules'
 import { ACTIVE_SLOTS } from '../../packages/shared/items/loadout'
 import { dot, flat, minus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { scrimSeats, type OperatorState } from '../../packages/shared/scrim/protocol'
+import { activeSlot } from '../../packages/shared/combat/pilot'
+import { pilotWeapons } from '../../packages/content/weapons/pilot'
+import { factions } from './environment/vesper'
 
 export function element<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T
@@ -85,10 +88,11 @@ export class Hud {
     this.match = match
     this.noticeUntil = this.hitUntil = this.hurtUntil = this.hitTime = this.hitTotal = 0
     this.deniedNotice = false
+    element('ability-bar').hidden = Boolean(arena.arsenal)
     element('range-score').hidden = online
     element('scrim-score').hidden = !online || match
     element('relay-score').hidden = !match
-    text(element('scoreboard-title'), match ? 'Match scoreboard' : online ? 'Scrim results' : 'Range results')
+    text(element('scoreboard-title'), match || online && arena.arsenal ? 'Match scoreboard' : online ? 'Scrim results' : 'Range results')
     this.update()
   }
 
@@ -105,9 +109,9 @@ export class Hud {
     }
     for (const [index, operator] of operators.entries()) {
       const row = body.rows[index]
-      const { marker, name, color } = scrimSeats[operator.seat]
+      const { marker, name, color } = (this.arena.arsenal ? factions : scrimSeats)[operator.seat]
       row.style.setProperty('--operator', '#' + color.toString(16))
-      text(row.cells[0], marker + ' ' + name + (operator.id === id ? ' · You' : ''))
+      text(row.cells[0], marker + ' ' + name + (operator.id === id ? ' · You' : operator.id.startsWith('bot-') ? ' · Bot' : ''))
       text(row.cells[1], String(operator.kills))
       text(row.cells[2], String(operator.deaths))
     }
@@ -165,6 +169,19 @@ export class Hud {
   update() {
     const a = this.arena
     const m = a.movement
+    const rocket = m.rocket
+    const arsenal = a.arsenal
+    const fuel = element('fuel')
+    fuel.hidden = !rocket
+    this.chargeList.hidden = Boolean(rocket)
+    const weapon = element('pilot-weapon')
+    weapon.hidden = !arsenal
+    if (rocket) element<HTMLMeterElement>('fuel-fill').value = rocket.fuel
+    if (arsenal) {
+      text(weapon, pilotWeapons[activeSlot(arsenal).weapon].name + (arsenal.secondary
+        ? arsenal.active === 'secondary' ? ' · E Rifle' : ' · E ' + pilotWeapons[arsenal.secondary.weapon].name : ''))
+    }
+    text(element('ammo-capacity'), ' / ' + (a.weapon?.magazine ?? combatTuning.magazine))
     this.health.style.scale = (a.player.value / a.player.max) + ' 1'
     this.shield.style.scale = Math.min(1, a.player.shield / a.player.max) + ' 1'
     text(this.healthText, `${Math.ceil(a.player.value)} / ${a.player.max}`)
@@ -172,10 +189,10 @@ export class Hud {
     text(this.ammo, String(a.ammo).padStart(2, '0'))
     this.ammo.classList.toggle('low', a.ammo <= 5)
     text(this.state, a.reloadRemaining ? 'Reloading · ' + a.reloadRemaining.toFixed(1) + ' s'
-      : a.chargingMelee ? 'Charging heavy melee'
+      : a.chargingMelee ? arsenal ? 'Plunge windup' : 'Charging heavy melee'
         : a.ammo === 0 ? 'R  Reload' : '')
     this.reload.hidden = !a.reloadRemaining
-    this.reload.style.scale = (1 - a.reloadRemaining / combatTuning.reloadTime) + ' 1'
+    this.reload.style.scale = (1 - a.reloadRemaining / (a.weapon?.reload ?? combatTuning.reloadTime)) + ' 1'
     text(this.parry, a.parrying ? 'Parrying' : a.parryRemaining ? 'Parry · ' + a.parryRemaining.toFixed(1) + ' s' : '')
     const attack = a.incomingMelee
     this.threat.hidden = !attack || a.player.dead
@@ -216,7 +233,8 @@ export class Hud {
       fill.style.scale = fraction + ' 1'
     }
     this.death.hidden = !a.player.dead || (this.match && !a.player.respawnAt)
-    if (a.player.dead) text(element('respawn-time'), a.respawnRemaining.toFixed(1) + ' s')
+    if (a.player.dead) text(element('respawn-time'), a.respawnRemaining.toFixed(1) + ' s'
+      + (a.killer === 'fall' ? ' · Fall' : a.killer === a.id ? ' · Self damage' : ''))
     text(element('stats-kills'), String(a.kills))
     text(element('stats-deaths'), String(a.deaths))
 
@@ -228,6 +246,7 @@ export class Hud {
     text(element('velocity'), [x, y, z].map(format).join(' / '))
     text(element('grounded'), m.grounded ? 'Yes' : 'No')
     text(element('mode'), a.effects.diving ? 'Slam' : a.effects.tether ? 'Grapple' : m.mode)
-    text(element('debug-stamina'), stamina)
+    text(element('debug-resource'), rocket ? 'Fuel' : 'Stamina')
+    text(element('debug-stamina'), rocket ? Math.round(rocket.fuel) + ' / 100' : stamina)
   }
 }

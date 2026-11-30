@@ -10,10 +10,12 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { chromium, type Page } from 'playwright'
 import { createServer as createVite } from 'vite'
 import { RelayMatch } from '../apps/server/match'
-import { RelayRoom, ScrimRoom } from '../apps/server/room'
+import { PilotFfa } from '../apps/server/ffa'
+import { PilotRoom, RelayRoom, ScrimRoom } from '../apps/server/room'
 import { vesperSeats } from '../packages/content/maps/vesper'
 import { facingOf } from '../packages/shared/combat/aim'
 import { MATCH_ROOM, matchRules } from '../packages/shared/match/protocol'
+import { FFA_ROOM, ffaRules } from '../packages/shared/match/ffa'
 import { vec } from '../packages/shared/movement/math'
 import { encodeInput, SCRIM_ROOM, type ScrimSnapshot } from '../packages/shared/scrim/protocol'
 
@@ -24,6 +26,10 @@ class BrowserRelayRoom extends RelayRoom {
       suddenDeath: 27, hardLimit: 49, finalRadius: 23, contraction: 9, stormDamage: 145,
     })
   }
+}
+
+class BrowserPilotRoom extends PilotRoom {
+  protected override createMatch() { return new PilotFfa({ ...ffaRules, countdown: 1, duration: 9 }) }
 }
 
 interface Pilot { room: Room; sequence: number; snapshot?: ScrimSnapshot }
@@ -51,6 +57,7 @@ const game = new Server({
 })
 game.define(MATCH_ROOM, BrowserRelayRoom)
 game.define(SCRIM_ROOM, ScrimRoom)
+game.define(FFA_ROOM, BrowserPilotRoom)
 await game.listen(0, '127.0.0.1')
 game.simulateLatency(120)
 const endpoint = 'http://127.0.0.1:' + (http.address() as AddressInfo).port
@@ -65,6 +72,7 @@ const browser = await chromium.launch({
 })
 const bots: Pilot[] = []
 let scrim: Room | undefined
+let flightPeer: Room | undefined
 let driving: ReturnType<typeof setInterval> | undefined
 let page: Page
 let releaseGreen = false
@@ -96,11 +104,109 @@ try {
   ` })
   const origin = 'http://127.0.0.1:' + (vite.httpServer!.address() as AddressInfo).port
   await page.goto(origin + '/?quality=' + quality)
-  await capture(page, 'main-menu')
+  await capture(page, 'pilot-menu')
   const gameRequests: string[] = []
   const trackGameRequest = (request: { url(): string }) => {
     if (request.url().startsWith(endpoint)) gameRequests.push(request.url())
   }
+  page.on('request', trackGameRequest)
+  await page.locator('#play').click()
+  await locked(page)
+  await waitText(page, '#pilot-rank', '/ 8')
+  await waitText(page, '#health-number', '100 / 100')
+  assert.equal(await page.locator('#relay-hud').isVisible(), false)
+  assert.equal(await page.locator('#ability-bar').isVisible(), false)
+  await page.keyboard.down('Tab')
+  try { assert.equal(await page.locator('#scrim-score th').filter({ hasText: '· Bot' }).count(), 7) }
+  finally { await page.keyboard.up('Tab') }
+  await capture(page, 'pilot-ffa')
+  await page.keyboard.press('F2')
+  await page.waitForFunction(() => document.querySelector('#bot-debug tbody')?.children.length === 7)
+  await page.keyboard.press('F4')
+  await page.waitForFunction(() => document.querySelector('#game')?.getAttribute('data-spectating') === 'true')
+  await page.keyboard.press('m')
+  await capture(page, 'pilot-bot-routes')
+  await page.evaluate(() => document.exitPointerLock())
+  await page.locator('#pause').waitFor()
+  await page.getByText('Settings', { exact: true }).click()
+  await page.locator('#solo-speed').selectOption('32')
+  await page.locator('#solo-seed').fill('44')
+  await page.locator('#restart-solo').click()
+  await locked(page)
+  await waitText(page, '#lobby-status', 'Free-for-all complete', 30000)
+  assert.equal(await page.locator('#lobby-roster li').count(), 8)
+  await capture(page, 'pilot-result')
+  await page.locator('#leave-scrim').click()
+
+  await page.locator('#practice').click()
+  await locked(page)
+  await page.keyboard.press('h')
+  await page.mouse.down()
+  try { await page.waitForFunction(() => Number(document.querySelector('#ammo')?.textContent) < 24) }
+  finally { await page.mouse.up() }
+  await page.keyboard.press('Space')
+  await page.keyboard.down('Shift')
+  try {
+    await waitText(page, '#mode', 'Boost')
+    await page.waitForFunction(() => (document.querySelector('#fuel-fill') as HTMLMeterElement).value < 82)
+    await capture(page, 'pilot-boost')
+  } finally { await page.keyboard.up('Shift') }
+  await page.keyboard.down('f')
+  try { await waitText(page, '#mode', 'Plunge') }
+  finally { await page.keyboard.up('f') }
+  await page.evaluate(() => document.exitPointerLock())
+  await page.locator('#practice-secondary').selectOption('launcher')
+  await page.locator('#reset-range').click()
+  await page.locator('#play').click()
+  await locked(page)
+  await page.keyboard.press('e')
+  await waitText(page, '#pilot-weapon', 'Rocket launcher')
+  await page.mouse.down()
+  try { await page.waitForFunction(() => Number(document.querySelector('#ammo')?.textContent) < 3) }
+  finally { await page.mouse.up() }
+  await page.keyboard.press('g')
+  await waitText(page, '#pilot-weapon', 'Rifle')
+  await page.evaluate(() => document.exitPointerLock())
+  await page.locator('#range-switch').click()
+  await page.locator('#open-shop').waitFor()
+  await page.locator('#leave-scrim').click()
+  assert.deepEqual(gameRequests, [])
+  page.off('request', trackGameRequest)
+  console.log('Chromium pilot solo, bots, results, boost, plunge, and practice weapons passed without a server connection.')
+
+  await page.locator('#join-match').click()
+  await waitText(page, '#lobby-status', '1 / 8')
+  const flightCode = (await page.locator('#room-code').innerText()).split(' ')[1]
+  flightPeer = await new Client(endpoint).joinById(flightCode)
+  let flightSnapshot: ScrimSnapshot | undefined
+  flightPeer.onMessage<ScrimSnapshot>('snapshot', snapshot => { flightSnapshot = snapshot })
+  flightPeer.send('ready')
+  await waitText(page, '#lobby-status', '2 / 8')
+  flightPeer.send('roundReady', true)
+  await page.locator('#round-ready').click()
+  await page.locator('#play').click()
+  await locked(page)
+  await page.waitForFunction(() => document.querySelector('#scrim-status')?.getAttribute('data-ready') === 'true')
+  await page.keyboard.down('Shift')
+  try {
+    await page.waitForFunction(() => (document.querySelector('#fuel-fill') as HTMLMeterElement).value < 90)
+    const active = flightSnapshot as ScrimSnapshot | undefined
+    assert.equal(active?.ffa?.status, 'live')
+    assert.ok((active?.operators.length ?? 0) === 2)
+    assert.ok(active?.self.movement.rocket)
+  } finally { await page.keyboard.up('Shift') }
+  await waitText(page, '#lobby-status', 'Free-for-all complete')
+  flightPeer.send('roundReady', true)
+  await page.locator('#round-ready').click()
+  await waitText(page, '#scrim-population', 'Round 2')
+  await page.locator('#leave-scrim').click()
+  await flightPeer.leave()
+  flightPeer = undefined
+  console.log('Chromium pilot multiplayer, fuel reconciliation and rematch passed at 120 ms simulated RTT.')
+
+  await page.evaluate(() => localStorage.removeItem('bedlock-solo'))
+  await page.goto(origin + '/?mode=patron&quality=' + quality)
+  await capture(page, 'patron-menu')
   page.on('request', trackGameRequest)
   await page.locator('#play').click()
   await locked(page)
@@ -297,7 +403,7 @@ try {
 } finally {
   clearInterval(driving)
   await browser.close()
-  await Promise.allSettled([...bots.map(bot => bot.room.leave()), scrim?.leave()])
+  await Promise.allSettled([...bots.map(bot => bot.room.leave()), scrim?.leave(), flightPeer?.leave()])
   await vite.close()
   await game.gracefullyShutdown(false)
 }

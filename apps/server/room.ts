@@ -1,7 +1,9 @@
 import { Room, type Client } from '@colyseus/core'
 import { vesperSeats } from '../../packages/content/maps/vesper'
+import { yardSeats } from '../../packages/content/maps/yard'
 import { SNAPSHOT_INTERVAL, scrimSeats } from '../../packages/shared/scrim/protocol'
 import { RelayMatch } from './match'
+import { PilotFfa } from './ffa'
 import { Scrim, type ArenaSession } from './scrim'
 
 abstract class ArenaRoom extends Room {
@@ -42,11 +44,8 @@ export class ScrimRoom extends ArenaRoom {
   protected readonly session = new Scrim()
 }
 
-export class RelayRoom extends ArenaRoom {
-  maxClients = vesperSeats.length
-  protected readonly session = this.createMatch()
-
-  protected createMatch() { return new RelayMatch() }
+abstract class MatchRoom extends ArenaRoom {
+  protected abstract override readonly session: ArenaSession & Pick<RelayMatch, 'status' | 'ready'>
 
   override onCreate() {
     super.onCreate()
@@ -71,4 +70,18 @@ export class RelayRoom extends ArenaRoom {
     if (lock) void this.lock()
     else if (this.clients.length < this.maxClients) void this.unlock()
   }
+}
+
+export class RelayRoom extends MatchRoom {
+  maxClients = vesperSeats.length
+  protected readonly session = this.createMatch()
+
+  protected createMatch() { return new RelayMatch() }
+}
+
+export class PilotRoom extends MatchRoom {
+  maxClients = yardSeats.length
+  protected readonly session = this.createMatch()
+
+  protected createMatch() { return new PilotFfa() }
 }

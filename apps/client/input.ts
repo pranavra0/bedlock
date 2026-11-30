@@ -17,6 +17,7 @@ export class Input {
   shoulder = 1
   locked = false
   aiming = false
+  pilot = false
   private readonly keys = new Set<string>()
   private jump = false
   private dash = false
@@ -25,6 +26,8 @@ export class Input {
   private reload = false
   private meleePressed = false
   private parry = false
+  private switchWeapon = false
+  private dropWeapon = false
   private readonly abilities = new Set<number>()
 
   constructor(
@@ -62,8 +65,13 @@ export class Input {
       if (event.code === 'Space') this.jump = true
       if (event.code.startsWith('Shift')) this.dash = true
       if (event.code === 'KeyR') this.reload = true
-      if (event.code === 'KeyQ') this.meleePressed = true
-      if (event.code === 'KeyF') this.parry = true
+      if (!this.pilot && event.code === 'KeyQ') this.meleePressed = true
+      if (event.code === 'KeyF') {
+        if (this.pilot) this.meleePressed = true
+        else this.parry = true
+      }
+      if (this.pilot && event.code === 'KeyE') this.switchWeapon = true
+      if (this.pilot && (event.code === 'KeyG' || event.code === 'Backquote')) this.dropWeapon = true
       if (/^Digit[1-3]$/.test(event.code)) this.abilities.add(Number(event.code.at(-1)) - 1)
       onShortcut(event.code)
     })
@@ -74,12 +82,15 @@ export class Input {
     const input = {
       fire: this.fireHeld || this.firePressed,
       reload: this.reload,
-      melee: this.keys.has('KeyQ'),
+      melee: this.keys.has(this.pilot ? 'KeyF' : 'KeyQ'),
       meleePressed: this.meleePressed,
       parry: this.parry,
       abilities: [...this.abilities],
+      switchWeapon: this.switchWeapon,
+      dropWeapon: this.dropWeapon,
     }
     this.firePressed = this.reload = this.meleePressed = this.parry = false
+    this.switchWeapon = this.dropWeapon = false
     this.abilities.clear()
     return input
   }
@@ -99,6 +110,7 @@ export class Input {
       jump: this.jump,
       jumpHeld: this.keys.has('Space'),
       dash: this.dash,
+      boost: this.pilot && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')),
       crouch: this.keys.has('ControlLeft') || this.keys.has('ControlRight') || this.keys.has('KeyX'),
     }
     this.jump = false
@@ -115,6 +127,7 @@ export class Input {
     this.jump = false
     this.dash = false
     this.fireHeld = this.firePressed = this.reload = this.meleePressed = this.parry = this.aiming = false
+    this.switchWeapon = this.dropWeapon = false
     this.abilities.clear()
   }
 }

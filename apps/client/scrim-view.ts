@@ -66,6 +66,7 @@ class OpponentView {
       this.runner.resetCombatPose()
     }
     this.runner.reload(operator.reloading)
+    this.runner.pilotWeapon = operator.weapon
     this.runner.update(position, operator, direction, elapsed, Infinity, alive, operator.parrying, operator.charging)
     this.marker.visible = alive
     this.marker.position.set(position.x, position.y + height + 0.49, position.z)

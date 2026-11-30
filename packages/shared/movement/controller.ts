@@ -2,6 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { dot, flat, length, minus, plus, reject, scale, unit, vec, type Vec3 } from './math'
 import { findRail, type Traversal } from './traversal'
 import { movementTuning, TICK } from './tuning'
+import type { pilotMovement } from './pilot'
 
 const down = vec(0, -1, 0)
 const up = vec(0, 1, 0)
@@ -15,6 +16,8 @@ export interface MovementInput {
   jumpHeld?: boolean
   dash: boolean
   crouch: boolean
+  boost?: boolean
+  pitch?: number
 }
 
 export interface MovementForces {
@@ -24,7 +27,17 @@ export interface MovementForces {
 }
 
 export type MovementMode = 'Idle' | 'Run' | 'Crouch' | 'Slide' | 'Jump' | 'Dash' | 'Air dash'
-  | 'Dash jump' | 'Double jump' | 'Wall jump' | 'Mantle' | 'Airborne' | 'Grind' | 'Launch'
+  | 'Dash jump' | 'Double jump' | 'Wall jump' | 'Mantle' | 'Airborne' | 'Grind' | 'Launch' | 'Boost' | 'Plunge'
+
+interface RocketState {
+  fuel: number
+  refuelIn: number
+  boosting: boolean
+  depleted: boolean
+  braked: boolean
+  plunge: number
+  recovery: number
+}
 
 export interface MovementState {
   position: Vec3
@@ -48,6 +61,7 @@ export interface MovementState {
   airMode: MovementMode
   lastWall: number | null
   lastWallNormal: Vec3 | null
+  rocket?: RocketState
   mantle: null | {
     start: Vec3
     midpoint: Vec3
@@ -74,6 +88,8 @@ export class MovementController {
   dashTimer = 0
   jumpCount = 0
   lastWallNormal: Vec3 | null = null
+  rocket?: RocketState
+  plunged = false
 
   readonly collider: RAPIER.Collider
   private readonly solver: RAPIER.KinematicCharacterController
@@ -96,7 +112,7 @@ export class MovementController {
   constructor(
     private readonly world: RAPIER.World,
     spawn: Vec3,
-    readonly tuning = movementTuning,
+    readonly tuning: typeof movementTuning & { rocket?: typeof pilotMovement.rocket } = movementTuning,
     private readonly traversal?: Traversal,
   ) {
     const t = tuning
@@ -133,6 +149,8 @@ export class MovementController {
     this.mantle = null
     this.mode = 'Idle'
     this.airMode = 'Airborne'
+    this.rocket = this.tuning.rocket && this.fullRocket()
+    this.plunged = false
     this.resetAirMoves()
   }
 
@@ -162,6 +180,11 @@ export class MovementController {
     this.surface = up
     this.sliding = false
     this.mantle = null
+    if (this.rocket) {
+      this.rocket.boosting = false
+      this.rocket.plunge = this.rocket.recovery = 0
+      this.plunged = false
+    }
   }
 
   impulse(velocity: Vec3) {
@@ -172,9 +195,28 @@ export class MovementController {
     }
   }
 
+  swordBrake() {
+    if (this.grounded || !this.rocket || this.rocket.braked || this.rocket.plunge > 0) return
+    this.rocket.braked = true
+    this.velocity = scale(this.velocity, this.tuning.rocket!.swordBrake)
+  }
+
+  startPlunge() {
+    const rocket = this.rocket
+    if (this.grounded || !rocket || rocket.plunge > 0 || rocket.recovery > 0) return false
+    rocket.plunge = this.tuning.rocket!.plungeSeconds
+    rocket.braked = true
+    this.velocity = scale(flat(this.velocity), 0.32)
+    return true
+  }
+
   step(input: MovementInput, forces: MovementForces = {}) {
     const t = this.tuning
     input = this.validatedInput(input)
+    if (t.rocket) {
+      this.stepRocket(input, forces.speedScale ?? 1, t.rocket)
+      return
+    }
     const previousVelocity = this.velocity
     this.regenerate()
     if (this.mantle) {
@@ -254,6 +296,91 @@ export class MovementController {
     this.mode = dashing ? this.dashMode : this.grounded ? this.groundMode() : this.airMode
   }
 
+  private fullRocket(): RocketState {
+    return { fuel: this.tuning.rocket!.capacity, refuelIn: 0, boosting: false, depleted: false,
+      braked: false, plunge: 0, recovery: 0 }
+  }
+
+  private stepRocket(input: MovementInput, speedScale: number, tuning: typeof pilotMovement.rocket) {
+    const rocket = this.rocket!
+    const before = this.velocity
+    this.plunged = false
+    rocket.recovery = Math.max(0, rocket.recovery - TICK)
+    const diving = rocket.plunge > 0
+    this.jumpBuffer = input.jump ? this.tuning.jumpBuffer : Math.max(0, this.jumpBuffer - TICK)
+    this.coyote = this.grounded ? this.tuning.coyoteTime : Math.max(0, this.coyote - TICK)
+    if (this.mantle || tuning.mantle && !diving && !this.grounded && this.jumpBuffer > 0 && this.tryMantle(input)) {
+      rocket.boosting = false
+      this.advanceMantle(before, input)
+      return
+    }
+    this.updateCrouch(tuning.slide && input.crouch)
+    if (!diving && rocket.recovery === 0 && this.jumpBuffer > 0) {
+      if (this.coyote > 0) this.launch(this.tuning.jumpHeight, 'Jump')
+      else if (tuning.wallJump) this.tryWallJump(input)
+    }
+
+    if (!input.boost) rocket.depleted = false
+    const fuelPerTick = tuning.consumption * TICK
+    rocket.boosting = Boolean(input.boost && !rocket.depleted && !diving && rocket.recovery === 0
+      && rocket.fuel + 1e-8 >= fuelPerTick)
+    const hasWish = length(input.wish) > 0
+    const steer = hasWish ? input.wish : input.facing
+    const tangent = unit(reject(steer, this.surface))
+    const pitch = input.pitch ?? 0
+    const ridingRamp = this.grounded && hasWish && tangent.y > 0.08 && pitch < 0.45
+    if (rocket.boosting) {
+      rocket.fuel = Math.max(0, rocket.fuel - fuelPerTick)
+      rocket.depleted = rocket.fuel + 1e-8 < fuelPerTick
+      rocket.refuelIn = tuning.refuelDelay
+      const lift = hasWish ? 0.46 : 0.78
+      const direction = ridingRamp ? tangent : unit(plus(steer, vec(0, Math.max(0.36, lift + pitch * 0.62))))
+      const horizontal = flat(direction)
+      const along = dot(flat(this.velocity), unit(horizontal))
+      const drive = Math.max(0, Math.min(1, (tuning.softSpeed - along) / 5))
+      const thrust = scale(plus(scale(horizontal, drive), vec(0, direction.y * (ridingRamp ? drive : 1))),
+        tuning.acceleration * TICK)
+      this.velocity = plus(this.velocity, ridingRamp ? reject(thrust, this.surface) : thrust)
+      if (this.grounded && !ridingRamp && this.velocity.y > 0.08) {
+        this.grounded = false
+        this.coyote = 0
+      }
+    } else {
+      rocket.refuelIn = Math.max(0, rocket.refuelIn - TICK)
+      if (rocket.refuelIn <= 1e-8) {
+        const rate = this.grounded ? tuning.groundRefuel : tuning.airRefuel
+        rocket.fuel = Math.min(tuning.capacity, rocket.fuel + rate * TICK)
+      }
+      if (!diving) {
+        if (this.grounded) this.accelerateOnGround(input.wish, speedScale, false)
+        else this.accelerateInAir(input.wish, speedScale)
+      }
+    }
+
+    if (!this.grounded) this.velocity = plus(this.velocity, vec(0, -this.tuning.gravity * TICK))
+    if (diving) this.velocity = { ...this.velocity, y: -tuning.plungeSpeed }
+    this.capSpeed(tuning.maxSpeed)
+    this.move(scale(this.velocity, TICK), this.grounded, this.grounded || this.velocity.y <= 0)
+    this.capSpeed(tuning.maxSpeed)
+    if (!this.grounded && this.coyote > 0 && this.velocity.y > 0 && rocket.boosting) this.airMode = 'Launch'
+    if (diving) {
+      rocket.plunge = Math.max(0, rocket.plunge - TICK)
+      if (this.grounded || rocket.plunge === 0) {
+        this.plunged = this.grounded
+        rocket.plunge = 0
+        rocket.recovery = tuning.recoverySeconds
+      }
+    }
+    if (this.grounded) rocket.braked = false
+    this.acceleration = scale(minus(this.velocity, before), 1 / TICK)
+    this.mode = rocket.plunge > 0 ? 'Plunge' : rocket.boosting ? 'Boost' : this.grounded ? this.groundMode() : this.airMode
+  }
+
+  private capSpeed(cap: number) {
+    const speed = length(this.velocity)
+    if (speed > cap) this.velocity = scale(this.velocity, cap / speed)
+  }
+
   private useTraversal(input: MovementInput, previousVelocity: Vec3) {
     const t = this.tuning
     const traversal = this.traversal!
@@ -309,6 +436,7 @@ export class MovementController {
       sliding: this.sliding, airDashUsed: this.airDashUsed, doubleJumpUsed: this.doubleJumpUsed,
       jumpCount: this.jumpCount, mode: this.mode, dashMode: this.dashMode, airMode: this.airMode,
       lastWall: this.lastWall, lastWallNormal: this.lastWallNormal && { ...this.lastWallNormal },
+      ...(this.rocket && { rocket: { ...this.rocket } }),
       mantle: this.mantle && {
         start: { ...this.mantle.start }, midpoint: { ...this.mantle.midpoint }, end: { ...this.mantle.end },
         elapsed: this.mantle.elapsed, duration: this.mantle.duration,
@@ -340,6 +468,8 @@ export class MovementController {
     this.airMode = state.airMode
     this.lastWall = state.lastWall
     this.lastWallNormal = state.lastWallNormal && { ...state.lastWallNormal }
+    this.rocket = t.rocket && (state.rocket ? { ...state.rocket } : this.fullRocket())
+    this.plunged = false
     this.mantle = state.mantle && {
       start: { ...state.mantle.start }, midpoint: { ...state.mantle.midpoint }, end: { ...state.mantle.end },
       elapsed: state.mantle.elapsed, duration: state.mantle.duration,
@@ -371,7 +501,8 @@ export class MovementController {
       wish: length(wish) > 1 ? unit(wish) : wish,
       facing: length(facing) ? facing : vec(0, 0, -1),
       jump: Boolean(input.jump), jumpHeld: Boolean(input.jumpHeld),
-      dash: Boolean(input.dash), crouch: Boolean(input.crouch),
+      dash: Boolean(input.dash), crouch: Boolean(input.crouch), boost: Boolean(input.boost),
+      pitch: Number.isFinite(input.pitch) ? Math.max(-1.25, Math.min(1.15, input.pitch!)) : 0,
     }
   }
 
@@ -562,7 +693,14 @@ export class MovementController {
       const hit = this.solver.computedCollision(i, this.contact)
       if (!hit) continue
       const normal = hit.normal1
-      if (normal.y >= this.walkableNormal) continue
+      if (normal.y >= this.walkableNormal) {
+        // The sweep already moves uphill along the bank. Carry that contact
+        // tangent into velocity so the ramp lip releases the pilot upward.
+        if (t.rocket && normal.y < 0.995 && dot(this.velocity, normal) < 0) {
+          this.velocity = reject(this.velocity, normal)
+        }
+        continue
+      }
       if (dot(this.velocity, normal) < 0) this.velocity = reject(this.velocity, normal)
     }
 

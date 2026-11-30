@@ -116,7 +116,7 @@ export class MatchHud {
     }))
   }
 
-  debug(state: MatchState) {
+  debug(state: Pick<MatchState, 'bots'>) {
     const now = performance.now()
     if (!state.bots || now < this.debugAt) return
     this.debugAt = now + 200

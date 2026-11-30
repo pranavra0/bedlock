@@ -1,4 +1,4 @@
-import { navigation, type Move } from '../../packages/content/maps/vesper-navigation'
+import { navigation as vesperNavigation, type Move, type NavigationNode } from '../../packages/content/maps/vesper-navigation'
 import type { CombatArena } from '../../packages/shared/combat/arena'
 import { flat, length, minus, plus, vec, type Vec3 } from '../../packages/shared/movement/math'
 
@@ -30,17 +30,18 @@ export function clearWalk(arena: CombatArena, from: Vec3, to: Vec3) {
   return true
 }
 
-function anchors(arena: CombatArena, position: Vec3) {
+function anchors(arena: CombatArena, position: Vec3, navigation: readonly NavigationNode[]) {
   return navigation.map((node, index) => ({ index,
     cost: length(flat(minus(node.position, position))) + Math.abs(node.position.y - position.y) * 5 }))
     .sort((a, b) => a.cost - b.cost).slice(0, 12)
     .filter(({ index }) => clearWalk(arena, position, navigation[index].position)).slice(0, 3)
 }
 
-export function findRoute(arena: CombatArena, from: Vec3, to: Vec3, blocked: ReadonlyMap<number, number>): RouteStep[] {
+export function findRoute(arena: CombatArena, from: Vec3, to: Vec3, blocked: ReadonlyMap<number, number>,
+  navigation: readonly NavigationNode[] = vesperNavigation): RouteStep[] {
   if (distance(from, to) < 15 && clearWalk(arena, from, to)) return [{ position: to, move: 'run', node: -1 }]
-  const sources = anchors(arena, from)
-  const destinations = anchors(arena, to)
+  const sources = anchors(arena, from, navigation)
+  const destinations = anchors(arena, to, navigation)
   const closest = (point: Vec3) => navigation.reduce((best, node, i) =>
     distance(node.position, point) < distance(navigation[best].position, point) ? i : best, 0)
   if (!sources.length) sources.push({ index: closest(from), cost: 0 })

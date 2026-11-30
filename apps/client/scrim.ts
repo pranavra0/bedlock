@@ -2,6 +2,8 @@ import type { Room } from '@colyseus/sdk'
 import { Vector3 } from 'three'
 import { vesperItems } from '../../packages/content/items/vesper'
 import { vesperBoxes, vesperSeats, vesperTraversal } from '../../packages/content/maps/vesper'
+import { yardBoxes, yardSeats } from '../../packages/content/maps/yard'
+import { FFA_ROOM, type FfaState } from '../../packages/shared/match/ffa'
 import { MATCH_ROOM, type MatchState, type SoloOptions } from '../../packages/shared/match/protocol'
 import { sandboxItems } from '../../packages/content/items/sandbox'
 import { playground } from '../../packages/content/maps/playground'
@@ -16,8 +18,9 @@ import {
   type InputCommand, type OperatorState, type ScrimEvent, type ScrimSnapshot,
 } from '../../packages/shared/scrim/protocol'
 import { RelayMatch } from '../server/match'
+import { PilotFfa } from '../server/ffa'
 
-export type OnlineMode = 'scrim' | 'match'
+export type OnlineMode = 'scrim' | 'match' | 'ffa'
 export type EventPhase = 'predicted' | 'confirmed' | 'remote'
 
 interface Handlers {
@@ -33,6 +36,7 @@ const predictedEvents = new Set<CombatEvent['type']>([
 
 export function predicts(event: CombatEvent) {
   return predictedEvents.has(event.type) && !(event.type === 'ability' && event.presentation === 'repair')
+    && !(event.type === 'area' && event.authoritative)
 }
 
 export class ScrimConnection {
@@ -48,7 +52,7 @@ export class ScrimConnection {
   private leaving = false
   private readonly shops = new Map<number, (result: ShopResult) => void>()
   private startupTimer?: number
-  private local?: RelayMatch
+  private local?: RelayMatch | PilotFfa
   private debug = false
   speed = 1
   private readonly correction = new Vector3()
@@ -56,6 +60,7 @@ export class ScrimConnection {
   rtt?: number
   operators: OperatorState[] = []
   match?: MatchState
+  ffa?: FfaState
 
   private constructor(private readonly handlers: Handlers, readonly mode: OnlineMode, private readonly room?: Room) {
     if (!room) return
@@ -75,7 +80,7 @@ export class ScrimConnection {
   static async connect(endpoint: string, invite: string | null, handlers: Handlers, mode: OnlineMode = 'scrim') {
     const { Client } = await import('@colyseus/sdk')
     const client = new Client(endpoint)
-    const name = mode === 'match' ? MATCH_ROOM : SCRIM_ROOM
+    const name = mode === 'ffa' ? FFA_ROOM : mode === 'match' ? MATCH_ROOM : SCRIM_ROOM
     const room = invite ? await client.joinById(invite) : await client.joinOrCreate(name)
     if (room.name !== name) {
       await room.leave()
@@ -84,7 +89,7 @@ export class ScrimConnection {
     return new ScrimConnection(handlers, mode, room)
   }
 
-  static solo(handlers: Handlers) { return new ScrimConnection(handlers, 'match') }
+  static solo(handlers: Handlers, mode: 'match' | 'ffa' = 'ffa') { return new ScrimConnection(handlers, mode) }
 
   get isSolo() { return !this.room }
   get id() { return this.room?.sessionId ?? 'local' }
@@ -94,7 +99,8 @@ export class ScrimConnection {
     if (!this.isSolo) return
     this.cancelShops('Match restarted.')
     this.local?.dispose()
-    this.local = new RelayMatch(undefined, options, (this.match?.round ?? 0) + 1)
+    this.local = this.mode === 'ffa' ? new PilotFfa(undefined, options, (this.ffa?.round ?? 0) + 1)
+      : new RelayMatch(undefined, options, (this.match?.round ?? 0) + 1)
     this.local.debugBots = this.debug
     this.local.startSolo(this.id)
     this.receive(this.local.snapshots().get(this.id)!)
@@ -122,9 +128,11 @@ export class ScrimConnection {
   ready(value: boolean) { this.room?.send('roundReady', value) }
 
   step(input: ArenaInput, active: boolean) {
-    if (!this.arena || this.match && this.match.status !== 'live' || this.local && this.local.status !== 'live') return
-    if (!this.match || !this.arena.player.dead) {
+    const round = this.ffa ?? this.match
+    if (!this.arena || round && round.status !== 'live' || this.local && this.local.status !== 'live') return
+    if (!round || !this.arena.player.dead) {
       const command = encodeInput(++this.sequence, this.operators.length > 1 ? this.viewTick : 0, input, active)
+      if (this.ffa) command.revision = this.arena.revision
       this.pending.push(command)
       if (this.pending.length > 120) this.pending.shift()
       if (this.local) this.local.input(this.id, command)
@@ -194,6 +202,10 @@ export class ScrimConnection {
         ...a,
         position: plus(a.position, scale(minus(b.position, a.position), fraction)),
         velocity: plus(a.velocity, scale(minus(b.velocity, a.velocity), fraction)),
+        ...(a.rockets?.length && { rockets: a.rockets.map(rocket => {
+          const next = b.rockets?.find(candidate => candidate.id === rocket.id)
+          return next ? { ...rocket, position: plus(rocket.position, scale(minus(next.position, rocket.position), fraction)) } : rocket
+        }) }),
         aim: { ...a.aim, yaw: a.aim.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * fraction,
           pitch: a.aim.pitch + (b.aim.pitch - a.aim.pitch) * fraction },
       }
@@ -201,7 +213,7 @@ export class ScrimConnection {
   }
 
   private receive(snapshot: ScrimSnapshot) {
-    const roundChanged = snapshot.match?.round !== this.match?.round
+    const roundChanged = (snapshot.ffa ?? snapshot.match)?.round !== (this.ffa ?? this.match)?.round
     const resetTick = this.isSolo && roundChanged
     if (this.leaving || (!resetTick && snapshot.tick <= (this.frames.at(-1)?.tick ?? -1))) return
     if (roundChanged) {
@@ -209,6 +221,7 @@ export class ScrimConnection {
       this.viewTick = 0
     }
     this.match = snapshot.match
+    this.ffa = snapshot.ffa
     this.receivedAt = performance.now()
     this.operators = snapshot.operators
     this.frames.push({ tick: snapshot.tick, operators: snapshot.operators })
@@ -219,10 +232,12 @@ export class ScrimConnection {
       if (!local) return
       window.clearTimeout(this.startupTimer)
       const relay = this.mode === 'match'
-      const { spawn, yaw } = (relay ? vesperSeats : scrimSeats)[local.seat]
-      this.arena = new CombatArena(createStage(relay ? vesperBoxes : playground), spawn, [], relay ? vesperItems : sandboxItems, event => {
+      const pilot = this.mode === 'ffa'
+      const { spawn, yaw } = (pilot ? yardSeats : relay ? vesperSeats : scrimSeats)[local.seat]
+      this.arena = new CombatArena(createStage(pilot ? yardBoxes : relay ? vesperBoxes : playground), spawn, [],
+        pilot ? [] : relay ? vesperItems : sandboxItems, event => {
         if (!this.replaying && predicts(event)) this.handlers.event(event, 'predicted', this.id)
-      }, !relay, undefined, { id: this.id, spawnYaw: yaw, spawnPitch: SCRIM_SPAWN_PITCH,
+      }, !relay && !pilot, undefined, { id: this.id, spawnYaw: yaw, spawnPitch: SCRIM_SPAWN_PITCH, pilot,
         traversal: relay ? vesperTraversal : undefined,
         repairPatron: relay ? () => 'Waiting for the armory relay.' : undefined })
     }
@@ -231,8 +246,11 @@ export class ScrimConnection {
     this.arena.restore(snapshot.self)
     while (this.pending.length && this.pending[0].sequence <= snapshot.ack) this.pending.shift()
     this.replaying = true
-    if (!this.match || (this.match.status === 'live' && !this.arena.player.dead)) {
-      for (const command of this.pending) this.predict(command)
+    const round = this.ffa ?? this.match
+    if (!round || round.status === 'live' && !this.arena.player.dead) {
+      for (const command of this.pending) {
+        if (command.revision === undefined || command.revision === this.arena.revision) this.predict(command)
+      }
     }
     this.replaying = false
     const difference = minus(before, this.arena.movement.position)

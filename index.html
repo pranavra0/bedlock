@@ -53,7 +53,7 @@
         <dl>
           <div class="speed"><dt>Speed</dt><dd><span id="speed">0.0</span> <small>m/s</small></dd></div>
           <div><dt>Velocity XYZ</dt><dd id="velocity">0.0 / 0.0 / 0.0</dd></div>
-          <div><dt>Stamina</dt><dd id="debug-stamina">3 / 3</dd></div>
+          <div><dt id="debug-resource">Stamina</dt><dd id="debug-stamina">3 / 3</dd></div>
           <div><dt>Grounded</dt><dd id="grounded">Yes</dd></div>
           <div><dt>Mode</dt><dd id="mode">Idle</dd></div>
         </dl>
@@ -101,8 +101,12 @@
         <div class="launch-actions">
           <button id="restart-solo" type="button" class="subtle" hidden>Restart</button>
           <button id="reset-range" type="button" class="subtle" disabled hidden>Reset practice</button>
+          <button id="range-switch" type="button" class="subtle" hidden>Training sandbox</button>
           <button id="leave-scrim" type="button" class="subtle" hidden>Leave scrim</button>
         </div>
+        <label id="practice-weapon" hidden>Practice secondary
+          <select id="practice-secondary"><option value="">Empty</option></select>
+        </label>
         <details>
           <summary>Settings</summary>
           <fieldset id="solo-settings">
@@ -114,6 +118,13 @@
             <label class="check"><input id="solo-debug" type="checkbox" /> Bot debug <kbd>F2</kbd></label>
             <p>Seed, bots, and difficulty apply on restart.</p>
           </fieldset>
+          <fieldset id="pilot-tuning" hidden>
+            <legend>Pilot range tuning</legend>
+            <label for="pilot-gravity">Gravity <output id="pilot-gravity-value" for="pilot-gravity">12 m/s²</output></label>
+            <input id="pilot-gravity" type="range" min="8" max="20" step="1" value="12" />
+            <label for="pilot-thrust">Boost acceleration <output id="pilot-thrust-value" for="pilot-thrust">34 m/s²</output></label>
+            <input id="pilot-thrust" type="range" min="26" max="46" step="1" value="34" />
+          </fieldset>
           <label for="sensitivity">Mouse sensitivity <output id="sensitivity-value" for="sensitivity">1.0×</output></label>
           <input id="sensitivity" type="range" min="0.3" max="2.5" step="0.1" value="1" />
           <label for="fov">Field of view <output id="fov-value" for="fov">70°</output></label>
@@ -124,7 +135,14 @@
         </details>
         <details>
           <summary>Controls</summary>
-          <div class="controls">
+          <div id="pilot-controls" class="controls" hidden>
+            <span><kbd>WASD</kbd> Move</span><span><kbd>Space</kbd> Jump</span><span><kbd>Shift</kbd> Boost</span>
+            <span><kbd>LMB</kbd> Fire</span><span><kbd>RMB</kbd> Aim</span><span><kbd>R</kbd> Reload</span>
+            <span><kbd>F</kbd> Slash / hold in air to plunge</span><span><kbd>E</kbd> Switch weapon</span><span><kbd>G</kbd> Drop weapon</span>
+            <span><kbd>C</kbd> Shoulder</span><span><kbd>Tab</kbd> Scoreboard</span><span><kbd>Esc</kbd> Menu</span>
+            <span><kbd>H</kbd> Movement</span><span><kbd>F2</kbd> Bot debug</span><span><kbd>F3</kbd> Restart solo</span>
+          </div>
+          <div id="legacy-controls" class="controls">
             <span><kbd>WASD</kbd> Move</span><span><kbd>Space</kbd> Jump / mantle</span>
             <span><kbd>Shift</kbd> Dash</span><span><kbd>Ctrl</kbd><kbd>X</kbd> Slide</span>
             <span><kbd>LMB</kbd> Fire</span><span><kbd>RMB</kbd> Aim</span>
@@ -138,6 +156,9 @@
         </details>
       </section>
 
+      <section id="pilot-round" class="panel" aria-label="Round status" hidden>
+        <span>Free-for-all</span><time id="pilot-time"></time><span id="pilot-rank"></span>
+      </section>
       <section id="relay-hud" aria-label="Match status" hidden>
         <div id="world-labels" aria-hidden="true"></div>
         <div class="relay-header panel">
@@ -183,10 +204,12 @@
       <section id="aim-hud" class="aim-hud" aria-label="Stamina and weapon" hidden>
         <span id="stamina-count" class="sr-only">Stamina 3 / 3</span>
         <div class="charges" id="charges" aria-hidden="true"></div>
+        <div id="fuel" hidden><label for="fuel-fill">Fuel</label><meter id="fuel-fill" max="100" low="20" optimum="100" value="100"></meter></div>
         <div class="ammo-rail" aria-label="Ammo">
-          <strong id="ammo">24</strong><span> / 24</span>
+          <strong id="ammo">24</strong><span id="ammo-capacity"> / 24</span>
           <i id="reload-progress" aria-hidden="true" hidden></i>
         </div>
+        <div id="pilot-weapon" hidden></div>
         <div id="weapon-state"></div>
         <div id="parry-state"></div>
         <div id="combat-notice" hidden></div>

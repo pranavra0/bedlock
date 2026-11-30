@@ -218,6 +218,15 @@ kbd {
   overflow: hidden;
 }
 .charge i { display: block; height: 100%; background: #e5eaea; transform-origin: left; }
+#fuel { display: flex; align-items: center; gap: .35rem; }
+#fuel-fill { width: 4.5rem; height: .48rem; }
+#pilot-weapon { font-size: .7rem; }
+#pilot-round { position: absolute; inset: var(--edge) auto auto var(--edge); display: flex; gap: .65rem; font: .8rem var(--ui); }
+#pilot-time { color: var(--accent); font-variant-numeric: tabular-nums; font-weight: 750; }
+#practice-weapon { display: flex; gap: .55rem; align-items: center; margin: .65rem 0; }
+[data-mode="ffa"] .telemetry { top: 4.25rem; }
+[data-mode="ffa"] .scoreboard { width: min(25rem, calc(100% - 2rem)); }
+[data-spectating="true"] #aim-hud { visibility: hidden; }
 .ammo-rail { position: relative; padding: 0 .2rem 3px; color: #e9efef; }
 #ammo { color: var(--paper); font-size: .9375rem; }
 #ammo.low { color: #ffad90; }

@@ -1,0 +1,103 @@
+import RAPIER from '@dimforge/rapier3d-compat'
+import { afterEach, beforeAll, expect, it } from 'vitest'
+import { yardBoxes } from '../../content/maps/yard'
+import { createStage } from '../physics/stage'
+import { MovementController, type MovementInput } from './controller'
+import { flat, length, vec } from './math'
+import { pilotMovement } from './pilot'
+
+const worlds: RAPIER.World[] = []
+const forward = vec(0, 0, -1)
+const idle = { wish: vec(), facing: forward, jump: false, dash: false, crouch: false }
+
+beforeAll(async () => { await RAPIER.init() })
+afterEach(() => { for (const world of worlds.splice(0)) world.free() })
+
+function pilot(position = vec(5, 0.018, 36)) {
+  const world = createStage(yardBoxes)
+  worlds.push(world)
+  return new MovementController(world, position, pilotMovement)
+}
+
+function step(controller: MovementController, count: number, change: Partial<MovementInput> = {}) {
+  for (let tick = 0; tick < count; tick++) controller.step({ ...idle, ...change })
+}
+
+it('runs at eight meters per second and jumps about two meters without dash or a second jump', () => {
+  const controller = pilot()
+  step(controller, 16, { wish: vec(1) })
+  expect(length(flat(controller.velocity))).toBeCloseTo(8)
+  step(controller, 1, { jump: true, dash: true })
+  expect(controller.velocity.y).toBeCloseTo(6.8)
+  const floor = controller.position.y
+  step(controller, 15, { jump: true, dash: true })
+  expect(controller.velocity.y).toBeCloseTo(3.8)
+  step(controller, 19)
+  expect(controller.position.y - floor).toBeCloseTo(1.87, 1)
+  expect(controller.rocket?.fuel).toBe(100)
+})
+
+it('drains on accepted ticks, waits before refueling, and rearms after release', () => {
+  const controller = pilot(vec(0, 30, 22))
+  step(controller, 150, { boost: true })
+  expect(controller.rocket?.fuel).toBeCloseTo(0)
+  expect(controller.rocket?.depleted).toBe(true)
+  expect(length(controller.velocity)).toBeLessThanOrEqual(42.000001)
+  step(controller, 29, { boost: true })
+  expect(controller.rocket?.fuel).toBeCloseTo(0)
+  step(controller, 11, { boost: true })
+  expect(controller.rocket?.boosting).toBe(false)
+  expect(controller.rocket?.fuel).toBeCloseTo(11 * 8 / 60)
+  step(controller, 1)
+  step(controller, 1, { boost: true, wish: vec(0, 0, 1) })
+  expect(controller.rocket?.boosting).toBe(true)
+  controller.reset(vec(0, 0.018, 24))
+  expect(controller.rocket).toMatchObject({ boosting: false, fuel: 100, plunge: 0 })
+})
+
+it('launches from the labeled ramp, climbs a wall, and can reverse in the air', () => {
+  const ramp = pilot(vec(31, 0.018, 25.5))
+  step(ramp, 8, { wish: forward })
+  let launched = false
+  for (let tick = 0; tick < 66; tick++) {
+    step(ramp, 1, { wish: forward, boost: true })
+    if (ramp.position.y >= 4 && !ramp.grounded && ramp.velocity.y > 3) launched = true
+  }
+  expect(launched).toBe(true)
+
+  const wall = pilot(vec(-33, 0.018, 25))
+  step(wall, 51, { wish: forward, boost: true, pitch: 1 })
+  expect(wall.position.y).toBeGreaterThan(4)
+  expect(wall.position.z).toBeGreaterThan(22.3)
+
+  const air = pilot(vec(4, 30, 24))
+  step(air, 27, { wish: forward, boost: true })
+  expect(air.velocity.z).toBeLessThan(-10)
+  step(air, 44, { wish: vec(0, 0, 1), boost: true })
+  expect(air.velocity.z).toBeGreaterThan(6)
+})
+
+it('replays fuel, sword brake and plunge state through the same fixed ticks', () => {
+  const original = pilot(vec(0, 12, 28))
+  step(original, 24, { wish: forward, boost: true })
+  const speed = length(original.velocity)
+  original.swordBrake()
+  expect(length(original.velocity)).toBeCloseTo(speed * 0.42)
+  original.swordBrake()
+  expect(length(original.velocity)).toBeCloseTo(speed * 0.42)
+  expect(original.startPlunge()).toBe(true)
+  const replay = pilot()
+  replay.restoreSnapshot(original.getSnapshot())
+  let impacts = 0
+  for (let tick = 0; tick < 72; tick++) {
+    step(original, 1, { boost: true })
+    step(replay, 1, { boost: true })
+    expect(original.getSnapshot()).toEqual(replay.getSnapshot())
+    if (original.plunged) {
+      impacts++
+      expect(original.grounded).toBe(true)
+      expect(original.rocket?.recovery).toBeGreaterThan(0)
+    }
+  }
+  expect(impacts).toBe(1)
+})

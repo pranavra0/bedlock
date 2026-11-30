@@ -1,4 +1,7 @@
 import type { MatchState } from '../match/protocol'
+import type { FfaState } from '../match/ffa'
+import type { PilotProjectile } from '../combat/pilot'
+import type { PilotWeapon } from '../../content/weapons/pilot'
 import type { AimInput } from '../combat/aim'
 import { facingOf, validateAim } from '../combat/aim'
 import type { ArenaInput, ArenaState, CombatEvent } from '../combat/arena'
@@ -27,14 +30,16 @@ export interface InputCommand {
   pitch: number
   shoulder: number
   buttons: number
+  revision?: number
 }
 
 const button = {
   active: 1 << 0, jump: 1 << 1, jumpHeld: 1 << 2, dash: 1 << 3, crouch: 1 << 4,
   ads: 1 << 5, fire: 1 << 6, reload: 1 << 7, melee: 1 << 8, meleePressed: 1 << 9, parry: 1 << 10,
-  ability1: 1 << 11,
+  ability1: 1 << 11, boost: 1 << (11 + ACTIVE_SLOTS), switchWeapon: 1 << (12 + ACTIVE_SLOTS),
+  dropWeapon: 1 << (13 + ACTIVE_SLOTS),
 }
-const maxButtons = (button.ability1 << ACTIVE_SLOTS) - 1
+const maxButtons = (button.dropWeapon << 1) - 1
 
 export function encodeInput(sequence: number, viewTick: number, input: ArenaInput, active: boolean): InputCommand {
   const { movement, combat, aim } = input
@@ -42,7 +47,8 @@ export function encodeInput(sequence: number, viewTick: number, input: ArenaInpu
   if (active) {
     buttons = button.active
     const flags = { ...movement, ...combat, ads: aim.ads }
-    for (const key of ['jump', 'jumpHeld', 'dash', 'crouch', 'ads', 'fire', 'reload', 'melee', 'meleePressed', 'parry'] as const) {
+    for (const key of ['jump', 'jumpHeld', 'dash', 'crouch', 'ads', 'fire', 'reload', 'melee', 'meleePressed', 'parry',
+      'boost', 'switchWeapon', 'dropWeapon'] as const) {
       if (flags[key]) buttons |= button[key]
     }
     for (const slot of combat.abilities) buttons |= button.ability1 << slot
@@ -57,13 +63,14 @@ const integer = (value: unknown): value is number => finite(value) && Number.isS
 
 export function validateInput(value: unknown): InputCommand | undefined {
   if (!record(value)) return
-  const { sequence, viewTick, moveX, moveZ, yaw, pitch, shoulder, buttons } = value
+  const { sequence, viewTick, moveX, moveZ, yaw, pitch, shoulder, buttons, revision } = value
   if (!integer(sequence) || sequence < 1 || !finite(viewTick) || viewTick < 0
     || !finite(moveX) || !finite(moveZ) || !finite(yaw) || !finite(pitch) || !finite(shoulder)
-    || !integer(buttons) || buttons < 0 || buttons > maxButtons) return
+    || !integer(buttons) || buttons < 0 || buttons > maxButtons
+    || revision !== undefined && (!integer(revision) || revision < 0)) return
   const aim = validateAim({ yaw, pitch, shoulder, ads: false })
   return { sequence, viewTick, moveX: clamp(moveX, -1, 1), moveZ: clamp(moveZ, -1, 1),
-    yaw: aim.yaw, pitch: aim.pitch, shoulder: aim.shoulder, buttons }
+    yaw: aim.yaw, pitch: aim.pitch, shoulder: aim.shoulder, buttons, ...(revision !== undefined && { revision }) }
 }
 
 export function decodeInput(command: InputCommand, hold = false): ArenaInput & { active: boolean } {
@@ -75,11 +82,12 @@ export function decodeInput(command: InputCommand, hold = false): ArenaInput & {
     movement: {
       wish: active ? vec(command.moveX, 0, command.moveZ) : vec(),
       facing: facingOf(command.yaw), jump: edge(button.jump), jumpHeld: pressed(button.jumpHeld),
-      dash: edge(button.dash), crouch: pressed(button.crouch),
+      dash: edge(button.dash), crouch: pressed(button.crouch), boost: pressed(button.boost),
     },
     combat: {
       fire: edge(button.fire), reload: edge(button.reload), melee: pressed(button.melee),
       meleePressed: edge(button.meleePressed), parry: edge(button.parry),
+      switchWeapon: edge(button.switchWeapon), dropWeapon: edge(button.dropWeapon),
       abilities: Array.from({ length: ACTIVE_SLOTS }, (_, slot) => slot).filter(slot => edge(button.ability1 << slot)),
     },
     aim: { yaw: command.yaw, pitch: command.pitch, shoulder: command.shoulder, ads: pressed(button.ads) },
@@ -132,6 +140,8 @@ export interface OperatorState {
   equipment: readonly string[]
   kills: number
   deaths: number
+  weapon?: PilotWeapon
+  rockets?: readonly PilotProjectile[]
 }
 
 export interface ScrimEvent { owner: string; tick: number; event: CombatEvent }
@@ -144,4 +154,5 @@ export interface ScrimSnapshot {
   events: ScrimEvent[]
   shop: ShopReply[]
   match?: MatchState
+  ffa?: FfaState
 }

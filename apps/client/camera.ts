@@ -35,7 +35,7 @@ export class FollowCamera {
     const aim = arena.aimRig.pose(m, position, input.sampleAim(), arena.recoil)
     this.view.position.copy(aim.origin)
     this.view.lookAt(this.lookAt.copy(aim.origin).add(aim.direction))
-    if (this.recoil) this.view.rotateZ(-arena.recoil * 0.28)
+    if (this.recoil && !arena.arsenal) this.view.rotateZ(-arena.recoil * 0.28)
 
     const ads = arena.aimRig.ads
     const boost = MathUtils.clamp((length(flat(m.velocity)) - 7) * 0.58, 0, 7)

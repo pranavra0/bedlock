@@ -7,6 +7,7 @@ import type { Vec3 } from '../../packages/shared/movement/math'
 import { clamp } from '../../packages/shared/combat/rules'
 import { minus, plus, scale } from '../../packages/shared/movement/math'
 import { createStage } from '../../packages/shared/physics/stage'
+import { activeSlot } from '../../packages/shared/combat/pilot'
 import {
   decodeInput, idleInput, MAX_REWIND_TICKS, SCRIM_SPAWN_PITCH, scrimSeats, validateInput, validateShop,
   type InputCommand, type OperatorState, type ScrimEvent, type ScrimSnapshot, type ShopReply, type ShopRequest,
@@ -37,6 +38,7 @@ interface SessionMap {
   boxes: StageBox[]
   items: readonly ItemDefinition[]
   sandbox: boolean
+  seed?: number
 }
 
 const practice: SessionMap = { seats: scrimSeats, boxes: playground, items: sandboxItems, sandbox: true }
@@ -60,7 +62,7 @@ export class ArenaSession {
     if (!this.map.seats[seat] || this.operators.has(id) || [...this.operators.values()].some(player => player.seat === seat)) return false
     const { spawn, yaw } = this.map.seats[seat]
     const arena = new CombatArena(createStage(this.map.boxes), spawn, [], this.map.items,
-      event => this.events.push({ owner: id, tick: this.tick, event }), this.map.sandbox, undefined, {
+      event => this.events.push({ owner: id, tick: this.tick, event }), this.map.sandbox, this.map.seed, {
         id, spawnYaw: yaw, spawnPitch: SCRIM_SPAWN_PITCH, ...this.arenaOptions(id, seat),
         opponents: () => [...this.operators.values()].map(operator => operator.arena).filter(other => other.id !== id),
         rewind: other => this.rewind(other, this.operators.get(id)?.lastInput.viewTick ?? 0),
@@ -87,7 +89,8 @@ export class ArenaSession {
   input(id: string, message: unknown) {
     const player = this.operators.get(id)
     const command = validateInput(message)
-    if (!this.canPlay() || !player || !command || command.sequence <= player.lastSequence || player.queue.length >= inputLimit) return false
+    if (!this.canPlay() || !player || !command || command.sequence <= player.lastSequence || player.queue.length >= inputLimit
+      || player.arena.arsenal && command.revision !== player.arena.revision) return false
     player.lastSequence = command.sequence
     player.queue.push(command)
     return true
@@ -114,8 +117,9 @@ export class ArenaSession {
         player.lastInput = command
         player.lastInputAt = this.tick
       }
-      const input = decodeInput(this.tick - player.lastInputAt <= inputHoldTicks ? player.lastInput
-        : idleInput(player.lastInput), !command)
+      const currentLife = !player.arena.arsenal || player.lastInput.revision === player.arena.revision
+      const input = decodeInput(currentLife && this.tick - player.lastInputAt <= inputHoldTicks ? player.lastInput
+        : idleInput(currentLife ? player.lastInput : player.arena.aimInput), !command)
       return { player, input }
     })
     const ready = turns.filter(({ player, input }) => {
@@ -138,6 +142,7 @@ export class ArenaSession {
       ready.push(...ready.splice(0, first))
     }
     for (const { player, input } of ready) player.arena.resolve(input.combat)
+    if (active) for (const { arena } of this.operators.values()) arena.advanceProjectiles()
     this.afterStep()
   }
 
@@ -152,6 +157,8 @@ export class ArenaSession {
       tether: arena.effects.tether, diving: arena.effects.diving,
       shield: arena.player.shield, revision: arena.revision, equipment: [...arena.loadout.owned],
       kills: arena.kills, deaths: arena.deaths,
+      ...(arena.arsenal && { weapon: activeSlot(arena.arsenal).weapon,
+        rockets: arena.arsenal.projectiles.map(rocket => ({ ...rocket })) }),
     }))
     const events = this.events
     this.events = []

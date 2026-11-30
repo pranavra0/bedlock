@@ -47,23 +47,23 @@ export class AimRig {
     this.ads = damp(this.ads, Number(input.ads), 12)
     this.shoulder = damp(this.shoulder, input.shoulder * (0.72 - this.ads * 0.15), 14)
     this.height = damp(this.height, movement.height * 0.83, 16)
-    const pose = this.boom(movement.position, input, recoil, movement.height)
+    const pose = this.boom(movement.position, input, recoil, movement.height, Boolean(movement.rocket))
     const available = movement.cameraDistance(pose.anchor, pose.axis, pose.desired)
     this.distance = Math.min(available, damp(this.distance, pose.desired, 11))
   }
 
   pose(movement: MovementController, position: Vec3, input: AimInput, recoil: number) {
-    const { anchor, axis, desired, direction } = this.boom(position, input, recoil, movement.height)
+    const { anchor, axis, desired, direction } = this.boom(position, input, recoil, movement.height, Boolean(movement.rocket))
     const distance = Math.min(this.distance, movement.cameraDistance(anchor, axis, desired))
     return { origin: plus(anchor, scale(axis, distance)), direction, facing: facingOf(input.yaw) }
   }
 
-  private boom(position: Vec3, { yaw, pitch }: AimInput, recoil: number, height: number) {
+  private boom(position: Vec3, { yaw, pitch }: AimInput, recoil: number, height: number, pilot: boolean) {
     const corrected = clamp(pitch + recoil, -1.25, 1.18)
     const direction = vec(-Math.sin(yaw) * Math.cos(corrected), Math.sin(corrected), -Math.cos(yaw) * Math.cos(corrected))
     const anchor = plus(position, vec(0, Math.min(this.height, height - 0.12)))
     const boom = plus(vec(Math.cos(yaw) * this.shoulder, 0.24, -Math.sin(yaw) * this.shoulder),
-      scale(direction, -(4.65 - this.ads * 1.3)))
+      scale(direction, -(4.65 - this.ads * 1.3 + (pilot ? 0.55 * (1 - this.ads) : 0))))
     return { anchor, axis: unit(boom), desired: Math.hypot(boom.x, boom.y, boom.z), direction }
   }
 }

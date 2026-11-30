@@ -7,6 +7,8 @@ import type { Vec3 } from '../../packages/shared/movement/math'
 import type { ItemDefinition } from '../../packages/shared/items/loadout'
 import { flat, length } from '../../packages/shared/movement/math'
 import { movementTuning } from '../../packages/shared/movement/tuning'
+import { droneMuzzle } from '../../packages/shared/combat/pilot'
+import type { PilotWeapon } from '../../packages/content/weapons/pilot'
 
 const box = new BoxGeometry(1, 1, 1)
 const helmet = new DodecahedronGeometry(0.255)
@@ -58,7 +60,7 @@ class RunnerBatches {
       if (!runner.body.visible) continue
       runner.body.updateMatrixWorld(true)
       for (const { pose, finish, form, tint, outline } of runner.parts) {
-        if (!pose.visible) continue
+        if (!pose.visible || !pose.parent?.visible) continue
         this.place(finish, form, pose.matrixWorld, tint)
         if (outline && runner.outlined) {
           this.silhouette.copy(pose.matrixWorld).scale(outlineScale)
@@ -92,6 +94,14 @@ export class Runner {
   private readonly leftArm = new Group()
   private readonly rightArm = new Group()
   private readonly weapon = new Group()
+  private readonly drone = new Group()
+  private readonly droneTip: Object3D
+  private readonly blade: Object3D
+  private readonly exhaust: Object3D[] = []
+  private readonly dronePoint = new Vector3()
+  private readonly droneLook = new Vector3()
+  private droneTime = 0
+  pilotWeapon?: PilotWeapon
   private readonly attachments = new Map<NonNullable<ItemDefinition['attachment']>, Object3D[]>()
   private readonly visor = new Color(0xbad2d2)
   private phase = 0
@@ -129,6 +139,7 @@ export class Runner {
       block(leg, 'shell', 0, -0.27, 0, 0.185, 0.54, 0.19)
       block(leg, 'suit', 0, -0.39, -0.07, 0.19, 0.3, 0.1, this.suit)
       block(leg, 'shell', 0, -0.66, -0.055, 0.2, 0.20, 0.32)
+      this.exhaust.push(block(leg, 'light', 0, -0.64, 0.22, 0.08, 0.08, 0.28, muzzleLight))
       arm.position.set(side * 0.29, 1.28, 0)
       block(arm, 'trim', 0, -0.05, 0, 0.17, 0.18, 0.23)
       block(arm, 'suit', 0, -0.24, 0, 0.15, 0.30, 0.16, this.suit)
@@ -154,6 +165,12 @@ export class Runner {
     this.equip([])
     this.chest.add(this.weapon)
     this.body.add(this.chest)
+    this.body.add(this.drone)
+    this.part(this.drone, 'shell', 'helmet', 0, 0, 0, 1.48, 0.94, 1.38)
+    block(this.drone, 'trim', 0, -0.08, -0.18, 0.2, 0.12, 0.24)
+    this.droneTip = block(this.drone, 'shell', 0, -0.08, -0.28, 0.1, 0.08, 0.08)
+    block(this.drone, 'light', 0, 0.07, -0.21, 0.25, 0.04, 0.05, this.visor)
+    this.blade = block(this.leftArm, 'trim', -0.025, -0.75, -0.045, 0.045, 0.76, 0.11)
     this.shadow = new Mesh(shadow, new MeshBasicMaterial({
       color: 0x131e1d, transparent: true, opacity: 0.44, depthWrite: false,
     }))
@@ -229,8 +246,28 @@ export class Runner {
     this.weapon.position.z = -0.33 + this.recoil
     this.weapon.rotation.x = this.reloadPose * -0.48
     this.leftArm.rotation.x = parrying ? 2 : charging ? 0.12 : 0.95 + Math.sin(this.swing * Math.PI) * 1.5
-    this.rightArm.rotation.x = 1.48 - this.reloadPose * 0.35
-    this.visor.copy(player.mode.includes('Dash') || charging ? this.dashColor : this.idleColor)
+    const pilot = Boolean(this.pilotWeapon)
+    this.rightArm.rotation.x = pilot ? -this.leftLeg.rotation.x * 0.6 : 1.48 - this.reloadPose * 0.35
+    if (pilot) this.leftArm.rotation.x = charging ? -0.5 : -this.rightLeg.rotation.x * 0.6 + Math.sin(this.swing * Math.PI) * 1.8
+    this.weapon.visible = !pilot
+    this.drone.visible = pilot
+    this.blade.visible = pilot
+    for (const exhaust of this.exhaust) exhaust.visible = pilot && player.mode === 'Boost'
+    if (pilot) {
+      this.droneTime += elapsed
+      const horizontal = Math.hypot(aim.x, aim.z) || 1
+      const length = this.pilotWeapon === 'launcher' ? 0.48 : this.pilotWeapon === 'precision' ? 0.45 : 0.32
+      this.droneTip.scale.set(this.pilotWeapon === 'launcher' ? 0.18 : 0.10, 0.09, length - 0.23)
+      this.droneTip.position.z = -(0.23 + length) / 2
+      this.dronePoint.copy(droneMuzzle(position, player.height, { x: aim.x / horizontal, y: 0, z: aim.z / horizontal }))
+        .addScaledVector(aim, -length + this.recoil)
+      this.dronePoint.y += Math.sin(this.droneTime * 5) * 0.035 + this.reloadPose * 0.13 + 0.08
+      this.droneLook.copy(this.dronePoint).addScaledVector(aim, -1)
+      this.body.updateMatrixWorld(true)
+      this.drone.position.copy(this.body.worldToLocal(this.dronePoint))
+      this.drone.lookAt(this.droneLook)
+    }
+    this.visor.copy(player.mode.includes('Dash') || player.mode === 'Boost' || charging ? this.dashColor : this.idleColor)
     this.body.visible = alive && cameraDistance > 1.15
     this.shadow.position.set(position.x, position.y + 0.014, position.z)
     this.shadow.visible = alive && player.grounded

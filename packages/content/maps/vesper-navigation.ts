@@ -2,7 +2,7 @@ import { districtPoint, vesperSeats } from './vesper'
 import { length, minus, type Vec3 } from '../../shared/movement/math'
 
 export type Move = 'run' | 'ramp' | 'rail' | 'launch' | 'drop'
-interface Node { position: Vec3; edges: { to: number; cost: number; move: Move }[] }
+export interface NavigationNode { position: Vec3; edges: { to: number; cost: number; move: Move }[] }
 
 // Foot positions at junctions and at the entry and exit of off-mesh links.
 // Repeat the sector graph with the same rotation as the collision geometry.
@@ -28,7 +28,7 @@ const points = {
 type Waypoint = keyof typeof points
 const names = Object.keys(points) as Waypoint[]
 const index = (seat: number, name: Waypoint) => seat * names.length + names.indexOf(name)
-export const navigation: Node[] = vesperSeats.flatMap((_, seat) =>
+export const navigation: NavigationNode[] = vesperSeats.flatMap((_, seat) =>
   names.map(name => ({ position: districtPoint(seat, points[name][0], points[name][1], points[name][2]), edges: [] })))
 
 function connect(seat: number, a: Waypoint, b: Waypoint, move: Move = 'run', offset = 0, oneWay = false) {
