@@ -57,6 +57,10 @@
         <div class="launch-modes">
           <button id="play" type="button" class="command command-primary" disabled><span id="play-label">Loading…</span></button>
           <button id="practice" type="button" class="command" disabled>Practice</button>
+          <label id="practice-side-label" class="subtle">Mech battle side
+            <select id="practice-side"><option value="pilot">Assault pilots</option><option value="mech">Control the mech</option></select>
+          </label>
+          <button id="practice-battle" type="button" class="command" disabled>Mech battle</button>
           <button id="join-match" type="button" class="command" disabled><span id="join-match-label">Multiplayer</span></button>
           <button id="round-ready" type="button" class="command command-primary" hidden>Ready</button>
         </div>
@@ -116,6 +120,11 @@
       <section id="pilot-round" class="panel" aria-label="Round status" hidden>
         <span id="pilot-phase">Free-for-all</span><time id="pilot-time"></time><span id="pilot-rank"></span><span id="pilot-bounty"></span>
       </section>
+      <section id="boss-hud" class="panel boss-hud" aria-label="Mech battle status" hidden>
+        <strong id="boss-label">Mech</strong><span id="boss-time"></span>
+        <div class="boss-track"><i id="boss-health-fill"></i></div><span id="boss-health-number"></span>
+        <span id="boss-role"></span>
+      </section>
       <section id="selection" class="panel" aria-live="polite" hidden>
         <strong id="selection-name"></strong>
       </section>
@@ -142,13 +151,20 @@
       </section>
       <section id="aim-hud" class="aim-hud" aria-label="Fuel and weapon" hidden>
         <div id="fuel"><label for="fuel-fill">Fuel</label><meter id="fuel-fill" max="100" low="20" optimum="100" value="100"></meter></div>
-        <div class="ammo-rail" aria-label="Ammo">
-          <strong id="ammo">24</strong><span id="ammo-capacity"> / 24</span>
-          <i id="reload-progress" aria-hidden="true" hidden></i>
+        <div id="mech-combat-hud" hidden aria-label="Mech weapons">
+          <div class="mech-readout heat-readout"><span>HEAT</span><strong id="mech-heat">0%</strong><div class="heat-track"><i id="mech-heat-fill"></i></div></div>
+          <div class="mech-readout"><span>VOLLEY</span><strong id="mech-volley">READY</strong></div>
+          <div class="mech-readout"><span>MELEE</span><strong id="mech-melee">READY</strong></div>
         </div>
-        <div id="pilot-weapon"></div>
-        <div id="weapon-state"></div>
-        <div id="combat-notice" hidden></div>
+        <div id="pilot-combat-hud">
+          <div class="ammo-rail" aria-label="Ammo">
+            <strong id="ammo">24</strong><span id="ammo-capacity"> / 24</span>
+            <i id="reload-progress" aria-hidden="true" hidden></i>
+          </div>
+          <div id="pilot-weapon"></div>
+          <div id="weapon-state"></div>
+          <div id="combat-notice" hidden></div>
+        </div>
       </section>
 
     </main>

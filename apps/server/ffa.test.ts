@@ -175,7 +175,7 @@ it('handles deliberate weapon drops, rejects stale input and preserves an occupi
 })
 
 it('selects the chip leader even while dead, clears combat, and starts a fresh rematch', () => {
-  const session = match({ duration: 1.5, transition: 0.3, respawn: 3, supplyInterval: 0.15, supplyDescent: 0.1,
+  const session = match({ duration: 1.5, transition: 0.3, bossDuration: 0.1, respawn: 3, supplyInterval: 0.15, supplyDescent: 0.1,
     supplyHealth: 20, supplyChipsMin: 4, supplyChipsMax: 4 })
   const opened = openSupply(session)
   const chip = opened.ffa.pickups.find(item => item.kind === 'chip')!
@@ -192,9 +192,10 @@ it('selects the chip leader even while dead, clears combat, and starts a fresh r
   const selecting = session.self()
   expect(selecting.ffa).toMatchObject({ status: 'transition', candidate: 'a', pickups: [], supplies: [] })
   expect(selecting.self.arsenal.projectiles).toHaveLength(0)
-  expect(selecting.self.vitals.value).toBe(0)
+  expect(selecting.self.vitals.value).toBe(selecting.ffa.bossMaxHealth)
+  expect(selecting.self.role).toBe('mech')
   expect(session.shop('a', { id: 1, revision, weapon: 'smg' })).toBe(false)
-  session.advance(18)
+  session.advance(25)
   expect(session.self().ffa.status).toBe('finished')
   session.ready('a', true)
   session.ready('b', true)
@@ -282,11 +283,11 @@ it('rewinds recent target poses and rejects shots into a previous life', () => {
 
 it('runs seven competing bots with real fights, capsule loot and purchased weapons', () => {
   for (const [seed, difficulty] of [[37, 'Easy'], [44, 'Normal'], [79, 'Hard']] as const) {
-    const session = new TestMatch({ ...ffaRules, duration: 90, transition: 0.1 }, { seed, difficulty, bots: 7 })
+    const session = new TestMatch({ ...ffaRules, duration: 90, transition: 0.1, bossDuration: 3 }, { seed, difficulty, bots: 7 })
     sessions.push(session)
     session.startSolo('inactive')
     session.debugBots = true
-    session.advance(5460)
+    session.advance(5660)
     const end = session.self('inactive').ffa
     expect(end.status).toBe('finished')
     expect(end.bots).toHaveLength(7)
@@ -297,3 +298,95 @@ it('runs seven competing bots with real fights, capsule loot and purchased weapo
     expect(end.candidate, difficulty).toMatch(/^bot-/)
   }
 }, 45_000)
+
+it('transforms the ranked pilot, scales boss health, and freezes progression in the finale', () => {
+  const session = match({ duration: 0.05, transition: 0.1, bossDuration: 0.3, supplyInterval: 1000 }, ['a', 'b', 'c'])
+  session.arena('a').kills = 7
+  session.advance(4)
+  expect(session.self().ffa.status).toBe('transition')
+  expect(session.self().ffa.candidate).toBe('a')
+  expect(session.arena('a').role).toBe('mech')
+  session.advance(7)
+  const boss = session.self()
+  expect(boss.ffa.status).toBe('boss')
+  expect(boss.ffa.bossMaxHealth).toBe(900)
+  expect(boss.operators.find(player => player.id === 'a')?.role).toBe('mech')
+  expect(boss.operators.filter(player => player.id !== 'a').every(player => player.role === 'pilot')).toBe(true)
+  expect(session.shop('b', { id: 1, revision: session.arena('b').revision, weapon: 'smg' })).toBe(false)
+  expect(session.arena('b').player.value).toBe(session.arena('b').player.max)
+})
+
+it('prevents friendly damage among pilots and awards boss damage to the assault team', () => {
+  const session = match({ duration: 0.05, transition: 0.05, bossDuration: 1, supplyInterval: 1000 }, ['a', 'b', 'c'])
+  session.arena('a').kills = 7
+  session.advance(8)
+  expect(session.self().ffa.status).toBe('boss')
+  const a = session.arena('a')
+  const b = session.arena('b')
+  const c = session.arena('c')
+  b.movement.reset(vec(0, 0.018, 20))
+  c.movement.reset(vec(0, 0.018, 18.5))
+  c.spawnProtectedUntil = 0
+  session.act('b', { meleePressed: true }, vec(0, 0, -1))
+  session.step()
+  expect(c.player.value).toBe(100)
+
+  a.movement.reset(vec(0, 0.018, 18))
+  b.movement.reset(vec(0, 0.018, 20))
+  a.spawnProtectedUntil = 0
+  session.act('b', { fire: true }, vec(0, 0.15, -1))
+  session.step()
+  expect(a.player.value).toBeLessThan(a.player.max)
+  const result = session.self('b').ffa
+  expect(result.bossDamage.b).toBeGreaterThan(0)
+})
+
+it('ends on boss timeout or destruction and preserves a disconnected mech as an AI takeover', () => {
+  const timeout = match({ duration: 0.05, transition: 0.05, bossDuration: 0.1, supplyInterval: 1000 })
+  timeout.arena('a').kills = 7
+  timeout.advance(16)
+  expect(timeout.self().ffa.result?.winner).toBe('mech')
+
+  const destroyed = match({ duration: 0.05, transition: 0.05, bossDuration: 5, supplyInterval: 1000 })
+  destroyed.arena('a').kills = 7
+  destroyed.advance(8)
+  destroyed.arena('a').player.value = 1
+  destroyed.arena('b').movement.reset(vec(0, 0.018, 20))
+  destroyed.arena('a').movement.reset(vec(0, 0.018, 18.5))
+  destroyed.arena('a').spawnProtectedUntil = 0
+  destroyed.act('b', { meleePressed: true }, vec(0, 0, -1))
+  destroyed.step()
+  expect(destroyed.self().ffa.result?.winner).toBe('pilots')
+
+  const takeover = match({ duration: 0.05, transition: 0.05, bossDuration: 5, supplyInterval: 1000 })
+  takeover.arena('a').kills = 7
+  takeover.advance(8)
+  takeover.leave('a')
+  expect(takeover.self('b').ffa).toMatchObject({ status: 'boss', candidate: 'a' })
+  expect(takeover.debugBots).toBe(false)
+  takeover.step()
+  expect(takeover.self('b').operators.find(player => player.id === 'a')?.role).toBe('mech')
+})
+
+it('respawns pilots during the boss phase and removes a disconnected mech from the rematch roster', () => {
+  const session = match({ duration: 0.05, transition: 0.05, bossDuration: 0.5, respawn: 0.1, supplyInterval: 1000 }, ['a', 'b', 'c'])
+  session.arena('a').kills = 7
+  session.advance(8)
+  const pilot = session.arena('b')
+  pilot.player.value = 20
+  pilot.environmentDamage('a', 20)
+  expect(pilot.player.dead).toBe(true)
+  session.advance(8)
+  expect(pilot.player.dead).toBe(false)
+  expect(pilot.role).toBe('pilot')
+  expect(pilot.player.value).toBe(pilot.player.max)
+
+  session.leave('a')
+  session.advance(20)
+  expect(session.self('b').ffa.status).toBe('finished')
+  session.ready('b', true)
+  session.ready('c', true)
+  session.step()
+  expect(session.self('b').ffa.round).toBe(2)
+  expect(session.self('b').operators.map(operator => operator.id)).toEqual(['b', 'c'])
+})

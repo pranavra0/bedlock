@@ -2,7 +2,7 @@
 
 *Version 0.2 · SideArms-inspired pivot · 30 November 2026*
 
-Current implementation covers P0–P2 and the pilot portion of P4. The four-minute FFA ends with a five-second candidate announcement and results. P3 adds the playable finale. All numeric tuning in this document is Bedlock design data.
+Current implementation covers P0–P3 and the pilot portion of P4. The four-minute FFA transitions through a five-second candidate reveal into the playable two-minute mech finale, followed by results and rematch. All numeric tuning in this document is Bedlock design data.
 
 ## 1. Game overview
 
@@ -56,7 +56,7 @@ For fewer players, scale boss health using the number of opposing pilots at phas
 
 ### 4.2 Secondary modes
 
-- **Practice:** shooting targets, traversal obstacles, freely select weapons, toggle bot opponents, spawn/control the mech, reset position. The current yard provides stationary and moving targets, adjustable thrust and gravity, and free secondary selection. The practice mech follows in P3.
+- **Practice:** shooting targets, traversal obstacles, freely select weapons, toggle bot opponents, spawn/control the mech, reset position. The current yard provides stationary and moving targets, adjustable thrust and gravity, and free secondary selection. An immediate mech battle practice option lets the human choose either role.
 - **Deathmatch:** optional short FFA using the same pilot rules, no boss phase.
 - **Team Battle (later):** two teams, timed score race. Base kill points plus a bounded bonus for high-upgrade or high-bounty opponents. Friendly damage off. Defer MVP voting and social features until the main mode is fun.
 

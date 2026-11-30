@@ -5,6 +5,7 @@ import { vec, type Vec3 } from '../../packages/shared/movement/math'
 import type { OperatorState } from '../../packages/shared/match/protocol'
 import { pilots } from './pilots'
 import { Runner } from './rendering'
+import { MechView } from './mech-view'
 
 const glyph = new CircleGeometry(0.105, 4)
 const rail = new PlaneGeometry(0.48, 0.046)
@@ -15,8 +16,9 @@ class OpponentView {
   private readonly marker = new Group()
   private readonly health: Mesh<PlaneGeometry, MeshBasicMaterial>
   private revision?: number
+  mech?: MechView
 
-  constructor(scene: Scene, color: number) {
+  constructor(private readonly scene: Scene, color: number) {
     this.runner = new Runner(scene)
     const signal = new MeshBasicMaterial({ color })
     const border = new Mesh(glyph, backing)
@@ -38,8 +40,17 @@ class OpponentView {
       this.revision = revision
       this.runner.resetCombatPose()
     }
-    this.runner.setWeapon(operator.weapon)
-    this.runner.update(position, operator, aim.yaw, direction, elapsed, alive, operator.reloading, operator.charging, ground)
+    if (operator.role === 'mech') {
+      this.runner.setVisible(false)
+      this.mech ??= new MechView(this.scene)
+      this.mech.update(operator, elapsed)
+    } else {
+      this.mech?.dispose()
+      this.mech = undefined
+      this.runner.setVisible(true)
+      this.runner.setWeapon(operator.weapon)
+      this.runner.update(position, operator, aim.yaw, direction, elapsed, alive, operator.reloading, operator.charging, ground)
+    }
     this.marker.visible = alive
     this.marker.position.set(position.x, position.y + height + 0.33, position.z)
     this.marker.quaternion.copy(rotation)
@@ -50,6 +61,7 @@ class OpponentView {
 
   dispose() {
     this.runner.dispose()
+    this.mech?.dispose()
     this.marker.removeFromParent()
     this.health.material.dispose()
   }
@@ -61,7 +73,10 @@ export class OpponentViews {
   constructor(private readonly scene: Scene) {}
 
   event(id: string, event: CombatEvent) {
-    const runner = this.players.get(id)?.runner
+    const view = this.players.get(id)
+    const runner = view?.runner
+    if (view?.mech && event.type === 'shot') view.mech.event('shot')
+    if (view?.mech && event.type === 'melee') view.mech.event('melee')
     if (event.type === 'shot') runner?.fire()
     if (event.type === 'melee') runner?.melee(event.heavy)
     if (event.type === 'impact') runner?.hurt()

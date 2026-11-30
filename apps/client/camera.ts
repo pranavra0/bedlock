@@ -31,6 +31,21 @@ export class FollowCamera {
 
   update(position: Vec3, arena: CombatArena, input: Input, elapsed: number) {
     const m = arena.movement
+    if (arena.role === 'mech') {
+      const facing = facingOf(input.yaw)
+      const anchor = plus(position, vec(0, m.height * 0.78, 0))
+      const direction = unit(vec(-facing.x + Math.cos(input.yaw) * 0.12, 0.32, -facing.z - Math.sin(input.yaw) * 0.12))
+      const available = arena.movement.cameraDistance(anchor, direction, 11.5)
+      this.view.position.copy(plus(anchor, scale(direction, available)))
+      // Aim from the camera along the same ray the server uses for mech attacks.
+      // Looking at a fixed point near the mech made the camera's height and boom
+      // offset add a large angle that was absent from the weapon trajectory.
+      const aim = arena.aimRig.pose(m, position, input.sampleAim(), arena.recoil)
+      this.view.lookAt(this.lookAt.copy(this.view.position).addScaledVector(new Vector3(aim.direction.x,
+        aim.direction.y, aim.direction.z), 50))
+      this.fovToward(this.fov + Math.min(5, length(flat(m.velocity)) * 0.32), elapsed)
+      return aim.direction
+    }
     const aim = arena.aimRig.pose(m, position, input.sampleAim(), arena.recoil)
     this.view.position.copy(aim.origin)
     this.view.lookAt(this.lookAt.copy(aim.origin).add(aim.direction))

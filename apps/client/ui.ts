@@ -36,8 +36,11 @@ export class Hud {
 
   constructor(private arena: CombatArena) {}
 
-  visible(active: boolean) {
-    this.reticle.hidden = this.aimHud.hidden = !active
+  visible(active: boolean, mech = false) {
+    this.reticle.hidden = !active
+    this.aimHud.hidden = !active
+    element('pilot-combat-hud').hidden = mech
+    element('mech-combat-hud').hidden = !mech
   }
 
   showScore(active: boolean) { this.scoreboard.hidden = !active }
@@ -52,7 +55,8 @@ export class Hud {
     this.update()
   }
 
-  score(ranking: Rank[], players: OperatorState[], self: string) {
+  score(ranking: Rank[], players: OperatorState[], self: string, damage?: Record<string, number>) {
+    text(element<HTMLTableElement>('match-score').tHead!.rows[0].cells[4], damage ? 'Boss damage' : 'Bounty')
     while (this.rows.rows.length > ranking.length) this.rows.deleteRow(-1)
     while (this.rows.rows.length < ranking.length) {
       const row = this.rows.insertRow()
@@ -65,7 +69,8 @@ export class Hud {
       const row = this.rows.rows[index]
       const seat = players.find(player => player.id === rank.id)!.seat
       row.style.setProperty('--operator', '#' + pilots[seat].color.toString(16))
-      const values = [pilotName(seat, rank.id, self), rank.chips, rank.kills, rank.deaths, rank.bounty || '—']
+      const values = [pilotName(seat, rank.id, self), rank.chips, rank.kills, rank.deaths,
+        damage ? Math.round(damage[rank.id] ?? 0) : rank.bounty || '—']
       values.forEach((value, column) => text(row.cells[column], String(value)))
     }
   }
@@ -73,7 +78,7 @@ export class Hud {
   match(state: FfaState, credits: number) {
     const remaining = Math.ceil(state.remaining)
     text(element('pilot-time'), `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`)
-    text(element('pilot-phase'), state.status === 'transition' ? 'Mech selection' : 'Free-for-all')
+    text(element('pilot-phase'), state.status === 'transition' ? 'Transformation' : state.status === 'boss' ? 'Mech battle' : 'Free-for-all')
     const index = state.ranking.findIndex(player => player.id === this.arena.id)
     const rank = state.ranking[index]
     if (!rank) return

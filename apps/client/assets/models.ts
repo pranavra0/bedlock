@@ -13,7 +13,7 @@ ramp.magFilter = ramp.minFilter = NearestFilter
 ramp.needsUpdate = true
 
 const filenames = ['pilot', 'hair', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'capsule', 'credits', 'health',
-  'support']
+  'support', 'mech-george']
 
 export async function loadModels() {
   await Promise.all(filenames.map(async name => {
@@ -44,7 +44,7 @@ export async function loadModels() {
   }))
 }
 
-export const animationClips = (name: 'pilot' | 'drone') => models.get(name)!.animations
+export const animationClips = (name: 'pilot' | 'drone' | 'mech-george') => models.get(name)!.animations
 
 export function model(name: string, skinned = false) {
   const { scene } = models.get(name)!

@@ -1,6 +1,6 @@
 # Bedlock
 
-Bedlock is a third-person movement arena shooter inspired by SideArms.io. In the current build, eight pilots compete for upgrade chips in a four-minute free-for-all. The pilot holding the most chips at the end earns the mech slot. Ties go to kills, fewest deaths, then seeded seat order. The round ends after the selection announcement. The playable mech finale is P3.
+Bedlock is a third-person movement arena shooter inspired by SideArms.io. Eight pilots compete for upgrade chips in a four-minute free-for-all. The pilot holding the most chips at the end earns the mech slot. Ties go to kills, fewest deaths, then seeded seat order. The winner transforms into a giant mech for a two-minute boss battle against the other pilots; pilots respawn and retain their chips and weapons, and the mech wins by surviving the timer.
 
 ## Launch
 
@@ -11,7 +11,7 @@ npm ci
 npm run dev
 ```
 
-Open the Vite URL and select **Play** to compete against seven bots in the browser. **Settings** controls the seed, bot count, difficulty, and solo simulation speed. **Esc** pauses solo and opens the menu online. **F3** restarts solo.
+Open the Vite URL and select **Play** to compete against seven bots in the browser. **Mech battle** starts an immediate practice fight; choose whether to control the mech or assault it as a pilot. **Settings** controls the seed, bot count, difficulty, and solo simulation speed. **Esc** pauses solo and opens the menu online. **F3** restarts solo.
 
 - **WASD** steers, **Space** jumps, and **Shift** boosts. Look up for more lift. Boost uphill on the labeled ramps to carry speed off the lip.
 - **Left mouse** fires the gunbot weapon and **right mouse** aims. **R** reloads, **E** switches slots, and **G** or **backtick** drops the secondary.
@@ -19,8 +19,10 @@ Open the Vite URL and select **Play** to compete against seven bots in the brows
 - Destroy descending supply capsules to release chips, credit or health pickups, and occasional secondary weapons. Loot collects on contact. Drop your secondary first if you want to take another.
 - Each chip adds 10 HP. Death drops one-third of held chips rounded up and awards 25 credits. Kills and ending streaks award additional credits. While waiting to respawn, use **1–4** to spend credits on a secondary. Press **Esc** to release the mouse if you prefer the weapon buttons. The respawn timer keeps running.
 - **Tab** shows chips, kills, deaths, and public bounties. **C** swaps shoulders and **H** opens movement telemetry. In solo, **F2** toggles bot debug, **M** shows routes while debug is active, and **F4** watches a bot. Use **[** and **]** to switch the watched pilot.
+- As the mech, **LMB** fires the heavy automatic cannon, **RMB** marks and launches an explosive volley, **F** telegraphs a close shockwave, and **Shift** performs a heavy directional boost. Both sides see the boss health and phase timer.
+- As the mech, **LMB** fires the heavy automatic cannon, **RMB** marks and launches an explosive volley, **F** telegraphs a close shockwave, and **Shift** performs a heavy directional boost. Both sides see the boss health and phase timer.
 
-**Practice** uses the same yard with stationary and moving targets, free secondary selection, and a reset button. Look under **Settings → Pilot range tuning** for gravity and thrust.
+**Practice** uses the same yard with stationary and moving targets, free secondary selection, and a reset button. Look under **Settings → Pilot range tuning** for gravity and thrust. **Mech battle** exercises both asymmetric roles immediately against the same authoritative bot rules used in a match.
 
 ## Multiplayer
 
@@ -40,7 +42,7 @@ This serves the built client and the game endpoint at `http://localhost:2567`. T
 - [x] P0 · Pilot entry points and range. The previous game is archived in Git history.
 - [x] P1 · Shared rocket movement, drone aiming, sword and weapon combat, bot routes, and multiplayer prediction and reconciliation.
 - [x] P2 · Four-minute chip ranking, health scaling and death drops, private credits, streaks, bounties, death shop, destructible capsules, bot progression and mech candidate selection.
-- [ ] P3 · Playable mech, cooperative pilot team, boss AI, finale scoring and practice mech.
+- [x] P3 · Playable mech finale, cooperative pilot team, boss AI, results/rematch, and immediate practice for both roles.
 - [x] Early P4 · Licensed pilots, swords, gunbots, secondary models, terrain modules and positional audio. In-place clips and effects run on one shared pilot presentation.
 - [ ] Remaining P4–P6 · Mech look development, deeper art and balance playtests, hardware profiling, and release readiness.
 
@@ -55,6 +57,6 @@ npx playwright install --with-deps chromium
 npm run test:browser
 ```
 
-Vitest covers fixed-tick movement, replay, combat, progression races and resets, and seeded bot competition. Chromium exercises offline solo and practice, an eight-client online round at 120 ms simulated RTT, and a rematch. It also reports render frame times and WebGL draw calls with eight pilots moving in view.
+Vitest covers fixed-tick movement, replay, combat, progression races, seeded bot competition, transformation, boss damage rules, timeout, destruction, disconnect takeover, respawns, and rematch cleanup. Chromium exercises offline FFA-to-boss results, both immediate practice roles, the pilot range, and an eight-client online round at 120 ms simulated RTT with a rematch. It also reports render frame times and WebGL draw calls.
 
 Set `BEDLOCK_PLAYTEST_DIR` to save screenshots and `BEDLOCK_PLAYTEST_QUALITY` to choose a render tier. Append `?quality=medium` or `?quality=low` in a normal browser to reduce rendering cost.

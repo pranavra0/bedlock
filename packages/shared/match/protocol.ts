@@ -108,6 +108,7 @@ export interface OperatorState {
   health: number
   maxHealth: number
   revision: number
+  role: 'pilot' | 'mech'
   weapon: PilotWeapon
   rockets: readonly PilotProjectile[]
 }

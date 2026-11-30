@@ -71,12 +71,12 @@ export class MovementController {
   rocket: RocketState
   plunged = false
 
-  readonly collider: RAPIER.Collider
+  collider: RAPIER.Collider
   private readonly solver: RAPIER.KinematicCharacterController
-  private readonly standing: RAPIER.Capsule
-  private readonly crouching: RAPIER.Capsule
+  private standing: RAPIER.Capsule
+  private crouching: RAPIER.Capsule
   private readonly cameraProbe = new RAPIER.Ball(0.20)
-  private readonly walkableNormal: number
+  private walkableNormal: number
   private readonly contact = new RAPIER.CharacterCollision()
   private jumpBuffer = 0
   private coyote = 0
@@ -87,7 +87,7 @@ export class MovementController {
   constructor(
     private readonly world: RAPIER.World,
     spawn: Vec3,
-    readonly tuning = pilotMovement,
+    public tuning = pilotMovement,
   ) {
     const t = tuning
     this.position = spawn
@@ -101,6 +101,17 @@ export class MovementController {
     this.solver.setMaxSlopeClimbAngle(t.maxSlope)
     this.solver.setMinSlopeSlideAngle(t.maxSlope)
     this.reset(spawn)
+  }
+
+  setProfile(tuning: typeof pilotMovement) {
+    if (this.tuning === tuning) return
+    this.tuning = tuning
+    this.walkableNormal = Math.cos(tuning.maxSlope)
+    this.standing = new RAPIER.Capsule(tuning.standingHeight / 2 - tuning.radius, tuning.radius)
+    this.crouching = new RAPIER.Capsule(tuning.crouchingHeight / 2 - tuning.radius, tuning.radius)
+    this.world.removeCollider(this.collider, true)
+    this.collider = this.world.createCollider(new RAPIER.ColliderDesc(this.standing))
+    this.reset(this.position)
   }
 
   reset(spawn: Vec3) {
@@ -181,6 +192,7 @@ export class MovementController {
       rocket.fuel = Math.max(0, rocket.fuel - fuelPerTick)
       rocket.depleted = rocket.fuel + 1e-8 < fuelPerTick
       rocket.refuelIn = tuning.refuelDelay
+      if (!this.grounded) this.steerBoostInAir(flat(steer), tuning.airTurnRate)
       const lift = hasWish ? 0.46 : 0.78
       const direction = ridingRamp ? tangent : unit(plus(steer, vec(0, Math.max(0.36, lift + pitch * 0.62))))
       const horizontal = flat(direction)
@@ -234,6 +246,24 @@ export class MovementController {
   private capSpeed(cap: number) {
     const speed = length(this.velocity)
     if (speed > cap) this.velocity = scale(this.velocity, cap / speed)
+  }
+
+  private steerBoostInAir(direction: Vec3, turnRate: number) {
+    const horizontal = flat(this.velocity)
+    const speed = length(horizontal)
+    const target = unit(flat(direction))
+    if (speed < 1e-6 || length(target) < 1e-6) return
+
+    const current = scale(horizontal, 1 / speed)
+    const angle = Math.atan2(current.z * target.x - current.x * target.z, dot(current, target))
+    const turn = Math.max(-turnRate * TICK, Math.min(turnRate * TICK, angle))
+    const cosine = Math.cos(turn)
+    const sine = Math.sin(turn)
+    this.velocity = {
+      ...this.velocity,
+      x: (horizontal.x * cosine) + (horizontal.z * sine),
+      z: (-horizontal.x * sine) + (horizontal.z * cosine),
+    }
   }
 
   getSnapshot(): MovementState {

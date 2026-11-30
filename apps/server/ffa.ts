@@ -5,7 +5,9 @@ import type { ArenaOptions, StructureTarget } from '../../packages/shared/combat
 import { seconds, ticks, Vitals, type Damage } from '../../packages/shared/combat/rules'
 import { ffaRules, type FfaState, type Loot, type ProgressEvent, type Rank, type RoundStatus, type SoloOptions } from '../../packages/shared/match/ffa'
 import { seededRandom } from '../../packages/shared/match/random'
-import { length, minus, plus, vec, type Vec3 } from '../../packages/shared/movement/math'
+import { pilotMovement } from '../../packages/shared/movement/pilot'
+import { mechMovement } from '../../packages/shared/movement/mech'
+import { length, minus, plus, scale, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { encodeInput, type ShopRequest } from '../../packages/shared/match/protocol'
 import { PilotBot } from './pilot-bot'
 import { ArenaSession, type Operator } from './session'
@@ -28,6 +30,9 @@ const capsuleShape = new RAPIER.Ball(0.66)
 const capsuleCenter = vec(0, 0.66)
 const distance = (a: Vec3, b: Vec3) => length(minus(a, b))
 const groundDistance = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z)
+const mechSpawn = vec(0, 0.018, 29)
+const assaultSpawns = [vec(-20, 0.018, 42), vec(18, 0.018, 44), vec(40, 0.018, 21), vec(42, 0.018, -12),
+  vec(20, 0.018, -40), vec(-20, 0.018, -40), vec(-42, 0.018, -12), vec(-38, 0.018, 25)]
 
 export class PilotFfa extends ArenaSession {
   status: RoundStatus = 'lobby'
@@ -38,6 +43,7 @@ export class PilotFfa extends ArenaSession {
   private readonly loot = new Map<number, FieldLoot>()
   private readonly supplies = new Map<string, Supply>()
   private readonly notices: { owner?: string; event: ProgressEvent }[] = []
+  private readonly disconnected = new Set<string>()
   private readonly tieOrder: number[]
   private random: () => number
   private nextId = 0
@@ -46,6 +52,18 @@ export class PilotFfa extends ArenaSession {
   private candidate: string | null = null
   private round: number
   private snapshotState?: FfaState
+  private bossHealth = 0
+  private bossMaxHealth = 0
+  private bossDamage: Record<string, number> = {}
+  private bossResult?: FfaState['result']
+  private bossFireAt = 0
+  private mechHeat = 0
+  private ventUntil = 0
+  private volleyAt = 0
+  private bossBlasts: { point: Vec3; at: number; radius: number; damage: number; direction?: Vec3; sweep?: boolean }[] = []
+  private boostAt = 0
+  private closeAt = 0
+  private mechKills = 0
 
   constructor(private readonly rules = ffaRules, private readonly solo?: SoloOptions, round = 1,
     private readonly seed = solo?.seed ?? Math.floor(Math.random() * 0x100000000)) {
@@ -68,6 +86,17 @@ export class PilotFfa extends ArenaSession {
     this.beginRound()
   }
 
+  startPractice(id: string, side: 'pilot' | 'mech') {
+    if (!this.solo || !this.join(id, 0)) throw new Error('Practice battle could not start.')
+    const botId = 'bot-7'
+    this.join(botId, 7)
+    this.bots.set(botId, new PilotBot(7, this.seed, 'Normal'))
+    this.status = 'transition'
+    this.candidate = side === 'mech' ? id : botId
+    this.bossResult = undefined
+    this.beginBoss()
+  }
+
   override join(id: string, seat?: number) {
     if (this.status !== 'lobby' || !super.join(id, seat)) return false
     this.operators.get(id)!.arena.revision = this.round * 65536
@@ -77,6 +106,13 @@ export class PilotFfa extends ArenaSession {
   }
 
   override leave(id: string) {
+    if (this.status === 'boss' && this.candidate === id) {
+      this.disconnected.add(id)
+      this.bots.set(id, new PilotBot(this.operators.get(id)!.seat, this.seed ^ this.round, 'Normal'))
+      this.operators.get(id)!.queue.length = 0
+      this.operators.get(id)!.lastInput = encodeInput(1, 0, this.idleFor(id), true, this.operators.get(id)!.arena.revision)
+      return
+    }
     this.votes.delete(id)
     this.bots.delete(id)
     this.progress.delete(id)
@@ -84,6 +120,7 @@ export class PilotFfa extends ArenaSession {
     if (this.status === 'countdown' && this.operators.size < 2) this.status = 'lobby'
     if (this.status === 'live' && this.operators.size < 2) this.select()
     if (this.status === 'transition' && this.candidate === id) this.chooseCandidate()
+    if (this.status === 'boss' && this.operators.size <= 1) this.finishBoss('mech')
     this.checkVotes()
   }
 
@@ -104,14 +141,22 @@ export class PilotFfa extends ArenaSession {
 
   protected override arenaOptions(id: string): ArenaOptions {
     return {
-      respawnTicks: ticks(this.rules.respawn), respawnSite: () => this.spawnSite(id),
+      respawnTicks: ticks(this.rules.respawn), respawnSite: () => this.status === 'boss' ? this.assaultSpawn(id) : this.spawnSite(id),
       dropWeapon: (weapon, position) => this.scatter(this.operators.get(id)!, position, { kind: 'weapon', weapon }, id),
       structures: () => [...this.supplies.values()].map(supply => supply.target),
       onDeath: damage => this.died(id, damage),
+      canDamage: (source, target) => this.canDamage(source, target),
+      onDamaged: (damage, amount) => {
+        if (damage.target === this.candidate && this.status === 'boss' && damage.source !== this.candidate) {
+          this.bossDamage[damage.source] = (this.bossDamage[damage.source] ?? 0) + amount
+          this.bossHealth = this.operators.get(this.candidate!)?.arena.player.value ?? 0
+        }
+      },
     }
   }
 
   protected override transact({ arena }: Operator, request: ShopRequest) {
+    if (this.status !== 'live') return false
     const state = this.progress.get(arena.id)!
     const cost = pilotWeapons[request.weapon].price
     if (!arena.player.dead || arena.revision !== request.revision || arena.arsenal.secondary?.weapon === request.weapon
@@ -121,13 +166,18 @@ export class PilotFfa extends ArenaSession {
     return true
   }
 
-  protected override canPlay() { return this.status === 'live' }
+  protected override canPlay() { return this.status === 'live' || this.status === 'boss' }
   protected override receivesSnapshots(id: string) { return !this.bots.has(id) }
 
   protected override beforeStep() {
     if (this.status === 'countdown' && this.tick >= this.endAt) this.beginRound()
-    if (this.status === 'transition' && this.tick >= this.endAt) this.status = 'finished'
-    if (this.status !== 'live') return
+    if (this.status === 'transition' && this.tick >= this.endAt) this.beginBoss()
+    if (this.status === 'boss' && this.tick >= this.endAt) this.finishBoss('mech')
+    if (this.status !== 'live' && this.status !== 'boss') return
+    if (this.status === 'boss') {
+      this.driveBossBots()
+      return
+    }
     this.advanceSupplies()
     const rivals = [...this.operators.values()]
     const pickups = [...this.loot.values()]
@@ -146,6 +196,11 @@ export class PilotFfa extends ArenaSession {
   }
 
   protected override afterStep() {
+    if (this.status === 'boss') {
+      this.resolveBossAttacks()
+      if (this.status === 'boss' && this.bossHealth <= 0) this.finishBoss('pilots')
+      return
+    }
     if (this.status !== 'live') return
     for (const [id, { arena }] of this.operators) {
       if (!arena.player.dead && arena.movement.grounded && yardContains(arena.movement.position)) {
@@ -159,8 +214,14 @@ export class PilotFfa extends ArenaSession {
   override snapshots() {
     this.snapshotState = {
       round: this.round, status: this.status,
-      remaining: this.status === 'lobby' || this.status === 'finished' ? 0 : seconds(this.endAt - this.tick),
+      remaining: this.status === 'lobby' ? 0 : seconds(this.endAt - this.tick),
       ready: [...this.votes], candidate: this.candidate, ranking: this.ranking(),
+      bossHealth: this.bossHealth, bossMaxHealth: this.bossMaxHealth, bossDamage: { ...this.bossDamage },
+      mechHeat: this.mechHeat,
+      mechVolleyReady: Math.max(0, (this.volleyAt - this.tick) / 60),
+      mechBoostReady: Math.max(0, (this.boostAt - this.tick) / 60),
+      mechCloseReady: Math.max(0, (this.closeAt - this.tick) / 60),
+      ...(this.bossResult && { result: this.bossResult }),
       pickups: [...this.loot.values()].map(({ expires: _expires, owner: _owner, lockedUntil: _lock, ...pickup }) => pickup),
       supplies: this.supplyStates(),
       ...(this.debugBots && { bots: [...this.bots].map(([id, bot]) => bot.report(this.operators.get(id)!.arena)) }),
@@ -191,15 +252,20 @@ export class PilotFfa extends ArenaSession {
   }
 
   private checkVotes() {
-    if (this.status !== 'lobby' && this.status !== 'finished' || this.operators.size < 2
-      || this.votes.size !== this.operators.size) return
+    const connected = this.operators.size - this.disconnected.size
+    if (this.status !== 'lobby' && this.status !== 'finished' || connected < 2
+      || this.votes.size !== connected) return
     if (this.status === 'finished') {
-      const players = [...this.operators].map(([id, player]) => ({ id, seat: player.seat }))
+      const players = [...this.operators].filter(([id]) => !this.disconnected.has(id))
+        .map(([id, player]) => ({ id, seat: player.seat }))
       this.round++
       this.candidate = null
       this.status = 'lobby'
+      for (const id of [...this.operators.keys()]) super.leave(id)
+      this.bots.clear()
+      this.progress.clear()
+      this.disconnected.clear()
       for (const { id, seat } of players) {
-        super.leave(id)
         this.join(id, seat)
       }
     }
@@ -214,6 +280,11 @@ export class PilotFfa extends ArenaSession {
     this.notices.length = 0
     this.nextId = 0
     this.candidate = null
+    this.bossResult = undefined
+    this.bossDamage = {}
+    this.bossHealth = this.bossMaxHealth = this.mechKills = 0
+    this.mechHeat = this.bossFireAt = this.ventUntil = this.volleyAt = this.boostAt = this.closeAt = 0
+    this.bossBlasts = []
     this.random = seededRandom(this.seed ^ Math.imul(this.round, 0x9e3779b9))
     this.status = 'live'
     this.endAt = this.tick + ticks(this.rules.duration)
@@ -230,6 +301,167 @@ export class PilotFfa extends ArenaSession {
       arena.clearBufferedInput()
     }
     this.chooseCandidate()
+    const candidate = this.candidate && this.operators.get(this.candidate)
+    if (candidate) {
+      const arena = candidate.arena
+      if (this.status !== 'transition' || arena.role !== 'mech') arena.revision++
+      arena.setRole('mech')
+      arena.movement.reset(mechSpawn)
+      arena.setAim({ yaw: 0, pitch: 0, ads: false, shoulder: 1 })
+      arena.player.reset()
+      this.bossMaxHealth = Math.max(this.rules.bossHealthFloor,
+        this.rules.bossHealthPerPilot * Math.max(1, this.operators.size - 1))
+      arena.player.resize(this.bossMaxHealth)
+      arena.player.value = this.bossMaxHealth
+    }
+  }
+
+  private beginBoss() {
+    const mech = this.candidate && this.operators.get(this.candidate)
+    if (!mech) { this.chooseCandidate(); if (!this.candidate) { this.finishBoss('draw'); return }; return }
+    const opponents = Math.max(1, this.operators.size - 1)
+    this.bossMaxHealth = Math.max(this.rules.bossHealthFloor, this.rules.bossHealthPerPilot * opponents)
+    this.bossHealth = this.bossMaxHealth
+    this.bossDamage = {}
+    this.endAt = this.tick + ticks(this.rules.bossDuration)
+    this.status = 'boss'
+    for (const [id, player] of this.operators) {
+      const arena = player.arena
+      arena.revision++
+      arena.clearBufferedInput()
+      arena.arsenal.projectiles = []
+      arena.setRole(id === this.candidate ? 'mech' : 'pilot')
+      if (id === this.candidate) {
+        arena.movement.setProfile(mechMovement)
+        arena.movement.reset(mechSpawn)
+        arena.setAim({ yaw: 0, pitch: 0, ads: false, shoulder: 1 })
+        arena.player.reset()
+        arena.player.resize(this.bossMaxHealth)
+        arena.player.value = this.bossMaxHealth
+      } else {
+        arena.movement.setProfile(pilotMovement)
+        const { spawn: assault, yaw } = this.assaultSpawn(id)
+        arena.movement.reset(assault)
+        arena.setAim({ yaw, pitch: 0, ads: false, shoulder: 1 })
+        arena.player.resize(this.rules.baseHealth + this.progress.get(id)!.chips * this.rules.chipHealth)
+        arena.player.value = arena.player.max
+        arena.player.respawnAt = 0
+        arena.spawnProtectedUntil = this.tick + ticks(1.2)
+      }
+      player.queue.length = 0
+      player.lastInput = encodeInput(player.lastSequence + 1, 0, this.idleFor(id), true, arena.revision)
+      player.lastInputAt = this.tick
+      player.history.clear()
+    }
+    this.volleyAt = this.boostAt = this.closeAt = 0
+    this.bossBlasts = []
+    this.mechHeat = 0
+    this.ventUntil = 0
+  }
+
+  private idleFor(id: string) {
+    const arena = this.operators.get(id)!.arena
+    return { movement: { wish: vec(), facing: vec(0, 0, -1), jump: false, crouch: false },
+      combat: { fire: false, reload: false, melee: false, meleePressed: false }, aim: arena.aimInput }
+  }
+
+  private canDamage(source: string, target: string) {
+    if (this.status !== 'boss') return true
+    return (source === this.candidate) !== (target === this.candidate)
+  }
+
+  private assaultSpawn(id: string) {
+    const player = this.operators.get(id)
+    if (!player) return yardSeats[0]
+    const spawn = player.arena.groundPosition(assaultSpawns[player.seat], 4) ?? assaultSpawns[player.seat]
+    const towardMech = minus(mechSpawn, spawn)
+    return { spawn, yaw: Math.atan2(-towardMech.x, -towardMech.z) }
+  }
+
+  private finishBoss(winner: 'pilots' | 'mech' | 'draw') {
+    if (this.status === 'finished') return
+    this.status = 'finished'
+    this.endAt = this.tick + ticks(this.rules.resultDuration)
+    this.bossResult = { winner, mech: this.candidate, mechKills: this.mechKills, damage: { ...this.bossDamage } }
+    for (const player of this.operators.values()) {
+      player.arena.clearBufferedInput()
+      player.queue.length = 0
+      player.arena.arsenal.projectiles = []
+      player.arena.revision++
+    }
+  }
+
+  private driveBossBots() {
+    const mech = this.candidate && this.operators.get(this.candidate)
+    if (!mech) return
+    const rivals = [...this.operators.values()].filter(player => player !== mech)
+    for (const [id, bot] of this.bots) {
+      const player = this.operators.get(id)
+      if (!player || player.arena.player.dead) continue
+      const { arena, lastSequence } = player
+      let command
+      if (id === this.candidate) {
+        const target = [...rivals].filter(p => !p.arena.player.dead)
+          .sort((a, b) => distance(arena.movement.position, a.arena.movement.position) - distance(arena.movement.position, b.arena.movement.position))[0]
+        if (!target) continue
+        const aim = unit(minus(plus(target.arena.movement.position, vec(0, 0.9)), plus(arena.movement.position, vec(0, 4.8))))
+        const yaw = Math.atan2(-aim.x, -aim.z)
+        const pitch = Math.asin(Math.max(-1, Math.min(1, aim.y)))
+        command = { movement: { wish: unit(minus(target.arena.movement.position, arena.movement.position)), facing: vec(-Math.sin(yaw), 0, -Math.cos(yaw)), boost: distance(arena.movement.position, target.arena.movement.position) > 17 && this.tick >= this.boostAt, jump: false, crouch: false },
+          aim: { yaw, pitch, ads: distance(arena.movement.position, target.arena.movement.position) < 18, shoulder: 1 },
+          combat: { fire: this.tick % 14 < 11, reload: distance(arena.movement.position, target.arena.movement.position) < 6 && !arena.chargingMelee, melee: false, meleePressed: distance(arena.movement.position, target.arena.movement.position) < 6 } }
+      } else {
+        command = bot.command(arena, this.tick, [{ seat: mech.seat, arena: mech.arena }], [], [], false)
+      }
+      this.input(id, encodeInput(lastSequence + 1, 0, command, true, arena.revision))
+    }
+  }
+
+  private resolveBossAttacks() {
+    const mech = this.candidate && this.operators.get(this.candidate)
+    if (!mech) return
+    const arena = mech.arena
+    const action = mech.currentInput
+    this.mechHeat = Math.max(0, this.mechHeat - 0.4)
+    if (this.mechHeat >= 100) this.ventUntil = Math.max(this.ventUntil, this.tick + ticks(1.4))
+    if (action.combat.fire && this.tick >= this.bossFireAt && this.tick >= this.ventUntil) {
+      this.bossFireAt = this.tick + ticks(0.18)
+      arena.mechFire(18)
+      this.mechHeat = Math.min(100, this.mechHeat + 8)
+    }
+    if (action.aim.ads && this.tick >= this.volleyAt) {
+      this.volleyAt = this.tick + ticks(8)
+      const pose = arena.aimRig.pose(arena.movement, arena.movement.position, arena.aimInput, arena.recoil)
+      const volleyPoint = plus(pose.origin, scale(pose.direction, 24))
+      const side = unit(vec(-pose.direction.z, 0, pose.direction.x))
+      for (const index of [-1, 0, 1]) {
+        const point = plus(volleyPoint, scale(side, index * 2.6))
+        const duration = 0.72 + (index + 1) * 0.16
+        const from = plus(plus(arena.movement.position, vec(0, arena.movement.height * 0.74)), scale(side, 2.5))
+        this.bossBlasts.push({ point, at: this.tick + ticks(duration), radius: 4.8, damage: 55 })
+        arena.mechRocket(from, point, duration)
+        arena.mechTelegraph(point, 4.8)
+      }
+    }
+    for (const blast of this.bossBlasts.filter(item => item.at <= this.tick)) {
+      if (blast.sweep && blast.direction) arena.mechSweep(blast.direction, blast.radius, blast.damage)
+      else arena.mechImpact(blast.point, blast.radius, blast.damage)
+      this.bossBlasts.splice(this.bossBlasts.indexOf(blast), 1)
+    }
+    if (action.combat.meleePressed && this.tick >= this.closeAt) {
+      this.closeAt = this.tick + ticks(10)
+      const direction = arena.aimRig.pose(arena.movement, arena.movement.position, arena.aimInput, arena.recoil).direction
+      const point = plus(arena.movement.position, scale(unit(vec(direction.x, 0, direction.z)), 5))
+      arena.mechSwing(direction, 9)
+      arena.mechTelegraph(point, 9)
+      this.bossBlasts.push({ point, at: this.tick + ticks(0.72), radius: 9, damage: 78, direction, sweep: true })
+    }
+    if (action.movement.boost && this.tick >= this.boostAt) {
+      this.boostAt = this.tick + ticks(6)
+      const direction = unit(plus(action.movement.wish, vec(0, 0.25)))
+      arena.movement.impulse(scale(direction, 9))
+    }
+    if (arena.player.dead) this.finishBoss('pilots')
   }
 
   private chooseCandidate() {
@@ -242,6 +474,11 @@ export class PilotFfa extends ArenaSession {
   }
 
   private died(id: string, damage: Damage) {
+    if (this.status === 'boss') {
+      if (id === this.candidate) this.finishBoss('pilots')
+      else if (damage.source === this.candidate) this.mechKills++
+      return
+    }
     const victim = this.operators.get(id)!
     const state = this.progress.get(id)!
     const killer = damage.source !== id ? this.progress.get(damage.source) : undefined

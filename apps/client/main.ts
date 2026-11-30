@@ -9,7 +9,7 @@ import { activeSlot } from '../../packages/shared/combat/pilot'
 import { clamp } from '../../packages/shared/combat/rules'
 import { botDifficulties, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
 import { FixedClock } from '../../packages/shared/movement/clock'
-import { length, minus, type Vec3 } from '../../packages/shared/movement/math'
+import { length, minus, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
 import { createStage } from '../../packages/shared/physics/stage'
 import type { OperatorState, MatchSnapshot } from '../../packages/shared/match/protocol'
@@ -24,6 +24,7 @@ import { Input } from './input'
 import { pilotName, pilots } from './pilots'
 import { Runner } from './rendering'
 import { OpponentViews } from './opponent-view'
+import { MechView } from './mech-view'
 import { predicts, MatchConnection, type EventPhase } from './connection'
 import { botTable, DeathShop, element, Hud, text } from './ui'
 
@@ -51,6 +52,7 @@ async function start() {
   const hud = new Hud(arena)
   const field = new FlightView(scene)
   const audio = new GameAudio()
+  const mechView = new MechView(scene)
   const camera = new FollowCamera()
   const clock = new FixedClock()
   const previous = new Vector3().copy(arena.movement.position)
@@ -62,6 +64,8 @@ async function start() {
   const join = element<HTMLButtonElement>('join-match')
   const joinLabel = element('join-match-label')
   const practiceButton = element<HTMLButtonElement>('practice')
+  const practiceBattle = element<HTMLButtonElement>('practice-battle')
+  const practiceSide = element<HTMLSelectElement>('practice-side')
   const practiceWeapon = element<HTMLSelectElement>('practice-secondary')
   for (const id of secondaryWeapons) practiceWeapon.add(new Option(pilotWeapons[id].name, id))
   const restart = element<HTMLButtonElement>('restart-solo')
@@ -190,7 +194,10 @@ async function start() {
 
   function handleEvent(event: CombatEvent, now: number, phase?: EventPhase, owner?: string) {
     const own = phase !== 'remote'
-    if (phase === 'confirmed' && event.type !== 'shot' && predicts(event)) return
+    // Pilot melee is predicted locally. Mech attacks are resolved by the match
+    // server, so their confirmed event must reach the view to play the swing.
+    if (phase === 'confirmed' && event.type !== 'shot' && predicts(event)
+      && !(arena.role === 'mech' && event.type === 'melee')) return
     const sourceIsSelf = 'source' in event && (event.source === owner || event.source === 'player')
     if (own && 'source' in event && sourceIsSelf) event = { ...event, source: 'player' }
     if (own && event.type === 'respawn') {
@@ -202,10 +209,21 @@ async function start() {
       runner.resetCombatPose()
     }
     if (own && phase !== 'confirmed' && sourceIsSelf) {
-      if (event.type === 'shot') runner.fire()
-      if (event.type === 'melee') runner.melee(event.heavy)
+      if (arena.role === 'mech') {
+        if (event.type === 'shot') mechView.event('shot')
+        if (event.type === 'melee') mechView.event('melee')
+      } else {
+        if (event.type === 'shot') runner.fire()
+        if (event.type === 'melee') runner.melee(event.heavy)
+      }
     }
-    if (own && event.type === 'hurt') runner.hurt()
+    if (own && phase === 'confirmed' && sourceIsSelf && arena.role === 'mech') {
+      if (event.type === 'shot') mechView.event('shot')
+      if (event.type === 'melee') mechView.event('melee')
+    }
+    if (own && event.type === 'hurt') {
+      if (arena.role !== 'mech') runner.hurt()
+    }
     if (phase === 'remote' && owner) opponents.event(owner, event)
     effects.event(event, phase)
     if (own) hud.event(event, input.facing(), now)
@@ -244,7 +262,8 @@ async function start() {
     element('round-lobby').hidden = ready.hidden = !online
     element('invite-field').hidden = true
     invite.textContent = 'Copy invite'
-    join.hidden = practiceButton.hidden = Boolean(connection) || practice
+    join.hidden = practiceButton.hidden = practiceBattle.hidden = Boolean(connection) || practice
+    element('practice-side-label').hidden = Boolean(connection) || practice
     reset.hidden = element('practice-weapon').hidden = element('pilot-tuning').hidden = !practice
     practiceWeapon.value = next.arsenal.secondary?.weapon ?? ''
     restart.hidden = !connection?.isSolo
@@ -253,13 +272,14 @@ async function start() {
     text(playLabel, connection || practice ? 'Resume' : 'Play')
     play.hidden = online
     element('solo-settings').hidden = online || practice
-    play.disabled = reset.disabled = join.disabled = practiceButton.disabled = false
+    play.disabled = reset.disabled = join.disabled = practiceButton.disabled = practiceBattle.disabled = false
   }
 
   function syncLobby(state: FfaState, players: OperatorState[]) {
     const solo = Boolean(connection?.isSolo)
     const finished = state.status === 'finished'
     const selecting = state.status === 'transition'
+    const boss = state.status === 'boss'
     const waiting = state.status === 'lobby'
     const counting = state.status === 'countdown'
     const hasVoted = state.ready.includes(arena.id)
@@ -272,13 +292,15 @@ async function start() {
     text(element('pause-title'), finished ? name ? `${name} earned the mech` : 'Round complete'
       : solo ? 'Paused' : 'Multiplayer')
     text(element('lobby-status'), counting ? `Round begins in ${Math.ceil(state.remaining)}`
-      : finished ? 'Free-for-all complete' : selecting ? name ? `Mech candidate · ${name}` : 'Mech selection'
+      : finished ? state.result ? `${state.result.winner === 'pilots' ? 'Pilots win' : state.result.winner === 'mech' ? 'Mech wins' : 'Draw'} · ${name ?? 'Pilot'} as mech · ${state.result.mechKills} mech kills`
+        : 'Round complete'
+        : selecting ? name ? `${name} · transformation` : 'Mech transformation'
         : `${players.length} / 8 connected · ${state.ready.length} ready`)
     text(element('selection-name'), selecting ? name ? `${name} earned the mech` : 'Round complete' : '')
     element('selection').hidden = !selecting
     text(playLabel, entered ? 'Resume' : 'Enter match')
     text(ready, finished ? hasVoted ? 'Cancel rematch vote' : 'Vote rematch' : hasVoted ? 'Cancel ready' : 'Ready')
-    if (roster.hidden || state.status === 'live') return
+    if (roster.hidden || state.status === 'live' || boss) return
     const signature = state.ranking.map(({ id, chips, kills, deaths }) =>
       `${id}/${chips}/${kills}/${deaths}/${state.ready.includes(id)}`).join(',') + '/' + state.status
     if (signature === rosterSignature) return
@@ -288,7 +310,7 @@ async function start() {
       const label = document.createElement('strong')
       const value = document.createElement('span')
       label.textContent = playerLabel(rank.id) ?? rank.id
-      value.textContent = finished ? `${rank.chips} chips · ${rank.kills} K / ${rank.deaths} D`
+      value.textContent = finished ? `${rank.chips} chips · ${rank.kills} K / ${rank.deaths} D · ${Math.round(state.result?.damage[rank.id] ?? 0)} boss dmg`
         : state.ready.includes(rank.id) ? 'Ready' : 'Joined'
       row.append(label, value)
       return row
@@ -308,7 +330,7 @@ async function start() {
       runner.resetCombatPose()
       field.update([], [], [], [], 0, 0, camera.view.quaternion)
     }
-    hud.score(state.ranking, snapshot.operators, arena.id)
+    hud.score(state.ranking, snapshot.operators, arena.id, state.result?.damage)
     hud.match(state, snapshot.credits)
     if (debug.checked && state.bots) botTable(state.bots)
     deathKiller = arena.killer === 'fall' ? 'Fall' : arena.killer === arena.id ? 'Self damage'
@@ -386,6 +408,13 @@ async function start() {
   practiceButton.onclick = () => {
     practice = true
     switchArena(range)
+    void lock()
+  }
+  practiceBattle.onclick = () => {
+    practice = false
+    connection = MatchConnection.practiceBattle(handlers(), practiceSide.value as 'pilot' | 'mech')
+    options = undefined
+    if (connection.arena) switchArena(connection.arena)
     void lock()
   }
   practiceWeapon.onchange = () => {
@@ -475,9 +504,10 @@ async function start() {
     connection?.advanceView(now)
     const state = connection?.ffa
     const live = state?.status === 'live'
+    const boss = state?.status === 'boss'
     const selecting = state?.status === 'transition'
     const dead = arena.player.dead
-    const simulate = connection?.isSolo ? Boolean(selecting || live && (input.locked || dead))
+    const simulate = connection?.isSolo ? Boolean(selecting || (live || boss) && (input.locked || dead))
       : Boolean(connection?.arena || practice && (input.locked || dead))
     const blend = simulate ? clock.advance(elapsed, () => {
       previous.copy(current)
@@ -501,10 +531,17 @@ async function start() {
     const m = arena.movement
     const rocket = m.rocket
     const alive = !arena.player.dead
-    runner.setWeapon(activeSlot(arena.arsenal).weapon)
-    runner.update(rendered, { height: m.height, velocity: m.velocity, grounded: m.grounded, boost: rocket.direction,
-      plunging: rocket.plunge > 0 }, input.yaw, aim, elapsed, alive, arena.reloadRemaining > 0, arena.chargingMelee,
-    m.grounded ? rendered : groundAt(rendered))
+    if (arena.role === 'mech') {
+      runner.setVisible(false)
+      mechView.update({ position: rendered, velocity: m.velocity, aim: arena.aimInput, health: arena.player.value,
+        maxHealth: arena.player.max }, elapsed)
+    } else {
+      runner.setVisible(true)
+      runner.setWeapon(activeSlot(arena.arsenal).weapon)
+      runner.update(rendered, { height: m.height, velocity: m.velocity, grounded: m.grounded, boost: rocket.direction,
+        plunging: rocket.plunge > 0 }, input.yaw, aim, elapsed, alive, arena.reloadRemaining > 0, arena.chargingMelee,
+      m.grounded ? rendered : groundAt(rendered))
+    }
     opponents.update(remote, camera.view.quaternion, elapsed, groundAt)
     effects.update(elapsed, camera.view.quaternion, blend)
     field.update(state?.pickups ?? [], state?.supplies ?? [], remote,
@@ -514,11 +551,35 @@ async function start() {
     field.routes(debugVisible && showRoutes ? state?.bots : undefined)
     if (debugVisible) text(element('debug-match'), `Seed ${options?.seed} · ${options?.difficulty} · ${connection?.speed}×`)
 
-    const gameplay = (live || practice) && alive && input.locked && !spectating
-    hud.visible(Boolean(gameplay))
+    const gameplay = (live || boss || practice) && alive && input.locked && !spectating
+    hud.visible(Boolean(gameplay), arena.role === 'mech')
     element('game').dataset.spectating = String(Boolean(spectating))
     element('pilot-round').hidden = !(live || selecting) || (!input.locked && !dead && !selecting)
-    death.update(arena, Boolean(live || practice), live ? connection?.credits : undefined, deathKiller)
+    element('boss-hud').hidden = !boss
+    if (boss && state) {
+      const mech = connection?.operators.find(player => player.id === state.candidate)
+      const remaining = Math.ceil(state.remaining)
+      text(element('boss-time'), `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`)
+      text(element('boss-health-number'), `${Math.ceil(state.bossHealth)} / ${state.bossMaxHealth}`)
+      element<HTMLElement>('boss-health-fill').style.scale = `${state.bossMaxHealth ? state.bossHealth / state.bossMaxHealth : 0} 1`
+      const cooldown = (seconds: number) => seconds > 0 ? `${seconds.toFixed(1)}s` : 'ready'
+      const heat = Math.round(state.mechHeat)
+      text(element('mech-heat'), `${heat}%`)
+      element<HTMLElement>('mech-heat-fill').style.scale = `${heat / 100} 1`
+      text(element('mech-volley'), cooldown(state.mechVolleyReady).toUpperCase())
+      text(element('mech-melee'), cooldown(state.mechCloseReady).toUpperCase())
+      text(element('boss-role'), arena.id === state.candidate
+        ? 'LMB cannon · RMB volley · F melee · Shift boost'
+        : (() => {
+          const target = mech && vec(mech.position.x - rendered.x, 0, mech.position.z - rendered.z)
+          const degrees = target ? (Math.atan2(-target.x, -target.z) - input.yaw) * 180 / Math.PI : 0
+          const bearing = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(((degrees + 360) % 360) / 45) % 8]
+          const range = mech ? Math.round(Math.hypot(mech.position.x - rendered.x, mech.position.z - rendered.z)) : 0
+          return `PILOT TEAM · Boss ${bearing} / ${range} m · Mech damage is shared`
+        })())
+      text(element('boss-label'), mech ? `${pilotName(mech.seat, mech.id, arena.id)} · MECH` : 'MECH')
+    }
+    death.update(arena, Boolean(live || boss || practice), live ? connection?.credits : undefined, deathKiller)
     pause.hidden = (input.locked || !death.panel.hidden) && priorStatus !== 'finished'
     hud.animate(now, camera.view.fov, canvas.clientHeight, spectating?.aim.yaw ?? input.yaw, input.aiming)
     audio.updateBoost(Boolean(input.locked && alive && rocket.boosting && !spectating && (live || practice)))

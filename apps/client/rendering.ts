@@ -240,6 +240,8 @@ export class Runner {
     this.trail.idle()
   }
 
+  setVisible(visible: boolean) { this.body.visible = visible }
+
   update(position: Vec3, pose: Pose, yaw: number, direction: Vec3, elapsed: number, alive: boolean,
     reloading: boolean, charging = false, ground?: Vec3) {
     const { grounded, velocity, boost, plunging, height } = pose

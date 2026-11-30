@@ -52,7 +52,7 @@ class TestRound extends PilotFfa {
 let testRound!: TestRound
 class TestRoom extends PilotRoom {
   protected override createMatch() {
-    testRound = new TestRound({ ...ffaRules, countdown: 1, duration: 36, transition: 1.5, supplyInterval: 7,
+    testRound = new TestRound({ ...ffaRules, countdown: 1, duration: 36, transition: 1.5, bossDuration: 5, supplyInterval: 7,
       supplyDescent: 1.2, supplyHealth: 25, supplyChipsMin: 4, supplyChipsMax: 4 }, undefined, 1, 47)
     return testRound
   }
@@ -181,10 +181,41 @@ try {
   await page.locator('#restart-solo').click()
   await locked(page)
   await page.locator('#selection').waitFor({ timeout: 120000 })
-  await waitText(page, '#lobby-status', 'Free-for-all complete', 25000)
+  await page.locator('#boss-hud').waitFor({ timeout: 25000 })
+  await waitText(page, '#pilot-phase', 'Mech battle', 25000)
+  await capture(page, 'solo-mech-battle')
+  await waitText(page, '#lobby-status', 'win', 25000)
   assert.equal(await page.locator('#lobby-roster li').count(), 8)
-  assert.match(await page.locator('#lobby-roster').innerText(), /[1-9]\d* chips/)
   await capture(page, 'solo-results')
+  await page.locator('#leave-match').click()
+
+  await page.locator('#practice-side').selectOption('pilot')
+  await page.locator('#practice-battle').click()
+  await locked(page)
+  await page.locator('#boss-hud').waitFor({ timeout: 10000 })
+  await page.keyboard.press('F2')
+  await page.waitForTimeout(250)
+  await page.keyboard.down('w')
+  await page.mouse.down()
+  await page.waitForTimeout(1000)
+  await page.mouse.up()
+  await page.keyboard.up('w')
+  await capture(page, 'practice-mech-pilots')
+  await unlocked(page)
+  await page.locator('#leave-match').click()
+
+  await page.locator('#practice-side').selectOption('mech')
+  await page.locator('#practice-battle').click()
+  await locked(page)
+  await page.locator('#boss-hud').waitFor({ timeout: 10000 })
+  await page.keyboard.press('F2')
+  await page.waitForTimeout(250)
+  await page.mouse.down()
+  await page.waitForTimeout(500)
+  await page.mouse.up()
+  await page.keyboard.press('f')
+  await capture(page, 'practice-mech-control')
+  await unlocked(page)
   await page.locator('#leave-match').click()
 
   await page.locator('#practice').click()
@@ -233,7 +264,7 @@ try {
   await page.locator('#leave-match').click()
   assert.deepEqual(gameRequests, [])
   page.off('request', record)
-  console.log('Chromium solo, full 240-second progression, bot spectating, selection, plus practice inputs passed offline.')
+  console.log('Chromium solo FFA-to-mech results, bot spectating, both immediate mech practice roles, and range inputs passed offline.')
 
   await page.locator('#join-match').click()
   await waitText(page, '#lobby-status', '1 / 8')
@@ -328,7 +359,10 @@ try {
   await capture(page, 'purchased-smg')
   await page.locator('#selection').waitFor({ timeout: 50000 })
   await waitText(page, '#selection-name', 'earned the mech')
-  await waitText(page, '#lobby-status', 'Free-for-all complete')
+  await page.locator('#boss-hud').waitFor({ timeout: 10000 })
+  const finale = await until(() => supplier.snapshot?.ffa.status === 'boss' && supplier.snapshot)
+  assert.ok(finale.operators.some(actor => actor.role === 'mech'))
+  await waitText(page, '#lobby-status', 'win', 10000)
   for (const peer of peers) peer.room.send('roundReady', true)
   await page.locator('#round-ready').click()
   await waitText(page, '#network-population', 'Round 2')

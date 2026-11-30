@@ -85,6 +85,14 @@ export class MatchConnection {
 
   static solo(handlers: Handlers) { return new MatchConnection(handlers) }
 
+  static practiceBattle(handlers: Handlers, side: 'pilot' | 'mech') {
+    const connection = new MatchConnection(handlers)
+    connection.local = new PilotFfa(undefined, { seed: 17, bots: 1, difficulty: 'Normal' })
+    connection.local.startPractice(connection.id, side)
+    connection.receive(connection.local.snapshots().get(connection.id)!)
+    return connection
+  }
+
   get isSolo() { return !this.room }
   get id() { return this.room?.sessionId ?? 'local' }
   get code() { return this.room?.roomId ?? '' }
@@ -125,7 +133,8 @@ export class MatchConnection {
       this.local.step()
       return
     }
-    if (!this.arena || this.ffa?.status !== 'live' || this.local && this.local.status !== 'live') return
+    const canStep = this.ffa?.status === 'live' || this.ffa?.status === 'boss'
+    if (!this.arena || !canStep || this.local && this.local.status !== 'live' && this.local.status !== 'boss') return
     if (!this.arena.player.dead) {
       const command = encodeInput(++this.sequence, this.operators.length > 1 ? this.viewTick : 0, input, active, this.arena.revision)
       this.pending.push(command)
@@ -238,7 +247,7 @@ export class MatchConnection {
     while (this.pending.length && this.pending[0].sequence <= snapshot.ack) this.pending.shift()
     this.replaying = true
     const round = this.ffa
-    if (round.status === 'live' && !this.arena.player.dead) {
+    if ((round.status === 'live' || round.status === 'boss') && !this.arena.player.dead) {
       for (const command of this.pending) {
         if (command.revision === this.arena.revision) this.predict(command)
       }

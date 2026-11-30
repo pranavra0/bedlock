@@ -205,6 +205,12 @@ kbd {
 }
 #fuel { display: flex; align-items: center; gap: .35rem; }
 #fuel-fill { width: 4.5rem; height: .48rem; }
+#mech-combat-hud { display: flex; align-items: start; justify-content: center; gap: .8rem; margin-top: .45rem; padding: .4rem .5rem; background: #171b1de8; }
+.mech-readout { display: grid; grid-template-columns: auto auto; gap: .1rem .35rem; align-items: center; min-width: 4.6rem; font: 650 .62rem/1.2 var(--ui); font-variant-numeric: tabular-nums; }
+.mech-readout span { color: var(--muted); letter-spacing: .06em; }
+.mech-readout strong { color: var(--paper); text-align: right; }
+.heat-track { grid-column: 1 / -1; height: 3px; margin-top: .12rem; background: #485153; }
+.heat-track i { display: block; width: 100%; height: 100%; transform-origin: left; scale: 0 1; background: #f0a263; transition: scale .12s linear; }
 #pilot-weapon { font-size: .7rem; }
 #pilot-round { position: absolute; inset: var(--edge) auto auto var(--edge); display: flex; flex-wrap: wrap; gap: .55rem; padding: .5rem .65rem; font: .84rem var(--ui); }
 #pilot-time { color: var(--accent); font-variant-numeric: tabular-nums; font-weight: 750; }
@@ -303,6 +309,24 @@ kbd {
 #game:has(#bot-debug:not([hidden])) .telemetry { top: calc(var(--edge) + 23rem); }
 
 #pilot-bounty { color: #ffbd94; }
+#boss-hud {
+  position: absolute;
+  top: var(--edge);
+  left: 50%;
+  translate: -50% 0;
+  width: min(32rem, calc(100% - 2 * var(--edge)));
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: .4rem .8rem;
+  align-items: center;
+  font: .78rem var(--ui);
+}
+#boss-label { color: #ffd49a; }
+.boss-track { height: .65rem; grid-column: 1 / -1; overflow: hidden; background: #22292b; border: 1px solid #727c7e; }
+.boss-track i { display: block; width: 100%; height: 100%; background: #df765b; transform-origin: left; transition: scale .15s linear; }
+#boss-role { grid-column: 1 / -1; color: #e4e9e8; }
+#practice-side-label { display: flex; align-items: center; gap: .35rem; padding: .4rem .55rem; font: .75rem var(--ui); color: var(--muted); }
+#practice-side { max-width: 8rem; padding: .3rem; color: var(--paper); background: var(--ink); border: 1px solid var(--line); }
 #pilot-bounty:empty, #death-credits:empty, #shop-feedback:empty { display: none; }
 #selection {
   position: absolute;

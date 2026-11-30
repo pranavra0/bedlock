@@ -1,5 +1,5 @@
 import {
-  BoxGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, OctahedronGeometry, type BufferGeometry,
+  BoxGeometry, ConeGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, OctahedronGeometry, type BufferGeometry,
   Quaternion, RingGeometry, Scene, Vector3,
 } from 'three'
 import type { CombatArena, CombatEvent } from '../../packages/shared/combat/arena'
@@ -12,6 +12,9 @@ import { Runner } from './rendering'
 const box = new BoxGeometry(1, 1, 1)
 const spark = new OctahedronGeometry(1)
 const ring = new RingGeometry(0.92, 1, 32)
+const mechRocketBody = new ConeGeometry(0.16, 0.62, 7)
+const mechRocketMaterial = new MeshBasicMaterial({ color: 0xffd49b })
+const mechRocketFlame = new MeshBasicMaterial({ color: 0xff7947 })
 const up = new Vector3(0, 1, 0)
 const barMaterial = new MeshBasicMaterial({ color: 0x18182b })
 class Pulse {
@@ -135,10 +138,12 @@ export class CombatView {
   private readonly targets: DummyView[]
   private readonly pulses: Pulse[]
   private next = 0
+  private readonly mechRockets: { mesh: Group; from: Vector3; to: Vector3; elapsed: number; duration: number }[] = []
+  private readonly rocketDirection = new Vector3()
 
   private training = true
 
-  constructor(scene: Scene, private arena: CombatArena) {
+  constructor(private readonly scene: Scene, private arena: CombatArena) {
     this.targets = arena.targets.map(target => new DummyView(scene, target))
     this.pulses = Array.from({ length: 36 }, () => new Pulse(scene))
   }
@@ -148,6 +153,8 @@ export class CombatView {
     this.training = training
     for (const target of this.targets) training ? target.show() : target.hide()
     for (const pulse of this.pulses) pulse.hide()
+    for (const rocket of this.mechRockets) rocket.mesh.removeFromParent()
+    this.mechRockets.length = 0
   }
 
   event(event: CombatEvent, phase?: EventPhase) {
@@ -166,10 +173,25 @@ export class CombatView {
         this.pulse().flash(event.point, event.headshot ? 0xffbf64 : 0xc7fff6, event.killed ? 0.28 : 0.14, 0.16)
         break
       case 'area':
-        this.pulse().wave(event.point, event.radius, 0xe5cfa9, 0.48)
-        this.pulse().wave(event.point, event.radius * 0.91, 0xffc19a, 0.28)
-        this.pulse().flash(plus(event.point, vec(0, 0.23)), 0xfaad6c, 0.57, 0.28)
+        this.pulse().wave(event.point, event.radius, 0xe5cfa9, event.authoritative ? 0.48 : 1.14)
+        if (event.authoritative) {
+          this.pulse().wave(event.point, event.radius * 0.91, 0xffc19a, 0.28)
+          this.pulse().flash(plus(event.point, vec(0, 0.23)), 0xfaad6c, 0.57, 0.28)
+        }
         break
+      case 'mechRocket': {
+        const mesh = new Group()
+        const body = new Mesh(mechRocketBody, mechRocketMaterial)
+        const flame = new Mesh(mechRocketBody, mechRocketFlame)
+        flame.scale.setScalar(0.48)
+        flame.position.y = -0.43
+        mesh.add(body, flame)
+        mesh.position.copy(event.from)
+        this.mechRockets.push({ mesh, from: new Vector3(event.from.x, event.from.y, event.from.z),
+          to: new Vector3(event.to.x, event.to.y, event.to.z), elapsed: 0, duration: event.duration })
+        this.scene.add(mesh)
+        break
+      }
       case 'boost':
         this.pulse().wave(event.point, 0.95, 0xffb477, 0.2)
         break
@@ -185,6 +207,19 @@ export class CombatView {
     const { arena } = this
     if (this.training) for (const target of this.targets) target.update(cameraRotation, blend, arena.tick, elapsed, plus(arena.movement.position, vec(0, 1.35)))
     for (const pulse of this.pulses) pulse.update(elapsed)
+    for (let index = this.mechRockets.length - 1; index >= 0; index--) {
+      const rocket = this.mechRockets[index]
+      rocket.elapsed += elapsed
+      const fraction = Math.min(1, rocket.elapsed / rocket.duration)
+      rocket.mesh.position.lerpVectors(rocket.from, rocket.to, fraction)
+      rocket.mesh.position.y += Math.sin(fraction * Math.PI) * 2.8
+      this.rocketDirection.subVectors(rocket.to, rocket.from)
+      this.rocketDirection.y += 2.8 * Math.PI * Math.cos(fraction * Math.PI)
+      if (this.rocketDirection.lengthSq() > 1e-8) rocket.mesh.quaternion.setFromUnitVectors(up, this.rocketDirection.normalize())
+      if (fraction < 1) continue
+      rocket.mesh.removeFromParent()
+      this.mechRockets.splice(index, 1)
+    }
   }
 
   private pulse() {

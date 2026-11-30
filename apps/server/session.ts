@@ -27,6 +27,7 @@ export interface Operator {
   lastShop: number
   replies: ShopReply[]
   history: Map<number, HistoryPose>
+  currentInput: ReturnType<typeof decodeInput>
 }
 
 export abstract class ArenaSession {
@@ -59,6 +60,7 @@ export abstract class ArenaSession {
     this.operators.set(id, {
       arena, seat, queue: [], lastInput: idleInput(arena.aimInput, arena.revision), lastInputAt: this.tick, lastSequence: 0,
       ack: 0, shops: [], lastShop: 0, replies: [], history: new Map(),
+      currentInput: decodeInput(idleInput(arena.aimInput, arena.revision)),
     })
     return true
   }
@@ -109,6 +111,7 @@ export abstract class ArenaSession {
       const currentLife = player.lastInput.revision === player.arena.revision
       const input = decodeInput(currentLife && this.tick - player.lastInputAt <= inputHoldTicks ? player.lastInput
         : idleInput(currentLife ? player.lastInput : player.arena.aimInput, player.arena.revision), !command)
+      player.currentInput = input
       return { player, input }
     })
     const ready = turns.filter(({ player, input }) => {
@@ -144,7 +147,7 @@ export abstract class ArenaSession {
       aim: arena.aimInput, charging: arena.chargingMelee, reloading: arena.reloadRemaining > 0,
       boost: arena.movement.rocket.direction, plunging: arena.movement.rocket.plunge > 0,
       health: arena.player.value, maxHealth: arena.player.max, revision: arena.revision,
-      weapon: activeSlot(arena.arsenal).weapon,
+      weapon: activeSlot(arena.arsenal).weapon, role: arena.role,
       rockets: arena.arsenal.projectiles.map(rocket => ({ ...rocket })),
     }))
     const events = this.events

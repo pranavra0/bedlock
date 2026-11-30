@@ -42,6 +42,7 @@ export const pilotMovement = {
     groundRefuel: 35,
     airRefuel: 8,
     acceleration: 34,
+    airTurnRate: 4.2,
     softSpeed: 24,
     maxSpeed: 42,
     swordBrake: 0.42,
