@@ -22,6 +22,7 @@ export interface EffectHost {
   impulse(velocity: Vec3): void
   addShield(source: string, amount: number, duration: number): void
   heal(amount: number): void
+  repairPatron(amount: number, commit: boolean): string | undefined
   restoreStamina(amount: number): void
   applyStatus(effect: Extract<Effect, { kind: 'status' }>, context: EffectContext): void
   areaDamage(effect: Extract<Effect, { kind: 'areaDamage' }>, context: EffectContext): void
@@ -195,6 +196,11 @@ export class EffectRuntime {
     if (!point) return 'Aim at a clear surface in range.'
     const teleport = ability.effects.find(effect => effect.kind === 'teleport')
     if (teleport && length(minus(point, this.host.position)) < teleport.minimumDistance) return 'Path blocked.'
+    const repair = ability.effects.find(effect => effect.kind === 'repairPatron')
+    if (repair) {
+      const issue = this.host.repairPatron(repair.amount, false)
+      if (issue) return issue
+    }
     const deadlines = (this.cooldowns.get(ability.id) ?? []).filter(tick => tick > this.host.tick)
     const rate = Math.max(0.1, this.loadout.stat('cooldownRate', 1))
     deadlines.push(this.host.tick + ticks(ability.cooldown / rate))
@@ -244,6 +250,9 @@ export class EffectRuntime {
           event.damage.amount *= 1 + fraction * effect.bonus * (event.damage.proc ?? 1)
           break
         }
+        case 'repairPatron':
+          h.repairPatron(effect.amount, true)
+          break
         case 'heal':
           h.heal(effect.amount + (event?.healthDamage ?? 0) * (effect.damageFraction ?? 0) * (event?.damage?.proc ?? 1))
           break

@@ -10,6 +10,7 @@ export interface StatModifier {
 
 export type Effect =
   | { kind: 'scaleDamageWithSpeed'; minSpeed: number; maxSpeed: number; bonus: number }
+  | { kind: 'repairPatron'; amount: number }
   | { kind: 'heal'; amount: number; damageFraction?: number }
   | { kind: 'shield'; amount: number; duration: number }
   | { kind: 'teleport'; minimumDistance: number }
@@ -56,5 +57,5 @@ export interface AbilityDefinition {
   activationRequirements: readonly ('airborne' | 'notMantling')[]
   cancellationRules: readonly ('dash' | 'occluded' | 'land' | 'stun')[]
   effects: readonly Effect[]
-  presentation: 'tether' | 'blink' | 'slam'
+  presentation: 'tether' | 'blink' | 'slam' | 'repair' | 'overdrive'
 }

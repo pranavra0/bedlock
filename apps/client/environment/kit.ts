@@ -1,7 +1,7 @@
 import {
   BoxGeometry, CanvasTexture, CylinderGeometry, Euler, IcosahedronGeometry, InstancedMesh, Matrix4,
   Mesh, OctahedronGeometry, PlaneGeometry, Quaternion, SRGBColorSpace, TorusGeometry, Vector3,
-  type Scene,
+  type Object3D,
 } from 'three'
 import { emissionLayer, staticShadowLayer, type EnvironmentMaterials, type Finish } from './materials'
 import { palette } from './palette'
@@ -33,7 +33,7 @@ type XYZ = readonly [number, number, number]
 export class EnvironmentKit {
   private readonly batches = new Map<string, { finish: Finish; form: Form; cast: boolean; matrices: Matrix4[] }>()
 
-  constructor(private readonly scene: Scene, private readonly materials: EnvironmentMaterials) {}
+  constructor(private readonly scene: Object3D, private readonly materials: EnvironmentMaterials) {}
 
   frame(x: number, y: number, z: number, rotation = new Quaternion()) {
     return new KitFrame(this, new Matrix4().compose(new Vector3(x, y, z), rotation, new Vector3(1, 1, 1)))

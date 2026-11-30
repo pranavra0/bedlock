@@ -32,6 +32,7 @@ const surfaces = {
   window: { color: palette.amber, emit: style.emission.distantWindow },
   lamp: { color: palette.lampCore, emit: style.emission.fixture },
   relic: { color: palette.relic, emit: style.emission.landmark },
+  objective: { color: palette.signInk, edge: 0.66, emit: style.emission.landmark },
   cloud: { color: palette.cloud, cloud: true },
   sign: { color: palette.signInk, unlit: true },
 } as const satisfies Record<string, Surface>
@@ -114,6 +115,7 @@ export class EnvironmentMaterials {
 
   setSunDepth(depth: DepthTexture, matrix: Matrix4) {
     this.shared.uSunDepth.value = depth
+    this.shared.uShadowTexel.value = 1 / (depth.image.width ?? style.shadow.resolution)
     this.shared.uSunMatrix.value.copy(matrix)
   }
 
@@ -152,6 +154,7 @@ const vertexShader = /* glsl */ `
   varying vec3 vWorld, vNormal, vLocal, vLocalNormal;
   flat varying vec3 vSize, vAnchor;
   varying vec2 vUv;
+  varying vec3 vDye;
 
   void main() {
     mat4 transform = modelMatrix;
@@ -165,6 +168,10 @@ const vertexShader = /* glsl */ `
       vNormal = normalize(basis * (normal / vSize));
     #else
       vNormal = normalize(basis * (normal / scaleSquared));
+    #endif
+    vDye = vec3(1.0);
+    #ifdef USE_INSTANCING_COLOR
+      vDye = instanceColor;
     #endif
     vLocal = position;
     vLocalNormal = normal;
@@ -190,6 +197,7 @@ const fragmentShader = /* glsl */ `
   varying vec3 vWorld, vNormal, vLocal, vLocalNormal;
   flat varying vec3 vSize, vAnchor;
   varying vec2 vUv;
+  varying vec3 vDye;
 
   float boxMask(vec2 point, vec2 halfSize) {
     vec2 edge = abs(point) - halfSize;
@@ -218,7 +226,7 @@ const fragmentShader = /* glsl */ `
     float distanceToEye = length(toEye);
     vec3 ray = -toEye / max(distanceToEye, 0.001);
     float mist = veil(cameraPosition, vWorld, distanceToEye);
-    vec3 emission = uColor * uEmit;
+    vec3 emission = uColor * vDye * uEmit;
 
     #if EMITTER == 1
       if (uEmissionPass) {
@@ -234,7 +242,7 @@ const fragmentShader = /* glsl */ `
     float fresnel = 1.0 + dot(normal, ray);
     float middle = step(uBands.x, incidence);
     float lit = step(uBands.y, incidence);
-    vec3 paint = uColor;
+    vec3 paint = uColor * vDye;
     vec3 localAxis = abs(vLocalNormal);
     vec3 metric = (vLocal + 0.5) * vSize;
     vec2 face = abs(vLocalNormal.x) > 0.5 ? metric.zy : metric.xy;

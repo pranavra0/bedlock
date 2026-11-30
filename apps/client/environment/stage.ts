@@ -1,5 +1,5 @@
 import {
-  AmbientLight, DepthTexture, DirectionalLight, FogExp2, Matrix4, MeshDepthMaterial, OrthographicCamera,
+  AmbientLight, DepthTexture, DirectionalLight, FogExp2, Group, Matrix4, MeshDepthMaterial, OrthographicCamera, RedFormat,
   Scene, UnsignedIntType, Vector3, WebGLRenderer, WebGLRenderTarget, type Camera,
 } from 'three'
 import { addAtmosphere } from './atmosphere'
@@ -8,15 +8,14 @@ import { EnvironmentMaterials, staticShadowLayer } from './materials'
 import { palette, quality, readQuality, style } from './palette'
 import { makePost } from './post'
 
-function bakeSun(renderer: WebGLRenderer, scene: Scene, materials: EnvironmentMaterials, center: Vector3) {
-  const { span, resolution } = style.shadow
-  const camera = new OrthographicCamera(-span / 2, span / 2, span / 2, -span / 2, 1, 175)
-  camera.position.copy(center).addScaledVector(materials.atmosphere.uSun.value, 88)
+function bakeSun(renderer: WebGLRenderer, scene: Scene, materials: EnvironmentMaterials, center: Vector3, span: number, resolution: number) {
+  const camera = new OrthographicCamera(-span / 2, span / 2, span / 2, -span / 2, 1, span * 175 / 116)
+  camera.position.copy(center).addScaledVector(materials.atmosphere.uSun.value, span * 88 / 116)
   camera.lookAt(center)
   camera.updateMatrixWorld()
   camera.layers.set(staticShadowLayer)
   const depth = new DepthTexture(resolution, resolution, UnsignedIntType)
-  const target = new WebGLRenderTarget(resolution, resolution, { depthTexture: depth })
+  const target = new WebGLRenderTarget(resolution, resolution, { depthTexture: depth, format: RedFormat })
   const override = new MeshDepthMaterial()
   scene.overrideMaterial = override
   renderer.setRenderTarget(target)
@@ -24,7 +23,7 @@ function bakeSun(renderer: WebGLRenderer, scene: Scene, materials: EnvironmentMa
   renderer.setRenderTarget(null)
   scene.overrideMaterial = null
   override.dispose()
-  materials.setSunDepth(depth, new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+  return { target, depth, matrix: new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse) }
 }
 
 export function makeStage(canvas: HTMLCanvasElement, build: (kit: EnvironmentKit) => void,
@@ -42,16 +41,36 @@ export function makeStage(canvas: HTMLCanvasElement, build: (kit: EnvironmentKit
   sun.position.copy(materials.atmosphere.uSun.value)
   scene.add(sun)
 
-  const kit = new EnvironmentKit(scene, materials)
-  build(kit)
-  kit.build()
-  bakeSun(renderer, scene, materials, new Vector3(...shadowCenter))
+  const levels = new Map<typeof build, { root: Group; sunlight: ReturnType<typeof bakeSun> }>()
+  let root: Group | undefined
+  function setLevel(level: typeof build, center: readonly [number, number, number], span: number = style.shadow.span, resolution: number = style.shadow.resolution) {
+    root?.removeFromParent()
+    let layout = levels.get(level)
+    if (!layout) {
+      const next = new Group()
+      next.name = level.name
+      const kit = new EnvironmentKit(next, materials)
+      level(kit)
+      kit.build()
+      scene.add(next)
+      layout = { root: next, sunlight: bakeSun(renderer, scene, materials, new Vector3(...center), span,
+        Math.min(resolution, renderer.capabilities.maxTextureSize)) }
+      levels.set(level, layout)
+    }
+    root = layout.root
+    scene.add(root)
+    materials.setSunDepth(layout.sunlight.depth, layout.sunlight.matrix)
+  }
+
+  setLevel(build, shadowCenter)
   const atmosphere = addAtmosphere(scene, materials)
   const post = makePost(renderer, materials, tier)
 
   return {
     scene,
     renderer,
+    materials,
+    setLevel,
     resize: post.resize,
     render(camera: Camera, now: number) {
       atmosphere.update(camera, now)

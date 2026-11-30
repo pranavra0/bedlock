@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { dot, flat, length, minus, plus, reject, scale, unit, vec, type Vec3 } from './math'
+import { findRail, type Traversal } from './traversal'
 import { movementTuning, TICK } from './tuning'
 
 const down = vec(0, -1, 0)
@@ -23,7 +24,7 @@ export interface MovementForces {
 }
 
 export type MovementMode = 'Idle' | 'Run' | 'Crouch' | 'Slide' | 'Jump' | 'Dash' | 'Air dash'
-  | 'Dash jump' | 'Double jump' | 'Wall jump' | 'Mantle' | 'Airborne'
+  | 'Dash jump' | 'Double jump' | 'Wall jump' | 'Mantle' | 'Airborne' | 'Grind' | 'Launch'
 
 export interface MovementState {
   position: Vec3
@@ -96,6 +97,7 @@ export class MovementController {
     private readonly world: RAPIER.World,
     spawn: Vec3,
     readonly tuning = movementTuning,
+    private readonly traversal?: Traversal,
   ) {
     const t = tuning
     this.position = spawn
@@ -180,6 +182,9 @@ export class MovementController {
       return
     }
 
+    if (this.traversal && !forces.pull && forces.verticalSpeed === undefined
+      && this.useTraversal(input, previousVelocity)) return
+
     this.jumpBuffer = Math.max(0, this.jumpBuffer - TICK)
     if (input.jump) this.jumpBuffer = t.jumpBuffer
     this.coyote = this.grounded ? t.coyoteTime : Math.max(0, this.coyote - TICK)
@@ -247,6 +252,52 @@ export class MovementController {
     this.move(scale(this.velocity, TICK), this.grounded && !lifting, !lifting || this.velocity.y <= 0)
     this.acceleration = scale(minus(this.velocity, previousVelocity), 1 / TICK)
     this.mode = dashing ? this.dashMode : this.grounded ? this.groundMode() : this.airMode
+  }
+
+  private useTraversal(input: MovementInput, previousVelocity: Vec3) {
+    const t = this.tuning
+    const traversal = this.traversal!
+    if (this.mode === 'Grind' && input.jump) {
+      this.launch(t.jumpHeight, 'Jump')
+      this.move(scale(this.velocity, TICK), false)
+      this.mode = 'Jump'
+      return true
+    }
+    if (input.crouch && !input.dash && !input.jump) {
+      const intent = length(input.wish) ? input.wish : unit(flat(this.velocity))
+      const rail = findRail(traversal, this.position, intent)
+      if (rail) {
+        this.updateCrouch(true)
+        const travel = scale(rail.direction, Math.max(13, length(flat(this.velocity))))
+        const correction = scale(minus(rail.nearest, this.position), 13)
+        this.velocity = plus(travel, correction)
+        this.move(scale(this.velocity, TICK), false)
+        this.velocity = travel
+        this.grounded = this.sliding = false
+        this.coyote = this.jumpBuffer = this.dashTimer = this.dashGrace = 0
+        this.resetAirMoves()
+        this.airMode = 'Airborne'
+        this.acceleration = scale(minus(this.velocity, previousVelocity), 1 / TICK)
+        this.mode = 'Grind'
+        return true
+      }
+    }
+    if (this.grounded) {
+      const pad = traversal.pads.find(({ position }) =>
+        Math.abs(position.y - this.position.y) < 0.36 && length(flat(minus(position, this.position))) < 0.9)
+      if (pad) {
+        this.resetAirMoves()
+        this.grounded = this.sliding = false
+        this.coyote = this.jumpBuffer = this.dashTimer = this.dashGrace = 0
+        const carry = scale(flat(this.velocity), 0.25)
+        this.velocity = plus(pad.velocity, carry)
+        this.move(scale(this.velocity, TICK), false)
+        this.airMode = this.mode = 'Launch'
+        this.acceleration = scale(minus(this.velocity, previousVelocity), 1 / TICK)
+        return true
+      }
+    }
+    return false
   }
 
   getSnapshot(): MovementState {

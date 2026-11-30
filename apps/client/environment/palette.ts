@@ -32,7 +32,7 @@ export const palette = {
 
 export const style = {
   sun: { direction: [-0.63, 0.60, -0.49] as const, bands: [0.20, 0.58] as const },
-  shadow: { tint: 0.34, resolution: 2048, span: 116, bias: 0.0008 },
+  shadow: { tint: 0.34, resolution: 2048, cityResolution: 4096, span: 116, bias: 0.0008 },
   rim: { threshold: 0.32, inner: 0.15, strength: 0.56, width: 0.075 },
   fog: { density: 0.0165, baseHeight: 1.5, falloff: 0.080, near: 8, max: 0.94, sunWarmth: 0.61, actorDensity: 0.005 },
   emission: { fixture: 0.85, landmark: 1.12, distantWindow: 0.35 },

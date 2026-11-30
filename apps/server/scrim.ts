@@ -1,6 +1,9 @@
 import { sandboxItems } from '../../packages/content/items/sandbox'
 import { playground } from '../../packages/content/maps/playground'
-import { CombatArena, type CombatEvent, type CombatPose } from '../../packages/shared/combat/arena'
+import { CombatArena, type CombatEvent, type CombatPose, type ArenaOptions } from '../../packages/shared/combat/arena'
+import type { ItemDefinition, LoadoutCommand, ShopResult } from '../../packages/shared/items/loadout'
+import type { StageBox } from '../../packages/shared/physics/stage'
+import type { Vec3 } from '../../packages/shared/movement/math'
 import { clamp } from '../../packages/shared/combat/rules'
 import { minus, plus, scale } from '../../packages/shared/movement/math'
 import { createStage } from '../../packages/shared/physics/stage'
@@ -15,7 +18,7 @@ const shopLimit = 6
 
 interface HistoryPose extends CombatPose { revision: number }
 
-interface Operator {
+export interface Operator {
   arena: CombatArena
   seat: number
   queue: InputCommand[]
@@ -29,18 +32,36 @@ interface Operator {
   history: Map<number, HistoryPose>
 }
 
-export class Scrim {
-  private readonly operators = new Map<string, Operator>()
+interface SessionMap {
+  seats: readonly { spawn: Vec3; yaw: number }[]
+  boxes: StageBox[]
+  items: readonly ItemDefinition[]
+  sandbox: boolean
+}
+
+const practice: SessionMap = { seats: scrimSeats, boxes: playground, items: sandboxItems, sandbox: true }
+
+export class ArenaSession {
+  protected readonly operators = new Map<string, Operator>()
   private events: ScrimEvent[] = []
   tick = 0
 
-  join(id: string) {
-    const seat = scrimSeats.findIndex((_, index) => ![...this.operators.values()].some(player => player.seat === index))
-    if (seat < 0 || this.operators.has(id)) return false
-    const { spawn, yaw } = scrimSeats[seat]
-    const arena = new CombatArena(createStage(playground), spawn, [], sandboxItems,
-      event => this.events.push({ owner: id, tick: this.tick, event }), true, undefined, {
-        id, spawnYaw: yaw, spawnPitch: SCRIM_SPAWN_PITCH,
+  constructor(private readonly map: SessionMap = practice) {}
+
+  protected arenaOptions(_id: string, _seat: number): ArenaOptions { return {} }
+  protected canPlay() { return true }
+  protected transact(player: Operator, command: LoadoutCommand): ShopResult { return player.arena.shop(command) }
+  protected beforeStep() {}
+  protected afterStep() {}
+
+  join(id: string, assignedSeat?: number) {
+    const seat = assignedSeat ?? this.map.seats.findIndex((_, index) =>
+      ![...this.operators.values()].some(player => player.seat === index))
+    if (!this.map.seats[seat] || this.operators.has(id) || [...this.operators.values()].some(player => player.seat === seat)) return false
+    const { spawn, yaw } = this.map.seats[seat]
+    const arena = new CombatArena(createStage(this.map.boxes), spawn, [], this.map.items,
+      event => this.events.push({ owner: id, tick: this.tick, event }), this.map.sandbox, undefined, {
+        id, spawnYaw: yaw, spawnPitch: SCRIM_SPAWN_PITCH, ...this.arenaOptions(id, seat),
         opponents: () => [...this.operators.values()].map(operator => operator.arena).filter(other => other.id !== id),
         rewind: other => this.rewind(other, this.operators.get(id)?.lastInput.viewTick ?? 0),
       })
@@ -66,7 +87,7 @@ export class Scrim {
   input(id: string, message: unknown) {
     const player = this.operators.get(id)
     const command = validateInput(message)
-    if (!player || !command || command.sequence <= player.lastSequence || player.queue.length >= inputLimit) return false
+    if (!this.canPlay() || !player || !command || command.sequence <= player.lastSequence || player.queue.length >= inputLimit) return false
     player.lastSequence = command.sequence
     player.queue.push(command)
     return true
@@ -83,6 +104,8 @@ export class Scrim {
 
   step() {
     this.tick++
+    this.beforeStep()
+    const active = this.canPlay()
     const turns = [...this.operators.values()].map(player => {
       player.arena.beginTick()
       const command = player.queue.shift()
@@ -98,8 +121,9 @@ export class Scrim {
     const ready = turns.filter(({ player, input }) => {
       const { arena } = player
       for (const { id, command } of player.shops.splice(0)) {
-        player.replies.push({ id, result: arena.shop(command) })
+        player.replies.push({ id, result: this.transact(player, command) })
       }
+      if (!active) return false
       if (!input.active) arena.clearBufferedInput()
       const advance = arena.advance(input)
       player.history.set(this.tick, {
@@ -108,9 +132,13 @@ export class Scrim {
       player.history.delete(this.tick - MAX_REWIND_TICKS - 1)
       return advance
     })
-    // Alternate who resolves first so a simultaneous lethal hit has no fixed seat advantage.
-    if (this.tick % 2) ready.reverse()
+    // Rotate resolution order so one seat does not always resolve a simultaneous lethal hit first.
+    if (ready.length > 1) {
+      const first = this.tick % ready.length
+      ready.push(...ready.splice(0, first))
+    }
     for (const { player, input } of ready) player.arena.resolve(input.combat)
+    this.afterStep()
   }
 
   snapshots(): Map<string, ScrimSnapshot> {
@@ -132,7 +160,7 @@ export class Scrim {
     }]))
   }
 
-  private publicEvent(event: CombatEvent) {
+  protected publicEvent(event: CombatEvent) {
     return event.type !== 'hurt' && event.type !== 'hit' && event.type !== 'abilityDenied'
   }
 
@@ -148,3 +176,5 @@ export class Scrim {
     return { position: plus(start.position, scale(minus(end.position, start.position), at % 1)), height: start.height }
   }
 }
+
+export class Scrim extends ArenaSession {}

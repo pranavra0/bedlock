@@ -38,20 +38,14 @@ export class Shop {
   private readonly feedback = element('shop-feedback')
   private selected: string | undefined
   private pending = false
+  private generation = 0
 
   constructor(
     private arena: CombatArena,
     private readonly request: (command: LoadoutCommand) => ShopResult | Promise<ShopResult>,
     private readonly onChange: () => void,
   ) {
-    const items = [...arena.loadout.catalog.values()]
-    for (const value of new Set(items.map(item => item.category))) {
-      this.category.add(new Option(value, value))
-    }
-    const tierNames = { 1: 'Tier I', 2: 'Tier II', 3: 'Tier III', Legendary: 'Legendary' } as const
-    for (const value of new Set(items.map(item => item.tier))) {
-      this.tier.add(new Option(tierNames[value], String(value)))
-    }
+    this.setFilters()
     for (const filter of [this.search, this.category, this.tier, this.kind]) {
       filter.addEventListener('input', () => this.render())
     }
@@ -59,6 +53,7 @@ export class Shop {
     for (const preset of sandboxPresets) {
       presets.append(button(preset.name, 'subtle', () => this.apply({ type: 'replace', items: preset.items })))
     }
+    const items = [...arena.loadout.catalog.values()]
     if (items.length <= EQUIPMENT_SLOTS && items.filter(item => item.activeAbility).length <= ACTIVE_SLOTS) {
       presets.append(button('Equip all items', 'subtle', () =>
         this.apply({ type: 'replace', items: items.map(item => item.id) })))
@@ -77,15 +72,35 @@ export class Shop {
   close() { this.panel.hidden = true }
 
   setArena(arena: CombatArena) {
+    this.generation++
     this.arena = arena
+    this.search.value = this.kind.value = ''
+    this.setFilters()
+    if (!arena.loadout.catalog.has(this.selected ?? '')) this.selected = arena.loadout.catalog.keys().next().value
     this.pending = false
     this.panel.removeAttribute('aria-busy')
     this.render()
   }
 
+  private setFilters() {
+    this.category.length = this.tier.length = 1
+    const items = [...this.arena.loadout.catalog.values()]
+    for (const value of new Set(items.map(item => item.category))) this.category.add(new Option(value, value))
+    const names = { 1: 'Tier I', 2: 'Tier II', 3: 'Tier III', Legendary: 'Legendary' } as const
+    for (const value of new Set(items.map(item => item.tier))) this.tier.add(new Option(names[value], String(value)))
+  }
+
+  updateWallet() {
+    const { sandbox, wallet } = this.arena.loadout
+    const value = sandbox ? '∞ Souls · ∞ Essence · ∞ Relics' :
+      `${wallet.souls} Souls · ${wallet.essence} Essence · ${wallet.relics} Relics`
+    const node = element('shop-wallet')
+    if (node.textContent !== value) node.textContent = value
+  }
+
   private async apply(command: LoadoutCommand) {
     if (this.pending) return
-    const arena = this.arena
+    const generation = this.generation
     const request = this.request(command)
     let result: ShopResult
     if (request instanceof Promise) {
@@ -93,7 +108,7 @@ export class Shop {
       this.panel.setAttribute('aria-busy', 'true')
       this.feedback.textContent = 'Updating loadout…'
       result = await request
-      if (arena !== this.arena) return
+      if (generation !== this.generation) return
       this.pending = false
       this.panel.removeAttribute('aria-busy')
     } else result = request
@@ -120,6 +135,8 @@ export class Shop {
 
   private render() {
     const loadout = this.arena.loadout
+    this.updateWallet()
+    element('shop-presets').hidden = element('presets-title').hidden = !loadout.sandbox
     const query = this.search.value.trim().toLowerCase()
     const visible = [...loadout.catalog.values()].filter(item =>
       (!this.category.value || this.category.value === item.category)
@@ -202,7 +219,10 @@ export class Shop {
         parts.push(node('p', 'comparison', `${label}  ${+current.toFixed(2)} → ${+updated.toFixed(2)}`))
       }
     }
-    const action = button(owned ? 'Unequip' : 'Equip · ' + price(item), 'shop-action', () =>
+    const sale = loadout.sandbox ? 'Unequip' : 'Unequip · +' + Math.floor(item.price.souls * 0.6) + ' Souls'
+    const action = button(owned ? sale : 'Equip · ' + price(item.upgradeFrom && loadout.owned.includes(item.upgradeFrom) ? {
+        ...item, price: { ...item.price, souls: item.price.souls - (loadout.catalog.get(item.upgradeFrom)?.price.souls ?? 0) },
+      } : item), 'shop-action', () =>
       this.apply({ type: owned ? 'sell' : 'buy', item: item.id }))
     action.dataset.shopFocus = 'primary'
     parts.push(action)

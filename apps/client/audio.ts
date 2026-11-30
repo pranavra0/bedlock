@@ -1,3 +1,4 @@
+import type { MatchEvent } from '../../packages/shared/match/protocol'
 import type { CombatEvent } from '../../packages/shared/combat/arena'
 import { dot, flat, length, minus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import type { EventPhase } from './scrim'
@@ -23,6 +24,12 @@ const sounds = {
   shield: [[310, 720, 0.27, 0.08, 'triangle'], [555, 800, 0.29, 0.05]],
   tether: [[750, 330, 0.25, 0.14, 'triangle']],
   blink: [[290, 890, 0.23, 0.14, 'triangle'], [1200, 240, 0.22, 0.04]],
+  pickup: [[710, 965, 0.15, 0.09, 'triangle'], [1080, 1290, 0.23, 0.045]],
+  patronHit: [[321, 268, 0.46, 0.24, 'triangle'], [517, 305, 0.32, 0.10, 'triangle']],
+  patronLost: [[279, 62, 0.85, 0.20, 'triangle'], [415, 215, 0.47, 0.09]],
+  phase: [[330, 550, 0.51, 0.11, 'triangle'], [555, 661, 0.65, 0.07]],
+  repair: [[255, 520, 0.36, 0.17, 'triangle']],
+  overdrive: [[450, 990, 0.43, 0.14, 'triangle']],
   slam: [[480, 53, 0.32, 0.17, 'triangle']],
   area: [[103, 43, 0.49, 0.32, 'triangle'], [290, 90, 0.32, 0.08]],
   hurt: [[158, 64, 0.17, 0.15, 'triangle']],
@@ -89,6 +96,19 @@ export class GameAudio {
       case 'parry': case 'parried': case 'shield': case 'death': case 'respawn': play(event.type); break
     }
   }
+
+  match(events: MatchEvent[], now: number) {
+    if (this.context?.state !== 'running' || this.volume === 0) return
+    if (events.some(event => event.type === 'patronHit') && now > this.warnAt) {
+      this.play(sounds.patronHit, 0, 0, 0)
+      this.warnAt = now + 2150
+    }
+    if (events.some(event => event.type === 'patronLost')) this.play(sounds.patronLost, 0, 0, 0.06)
+    if (events.some(event => event.type === 'resource')) this.play(sounds.pickup, 0, 0, 0)
+    if (events.some(event => event.type === 'phase')) this.play(sounds.phase, 0, 0, 0)
+  }
+
+  private warnAt = 0
 
   private play(tones: readonly Tone[], distance: number, pan: number, noise: number) {
     const ctx = this.context!

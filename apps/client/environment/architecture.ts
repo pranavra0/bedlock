@@ -4,7 +4,7 @@ import type { EnvironmentKit } from './kit'
 import type { Finish } from './materials'
 
 const faces: Record<StageBox['tone'], Finish> = {
-  floor: 'pavement', ledge: 'concrete', ramp: 'ramp', steel: 'steel', wall: 'concrete',
+  floor: 'pavement', ledge: 'concrete', ramp: 'ramp', steel: 'steel', wall: 'concrete', facade: 'facade',
 }
 
 export function addStageBox(kit: EnvironmentKit, { center, rotation, size, tone }: StageBox) {
@@ -35,14 +35,15 @@ export function addStageBox(kit: EnvironmentKit, { center, rotation, size, tone 
   }
 
   if (perimeter) return
-  if (tone === 'wall' && h > 4) {
+  if ((tone === 'wall' || tone === 'facade') && h > 4) {
     for (const side of [-1, 1]) {
       for (let z = -d / 2 + 0.72; z < d / 2; z += 2.35) {
         frame.part('slate', [side * (w / 2 + 0.01), -0.12, z], [0.02, h - 0.77, 0.22])
       }
       frame.part('recess', [side * (w / 2 + 0.016), -h / 2 + 0.34, 0], [0.02, 0.24, d - 0.08])
     }
-    frame.part('hazard', [0, 0, d / 2 + 0.016], [w * 0.70, h - 0.52, 0.018])
+    frame.part('hazard', [0, tone === 'facade' ? h / 2 - 0.52 : 0, d / 2 + 0.016],
+      [w * 0.70, tone === 'facade' ? 0.14 : h - 0.52, 0.018])
     for (const z of [-d / 2 + 1.34, d / 2 - 1.34]) {
       frame.part('steel', [0, h / 2 - 0.087, z], [w + 0.035, 0.15, 1.42])
       frame.part('lane', [0, h / 2 + 0.008, z], [w * 0.72, 0.012, 0.105])

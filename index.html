@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="Practice third-person movement and loadouts or challenge another player in Bedlock's Lambda." />
+    <meta name="description" content="Fight for survival in Vesper Relay, an eight-player Bedlock match." />
     <meta name="theme-color" content="#151628" />
     <link rel="icon" href="data:," />
     <title>Bedlock</title>
@@ -29,11 +29,17 @@
       <symbol id="icon-blink" viewBox="0 0 32 32">
         <path d="m18 3-8 14h6l-3 12 11-16h-7l4-10Z M4 11h7m-9 5h6m12 8h8m-6 4h5"/>
       </symbol>
+      <symbol id="icon-repair" viewBox="0 0 32 32">
+        <path d="M16 2 28 9v14l-12 7L4 23V9Z M16 9v14M9 16h14"/>
+      </symbol>
+      <symbol id="icon-overdrive" viewBox="0 0 32 32">
+        <path d="M16 2 28 9v14l-12 7L4 23V9Z M18 7l-8 11h6l-2 7 8-11h-6Z"/>
+      </symbol>
       <symbol id="icon-slam" viewBox="0 0 32 32">
         <path d="m16 7 6 6-6 8-6-8Z M16 2v3M8 4l3 4m13-4-3 4M2 24l7-3 7 4 7-4 7 3m-24 4h20"/>
       </symbol>
     </svg>
-    <main id="game" aria-label="Bedlock combat sandbox">
+    <main id="game" aria-label="Bedlock">
       <canvas id="view" aria-label="3D combat arena"></canvas>
       <div id="hurt" aria-hidden="true"><i id="hurt-dir"></i></div>
 
@@ -42,6 +48,7 @@
         <h1>BEDLOCK</h1>
       </header>
       <div id="compass" aria-label="Compass"></div>
+      <div id="faction-compass" aria-label="Patron bearings" hidden></div>
       <aside id="scrim-status" class="scrim-status" aria-label="Room status" hidden>
         <i aria-hidden="true"></i><span id="scrim-population" role="status"></span><span id="scrim-rtt"></span>
       </aside>
@@ -65,8 +72,14 @@
       <section id="pause" class="launch" aria-labelledby="pause-title">
         <h2 id="pause-title">Lambda</h2>
         <p id="pause-message" role="status" hidden></p>
+        <div id="round-lobby" hidden>
+          <p id="lobby-status" role="status"></p>
+          <ol id="lobby-roster" aria-label="Faction seats"></ol>
+        </div>
         <div class="launch-modes">
           <button id="play" type="button" class="command command-primary" disabled><span id="play-label">Loading…</span></button>
+          <button id="join-match" type="button" class="command" disabled><span id="join-match-label">Vesper Relay · 8 players</span></button>
+          <button id="round-ready" type="button" class="command command-primary" hidden>Ready</button>
           <button id="join-scrim" type="button" class="command" disabled><span id="join-label">Online scrim</span></button>
           <button id="open-shop" type="button" class="command" disabled>
             <span>Loadout shop</span><kbd>B</kbd>
@@ -102,11 +115,30 @@
             <span><kbd>R</kbd> Reload</span><span><kbd>Q</kbd> Melee / hold heavy</span>
             <span><kbd>F</kbd> Parry</span><span><kbd>C</kbd> Shoulder</span>
             <span><kbd>H</kbd> Stats</span><span><kbd>Tab</kbd> Results</span>
-            <span><kbd>B</kbd> Shop</span><span><kbd>Esc</kbd> Pause</span>
+            <span><kbd>B</kbd><kbd>E</kbd> Shop</span><span><kbd>M</kbd> Map</span>
+            <span><kbd>[</kbd><kbd>]</kbd> Cycle spectators</span><span><kbd>Esc</kbd> Pause</span>
           </div>
         </details>
       </section>
 
+      <section id="relay-hud" aria-label="Match status" hidden>
+        <div id="world-labels" aria-hidden="true"></div>
+        <div class="relay-header panel">
+          <div><strong id="relay-phase"></strong><time id="relay-clock"></time><span id="relay-survivors"></span></div>
+          <div><strong id="patron-label"></strong><span id="patron-vitals"></span></div>
+          <div class="patron-track"><i id="patron-fill"></i></div>
+          <p id="relay-protection"></p>
+        </div>
+        <div class="relay-inventory panel">
+          <p id="relay-wallet"></p><div id="relay-equipment" aria-label="Equipment"></div>
+        </div>
+        <div id="relay-prompt" class="panel" role="status" hidden></div>
+        <div id="relay-feed" aria-live="polite"></div>
+        <section id="relay-map" class="panel" aria-label="Vesper Relay map">
+          <canvas id="district-map" width="480" height="480"></canvas>
+          <p>◆ Patron · ▣ Exchange · ● Resource · ▴ Operator <kbd>M</kbd></p>
+        </section>
+      </section>
       <section id="respawn" class="panel respawn" aria-label="Respawn" hidden>
         <strong>Respawn</strong><p id="respawn-time"></p>
       </section>
@@ -115,6 +147,10 @@
         <dl id="range-score"><div><dt>Targets down</dt><dd id="stats-kills">0</dd></div><div><dt>Deaths</dt><dd id="stats-deaths">0</dd></div></dl>
         <table id="scrim-score" hidden>
           <thead><tr><th scope="col">Operator</th><th scope="col">Kills</th><th scope="col">Deaths</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <table id="relay-score" hidden>
+          <thead><tr><th scope="col">Faction</th><th scope="col">Status</th><th scope="col">Patron</th><th scope="col">K / D</th><th scope="col">Equipment</th></tr></thead>
           <tbody></tbody>
         </table>
       </section>
@@ -143,7 +179,7 @@
         <section class="panel shop" role="dialog" aria-modal="true" aria-labelledby="shop-title">
           <header class="shop-header">
             <h2 id="shop-title">Loadout shop</h2>
-            <p class="wallet">∞ Souls <span>∞ Essence</span> <span>∞ Relics</span></p>
+            <p id="shop-wallet" class="wallet">∞ Souls <span>∞ Essence</span> <span>∞ Relics</span></p>
             <button id="close-shop" type="button" class="subtle">Return to yard</button>
           </header>
           <div class="shop-content">
@@ -161,7 +197,7 @@
               <div class="inventory-header"><h3 id="inventory-title">Equipment</h3><span id="shop-count"></span></div>
               <p id="shop-stats"></p>
               <ol id="shop-inventory"></ol>
-              <h4>Practice builds</h4>
+              <h4 id="presets-title">Practice builds</h4>
               <div id="shop-presets"></div>
             </aside>
           </div>

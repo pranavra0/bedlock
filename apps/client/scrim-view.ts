@@ -7,10 +7,16 @@ import type { CombatEvent } from '../../packages/shared/combat/arena'
 import type { ItemDefinition } from '../../packages/shared/items/loadout'
 import { vec } from '../../packages/shared/movement/math'
 import { scrimSeats, type OperatorState } from '../../packages/shared/scrim/protocol'
+import { factions } from './environment/vesper'
 import { Runner } from './rendering'
 
 const diamond = new CircleGeometry(0.11, 4)
 const triangle = new CircleGeometry(0.127, 3, Math.PI / 2)
+const seatGlyphs = [
+  diamond, triangle, new CircleGeometry(0.124, 4, Math.PI / 4), new CircleGeometry(0.115, 8),
+  new CircleGeometry(0.118, 5, Math.PI / 2), new CircleGeometry(0.127, 3, -Math.PI / 2),
+  new CircleGeometry(0.119, 6), new CircleGeometry(0.113, 20),
+]
 const rail = new PlaneGeometry(0.47, 0.038)
 const shell = new IcosahedronGeometry(1, 1)
 const cylinder = new CylinderGeometry(1, 1, 1, 6)
@@ -31,11 +37,9 @@ class OpponentView {
   private build = ''
   private revision: number | undefined
 
-  constructor(scene: Scene, seat: number, private readonly catalog: ReadonlyMap<string, ItemDefinition>) {
-    const { color } = scrimSeats[seat]
-    this.runner = new Runner(scene, color)
+  constructor(scene: Scene, color: number, glyph: CircleGeometry, relay: boolean, private readonly catalog: ReadonlyMap<string, ItemDefinition>) {
+    this.runner = new Runner(scene, color, relay)
     const signal = new MeshBasicMaterial({ color })
-    const glyph = seat === 0 ? diamond : triangle
     const border = new Mesh(glyph, backing)
     border.scale.setScalar(1.24)
     const track = new Mesh(rail, backing)
@@ -99,7 +103,8 @@ class OpponentView {
 export class OpponentViews {
   private readonly players = new Map<string, OpponentView>()
 
-  constructor(private readonly scene: Scene, private readonly catalog: ReadonlyMap<string, ItemDefinition>) {}
+  constructor(private readonly scene: Scene, private readonly catalog: ReadonlyMap<string, ItemDefinition>,
+    private readonly relay = false) {}
 
   event(id: string, event: CombatEvent) {
     const runner = this.players.get(id)?.runner
@@ -116,7 +121,10 @@ export class OpponentViews {
     for (const operator of operators) {
       let view = this.players.get(operator.id)
       if (!view) {
-        view = new OpponentView(this.scene, operator.seat, this.catalog)
+        const { seat } = operator
+        const faction = (this.relay ? factions : scrimSeats)[seat]
+        const glyph = this.relay ? seatGlyphs[seat] : seat ? triangle : diamond
+        view = new OpponentView(this.scene, faction.color, glyph, this.relay, this.catalog)
         this.players.set(operator.id, view)
       }
       view.update(operator, rotation, elapsed)

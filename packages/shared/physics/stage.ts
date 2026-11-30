@@ -5,7 +5,7 @@ export interface StageBox {
   center: Vec3
   size: Vec3
   rotation?: { x: number; y: number; z: number; w: number }
-  tone: 'floor' | 'steel' | 'ramp' | 'ledge' | 'wall'
+  tone: 'floor' | 'steel' | 'ramp' | 'ledge' | 'wall' | 'facade'
 }
 
 export function createStage(boxes: StageBox[]) {

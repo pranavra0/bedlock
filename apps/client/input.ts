@@ -3,6 +3,8 @@ import type { MovementInput } from '../../packages/shared/movement/controller'
 import type { CombatInput } from '../../packages/shared/combat/arena'
 import type { AimInput } from '../../packages/shared/combat/aim'
 
+const shortcutKeys = new Set(['Tab', 'KeyB', 'KeyE', 'KeyM', 'BracketLeft', 'BracketRight'])
+
 const movementKeys = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight',
   'KeyX',
@@ -54,7 +56,7 @@ export class Input {
     window.addEventListener('keydown', (event) => {
       if (!this.locked) return
       if (event.code === 'Escape') document.exitPointerLock()
-      if (movementKeys.has(event.code) || event.code === 'Tab') event.preventDefault()
+      if (movementKeys.has(event.code) || shortcutKeys.has(event.code)) event.preventDefault()
       if (event.repeat) return
       this.keys.add(event.code)
       if (event.code === 'Space') this.jump = true

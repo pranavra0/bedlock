@@ -5,6 +5,7 @@ import { Loadout, type ItemDefinition, type LoadoutCommand, type LoadoutState } 
 import { MovementController, type MovementInput, type MovementState } from '../movement/controller'
 import { dot, flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { TICK } from '../movement/tuning'
+import type { Traversal } from '../movement/traversal'
 import { AimRig, facingOf, validateAim, type AimInput, type AimState } from './aim'
 import { clamp, combatTuning as t, seconds, ticks, Vitals, type Damage, type Status, type VitalsState } from './rules'
 import { targetHitboxes, TargetDummy, targetZones, upright, type TargetDefinition } from './targets'
@@ -36,6 +37,16 @@ export interface CombatPose {
   height: number
 }
 
+export interface StructureTarget {
+  id: string
+  position: Vec3
+  center: Vec3
+  shape: RAPIER.Shape
+  health: Vitals
+  damageAllowed(attacker: string): boolean
+  damaged(damage: Damage, amount: number): void
+}
+
 interface CombatTarget {
   id: string
   position: Vec3
@@ -44,14 +55,20 @@ interface CombatTarget {
   knockback(velocity: Vec3): void
   peer?: CombatArena
   height?: number
+  structure?: StructureTarget
 }
 
-interface ArenaOptions {
+export interface ArenaOptions {
   id?: string
   spawnYaw?: number
   spawnPitch?: number
   opponents?: () => readonly CombatArena[]
   rewind?: (opponent: CombatArena) => CombatPose | undefined
+  structures?: () => readonly StructureTarget[]
+  respawnTicks?: number
+  onDeath?: (damage: Damage) => void
+  repairPatron?: (amount: number, commit: boolean) => string | undefined
+  traversal?: Traversal
 }
 
 export interface ArenaState {
@@ -131,7 +148,7 @@ export class CombatArena {
     private readonly seed = 0x4b39a221,
     private readonly options: ArenaOptions = {},
   ) {
-    this.movement = new MovementController(world, spawn)
+    this.movement = new MovementController(world, spawn, undefined, options.traversal)
     this.targets = definitions.map(definition => new TargetDummy(definition))
     for (const target of this.targets) target.reset(0)
     this.loadout = new Loadout(items, sandbox)
@@ -254,7 +271,7 @@ export class CombatArena {
     }
     this.advanceVitals(this.id, this.player)
     if (this.player.dead) {
-      if (this.tick >= this.player.respawnAt) this.respawn()
+      if (this.player.respawnAt > 0 && this.tick >= this.player.respawnAt) this.respawn()
       return false
     }
 
@@ -523,19 +540,31 @@ export class CombatArena {
     }))
   }
 
+  environmentDamage(source: string, amount: number) {
+    this.applyDamage({ source, target: this.id, amount, damageType: 'true', delivery: 'environment', proc: 0 })
+  }
+
+  hasClearPath(from: Vec3, to: Vec3) { return this.visible(from, to) }
+
   private applyDamage(damage: Damage) {
     const self = damage.target === this.id
     const target = self ? undefined : this.combatTargets().find(candidate => candidate.id === damage.target)
     const vitals = self ? this.player : target?.health
-    if (!vitals || vitals.dead) return
+    if (!vitals || vitals.dead || (target?.structure && !target.structure.damageAllowed(damage.source))) return
     const playerDealt = damage.source === this.id
     const point = damage.point ?? target?.strikeOrigin ?? this.chest()
     const context: Omit<TriggerContext, 'trigger'> = { damage, point, target: damage.target }
     if (playerDealt) this.effects.trigger({ ...context, trigger: 'beforeDamage' })
+    if (target?.structure && damage.delivery === 'weapon') damage.amount *= 0.65
     const result = vitals.damage(damage, this.tick)
     const killed = vitals.dead
     const amount = result.health + result.absorbed
     if (amount <= 0) return
+    if (target?.structure) {
+      target.structure.damaged(damage, amount)
+      this.emit({ type: 'hit', point, headshot: false, killed, amount, target: damage.target })
+      return
+    }
     const confirmed = { ...context, healthDamage: result.health, shieldDamage: result.absorbed }
     if (playerDealt) {
       this.effects.trigger({ ...confirmed, trigger: 'hit' })
@@ -562,22 +591,29 @@ export class CombatArena {
     this.effects.trigger({ ...confirmed, trigger: 'damageTaken' })
     this.emit({ type: 'hurt', from, amount: healthDamage + shieldDamage, shield: !healthDamage })
     if (killed) {
+      if (this.options.respawnTicks !== undefined) this.player.respawnAt = this.tick + this.options.respawnTicks
       this.deaths++
       this.effects.trigger({ ...confirmed, trigger: 'death' })
       this.effects.clearTransient()
+      if (confirmed.damage) this.options.onDeath?.(confirmed.damage)
       this.emit({ type: 'death', point })
     }
   }
 
   private combatTargets(rewind = false): readonly CombatTarget[] {
     if (!this.options.opponents) return this.targets
-    return this.options.opponents().map(peer => {
+    const peers = this.options.opponents().map((peer): CombatTarget => {
       const { position, height } = (rewind && this.options.rewind?.(peer)) || peer.movement
       return {
         id: peer.id, health: peer.player, position, height, strikeOrigin: plus(position, vec(0, height * 0.74)),
         knockback: velocity => peer.movement.impulse(velocity), peer,
       }
     })
+    const structures = (this.options.structures?.() ?? []).map((structure): CombatTarget => ({
+      id: structure.id, health: structure.health, position: structure.position,
+      strikeOrigin: plus(structure.position, vec(0, 1.32)), structure, knockback: () => {},
+    }))
+    return [...peers, ...structures]
   }
 
   private castPlayer(ray: RAPIER.Ray, { position, height }: CombatPose, limit: number) {
@@ -597,6 +633,16 @@ export class CombatArena {
     let headshot = false
     for (const target of targets) {
       if (target.health.dead || target.id === ignore) continue
+      if (target.structure) {
+        const { shape, center } = target.structure
+        const impact = shape.castRay(ray, plus(target.position, center), upright, distance, true)
+        if (impact >= 0 && impact < distance) {
+          distance = impact
+          hit = target
+          headshot = false
+        }
+        continue
+      }
       if (target.height !== undefined) {
         const playerHit = this.castPlayer(ray, { position: target.position, height: target.height }, distance)
         if (playerHit) {
@@ -684,6 +730,7 @@ export class CombatArena {
         this.emit({ type: 'shield', point: m.position })
       },
       heal: amount => player.heal(amount),
+      repairPatron: (amount, commit) => arena.options.repairPatron?.(amount, commit),
       restoreStamina: amount => { m.stamina = Math.min(m.staminaCapacity, m.stamina + amount) },
       applyStatus: (effect, context) => {
         const victim = this.combatTargets().find(target => target.id === context.event?.target)

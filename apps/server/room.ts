@@ -1,21 +1,22 @@
 import { Room, type Client } from '@colyseus/core'
+import { vesperSeats } from '../../packages/content/maps/vesper'
 import { SNAPSHOT_INTERVAL, scrimSeats } from '../../packages/shared/scrim/protocol'
-import { Scrim } from './scrim'
+import { RelayMatch } from './match'
+import { Scrim, type ArenaSession } from './scrim'
 
-export class ScrimRoom extends Room {
-  maxClients = scrimSeats.length
+abstract class ArenaRoom extends Room {
   maxMessagesPerSecond = 150
-  private readonly scrim = new Scrim()
+  protected abstract readonly session: ArenaSession
   private readonly subscribed = new Set<string>()
 
   onCreate() {
     this.onMessage('ready', client => { this.subscribed.add(client.sessionId) })
-    this.onMessage('input', (client, message: unknown) => { this.scrim.input(client.sessionId, message) })
-    this.onMessage('shop', (client, message: unknown) => { this.scrim.shop(client.sessionId, message) })
+    this.onMessage('input', (client, message: unknown) => { this.session.input(client.sessionId, message) })
+    this.onMessage('shop', (client, message: unknown) => { this.session.shop(client.sessionId, message) })
     this.setFixedTimestep(() => {
-      this.scrim.step()
-      if (this.scrim.tick % SNAPSHOT_INTERVAL) return
-      const snapshots = this.scrim.snapshots()
+      this.session.step()
+      if (this.session.tick % SNAPSHOT_INTERVAL) return
+      const snapshots = this.session.snapshots()
       for (const client of this.clients) {
         if (!this.subscribed.has(client.sessionId)) continue
         const snapshot = snapshots.get(client.sessionId)
@@ -25,12 +26,49 @@ export class ScrimRoom extends Room {
   }
 
   onJoin(client: Client) {
-    if (!this.scrim.join(client.sessionId)) throw new Error('This scrim is full.')
+    if (!this.session.join(client.sessionId)) throw new Error('The room is full or the round is underway.')
   }
 
   onLeave(client: Client) {
     this.subscribed.delete(client.sessionId)
-    this.scrim.leave(client.sessionId)
+    this.session.leave(client.sessionId)
   }
-  onDispose() { this.scrim.dispose() }
+
+  onDispose() { this.session.dispose() }
+}
+
+export class ScrimRoom extends ArenaRoom {
+  maxClients = scrimSeats.length
+  protected readonly session = new Scrim()
+}
+
+export class RelayRoom extends ArenaRoom {
+  maxClients = vesperSeats.length
+  protected readonly session = this.createMatch()
+
+  protected createMatch() { return new RelayMatch() }
+
+  override onCreate() {
+    super.onCreate()
+    this.onMessage('roundReady', (client, ready: unknown) => {
+      if (typeof ready !== 'boolean') return
+      this.session.ready(client.sessionId, ready)
+      this.updateLock()
+    })
+  }
+
+  override onLeave(client: Client) {
+    super.onLeave(client)
+    this.updateLock()
+  }
+
+  private roundLocked = false
+
+  private updateLock() {
+    const lock = this.session.status !== 'lobby'
+    if (lock === this.roundLocked) return
+    this.roundLocked = lock
+    if (lock) void this.lock()
+    else if (this.clients.length < this.maxClients) void this.unlock()
+  }
 }

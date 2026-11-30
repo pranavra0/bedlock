@@ -1,3 +1,4 @@
+import type { MatchState } from '../match/protocol'
 import type { AimInput } from '../combat/aim'
 import { facingOf, validateAim } from '../combat/aim'
 import type { ArenaInput, ArenaState, CombatEvent } from '../combat/arena'
@@ -142,4 +143,5 @@ export interface ScrimSnapshot {
   operators: OperatorState[]
   events: ScrimEvent[]
   shop: ShopReply[]
+  match?: MatchState
 }

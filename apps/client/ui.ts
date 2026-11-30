@@ -54,6 +54,7 @@ export class Hud {
   private hurtUntil = 0
   private hitTime = 0
   private hitTotal = 0
+  private match = false
 
   constructor(private arena: CombatArena) {
     const bar = element('ability-bar')
@@ -79,13 +80,15 @@ export class Hud {
 
   showScore(active: boolean) { this.scoreboard.hidden = !active }
 
-  setArena(arena: CombatArena, online: boolean) {
+  setArena(arena: CombatArena, online: boolean, match = false) {
     this.arena = arena
+    this.match = match
     this.noticeUntil = this.hitUntil = this.hurtUntil = this.hitTime = this.hitTotal = 0
     this.deniedNotice = false
     element('range-score').hidden = online
-    element('scrim-score').hidden = !online
-    text(element('scoreboard-title'), online ? 'Scrim results' : 'Range results')
+    element('scrim-score').hidden = !online || match
+    element('relay-score').hidden = !match
+    text(element('scoreboard-title'), match ? 'Match scoreboard' : online ? 'Scrim results' : 'Range results')
     this.update()
   }
 
@@ -118,7 +121,7 @@ export class Hud {
       text(this.damage, String(Math.round(this.hitTotal)))
       this.hit.className = event.killed ? 'kill' : event.headshot ? 'critical' : ''
       this.hitUntil = now + (event.killed ? 480 : 230)
-      if (event.killed) this.showNotice(this.arena.id === 'player' ? 'Target down' : 'Opponent down', now, 900)
+      if (event.killed) this.showNotice(event.target.startsWith('patron-') ? 'Patron destroyed' : this.arena.id === 'player' ? 'Target down' : 'Opponent down', now, 900)
     } else if (event.type === 'hurt') {
       this.hurtUntil = now + 365
       this.hurt.classList.toggle('shield-hit', event.shield)
@@ -212,7 +215,7 @@ export class Hud {
       const fraction = index < m.stamina ? 1 : index === m.stamina ? m.recharge / m.tuning.staminaRecharge : 0
       fill.style.scale = fraction + ' 1'
     }
-    this.death.hidden = !a.player.dead
+    this.death.hidden = !a.player.dead || (this.match && !a.player.respawnAt)
     if (a.player.dead) text(element('respawn-time'), a.respawnRemaining.toFixed(1) + ' s')
     text(element('stats-kills'), String(a.kills))
     text(element('stats-deaths'), String(a.deaths))
