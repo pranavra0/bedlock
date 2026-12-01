@@ -1,6 +1,6 @@
+import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import { CircleGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry, type Quaternion, type Scene } from 'three'
 import { facingOf } from '../../packages/shared/combat/aim'
-import type { CombatEvent } from '../../packages/shared/combat/arena'
 import { vec, type Vec3 } from '../../packages/shared/movement/math'
 import type { OperatorState } from '../../packages/shared/match/protocol'
 import { pilots } from './pilots'

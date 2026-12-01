@@ -1,16 +1,19 @@
+import { disposePilotWorld, stepPilot, type Pilot } from './combatant'
+import { setPracticeSecondary } from './practice'
+import { snapshotPilot } from './combat-snapshot'
+import type { ArenaInput } from './combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { pilotRangeSpawn, pilotRangeTargets, yardBoxes } from '../../content/maps/yard'
 import { FixedClock } from '../movement/clock'
 import { vec } from '../movement/math'
 import type { StageBox } from '../physics/stage'
-import type { CombatArena, ArenaInput } from './arena'
 import { createCombatWorld, spawnPilot } from './world'
 import type { TargetDefinition } from './targets'
 
-const arenas: CombatArena[] = []
+const arenas: Pilot[] = []
 beforeAll(async () => { await RAPIER.init() })
-afterEach(() => { for (const arena of arenas.splice(0)) arena.dispose() })
+afterEach(() => { for (const arena of arenas.splice(0)) disposePilotWorld(arena) })
 
 const floor: StageBox = { center: vec(0, -0.5), size: vec(150, 1, 150), tone: 'floor' }
 const wall: StageBox = { center: vec(0, 2, -4), size: vec(10, 4, 0.5), tone: 'wall' }
@@ -26,7 +29,7 @@ function yard(definitions: TargetDefinition[], stage = [floor], at = vec(0, 0.01
   const arena = spawnPilot(world, at, {}, definitions, true)
   arenas.push(arena)
   const step = (input: Controls = {}, count = 1) => {
-    for (let i = 0; i < count; i++) arena.step({
+    for (let i = 0; i < count; i++) stepPilot(arena, {
       movement: { ...idle.movement, ...input.movement },
       combat: { ...idle.combat, ...input.combat },
       aim: { ...idle.aim, ...input.aim },
@@ -43,12 +46,12 @@ describe('fixed-tick combat', () => {
     expect(close.events()).toContainEqual(expect.objectContaining({ type: 'hit', headshot: true, amount: 12.15 }))
     const far = yard([target(-58)])
     far.step({ combat: { fire: true }, aim: { pitch: -0.005 } })
-    expect(far.arena.targets[0].health.value).toBeGreaterThan(close.arena.targets[0].health.value)
-    expect(far.arena.targets[0].health.value).toBeLessThan(100)
+    expect(far.arena.world.dummies[0].health.value).toBeGreaterThan(close.arena.world.dummies[0].health.value)
+    expect(far.arena.world.dummies[0].health.value).toBeLessThan(100)
 
     const melee = yard([target(-1.8)], [floor, { ...wall, center: vec(0, 2, -0.9) }])
     melee.step({ combat: { meleePressed: true } })
-    expect(melee.arena.targets[0].health.value).toBe(100)
+    expect(melee.arena.world.dummies[0].health.value).toBe(100)
   })
 
   it('telegraphs a patrolling training shot and checks arena cover', () => {
@@ -56,30 +59,30 @@ describe('fixed-tick combat', () => {
       patrol: { offset: vec(2, 0, 0), period: 4 } }
     const open = yard([drone])
     open.step({}, 46)
-    expect(open.arena.targets[0].position.x).toBeGreaterThan(1)
+    expect(open.arena.world.dummies[0].position.x).toBeGreaterThan(1)
     expect(open.events()).toContainEqual(expect.objectContaining({ type: 'telegraph', attack: 'rifle' }))
     open.step({}, 45)
-    expect(open.arena.player.value).toBe(87)
+    expect(open.arena.vitals.value).toBe(87)
     const hidden = yard([drone], [floor, wall])
     hidden.step({}, 230)
-    expect(hidden.arena.player.value).toBe(100)
+    expect(hidden.arena.vitals.value).toBe(100)
     expect(hidden.events().some(event => event.type === 'telegraph')).toBe(false)
   })
 
   it('replays practice combat identically at different render rates', () => {
     const replay = (fps: number) => {
       const { arena, events, step } = yard(pilotRangeTargets, yardBoxes, pilotRangeSpawn)
-      arena.setPracticeSecondary('launcher')
+      setPracticeSecondary(arena, 'launcher')
       const clock = new FixedClock()
       for (let frame = 0; frame < fps * 5; frame++) clock.advance(1 / fps, () => {
-        const now = arena.tick
+        const now = arena.world.tick
         step({
           movement: { wish: vec(0, 0, -1), boost: now > 24 && now < 60, jump: now === 12 },
           combat: { fire: now < 100, reload: now === 125, switchWeapon: now === 38, meleePressed: now === 72 },
           aim: { pitch: -0.07, ads: true },
         })
       })
-      return { state: arena.snapshot(), events: events(), enemies: arena.targets.map(target => [target.position, target.health.value]) }
+      return { state: snapshotPilot(arena), events: events(), enemies: arena.world.dummies.map(target => [target.position, target.health.value]) }
     }
     expect(replay(30)).toEqual(replay(144))
   })

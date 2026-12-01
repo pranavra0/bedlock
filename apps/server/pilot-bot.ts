@@ -1,7 +1,12 @@
+import { abilityRemaining } from '../../packages/shared/combat/casting'
+import { chargingMelee, currentWeapon } from '../../packages/shared/combat/weapons'
+import { groundPosition, hasClearPath } from '../../packages/shared/combat/terrain'
+import { knockdownAvailableAt, recovering } from '../../packages/shared/combat/status'
+import type { ArenaInput } from '../../packages/shared/combat/combat-input'
+import type { Pilot } from '../../packages/shared/combat/combatant'
 import { sluicePatrol, sluiceContains } from '../../packages/content/maps/sluice'
 import { directionOf, facingOf } from '../../packages/shared/combat/aim'
 import { easyCastPoint } from '../../packages/shared/combat/abilities'
-import type { ArenaInput, CombatArena } from '../../packages/shared/combat/arena'
 import { activeSlot } from '../../packages/shared/combat/pilot'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
 import { abilityIds, coreAbilityIds, pilotAbilities, type Ability } from '../../packages/content/abilities/pilot'
@@ -58,10 +63,10 @@ export class PilotBot {
       .sort((a, b) => a.weight - b.weight).map(({ ability }) => ability)
   }
 
-  choosePurchase(arena: CombatArena, credits: number): ShopItem | undefined {
-    if (this.attemptedPurchase === arena.revision) return
-    this.attemptedPurchase = arena.revision
-    const current = arena.arsenal.secondary?.weapon
+  choosePurchase(arena: Pilot, credits: number): ShopItem | undefined {
+    if (this.attemptedPurchase === arena.life.revision) return
+    this.attemptedPurchase = arena.life.revision
+    const current = arena.weapon.arsenal.secondary?.weapon
     const weapon = this.preference.find(weapon => pilotWeapons[weapon].price <= credits
       && (!current || this.preference.indexOf(weapon) < this.preference.indexOf(current)))
     if (weapon && !current) return { weapon }
@@ -73,7 +78,7 @@ export class PilotBot {
     if (weapon) return { weapon }
   }
 
-  private equipSlot(arena: CombatArena, ability: Ability) {
+  private equipSlot(arena: Pilot, ability: Ability) {
     const { slots } = arena.abilities
     if (slots.includes(ability)) return
     const empty = slots.indexOf(null)
@@ -83,12 +88,12 @@ export class PilotBot {
     if (this.abilityPreference.indexOf(ability) < worst) return scores.indexOf(worst)
   }
 
-  command(arena: CombatArena, tick: number, rivals: readonly { seat: number; arena: CombatArena }[],
+  command(arena: Pilot, tick: number, rivals: readonly { seat: number; arena: Pilot }[],
     pickups: readonly Loot[], supplies: readonly SupplyState[], canCollectChips: boolean): ArenaInput {
     const m = arena.movement
     const at = m.position
     const origin = torso(at, m.height)
-    if (this.revision !== arena.revision) {
+    if (this.revision !== arena.life.revision) {
       this.contacts.clear()
       this.target = this.goal = this.patrol = undefined
       this.route = []
@@ -97,9 +102,9 @@ export class PilotBot {
       this.lastPosition = undefined
       this.heavyUntil = this.parryAt = 0
       this.seenWindup = undefined
-      this.revision = arena.revision
+      this.revision = arena.life.revision
     }
-    if (tick >= this.plannedAt && !arena.player.dead) {
+    if (tick >= this.plannedAt && !arena.vitals.dead) {
       this.plannedAt = tick + 9
       this.think(arena, tick, rivals, pickups, supplies, canCollectChips)
     }
@@ -113,29 +118,29 @@ export class PilotBot {
     if (canFight && (this.intent === 'Pursue' && distance < 22 || this.intent === 'Disengage')) {
       const forward = unit(flat(minus(target.point, at)))
       const side = vec(-forward.z * this.side, 0, forward.x * this.side)
-      const ideal = arena.arsenal?.secondary?.weapon === 'shotgun' ? 8 : 19
+      const ideal = arena.weapon.arsenal?.secondary?.weapon === 'shotgun' ? 8 : 19
       wish = unit(plus(side, scale(forward, this.intent === 'Disengage' ? -1.4 : (distance - ideal) / 11)))
-      if (!arena.hasClearPath(origin, plus(origin, scale(wish, 2.2)))) wish = scale(side, -1)
+      if (!hasClearPath(arena, origin, plus(origin, scale(wish, 2.2)))) wish = scale(side, -1)
     }
     if (!sluiceContains(plus(at, scale(wish, 4)))) wish = unit(scale(flat(at), -1))
     const pathBoost = step?.move === 'launch' || (step?.move === 'ramp' && step.position.y > at.y + 0.4)
     const capsule = this.supply && supplies.find(supply => supply.id === this.supply!.id)
     const capsuleCenter = capsule && plus(capsule.position, vec(0, 0.66))
-    const shootSupply = capsuleCenter && range(at, capsuleCenter) < 33 && arena.hasClearPath(origin, capsuleCenter)
+    const shootSupply = capsuleCenter && range(at, capsuleCenter) < 33 && hasClearPath(arena, origin, capsuleCenter)
       && !(canFight && distance < 8)
     const fire = Boolean((shootSupply || canFight && tick - target.first >= this.skill.reaction)
       && (tick + this.seat * 13) % (this.skill.burst + 13) < this.skill.burst)
-    const weapon = activeSlot(arena.arsenal!)
-    const secondary = arena.arsenal?.secondary?.weapon
+    const weapon = activeSlot(arena.weapon.arsenal!)
+    const secondary = arena.weapon.arsenal?.secondary?.weapon
     const preferSecondary = secondary === 'smg' && distance < 22 || secondary === 'shotgun' && distance < 13
       || secondary === 'precision' && distance > 24 || secondary === 'launcher' && distance > 9 && distance < 34
     const enemy = canFight && rivals.find(({ arena }) => arena.id === target.id)?.arena
     const reactionReady = canFight && tick - target.first >= this.skill.reaction
     if (reactionReady && m.grounded && distance < 6 && arena.abilities.slots.includes('meteor')
-      && !arena.abilityRemaining('meteor') && m.rocket.fuel > this.skill.fuel) {
+      && !abilityRemaining(arena, 'meteor') && m.rocket.fuel > this.skill.fuel) {
       this.boostUntil = Math.max(this.boostUntil, tick + 26)
     }
-    if (arena.abilities.mark || arena.recovering) {
+    if (arena.abilities.mark || recovering(arena)) {
       const landing = this.safeLanding(arena, wish)
       if (landing) wish = landing
     }
@@ -143,11 +148,11 @@ export class PilotBot {
     const nearbyLoot = pickups.find(loot => loot.id === this.objective && loot.kind === 'ability'
       && arena.abilities.slots.every(Boolean) && range(at, loot.position) < 1.25)
     const replace = nearbyLoot?.kind === 'ability' ? this.equipSlot(arena, nearbyLoot.ability) : undefined
-    const cautions = rivals.filter(({ arena: rival }) => rival !== arena && !rival.player.dead
-      && (rival.chargingMelee || rival.abilities.rail) && range(origin, torso(rival.movement.position, rival.movement.height)) < 24)
+    const cautions = rivals.filter(({ arena: rival }) => rival !== arena && !rival.vitals.dead
+      && (chargingMelee(rival) || rival.abilities.rail) && range(origin, torso(rival.movement.position, rival.movement.height)) < 24)
     for (const { arena: rival } of cautions) {
       const lane = rival.abilities.rail
-      if (!lane || !arena.hasClearPath(origin, lane.from)) continue
+      if (!lane || !hasClearPath(arena, origin, lane.from)) continue
       const offset = minus(origin, lane.from)
       const ahead = dot(offset, lane.direction)
       const side = minus(offset, scale(lane.direction, ahead))
@@ -164,20 +169,20 @@ export class PilotBot {
           scale(enemy.movement.velocity, distance / pilotAbilities.rail.speed + pilotAbilities.rail.lockTime)) : undefined
     const aimAt = move && move.point ? move.point : railTarget ?? (shootSupply ? capsuleCenter
       : canFight ? torso(target.point, target.height) : undefined)
-    const camera = aimAt ? arena.aimRig.pose(m, at, arena.aimInput, arena.recoil).origin : origin
+    const camera = aimAt ? arena.aim.rig.pose(m, at, arena.aim.input, arena.aim.recoil).origin : origin
     const look = aimAt ? unit(minus(aimAt, camera)) : wish
     const diveAim = move ? move.aim : undefined
     const yaw = diveAim?.yaw ?? (length(flat(look)) > 0
-      ? Math.atan2(-look.x, -look.z) + (canFight ? this.aimError : 0) : arena.aimInput.yaw)
+      ? Math.atan2(-look.x, -look.z) + (canFight ? this.aimError : 0) : arena.aim.input.yaw)
     const pitch = diveAim?.pitch ?? (aimAt
-      ? Math.asin(look.y) + this.pitchError - arena.recoil : pathBoost && step.move === 'launch' ? 0.3 : 0)
+      ? Math.asin(look.y) + this.pitchError - arena.aim.recoil : pathBoost && step.move === 'launch' ? 0.3 : 0)
     if (m.rocket.plunge > 0 && enemy) {
       const adjustment = flat(minus(enemy.movement.position, arena.abilities.landing ?? m.position))
       wish = length(adjustment) > 2.5 ? unit(adjustment) : vec()
     }
     const parry = this.shouldParry(arena, enemy || undefined, tick, distance)
-    const melee = this.meleeStyle !== 'off' && Boolean(reactionReady && distance < 2.1 && !arena.chargingMelee && !parry)
-    if (this.meleeStyle === 'mixed' && this.heavyUntil <= tick && !arena.chargingMelee && !arena.recovering
+    const melee = this.meleeStyle !== 'off' && Boolean(reactionReady && distance < 2.1 && !chargingMelee(arena) && !parry)
+    if (this.meleeStyle === 'mixed' && this.heavyUntil <= tick && !chargingMelee(arena) && !recovering(arena)
       && reactionReady && distance > 2.5 && distance < 6 && (tick + this.seat * 17) % 83 === 0) {
       this.heavyUntil = tick + 21
     }
@@ -190,50 +195,50 @@ export class PilotBot {
         melee: heavy, meleePressed: melee, parryPressed: parry,
         abilitySlot: replace ?? (move ? arena.abilities.slots.indexOf(move.ability) : undefined),
         abilityTarget: move ? move.targetId : undefined, replaceAbility: replace !== undefined,
-        switchWeapon: Boolean(secondary && preferSecondary !== (arena.arsenal!.active === 'secondary')) },
+        switchWeapon: Boolean(secondary && preferSecondary !== (arena.weapon.arsenal!.active === 'secondary')) },
     }
   }
 
-  private safeLanding(arena: CombatArena, wish: Vec3) {
+  private safeLanding(arena: Pilot, wish: Vec3) {
     const { position, velocity } = arena.movement
     const drift = plus(position, scale(flat(velocity), 0.4))
-    if (!arena.abilities.mark && sluiceContains(drift) && arena.groundPosition(drift, 40)) return wish
+    if (!arena.abilities.mark && sluiceContains(drift) && groundPosition(arena, drift, 40)) return wish
     const directions = [wish, unit(scale(flat(position), -1)), vec(-wish.z, 0, wish.x), vec(wish.z, 0, -wish.x)]
     return directions.find(direction => {
       const destination = plus(position, scale(direction, 6))
-      return length(direction) && sluiceContains(destination) && arena.groundPosition(destination, 40)
-        && arena.hasClearPath(torso(position, arena.movement.height), torso(destination, arena.movement.height))
+      return length(direction) && sluiceContains(destination) && groundPosition(arena, destination, 40)
+        && hasClearPath(arena, torso(position, arena.movement.height), torso(destination, arena.movement.height))
     })
   }
 
-  private shouldParry(arena: CombatArena, enemy: CombatArena | undefined, tick: number, distance: number) {
-    if (this.meleeStyle === 'off' || this.meleeStyle === 'light' || !enemy?.chargingMelee || distance > 8) {
+  private shouldParry(arena: Pilot, enemy: Pilot | undefined, tick: number, distance: number) {
+    if (this.meleeStyle === 'off' || this.meleeStyle === 'light' || !(enemy && chargingMelee(enemy)) || distance > 8) {
       this.seenWindup = undefined
       return false
     }
     if (this.seenWindup?.id !== enemy.id) this.seenWindup = { id: enemy.id, at: tick, tried: false }
     const windup = this.seenWindup
-    if (windup.tried || distance > 5.6 || tick < Math.max(this.parryAt, arena.guard.readyAt, windup.at + Math.min(14, this.skill.reaction))) return false
+    if (windup.tried || distance > 5.6 || tick < Math.max(this.parryAt, arena.defense.guard.readyAt, windup.at + Math.min(14, this.skill.reaction))) return false
     windup.tried = true
     this.parryAt = tick + 30
     return this.random() < this.skill.dodge
   }
 
-  private chooseAbility(arena: CombatArena, rivals: readonly { arena: CombatArena }[], wish: Vec3,
-    enemy?: CombatArena, supply?: Vec3): { ability: Ability; point?: Vec3; targetId?: string; aim?: { yaw: number; pitch: number } } | undefined {
+  private chooseAbility(arena: Pilot, rivals: readonly { arena: Pilot }[], wish: Vec3,
+    enemy?: Pilot, supply?: Vec3): { ability: Ability; point?: Vec3; targetId?: string; aim?: { yaw: number; pitch: number } } | undefined {
     const { movement: m } = arena
     if (m.rocket.plunge > 0) return
-    const ready = (ability: Ability) => arena.abilities.slots.includes(ability) && !arena.abilityRemaining(ability)
+    const ready = (ability: Ability) => arena.abilities.slots.includes(ability) && !abilityRemaining(arena, ability)
     const center = torso(m.position, m.height)
     if (ready('mirror')) {
       for (const { arena: rival } of rivals) {
         if (arena === rival) continue
-        for (const projectile of [...rival.abilities.projectiles, ...rival.arsenal.projectiles, ...rival.mechRockets]) {
+        for (const projectile of [...rival.abilities.projectiles, ...rival.weapon.arsenal.projectiles, ...rival.mechRockets]) {
           if (projectile.owner === arena.id) continue
           const offset = minus(center, projectile.position)
           const distance = length(offset)
           if (distance < 10 && dot(unit(offset), projectile.direction) > 0.94
-            && arena.hasClearPath(center, projectile.position)) return { ability: 'mirror', point: projectile.position }
+            && hasClearPath(arena, center, projectile.position)) return { ability: 'mirror', point: projectile.position }
         }
       }
     }
@@ -241,17 +246,17 @@ export class PilotBot {
     const targetPoint = target && torso(target.position, target.height)
     if (enemy && target && targetPoint) {
       const distance = range(center, targetPoint)
-      if (ready('meteor') && !m.grounded && !m.rocket.recovery && !arena.recovering) {
+      if (ready('meteor') && !m.grounded && !m.rocket.recovery && !recovering(arena)) {
         const aim = this.meteorAim(arena, target.position)
         if (aim) return { ability: 'meteor', aim }
       }
       if (ready('kickback') && distance < 4.8) return { ability: 'kickback', point: targetPoint }
-      if (ready('rift') && !m.grounded && distance < 15 && arena.player.value < arena.player.max * 0.34 && length(wish)
-        && sluiceContains(plus(m.position, scale(wish, 10))) && arena.hasClearPath(center, plus(center, scale(wish, 4)))) {
+      if (ready('rift') && !m.grounded && distance < 15 && arena.vitals.value < arena.vitals.max * 0.34 && length(wish)
+        && sluiceContains(plus(m.position, scale(wish, 10))) && hasClearPath(arena, center, plus(center, scale(wish, 4)))) {
         return { ability: 'rift', point: plus(center, scale(wish, 28)) }
       }
       const knockdownPoint = easyCastPoint(target.position, target.height)
-      if (ready('knockdown') && range(center, knockdownPoint) < pilotAbilities.knockdown.range && arena.tick >= enemy.knockdownAvailableAt
+      if (ready('knockdown') && range(center, knockdownPoint) < pilotAbilities.knockdown.range && arena.world.tick >= knockdownAvailableAt(enemy)
         && (target.rocket.boosting || !target.grounded || distance < 11)) {
         return { ability: 'knockdown', point: knockdownPoint, targetId: enemy.id }
       }
@@ -265,13 +270,13 @@ export class PilotBot {
       return { ability: 'bankShot', point: plus(targetPoint, lead) }
     }
     if (!m.grounded && m.velocity.y < -3 && m.rocket.fuel < this.skill.fuel && ready('bouncePad')) {
-      const ground = arena.groundPosition(m.position, 9)
+      const ground = groundPosition(arena, m.position, 9)
       if (ground) return { ability: 'bouncePad', point: ground }
     }
     if (supply && ready('rail') && range(center, supply) < 36) return { ability: 'rail', point: supply }
   }
 
-  private meteorAim(arena: CombatArena, target: Vec3) {
+  private meteorAim(arena: Pilot, target: Vec3) {
     const movement = arena.movement
     const offset = minus(target, movement.position)
     const distance = length(flat(offset))
@@ -279,7 +284,7 @@ export class PilotBot {
     const tuning = movement.tuning.rocket
     const radius = pilotAbilities.meteor.radius
     if (drop < 1.9 || distance > drop * tuning.plungeForwardSpeed / tuning.plungeGlideDescent + radius) return
-    const yaw = distance > 0.1 ? Math.atan2(-offset.x, -offset.z) : arena.aimInput.yaw
+    const yaw = distance > 0.1 ? Math.atan2(-offset.x, -offset.z) : arena.aim.input.yaw
     let bestPitch: number | undefined
     let nearest = radius * 0.7
     for (const pitch of [0, -0.14, -0.29, -0.43, -0.6, -0.79, -1.15]) {
@@ -294,7 +299,7 @@ export class PilotBot {
     if (bestPitch !== undefined) return { yaw, pitch: bestPitch }
   }
 
-  private think(arena: CombatArena, tick: number, rivals: readonly { seat: number; arena: CombatArena }[],
+  private think(arena: Pilot, tick: number, rivals: readonly { seat: number; arena: Pilot }[],
     pickups: readonly Loot[], supplies: readonly SupplyState[], canCollectChips: boolean) {
     const { position: at, height, grounded } = arena.movement
     const from = torso(at, height)
@@ -302,7 +307,7 @@ export class PilotBot {
     for (const { seat, arena: enemy } of rivals) {
       if (arena === enemy) continue
       const point = enemy.movement.position
-      if (enemy.player.dead || range(at, point) > 65 || !arena.hasClearPath(from, torso(point, enemy.movement.height))) continue
+      if (enemy.vitals.dead || range(at, point) > 65 || !hasClearPath(arena, from, torso(point, enemy.movement.height))) continue
       const recent = this.contacts.get(enemy.id)
       this.contacts.set(enemy.id, { id: enemy.id, seat, point, height: enemy.movement.height, seen: tick,
         first: recent && tick - recent.seen <= 18 ? recent.first : tick, visible: true })
@@ -322,16 +327,16 @@ export class PilotBot {
       { point: this.patrol, score: 7, intent: 'Patrol' },
     ]
     if (contact) {
-      const retreat = contact.visible && arena.player.value < arena.player.max * 0.22
+      const retreat = contact.visible && arena.vitals.value < arena.vitals.max * 0.22
       goals.push({ point: contact.point, score: retreat ? 60 : (contact.visible ? 50 : 31) - range(at, contact.point) * 0.65,
         intent: retreat ? 'Disengage' : 'Pursue', id: contact.id })
     }
     for (const loot of pickups) {
       const dist = range(at, loot.position)
-      if (dist > 27 || !arena.hasClearPath(from, loot.position)) continue
-      const value = loot.kind === 'weapon' ? (arena.arsenal.secondary ? 0 : 53)
+      if (dist > 27 || !hasClearPath(arena, from, loot.position)) continue
+      const value = loot.kind === 'weapon' ? (arena.weapon.arsenal.secondary ? 0 : 53)
         : loot.kind === 'ability' ? (this.equipSlot(arena, loot.ability) !== undefined ? 55 : 0)
-        : loot.kind === 'health' ? (arena.player.value < arena.player.max * 0.75 ? 64 : 0)
+        : loot.kind === 'health' ? (arena.vitals.value < arena.vitals.max * 0.75 ? 64 : 0)
           : loot.kind === 'chip' ? (canCollectChips ? 57 : 0) : 38
       if (value) goals.push({ point: loot.position, score: value - dist * 1.1, intent: 'Collect ' + loot.kind, id: loot.id })
     }
@@ -363,8 +368,8 @@ export class PilotBot {
     this.goal = goal
   }
 
-  report(arena: CombatArena): BotReport {
-    return { seat: this.seat, weapon: arena.weapon.name, intent: this.intent, target: this.target?.seat ?? null,
+  report(arena: Pilot): BotReport {
+    return { seat: this.seat, weapon: currentWeapon(arena).name, intent: this.intent, target: this.target?.seat ?? null,
       position: arena.movement.position, goal: this.goal ?? null, route: this.route, recoveries: this.recoveries }
   }
 }

@@ -1,3 +1,5 @@
+import { environmentDamage } from '../packages/shared/combat/damage'
+import { equipAbility } from '../packages/shared/combat/casting'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -29,8 +31,8 @@ class TestRound extends PilotFfa {
     for (const { arena, seat } of this.operators.values()) {
       arena.movement.reset(marks[seat])
       if (seat === 0) {
-        arena.equipAbility('knockdown')
-        arena.equipAbility('mirror')
+        equipAbility(arena, 'knockdown')
+        equipAbility(arena, 'mirror')
       }
     }
   }
@@ -41,17 +43,17 @@ class TestRound extends PilotFfa {
 
   directionFor(id: string, point: ReturnType<typeof vec>) {
     const { arena } = this.operators.get(id)!
-    const { origin } = arena.aimRig.pose(arena.movement, arena.movement.position, arena.aimInput, arena.recoil)
+    const { origin } = arena.aim.rig.pose(arena.movement, arena.movement.position, arena.aim.input, arena.aim.recoil)
     return unit(minus(point, origin))
   }
 
   hasSecondary(id: string) {
-    return Boolean(this.operators.get(id)!.arena.arsenal.secondary)
+    return Boolean(this.operators.get(id)!.arena.weapon.arsenal.secondary)
   }
 
   forceFall(seat: number) {
     const player = [...this.operators.values()].find(actor => actor.seat === seat)!
-    player.arena.environmentDamage('fall', 250)
+    environmentDamage(player.arena, 'fall', 250)
   }
 }
 

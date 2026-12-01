@@ -1,4 +1,4 @@
-import type { CombatEvent } from '../../packages/shared/combat/arena'
+import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import type { Ability } from '../../packages/content/abilities/pilot'
 import type { ProgressEvent } from '../../packages/shared/match/ffa'
 import { dot, length, minus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'

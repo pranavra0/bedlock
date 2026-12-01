@@ -1,0 +1,44 @@
+import type { AimInput } from './aim'
+import type { Ability } from '../../content/abilities/pilot'
+import type { MovementInput } from '../movement/controller'
+import type { Vec3 } from '../movement/math'
+import type { PilotWeapon } from '../../content/weapons/pilot'
+
+export interface CombatInput {
+  fire: boolean
+  reload: boolean
+  melee: boolean
+  meleePressed: boolean
+  parryPressed?: boolean
+  switchWeapon?: boolean
+  dropWeapon?: boolean
+  abilitySlot?: number
+  abilityTarget?: string
+  abilityAim?: AimInput
+  expectedAbility?: Ability
+  replaceAbility?: boolean
+}
+
+export interface ArenaInput {
+  movement: MovementInput
+  combat: CombatInput
+  aim: AimInput
+}
+
+export type CombatEvent =
+  | { type: 'shot'; from: Vec3; to: Vec3; source: string; surface: boolean; weapon: PilotWeapon }
+  | { type: 'melee'; from: Vec3; to: Vec3; source: string; heavy: boolean }
+  | { type: 'hit'; point: Vec3; headshot: boolean; killed: boolean; amount: number; target: string; melee?: boolean; heavy?: boolean }
+  | { type: 'parry'; point: Vec3; source: string; attacker: string; heavy: boolean; direction: Vec3 }
+  | { type: 'rebound'; point: Vec3; direction: Vec3 }
+  | { type: 'launch'; point: Vec3; target: string; direction: Vec3 }
+  | { type: 'hurt'; from: Vec3; amount: number }
+  | { type: 'telegraph'; from: Vec3; source: string; attack: 'rifle' | 'melee' | 'heavy' }
+  | { type: 'impact' | 'death' | 'respawn' | 'boost' | 'land'; point: Vec3 }
+  | { type: 'footstep'; point: Vec3; heavy?: boolean }
+  | { type: 'reload'; phase: 'start' | 'finish'; point: Vec3 }
+  | { type: 'area'; point: Vec3; radius: number; authoritative?: boolean }
+  | { type: 'ability'; ability: Ability; cue: 'cast' | 'charge' | 'impact' | 'reflect' | 'marked' | 'knockdown' | 'bounce';
+      source: string; point: Vec3; to?: Vec3; radius?: number; duration?: number }
+
+export interface CombatEventRecord { owner: string; tick: number; revision: number; event: CombatEvent }

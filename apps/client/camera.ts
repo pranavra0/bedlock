@@ -1,5 +1,5 @@
+import type { Pilot } from '../../packages/shared/combat/combatant'
 import { MathUtils, PerspectiveCamera, Vector3 } from 'three'
-import type { CombatArena } from '../../packages/shared/combat/arena'
 import { flat, length, type Vec3 } from '../../packages/shared/movement/math'
 import { facingOf } from '../../packages/shared/combat/aim'
 import { plus, scale, unit, vec } from '../../packages/shared/movement/math'
@@ -16,7 +16,7 @@ export class FollowCamera {
 
   confirmMelee() { this.meleeKick = 2.1 }
 
-  spectate(operator: OperatorState, arena: CombatArena, elapsed: number) {
+  spectate(operator: OperatorState, arena: Pilot, elapsed: number) {
     const { position, height, aim } = operator
     const facing = facingOf(aim.yaw)
     const anchor = plus(position, vec(0, height * 0.86))
@@ -34,7 +34,7 @@ export class FollowCamera {
     this.view.updateProjectionMatrix()
   }
 
-  update(position: Vec3, arena: CombatArena, input: Input, elapsed: number, weapon?: PilotWeapon) {
+  update(position: Vec3, arena: Pilot, input: Input, elapsed: number, weapon?: PilotWeapon) {
     const m = arena.movement
     this.meleeKick = MathUtils.damp(this.meleeKick, 0, 17, elapsed)
     if (arena.role === 'mech') {
@@ -46,19 +46,19 @@ export class FollowCamera {
       // Aim from the camera along the same ray the server uses for mech attacks.
       // Looking at a fixed point near the mech made the camera's height and boom
       // offset add a large angle that was absent from the weapon trajectory.
-      const aim = arena.aimRig.pose(m, position, input.sampleAim(), arena.recoil)
+      const aim = arena.aim.rig.pose(m, position, input.sampleAim(), arena.aim.recoil)
       this.view.lookAt(this.lookAt.copy(this.view.position).addScaledVector(new Vector3(aim.direction.x,
         aim.direction.y, aim.direction.z), 50))
       this.fovToward(this.fov + Math.min(5, length(flat(m.velocity)) * 0.32), elapsed)
       return aim.direction
     }
-    const aim = arena.aimRig.pose(m, position, input.sampleAim(), arena.recoil)
+    const aim = arena.aim.rig.pose(m, position, input.sampleAim(), arena.aim.recoil)
     this.cameraForward.set(aim.direction.x, aim.direction.y, aim.direction.z)
-    const closer = arena.movement.cameraDistance(aim.origin, this.cameraForward, 0.55 * (1 - arena.aimRig.ads))
+    const closer = arena.movement.cameraDistance(aim.origin, this.cameraForward, 0.55 * (1 - arena.aim.rig.ads))
     this.view.position.copy(aim.origin).addScaledVector(this.cameraForward, closer)
     this.view.lookAt(this.lookAt.copy(aim.origin).add(this.cameraForward))
 
-    const ads = arena.aimRig.ads
+    const ads = arena.aim.rig.ads
     const boost = MathUtils.clamp((length(flat(m.velocity)) - 7) * 0.58, 0, 7)
     const aimedFov = weapon === 'precision' ? 22 : 52
     this.fovToward(this.fov + (boost + this.meleeKick) * (1 - ads) + (aimedFov - this.fov) * ads, elapsed)

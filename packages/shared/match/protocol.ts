@@ -1,7 +1,8 @@
+import type { ArenaInput, CombatEventRecord } from '../combat/combat-input'
+import type { ArenaState } from '../combat/combat-snapshot'
 import { isSecondaryWeapon, type PilotWeapon, type SecondaryWeapon } from '../../content/weapons/pilot'
 import { isAbility, isAbilitySlot, type Ability } from '../../content/abilities/pilot'
 import { facingOf, validateAim, type AimInput } from '../combat/aim'
-import type { ArenaInput, ArenaState, CombatEvent } from '../combat/arena'
 import type { PilotProjectile } from '../combat/pilot'
 import type { AbilityProjectile, BouncePad, GravityField, MirrorBarrier, RailCharge, KnockdownMark } from '../combat/abilities'
 import { clamp, ticks } from '../combat/rules'
@@ -156,14 +157,12 @@ export interface OperatorState {
   warps?: number
 }
 
-export interface MatchCombatEvent { owner: string; tick: number; revision: number; event: CombatEvent }
-
 export interface MatchSnapshot {
   tick: number
   ack: number
   self: ArenaState
   operators: OperatorState[]
-  events: MatchCombatEvent[]
+  events: CombatEventRecord[]
   shop: ShopReply[]
   credits: number
   progression: ProgressEvent[]

@@ -1,8 +1,11 @@
+import { disposePilotWorld, stepPilot } from '../../packages/shared/combat/combatant'
+import { resetRange, setPracticeAbility, setPracticeSecondary } from '../../packages/shared/combat/practice'
+import { snapshotPilot } from '../../packages/shared/combat/combat-snapshot'
+import type { ArenaInput } from '../../packages/shared/combat/combat-input'
 import { createHash } from 'node:crypto'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { beforeAll, expect, it } from 'vitest'
 import { pilotRangeSpawn, pilotRangeTargets, yardBoxes } from '../../packages/content/maps/yard'
-import type { ArenaInput } from '../../packages/shared/combat/arena'
 import { ffaRules } from '../../packages/shared/match/ffa'
 import { encodeInput } from '../../packages/shared/match/protocol'
 import { vec } from '../../packages/shared/movement/math'
@@ -45,14 +48,14 @@ it('matches the pre-refactor practice range trace', () => {
   const arena = spawnPilot(world, pilotRangeSpawn, {}, pilotRangeTargets, true)
   const run = trace()
   try {
-    arena.setPracticeSecondary('launcher')
-    arena.setPracticeAbility(2, 'bouncePad')
+    setPracticeSecondary(arena, 'launcher')
+    setPracticeAbility(arena, 2, 'bouncePad')
     for (let tick = 1; tick <= 480; tick++) {
-      if (tick === 301) arena.resetRange()
-      arena.step(command(tick))
-      run.record(tick, [arena.snapshot(), arena.targets.map(target => [target.position, target.velocity, target.health.snapshot()]), world.events.splice(0).map(({ event }) => event)])
+      if (tick === 301) resetRange(arena)
+      stepPilot(arena, command(tick))
+      run.record(tick, [snapshotPilot(arena), arena.world.dummies.map(target => [target.position, target.velocity, target.health.snapshot()]), world.events.splice(0).map(({ event }) => event)])
     }
-  } finally { arena.dispose() }
+  } finally { disposePilotWorld(arena) }
   expect(run.checkpoints).toEqual([
     'e63b87b783fe70a1dce8ab08b1c04bd4847a71f632b0a30720ee7e9b6e95ec55',
     '6eb5d0521b0e8bc8b0c5d6312de430cf2e2987cc9052555778c077d03fd67336',
