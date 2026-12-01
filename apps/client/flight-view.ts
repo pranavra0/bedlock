@@ -18,7 +18,7 @@ import {
   type Scene,
 } from 'three'
 import { pilotAbilities, type Ability } from '../../packages/content/abilities/pilot'
-import type { PilotProjectile } from '../../packages/shared/combat/pilot'
+import type { ProjectileFlight } from '../../packages/shared/combat/projectiles'
 import type { BotReport, Loot, ProgressEvent, SupplyDelivery, SupplyState } from '../../packages/shared/match/ffa'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import { fitModel, model, weaponModel } from './assets/models'
@@ -213,7 +213,7 @@ export class FlightView {
     }
 
     let count = 0
-    const draw = (rocket: PilotProjectile, size = 1) => {
+    const draw = (rocket: ProjectileFlight, size = 1) => {
       let mesh = this.rockets[count]
       if (!mesh) {
         mesh = new Group()

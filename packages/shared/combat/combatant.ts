@@ -4,7 +4,8 @@ import { createAimRig, resetAim, type AimInput, type AimState, facingOf, validat
 import { createVitals, resetVitals, seconds, ticks, type Vitals } from './rules'
 import { pilotMovement } from '../movement/pilot'
 import { type Vec3, vec, plus } from '../movement/math'
-import { type CombatWorld, projectilesFor } from './world'
+import type { CombatWorld } from './world'
+import type { Projectile } from './projectiles'
 import { type PilotCombatState, freshArsenal } from './pilot'
 import { type GuardState, type RecoveryState, freshGuard, freshRecovery } from './recovery'
 import { type AbilityState, freshAbilities } from './abilities'
@@ -42,6 +43,7 @@ export interface Pilot {
   weapon: { arsenal: PilotCombatState; seed: number; fireAt: number; bufferedUntil: number; shots: number }
   melee: { readyAt: number; heldSince: number; bufferedUntil: number; consumed: boolean; swing?: SwordSwing }
   defense: { guard: GuardState; recovery: RecoveryState; attackLockUntil: number }
+  projectiles: Projectile[]
   abilities: AbilityState
   role: 'pilot' | 'mech'
   stride: number
@@ -52,7 +54,6 @@ export function createPilot(world: CombatWorld, position: Vec3, options: PilotOp
   const { id = 'player', spawnYaw: yaw = 0, spawnPitch: pitch = -0.07, seed = 0x4b39a221 } = options
   const movement = createMotor(world.terrain, position, options.pilotTuning ?? pilotMovement)
   stepMovement(movement, { wish: vec(), facing: facingOf(yaw), jump: false, crouch: false })
-  world.projectiles.set(id, { launcher: [], ability: [], mech: [] })
   return {
     kind: 'pilot', id, world, experimentalCombat: options.experimentalCombat, movement, spawn: { position, yaw, pitch },
     vitals: createVitals(),
@@ -61,7 +62,7 @@ export function createPilot(world: CombatWorld, position: Vec3, options: PilotOp
     weapon: { arsenal: freshArsenal(), seed, fireAt: 0, bufferedUntil: 0, shots: 0 },
     melee: { readyAt: 0, heldSince: 0, bufferedUntil: 0, consumed: false },
     defense: { guard: freshGuard(), recovery: freshRecovery(), attackLockUntil: 0 },
-    abilities: freshAbilities(options.defensiveStarter), role: 'pilot', stride: 0,
+    projectiles: [], abilities: freshAbilities(options.defensiveStarter), role: 'pilot', stride: 0,
   }
 }
 
@@ -84,18 +85,14 @@ export function clearAbilityEffects(entity: Pilot, clearProjectiles: boolean) {
   entity.defense.guard = freshGuard()
   entity.defense.recovery = freshRecovery()
   entity.defense.attackLockUntil = 0
-  if (clearProjectiles) {
-    const projectiles = projectilesFor(entity)
-    projectiles.ability = []
-    projectiles.mech = []
-  }
+  if (clearProjectiles) entity.projectiles = entity.projectiles.filter(projectile => projectile.kind === 'launcher')
 }
 
 export function resetForPhase(entity: Pilot) {
   clearBufferedInput(entity)
   clearAbilityEffects(entity, true)
   entity.abilities.readyAt = {}
-  projectilesFor(entity).launcher = []
+  entity.projectiles.length = 0
   entity.weapon.arsenal.switchUntil = 0
   entity.weapon.arsenal.primary.fireAt = entity.weapon.arsenal.primary.reloadAt = 0
   if (entity.weapon.arsenal.secondary) entity.weapon.arsenal.secondary.fireAt = entity.weapon.arsenal.secondary.reloadAt = 0

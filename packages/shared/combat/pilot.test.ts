@@ -1,4 +1,4 @@
-import { stepPilot, disposeCombatWorld, projectilesFor, createCombatWorld, spawnPilot } from './world'
+import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from './world'
 import { impulseMovement } from '../movement/motor'
 import { ammoRemaining, chargingMelee, equipSecondary, reloadRemaining } from './weapons'
 import type { Pilot } from './combatant'
@@ -100,10 +100,10 @@ it('sweeps a finite-speed rocket and caps direct damage at 55 including splash',
   step({ switchWeapon: true })
   step({}, 12)
   step({ fire: true })
-  expect(projectilesFor(arena).launcher).toHaveLength(1)
+  expect(arena.projectiles.filter(projectile => projectile.kind === 'launcher')).toHaveLength(1)
   expect(arena.world.dummies.get('target')!.vitals.value).toBe(100)
   step({}, 35)
-  expect(projectilesFor(arena).launcher).toHaveLength(0)
+  expect(arena.projectiles.filter(projectile => projectile.kind === 'launcher')).toHaveLength(0)
   expect(arena.world.dummies.get('target')!.vitals.value).toBe(45)
   expect(events().filter(event => event.type === 'area')).toHaveLength(1)
 })

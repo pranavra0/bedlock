@@ -1,5 +1,5 @@
 import { clamp, isDead, combatTuning as t, ticks, createVitals, resetVitals, type Vitals } from './rules'
-import { projectilesFor, type CombatWorld } from './world'
+import type { CombatWorld } from './world'
 import { type Pilot, clearAbilityEffects, respawn, chestPoint, emitCombat } from './combatant'
 import { canParry, parrySuccess } from './weapons'
 import { swordTuning } from '../../content/weapons/pilot'
@@ -24,7 +24,7 @@ export function setPracticeAbility(entity: Pilot, slot: number, ability: Ability
 export function resetRange(entity: Pilot) {
   entity.life.kills = entity.life.deaths = entity.weapon.shots = 0
   for (const target of entity.world.dummies.values()) resetDummy(target, entity.world.tick)
-  projectilesFor(entity).launcher = []
+  entity.projectiles.length = 0
   clearAbilityEffects(entity, true)
   entity.abilities.readyAt = {}
   entity.abilities.stats = freshCastStats()

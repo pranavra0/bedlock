@@ -1,4 +1,4 @@
-import { stepPilot, disposeCombatWorld, projectilesFor, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
+import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
 import { impulseMovement, resetMovement } from '../../packages/shared/movement/motor'
 import { aimPose } from '../../packages/shared/combat/aim'
 import { isDead, ticks } from '../../packages/shared/combat/rules'
@@ -279,7 +279,7 @@ it('selects the chip leader even while dead, clears combat, and starts a fresh r
   equipSecondary(a, 'launcher')
   session.arena('b').life.kills = 99
   environmentDamage(a, 'fall', 250)
-  projectilesFor(a).launcher.push({ id: 50, position: a.movement.position, direction: vec(0, 1), distance: 0 })
+  a.projectiles.push({ kind: 'launcher', id: 50, position: a.movement.position, direction: vec(0, 1), distance: 0 })
   const revision = a.life.revision
   session.advance(41)
   const selecting = session.self()

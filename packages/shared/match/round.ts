@@ -1,5 +1,5 @@
 import { isDead, ticks } from '../combat/rules'
-import { projectilesFor, removePilot } from '../combat/world'
+import { removePilot } from '../combat/world'
 import { type Match, joinMatch } from './world'
 import { deployMech, beginBoss, finishBoss, driveBossBots, resolveBossAttacks, assaultSpawn } from './boss'
 import { advanceSupplies, supplyStates, collectLoot, streakPayout, distance } from './loot'
@@ -146,7 +146,7 @@ export function respawnSite(match: Match, id: string) {
       const point = plus(arena.movement.position, vec(0, 1.25))
       const aimDistance = distance(point, eye)
       const concealed = !hasClearPath(self.world.terrain, point, eye)
-      const rocket = projectilesFor(arena).launcher.some(projectile => distance(projectile.position, eye) < 5)
+      const rocket = arena.projectiles.some(projectile => projectile.kind === 'launcher' && distance(projectile.position, eye) < 5)
       return Math.min(min, aimDistance + (concealed && aimDistance > 5 ? 45 : 0) - (rocket ? 120 : 0))
     }, 200)
     if (score <= bestScore) continue

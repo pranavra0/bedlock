@@ -1,7 +1,6 @@
 import { impulseMovement, resetMovement, setMovementProfile } from '../movement/motor'
 import { aimPose } from '../combat/aim'
 import { isDead, resetVitals, resizeVitals, type Damage, ticks } from '../combat/rules'
-import { projectilesFor } from '../combat/world'
 import type { Match, Operator } from './world'
 import { chooseCandidate } from './round'
 import { resetForPhase, setRole, setAim, clearBufferedInput } from '../combat/combatant'
@@ -89,7 +88,7 @@ export function finishBoss(match: Match, winner: 'pilots' | 'mech' | 'draw', tic
   for (const player of match.pilots.values()) {
     clearBufferedInput(player)
     player.queue.length = 0
-    projectilesFor(player).launcher = []
+    player.projectiles = player.projectiles.filter(projectile => projectile.kind !== 'launcher')
     player.life.revision++
   }
 }

@@ -11,7 +11,7 @@ import { Vector3 } from 'three'
 import { sluiceSolids, sluiceSeats } from '../../packages/content/maps/sluice'
 import { FFA_ROOM, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
 import { easyCastPoint } from '../../packages/shared/combat/abilities'
-import type { PilotProjectile } from '../../packages/shared/combat/pilot'
+import type { ProjectileFlight } from '../../packages/shared/combat/projectiles'
 import { length, minus, plus, scale } from '../../packages/shared/movement/math'
 import { TICK } from '../../packages/shared/movement/tuning'
 import {
@@ -218,7 +218,7 @@ export class MatchConnection {
       if (!b || !right || a.revision !== b.revision || Boolean(a.health) !== Boolean(b.health)) return a
       const fraction = (this.viewTick - left.tick) / (right.tick - left.tick)
       const turn = b.aim.yaw - a.aim.yaw
-      const interpolate = <T extends PilotProjectile>(projectiles?: readonly T[], next?: readonly T[]) =>
+      const interpolate = <T extends ProjectileFlight>(projectiles?: readonly T[], next?: readonly T[]) =>
         projectiles?.map(projectile => {
           const moved = next?.find(candidate => candidate.id === projectile.id)
           return moved && moved.owner === projectile.owner

@@ -1,7 +1,6 @@
 import { plungeLanding } from '../movement/locomotion'
 import { aimPose, directionOf, facingOf } from '../combat/aim'
 import { isDead, ticks } from '../combat/rules'
-import { projectilesFor } from '../combat/world'
 import { abilityRemaining } from '../combat/casting'
 import { chargingMelee, currentWeapon, showingHeavyWindup } from '../combat/weapons'
 import { parryTuning } from '../combat/recovery'
@@ -242,8 +241,8 @@ function chooseAbility(bot: BotBrain, arena: Pilot, rivals: readonly Pilot[], wi
   if (ready('mirror')) {
     for (const rival of rivals) {
       if (arena === rival) continue
-      const { ability, launcher, mech } = projectilesFor(rival)
-      for (const projectile of [...ability, ...launcher, ...mech]) {
+      for (const kind of ['ability', 'launcher', 'mech'] as const) for (const projectile of rival.projectiles) {
+        if (projectile.kind !== kind) continue
         if (projectile.owner === arena.id) continue
         const offset = minus(center, projectile.position)
         const distance = length(offset)

@@ -17,23 +17,6 @@ export interface WeaponSlot<Weapon extends PilotWeapon = PilotWeapon> {
 export const loadedSlot = <Weapon extends PilotWeapon>(weapon: Weapon): WeaponSlot<Weapon> => ({ weapon, ammo: pilotWeapons[weapon].magazine,
   reloadAt: 0, fireAt: 0 })
 
-export interface PilotProjectile {
-  id: number
-  position: Vec3
-  direction: Vec3
-  distance: number
-  owner?: string
-  reflections?: number
-}
-
-export interface MechProjectile extends PilotProjectile {
-  arc?: { from: Vec3; to: Vec3; start: number; duration: number }
-  speed: number
-  range: number
-  radius: number
-  damage: number
-}
-
 export interface PilotCombatState {
   primary: WeaponSlot<'rifle'>
   secondary?: WeaponSlot<SecondaryWeapon>

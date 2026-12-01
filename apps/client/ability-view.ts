@@ -1,3 +1,4 @@
+import type { AbilityProjectile } from '../../packages/shared/combat/projectiles'
 import { isDead, ticks } from '../../packages/shared/combat/rules'
 import { distanceToTerrain } from '../../packages/shared/physics/stage'
 import { railEndpoint } from '../../packages/shared/combat/casting'
@@ -22,7 +23,7 @@ import {
   type Scene,
 } from 'three'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
-import type { AbilityProjectile, BouncePad, CastSolution, MirrorBarrier, RailCharge } from '../../packages/shared/combat/abilities'
+import type { BouncePad, CastSolution, MirrorBarrier, RailCharge } from '../../packages/shared/combat/abilities'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import { length, minus, plus, scale, vec, type Vec3 } from '../../packages/shared/movement/math'
 

@@ -1,4 +1,4 @@
-import { disposeCombatWorld, projectilesFor, createCombatWorld, spawnPilot, stepCombat } from './world'
+import { disposeCombatWorld, createCombatWorld, spawnPilot, stepCombat } from './world'
 import { impulseMovement, resetMovement } from '../movement/motor'
 import { abilityRemaining, equipAbility, solveCast } from './casting'
 import { ammoRemaining, currentWeapon, mechRocket } from './weapons'
@@ -302,8 +302,8 @@ it('reflects a mech volley rocket and assigns the redirected shot to the defendi
   cast(pilot, 'mirror')
   step({}, 13)
   expect(events()).toContainEqual(expect.objectContaining({ type: 'ability', cue: 'reflect', source: 'pilot' }))
-  expect(projectilesFor(mech).mech[0]?.owner).toBe('pilot')
-  expect(projectilesFor(mech).mech[0]?.arc).toBeUndefined()
+  expect(mech.projectiles.filter(projectile => projectile.kind === 'mech')[0]?.owner).toBe('pilot')
+  expect(mech.projectiles.filter(projectile => projectile.kind === 'mech')[0]?.arc).toBeUndefined()
   step({}, 32)
   expect(pilot.vitals.value).toBe(100)
 })
@@ -451,7 +451,7 @@ it('casts Bank Shot along the previewed sweep and banks once before hitting terr
     x: expect.closeTo(preview.bouncePoint!.x, 2), y: expect.closeTo(preview.bouncePoint!.y, 2),
     z: expect.closeTo(preview.bouncePoint!.z, 2),
   } })
-  expect(projectilesFor(caster).ability).toHaveLength(0)
+  expect(caster.projectiles.filter(projectile => projectile.kind === 'ability')).toHaveLength(0)
 })
 
 it('places a visible pad on a floor, redirects a second pilot, and expires', () => {

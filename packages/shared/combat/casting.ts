@@ -4,7 +4,6 @@ import { plungeLanding, startPlunge } from '../movement/locomotion'
 import { dummyStrikeOrigin, pushDummy, practiceEasyCastTargets } from './practice'
 import { aimPose, directionOf, type AimInput, validateAim } from './aim'
 import { isDead, seconds, ticks } from './rules'
-import { projectilesFor } from './world'
 import { type Pilot, chestPoint, emitCombat, otherPilots } from './combatant'
 import {
   type MirrorBarrier,
@@ -21,7 +20,7 @@ import { pilotAbilities, type Ability, isAbilitySlot, type AbilityOfKind } from 
 import type { CombatEvent, CombatInput } from './combat-input'
 import { traceShot, combatTargets, canAffect, areaTargetPoint, strikeOrigin, abilityImpulse } from './hitboxes'
 import { knockdownAvailableAt, receiveImpulse } from './motion'
-import { projectileWall, abilityShapes, projectileTerrain } from './projectiles'
+import { projectileWall, abilityShapes, projectileTerrain, launchProjectile } from './projectiles'
 import { bankStep, bounce } from './trajectory'
 import { attacksBlocked } from './weapons'
 import { launchTuning, acceptLaunch } from './recovery'
@@ -373,7 +372,7 @@ function applyKnockdown(entity: Pilot) {
 
 function launchAbility(entity: Pilot, ability: ProjectileAbility, point: Vec3, direction: Vec3) {
   const state = entity.abilities
-  projectilesFor(entity).ability.push({ id: ++state.projectileSequence, position: point, direction, ability,
+  launchProjectile(entity, { kind: 'ability', id: ++state.projectileSequence, position: point, direction, ability,
     distance: 0, owner: entity.id, struck: [],
     ...(ability === 'bankShot' && { velocity: scale(direction, pilotAbilities.bankShot.speed) }) })
   abilityCue(entity, ability, 'cast', point, { to: plus(point, scale(direction, 0.7)) })

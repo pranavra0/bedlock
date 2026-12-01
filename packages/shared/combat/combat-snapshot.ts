@@ -1,10 +1,10 @@
 import { restoreMovement, snapshotMovement, type MovementState } from '../movement/motor'
-import { projectilesFor } from './world'
+import { projectileGroups, type AbilityProjectile, type MechProjectile, type ProjectileFlight } from './projectiles'
 import type { AimInput, AimState } from './aim'
 import type { Vitals } from './rules'
 import { type SwordSwing, type Pilot, setRole } from './combatant'
-import { type PilotCombatState, type MechProjectile, type PilotProjectile, copyArsenal } from './pilot'
-import { type AbilityProjectile, type AbilityState, copyAbilities, freshAbilities } from './abilities'
+import { type PilotCombatState, copyArsenal } from './pilot'
+import { type AbilityState, copyAbilities, freshAbilities } from './abilities'
 import { type GuardState, type RecoveryState, freshGuard, freshRecovery } from './recovery'
 
 export interface ArenaState {
@@ -26,7 +26,7 @@ export interface ArenaState {
   meleeConsumed: boolean
   shots: number
   stride: number
-  arsenal: PilotCombatState & { projectiles: PilotProjectile[] }
+  arsenal: PilotCombatState & { projectiles: ProjectileFlight[] }
   abilities?: AbilityState & { projectiles: AbilityProjectile[] }
   mechRockets?: MechProjectile[]
   spawnProtectedUntil: number
@@ -38,7 +38,7 @@ export interface ArenaState {
 }
 
 export function snapshotPilot(entity: Pilot): ArenaState {
-  const projectiles = projectilesFor(entity)
+  const projectiles = projectileGroups(entity)
   const { projectileSequence, ...arsenal } = copyArsenal(entity.weapon.arsenal)
   const { slots, readyAt, ...abilities } = copyAbilities(entity.abilities)
   return {
@@ -66,17 +66,14 @@ export function restorePilot(entity: Pilot, state: ArenaState) {
   Object.assign(entity.vitals, vitals)
   const { projectiles: launcher, ...weaponState } = arsenal
   entity.weapon.arsenal = copyArsenal(weaponState)
-  const projectiles = projectilesFor(entity)
-  projectiles.launcher = launcher.map(copyTrajectory)
-  projectiles.mech = mechRockets?.map(rocket => ({ ...rocket })) ?? []
-  if (abilities) {
-    const { projectiles: casts, ...abilityState } = abilities
-    entity.abilities = copyAbilities(abilityState)
-    projectiles.ability = casts.map(copyAbilityProjectile)
-  } else {
-    entity.abilities = freshAbilities()
-    projectiles.ability = []
-  }
+  const casts = abilities?.projectiles ?? []
+  const { projectiles: _casts, ...abilityState } = abilities ?? { ...freshAbilities(), projectiles: [] }
+  entity.abilities = copyAbilities(abilityState)
+  entity.projectiles = [
+    ...casts.map(projectile => ({ kind: 'ability' as const, ...copyAbilityProjectile(projectile) })),
+    ...(mechRockets ?? []).map(rocket => ({ kind: 'mech' as const, ...rocket })),
+    ...launcher.map(projectile => ({ kind: 'launcher' as const, ...copyTrajectory(projectile) })),
+  ]
   entity.meteorImpact = undefined
   entity.life.killer = killer
   entity.melee.swing = swordSwing && { ...swordSwing, struck: [...swordSwing.struck] }
@@ -91,7 +88,7 @@ export function restorePilot(entity: Pilot, state: ArenaState) {
   entity.stride = stride
 }
 
-function copyTrajectory<P extends PilotProjectile>(projectile: P): P {
+function copyTrajectory<P extends ProjectileFlight>(projectile: P): P {
   return { ...projectile, position: { ...projectile.position }, direction: { ...projectile.direction } }
 }
 

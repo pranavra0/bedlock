@@ -1,20 +1,83 @@
 import { sweepStage, cut, hasClearPath } from '../physics/stage'
 import { isDead } from './rules'
-import { projectilesFor } from './world'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { rocketTuning, pilotWeapons } from '../../content/weapons/pilot'
 import { abilityIds, pilotAbilities } from '../../content/abilities/pilot'
 import { type Pilot, chestPoint, emitCombat } from './combatant'
-import { advanceField } from './motion'
 import { TICK } from '../movement/tuning'
 import { combatTargets, canAffect, type CombatTarget, sweepTarget, strikeOrigin, abilityImpulse } from './hitboxes'
 import { plus, scale, type Vec3, dot, minus, length, unit, vec } from '../movement/math'
-import type { PilotProjectile, MechProjectile } from './pilot'
 import { mirrorBarrier, abilityCue } from './casting'
 import { reflect, bankStep, bounce } from './trajectory'
-import type { AbilityProjectile } from './abilities'
+import type { ProjectileAbility } from './abilities'
 import { applyDamage } from './damage'
 import { mechImpact } from './weapons'
+
+export interface ProjectileFlight {
+  id: number
+  position: Vec3
+  direction: Vec3
+  distance: number
+  owner?: string
+  reflections?: number
+}
+
+export interface AbilityProjectile extends ProjectileFlight {
+  ability: ProjectileAbility
+  owner: string
+  struck: string[]
+  near?: boolean
+  hit?: boolean
+  velocity?: Vec3
+  bounced?: boolean
+}
+
+export interface MechProjectile extends ProjectileFlight {
+  arc?: { from: Vec3; to: Vec3; start: number; duration: number }
+  speed: number
+  range: number
+  radius: number
+  damage: number
+}
+
+export type Projectile = ProjectileFlight & { kind: 'launcher' }
+  | AbilityProjectile & { kind: 'ability' }
+  | MechProjectile & { kind: 'mech' }
+
+const flightOrder = { ability: 0, mech: 1, launcher: 2 } satisfies Record<Projectile['kind'], number>
+
+// Use launch ownership for identity and tick order. Reflection changes only damage ownership.
+export function launchProjectile(entity: Pilot, projectile: Projectile) {
+  const index = entity.projectiles.findIndex(other => flightOrder[other.kind] > flightOrder[projectile.kind])
+  if (index < 0) entity.projectiles.push(projectile)
+  else entity.projectiles.splice(index, 0, projectile)
+}
+
+export function projectileGroups(entity: Pilot) {
+  const launcher: ProjectileFlight[] = []
+  const ability: AbilityProjectile[] = []
+  const mech: MechProjectile[] = []
+  for (const projectile of entity.projectiles) {
+    switch (projectile.kind) {
+      case 'ability': {
+        const { kind, ...flight } = projectile
+        ability.push(flight)
+        break
+      }
+      case 'mech': {
+        const { kind, ...flight } = projectile
+        mech.push(flight)
+        break
+      }
+      case 'launcher': {
+        const { kind, ...flight } = projectile
+        launcher.push(flight)
+        break
+      }
+    }
+  }
+  return { launcher, ability, mech }
+}
 
 const rocketShape = new RAPIER.Ball(rocketTuning.sweepRadius)
 
@@ -30,43 +93,20 @@ const bankNearShape = new RAPIER.Ball(pilotAbilities.bankShot.radius + 0.65)
 const railNearShape = new RAPIER.Ball(pilotAbilities.rail.radius + 0.65)
 
 export function advanceProjectiles(entity: Pilot) {
-  advanceField(entity)
-  const projectiles = projectilesFor(entity)
-  if (projectiles.ability.length) {
-    projectiles.ability = projectiles.ability.filter(projectile => advanceAbilityProjectile(entity, projectile))
+  if (entity.projectiles.length) {
+    entity.projectiles = entity.projectiles.filter(projectile => advanceProjectile(entity, projectile))
   }
-  if (projectiles.mech.length) projectiles.mech = projectiles.mech.filter(rocket => advanceMechRocket(entity, rocket))
-  if (!projectiles.launcher.length) return
-  const step = rocketTuning.speed * TICK
-  projectiles.launcher = projectiles.launcher.filter(rocket => {
-    const owner = projectileOwner(entity, rocket.owner)
-    if (!owner) return !entity.world.authoritative
-    const travel = Math.min(step, pilotWeapons.launcher.range - rocket.distance)
-    if (travel <= cut) return false
-    const contact = advanceMissile(entity, owner, rocket, rocketShape, travel)
-    if (!contact) return true
-    if (contact.wall || contact.target || travel < step) {
-      rocketBlast(owner, rocket.position, contact.targets, contact.target)
-      return false
-    }
-    return true
-  })
 }
 
-function projectileOwner(entity: Pilot, owner?: string) {
-  if (!owner || owner === entity.id) return entity
-  return entity.world.pilots.get(owner)
-}
-
-export function projectileTerrain(entity: Pilot, projectile: Pick<PilotProjectile, 'position' | 'direction'>, shape: RAPIER.Shape, travel: number) {
+export function projectileTerrain(entity: Pilot, projectile: Pick<ProjectileFlight, 'position' | 'direction'>, shape: RAPIER.Shape, travel: number) {
   return sweepStage(entity.world.terrain, projectile.position, projectile.direction, shape, travel)
 }
 
-export function projectileWall(entity: Pilot, projectile: Pick<PilotProjectile, 'position' | 'direction'>, shape: RAPIER.Shape, travel: number) {
+export function projectileWall(entity: Pilot, projectile: Pick<ProjectileFlight, 'position' | 'direction'>, shape: RAPIER.Shape, travel: number) {
   return projectileTerrain(entity, projectile, shape, travel)?.time_of_impact
 }
 
-function projectileTargets(entity: Pilot, projectile: PilotProjectile, shape: RAPIER.Shape, targets: readonly CombatTarget[], limit: number, struck: readonly string[] = []) {
+function projectileTargets(entity: Pilot, projectile: ProjectileFlight, shape: RAPIER.Shape, targets: readonly CombatTarget[], limit: number, struck: readonly string[] = []) {
   const hits: { target: CombatTarget; time: number }[] = []
   for (const target of targets) {
     if (isDead(target.vitals) || struck.includes(target.id)) continue
@@ -76,7 +116,7 @@ function projectileTargets(entity: Pilot, projectile: PilotProjectile, shape: RA
   return hits.sort((a, b) => a.time - b.time || a.target.id.localeCompare(b.target.id))
 }
 
-function projectileMirror(entity: Pilot, projectile: PilotProjectile, radius: number, targets: readonly CombatTarget[], limit: number) {
+function projectileMirror(entity: Pilot, projectile: ProjectileFlight, radius: number, targets: readonly CombatTarget[], limit: number) {
   if ((projectile.reflections ?? 0) >= 2) return
   const { direction, position } = projectile
   let contact: { time: number; normal: Vec3; peer: Pilot } | undefined
@@ -100,7 +140,7 @@ function projectileMirror(entity: Pilot, projectile: PilotProjectile, radius: nu
   return contact
 }
 
-function reflectProjectile(projectile: PilotProjectile, { time, normal, peer }: {
+function reflectProjectile(projectile: ProjectileFlight, { time, normal, peer }: {
     time: number; normal: Vec3; peer: Pilot
   }) {
   const point = plus(projectile.position, scale(projectile.direction, time))
@@ -112,29 +152,64 @@ function reflectProjectile(projectile: PilotProjectile, { time, normal, peer }: 
   abilityCue(peer, 'mirror', 'reflect', point, { to: plus(point, scale(projectile.direction, 1.4)) })
 }
 
-function advanceAbilityProjectile(entity: Pilot, projectile: AbilityProjectile) {
-  const owner = projectileOwner(entity, projectile.owner)
+function advanceProjectile(entity: Pilot, projectile: Projectile) {
+  const owner = projectile.owner && projectile.owner !== entity.id ? entity.world.pilots.get(projectile.owner) : entity
   if (!owner) return !entity.world.authoritative
-  const { ability, position } = projectile
-  const definition = pilotAbilities[ability]
-  const bank = projectile.velocity && bankStep(projectile.velocity)
-  if (bank) {
+  const cast = projectile.kind === 'ability' ? pilotAbilities[projectile.ability] : undefined
+  const shape = projectile.kind === 'ability' ? abilityShapes.get(projectile.ability)!
+    : projectile.kind === 'mech' ? mechRocketShape : rocketShape
+  const range = projectile.kind === 'mech' ? projectile.range : cast?.range ?? pilotWeapons.launcher.range
+  let step = (projectile.kind === 'mech' ? projectile.speed : cast?.speed ?? rocketTuning.speed) * TICK
+  let arcFinished = false
+  if (projectile.kind === 'mech' && projectile.arc) {
+    const { from, to, start, duration } = projectile.arc
+    const fraction = Math.min(1, (entity.world.tick - start) / duration)
+    const point = plus(plus(from, scale(minus(to, from), fraction)), vec(0, Math.sin(fraction * Math.PI) * 2.8))
+    const offset = minus(point, projectile.position)
+    step = length(offset)
+    arcFinished = fraction >= 1
+    if (step < cut && !arcFinished) return true
+    if (step >= cut) projectile.direction = unit(offset)
+  }
+  if (projectile.kind === 'ability' && projectile.velocity) {
+    const bank = bankStep(projectile.velocity)
     projectile.direction = bank.direction
     projectile.velocity = bank.velocity
+    step = bank.distance
   }
-  const direction = projectile.direction
-  const step = bank?.distance ?? definition.speed * TICK
-  const travel = Math.min(step, definition.range - projectile.distance)
+  const travel = Math.min(step, range - projectile.distance)
   if (travel <= cut) return false
-  const stats = entity.abilities.stats
-  const shape = abilityShapes.get(ability)!
   const terrain = projectileTerrain(entity, projectile, shape, travel)
-  const wall = terrain?.time_of_impact
-  const limit = wall ?? travel
   const targets = combatTargets(owner).filter(target => canAffect(owner, target))
-  const reflection = projectileMirror(owner, projectile, definition.radius, targets, limit)
-  const hits = projectileTargets(entity, projectile, shape, targets, reflection?.time ?? limit, projectile.struck)
+  const limit = terrain?.time_of_impact ?? travel
+  const hits = projectileTargets(entity, projectile, shape, targets, limit, projectile.kind === 'ability' ? projectile.struck : undefined)
+  const reflection = projectileMirror(owner, projectile, shape.radius, targets, projectile.kind === 'ability' ? limit : hits[0]?.time ?? limit)
+  if (projectile.kind === 'ability') return resolveAbilityFlight(entity, owner, projectile, targets, hits, reflection, terrain, limit)
+  if (reflection) {
+    reflectProjectile(projectile, reflection)
+    if (projectile.kind === 'mech') projectile.arc = undefined
+    return true
+  }
+  moveProjectile(projectile, hits[0]?.time ?? limit)
+  if (!terrain && !hits.length && travel === step && !arcFinished) return true
+  if (projectile.kind === 'mech') mechImpact(owner, projectile.position, projectile.radius, projectile.damage)
+  else rocketBlast(owner, projectile.position, targets, hits[0]?.target)
+  return false
+}
+
+function moveProjectile(projectile: ProjectileFlight, distance: number) {
+  projectile.position = plus(projectile.position, scale(projectile.direction, distance))
+  projectile.distance += distance
+}
+
+function resolveAbilityFlight(entity: Pilot, owner: Pilot, projectile: AbilityProjectile, targets: CombatTarget[],
+  hits: ReturnType<typeof projectileTargets>, reflection: ReturnType<typeof projectileMirror>,
+  terrain: ReturnType<typeof projectileTerrain>, limit: number) {
+  const { ability, position, direction } = projectile
+  const definition = pilotAbilities[ability]
+  const { stats } = entity.abilities
   for (const { target, time } of hits) {
+    if (reflection && time >= reflection.time) break
     const point = plus(position, scale(direction, time))
     applyDamage(owner, { source: owner.id, target: target.id, point, amount: definition.damage,
       delivery: 'ability' })
@@ -161,8 +236,7 @@ function advanceAbilityProjectile(entity: Pilot, projectile: AbilityProjectile) 
   projectile.near ||= !projectile.hit && targets.some(target => !isDead(target.vitals)
     && sweepTarget(entity, nearShape, position, direction, target, limit) !== undefined
     && hasClearPath(entity.world.terrain, position, strikeOrigin(target)))
-  projectile.position = plus(position, scale(direction, limit))
-  projectile.distance += limit
+  moveProjectile(projectile, limit)
   stats.travel += limit
   if (terrain) {
     stats.terrain++
@@ -200,46 +274,4 @@ function rocketBlast(entity: Pilot, point: Vec3, targets: readonly CombatTarget[
       delivery: 'weapon' })
     if (!isDead(target.vitals)) abilityImpulse(target, scale(plus(unit(offset), vec(0, 0.42)), impulse * strength))
   }
-}
-
-function advanceMechRocket(entity: Pilot, rocket: MechProjectile) {
-  const owner = projectileOwner(entity, rocket.owner)
-  if (!owner) return !entity.world.authoritative
-  const { arc } = rocket
-  const fraction = arc ? Math.min(1, (entity.world.tick - arc.start) / arc.duration) : 0
-  let step = rocket.speed * TICK
-  if (arc) {
-    const point = plus(plus(arc.from, scale(minus(arc.to, arc.from), fraction)), vec(0, Math.sin(fraction * Math.PI) * 2.8))
-    const offset = minus(point, rocket.position)
-    step = length(offset)
-    if (step < cut && fraction < 1) return true
-    if (step >= cut) rocket.direction = unit(offset)
-  }
-  const travel = Math.min(step, rocket.range - rocket.distance)
-  if (travel <= cut) return false
-  const contact = advanceMissile(entity, owner, rocket, mechRocketShape, travel)
-  if (!contact) {
-    rocket.arc = undefined
-    return true
-  }
-  if (contact.wall || contact.target || travel < step || fraction >= 1) {
-    mechImpact(owner, rocket.position, rocket.radius, rocket.damage)
-    return false
-  }
-  return true
-}
-
-function advanceMissile(spawner: Pilot, owner: Pilot, rocket: PilotProjectile, shape: RAPIER.Ball, travel: number) {
-  const targets = combatTargets(owner).filter(target => canAffect(owner, target))
-  const wall = projectileWall(spawner, rocket, shape, travel)
-  const impact = projectileTargets(spawner, rocket, shape, targets, wall ?? travel)[0]
-  const time = impact?.time ?? wall ?? travel
-  const reflection = projectileMirror(owner, rocket, shape.radius, targets, time)
-  if (reflection) {
-    reflectProjectile(rocket, reflection)
-    return
-  }
-  rocket.position = plus(rocket.position, scale(rocket.direction, time))
-  rocket.distance += time
-  return { targets, wall: wall !== undefined, target: impact?.target }
 }

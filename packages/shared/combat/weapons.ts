@@ -1,7 +1,7 @@
 import { sweepStage, cut, hasClearPath, distanceToTerrain } from '../physics/stage'
 import { aimPose, facingOf } from './aim'
 import { isDead, ticks, seconds, clamp, combatTuning as t } from './rules'
-import { projectilesFor } from './world'
+import { launchProjectile } from './projectiles'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { type Pilot, chestPoint, emitCombat } from './combatant'
 import { combatTargets, traceShot, sweepTarget, canAffect, areaTargetPoint, strikeOrigin, targetPosition, abilityImpulse, type CombatTarget } from './hitboxes'
@@ -51,7 +51,7 @@ export function mechRocket(entity: Pilot, from: Vec3, to: Vec3, duration: number
   if (entity.role !== 'mech' || isDead(entity.vitals)) return
   const offset = minus(to, from)
   const range = length(offset)
-  projectilesFor(entity).mech.push({ id: ++entity.weapon.arsenal.projectileSequence, position: from, direction: unit(offset),
+  launchProjectile(entity, { kind: 'mech', id: ++entity.weapon.arsenal.projectileSequence, position: from, direction: unit(offset),
     distance: 0, speed: range / duration, range: range * 2.3, radius, damage,
     arc: { from, to, start: entity.world.tick, duration: ticks(duration) } })
 }
@@ -307,7 +307,7 @@ function pilotFire(entity: Pilot, arsenal: PilotCombatState) {
   entity.aim.recoil = Math.min(t.recoilLimit, entity.aim.recoil + weapon.recoil * (entity.aim.input.ads ? 0.68 : 1))
   if (weapon.delivery === 'rocket') {
     const heading = blocked ? direction : spreadDirection(entity, direction, spread)
-    projectilesFor(entity).launcher.push({ id: ++arsenal.projectileSequence, position: from, direction: heading, distance: 0 })
+    launchProjectile(entity, { kind: 'launcher', id: ++arsenal.projectileSequence, position: from, direction: heading, distance: 0 })
     emitCombat(entity, { type: 'shot', from, to: plus(from, scale(heading, 0.7)), source: entity.id, surface: false, weapon: weaponId })
     return
   }

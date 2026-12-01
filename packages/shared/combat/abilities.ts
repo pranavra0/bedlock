@@ -1,20 +1,9 @@
 import { pilotAbilities, type Ability, type AbilityOfKind } from '../../content/abilities/pilot'
 import { plus, vec, type Vec3 } from '../movement/math'
-import type { PilotProjectile } from './pilot'
 
 export type ProjectileAbility = AbilityOfKind<'projectile'>
 export interface EasyCastTarget { id: string; point: Vec3; availableAt: number }
 export const easyCastPoint = (position: Vec3, height: number) => plus(position, vec(0, height * 0.55))
-export interface AbilityProjectile extends PilotProjectile {
-  ability: ProjectileAbility
-  owner: string
-  struck: string[]
-  near?: boolean
-  hit?: boolean
-  velocity?: Vec3
-  bounced?: boolean
-}
-
 export type CastRejection = 'Slot changed' | 'Cooldown' | 'Attack recovery' | 'Airborne only' | 'Blocked by cover'
   | 'Out of range' | 'Target recovering' | 'No target' | 'No landing' | 'No placement surface' | 'Action in progress'
 

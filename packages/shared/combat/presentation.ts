@@ -1,14 +1,14 @@
 import { swordTuning, type PilotWeapon } from '../../content/weapons/pilot'
 import type { Vec3 } from '../movement/math'
-import type { AbilityProjectile, BouncePad, GravityField, KnockdownMark, MirrorBarrier, RailCharge } from './abilities'
+import type { BouncePad, GravityField, KnockdownMark, MirrorBarrier, RailCharge } from './abilities'
 import type { AimInput } from './aim'
 import { mirrorBarrier } from './casting'
 import type { Pilot } from './combatant'
-import { activeSlot, type PilotProjectile } from './pilot'
+import { activeSlot } from './pilot'
 import { isDead, ticks } from './rules'
 import { guarding, recovering, knockedDown, knockdownAvailableAt } from './motion'
 import { chargingMelee, reloadRemaining } from './weapons'
-import { projectilesFor } from './world'
+import { projectileGroups, type AbilityProjectile, type ProjectileFlight } from './projectiles'
 
 export interface PilotViewState {
   id: string
@@ -26,9 +26,9 @@ export interface PilotViewState {
   revision: number
   role: 'pilot' | 'mech'
   weapon: PilotWeapon
-  rockets: readonly PilotProjectile[]
+  rockets: readonly ProjectileFlight[]
   abilities?: readonly Omit<AbilityProjectile, 'struck'>[]
-  mechRockets?: readonly PilotProjectile[]
+  mechRockets?: readonly ProjectileFlight[]
   gravity?: GravityField
   pad?: BouncePad
   rail?: RailCharge
@@ -43,7 +43,7 @@ export interface PilotViewState {
 }
 
 export function pilotView(arena: Pilot): PilotViewState {
-  const { launcher, ability, mech } = projectilesFor(arena)
+  const { launcher, ability, mech } = projectileGroups(arena)
   const swing = arena.melee.swing
   const meleeWindup = isDead(arena.vitals) || arena.role !== 'pilot' ? undefined
     : chargingMelee(arena) ? { from: arena.melee.heldSince, heavy: true }

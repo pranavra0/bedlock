@@ -2,25 +2,16 @@ import { disposeMotor } from '../movement/motor'
 import { createDummy, stepPracticeTargets, Dummy, type TargetDefinition } from './practice'
 import { advanceProjectiles } from './projectiles'
 import { clearBufferedInput, createPilot, type Pilot, type PilotOptions } from './combatant'
-import { movePilot, resolvePilot } from './motion'
+import { advanceField, movePilot, resolvePilot } from './motion'
 import { collectMelee, resolveMelee } from './weapons'
 import type { ArenaInput, CombatEventRecord } from './combat-input'
 import type { CombatPose, CombatTarget, StructureTarget } from './hitboxes'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import { createStage, type StageSolid } from '../physics/stage'
-import type { AbilityProjectile, BouncePad, EasyCastTarget, GravityField } from './abilities'
-import type { MechProjectile, PilotProjectile } from './pilot'
+import type { BouncePad, EasyCastTarget, GravityField } from './abilities'
 import type { Vec3 } from '../movement/math'
 import type { SecondaryWeapon } from '../../content/weapons/pilot'
 import { combatTuning, type Damage } from './rules'
-
-// Indexed by the launcher's ID. A reflection changes damage ownership while the
-// projectile retains its launch identity, tick order and wire ID.
-interface Projectiles {
-  launcher: PilotProjectile[]
-  ability: AbilityProjectile[]
-  mech: MechProjectile[]
-}
 
 export interface CombatPolicy {
   allowsDamage(source: string, target: string): boolean
@@ -42,7 +33,6 @@ export interface CombatWorld {
   readonly terrain: RAPIER.World
   readonly pilots: Map<string, Pilot>
   readonly dummies: Map<string, Dummy>
-  readonly projectiles: Map<string, Projectiles>
   readonly structures: Map<string, StructureTarget>
   readonly events: CombatEventRecord[]
   readonly authoritative: boolean
@@ -57,7 +47,7 @@ export function createCombatWorld(solids: readonly StageSolid[], options: {
 } = {}): CombatWorld {
   return {
     policy: options.policy ?? practicePolicy, terrain: createStage(solids), authoritative: options.authoritative ?? false, tick: 0,
-    pilots: new Map(), projectiles: new Map(), structures: new Map(), events: [],
+    pilots: new Map(), structures: new Map(), events: [],
     dummies: new Map(options.targets?.map(target => [target.id, createDummy(target)])),
     observed: [],
   }
@@ -74,20 +64,14 @@ export function removePilot(world: CombatWorld, id: string) {
   if (!pilot) return
   disposeMotor(pilot.movement)
   world.pilots.delete(id)
-  world.projectiles.delete(id)
 }
 
 export function disposeCombatWorld(world: CombatWorld) {
   world.terrain.free()
   world.pilots.clear()
-  world.projectiles.clear()
   world.structures.clear()
   world.dummies.clear()
   world.events.length = 0
-}
-
-export function projectilesFor({ world, id }: Pilot) {
-  return world.projectiles.get(id)!
 }
 
 export interface CombatTurn { pilot: Pilot; input: ArenaInput & { active?: boolean } }
@@ -105,7 +89,10 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
   const melee = ready.map(({ pilot }) => collectMelee(pilot))
   for (const contact of melee) if (contact) resolveMelee(contact)
   for (const { pilot, input } of ready) resolvePilot(pilot, input.combat)
-  for (const { pilot } of turns) advanceProjectiles(pilot)
+  for (const { pilot } of turns) {
+    advanceField(pilot)
+    advanceProjectiles(pilot)
+  }
 }
 
 export function stepPilot(pilot: Pilot, input: ArenaInput) {
