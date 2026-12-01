@@ -224,6 +224,14 @@ try {
   await locked(page)
   await page.locator('#aim-hud').waitFor()
   await page.waitForTimeout(350)
+  await waitText(page, '#ability-slots', 'Pulse')
+  await waitText(page, '#ability-slots', 'Mirror')
+  await page.keyboard.press('2')
+  await waitText(page, '#ability-action', 'Cast Mirror')
+  await page.keyboard.press('q')
+  await page.waitForFunction(() => document.querySelector('#ability-slots .selected')?.classList.contains('cooling'))
+  assert.equal(await page.locator('#ammo').textContent(), '24')
+  await page.keyboard.press('1')
   await capture(page, 'practice-ground')
   await page.keyboard.down('w')
   try {
@@ -261,10 +269,16 @@ try {
   } finally { await page.keyboard.up('f') }
   await unlocked(page)
   await page.locator('#practice-secondary').selectOption('launcher')
+  await page.locator('#practice-abilities select').nth(2).selectOption('repulse')
   await page.locator('#reset-range').click()
   await page.locator('#play').click()
   await locked(page)
   await page.locator('#aim-hud').waitFor()
+  await page.keyboard.press('3')
+  await waitText(page, '#ability-action', 'Cast Repulse')
+  await page.keyboard.press('q')
+  await page.waitForFunction(() => document.querySelector('#ability-slots .selected')?.classList.contains('cooling'))
+  await capture(page, 'practice-repulse')
   await page.keyboard.press('e')
   await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent?.startsWith('Rocket launcher'))
   await waitText(page, '#ammo-capacity', '/ 3')
@@ -278,7 +292,7 @@ try {
   await page.locator('#leave-match').click()
   assert.deepEqual(gameRequests, [])
   page.off('request', record)
-  console.log('Chromium solo FFA-to-mech results, bot spectating, both immediate mech practice roles, a confirmed sword hit, and range inputs passed offline.')
+  console.log('Chromium solo FFA-to-mech results, bot spectating, both mech practice roles, range abilities and a confirmed sword hit passed offline.')
 
   await page.locator('#join-match').click()
   await waitText(page, '#lobby-status', '1 / 8')
@@ -303,6 +317,11 @@ try {
   await waitText(page, '#network-population', 'Match in progress')
   const atStart = await until(() => peers[0].snapshot?.ffa.status === 'live' && peers[0].snapshot)
   const browserId = atStart.operators.find(player => player.seat === 0)!.id
+  await page.keyboard.press('2')
+  await waitText(page, '#ability-action', 'Cast Mirror')
+  await page.keyboard.press('q')
+  await until(() => [...peers[0].received.values()].some(snapshot => snapshot.events.some(({ owner, event }) =>
+    owner === browserId && event.type === 'ability' && event.ability === 'mirror' && event.cue === 'cast')))
   drive = setInterval(() => {
     for (const [index, peer] of peers.entries()) {
       const sign = Math.sin(Date.now() / 310 + index * 0.73) > 0 ? 1 : -1
@@ -385,7 +404,7 @@ try {
   assert.equal(rematch.ffa.candidate, null)
   assert.ok(rematch.ffa.ranking.every(row => !row.chips && !row.kills && !row.deaths))
   assert.deepEqual(errors, [])
-  console.log('Chromium plus seven Colyseus peers passed at 120 ms simulated RTT. Shared loot and ranking, private credits, death purchase, respawn, selection and rematch agreed.')
+  console.log('Chromium plus seven Colyseus peers passed at 120 ms simulated RTT. Mirror cast, shared loot and ranking, private credits, death purchase, respawn, selection and rematch agreed.')
 } finally {
   if (drive) clearInterval(drive)
   await context.close()

@@ -141,6 +141,24 @@ export class MovementController {
     }
   }
 
+  displace(direction: Vec3, range: number, minimum: number) {
+    const shape = this.height === this.tuning.standingHeight ? this.standing : this.crouching
+    const hit = this.cast(this.center(), direction, shape, range)
+    const distance = hit?.time_of_impact ?? range
+    if (distance < minimum) return false
+    this.position = plus(this.position, scale(direction, distance))
+    this.syncCollider()
+    const floor = this.cast(plus(this.center(), vec(0, this.tuning.collisionMargin)), down, shape, this.tuning.groundProbe)
+    this.grounded = this.velocity.y <= 0.08 && Boolean(floor && floor.normal1.y >= this.walkableNormal
+      && floor.time_of_impact <= this.tuning.collisionMargin * 3)
+    this.surface = this.grounded && floor ? floor.normal1 : up
+    this.sliding = this.grounded && this.sliding
+    this.mantle = null
+    this.coyote = 0
+    this.clearWallContact()
+    return true
+  }
+
   swordBrake() {
     if (this.grounded || this.rocket.braked || this.rocket.plunge > 0) return
     this.rocket.braked = true
@@ -156,7 +174,7 @@ export class MovementController {
     return true
   }
 
-  step(input: MovementInput, lunge?: Vec3) {
+  step(input: MovementInput, lunge?: Vec3, thrustScale = 1) {
     input = this.validatedInput(input)
     const tuning = this.tuning.rocket
     const rocket = this.rocket
@@ -180,7 +198,7 @@ export class MovementController {
 
     if (!input.boost) rocket.depleted = false
     const fuelPerTick = tuning.consumption * TICK
-    rocket.boosting = Boolean(input.boost && !rocket.depleted && !diving && rocket.recovery === 0
+    rocket.boosting = Boolean(input.boost && thrustScale > 0 && !rocket.depleted && !diving && rocket.recovery === 0
       && rocket.fuel + 1e-8 >= fuelPerTick)
     rocket.direction = vec()
     const hasWish = length(input.wish) > 0
@@ -192,14 +210,14 @@ export class MovementController {
       rocket.fuel = Math.max(0, rocket.fuel - fuelPerTick)
       rocket.depleted = rocket.fuel + 1e-8 < fuelPerTick
       rocket.refuelIn = tuning.refuelDelay
-      if (!this.grounded) this.steerBoostInAir(flat(steer), tuning.airTurnRate)
+      if (!this.grounded) this.steerBoostInAir(flat(steer), tuning.airTurnRate * thrustScale)
       const lift = hasWish ? 0.46 : 0.78
       const direction = ridingRamp ? tangent : unit(plus(steer, vec(0, Math.max(0.36, lift + pitch * 0.62))))
       const horizontal = flat(direction)
       const along = dot(flat(this.velocity), unit(horizontal))
       const drive = Math.max(0, Math.min(1, (tuning.softSpeed - along) / 5))
       const thrust = scale(plus(scale(horizontal, drive), vec(0, direction.y * (ridingRamp ? drive : 1))),
-        tuning.acceleration * TICK)
+        tuning.acceleration * TICK * thrustScale)
       const applied = ridingRamp ? reject(thrust, this.surface) : thrust
       rocket.direction = unit(applied)
       this.velocity = plus(this.velocity, applied)

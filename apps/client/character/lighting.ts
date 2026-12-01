@@ -72,10 +72,7 @@ const finishes = {
 export type CharacterFinish = keyof typeof finishes
 
 export function pilotFinish(material: MeshStandardMaterial): CharacterFinish {
-  if (material.name.startsWith('Armor |')) return 'armor'
-  if (material.name.startsWith('Suit |')) return 'suit'
-  if (material.name.includes('_HAIR')) return 'hair'
-  return material.name.includes('_SKIN') ? 'skin' : 'faceDetail'
+  return material.name === 'MI_Superhero_Female' ? 'suit' : 'faceDetail'
 }
 
 export function characterUniforms(finish: CharacterFinish) {

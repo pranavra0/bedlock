@@ -9,9 +9,14 @@ const faces: Record<StageTone, Finish> = {
   facade: 'facade', oxide: 'hazard',
 }
 
-export function addStageSolid(kit: EnvironmentKit, solid: StageSolid, graybox = false) {
+const plainFaces: Partial<Record<StageTone, Finish>> = {
+  facade: 'plainFacade', oxide: 'plainOxide', steel: 'plainSteel', ramp: 'plainRamp',
+}
+
+export function addStageSolid(kit: EnvironmentKit, solid: StageSolid, appearance: 'standard' | 'plain' | 'graybox') {
   const { tone } = solid
-  const finish = graybox ? 'concrete' : faces[tone]
+  const graybox = appearance === 'graybox'
+  const finish = graybox ? 'concrete' : (appearance === 'plain' ? plainFaces[tone] : undefined) ?? faces[tone]
   if ('vertices' in solid) {
     kit.hull(finish, solid)
     return
@@ -20,7 +25,7 @@ export function addStageSolid(kit: EnvironmentKit, solid: StageSolid, graybox = 
   const { x: w, y: h, z: d } = size
   const frame = kit.frame(center.x, center.y, center.z, rotation && new Quaternion(rotation.x, rotation.y, rotation.z, rotation.w))
   if ('edgeRise' in solid) {
-    addRoad(frame, solid, graybox)
+    addRoad(frame, solid, graybox, appearance === 'plain' ? 'plainRoadConcrete' : 'roadConcrete')
     return
   }
   frame.part(finish, [0, 0, 0], [w, h, d], tone !== 'floor')
@@ -48,7 +53,7 @@ export function addStageSolid(kit: EnvironmentKit, solid: StageSolid, graybox = 
   }
 }
 
-function addRoad(frame: KitFrame, road: StageRoad, graybox: boolean) {
+function addRoad(frame: KitFrame, road: StageRoad, graybox: boolean, shellFinish: Finish) {
   const { vertices, asphalt, stripes, shoulders, shell } = roadMesh(road)
   if (graybox) {
     frame.hull('concrete', { vertices, faces: [...asphalt, ...stripes, ...shoulders, ...shell] })
@@ -62,7 +67,7 @@ function addRoad(frame: KitFrame, road: StageRoad, graybox: boolean) {
   frame.hull('asphalt', { vertices, faces: asphalt }, normals)
   frame.hull('roadPaint', { vertices, faces: stripes }, normals)
   frame.hull('roadConcrete', { vertices, faces: shoulders }, normals)
-  frame.hull('roadConcrete', { vertices, faces: shell })
+  frame.hull(shellFinish, { vertices, faces: shell })
   const { y: thickness, z: length } = road.size
   const count = Math.max(1, Math.round(length / 6.4))
   const spacing = length / count

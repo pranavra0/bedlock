@@ -1,16 +1,17 @@
-import type { SecondaryWeapon } from '../../packages/content/weapons/pilot'
 import type { Room } from '@colyseus/sdk'
 import { Vector3 } from 'three'
 import { sluiceSolids, sluiceSeats } from '../../packages/content/maps/sluice'
 import { FFA_ROOM, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
 import { CombatArena, type ArenaInput, type CombatEvent } from '../../packages/shared/combat/arena'
+import type { GravityField } from '../../packages/shared/combat/abilities'
+import type { PilotProjectile } from '../../packages/shared/combat/pilot'
 import { clamp } from '../../packages/shared/combat/rules'
 import { length, minus, plus, scale } from '../../packages/shared/movement/math'
 import { TICK } from '../../packages/shared/movement/tuning'
 import { createStage } from '../../packages/shared/physics/stage'
 import {
   decodeInput, encodeInput, INTERPOLATION_TICKS, SPAWN_PITCH, SNAPSHOT_INTERVAL,
-  type InputCommand, type OperatorState, type MatchCombatEvent, type MatchSnapshot, type ShopReply,
+  type InputCommand, type OperatorState, type MatchCombatEvent, type MatchSnapshot, type ShopItem, type ShopReply,
 } from '../../packages/shared/match/protocol'
 import { PilotFfa } from '../server/ffa'
 
@@ -28,6 +29,7 @@ const predictedEvents = new Set<CombatEvent['type']>([
 ])
 
 export function predicts(event: CombatEvent) {
+  if (event.type === 'ability') return event.cue === 'cast' || event.cue === 'charge'
   return predictedEvents.has(event.type)
     && !(event.type === 'area' && event.authoritative)
 }
@@ -54,6 +56,7 @@ export class MatchConnection {
   operators: OperatorState[] = []
   ffa?: FfaState
   credits = 0
+  private externalFields: GravityField[] = []
 
   private constructor(private readonly handlers: Handlers, private readonly room?: Room) {
     if (!room) return
@@ -154,9 +157,9 @@ export class MatchConnection {
     }
   }
 
-  shop(weapon: SecondaryWeapon): Promise<boolean> {
+  shop(item: ShopItem): Promise<boolean> {
     if (!this.arena?.player.dead || this.ffa?.status !== 'live') return Promise.resolve(false)
-    const request = { id: ++this.shopSequence, weapon, revision: this.arena.revision }
+    const request = { id: ++this.shopSequence, ...item, revision: this.arena.revision }
     if (this.local && !this.local.shop(this.id, request)) return Promise.resolve(false)
     return new Promise(resolve => {
       const timeout = window.setTimeout(() => this.shops.get(request.id)?.(false), 3000)
@@ -203,16 +206,23 @@ export class MatchConnection {
       if (!b || !right || a.revision !== b.revision || Boolean(a.health) !== Boolean(b.health)) return a
       const fraction = (this.viewTick - left.tick) / (right.tick - left.tick)
       const turn = b.aim.yaw - a.aim.yaw
+      const interpolate = <T extends PilotProjectile>(projectiles?: readonly T[], next?: readonly T[]) =>
+        projectiles?.map(projectile => {
+          const moved = next?.find(candidate => candidate.id === projectile.id)
+          return moved && moved.owner === projectile.owner
+            ? { ...projectile, position: plus(projectile.position, scale(minus(moved.position, projectile.position), fraction)) }
+            : projectile
+        })
+      const yaw = a.aim.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * fraction
+      const pitch = a.aim.pitch + (b.aim.pitch - a.aim.pitch) * fraction
       return {
         ...a,
-        position: plus(a.position, scale(minus(b.position, a.position), fraction)),
+        position: a.warps === b.warps ? plus(a.position, scale(minus(b.position, a.position), fraction)) : a.position,
         velocity: plus(a.velocity, scale(minus(b.velocity, a.velocity), fraction)),
-        ...(a.rockets?.length && { rockets: a.rockets.map(rocket => {
-          const next = b.rockets?.find(candidate => candidate.id === rocket.id)
-          return next ? { ...rocket, position: plus(rocket.position, scale(minus(next.position, rocket.position), fraction)) } : rocket
-        }) }),
-        aim: { ...a.aim, yaw: a.aim.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * fraction,
-          pitch: a.aim.pitch + (b.aim.pitch - a.aim.pitch) * fraction },
+        rockets: interpolate(a.rockets, b.rockets) ?? [],
+        abilities: interpolate(a.abilities, b.abilities),
+        mechRockets: interpolate(a.mechRockets, b.mechRockets),
+        aim: { ...a.aim, yaw, pitch },
       }
     })
   }
@@ -229,6 +239,7 @@ export class MatchConnection {
     this.ffa = snapshot.ffa
     this.receivedAt = performance.now()
     this.operators = snapshot.operators
+    this.externalFields = snapshot.operators.flatMap(actor => actor.id !== this.id && actor.gravity ? [actor.gravity] : [])
     this.frames.push({ tick: snapshot.tick, operators: snapshot.operators })
     if (this.frames.length > 12) this.frames.shift()
     const starting = !this.arena
@@ -239,10 +250,13 @@ export class MatchConnection {
       const { spawn, yaw } = sluiceSeats[local.seat]
       this.arena = new CombatArena(createStage(sluiceSolids), spawn, [], event => {
         if (!this.replaying && predicts(event)) this.handlers.event(event, 'predicted', this.id)
-      }, false, undefined, { id: this.id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH })
+      }, false, undefined, {
+        id: this.id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, externalFields: () => this.externalFields,
+      })
     }
     const before = this.arena.movement.position
     const revision = this.arena.revision
+    const warps = this.arena.abilities.warps
     this.arena.restore(snapshot.self)
     while (this.pending.length && this.pending[0].sequence <= snapshot.ack) this.pending.shift()
     this.replaying = true
@@ -254,7 +268,8 @@ export class MatchConnection {
     }
     this.replaying = false
     const difference = minus(before, this.arena.movement.position)
-    const snapped = starting || roundChanged || revision !== this.arena.revision || length(difference) > 2
+    const snapped = starting || roundChanged || revision !== this.arena.revision
+      || warps !== this.arena.abilities.warps || length(difference) > 2
     if (snapped) this.correction.set(0, 0, 0)
     else this.correction.add(difference).clampLength(0, 1)
     if (starting) this.handlers.ready(this.arena)

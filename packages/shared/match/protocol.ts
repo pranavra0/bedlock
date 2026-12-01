@@ -1,7 +1,9 @@
 import { isSecondaryWeapon, type PilotWeapon, type SecondaryWeapon } from '../../content/weapons/pilot'
+import { isAbility, isAbilitySlot, type Ability } from '../../content/abilities/pilot'
 import { facingOf, validateAim, type AimInput } from '../combat/aim'
 import type { ArenaInput, ArenaState, CombatEvent } from '../combat/arena'
 import type { PilotProjectile } from '../combat/pilot'
+import type { AbilityProjectile, GravityField, MirrorBarrier, RailCharge } from '../combat/abilities'
 import { clamp, ticks } from '../combat/rules'
 import type { FfaState, ProgressEvent } from '../match/ffa'
 import { vec, type Vec3 } from '../movement/math'
@@ -27,8 +29,10 @@ const button = {
   active: 1 << 0, jump: 1 << 1, jumpHeld: 1 << 2, ads: 1 << 3, fire: 1 << 4,
   reload: 1 << 5, melee: 1 << 6, meleePressed: 1 << 7, boost: 1 << 8,
   switchWeapon: 1 << 9, dropWeapon: 1 << 10,
+  castAbility: 1 << 11, replaceAbility: 1 << 12, abilitySlot: 1 << 13,
 }
-const maxButtons = (button.dropWeapon << 1) - 1
+const abilitySlotShift = 14
+const maxButtons = (1 << 16) - 1
 
 export function encodeInput(sequence: number, viewTick: number, input: ArenaInput, active: boolean, revision: number): InputCommand {
   const { movement, combat, aim } = input
@@ -37,9 +41,10 @@ export function encodeInput(sequence: number, viewTick: number, input: ArenaInpu
     buttons = button.active
     const flags = { ...movement, ...combat, ads: aim.ads }
     for (const key of ['jump', 'jumpHeld', 'ads', 'fire', 'reload', 'melee', 'meleePressed',
-      'boost', 'switchWeapon', 'dropWeapon'] as const) {
+      'boost', 'switchWeapon', 'dropWeapon', 'castAbility', 'replaceAbility'] as const) {
       if (flags[key]) buttons |= button[key]
     }
+    if (isAbilitySlot(combat.abilitySlot)) buttons |= button.abilitySlot | (combat.abilitySlot << abilitySlotShift)
   }
   return { sequence, viewTick, moveX: active ? movement.wish.x : 0, moveZ: active ? movement.wish.z : 0,
     yaw: aim.yaw, pitch: aim.pitch, shoulder: aim.shoulder, buttons, revision }
@@ -74,6 +79,8 @@ export function decodeInput(command: InputCommand, hold = false): ArenaInput & {
     combat: {
       fire: edge(button.fire), reload: edge(button.reload), melee: pressed(button.melee),
       meleePressed: edge(button.meleePressed), switchWeapon: edge(button.switchWeapon), dropWeapon: edge(button.dropWeapon),
+      castAbility: edge(button.castAbility), replaceAbility: edge(button.replaceAbility),
+      abilitySlot: edge(button.abilitySlot) ? command.buttons >> abilitySlotShift : undefined,
     },
     aim: { yaw: command.yaw, pitch: command.pitch, shoulder: command.shoulder, ads: pressed(button.ads) },
   }
@@ -84,13 +91,18 @@ export function idleInput(aim: Pick<AimInput, 'yaw' | 'pitch' | 'shoulder'>, rev
     yaw: aim.yaw, pitch: aim.pitch, shoulder: aim.shoulder, revision }
 }
 
-export interface ShopRequest { id: number; revision: number; weapon: SecondaryWeapon }
+export type ShopItem = { weapon: SecondaryWeapon; ability?: never }
+  | { ability: Ability; slot?: number; weapon?: never }
+export type ShopRequest = { id: number; revision: number } & ShopItem
 export interface ShopReply { id: number; ok: boolean }
 
 export function validateShop(value: unknown): ShopRequest | undefined {
-  if (!record(value) || !integer(value.id) || value.id < 1 || !integer(value.revision)
-    || value.revision < 0 || !isSecondaryWeapon(value.weapon)) return
-  return { id: value.id, revision: value.revision, weapon: value.weapon }
+  if (!record(value) || !integer(value.id) || value.id < 1 || !integer(value.revision) || value.revision < 0) return
+  const { id, revision, weapon, ability, slot } = value
+  if (isSecondaryWeapon(weapon) && ability === undefined) return { id, revision, weapon }
+  if (isAbility(ability) && weapon === undefined && (slot === undefined || isAbilitySlot(slot))) {
+    return { id, revision, ability, slot }
+  }
 }
 
 export interface OperatorState {
@@ -111,6 +123,13 @@ export interface OperatorState {
   role: 'pilot' | 'mech'
   weapon: PilotWeapon
   rockets: readonly PilotProjectile[]
+  abilities?: readonly Omit<AbilityProjectile, 'struck'>[]
+  mechRockets?: readonly PilotProjectile[]
+  gravity?: GravityField
+  rail?: RailCharge
+  mirror?: MirrorBarrier
+  anchored?: boolean
+  warps?: number
 }
 
 export interface MatchCombatEvent { owner: string; tick: number; revision: number; event: CombatEvent }

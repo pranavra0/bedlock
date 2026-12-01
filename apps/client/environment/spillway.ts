@@ -109,7 +109,6 @@ export function buildSluiceSetting(kit: EnvironmentKit, gate: Group) {
     [28, 26.3], [23, 26.7]], 5, -5)
   for (const z of [-3.2, .88, 3.3]) {
     returnLine.part('recess', [17.7, 27.1, z], [8, .095, .11])
-    returnLine.part('hazard', [-10.9, 25.65, z > 0 ? 5.03 : -5.03], [45, .38, .06])
   }
 
   // The off-map foothills back the machinery with softer, geological silhouettes.

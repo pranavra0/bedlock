@@ -1,9 +1,10 @@
 import type { CombatArena, CombatEvent } from '../../packages/shared/combat/arena'
 import { activeSlot } from '../../packages/shared/combat/pilot'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
-import type { BotReport, FfaState, Rank } from '../../packages/shared/match/ffa'
-import { dot, flat, minus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
-import type { OperatorState } from '../../packages/shared/match/protocol'
+import { abilityIds, abilitySlotCount, pilotAbilities } from '../../packages/content/abilities/pilot'
+import { ffaRules, type BotReport, type FfaState, type Loot, type Rank } from '../../packages/shared/match/ffa'
+import { dot, flat, length, minus, plus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
+import type { OperatorState, ShopItem } from '../../packages/shared/match/protocol'
 import { pilotName, pilots } from './pilots'
 
 export function element<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -28,6 +29,21 @@ export class Hud {
   private readonly hurt = element('hurt')
   private readonly hurtDir = element('hurt-dir')
   private readonly scoreboard = element('scoreboard')
+  private readonly abilityHud = element('ability-hud')
+  private readonly pickup = element('ability-pickup')
+  private readonly abilityAction = element('ability-action-label')
+  private readonly slots = Array.from({ length: abilitySlotCount }, (_, index) => {
+    const card = document.createElement('div')
+    const key = document.createElement('kbd')
+    const icon = document.createElement('b')
+    const label = document.createElement('span')
+    const cooldown = document.createElement('small')
+    text(key, String(index + 1))
+    icon.setAttribute('aria-hidden', 'true')
+    card.append(key, icon, label, cooldown)
+    element('ability-slots').append(card)
+    return { card, icon, label, cooldown }
+  })
   private readonly rows = element<HTMLTableElement>('match-score').tBodies[0]
   private noticeUntil = 0
   private hitUntil = 0
@@ -45,11 +61,28 @@ export class Hud {
     this.reticle.hidden = !active
     this.scope.hidden = !active
     this.aimHud.hidden = !active
+    this.abilityHud.hidden = !active || mech
     element('pilot-combat-hud').hidden = mech
     element('mech-combat-hud').hidden = !mech
   }
 
   showScore(active: boolean) { this.scoreboard.hidden = !active }
+
+  abilityPickup(pickups: readonly Loot[]) {
+    const arena = this.arena
+    const { slots, selected } = arena.abilities
+    if (!slots.every(Boolean) || this.abilityHud.hidden) {
+      this.pickup.hidden = true
+      return
+    }
+    const nearby = pickups.find(pickup => pickup.kind === 'ability' && !slots.includes(pickup.ability)
+      && length(minus(pickup.position, arena.movement.position)) <= ffaRules.pickupRadius
+      && arena.hasClearPath(plus(arena.movement.position, vec(0, 0.5)), pickup.position))
+    this.pickup.hidden = !nearby
+    if (nearby?.kind === 'ability') {
+      text(this.pickup, `V · Swap ${pilotAbilities[slots[selected]!].name} for ${pilotAbilities[nearby.ability].name}`)
+    }
+  }
 
   setArena(arena: CombatArena, match: boolean) {
     this.arena = arena
@@ -144,11 +177,30 @@ export class Hud {
     text(this.ammo, String(a.ammo).padStart(2, '0'))
     this.ammo.classList.toggle('low', a.ammo <= 5)
     text(this.state, a.reloadRemaining ? 'Reloading · ' + a.reloadRemaining.toFixed(1) + ' s'
-      : a.chargingMelee ? 'Heavy melee charge' : a.ammo === 0 ? 'R  Reload' : rocket.fuel < 10 ? 'Low fuel' : '')
+      : a.chargingMelee ? 'Heavy melee charge' : a.ammo === 0 ? 'R  Reload'
+        : a.anchored ? 'Rocket thrust disabled' : rocket.fuel < 10 ? 'Low fuel' : '')
     this.reload.hidden = !a.reloadRemaining
     this.reload.style.scale = (1 - a.reloadRemaining / a.weapon.reload) + ' 1'
     text(element('stats-kills'), String(a.kills))
     text(element('stats-deaths'), String(a.deaths))
+    this.slots.forEach(({ card, icon, label, cooldown }, index) => {
+      const ability = a.abilities.slots[index]
+      const definition = ability && pilotAbilities[ability]
+      const remaining = ability ? a.abilityRemaining(ability) : 0
+      const charging = ability === 'rail' && a.abilities.rail
+      card.classList.toggle('selected', index === a.abilities.selected)
+      card.classList.toggle('empty', !ability)
+      card.classList.toggle('cooling', Boolean(remaining))
+      card.style.setProperty('--ability-color', definition ? '#' + definition.color.toString(16) : '#718182')
+      card.style.setProperty('--cooldown', String(definition ? remaining / definition.cooldown : 0))
+      card.title = definition ? definition.description : 'Empty ability slot'
+      text(icon, definition ? definition.symbol : '·')
+      text(label, definition ? definition.name : 'Empty')
+      text(cooldown, charging ? 'CHARGE' : remaining ? (Math.ceil(remaining * 10) / 10).toFixed(1) + 's' : ability ? 'Ready' : '')
+    })
+    const selected = a.abilities.slots[a.abilities.selected]
+    text(this.abilityAction, selected === 'meteor' && m.grounded
+      ? 'Meteor requires airtime' : selected ? 'Cast ' + pilotAbilities[selected].name : 'Select an ability')
 
     if (element('telemetry').hidden) return
     const { x, y, z } = m.velocity
@@ -165,10 +217,13 @@ export class DeathShop {
   readonly panel = element('respawn')
   private readonly list = element('death-weapons')
   private readonly feedback = element('shop-feedback')
+  private readonly abilities = element('death-abilities')
+  private readonly replacement = element<HTMLSelectElement>('death-ability-slot')
   private readonly buttons: HTMLButtonElement[]
+  private readonly abilityButtons: HTMLButtonElement[]
   private pending = false
 
-  constructor(private readonly buy: (weapon: SecondaryWeapon) => Promise<boolean>) {
+  constructor(private readonly buy: (item: ShopItem) => Promise<boolean>) {
     this.buttons = secondaryWeapons.map((weapon, index) => {
       const button = document.createElement('button')
       button.type = 'button'
@@ -178,6 +233,18 @@ export class DeathShop {
       this.list.append(button)
       return button
     })
+    for (let index = 0; index < abilitySlotCount; index++) this.replacement.add(new Option(String(index + 1), String(index)))
+    this.abilityButtons = abilityIds.map(ability => {
+      const definition = pilotAbilities[ability]
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'subtle'
+      button.textContent = `${definition.symbol}  ${definition.name} · ${definition.price} cr`
+      button.title = definition.description
+      button.onclick = () => this.purchase({ ability, slot: Number(this.replacement.value) }, button)
+      element('death-ability-items').append(button)
+      return button
+    })
   }
 
   update(arena: CombatArena, live: boolean, credits?: number, killer?: string) {
@@ -185,6 +252,7 @@ export class DeathShop {
     if (!visible || this.panel.hidden) this.feedback.textContent = ''
     this.panel.hidden = !visible
     this.list.hidden = credits === undefined
+    this.abilities.hidden = credits === undefined
     if (!visible) return
     text(element('respawn-time'), arena.respawnRemaining.toFixed(1) + ' s' + (killer ? ' · ' + killer : ''))
     text(element('death-credits'), credits === undefined ? '' : `${credits} cr`)
@@ -193,14 +261,30 @@ export class DeathShop {
       button.disabled = this.pending || credits === undefined || credits < pilotWeapons[weapon].price
         || weapon === arena.arsenal.secondary?.weapon
     })
+    const { slots } = arena.abilities
+    const empty = slots.indexOf(null)
+    if (empty >= 0) this.replacement.value = String(empty)
+    this.replacement.disabled = empty >= 0
+    for (const [index, option] of [...this.replacement.options].entries()) {
+      const ability = slots[index]
+      text(option, `${index + 1} · ${ability ? pilotAbilities[ability].name : 'Empty'}`)
+    }
+    this.abilityButtons.forEach((button, index) => {
+      const ability = abilityIds[index]
+      button.disabled = this.pending || credits === undefined || credits < pilotAbilities[ability].price || slots.includes(ability)
+    })
   }
 
   choose(index: number) {
-    const button = this.buttons[index]
+    const weapon: SecondaryWeapon | undefined = secondaryWeapons[index]
+    if (weapon) this.purchase({ weapon }, this.buttons[index])
+  }
+
+  private purchase(item: ShopItem, button: HTMLButtonElement) {
     if (this.panel.hidden || !button || button.disabled || this.pending) return
     this.pending = true
-    this.buttons.forEach(button => { button.disabled = true })
-    void this.buy(secondaryWeapons[index]).then(ok => {
+    for (const choice of [...this.buttons, ...this.abilityButtons]) choice.disabled = true
+    void this.buy(item).then(ok => {
       this.pending = false
       if (!this.panel.hidden) text(this.feedback, ok ? 'Equipped for next life' : 'Purchase unavailable')
     })

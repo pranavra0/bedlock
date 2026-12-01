@@ -125,6 +125,7 @@ Integrate both guns and abilities into the existing dropship and supply capsule 
 
 - Keep existing gun drops, including secondary weapon drops, and add ability pickups to the loot pool.
 - Preserve existing delivery, destruction and loot behavior for gun and ability drops.
+- Keep multiple secondary gun types represented in the drop pool; ability drops are additional options, not substitutes for gun variety.
 - Start with the existing rifle and empty secondary gun slot, plus Pulse, Mirror and two empty ability slots.
 - Display ability identity before collection.
 - Fill empty slots before requiring replacement.

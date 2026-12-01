@@ -17,7 +17,7 @@ const names = {
 type Motion = keyof typeof names
 
 const oneShots = new Set<Motion>(['jump', 'land', 'slash', 'slashAlt', 'plunge', 'impact', 'death'])
-const pilotRestHeight = 1.631
+const pilotRestHeight = 1.77
 const up = new Vector3(0, 1, 0)
 const forward = new Vector3(0, 0, -1)
 const contactShape = new CircleGeometry(0.49, 20)
@@ -239,7 +239,7 @@ export class Runner {
   private readonly tool = new Group()
   private readonly blade = new Group()
   private readonly sheath = new Group()
-  private readonly jetSockets: Object3D[]
+  private readonly feet: Object3D[]
   private readonly head: Object3D
   private readonly spine: Object3D
   private readonly nozzles: Mesh<ConeGeometry, MeshBasicMaterial>[]
@@ -284,10 +284,14 @@ export class Runner {
   constructor(scene: Scene, private readonly companion = true, showBoostClouds = true) {
     this.head = this.pilot.getObjectByName('Head')!
     this.spine = this.pilot.getObjectByName('spine_01')!
-    this.jetSockets = ['JetLeft', 'JetRight'].map(name => this.pilot.getObjectByName(name)!)
+    this.feet = ['foot_l', 'foot_r'].map(name => this.pilot.getObjectByName(name)!)
     this.body.add(this.lean)
     this.lean.add(this.pilot)
-    // The source character faces +Z. Simulation yaw zero faces -Z.
+    const hair = model('hair')
+    hair.position.set(0, -0.023, -0.018)
+    this.pilot.add(hair)
+    this.head.attach(hair)
+
     const katana = model('katana')
     const bounds = new Box3().setFromObject(katana, true)
     const bladeScale = 1.08 / (bounds.max.y - bounds.min.y)
@@ -295,11 +299,16 @@ export class Runner {
     katana.position.y -= (bounds.min.y + (bounds.max.y - bounds.min.y) * 0.13) * bladeScale
     this.blade.add(katana)
     this.sheath.add(katana.clone(true))
-    this.pilot.getObjectByName('BladeStow')!.add(this.sheath)
-    this.pilot.getObjectByName('BladeGrip')!.add(this.blade)
+    this.sheath.position.set(0.19, 0.08, -0.12)
+    this.sheath.rotation.set(-0.18, 0.12, 2.58)
+    this.pilot.getObjectByName('spine_03')!.add(this.sheath)
+    this.blade.position.y = 0.07
+    this.blade.rotation.set(0.26, 0, -1.38)
+    this.pilot.getObjectByName('hand_r')!.add(this.blade)
     this.blade.visible = false
 
     const clips = animationClips('pilot')
+    // The source character faces +Z. Simulation yaw zero faces -Z.
     this.pilot.rotation.y = Math.PI
     for (const name of Object.keys(names) as Motion[]) {
       const source = clips.find(clip => clip.name === names[name])!
@@ -326,7 +335,7 @@ export class Runner {
     this.drone.add(this.droneModel, this.gun)
     this.gun.add(this.tool)
     if (companion) scene.add(this.drone)
-    this.nozzles = this.jetSockets.map(() => {
+    this.nozzles = this.feet.map(() => {
       const nozzle = new Mesh(flameShape, this.jetMaterial)
       nozzle.visible = false
       scene.add(nozzle)
@@ -458,7 +467,7 @@ export class Runner {
     for (const [index, nozzle] of this.nozzles.entries()) {
       nozzle.visible = alive && boosting
       if (!nozzle.visible) continue
-      this.jetSockets[index].localToWorld(nozzle.position.set(0, 0, 0))
+      this.feet[index].localToWorld(nozzle.position.set(0, 0.075, 0))
       this.exhaust.copy(boost).normalize()
       nozzle.quaternion.setFromUnitVectors(up, this.exhaust)
       const length = 0.45 + 0.14 * Math.sin(this.time * 70 + index * 2.5)

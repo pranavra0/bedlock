@@ -1,4 +1,5 @@
 import type { CombatEvent } from '../../packages/shared/combat/arena'
+import type { Ability } from '../../packages/content/abilities/pilot'
 import type { ProgressEvent } from '../../packages/shared/match/ffa'
 import { dot, length, minus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import type { EventPhase } from './connection'
@@ -6,6 +7,17 @@ import type { EventPhase } from './connection'
 const cues = ['rifle', 'smg', 'shotgun', 'precision', 'launcher', 'reload', 'footstep', 'land', 'boost', 'boost-loop',
   'sword', 'impact', 'pickup', 'supply', 'bounty', 'selection'] as const
 type Cue = typeof cues[number]
+type Tone = readonly [wave: OscillatorType, from: number, to: number, length: number, delay?: number]
+const abilityTones: Record<Ability, readonly Tone[]> = {
+  pulse: [['square', 730, 280, 0.09]],
+  rail: [['sawtooth', 164, 64, 0.26], ['triangle', 980, 530, 0.15]],
+  mirror: [['sine', 1540, 920, 0.21], ['triangle', 620, 1200, 0.16, 0.04]],
+  repulse: [['sine', 103, 226, 0.1], ['triangle', 220, 53, 0.34, 0.075]],
+  gravity: [['sine', 82, 52, 0.58], ['triangle', 340, 149, 0.43], ['sine', 410, 100, 0.47, 0.12]],
+  anchor: [['triangle', 960, 300, 0.15], ['square', 380, 180, 0.1, 0.11]],
+  rift: [['sine', 450, 1400, 0.13], ['triangle', 950, 136, 0.20, 0.11]],
+  meteor: [['sine', 1100, 98, 0.58], ['triangle', 200, 50, 0.47]],
+}
 
 export class GameAudio {
   private context?: AudioContext
@@ -83,6 +95,57 @@ export class GameAudio {
       case 'area': this.play('impact', point, listener, facing, 0.51); break
       case 'death': this.play('impact', point, listener, facing, 0.28, 1.3); break
       case 'telegraph': this.play('sword', point, listener, facing, 0.17, 0.68); break
+      case 'ability': this.playAbility(event, listener, facing); break
+    }
+  }
+
+  private playAbility(event: Extract<CombatEvent, { type: 'ability' }>, listener: Vec3, facing: Vec3) {
+    const context = this.context
+    if (!context || context.state !== 'running') return
+    const offset = minus(event.point, listener)
+    const distance = length(offset)
+    if (distance > 65) return
+    const { ability, cue } = event
+    if (ability === 'repulse' && cue === 'impact') return
+    let tones = abilityTones[ability]
+    let volume = 0.19
+    if (cue === 'charge') {
+      tones = [['triangle', 100, 890, event.duration ?? 0.65], ['sine', 146, 1120, 0.48, 0.12]]
+    } else if (cue === 'reflect') {
+      tones = [['triangle', 820, 1660, 0.17], ['sine', 1440, 1220, 0.22, 0.05]]
+    } else if (cue === 'anchored') {
+      tones = [['sine', 470, 110, 0.31]]
+    } else if (cue === 'impact') {
+      if (ability === 'meteor') {
+        tones = [['triangle', 130, 38, 0.44], ['square', 190, 62, 0.17]]
+        this.play('impact', event.point, listener, facing, 0.65, 0.63)
+      } else {
+        tones = [['triangle', ability === 'rail' ? 620 : 420, 90, 0.1]]
+        volume = 0.09
+      }
+    }
+    const pan = context.createStereoPanner()
+    pan.pan.value = dot(unit(offset), vec(-facing.z, 0, facing.x)) * Math.min(0.95, distance * 0.15)
+    pan.connect(this.master!)
+    let remaining = tones.length
+    for (const [wave, from, to, duration, delay = 0] of tones) {
+      const at = context.currentTime + delay
+      const oscillator = context.createOscillator()
+      const gain = context.createGain()
+      oscillator.type = wave
+      oscillator.frequency.setValueAtTime(from, at)
+      oscillator.frequency.exponentialRampToValueAtTime(to, at + duration)
+      gain.gain.setValueAtTime(0.0001, at)
+      gain.gain.exponentialRampToValueAtTime(volume / (tones.length * (1 + distance * 0.16)), at + 0.02)
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + duration)
+      oscillator.connect(gain).connect(pan)
+      oscillator.start(at)
+      oscillator.stop(at + duration)
+      oscillator.onended = () => {
+        oscillator.disconnect()
+        gain.disconnect()
+        if (--remaining === 0) pan.disconnect()
+      }
     }
   }
 

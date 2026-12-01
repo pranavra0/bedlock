@@ -1,4 +1,6 @@
 export const pilotMovement = {
+  mass: 1,
+  propulsionResistance: 0,
   radius: 0.34,
   standingHeight: 1.72,
   crouchingHeight: 1.05,

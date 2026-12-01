@@ -5,10 +5,12 @@ import { dot, flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../
 import { TICK } from '../movement/tuning'
 import { pilotMovement } from '../movement/pilot'
 import { mechMovement } from '../movement/mech'
-import { AimRig, facingOf, validateAim, type AimInput, type AimState } from './aim'
+import { AimRig, directionOf, facingOf, validateAim, type AimInput, type AimState } from './aim'
 import { clamp, combatTuning as t, seconds, ticks, Vitals, type Damage, type VitalsState } from './rules'
 import { targetHitboxes, TargetDummy, targetZones, upright, type TargetDefinition } from './targets'
-import { activeSlot, copyArsenal, droneMuzzle, freshArsenal, loadedSlot, switchSlot, type PilotCombatState } from './pilot'
+import { activeSlot, copyArsenal, droneMuzzle, freshArsenal, loadedSlot, switchSlot, type MechProjectile, type PilotCombatState, type PilotProjectile } from './pilot'
+import { abilityIds, isAbilitySlot, pilotAbilities, type Ability, type AbilityOfKind } from '../../content/abilities/pilot'
+import { copyAbilities, freshAbilities, type AbilityProjectile, type AbilityState, type GravityField, type MirrorBarrier, type ProjectileAbility } from './abilities'
 
 export interface CombatInput {
   fire: boolean
@@ -17,6 +19,9 @@ export interface CombatInput {
   meleePressed: boolean
   switchWeapon?: boolean
   dropWeapon?: boolean
+  abilitySlot?: number
+  castAbility?: boolean
+  replaceAbility?: boolean
 }
 
 export interface ArenaInput {
@@ -65,6 +70,7 @@ export interface ArenaOptions {
   opponents?: () => readonly CombatArena[]
   rewind?: (opponent: CombatArena) => CombatPose | undefined
   structures?: () => readonly StructureTarget[]
+  externalFields?: () => readonly GravityField[]
   respawnTicks?: number
   onDeath?: (damage: Damage) => void
   pilotTuning?: typeof pilotMovement
@@ -101,6 +107,8 @@ export interface ArenaState {
   shots: number
   stride: number
   arsenal: PilotCombatState
+  abilities?: AbilityState
+  mechRockets?: MechProjectile[]
   spawnProtectedUntil: number
   killer?: string
   role: 'pilot' | 'mech'
@@ -109,7 +117,6 @@ export interface ArenaState {
 export type CombatEvent =
   | { type: 'shot'; from: Vec3; to: Vec3; source: string; surface: boolean; weapon: PilotWeapon }
   | { type: 'melee'; from: Vec3; to: Vec3; source: string; heavy: boolean }
-  | { type: 'mechRocket'; from: Vec3; to: Vec3; duration: number }
   | { type: 'hit'; point: Vec3; headshot: boolean; killed: boolean; amount: number; target: string; melee?: boolean }
   | { type: 'hurt'; from: Vec3; amount: number }
   | { type: 'telegraph'; from: Vec3; source: string; attack: 'rifle' | 'melee' | 'heavy' }
@@ -117,6 +124,8 @@ export type CombatEvent =
   | { type: 'footstep'; point: Vec3; heavy?: boolean }
   | { type: 'reload'; phase: 'start' | 'finish'; point: Vec3 }
   | { type: 'area'; point: Vec3; radius: number; authoritative?: boolean }
+  | { type: 'ability'; ability: Ability; cue: 'cast' | 'charge' | 'impact' | 'reflect' | 'anchored';
+      source: string; point: Vec3; to?: Vec3; radius?: number; duration?: number }
 
 const cut = 0.002
 const playerBody = new RAPIER.Cuboid(0.29, 0.61, 0.26)
@@ -125,6 +134,12 @@ const playerHead = new RAPIER.Cuboid(0.205, 0.2, 0.205)
 const mechBody = new RAPIER.Cuboid(2.05, 3.15, 1.65)
 const mechCannonShape = new RAPIER.Ball(0.28)
 const rocketShape = new RAPIER.Ball(rocketTuning.sweepRadius)
+const mechRocketRadius = 0.16
+const mechRocketShape = new RAPIER.Ball(mechRocketRadius)
+const abilityShapes = new Map(abilityIds.flatMap(ability => {
+  const definition = pilotAbilities[ability]
+  return definition.kind === 'projectile' ? [[ability, new RAPIER.Ball(definition.radius)] as const] : []
+}))
 const swordShape = new RAPIER.Ball(swordTuning.sweepRadius)
 const slashAngles = Array.from({ length: 9 }, (_, index) => (index / 4 - 1) * swordTuning.halfArc)
   .map(angle => ({ sin: Math.sin(angle), cos: Math.cos(angle) }))
@@ -150,6 +165,9 @@ export class CombatArena {
   private stride = 0
   private impactAt = 0
   arsenal = freshArsenal()
+  abilities = freshAbilities()
+  mechRockets: MechProjectile[] = []
+  private meteorImpact?: Vec3
   private meleeBufferedUntil = 0
   private swordSwing?: SwordSwing
   spawnProtectedUntil = 0
@@ -181,6 +199,14 @@ export class CombatArena {
   get reloadRemaining() { return seconds(activeSlot(this.arsenal).reloadAt - this.tick) }
   get respawnRemaining() { return seconds(this.player.respawnAt - this.tick) }
   get chargingMelee() { return this.meleeSince > 0 }
+  get anchored() { return this.tick < this.abilities.anchoredUntil }
+  get propulsionScale() { return this.anchored ? this.movement.tuning.propulsionResistance : 1 }
+  get mirror(): MirrorBarrier | undefined {
+    const until = this.abilities.mirrorUntil
+    if (this.player.dead || this.tick >= until) return
+    const direction = directionOf(this.aim.yaw, this.aim.pitch)
+    return { until, direction, point: plus(this.chest(), scale(direction, pilotAbilities.mirror.offset)) }
+  }
   get spread() {
     const speed = length(flat(this.movement.velocity))
     const movementSpread = clamp((speed - 1) / 16, 0, 1) * (this.aim.ads ? 0.004 : 0.011)
@@ -203,6 +229,34 @@ export class CombatArena {
     this.arsenal.active = 'primary'
   }
 
+  abilityRemaining(ability: Ability) { return seconds((this.abilities.readyAt[ability] ?? 0) - this.tick) }
+
+  equipAbility(ability: Ability, replace?: number) {
+    if (this.role !== 'pilot' || this.abilities.slots.includes(ability)) return false
+    const empty = this.abilities.slots.indexOf(null)
+    const slot = empty >= 0 ? empty : replace
+    if (!isAbilitySlot(slot)) return false
+    this.abilities.slots[slot] = ability
+    return true
+  }
+
+  setPracticeAbility(slot: number, ability: Ability | null) {
+    if (!this.practice || !isAbilitySlot(slot)) return
+    const previous = ability && this.abilities.slots.indexOf(ability)
+    if (typeof previous === 'number' && previous >= 0) this.abilities.slots[previous] = this.abilities.slots[slot]
+    this.abilities.slots[slot] = ability
+  }
+
+  clearAbilityEffects(clearProjectiles: boolean) {
+    this.abilities.rail = this.abilities.field = undefined
+    this.abilities.mirrorUntil = this.abilities.anchoredUntil = this.abilities.anchorResistUntil = 0
+    this.meteorImpact = undefined
+    if (clearProjectiles) {
+      this.abilities.projectiles = []
+      this.mechRockets = []
+    }
+  }
+
   snapshot(): ArenaState {
     return {
       tick: this.tick, movement: this.movement.getSnapshot(), aim: { ...this.aim }, aimRig: this.aimRig.snapshot(),
@@ -211,12 +265,14 @@ export class CombatArena {
       meleeBufferedUntil: this.meleeBufferedUntil,
       swordSwing: this.swordSwing && { ...this.swordSwing, struck: [...this.swordSwing.struck] },
       meleeSince: this.meleeSince, meleeConsumed: this.meleeConsumed, shots: this.shots, stride: this.stride,
-      arsenal: copyArsenal(this.arsenal), spawnProtectedUntil: this.spawnProtectedUntil, killer: this.killer, role: this.role,
+      arsenal: copyArsenal(this.arsenal), abilities: copyAbilities(this.abilities),
+      mechRockets: this.mechRockets.map(rocket => ({ ...rocket })),
+      spawnProtectedUntil: this.spawnProtectedUntil, killer: this.killer, role: this.role,
     }
   }
 
   restore(state: ArenaState) {
-    const { tick, movement, aim, aimRig, vitals, arsenal, killer, role, swordSwing, meleeBufferedUntil, ...combat } = state
+    const { tick, movement, aim, aimRig, vitals, arsenal, abilities, mechRockets, killer, role, swordSwing, meleeBufferedUntil, ...combat } = state
     this.tick = tick
     this.setRole(role ?? 'pilot')
     this.movement.restoreSnapshot(movement)
@@ -224,6 +280,9 @@ export class CombatArena {
     this.aimRig.restore(aimRig)
     this.player.restore(vitals)
     this.arsenal = copyArsenal(arsenal)
+    this.abilities = abilities ? copyAbilities(abilities) : freshAbilities()
+    this.mechRockets = mechRockets?.map(rocket => ({ ...rocket })) ?? []
+    this.meteorImpact = undefined
     this.killer = killer
     this.swordSwing = swordSwing && { ...swordSwing, struck: [...swordSwing.struck] }
     this.meleeBufferedUntil = meleeBufferedUntil ?? 0
@@ -256,6 +315,8 @@ export class CombatArena {
     this.kills = this.deaths = this.shots = 0
     for (const target of this.targets) target.reset(this.tick)
     this.arsenal.projectiles = []
+    this.clearAbilityEffects(true)
+    this.abilities.readyAt = {}
     this.respawn()
   }
 
@@ -273,6 +334,7 @@ export class CombatArena {
     this.killer = undefined
     this.recoil = this.stride = this.fireAt = this.meleeAt = this.impactAt = 0
     this.clearBufferedInput()
+    this.clearAbilityEffects(false)
     for (const target of this.targets) this.cancelStrike(target)
     this.emit({ type: 'respawn', point: this.movement.position })
   }
@@ -288,6 +350,7 @@ export class CombatArena {
   }
 
   advance(input: ArenaInput) {
+    this.meteorImpact = undefined
     this.aim = validateAim(input.aim)
     if (this.role === 'mech') this.aim.ads = false
     if (this.tick > this.fireAt + ticks(0.035)) this.recoil = Math.max(0, this.recoil - t.recoilRecovery * TICK)
@@ -311,13 +374,14 @@ export class CombatArena {
       ? scale(unit(flat(swing.direction)), (swing.heavy ? swordTuning.heavyLunge : swordTuning.lunge)
         * (grounded ? 1 : 0.72)) : undefined
     const before = m.position
-    m.step(movement, lunge)
+    m.step(movement, lunge, this.propulsionScale)
     if (m.position.y < -10) {
       this.applyDamage({ source: 'fall', target: this.id, amount: this.player.max,
         damageType: 'true', delivery: 'environment' })
       return false
     }
     this.movementEvents(before, grounded, mode)
+    if (m.plunged && this.role === 'pilot') this.meteorImpact = m.position
     this.aimRig.step(m, this.aim, this.recoil)
     return true
   }
@@ -325,6 +389,7 @@ export class CombatArena {
   resolve(combat: CombatInput) {
     if (this.player.dead) return
     if (this.role === 'mech') return
+    this.resolveAbilities(combat)
     this.resolvePilotCombat(combat, this.arsenal)
     for (const target of this.targets) {
       if (this.player.dead) break
@@ -463,6 +528,173 @@ export class CombatArena {
     return plus(this.movement.position, vec(0, this.movement.height * 0.74))
   }
 
+  private abilityCue(ability: Ability, cue: Extract<CombatEvent, { type: 'ability' }>['cue'], point: Vec3,
+    details: { to?: Vec3; radius?: number; duration?: number } = {}) {
+    this.emit({ type: 'ability', ability, cue, point, source: this.id, ...details })
+  }
+
+  private abilityAim(range: number, aimAtTarget: boolean) {
+    const { movement: m, aim } = this
+    const { origin, direction } = this.aimRig.pose(m, m.position, aim, 0)
+    const point = this.trace(origin, direction, range + length(minus(origin, this.chest())),
+      aimAtTarget ? this.combatTargets() : []).point
+    const offset = minus(point, this.chest())
+    const heading = dot(offset, direction) > cut ? unit(offset) : direction
+    return { point, direction: heading }
+  }
+
+  private resolveAbilities(input: CombatInput) {
+    const state = this.abilities
+    if (this.meteorImpact) {
+      const point = plus(this.meteorImpact, vec(0, 0.18))
+      this.abilityArea('meteor', point)
+      this.meteorImpact = undefined
+    }
+    if (state.rail && this.tick >= state.rail.at) {
+      this.launchAbility('rail', state.rail.direction)
+      state.rail = undefined
+    }
+    if (isAbilitySlot(input.abilitySlot)) state.selected = input.abilitySlot
+    const ability = state.slots[state.selected]
+    if (!ability || !input.castAbility || this.abilityRemaining(ability) > 0
+      || this.movement.rocket.plunge > 0) return
+    const definition = pilotAbilities[ability]
+    const from = this.chest()
+    switch (definition.kind) {
+      case 'projectile': {
+        const direction = this.abilityAim(definition.range, true).direction
+        if ('windup' in definition) {
+          state.rail = { at: this.tick + ticks(definition.windup), direction }
+          this.abilityCue(ability, 'charge', from, { duration: definition.windup })
+        } else this.launchAbility(ability as ProjectileAbility, direction)
+        break
+      }
+      case 'mirror':
+        state.mirrorUntil = this.tick + ticks(definition.duration)
+        this.abilityCue(ability, 'cast', this.mirror!.point)
+        break
+      case 'impulse':
+        this.abilityArea(ability as AbilityOfKind<'impulse'>, from)
+        break
+      case 'field': {
+        const { point, direction } = this.abilityAim(definition.range, false)
+        if (dot(minus(point, from), direction) <= cut) return
+        const distance = Math.min(definition.range, length(minus(point, from)))
+        const wall = this.wallDistance(from, direction, distance)
+        const aimed = plus(from, scale(direction, Math.max(0, wall - 0.16)))
+        const ground = this.groundPosition(aimed, 7)
+        const center = ground && this.visible(from, ground) ? ground : aimed
+        if (wall < 0.45 || !this.canPlace(center, 0.06)) return
+        state.field = { point: center, until: this.tick + ticks(definition.duration) }
+        this.abilityCue(ability, 'cast', center, { radius: definition.radius })
+        break
+      }
+      case 'displace': {
+        const aim = directionOf(this.aim.yaw, this.aim.pitch)
+        const horizontal = (this.movement.grounded && aim.y < 0) || Math.abs(aim.y) < 0.12
+        const direction = horizontal ? unit(flat(aim)) : aim
+        if (!this.movement.displace(direction, definition.range, definition.minimum)) return
+        state.warps++
+        this.abilityCue(ability, 'cast', from, { to: this.chest() })
+        break
+      }
+      case 'plunge': {
+        if (!this.movement.startPlunge()) return
+        const ground = this.groundPosition(this.movement.position, 46)
+        this.abilityCue(ability, 'cast', from, { to: ground, radius: definition.radius })
+        break
+      }
+    }
+    state.readyAt[ability] = this.tick + ticks(definition.cooldown)
+  }
+
+  private launchAbility(ability: ProjectileAbility, direction: Vec3) {
+    const point = this.chest()
+    const state = this.abilities
+    state.projectiles.push({ id: ++state.projectileSequence, position: point, direction, ability,
+      distance: 0, owner: this.id, struck: [] })
+    this.abilityCue(ability, 'cast', point, { to: plus(point, scale(direction, 0.7)) })
+  }
+
+  private abilityArea(ability: AbilityOfKind<'impulse' | 'plunge'>, point: Vec3) {
+    const definition = pilotAbilities[ability]
+    const { kind, radius } = definition
+    this.abilityCue(ability, kind === 'plunge' ? 'impact' : 'cast', point, { radius })
+    for (const target of this.combatTargets()) {
+      if (target.health.dead || !this.canAffect(target)) continue
+      const center = this.areaTargetPoint(target, point)
+      const offset = minus(center, point)
+      const distance = length(offset)
+      if (distance > radius || !this.visible(point, center)) continue
+      if (kind === 'plunge') {
+        this.applyDamage({ source: this.id, target: target.id, point: center, amount: definition.damage,
+          damageType: 'true', delivery: 'ability' })
+      } else if (!target.structure) {
+        const away = unit(flat(offset))
+        const heading = length(away) > cut ? away : facingOf(this.aim.yaw)
+        const strength = definition.strength * (1 - 0.58 * distance / radius)
+        this.abilityImpulse(target, scale(plus(heading, vec(0, 0.38)), strength))
+        this.abilityCue(ability, 'impact', center)
+      }
+    }
+  }
+
+  private areaTargetPoint(target: CombatTarget, point: Vec3) {
+    if (!target.peer) return target.strikeOrigin
+    const { height, position } = target.peer.movement
+    return vec(position.x, clamp(point.y, position.y + height * 0.45, position.y + height * 0.8), position.z)
+  }
+
+  private canAffect(target: CombatTarget) {
+    return (!target.peer || target.peer.spawnProtectedUntil <= this.tick)
+      && (this.options.canDamage?.(this.id, target.id) ?? true)
+  }
+
+  private abilityImpulse(target: CombatTarget, push: Vec3) {
+    target.knockback(scale(push, 1 / (target.peer?.movement.tuning.mass ?? 1)))
+  }
+
+  private advanceField() {
+    const field = this.abilities.field
+    if (field && this.tick >= field.until) this.abilities.field = undefined
+    const external = this.options.externalFields?.()
+    if (!this.abilities.field && !external?.length) return
+    const self: CombatTarget = { id: this.id, position: this.movement.position, strikeOrigin: this.chest(),
+      health: this.player, peer: this, knockback: push => this.movement.impulse(push) }
+    if (this.abilities.field) {
+      this.pullIntoField(self, this.abilities.field)
+      for (const target of this.combatTargets()) {
+        if (target.peer && target.peer.spawnProtectedUntil > this.tick) continue
+        this.pullIntoField(target, this.abilities.field)
+      }
+    }
+    if (external && this.tick >= this.spawnProtectedUntil) {
+      for (const field of external) if (this.tick < field.until) this.pullIntoField(self, field)
+    }
+  }
+
+  private pullIntoField(target: CombatTarget, field: GravityField) {
+    if (target.health.dead || target.structure) return
+    const { radius, strength } = pilotAbilities.gravity
+    const center = this.areaTargetPoint(target, field.point)
+    const offset = minus(field.point, center)
+    const distance = length(offset)
+    if (distance >= radius || !this.visible(field.point, center)) return
+    const pull = strength * (1 - 0.32 * distance / radius) / Math.max(0.8, distance)
+    this.abilityImpulse(target, scale(offset, pull * TICK))
+  }
+
+  private applyAnchor(target: CombatTarget, duration: number, point: Vec3) {
+    const peer = target.peer
+    if (!peer || !this.canAffect(target) || this.tick < peer.abilities.anchorResistUntil) return
+    const resistance = peer.movement.tuning.propulsionResistance
+    const until = this.tick + ticks(duration * (1 - resistance))
+    peer.abilities.anchoredUntil = until
+    // Recovery time increases with resistance so coordinated hits leave a thrust window.
+    peer.abilities.anchorResistUntil = until + ticks(2.5 * resistance)
+    this.abilityCue('anchor', 'anchored', point)
+  }
+
   private pilotFire(chest: Vec3, arsenal: PilotCombatState) {
     const weaponId = activeSlot(arsenal).weapon
     const weapon = pilotWeapons[weaponId]
@@ -498,31 +730,125 @@ export class CombatArena {
   }
 
   advanceProjectiles() {
+    this.advanceField()
+    if (this.abilities.projectiles.length) {
+      this.abilities.projectiles = this.abilities.projectiles.filter(projectile => this.advanceAbilityProjectile(projectile))
+    }
+    if (this.mechRockets.length) this.mechRockets = this.mechRockets.filter(rocket => this.advanceMechRocket(rocket))
     if (!this.arsenal.projectiles.length) return
-    const targets = this.combatTargets()
     const step = rocketTuning.speed * TICK
     this.arsenal.projectiles = this.arsenal.projectiles.filter(rocket => {
+      const owner = this.projectileOwner(rocket.owner)
+      if (!owner) return Boolean(this.options.opponents === undefined)
+      const targets = owner.combatTargets()
       const travel = Math.min(step, pilotWeapons.launcher.range - rocket.distance)
       const { position, direction } = rocket
-      const wall = this.world.castShape(position, upright, direction, rocketShape, 0, travel, true,
-        undefined, undefined, this.movement.collider)
-      let closest = wall?.time_of_impact ?? travel
-      let victim: CombatTarget | undefined
-      for (const target of targets) {
-        if (target.health.dead) continue
-        const time = this.sweepTarget(rocketShape, position, direction, target, closest)
-        if (time === undefined || time >= closest) continue
-        closest = time
-        victim = target
+      const wall = this.projectileWall(rocket, rocketShape, travel)
+      const impact = this.projectileTargets(rocket, rocketShape, targets, wall ?? travel)[0]
+      const reflection = owner.projectileMirror(rocket, rocketTuning.sweepRadius, targets, impact?.time ?? wall ?? travel)
+      if (reflection) {
+        owner.reflectProjectile(rocket, reflection)
+        return true
       }
-      rocket.position = plus(position, scale(direction, closest))
-      rocket.distance += closest
-      if (victim || wall || travel < step) {
-        this.rocketBlast(rocket.position, targets, victim)
+      const time = impact?.time ?? wall ?? travel
+      rocket.position = plus(position, scale(direction, time))
+      rocket.distance += time
+      if (impact || wall !== undefined || travel < step) {
+        owner.rocketBlast(rocket.position, targets, impact?.target)
         return false
       }
       return true
     })
+  }
+
+  private projectileOwner(owner?: string) {
+    if (!owner || owner === this.id) return this
+    return this.options.opponents?.().find(peer => peer.id === owner)
+  }
+
+  private projectileWall(projectile: PilotProjectile, shape: RAPIER.Shape, travel: number) {
+    return this.world.castShape(projectile.position, upright, projectile.direction, shape, 0, travel, true,
+      undefined, undefined, this.movement.collider)?.time_of_impact
+  }
+
+  private projectileTargets(projectile: PilotProjectile, shape: RAPIER.Shape, targets: readonly CombatTarget[],
+    limit: number, struck: readonly string[] = []) {
+    const hits: { target: CombatTarget; time: number }[] = []
+    for (const target of targets) {
+      if (target.health.dead || struck.includes(target.id)) continue
+      const time = this.sweepTarget(shape, projectile.position, projectile.direction, target, limit)
+      if (time !== undefined && time < limit) hits.push({ target, time })
+    }
+    return hits.sort((a, b) => a.time - b.time)
+  }
+
+  private projectileMirror(projectile: PilotProjectile, radius: number, targets: readonly CombatTarget[], limit: number) {
+    const { direction, position } = projectile
+    let contact: { time: number; normal: Vec3; peer: CombatArena } | undefined
+    for (const target of targets) {
+      const peer = target.peer
+      const mirror = peer?.mirror
+      if (!peer || !mirror || !this.canAffect(target)) continue
+      const alignment = dot(direction, mirror.direction)
+      if (alignment >= -0.15) continue
+      const front = dot(minus(position, mirror.point), mirror.direction)
+      if (front < -cut) continue
+      const time = Math.max(0, (front - radius) / -alignment)
+      if (time >= (contact?.time ?? limit)) continue
+      const point = plus(position, scale(direction, time))
+      const offset = minus(point, mirror.point)
+      if (length(minus(offset, scale(mirror.direction, dot(offset, mirror.direction)))) > pilotAbilities.mirror.radius + radius) continue
+      if (!peer.visible(peer.chest(), point)) continue
+      contact = { time, normal: mirror.direction, peer }
+    }
+    return contact
+  }
+
+  private reflectProjectile(projectile: PilotProjectile, { time, normal, peer }: {
+    time: number; normal: Vec3; peer: CombatArena
+  }) {
+    const point = plus(projectile.position, scale(projectile.direction, time))
+    projectile.owner = peer.id
+    projectile.distance += time
+    projectile.direction = unit(minus(projectile.direction, scale(normal, 2 * dot(projectile.direction, normal))))
+    projectile.position = plus(point, scale(projectile.direction, 0.025))
+    peer.abilityCue('mirror', 'reflect', point, { to: plus(point, scale(projectile.direction, 1.4)) })
+  }
+
+  private advanceAbilityProjectile(projectile: AbilityProjectile) {
+    const owner = this.projectileOwner(projectile.owner)
+    if (!owner) return Boolean(this.options.opponents === undefined)
+    const { ability, position, direction } = projectile
+    const definition = pilotAbilities[ability]
+    const step = definition.speed * TICK
+    const travel = Math.min(step, definition.range - projectile.distance)
+    if (travel <= 0) return false
+    const shape = abilityShapes.get(ability)!
+    const wall = this.projectileWall(projectile, shape, travel)
+    const limit = wall ?? travel
+    const targets = owner.combatTargets().filter(target => owner.canAffect(target))
+    const reflection = owner.projectileMirror(projectile, definition.radius, targets, limit)
+    const hits = this.projectileTargets(projectile, shape, targets, reflection?.time ?? limit, projectile.struck)
+    for (const { target, time } of hits) {
+      const point = plus(position, scale(direction, time))
+      if ('damage' in definition) {
+        owner.applyDamage({ source: owner.id, target: target.id, point, amount: definition.damage,
+          damageType: 'true', delivery: 'ability' })
+      }
+      if ('anchor' in definition) owner.applyAnchor(target, definition.anchor, point)
+      owner.abilityCue(ability, 'impact', point)
+      if (!('pierces' in definition)) return false
+      projectile.struck.push(target.id)
+    }
+    if (reflection) {
+      owner.reflectProjectile(projectile, reflection)
+      projectile.struck = []
+      return true
+    }
+    projectile.position = plus(position, scale(direction, limit))
+    projectile.distance += limit
+    if (wall !== undefined) owner.abilityCue(ability, 'impact', projectile.position)
+    return wall === undefined && travel === step
   }
 
   private sweepTarget(shape: RAPIER.Shape, origin: Vec3, direction: Vec3, target: CombatTarget, distance: number) {
@@ -627,6 +953,8 @@ export class CombatArena {
   }
 
   hasClearPath(from: Vec3, to: Vec3) { return this.visible(from, to) }
+
+  distanceToTerrain(origin: Vec3, direction: Vec3, range: number) { return this.wallDistance(origin, direction, range) }
 
   canPlace(position: Vec3, radius: number) {
     return !this.world.intersectionWithShape(position, upright, new RAPIER.Ball(radius),
@@ -735,9 +1063,47 @@ export class CombatArena {
     }
   }
 
-  mechRocket(from: Vec3, to: Vec3, duration: number) {
+  mechRocket(from: Vec3, to: Vec3, duration: number, radius: number, damage: number) {
     if (this.role !== 'mech' || this.player.dead) return
-    this.emit({ type: 'mechRocket', from, to, duration })
+    const offset = minus(to, from)
+    const range = length(offset)
+    this.mechRockets.push({ id: ++this.arsenal.projectileSequence, position: from, direction: unit(offset),
+      distance: 0, speed: range / duration, range: range * 2.3, radius, damage,
+      arc: { from, to, start: this.tick, duration: ticks(duration) } })
+  }
+
+  private advanceMechRocket(rocket: MechProjectile) {
+    const owner = this.projectileOwner(rocket.owner)
+    if (!owner) return Boolean(this.options.opponents === undefined)
+    const { arc } = rocket
+    const fraction = arc ? Math.min(1, (this.tick - arc.start) / arc.duration) : 0
+    const targets = owner.combatTargets()
+    let step = rocket.speed * TICK
+    if (arc) {
+      const point = plus(plus(arc.from, scale(minus(arc.to, arc.from), fraction)), vec(0, Math.sin(fraction * Math.PI) * 2.8))
+      const offset = minus(point, rocket.position)
+      step = length(offset)
+      if (step < cut && fraction < 1) return true
+      if (step >= cut) rocket.direction = unit(offset)
+    }
+    const travel = Math.min(step, rocket.range - rocket.distance)
+    const wall = this.projectileWall(rocket, mechRocketShape, travel)
+    const impact = arc ? undefined : this.projectileTargets(rocket, mechRocketShape,
+      targets.filter(target => owner.canAffect(target)), wall ?? travel)[0]
+    const time = impact?.time ?? wall ?? travel
+    const reflection = owner.projectileMirror(rocket, mechRocketRadius, targets, time)
+    if (reflection) {
+      owner.reflectProjectile(rocket, reflection)
+      rocket.arc = undefined
+      return true
+    }
+    rocket.position = plus(rocket.position, scale(rocket.direction, time))
+    rocket.distance += time
+    if (impact || wall !== undefined || travel < step || fraction >= 1) {
+      owner.mechImpact(rocket.position, rocket.radius, rocket.damage)
+      return false
+    }
+    return true
   }
 
   mechSwing(direction: Vec3, range: number) {
@@ -763,15 +1129,16 @@ export class CombatArena {
     }
   }
 
-  mechImpact(point: Vec3, radius: number, amount: number) {
-    if (this.role !== 'mech' || this.player.dead) return
+  private mechImpact(point: Vec3, radius: number, amount: number) {
     this.emit({ type: 'area', point, radius, authoritative: true })
     for (const target of this.combatTargets()) {
-      const distance = length(minus(target.strikeOrigin, point))
-      if (target.height === undefined || target.health.dead || distance >= radius || !this.visible(point, target.strikeOrigin)) continue
+      if (target.height === undefined || target.health.dead || !this.canAffect(target)) continue
+      const center = target.mech ? this.areaTargetPoint(target, point) : target.strikeOrigin
+      const distance = length(minus(center, point))
+      if (distance >= radius || !this.visible(point, center)) continue
       this.applyDamage({ source: this.id, target: target.id, point: target.strikeOrigin,
         amount: amount * (1 - distance / radius), damageType: 'ballistic', delivery: 'weapon' })
-      if (!target.health.dead) target.knockback(scale(unit(minus(target.strikeOrigin, point)), 7))
+      if (!target.health.dead) this.abilityImpulse(target, scale(unit(minus(center, point)), 7))
     }
   }
 

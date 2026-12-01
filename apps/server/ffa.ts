@@ -1,9 +1,10 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { assaultSpawns, mechSpawn, sluiceContains, sluiceSeats, sluiceSupplies } from '../../packages/content/maps/sluice'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
+import { abilityIds, pilotAbilities, type Ability } from '../../packages/content/abilities/pilot'
 import type { ArenaOptions, StructureTarget } from '../../packages/shared/combat/arena'
 import { seconds, ticks, Vitals, type Damage } from '../../packages/shared/combat/rules'
-import { ffaRules, supplyFlight, type FfaState, type Loot, type ProgressEvent, type Rank, type RoundStatus, type SoloOptions } from '../../packages/shared/match/ffa'
+import { ffaRules, supplyFlight, type FfaState, type Loot, type LootContents, type ProgressEvent, type Rank, type RoundStatus, type SoloOptions } from '../../packages/shared/match/ffa'
 import { seededRandom } from '../../packages/shared/match/random'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
 import { mechMovement } from '../../packages/shared/movement/mech'
@@ -13,7 +14,6 @@ import { encodeInput, type ShopRequest } from '../../packages/shared/match/proto
 import { PilotBot } from './pilot-bot'
 import { ArenaSession, type Operator } from './session'
 
-type LootContents = { kind: 'weapon'; weapon: SecondaryWeapon } | { kind: 'chip' | 'credits' | 'health'; amount: number }
 type FieldLoot = Loot & { expires: number; owner?: string; lockedUntil: number }
 interface Supply {
   target: StructureTarget
@@ -53,6 +53,9 @@ export class PilotFfa extends ArenaSession {
   private readonly disconnected = new Set<string>()
   private readonly tieOrder: number[]
   private random: () => number
+  private abilityRandom: () => number
+  private readonly abilityPool: Ability[] = []
+  private readonly weaponPool: SecondaryWeapon[] = []
   private nextId = 0
   private supplyAt = 0
   private endAt = 0
@@ -67,7 +70,7 @@ export class PilotFfa extends ArenaSession {
   private mechHeat = 0
   private ventUntil = 0
   private volleyAt = 0
-  private bossBlasts: { point: Vec3; at: number; radius: number; damage: number; direction?: Vec3; sweep?: boolean }[] = []
+  private bossBlasts: { at: number; radius: number; damage: number; direction: Vec3 }[] = []
   private boostAt = 0
   private closeAt = 0
   private mechKills = 0
@@ -77,6 +80,7 @@ export class PilotFfa extends ArenaSession {
     super(seed)
     this.round = round
     this.random = seededRandom(seed)
+    this.abilityRandom = seededRandom(seed ^ 0x27d4eb2d)
     const ties = sluiceSeats.map(() => this.random())
     this.tieOrder = sluiceSeats.map((_, index) => index).sort((a, b) => ties[a] - ties[b] || a - b)
   }
@@ -164,13 +168,15 @@ export class PilotFfa extends ArenaSession {
   }
 
   protected override transact({ arena }: Operator, request: ShopRequest) {
-    if (this.status !== 'live') return false
+    if (this.status !== 'live' || !arena.player.dead || arena.revision !== request.revision) return false
     const state = this.progress.get(arena.id)!
-    const cost = pilotWeapons[request.weapon].price
-    if (!arena.player.dead || arena.revision !== request.revision || arena.arsenal.secondary?.weapon === request.weapon
-      || state.credits < cost) return false
+    const cost = request.weapon ? pilotWeapons[request.weapon].price : pilotAbilities[request.ability].price
+    if (state.credits < cost) return false
+    if (request.weapon) {
+      if (arena.arsenal.secondary?.weapon === request.weapon) return false
+      arena.setSecondary(request.weapon)
+    } else if (!arena.equipAbility(request.ability, request.slot)) return false
     state.credits -= cost
-    arena.setSecondary(request.weapon)
     return true
   }
 
@@ -194,8 +200,8 @@ export class PilotFfa extends ArenaSession {
       const player = this.operators.get(id)!
       const { arena, lastSequence, lastShop } = player
       if (arena.player.dead) {
-        const weapon = bot.choosePurchase(arena.arsenal.secondary?.weapon, this.progress.get(id)!.credits, arena.revision)
-        if (weapon) this.shop(id, { id: lastShop + 1, weapon, revision: arena.revision })
+        const item = bot.choosePurchase(arena, this.progress.get(id)!.credits)
+        if (item) this.shop(id, { id: lastShop + 1, ...item, revision: arena.revision })
         continue
       }
       this.input(id, encodeInput(lastSequence + 1, 0, bot.command(arena, this.tick, rivals, pickups, supplies,
@@ -298,6 +304,8 @@ export class PilotFfa extends ArenaSession {
     this.mechHeat = this.bossFireAt = this.ventUntil = this.volleyAt = this.boostAt = this.closeAt = 0
     this.bossBlasts = []
     this.random = seededRandom(this.seed ^ Math.imul(this.round, 0x9e3779b9))
+    this.abilityRandom = seededRandom(this.seed ^ Math.imul(this.round, 0x27d4eb2d))
+    this.abilityPool.length = this.weaponPool.length = 0
     this.status = 'live'
     this.endAt = this.tick + ticks(this.rules.duration)
     this.supplyAt = this.tick + ticks(this.rules.supplyInterval)
@@ -312,6 +320,7 @@ export class PilotFfa extends ArenaSession {
     for (const { arena } of this.operators.values()) {
       arena.arsenal.projectiles = []
       arena.clearBufferedInput()
+      arena.clearAbilityEffects(true)
     }
     this.chooseCandidate()
     const candidate = this.candidate && this.operators.get(this.candidate)
@@ -343,6 +352,7 @@ export class PilotFfa extends ArenaSession {
       arena.revision++
       arena.clearBufferedInput()
       arena.arsenal.projectiles = []
+      arena.clearAbilityEffects(true)
       arena.setRole(id === this.candidate ? 'mech' : 'pilot')
       if (id === this.candidate) {
         arena.movement.setProfile(mechMovement)
@@ -451,14 +461,12 @@ export class PilotFfa extends ArenaSession {
         const point = plus(volleyPoint, scale(side, index * 2.6))
         const duration = 0.72 + (index + 1) * 0.16
         const from = plus(plus(arena.movement.position, vec(0, arena.movement.height * 0.74)), scale(side, 2.5))
-        this.bossBlasts.push({ point, at: this.tick + ticks(duration), radius: 4.8, damage: 55 })
-        arena.mechRocket(from, point, duration)
+        arena.mechRocket(from, point, duration, 4.8, 55)
         arena.mechTelegraph(point, 4.8)
       }
     }
     for (const blast of this.bossBlasts.filter(item => item.at <= this.tick)) {
-      if (blast.sweep && blast.direction) arena.mechSweep(blast.direction, blast.radius, blast.damage)
-      else arena.mechImpact(blast.point, blast.radius, blast.damage)
+      arena.mechSweep(blast.direction, blast.radius, blast.damage)
       this.bossBlasts.splice(this.bossBlasts.indexOf(blast), 1)
     }
     if (action.combat.meleePressed && this.tick >= this.closeAt) {
@@ -467,12 +475,12 @@ export class PilotFfa extends ArenaSession {
       const point = plus(arena.movement.position, scale(unit(vec(direction.x, 0, direction.z)), 5))
       arena.mechSwing(direction, 9)
       arena.mechTelegraph(point, 9)
-      this.bossBlasts.push({ point, at: this.tick + ticks(0.72), radius: 9, damage: 78, direction, sweep: true })
+      this.bossBlasts.push({ at: this.tick + ticks(0.72), radius: 9, damage: 78, direction })
     }
     if (action.movement.boost && this.tick >= this.boostAt) {
       this.boostAt = this.tick + ticks(6)
       const direction = unit(plus(action.movement.wish, vec(0, 0.25)))
-      arena.movement.impulse(scale(direction, 9))
+      arena.movement.impulse(scale(direction, 9 * arena.propulsionScale))
     }
     if (arena.player.dead) this.finishBoss('pilots')
   }
@@ -513,8 +521,9 @@ export class PilotFfa extends ArenaSession {
   }
 
   private scatter({ arena, seat }: Operator, at: Vec3, contents: LootContents, owner?: string) {
-    const angle = this.random() * Math.PI * 2
-    const radius = 0.65 + this.random() * 1.03
+    const random = contents.kind === 'ability' ? this.abilityRandom : this.random
+    const angle = random() * Math.PI * 2
+    const radius = contents.kind === 'ability' ? 1.85 + random() * 0.55 : 0.65 + random() * 1.03
     const offset = vec(Math.cos(angle) * radius, 0, Math.sin(angle) * radius)
     const lastGround = this.progress.get(arena.id)?.lastGround
     const attempts = [plus(at, offset), at]
@@ -535,13 +544,14 @@ export class PilotFfa extends ArenaSession {
 
   private collectLoot() {
     const players = [...this.operators.values()]
+    const swapped = new Set<string>()
     for (const [id, pickup] of this.loot) {
       if (this.tick >= pickup.expires) {
         this.loot.delete(id)
         continue
       }
       for (let index = 0; index < players.length; index++) {
-        const { arena } = players[(this.tick + index) % players.length]
+        const { arena, currentInput } = players[(this.tick + index) % players.length]
         const at = arena.movement.position
         if (arena.player.dead || pickup.owner === arena.id && this.tick < pickup.lockedUntil
           || distance(at, pickup.position) > this.rules.pickupRadius
@@ -549,6 +559,10 @@ export class PilotFfa extends ArenaSession {
         const state = this.progress.get(arena.id)!
         if (pickup.kind === 'weapon') {
           if (!arena.equipSecondary(pickup.weapon)) continue
+        } else if (pickup.kind === 'ability') {
+          const replace = currentInput.combat.replaceAbility && !swapped.has(arena.id) ? arena.abilities.selected : undefined
+          if (!arena.equipAbility(pickup.ability, replace)) continue
+          if (replace !== undefined) swapped.add(arena.id)
         } else if (pickup.kind === 'chip') {
           if (state.chips >= this.rules.chipCap) continue
           state.chips = Math.min(this.rules.chipCap, state.chips + pickup.amount)
@@ -559,7 +573,10 @@ export class PilotFfa extends ArenaSession {
           arena.player.heal(pickup.amount)
         }
         this.loot.delete(id)
-        this.notices.push({ owner: arena.id, event: { type: 'pickup', kind: pickup.kind, position: pickup.position } })
+        const event: ProgressEvent = pickup.kind === 'ability'
+          ? { type: 'pickup', kind: 'ability', ability: pickup.ability, position: pickup.position }
+          : { type: 'pickup', kind: pickup.kind, position: pickup.position }
+        this.notices.push({ owner: arena.id, event })
         break
       }
     }
@@ -642,11 +659,15 @@ export class PilotFfa extends ArenaSession {
     this.notices.push({ event: { type: 'supplyBreak', position: target.position } })
     for (let index = roll(supplyChipsMin, supplyChipsMax); index > 0; index--) this.scatter(player, ground, { kind: 'chip', amount: 1 })
     if (this.random() < supplyWeaponChance) {
-      const weapon = secondaryWeapons[roll(0, secondaryWeapons.length - 1)]
+      if (!this.weaponPool.length) this.weaponPool.push(...secondaryWeapons)
+      const weapon = this.weaponPool.splice(roll(0, this.weaponPool.length - 1), 1)[0]
       this.scatter(player, ground, { kind: 'weapon', weapon })
     }
     this.scatter(player, ground, this.random() < supplyHealChance ? { kind: 'health', amount: supplyHeal }
       : { kind: 'credits', amount: roll(supplyCreditsMin, supplyCreditsMax) })
+    if (!this.abilityPool.length) this.abilityPool.push(...abilityIds)
+    const ability = this.abilityPool.splice(Math.floor(this.abilityRandom() * this.abilityPool.length), 1)[0]
+    this.scatter(player, ground, { kind: 'ability', ability })
   }
 
   private spawnSite(id: string) {

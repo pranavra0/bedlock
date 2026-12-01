@@ -3,7 +3,8 @@ import type { MovementInput } from '../../packages/shared/movement/controller'
 import type { CombatInput } from '../../packages/shared/combat/arena'
 import type { AimInput } from '../../packages/shared/combat/aim'
 
-const shortcutKeys = new Set(['Tab', 'KeyE', 'KeyM', 'BracketLeft', 'BracketRight', 'F2', 'F3', 'F4'])
+const abilityKeys = ['Digit1', 'Digit2', 'Digit3', 'Digit4']
+const shortcutKeys = new Set(['Tab', 'KeyE', 'KeyM', 'KeyQ', 'KeyV', ...abilityKeys, 'BracketLeft', 'BracketRight', 'F2', 'F3', 'F4'])
 
 const movementKeys = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight',
@@ -24,6 +25,9 @@ export class Input {
   private meleePressed = false
   private switchWeapon = false
   private dropWeapon = false
+  private abilitySlot?: number
+  private castAbility = false
+  private replaceAbility = false
 
   constructor(
     public readonly canvas: HTMLCanvasElement,
@@ -62,6 +66,10 @@ export class Input {
       if (event.code === 'KeyF') this.meleePressed = true
       if (event.code === 'KeyE') this.switchWeapon = true
       if (event.code === 'KeyG' || event.code === 'Backquote') this.dropWeapon = true
+      if (event.code === 'KeyQ') this.castAbility = true
+      if (event.code === 'KeyV') this.replaceAbility = true
+      const slot = abilityKeys.indexOf(event.code)
+      if (slot >= 0) this.abilitySlot = slot
       onShortcut(event.code)
     })
     window.addEventListener('keyup', (event) => this.keys.delete(event.code))
@@ -75,9 +83,14 @@ export class Input {
       meleePressed: this.meleePressed,
       switchWeapon: this.switchWeapon,
       dropWeapon: this.dropWeapon,
+      abilitySlot: this.abilitySlot,
+      castAbility: this.castAbility,
+      replaceAbility: this.replaceAbility,
     }
     this.firePressed = this.reload = this.meleePressed = false
     this.switchWeapon = this.dropWeapon = false
+    this.castAbility = this.replaceAbility = false
+    this.abilitySlot = undefined
     return input
   }
 
@@ -111,5 +124,7 @@ export class Input {
     this.jump = false
     this.fireHeld = this.firePressed = this.reload = this.meleePressed = this.aiming = false
     this.switchWeapon = this.dropWeapon = false
+    this.castAbility = this.replaceAbility = false
+    this.abilitySlot = undefined
   }
 }

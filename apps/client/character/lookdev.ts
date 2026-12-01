@@ -162,7 +162,7 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
   window.addEventListener('resize', resize)
   resize()
 
-  await loadModels(['pilot', 'drone', 'katana', 'rifle'])
+  await loadModels(['pilot', 'hair', 'drone', 'katana', 'rifle'])
   runner = new Runner(scene, showCompanion, false)
   restart()
   setView(view)

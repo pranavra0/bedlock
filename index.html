@@ -83,6 +83,7 @@
         <label id="practice-weapon" hidden>Practice secondary
           <select id="practice-secondary"><option value="">Empty</option></select>
         </label>
+        <fieldset id="practice-abilities" hidden><legend>Practice abilities</legend></fieldset>
         <details>
           <summary>Settings</summary>
           <fieldset id="solo-settings">
@@ -115,6 +116,7 @@
             <span><kbd>WASD</kbd> Move</span><span><kbd>Space</kbd> Jump</span><span><kbd>Shift</kbd> Boost</span>
             <span><kbd>LMB</kbd> Fire</span><span><kbd>RMB</kbd> Aim</span><span><kbd>R</kbd> Reload</span>
             <span><kbd>F</kbd> Slash / hold for heavy lunge</span><span><kbd>E</kbd> Switch weapon</span><span><kbd>G</kbd> Drop weapon</span>
+            <span><kbd>1–4</kbd> Select ability</span><span><kbd>Q</kbd> Cast ability</span><span><kbd>V</kbd> Swap selected ability at a pickup</span>
             <span><kbd>C</kbd> Shoulder</span><span><kbd>Tab</kbd> Scoreboard</span><span><kbd>Esc</kbd> Menu</span>
             <span><kbd>H</kbd> Movement</span><span><kbd>F2</kbd> Bot debug</span><span><kbd>F3</kbd> Restart solo</span>
           </div>
@@ -132,9 +134,14 @@
       <section id="selection" class="panel" aria-live="polite" hidden>
         <strong id="selection-name"></strong>
       </section>
-      <section id="respawn" class="panel respawn" aria-label="Respawn and weapons" hidden>
+      <section id="respawn" class="panel respawn" aria-label="Respawn shop" hidden>
         <strong>Respawn</strong><p id="respawn-time"></p>
         <div id="death-weapons"></div>
+        <div id="death-abilities" hidden>
+          <label for="death-ability-slot">Ability slot</label>
+          <select id="death-ability-slot"></select>
+          <div id="death-ability-items"></div>
+        </div>
         <p id="death-credits"></p><p id="shop-feedback" role="status"></p>
       </section>
       <section id="scoreboard" class="panel scoreboard" aria-labelledby="scoreboard-title" hidden>
@@ -169,6 +176,11 @@
           <div id="weapon-state"></div>
           <div id="combat-notice" hidden></div>
         </div>
+      </section>
+      <section id="ability-hud" aria-label="Ability loadout" hidden>
+        <div id="ability-pickup" hidden></div>
+        <div id="ability-slots"></div>
+        <div id="ability-action"><kbd>Q</kbd> <span id="ability-action-label">Cast</span></div>
       </section>
 
     </main>

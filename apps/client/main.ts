@@ -3,6 +3,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { Vector3 } from 'three'
 import { sluiceRangeSpawn, sluiceRangeTargets, sluiceSolids } from '../../packages/content/maps/sluice'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
+import { abilityIds, abilitySlotCount, isAbility, pilotAbilities } from '../../packages/content/abilities/pilot'
 import { CombatArena, type CombatEvent } from '../../packages/shared/combat/arena'
 import { facingOf } from '../../packages/shared/combat/aim'
 import { activeSlot } from '../../packages/shared/combat/pilot'
@@ -15,6 +16,7 @@ import { createStage } from '../../packages/shared/physics/stage'
 import type { OperatorState, MatchSnapshot } from '../../packages/shared/match/protocol'
 import { loadModels } from './assets/models'
 import { GameAudio } from './audio'
+import { AbilityView } from './ability-view'
 import { FollowCamera } from './camera'
 import { CombatView } from './combat-view'
 import { buildSluice, addSluiceModules } from './environment/sluice'
@@ -58,6 +60,7 @@ async function start() {
   const runner = new Runner(scene)
   const opponents = new OpponentViews(scene)
   const effects = new CombatView(scene, arena)
+  const abilityView = new AbilityView(scene)
   const hud = new Hud(arena)
   const field = new FlightView(scene)
   const audio = new GameAudio()
@@ -77,6 +80,22 @@ async function start() {
   const practiceSide = element<HTMLSelectElement>('practice-side')
   const practiceWeapon = element<HTMLSelectElement>('practice-secondary')
   for (const id of secondaryWeapons) practiceWeapon.add(new Option(pilotWeapons[id].name, id))
+  const practiceAbilities = Array.from({ length: abilitySlotCount }, (_, slot) => {
+    const label = document.createElement('label')
+    label.textContent = `Slot ${slot + 1}`
+    const select = document.createElement('select')
+    select.add(new Option('Empty', ''))
+    for (const ability of abilityIds) select.add(new Option(pilotAbilities[ability].name, ability))
+    select.onchange = () => {
+      if (!practice) return
+      range.setPracticeAbility(slot, isAbility(select.value) ? select.value : null)
+      practiceAbilities.forEach((control, index) => { control.value = range.abilities.slots[index] ?? '' })
+      hud.update()
+    }
+    label.append(select)
+    element('practice-abilities').append(label)
+    return select
+  })
   const restart = element<HTMLButtonElement>('restart-solo')
   const seed = element<HTMLInputElement>('solo-seed')
   const botCount = element<HTMLInputElement>('solo-count')
@@ -85,7 +104,7 @@ async function start() {
   const debug = element<HTMLInputElement>('solo-debug')
   const ready = element<HTMLButtonElement>('round-ready')
   const netStatus = element('network-status')
-  const death = new DeathShop(weapon => connection?.shop(weapon) ?? Promise.resolve(false))
+  const death = new DeathShop(item => connection?.shop(item) ?? Promise.resolve(false))
   const pilotInvite = search.get('ffa')
   const newSeed = () => String(crypto.getRandomValues(new Uint32Array(1))[0])
   const settingsKey = 'bedlock-solo'
@@ -268,6 +287,7 @@ async function start() {
     runner.resetCombatPose()
     mechView.hide()
     effects.setArena(next, next === range)
+    abilityView.clear()
     hud.setArena(next, Boolean(connection))
     death.update(arena, false)
     element('game').dataset.mode = connection ? 'ffa' : practice ? 'practice' : 'menu'
@@ -278,8 +298,9 @@ async function start() {
     invite.textContent = 'Copy invite'
     join.hidden = practiceButton.hidden = practiceBattle.hidden = Boolean(connection) || practice
     element('practice-side-label').hidden = Boolean(connection) || practice
-    reset.hidden = element('practice-weapon').hidden = element('pilot-tuning').hidden = !practice
+    reset.hidden = element('practice-weapon').hidden = element('practice-abilities').hidden = element('pilot-tuning').hidden = !practice
     practiceWeapon.value = next.arsenal.secondary?.weapon ?? ''
+    practiceAbilities.forEach((select, index) => { select.value = next.abilities.slots[index] ?? '' })
     restart.hidden = !connection?.isSolo
     leave.hidden = !connection && !practice
     netStatus.hidden = !online
@@ -355,7 +376,8 @@ async function start() {
       audio.progression(event, spectating?.position ?? arena.movement.position, input.facing())
       if (event.type === 'pickup') {
         hud.showNotice(event.kind === 'chip' ? 'Upgrade chip collected' : event.kind === 'credits' ? 'Credits collected'
-          : event.kind === 'health' ? 'Health restored' : 'Secondary equipped', performance.now())
+          : event.kind === 'health' ? 'Health restored' : event.kind === 'ability'
+            ? pilotAbilities[event.ability].name + ' equipped' : 'Secondary equipped', performance.now())
       }
     }
     syncLobby(state, snapshot.operators)
@@ -533,11 +555,12 @@ async function start() {
       : Boolean(connection?.arena || practice && (input.locked || dead))
     const blend = simulate && !review ? clock.advance(elapsed, () => {
       previous.copy(current)
+      const warps = arena.abilities.warps
       const command = { movement: input.sample(), combat: input.sampleCombat(), aim: input.sampleAim() }
       if (connection) connection.step(command, input.locked && !watching)
       else arena.step(command)
       current.copy(arena.movement.position)
-      if (length(minus(current, previous)) > 2) previous.copy(current)
+      if (arena.abilities.warps !== warps || length(minus(current, previous)) > 2) previous.copy(current)
       for (const event of events.splice(0)) handleEvent(event, now)
     }, connection?.speed) : 1
     connection?.flushSolo()
@@ -575,12 +598,13 @@ async function start() {
       m.grounded ? rendered : groundAt(rendered), input.aiming, groundAt)
     }
     opponents.update(remote, camera.view.quaternion, viewElapsed, groundAt)
+    abilityView.update(arena, rendered, remote, now)
     effects.update(elapsed, camera.view.quaternion, blend)
     const fieldState = connection?.ffa
     field.deliveries(fieldState?.deliveries ?? [], now,
       review || connection?.isSolo && !simulate ? 0 : elapsed * (connection?.speed ?? 1), elapsed)
     field.update(fieldState?.pickups ?? [], fieldState?.supplies ?? [], remote,
-      arena.arsenal.projectiles, now, elapsed, camera.view.quaternion)
+      arena.arsenal.projectiles, now, elapsed, camera.view.quaternion, arena.mechRockets)
     const debugVisible = Boolean(connection?.isSolo && debug.checked && input.locked)
     element('bot-debug').hidden = !debugVisible
     field.routes(debugVisible && showRoutes ? state?.bots : undefined)
@@ -620,6 +644,7 @@ async function start() {
     audio.updateBoost(Boolean(input.locked && alive && rocket.boosting && !spectating && (live || practice)))
     if (now - lastHud > 42) {
       hud.update()
+      hud.abilityPickup(fieldState?.pickups ?? [])
       if (connection && !connection.isSolo) {
         text(element('network-population'), live ? 'Match in progress' : `${connection.operators.length} / 8 · Round ${state?.round ?? 1}`)
         netStatus.dataset.ready = String(Boolean(live))

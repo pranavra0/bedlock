@@ -20,6 +20,11 @@ const surfaces = {
   facade: { color: palette.facade, kind: 3 },
   recess: { color: 0x283741, kind: 0 },
   hazard: { color: palette.hazard, rim: 0.16, kind: 4 },
+  plainFacade: { color: palette.facade, kind: 11 },
+  plainOxide: { color: palette.hazard, rim: 0.16, kind: 11 },
+  plainSteel: { color: palette.steel, rim: 0.26, kind: 11 },
+  plainRamp: { color: palette.roof, kind: 11 },
+  plainRoadConcrete: { color: palette.roadConcrete, kind: 11 },
   lane: { color: palette.lane, kind: 6 },
   water: { color: 0x698f9a, kind: 7 },
   cascade: { color: 0xcdddcf, kind: 8 },
@@ -357,6 +362,11 @@ const fragmentShader = /* glsl */ `
         paint *= .93 + .10 * blooms - joint * .24;
         paint = mix(paint, paint * vec3(.62, .52, .47), recess * (wall ? .57 : .26));
       }
+    } else if (kind == 11) {
+      float across = abs(normal.z) > .71 ? vWorld.x : vWorld.z;
+      vec2 p = abs(normal.y) < .74 ? vec2(across, vWorld.y) : vWorld.xz;
+      float weathering = surfaceNoise(p * vec2(.17, .10));
+      paint *= .94 + .12 * smoothstep(.25, .75, weathering);
     } else if (kind == 5) {
       float geology = surfaceNoise(vWorld.xz * .051 + vec2(vWorld.y * .024, 0.0));
       float scree = smoothstep(.48, .61, geology) * smoothstep(.31, .69, normal.y);

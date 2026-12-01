@@ -22,6 +22,15 @@ export interface PilotProjectile {
   position: Vec3
   direction: Vec3
   distance: number
+  owner?: string
+}
+
+export interface MechProjectile extends PilotProjectile {
+  arc?: { from: Vec3; to: Vec3; start: number; duration: number }
+  speed: number
+  range: number
+  radius: number
+  damage: number
 }
 
 export interface PilotCombatState {
