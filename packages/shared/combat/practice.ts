@@ -111,7 +111,9 @@ export const targetZones = [
   { headshot: true, center: vec(0, 1.54), size: vec(0.42, 0.42, 0.42) },
 ]
 
-export const targetHitboxes = targetZones.map(({ size }) => new RAPIER.Cuboid(size.x / 2, size.y / 2, size.z / 2))
+export const targetHitboxes = targetZones.map(({ center, headshot, size }) => ({
+  center, headshot, shape: new RAPIER.Cuboid(size.x / 2, size.y / 2, size.z / 2),
+}))
 const bumper = new RAPIER.Ball(0.36)
 
 export interface Dummy {

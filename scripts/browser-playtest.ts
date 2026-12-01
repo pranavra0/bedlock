@@ -30,8 +30,10 @@ class TestRoom extends PilotRoom {
   }
 
   protected override stepMatch() {
-    super.stepMatch()
-    if (this.session.status !== 'live' || this.placed) return
+    if (this.placed || this.session.status !== 'countdown' || this.session.tick + 1 < this.session.endAt) {
+      super.stepMatch()
+      return
+    }
     this.placed = true
     // Place the browser and seven peers on the south apron for the visual profile.
     const marks = [vec(0, 0.018, 29), vec(-5.8, 0.018, 21), vec(-3.5, 0.018, 22.5), vec(-1.7, 0.018, 24),
@@ -43,6 +45,7 @@ class TestRoom extends PilotRoom {
         equipAbility(arena, 'mirror')
       }
     }
+    super.stepMatch()
   }
 }
 

@@ -2,7 +2,7 @@ import { impulseMovement, resetMovement, setMovementProfile } from '../movement/
 import { aimPose } from '../combat/aim'
 import { isDead, resetVitals, resizeVitals, type Damage, ticks } from '../combat/rules'
 import { projectilesFor } from '../combat/world'
-import type { Match } from './world'
+import type { Match, Operator } from './world'
 import { chooseCandidate } from './round'
 import { resetForPhase, setRole, setAim, clearBufferedInput } from '../combat/combatant'
 import { mechMovement } from '../movement/mech'
@@ -24,42 +24,49 @@ export function recordDamage(match: Match, damage: Damage, amount: number) {
   }
 }
 
+export function deployMech(match: Match, pilot: Operator) {
+  match.bossMaxHealth = Math.max(match.rules.bossHealthFloor,
+    match.rules.bossHealthPerPilot * Math.max(1, match.pilots.size - 1))
+  setRole(pilot, 'mech')
+  setMovementProfile(pilot.movement, mechMovement)
+  resetMovement(pilot.movement, mechSpawn)
+  setAim(pilot, { yaw: 0, pitch: 0, ads: false, shoulder: 1 })
+  resetVitals(pilot.vitals)
+  resizeVitals(pilot.vitals, match.bossMaxHealth)
+  pilot.vitals.value = match.bossMaxHealth
+}
+
 export function beginBoss(match: Match, tick = match.tick) {
   const mech = match.candidate && match.pilots.get(match.candidate)
-  if (!mech) { chooseCandidate(match); if (!match.candidate) { finishBoss(match, 'draw', tick); return }; return }
-  const opponents = Math.max(1, match.pilots.size - 1)
-  match.bossMaxHealth = Math.max(match.rules.bossHealthFloor, match.rules.bossHealthPerPilot * opponents)
-  match.bossHealth = match.bossMaxHealth
+  if (!mech) {
+    chooseCandidate(match)
+    if (!match.candidate) finishBoss(match, 'draw', tick)
+    return
+  }
   match.bossDamage = {}
   match.endAt = tick + ticks(match.rules.bossDuration)
   match.status = 'boss'
-  for (const [id, player] of match.pilots) {
-    const arena = player
+  for (const arena of match.pilots.values()) {
     arena.life.revision++
     resetForPhase(arena)
-    setRole(arena, id === match.candidate ? 'mech' : 'pilot')
-    if (id === match.candidate) {
-      setMovementProfile(arena.movement, mechMovement)
-      resetMovement(arena.movement, mechSpawn)
-      setAim(arena, { yaw: 0, pitch: 0, ads: false, shoulder: 1 })
-      resetVitals(arena.vitals)
-      resizeVitals(arena.vitals, match.bossMaxHealth)
-      arena.vitals.value = match.bossMaxHealth
-    } else {
+    if (arena === mech) deployMech(match, arena)
+    else {
+      setRole(arena, 'pilot')
       setMovementProfile(arena.movement, pilotMovement)
-      const { spawn: assault, yaw } = assaultSpawn(match, id)
-      resetMovement(arena.movement, assault)
+      const { spawn, yaw } = assaultSpawn(match, arena.id)
+      resetMovement(arena.movement, spawn)
       setAim(arena, { yaw, pitch: 0, ads: false, shoulder: 1 })
       resizeVitals(arena.vitals, match.rules.baseHealth + arena.progress.chips * match.rules.chipHealth)
       arena.vitals.value = arena.vitals.max
       arena.vitals.respawnAt = 0
       arena.life.protectedUntil = tick + ticks(1.2)
     }
-    player.queue.length = 0
-    player.lastInput = encodeInput(player.lastSequence + 1, 0, idleFor(arena), true, arena.life.revision)
-    player.lastInputAt = tick
-    player.history.clear()
+    arena.queue.length = 0
+    arena.lastInput = encodeInput(arena.lastSequence + 1, 0, idleFor(arena), true, arena.life.revision)
+    arena.lastInputAt = tick
+    arena.history.clear()
   }
+  match.bossHealth = match.bossMaxHealth
   match.volleyAt = match.boostAt = match.closeAt = 0
   match.bossBlasts = []
   match.mechHeat = 0

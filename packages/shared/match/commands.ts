@@ -41,7 +41,7 @@ export function queuePurchase(match: Match, id: string, message: unknown) {
 }
 
 export function applyCommands(match: Match, tick: number, active: boolean) {
-  const turns = [...match.pilots.values()].map(player => {
+  return [...match.pilots.values()].map(player => {
     const command = player.queue.shift()
     if (command) {
       player.ack = command.sequence
@@ -52,14 +52,11 @@ export function applyCommands(match: Match, tick: number, active: boolean) {
     const input = decodeInput(currentLife && tick - player.lastInputAt <= inputHoldTicks ? player.lastInput
       : idleInput(currentLife ? player.lastInput : player.aim.input, player.life.revision), !command)
     player.currentInput = input
-    return { player, input }
-  })
-  for (const { player } of turns) {
     for (const request of player.shops.splice(0)) {
       player.replies.push({ id: request.id, ok: active && transact(match, player, request) })
     }
-  }
-  return turns.map(({ player, input }) => ({ pilot: player, input }))
+    return { pilot: player, input }
+  })
 }
 
 export function recordHistory(match: Match) {

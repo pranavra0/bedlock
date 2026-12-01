@@ -144,7 +144,7 @@ export function tryBouncePad(entity: Pilot, before: Vec3) {
   const { bouncePad: tuning } = pilotAbilities
   const ownPad = entity.abilities.pad
   if (ownPad && entity.world.tick >= ownPad.until) entity.abilities.pad = undefined
-  const pads = [...entity.world.remotePads]
+  const pads = entity.world.observed.flatMap(peer => peer.pad ? [peer.pad] : [])
   if (entity.abilities.pad) pads.push(entity.abilities.pad)
   for (const peer of otherPilots(entity)) {
     if (peer.abilities.pad) pads.push(peer.abilities.pad)
@@ -189,7 +189,7 @@ export function fieldForce(entity: Pilot) {
     for (const peer of otherPilots(entity)) {
       if (peer.abilities.field) fields.push(peer.abilities.field)
     }
-    fields.push(...entity.world.remoteFields)
+    for (const { field } of entity.world.observed) if (field) fields.push(field)
   }
   if (!fields.length) return
   const center = chestPoint(entity)

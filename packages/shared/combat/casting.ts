@@ -83,7 +83,8 @@ function targetSolution(entity: Pilot, candidates: readonly EasyCastTarget[], ai
 
 function easyCastTargets(entity: Pilot) {
   const peers = otherPilots(entity)
-  return [...practiceEasyCastTargets(entity), ...entity.world.remoteTargets, ...peers
+  const observed = entity.world.observed.flatMap(peer => peer.aimTarget ? [peer.aimTarget] : [])
+  return [...practiceEasyCastTargets(entity), ...observed, ...peers
     .filter(peer => !isDead(peer.vitals) && allowDamage(entity.world, entity.id, peer.id))
     .map(peer => ({ id: peer.id, point: easyCastPoint(peer.movement.position, peer.movement.height),
       availableAt: knockdownAvailableAt(peer) }))]
