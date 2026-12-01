@@ -64,23 +64,22 @@ it('tracks independent ammunition, cancels reload when switching, and clears a d
   expect(arena.ammo).toBe(23)
 })
 
-it('sweeps the sword, hits each victim once, and resolves one plunge on impact', () => {
+it('sweeps the sword and hits each victim once with a tap or a charged strike', () => {
   const slash = pilot(vec(-0.42, 0, -1.65))
   slash.step({ meleePressed: true })
   expect(slash.arena.targets[0].health.value).toBe(70)
   slash.step({ meleePressed: true })
   expect(slash.arena.targets[0].health.value).toBe(70)
 
-  const plunge = pilot(vec(0.8, 0, 0), [], vec(0, 8, 0))
-  plunge.step({ meleePressed: true, melee: true })
-  plunge.step({ melee: true }, ticks(0.25) - 1)
-  expect(plunge.arena.chargingMelee).toBe(true)
-  plunge.step({ melee: true })
-  expect(plunge.arena.movement.mode).toBe('Plunge')
-  plunge.step({ melee: true }, 68)
-  expect(plunge.events.filter(event => event.type === 'melee' && event.heavy)).toHaveLength(1)
-  expect(plunge.arena.targets[0].health.value).toBeLessThan(70)
-  expect(plunge.arena.targets[0].health.value).toBeGreaterThanOrEqual(40)
+  const heavy = pilot(vec(0.8, 7, -4.2), [], vec(0, 8, 0))
+  heavy.step({ meleePressed: true, melee: true })
+  heavy.step({ melee: true }, ticks(0.25) - 1)
+  expect(heavy.arena.chargingMelee).toBe(true)
+  heavy.step({ melee: true })
+  expect(heavy.arena.movement.position.z).toBeLessThan(-0.35)
+  heavy.step({ melee: true }, 68)
+  expect(heavy.events.filter(event => event.type === 'melee' && event.heavy)).toHaveLength(1)
+  expect(heavy.arena.targets[0].health.value).toBe(52)
 })
 
 it('sweeps a finite-speed rocket and caps direct damage at 55 including splash', () => {
@@ -128,12 +127,12 @@ it('buffers a follow-up, uses the movement collider for its lunge, and respects 
   expect(arena.targets[0].health.value).toBe(100)
 })
 
-it('charges a deliberately held plunge after slash recovery, even if the tap buffer expired', () => {
-  const { arena, events, step } = pilot(vec(0.8, 0, 0), [], vec(0, 12, 0))
+it('charges a deliberately held lunge after slash recovery, even if the tap buffer expired', () => {
+  const { events, step } = pilot(vec(0.8, 0, 0), [], vec(0, 12, 0))
   step({ meleePressed: true })
   step({}, 2)
   step({ meleePressed: true, melee: true })
   step({ melee: true }, ticks(0.8))
-  expect(arena.movement.mode).toBe('Plunge')
+  expect(events.filter(event => event.type === 'melee' && event.heavy)).toHaveLength(1)
   expect(events.filter(event => event.type === 'telegraph' && event.attack === 'heavy')).toHaveLength(1)
 })

@@ -8,6 +8,7 @@ import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { pilotFinish, pilotOutline } from '../character/lighting'
 import { CelMaterial } from '../environment/materials'
 import type { PilotWeapon } from '../../../packages/content/weapons/pilot'
+import { batchPaintedPanels } from './paint-batches'
 
 const loader = new GLTFLoader()
 const models = new Map<string, GLTF>()
@@ -81,6 +82,7 @@ export async function loadModels(names: readonly string[] = filenames) {
     const asset = await loader.loadAsync(import.meta.env.BASE_URL + 'models/' + name + '.glb')
     const finish = combatModels.has(name) ? 'gear' : sceneryModels.has(name) ? 0.18 : 1
     const palette = new Map<MeshStandardMaterial, CelMaterial>()
+    const panels = new Map<'armor' | 'suit' | 'gear', Mesh<BufferGeometry, CelMaterial>[]>()
     asset.scene.traverse(node => {
       if (!(node instanceof Mesh)) return
       const sources = Array.isArray(node.material) ? node.material : [node.material]
@@ -118,11 +120,22 @@ export async function loadModels(names: readonly string[] = filenames) {
         return material
       }
       node.material = Array.isArray(node.material) ? node.material.map(toon) : toon(node.material)
-      const skin = node as SkinnedMesh
-      if (skin.isSkinnedMesh) {
-        skin.computeBoundingSphere()
-        if (skin.boundingSphere) skin.boundingSphere.radius += 0.55
-      }
+      if (!(node.material instanceof CelMaterial)) return
+      const panelFinish = name === 'katana' ? 'gear' : name === 'pilot' ? pilotFinish(sources[0]) : undefined
+      if (panelFinish !== 'armor' && panelFinish !== 'suit' && panelFinish !== 'gear') return
+      const parts = panels.get(panelFinish) ?? []
+      parts.push(node as Mesh<BufferGeometry, CelMaterial>)
+      panels.set(panelFinish, parts)
+    })
+    for (const [finish, parts] of panels) {
+      const material = batchPaintedPanels(parts, finish)
+      const outline = outlineMaterials.get(parts[0].material)
+      if (material && outline) outlineMaterials.set(material, outline)
+    }
+    asset.scene.traverse(skin => {
+      if (!(skin instanceof SkinnedMesh)) return
+      skin.computeBoundingSphere()
+      if (skin.boundingSphere) skin.boundingSphere.radius += 0.55
     })
     models.set(name, asset)
   }))
