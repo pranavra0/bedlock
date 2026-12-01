@@ -1,3 +1,5 @@
+import { dummyBehavior } from "../../packages/shared/combat/targets"
+import { isDead } from "../../packages/shared/combat/rules"
 import type { Pilot } from '../../packages/shared/combat/combatant'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import {
@@ -6,7 +8,7 @@ import {
 } from 'three'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import type { EventPhase } from './connection'
-import type { TargetDummy } from '../../packages/shared/combat/targets'
+import type { Dummy } from '../../packages/shared/combat/targets'
 import { plus, unit, minus, scale, vec, type Vec3 } from '../../packages/shared/movement/math'
 
 import { Runner } from './rendering'
@@ -144,8 +146,8 @@ class DummyView {
   private readonly position = new Vector3()
   private readonly material = new MeshBasicMaterial()
 
-  constructor(scene: Scene, private readonly target: TargetDummy) {
-    this.runner = new Runner(scene, target.behavior === 'drone')
+  constructor(scene: Scene, private readonly target: Dummy) {
+    this.runner = new Runner(scene, dummyBehavior(target) === 'drone')
     const rail = new Mesh(box, barMaterial)
     rail.scale.set(0.64, 0.065, 0.02)
     this.fill = new Mesh(box, this.material)
@@ -168,15 +170,15 @@ class DummyView {
     const direction = unit(minus(target.aimPoint ?? player, point))
     const yaw = Math.atan2(-direction.x, -direction.z)
     this.runner.update(this.position, { height: 1.74, grounded: true, velocity: target.velocity, boost: vec(), plunging: false },
-      yaw, direction, elapsed, !target.health.dead, false, false, this.position)
-    this.label.visible = !target.health.dead
+      yaw, direction, elapsed, !isDead(target.health), false, false, this.position)
+    this.label.visible = !isDead(target.health)
     this.label.position.copy(this.position)
     this.label.position.y += 1.96
     this.label.quaternion.copy(rotation)
-    this.material.color.setHex(windup ? 0xffd6ab : target.behavior === 'drone' ? 0xff9a78 : 0xb8ebe2)
+    this.material.color.setHex(windup ? 0xffd6ab : dummyBehavior(target) === 'drone' ? 0xff9a78 : 0xb8ebe2)
     this.fill.scale.x = 0.60 * target.health.value / target.health.max
     this.fill.position.x = -0.30 + this.fill.scale.x / 2
-    if (target.aimPoint && windup && !target.health.dead) {
+    if (target.aimPoint && windup && !isDead(target.health)) {
       const intensity = Math.max(0, 1 - (target.strikeAt - tick) / 39)
       this.threat.line(point, target.aimPoint, 0xff834f, 0.014, 1, 0.23 + 0.5 * intensity)
     } else this.threat.hide()
@@ -199,7 +201,7 @@ export class CombatView {
   private training = true
 
   constructor(private readonly scene: Scene, private arena: Pilot) {
-    this.targets = arena.world.dummies.map(target => new DummyView(scene, target))
+    this.targets = [...arena.world.dummies.values()].map(target => new DummyView(scene, target))
     this.pulses = Array.from({ length: 36 }, () => new Pulse(scene))
   }
 

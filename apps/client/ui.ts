@@ -1,3 +1,4 @@
+import { isDead } from "../../packages/shared/combat/rules"
 import { abilityRemaining } from '../../packages/shared/combat/casting'
 import { ammoRemaining, chargingMelee, currentWeapon, reloadRemaining, weaponSpread } from '../../packages/shared/combat/weapons'
 import { guarding, recovering } from '../../packages/shared/combat/status'
@@ -309,7 +310,7 @@ export class DeathShop {
   }
 
   update(arena: Pilot, live: boolean, credits?: number, killer?: string, experimental = false) {
-    const visible = live && arena.vitals.dead
+    const visible = live && isDead(arena.vitals)
     if (!visible || this.panel.hidden) this.feedback.textContent = ''
     this.panel.hidden = !visible
     this.list.hidden = credits === undefined

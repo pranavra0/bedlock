@@ -1,8 +1,12 @@
+import { swordBrake } from '../movement/locomotion'
+import { aimPose } from "./aim"
+import { isDead } from "./rules"
+import { projectilesFor } from './world'
 import { isMatch } from '../match/world'
 import { scatter } from '../match/loot'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { swordTuning, pilotWeapons, type SecondaryWeapon } from '../../content/weapons/pilot'
-import { type Pilot, chestPoint, emitCombat, type SwordSwing } from './combatant'
+import { type Pilot, chestPoint, emitCombat } from './combatant'
 import { activeSlot, loadedSlot, type PilotCombatState, switchSlot, droneMuzzle } from './pilot'
 import { seconds, clamp, ticks, combatTuning as t } from './rules'
 import { length, flat, type Vec3, dot, unit, minus, plus, scale, vec } from '../movement/math'
@@ -37,7 +41,7 @@ export function weaponSpread(entity: Pilot) {
 }
 
 export function equipSecondary(entity: Pilot, weapon: SecondaryWeapon) {
-  if (entity.vitals.dead || entity.weapon.arsenal.secondary) return false
+  if (isDead(entity.vitals) || entity.weapon.arsenal.secondary) return false
   entity.weapon.arsenal.secondary = loadedSlot(weapon)
   return true
 }
@@ -103,7 +107,7 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
   entity.melee.heldSince = 0
   entity.melee.readyAt = entity.world.tick + ticks(swordTuning.repeat)
   entity.melee.consumed = input.melee
-  m.swordBrake()
+  swordBrake(m)
   const verticalLimit = m.grounded ? 0.42 : 0.92
   const pitch = clamp(entity.aim.input.pitch, -verticalLimit, verticalLimit)
   const direction = plus(scale(facingOf(entity.aim.input.yaw), Math.cos(pitch)), vec(0, Math.sin(pitch)))
@@ -150,10 +154,10 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: P
 
 export function collectMelee(entity: Pilot) {
   const swing = entity.melee.swing
-  if (entity.vitals.dead || entity.role !== 'pilot' || !swing) return
+  if (isDead(entity.vitals) || entity.role !== 'pilot' || !swing) return
   const origin = chestPoint(entity)
   const reach = swing.heavy ? swordTuning.heavyReach : swordTuning.reach
-  const targets = combatTargets(entity).filter(target => !target.health.dead && !swing.struck.includes(target.id)
+  const targets = combatTargets(entity).filter(target => !isDead(target.health) && !swing.struck.includes(target.id)
     && length(flat(minus(target.position, origin))) <= reach + (target.mech ? 2.6 : 0.85)
     && canAffect(entity, target)
     && visible(entity, origin, target.strikeOrigin))
@@ -179,7 +183,7 @@ export function collectMelee(entity: Pilot) {
   for (const { sin, cos } of slashAngles) {
     const ray = vec(direction.x * cos + direction.z * sin, direction.y, direction.z * cos - direction.x * sin)
     const wall = entity.world.terrain.castShape(origin, upright, ray, swordShape, 0, reach, true,
-      undefined, terrainQueries, entity.movement.collider)
+      undefined, terrainQueries, entity.movement.physics.collider)
     for (const target of targets) {
       if (contacts.has(target)) continue
       const impact = sweepTarget(entity, swordShape, origin, ray, target, reach)
@@ -196,7 +200,7 @@ export function collectMelee(entity: Pilot) {
 
 export function resolveMelee({ entity, swing, origin, contacts }: NonNullable<ReturnType<typeof collectMelee>>) {
   let countered = false
-  for (const { target, point, guarding } of contacts) {
+  for (const { point, guarding } of contacts) {
     if (!guarding || countered) continue
     const defender = guarding
     parrySuccess(defender)
@@ -209,12 +213,12 @@ export function resolveMelee({ entity, swing, origin, contacts }: NonNullable<Re
     countered = true
   }
   for (const { target, point, guarding } of contacts) {
-    if (guarding || target.health.dead) continue
+    if (guarding || isDead(target.health)) continue
     swing.struck.push(target.id)
     applyDamage(entity, { source: entity.id, target: target.id, point,
-      amount: swing.heavy ? swordTuning.heavyDamage : swordTuning.damage, damageType: 'true',
+      amount: swing.heavy ? swordTuning.heavyDamage : swordTuning.damage,
       delivery: 'melee', heavy: swing.heavy })
-    if (target.health.dead) continue
+    if (isDead(target.health)) continue
     const away = swing.heavy ? swing.direction : unit(flat(minus(target.strikeOrigin, origin)))
     const launch = unit(plus(away, vec(0, swing.heavy ? 0.42 : 0.17)))
     abilityImpulse(target, scale(launch, swing.heavy ? swordTuning.heavyPush : swordTuning.lightPush), Boolean(swing.heavy))
@@ -225,7 +229,7 @@ function pilotFire(entity: Pilot, chest: Vec3, arsenal: PilotCombatState) {
   const weaponId = activeSlot(arsenal).weapon
   const weapon = pilotWeapons[weaponId]
   const m = entity.movement
-  const aim = entity.aim.rig.pose(m, m.position, entity.aim.input, entity.aim.recoil)
+  const aim = aimPose(entity.aim.rig, m, m.position, entity.aim.input, entity.aim.recoil)
   const muzzle = droneMuzzle(m.position, m.height, aim.facing)
   const barrel = minus(muzzle, chest)
   const targets = combatTargets(entity, weapon.delivery === 'hitscan')
@@ -239,7 +243,7 @@ function pilotFire(entity: Pilot, chest: Vec3, arsenal: PilotCombatState) {
   entity.aim.recoil = Math.min(t.recoilLimit, entity.aim.recoil + weapon.recoil * (entity.aim.input.ads ? 0.68 : 1))
   if (weapon.delivery === 'rocket') {
     const heading = blocked ? direction : spreadDirection(entity, direction, spread)
-    arsenal.projectiles.push({ id: ++arsenal.projectileSequence, position: from, direction: heading, distance: 0 })
+    projectilesFor(entity).launcher.push({ id: ++arsenal.projectileSequence, position: from, direction: heading, distance: 0 })
     emitCombat(entity, { type: 'shot', from, to: plus(from, scale(heading, 0.7)), source: entity.id, surface: false, weapon: weaponId })
     return
   }
@@ -249,7 +253,7 @@ function pilotFire(entity: Pilot, chest: Vec3, arsenal: PilotCombatState) {
     if (!trace.target) continue
     const distance = length(minus(trace.point, from))
     const falloff = clamp((distance - weapon.falloff) / (weapon.range - weapon.falloff), 0, 1)
-    applyDamage(entity, { source: entity.id, target: trace.target.id, delivery: 'weapon', damageType: 'ballistic',
+    applyDamage(entity, { source: entity.id, target: trace.target.id, delivery: 'weapon',
       amount: weapon.damage * (1 - falloff * 0.55) * (trace.headshot ? 1.35 : 1),
       headshot: trace.headshot, point: trace.point })
   }

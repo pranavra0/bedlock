@@ -1,3 +1,7 @@
+import { cancelPlunge } from '../movement/locomotion'
+import { impulseMovement } from '../movement/motor'
+import { dummyStrikeOrigin, pushDummy } from "./targets"
+import { isDead } from "./rules"
 import { type Pilot, emitCombat, chestPoint, otherPilots } from './combatant'
 import { launchTuning, acceptLaunch } from './recovery'
 import { type Vec3, length, scale, unit, vec, minus, plus, dot } from '../movement/math'
@@ -8,7 +12,7 @@ import { abilityCue } from './casting'
 import type { GravityField } from './abilities'
 import { TICK } from '../movement/tuning'
 
-export function guarding(entity: Pilot) { return !entity.vitals.dead && entity.world.tick < entity.defense.guard.until }
+export function guarding(entity: Pilot) { return !isDead(entity.vitals) && entity.world.tick < entity.defense.guard.until }
 
 export function recovering(entity: Pilot) { return entity.world.tick < entity.defense.recovery.until }
 
@@ -33,10 +37,10 @@ export function receiveImpulse(entity: Pilot, push: Vec3, strong = false, self =
   const accepted = strong && acceptLaunch(state, entity.world.tick, launchTuning.recovery / Math.sqrt(mass), launchTuning.resistance)
   if (accepted) state.canRebound = entity.role === 'pilot'
   state.impulseUsed += magnitude
-  entity.movement.impulse(scale(unit(push), magnitude))
+  impulseMovement(entity.movement, scale(unit(push), magnitude))
   if (accepted && !self) {
     entity.abilities.dash = undefined
-    entity.movement.cancelPlunge()
+    cancelPlunge(entity.movement)
     entity.abilities.landing = undefined
     entity.melee.heldSince = 0
     entity.melee.swing = undefined
@@ -71,7 +75,7 @@ export function tryBouncePad(entity: Pilot, before: Vec3) {
     const across = minus(point, scale(pad.normal, dot(point, pad.normal)))
     if (length(across) > tuning.radius) continue
     entity.abilities.padReadyAt[pad.source] = entity.world.tick + ticks(tuning.reuse)
-    movement.cancelPlunge()
+    cancelPlunge(movement)
     movement.rocket.recovery = 0
     entity.abilities.dash = undefined
     movement.velocity = plus(scale(movement.velocity, 0.22), scale(pad.direction, tuning.speed / Math.sqrt(movement.tuning.mass)))
@@ -79,7 +83,7 @@ export function tryBouncePad(entity: Pilot, before: Vec3) {
     if (movement.velocity.y > 0) {
       const lift = movement.velocity.y
       movement.velocity.y = 0
-      movement.impulse(vec(0, lift))
+      impulseMovement(movement, vec(0, lift))
     }
     abilityCue(entity, 'bouncePad', 'bounce', pad.point, { to: plus(pad.point, scale(pad.direction, 1.8)) })
     break
@@ -107,10 +111,10 @@ export function advanceField(entity: Pilot) {
   const field = entity.abilities.field
   if (!field) return
   if (entity.world.tick >= field.until) entity.abilities.field = undefined
-  else for (const target of entity.world.dummies) {
-    if (!target.health.dead) {
-      const push = gravityPull(entity, target.strikeOrigin, field)
-      if (length(push) > cut) target.knockback(push)
+  else for (const target of entity.world.dummies.values()) {
+    if (!isDead(target.health)) {
+      const push = gravityPull(entity, dummyStrikeOrigin(target), field)
+      if (length(push) > cut) pushDummy(target, push)
     }
   }
 }

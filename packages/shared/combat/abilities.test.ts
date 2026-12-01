@@ -1,6 +1,9 @@
+import { disposeCombatWorld } from './world'
+import { impulseMovement, resetMovement } from '../movement/motor'
+import { projectilesFor } from './world'
 import { abilityRemaining, equipAbility, solveCast } from './casting'
 import { ammoRemaining, currentWeapon } from './weapons'
-import { disposePilotWorld, setRole, type Pilot } from './combatant'
+import { setRole, type Pilot } from './combatant'
 import { environmentDamage } from './damage'
 import { knockedDown, propulsionScale, recovering } from './status'
 import { mechRocket } from './mech'
@@ -26,13 +29,13 @@ const idle: ArenaInput = {
 type Controls = { [K in keyof ArenaInput]?: Partial<ArenaInput[K]> }
 
 beforeAll(async () => { await RAPIER.init() })
-afterEach(() => { for (const arena of arenas.splice(0)) disposePilotWorld(arena) })
+afterEach(() => { for (const arena of arenas.splice(0)) disposeCombatWorld(arena.world) })
 
 function stage(solids = [floor], experimentalCombat = false) {
-  const world = createCombatWorld(solids, true)
+  const world = createCombatWorld(solids, { authoritative: true })
   const make = (id: string, position: Vec3, yaw = 0, mech = false) => {
     const spawn = { ...position, y: position.y + 0.018 }
-    const arena = spawnPilot(world, spawn, { id, spawnYaw: yaw, experimentalCombat }, [], true, 1)
+    const arena = spawnPilot(world, spawn, { id, spawnYaw: yaw, experimentalCombat, seed: 1 })
     if (mech) setRole(arena, 'mech')
     if (world.pilots.size === 1) arenas.push(arena)
     return arena
@@ -173,8 +176,8 @@ it('marks a target before forcing a bounded descent, and blocks overlapping mark
   cast(rival, 'knockdown')
   expect(rival.abilities.rejection?.reason).toBe('Target recovering')
   step({}, mark.at - b.world.tick - 1)
-  b.movement.reset(vec(0, 8, -9))
-  b.movement.impulse(vec(9, 5))
+  resetMovement(b.movement, vec(0, 8, -9))
+  impulseMovement(b.movement, vec(9, 5))
   step()
   expect(knockedDown(b)).toBe(true)
   expect(b.movement.velocity.y).toBeLessThan(-10)
@@ -218,7 +221,7 @@ it('commits Rift over multiple ticks and ends it at cover', () => {
   step({}, 90)
   cast(caster, 'rift')
   expect(caster.abilities.rejection?.reason).toBe('Airborne only')
-  caster.movement.reset(vec(0, 3, 0))
+  resetMovement(caster.movement, vec(0, 3, 0))
   const preview = solveCast(caster, 'rift', idle.aim)
   expect(preview.blocked).toBe(true)
   cast(caster, 'rift')
@@ -238,7 +241,7 @@ it('charges Meteor only in the air and damages visible enemies when the dive lan
   step({}, 90)
   cast(caster, 'meteor')
   expect(abilityRemaining(caster, 'meteor')).toBe(0)
-  caster.movement.reset(vec(0, 5))
+  resetMovement(caster.movement, vec(0, 5))
   cast(caster, 'meteor', { pitch: -1.2 })
   expect(caster.movement.rocket.plunge).toBeGreaterThan(0)
   expect(enemy.vitals.value).toBe(100)
@@ -300,8 +303,8 @@ it('reflects a mech volley rocket and assigns the redirected shot to the defendi
   cast(pilot, 'mirror')
   step({}, 13)
   expect(events()).toContainEqual(expect.objectContaining({ type: 'ability', cue: 'reflect', source: 'pilot' }))
-  expect(mech.mechRockets[0]?.owner).toBe('pilot')
-  expect(mech.mechRockets[0]?.arc).toBeUndefined()
+  expect(projectilesFor(mech).mech[0]?.owner).toBe('pilot')
+  expect(projectilesFor(mech).mech[0]?.arc).toBeUndefined()
   step({}, 32)
   expect(pilot.vitals.value).toBe(100)
 })
@@ -315,7 +318,7 @@ it('breaks a mark after sustained cover or caster death and gives the mech thrus
   equipAbility(a, 'knockdown')
   step({}, 90)
   cast(a, 'knockdown', undefined, b.id)
-  b.movement.reset(vec(3.2, 0.018, -8))
+  resetMovement(b.movement, vec(3.2, 0.018, -8))
   step({}, ticks(pilotAbilities.knockdown.coverTime))
   expect(b.abilities.mark).toBeUndefined()
   a.abilities.readyAt.knockdown = 0
@@ -328,7 +331,7 @@ it('breaks a mark after sustained cover or caster death and gives the mech thrus
   a.abilities.readyAt.knockdown = 0
   cast(a, 'knockdown', undefined, mech.id)
   expect(a.abilities.rejection?.reason).toBe('Target recovering')
-  b.movement.reset(vec(-1, 0.018, -8))
+  resetMovement(b.movement, vec(-1, 0.018, -8))
   cast(a, 'knockdown', undefined, b.id)
   expect(b.abilities.mark).toBeDefined()
   environmentDamage(a, 'fall', 100)
@@ -407,7 +410,7 @@ it('shares Rail terrain sweep with preview and locks the lane before firing', ()
   step({}, 60)
   for (const shoulder of [-1, 1]) {
     step({ a: { aim: { shoulder } } }, 20)
-    expect(Math.sign(a.aim.rig.snapshot().shoulder)).toBe(shoulder)
+    expect(Math.sign(a.aim.rig.shoulder)).toBe(shoulder)
     const preview = solveCast(a, 'rail', { ...idle.aim, shoulder })
     expect(preview.blocked).toBe(true)
     expect(preview.to.z).toBeCloseTo(-3.3, 1)
@@ -442,7 +445,7 @@ it('casts Bank Shot along the previewed sweep and banks once before hitting terr
     x: expect.closeTo(preview.bouncePoint!.x, 2), y: expect.closeTo(preview.bouncePoint!.y, 2),
     z: expect.closeTo(preview.bouncePoint!.z, 2),
   } })
-  expect(caster.abilities.projectiles).toHaveLength(0)
+  expect(projectilesFor(caster).ability).toHaveLength(0)
 })
 
 it('places a visible pad on a floor, redirects a second pilot, and expires', () => {
@@ -456,8 +459,8 @@ it('places a visible pad on a floor, redirects a second pilot, and expires', () 
   cast(caster, 'bouncePad', { pitch: -1.1 })
   const pad = caster.abilities.pad!
   expect(pad.normal.y).toBeGreaterThan(0.9)
-  rider.movement.reset(vec(pad.point.x, 1.6, pad.point.z))
-  rider.movement.impulse(vec(0, -16))
+  resetMovement(rider.movement, vec(pad.point.x, 1.6, pad.point.z))
+  impulseMovement(rider.movement, vec(0, -16))
   step({}, 7)
   expect(rider.movement.velocity.y).toBeGreaterThan(10)
   expect(events().filter(event => event.type === 'ability' && event.ability === 'bouncePad' && event.cue === 'bounce')).toHaveLength(1)

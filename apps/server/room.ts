@@ -1,4 +1,4 @@
-import { createMatch, disposeMatch, joinMatch, leaveMatch, stepMatch, Match } from '../../packages/shared/match/world'
+import { createMatch, disposeMatch, joinMatch, leaveMatch, stepMatch } from '../../packages/shared/match/world'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
 import { queueInput, queuePurchase } from '../../packages/shared/match/commands'
 import { setReady } from '../../packages/shared/match/round'

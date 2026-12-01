@@ -1,12 +1,13 @@
+import { isDead } from "./rules"
 import { allowDamage } from '../match/round'
 import { isMatch } from '../match/world'
 import { rewindPose } from '../match/commands'
 import { type Vec3, vec, plus } from '../movement/math'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { Vitals, clamp } from './rules'
+import { type Vitals, clamp } from './rules'
 import { type Pilot, otherPilots } from './combatant'
 import { receiveImpulse } from './status'
-import { upright, targetZones, targetHitboxes } from './targets'
+import { upright, targetZones, targetHitboxes, dummyStrikeOrigin, pushDummy, type Dummy } from './targets'
 import { still } from './terrain'
 import { terrainQueries } from '../physics/stage'
 
@@ -35,7 +36,7 @@ export interface CombatTarget {
   position: Vec3
   strikeOrigin: Vec3
   health: Vitals
-  knockback(velocity: Vec3): void
+  dummy?: Dummy
   peer?: Pilot
   height?: number
   mech?: boolean
@@ -63,7 +64,7 @@ export function canAffect(entity: Pilot, target: CombatTarget) {
 
 export function abilityImpulse(target: CombatTarget, push: Vec3, strong = false) {
   if (target.peer) receiveImpulse(target.peer, push, strong)
-  else target.knockback(push)
+  else if (target.dummy) pushDummy(target.dummy, push)
 }
 
 export function sweepTarget(entity: Pilot, shape: RAPIER.Shape, origin: Vec3, direction: Vec3, target: CombatTarget, distance: number) {
@@ -78,19 +79,38 @@ export function sweepTarget(entity: Pilot, shape: RAPIER.Shape, origin: Vec3, di
   return impact <= distance ? impact : undefined
 }
 
-export function combatTargets(entity: Pilot, rewind = false): readonly CombatTarget[] {
-  const peers = (otherPilots(entity)).map((peer): CombatTarget => {
-    const { position, height } = (rewind && isMatch(entity.world) && rewindPose(entity.world, entity.id, peer)) || peer.movement
-    return {
-      id: peer.id, health: peer.vitals, position, height, mech: peer.role === 'mech', strikeOrigin: plus(position, vec(0, height * 0.74)),
-      knockback: velocity => peer.movement.impulse(velocity), peer,
-    }
-  })
-  const structures = [...entity.world.structures.values()].map((structure): CombatTarget => ({
-    id: structure.id, health: structure.health, position: structure.position,
-    strikeOrigin: plus(structure.position, structure.center), structure, knockback: () => {},
-  }))
-  return [...entity.world.dummies, ...peers, ...structures]
+export function dummyHitbox(dummy: Dummy): CombatTarget {
+  return { id: dummy.id, position: dummy.position, strikeOrigin: dummyStrikeOrigin(dummy), health: dummy.health, dummy }
+}
+
+function pilotHitbox(peer: Pilot, { position, height }: CombatPose = peer.movement): CombatTarget {
+  return { id: peer.id, health: peer.vitals, position, height, mech: peer.role === 'mech',
+    strikeOrigin: plus(position, vec(0, height * 0.74)), peer }
+}
+
+function structureHitbox(structure: StructureTarget): CombatTarget {
+  const { id, position, health, center } = structure
+  return { id, position, health, strikeOrigin: plus(position, center), structure }
+}
+
+export function combatTargets(entity: Pilot, rewind = false): CombatTarget[] {
+  const world = entity.world
+  return [
+    ...[...world.dummies.values()].map(dummyHitbox),
+    ...otherPilots(entity).map(peer => pilotHitbox(peer,
+      rewind && isMatch(world) ? rewindPose(world, entity.id, peer) ?? peer.movement : peer.movement)),
+    ...[...world.structures.values()].map(structureHitbox),
+  ]
+}
+
+export function findCombatTarget(entity: Pilot, id: string) {
+  const { dummies, pilots, structures } = entity.world
+  const dummy = dummies.get(id)
+  if (dummy) return dummyHitbox(dummy)
+  const peer = pilots.get(id)
+  if (peer && peer !== entity) return pilotHitbox(peer)
+  const structure = structures.get(id)
+  if (structure) return structureHitbox(structure)
 }
 
 export function castPlayer(entity: Pilot, ray: RAPIER.Ray, { position, height }: CombatPose, limit: number) {
@@ -104,12 +124,12 @@ export function castPlayer(entity: Pilot, ray: RAPIER.Ray, { position, height }:
 
 export function traceShot(entity: Pilot, origin: Vec3, direction: Vec3, range: number, targets: readonly CombatTarget[], ignore?: string): Trace {
   const ray = new RAPIER.Ray(origin, direction)
-  const wall = entity.world.terrain.castRay(ray, range, true, undefined, terrainQueries, entity.movement.collider)
+  const wall = entity.world.terrain.castRay(ray, range, true, undefined, terrainQueries, entity.movement.physics.collider)
   let distance = wall?.timeOfImpact ?? range
   let hit: CombatTarget | undefined
   let headshot = false
   for (const target of targets) {
-    if (target.health.dead || target.id === ignore) continue
+    if (isDead(target.health) || target.id === ignore) continue
     if (target.structure) {
       const { shape, center } = target.structure
       const impact = shape.castRay(ray, plus(target.position, center), upright, distance, true)

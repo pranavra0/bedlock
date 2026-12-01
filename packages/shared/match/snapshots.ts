@@ -1,8 +1,10 @@
+import { isDead } from "../combat/rules"
+import { projectilesFor } from '../combat/world'
 import type { Match } from './world'
 import type { FfaState } from './ffa'
 import { seconds } from '../combat/rules'
 import { ranking } from './round'
-import { supplyStates, distance } from './loot'
+import { supplyStates } from './loot'
 import { TICK } from '../movement/tuning'
 import { botReport } from './bot'
 import type { MatchSnapshot, OperatorState } from './protocol'
@@ -44,12 +46,12 @@ function buildSnapshots(match: Match, ffa: FfaState): Map<string, MatchSnapshot>
     boost: arena.movement.rocket.direction, plunging: arena.movement.rocket.plunge > 0,
     health: arena.vitals.value, maxHealth: arena.vitals.max, revision: arena.life.revision,
     weapon: activeSlot(arena.weapon.arsenal).weapon, role: arena.role,
-    rockets: arena.weapon.arsenal.projectiles.map(rocket => ({ ...rocket })),
-    abilities: arena.abilities.projectiles.map(({ struck: _struck, ...projectile }) => projectile),
-    mechRockets: arena.mechRockets.map(({ id, position, direction, distance, owner }) => ({ id, position, direction, distance, owner })),
-    pad: arena.abilities.pad, gravity: arena.abilities.field, rail: arena.vitals.dead ? undefined : arena.abilities.rail,
+    rockets: projectilesFor(arena).launcher.map(rocket => ({ ...rocket })),
+    abilities: projectilesFor(arena).ability.map(({ struck: _struck, ...projectile }) => projectile),
+    mechRockets: projectilesFor(arena).mech.map(({ id, position, direction, distance, owner }) => ({ id, position, direction, distance, owner })),
+    pad: arena.abilities.pad, gravity: arena.abilities.field, rail: isDead(arena.vitals) ? undefined : arena.abilities.rail,
     mirror: mirrorBarrier(arena), guarding: guarding(arena), recovering: recovering(arena), mark: arena.abilities.mark,
-    landing: arena.abilities.landing, knockedDown: knockedDown(arena) && !arena.vitals.dead, warps: arena.abilities.warps,
+    landing: arena.abilities.landing, knockedDown: knockedDown(arena) && !isDead(arena.vitals), warps: arena.abilities.warps,
     knockdownAvailableAt: knockdownAvailableAt(arena),
   }))
   const events = match.events.splice(0)

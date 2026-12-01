@@ -1,8 +1,9 @@
-import { createMatch, disposeMatch, startSolo, stepMatch, Match } from '../../packages/shared/match/world'
+import { setSecondary } from '../../packages/shared/combat/weapons'
+import { stepPilot, disposeCombatWorld } from '../../packages/shared/combat/world'
+import { createMatch, disposeMatch, startSolo, stepMatch } from '../../packages/shared/match/world'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
 import { queueInput } from '../../packages/shared/match/commands'
-import { disposePilotWorld, stepPilot } from '../../packages/shared/combat/combatant'
-import { resetRange, setPracticeAbility, setPracticeSecondary } from '../../packages/shared/combat/practice'
+import { resetRange, setPracticeAbility } from '../../packages/shared/combat/practice'
 import { snapshotPilot } from '../../packages/shared/combat/combat-snapshot'
 import type { ArenaInput } from '../../packages/shared/combat/combat-input'
 import { createHash } from 'node:crypto'
@@ -46,18 +47,18 @@ function command(tick: number): ArenaInput {
 }
 
 it('matches the pre-refactor practice range trace', () => {
-  const world = createCombatWorld(yardBoxes)
-  const arena = spawnPilot(world, pilotRangeSpawn, {}, pilotRangeTargets, true)
+  const world = createCombatWorld(yardBoxes, { targets: pilotRangeTargets })
+  const arena = spawnPilot(world, pilotRangeSpawn)
   const run = trace()
   try {
-    setPracticeSecondary(arena, 'launcher')
+    setSecondary(arena, 'launcher')
     setPracticeAbility(arena, 2, 'bouncePad')
     for (let tick = 1; tick <= 480; tick++) {
       if (tick === 301) resetRange(arena)
       stepPilot(arena, command(tick))
-      run.record(tick, [snapshotPilot(arena), arena.world.dummies.map(target => [target.position, target.velocity, target.health.snapshot()]), world.events.splice(0).map(({ event }) => event)])
+      run.record(tick, [snapshotPilot(arena), [...arena.world.dummies.values()].map(target => [target.position, target.velocity, target.health]), world.events.splice(0).map(({ event }) => event)])
     }
-  } finally { disposePilotWorld(arena) }
+  } finally { disposeCombatWorld(arena.world) }
   expect(run.checkpoints).toEqual([
     'e63b87b783fe70a1dce8ab08b1c04bd4847a71f632b0a30720ee7e9b6e95ec55',
     '6eb5d0521b0e8bc8b0c5d6312de430cf2e2987cc9052555778c077d03fd67336',

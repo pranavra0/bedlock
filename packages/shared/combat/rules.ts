@@ -25,51 +25,41 @@ export interface Damage {
   source: string
   target: string
   amount: number
-  damageType: 'ballistic' | 'true'
   delivery: 'weapon' | 'ability' | 'melee' | 'environment'
   headshot?: boolean
   heavy?: boolean
   point?: Vec3
 }
 
-export interface VitalsState {
+export interface Vitals {
   value: number
   max: number
   respawnAt: number
 }
 
-export class Vitals implements VitalsState {
-  value: number
-  respawnAt = 0
+export function createVitals(max = combatTuning.health): Vitals {
+  return { value: max, max, respawnAt: 0 }
+}
 
-  constructor(public max = combatTuning.health) { this.value = max }
+export function isDead(vitals: Vitals) { return vitals.value <= 0 }
 
-  get dead() { return this.value <= 0 }
-  snapshot(): VitalsState { return { value: this.value, max: this.max, respawnAt: this.respawnAt } }
-  restore(state: VitalsState) {
-    this.value = state.value
-    this.max = state.max
-    this.respawnAt = state.respawnAt
-  }
+export function resetVitals(vitals: Vitals) {
+  vitals.value = vitals.max
+  vitals.respawnAt = 0
+}
 
-  reset() {
-    this.value = this.max
-    this.respawnAt = 0
-  }
+export function resizeVitals(vitals: Vitals, max: number) {
+  if (!isDead(vitals)) vitals.value = Math.min(max, vitals.value + Math.max(0, max - vitals.max))
+  vitals.max = max
+}
 
-  resize(max: number) {
-    if (!this.dead) this.value = Math.min(max, this.value + Math.max(0, max - this.max))
-    this.max = max
-  }
+export function healVitals(vitals: Vitals, amount: number) {
+  if (!isDead(vitals)) vitals.value = Math.min(vitals.max, vitals.value + amount)
+}
 
-  heal(amount: number) {
-    if (!this.dead) this.value = Math.min(this.max, this.value + amount)
-  }
-
-  damage(damage: Damage, now: number) {
-    const amount = Math.min(this.value, Math.max(0, damage.amount))
-    this.value -= amount
-    if (amount && this.dead) this.respawnAt = now + ticks(combatTuning.respawnTime)
-    return amount
-  }
+export function damageVitals(vitals: Vitals, damage: number, now: number) {
+  const amount = Math.min(vitals.value, Math.max(0, damage))
+  vitals.value -= amount
+  if (amount && isDead(vitals)) vitals.respawnAt = now + ticks(combatTuning.respawnTime)
+  return amount
 }

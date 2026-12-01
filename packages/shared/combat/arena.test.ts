@@ -1,5 +1,6 @@
-import { disposePilotWorld, stepPilot, type Pilot } from './combatant'
-import { setPracticeSecondary } from './practice'
+import { setSecondary } from './weapons'
+import { stepPilot, disposeCombatWorld } from './world'
+import { type Pilot } from './combatant'
 import { snapshotPilot } from './combat-snapshot'
 import type { ArenaInput } from './combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
@@ -13,7 +14,7 @@ import type { TargetDefinition } from './targets'
 
 const arenas: Pilot[] = []
 beforeAll(async () => { await RAPIER.init() })
-afterEach(() => { for (const arena of arenas.splice(0)) disposePilotWorld(arena) })
+afterEach(() => { for (const arena of arenas.splice(0)) disposeCombatWorld(arena.world) })
 
 const floor: StageBox = { center: vec(0, -0.5), size: vec(150, 1, 150), tone: 'floor' }
 const wall: StageBox = { center: vec(0, 2, -4), size: vec(10, 4, 0.5), tone: 'wall' }
@@ -25,8 +26,8 @@ const idle: ArenaInput = {
 type Controls = { [K in keyof ArenaInput]?: Partial<ArenaInput[K]> }
 
 function yard(definitions: TargetDefinition[], stage = [floor], at = vec(0, 0.016)) {
-  const world = createCombatWorld(stage)
-  const arena = spawnPilot(world, at, {}, definitions, true)
+  const world = createCombatWorld(stage, { targets: definitions })
+  const arena = spawnPilot(world, at)
   arenas.push(arena)
   const step = (input: Controls = {}, count = 1) => {
     for (let i = 0; i < count; i++) stepPilot(arena, {
@@ -46,12 +47,12 @@ describe('fixed-tick combat', () => {
     expect(close.events()).toContainEqual(expect.objectContaining({ type: 'hit', headshot: true, amount: 12.15 }))
     const far = yard([target(-58)])
     far.step({ combat: { fire: true }, aim: { pitch: -0.005 } })
-    expect(far.arena.world.dummies[0].health.value).toBeGreaterThan(close.arena.world.dummies[0].health.value)
-    expect(far.arena.world.dummies[0].health.value).toBeLessThan(100)
+    expect(far.arena.world.dummies.get('post')!.health.value).toBeGreaterThan(close.arena.world.dummies.get('post')!.health.value)
+    expect(far.arena.world.dummies.get('post')!.health.value).toBeLessThan(100)
 
     const melee = yard([target(-1.8)], [floor, { ...wall, center: vec(0, 2, -0.9) }])
     melee.step({ combat: { meleePressed: true } })
-    expect(melee.arena.world.dummies[0].health.value).toBe(100)
+    expect(melee.arena.world.dummies.get('post')!.health.value).toBe(100)
   })
 
   it('telegraphs a patrolling training shot and checks arena cover', () => {
@@ -59,7 +60,7 @@ describe('fixed-tick combat', () => {
       patrol: { offset: vec(2, 0, 0), period: 4 } }
     const open = yard([drone])
     open.step({}, 46)
-    expect(open.arena.world.dummies[0].position.x).toBeGreaterThan(1)
+    expect(open.arena.world.dummies.get('drone')!.position.x).toBeGreaterThan(1)
     expect(open.events()).toContainEqual(expect.objectContaining({ type: 'telegraph', attack: 'rifle' }))
     open.step({}, 45)
     expect(open.arena.vitals.value).toBe(87)
@@ -72,7 +73,7 @@ describe('fixed-tick combat', () => {
   it('replays practice combat identically at different render rates', () => {
     const replay = (fps: number) => {
       const { arena, events, step } = yard(pilotRangeTargets, yardBoxes, pilotRangeSpawn)
-      setPracticeSecondary(arena, 'launcher')
+      setSecondary(arena, 'launcher')
       const clock = new FixedClock()
       for (let frame = 0; frame < fps * 5; frame++) clock.advance(1 / fps, () => {
         const now = arena.world.tick
@@ -82,7 +83,7 @@ describe('fixed-tick combat', () => {
           aim: { pitch: -0.07, ads: true },
         })
       })
-      return { state: snapshotPilot(arena), events: events(), enemies: arena.world.dummies.map(target => [target.position, target.health.value]) }
+      return { state: snapshotPilot(arena), events: events(), enemies: [...arena.world.dummies.values()].map(target => [target.position, target.health.value]) }
     }
     expect(replay(30)).toEqual(replay(144))
   })

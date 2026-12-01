@@ -1,3 +1,5 @@
+import { isDead } from "../../packages/shared/combat/rules"
+import { projectilesFor } from '../../packages/shared/combat/world'
 import { distanceToTerrain } from '../../packages/shared/combat/terrain'
 import { guarding, recovering } from '../../packages/shared/combat/status'
 import { mirrorBarrier, railEndpoint } from '../../packages/shared/combat/casting'
@@ -88,14 +90,14 @@ export class AbilityView {
     }
     const mirror = mirrorBarrier(arena)
     draw({ position: rendered, height: arena.movement.height,
-      abilities: arena.abilities.projectiles, gravity: arena.abilities.field, pad: arena.abilities.pad,
+      abilities: projectilesFor(arena).ability, gravity: arena.abilities.field, pad: arena.abilities.pad,
       mirror: mirror && { ...mirror, point: plus(mirror.point, minus(rendered, arena.movement.position)) },
-      rail: arena.vitals.dead ? undefined : arena.abilities.rail, mark: arena.abilities.mark,
+      rail: isDead(arena.vitals) ? undefined : arena.abilities.rail, mark: arena.abilities.mark,
       guarding: guarding(arena), recovering: recovering(arena), velocity: arena.movement.velocity, aim: arena.aim.input, tick: arena.world.tick, landing: arena.abilities.landing,
-      plunging: !arena.vitals.dead && arena.movement.rocket.plunge > 0 })
+      plunging: !isDead(arena.vitals) && arena.movement.rocket.plunge > 0 })
     for (const actor of actors) draw({ ...actor, tick: viewTick })
-    for (const target of arena.world.dummies) {
-      if (!target.health.dead && target.mark) this.drawAnchor(anchors++, target.position, 1.72, now, target.mark.at - arena.world.tick)
+    for (const target of arena.world.dummies.values()) {
+      if (!isDead(target.health) && target.mark) this.drawAnchor(anchors++, target.position, 1.72, now, target.mark.at - arena.world.tick)
     }
     this.hideExtra(this.projectiles, projectiles)
     this.hideExtra(this.wells, wells)

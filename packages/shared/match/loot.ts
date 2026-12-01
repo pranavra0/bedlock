@@ -1,3 +1,4 @@
+import { createVitals, healVitals, isDead, resizeVitals } from "../combat/rules"
 import RAPIER from '@dimforge/rapier3d-compat'
 import { vec, type Vec3, length, minus, plus } from '../movement/math'
 import type { Match, Operator } from './world'
@@ -6,7 +7,7 @@ import { coreAbilityIds, pilotAbilities, abilityIds } from '../../content/abilit
 import { pilotWeapons, secondaryWeapons } from '../../content/weapons/pilot'
 import { setSecondary, equipSecondary } from '../combat/weapons'
 import { equipAbility } from '../combat/casting'
-import { type Damage, ticks, Vitals, seconds } from '../combat/rules'
+import { type Damage, ticks, seconds } from '../combat/rules'
 import { finishBoss } from './boss'
 import { type LootContents, type ProgressEvent, supplyFlight } from './ffa'
 import { sluiceSeats, sluiceContains, sluiceSupplies } from '../../content/maps/sluice'
@@ -21,7 +22,7 @@ export const distance = (a: Vec3, b: Vec3) => length(minus(a, b))
 const groundDistance = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z)
 
 export function transact(match: Match, arena: Operator, request: ShopRequest) {
-  if (match.status !== 'live' || !arena.vitals.dead || arena.life.revision !== request.revision) return false
+  if (match.status !== 'live' || !isDead(arena.vitals) || arena.life.revision !== request.revision) return false
   const state = arena.progress
   if (request.ability && !match.solo?.experimentalAbilities && !coreAbilityIds.includes(request.ability)) return false
   const cost = request.weapon ? pilotWeapons[request.weapon].price : pilotAbilities[request.ability].price
@@ -59,7 +60,7 @@ export function died(match: Match, id: string, damage: Damage) {
   state.credits += match.rules.deathCredits
   const drop = Math.ceil(state.chips / 3)
   state.chips -= drop
-  victim.vitals.resize(match.rules.baseHealth + state.chips * match.rules.chipHealth)
+  resizeVitals(victim.vitals, match.rules.baseHealth + state.chips * match.rules.chipHealth)
   const at = victim.movement.position
   for (let index = 0; index < drop; index++) scatter(match, victim, at, { kind: 'chip', amount: 1 })
 }
@@ -98,7 +99,7 @@ export function collectLoot(match: Match) {
       const arena = players[(match.tick + index) % players.length]
       const { currentInput } = arena
       const at = arena.movement.position
-      if (arena.vitals.dead || pickup.owner === arena.id && match.tick < pickup.lockedUntil
+      if (isDead(arena.vitals) || pickup.owner === arena.id && match.tick < pickup.lockedUntil
         || distance(at, pickup.position) > match.rules.pickupRadius
         || !hasClearPath(arena, plus(at, vec(0, 0.5)), pickup.position)) continue
       const state = arena.progress
@@ -111,11 +112,11 @@ export function collectLoot(match: Match) {
       } else if (pickup.kind === 'chip') {
         if (state.chips >= match.rules.chipCap) continue
         state.chips = Math.min(match.rules.chipCap, state.chips + pickup.amount)
-        arena.vitals.resize(match.rules.baseHealth + state.chips * match.rules.chipHealth)
+        resizeVitals(arena.vitals, match.rules.baseHealth + state.chips * match.rules.chipHealth)
       } else if (pickup.kind === 'credits') state.credits += pickup.amount
       else {
         if (arena.vitals.value >= arena.vitals.max) continue
-        arena.vitals.heal(pickup.amount)
+        healVitals(arena.vitals, pickup.amount)
       }
       match.loot.delete(id)
       const event: ProgressEvent = pickup.kind === 'ability'
@@ -156,7 +157,7 @@ export function advanceSupplies(match: Match, tick: number) {
     if (delivery.releaseAt !== tick || supplyOverlapsPilot(match, delivery.release, 1.35, 2.2, 1.35)) continue
     const { id, ground, release } = delivery
     match.structures.set(id, {
-      id, shape: capsuleShape, center: capsuleCenter, position: release, health: new Vitals(match.rules.supplyHealth),
+      id, shape: capsuleShape, center: capsuleCenter, position: release, health: createVitals(match.rules.supplyHealth),
       ground, landAt: tick + ticks(match.rules.supplyDescent),
     })
     delivery.released = true
@@ -166,7 +167,7 @@ export function advanceSupplies(match: Match, tick: number) {
 function supplyOverlapsPilot(match: Match, point: Vec3, radius: number, below: number, above: number) {
   for (const arena of match.pilots.values()) {
     const position = arena.movement.position
-    if (!arena.vitals.dead && groundDistance(position, point) < radius
+    if (!isDead(arena.vitals) && groundDistance(position, point) < radius
       && position.y >= point.y - below && position.y <= point.y + above) return true
   }
   return false

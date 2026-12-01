@@ -1,3 +1,5 @@
+import { isDead } from "./rules"
+import { projectilesFor } from './world'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { rocketTuning, pilotWeapons } from '../../content/weapons/pilot'
 import { abilityIds, pilotAbilities } from '../../content/abilities/pilot'
@@ -33,13 +35,14 @@ const railNearShape = new RAPIER.Ball(pilotAbilities.rail.radius + 0.65)
 
 export function advanceProjectiles(entity: Pilot) {
   advanceField(entity)
-  if (entity.abilities.projectiles.length) {
-    entity.abilities.projectiles = entity.abilities.projectiles.filter(projectile => advanceAbilityProjectile(entity, projectile))
+  const projectiles = projectilesFor(entity)
+  if (projectiles.ability.length) {
+    projectiles.ability = projectiles.ability.filter(projectile => advanceAbilityProjectile(entity, projectile))
   }
-  if (entity.mechRockets.length) entity.mechRockets = entity.mechRockets.filter(rocket => advanceMechRocket(entity, rocket))
-  if (!entity.weapon.arsenal.projectiles.length) return
+  if (projectiles.mech.length) projectiles.mech = projectiles.mech.filter(rocket => advanceMechRocket(entity, rocket))
+  if (!projectiles.launcher.length) return
   const step = rocketTuning.speed * TICK
-  entity.weapon.arsenal.projectiles = entity.weapon.arsenal.projectiles.filter(rocket => {
+  projectiles.launcher = projectiles.launcher.filter(rocket => {
     const owner = projectileOwner(entity, rocket.owner)
     if (!owner) return !entity.world.authoritative
     const targets = combatTargets(owner).filter(target => canAffect(owner, target))
@@ -71,7 +74,7 @@ function projectileOwner(entity: Pilot, owner?: string) {
 
 export function projectileTerrain(entity: Pilot, projectile: Pick<PilotProjectile, 'position' | 'direction'>, shape: RAPIER.Shape, travel: number) {
   return entity.world.terrain.castShape(projectile.position, upright, projectile.direction, shape, 0, travel, true,
-    undefined, terrainQueries, entity.movement.collider)
+    undefined, terrainQueries, entity.movement.physics.collider)
 }
 
 export function projectileWall(entity: Pilot, projectile: Pick<PilotProjectile, 'position' | 'direction'>, shape: RAPIER.Shape, travel: number) {
@@ -81,7 +84,7 @@ export function projectileWall(entity: Pilot, projectile: Pick<PilotProjectile, 
 function projectileTargets(entity: Pilot, projectile: PilotProjectile, shape: RAPIER.Shape, targets: readonly CombatTarget[], limit: number, struck: readonly string[] = []) {
   const hits: { target: CombatTarget; time: number }[] = []
   for (const target of targets) {
-    if (target.health.dead || struck.includes(target.id)) continue
+    if (isDead(target.health) || struck.includes(target.id)) continue
     const time = sweepTarget(entity, shape, projectile.position, projectile.direction, target, limit)
     if (time !== undefined && time < limit) hits.push({ target, time })
   }
@@ -148,9 +151,9 @@ function advanceAbilityProjectile(entity: Pilot, projectile: AbilityProjectile) 
   for (const { target, time } of hits) {
     const point = plus(position, scale(direction, time))
     applyDamage(owner, { source: owner.id, target: target.id, point, amount: definition.damage,
-      damageType: 'true', delivery: 'ability' })
+      delivery: 'ability' })
     abilityCue(owner, ability, 'impact', point)
-    if (!target.health.dead) abilityImpulse(target, scale(direction, definition.push))
+    if (!isDead(target.health)) abilityImpulse(target, scale(direction, definition.push))
     stats.hits++
     projectile.hit = true
     projectile.struck.push(target.id)
@@ -169,7 +172,7 @@ function advanceAbilityProjectile(entity: Pilot, projectile: AbilityProjectile) 
     return true
   }
   const nearShape = ability === 'rail' ? railNearShape : bankNearShape
-  projectile.near ||= !projectile.hit && targets.some(target => !target.health.dead
+  projectile.near ||= !projectile.hit && targets.some(target => !isDead(target.health)
     && sweepTarget(entity, nearShape, position, direction, target, limit) !== undefined
     && visible(entity, position, target.strikeOrigin))
   projectile.position = plus(position, scale(direction, limit))
@@ -202,17 +205,17 @@ function rocketBlast(entity: Pilot, point: Vec3, targets: readonly CombatTarget[
   emitCombat(entity, { type: 'area', point, radius, authoritative: true })
   const center = chestPoint(entity)
   const self: CombatTarget = { id: entity.id, position: entity.movement.position, strikeOrigin: center, health: entity.vitals,
-    peer: entity, knockback: push => entity.movement.impulse(push) }
+    peer: entity }
   for (const target of [...targets, self]) {
     const hit = target === direct
     const offset = minus(target.strikeOrigin, point)
     const distance = length(offset)
-    if (target.health.dead || target !== self && !canAffect(entity, target) || !hit && (distance >= radius || !visible(entity, point, target.strikeOrigin))) continue
+    if (isDead(target.health) || target !== self && !canAffect(entity, target) || !hit && (distance >= radius || !visible(entity, point, target.strikeOrigin))) continue
     const strength = hit ? 1 : 1 - distance / radius
     applyDamage(entity, { source: entity.id, target: target.id, point: target.strikeOrigin,
       amount: pilotWeapons.launcher.damage * strength * (target === self ? selfScale : 1),
-      damageType: 'ballistic', delivery: 'weapon' })
-    if (!target.health.dead) abilityImpulse(target, scale(plus(unit(offset), vec(0, 0.42)), impulse * strength))
+      delivery: 'weapon' })
+    if (!isDead(target.health)) abilityImpulse(target, scale(plus(unit(offset), vec(0, 0.42)), impulse * strength))
   }
 }
 
