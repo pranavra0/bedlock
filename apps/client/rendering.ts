@@ -10,8 +10,7 @@ import { CelMaterial } from './environment/materials'
 import { animationClips, model, weaponModel } from './assets/models'
 
 const names = {
-  idle: 'Idle_Loop', run: 'Jog_Fwd_Loop', jump: 'Jump_Start', drift: 'Idle_Loop',
-  fall: 'NinjaJump_Idle_Loop', land: 'Jump_Land', boost: 'Jump_Loop',
+  idle: 'Idle_Loop', run: 'Jog_Fwd_Loop', jump: 'Jump_Start', air: 'Jump_Loop', land: 'Jump_Land',
   slash: 'Sword_Regular_A', slashAlt: 'Sword_Attack', plunge: 'Sword_Dash',
   impact: 'Hit_Chest', death: 'Death01',
 }
@@ -290,13 +289,13 @@ export class Runner {
     this.pilot.rotation.y = Math.PI
     for (const name of Object.keys(names) as Motion[]) {
       const source = clips.find(clip => clip.name === names[name])!
-      // The source jump clips bake both a ~90° pelvis pitch and a large pelvis
-      // translation into a rig whose gameplay position is physics authoritative.
-      // Those channels tip the body and move the rendered feet below the floor.
-      // Keep the limb animation; let gameplay control the pilot's position and lean.
-      const clipTracks = ['jump', 'drift', 'fall', 'boost'].includes(name)
-        ? source.tracks.filter(track => !/pelvis\.(?:quaternion|position)$/i.test(track.name)
-          && !/spine_0[1-3]\.quaternion$/i.test(track.name))
+      // Jump clip pelvis translation is authored root travel, which conflicts
+      // with physics positioning. Both aerial clips rotate the pelvis into a
+      // horizontal dive; preserve the authored spine and limb pose and let
+      // continuous velocity/thrust lean orient the body instead.
+      const clipTracks = ['jump', 'air'].includes(name)
+        ? source.tracks.filter(track => !/pelvis\.position$/i.test(track.name)
+          && !/pelvis\.quaternion$/i.test(track.name))
         : source.tracks
       const clip = new AnimationClip(`${source.name}:${name}`, source.duration, clipTracks)
       const action = this.mixer.clipAction(clip)
@@ -399,10 +398,8 @@ export class Runner {
     const travelTurn = running ? strafe * (reverse ? 0.57 : -0.68) : 0
     const motion: Motion = !alive ? 'death' : plunging ? 'plunge'
       : this.gestureFor && this.gesture ? this.gesture
-        : boosting ? 'boost'
-          : grounded ? this.grounded === false || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
-            : this.grounded && velocity.y > 1.2 || this.motion === 'jump' && this.blendFor > 0 ? 'jump'
-              : velocity.y > -3.8 ? 'drift' : 'fall'
+        : grounded ? this.grounded === false || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
+          : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air'
     if (plunging && this.motion !== 'plunge') this.trailFor = 0.22
     const targetRate = MathUtils.clamp(speed / 4.9, 0.42, 1.65) * (reverse ? -1 : 1)
     this.strideRate = MathUtils.damp(this.strideRate, targetRate, 15, elapsed)
@@ -414,8 +411,7 @@ export class Runner {
     this.body.position.copy(position)
     this.body.rotation.y = yaw + this.yawOffset
     const localThrustZ = -boost.x * Math.sin(yaw) - boost.z * Math.cos(yaw)
-    const airPitch = motion === 'jump' ? -0.10 : motion === 'boost' ? -0.12 - localThrustZ * 0.08
-      : motion === 'drift' ? 0.045 : motion === 'fall' ? 0.11 : 0
+    const airPitch = !grounded ? MathUtils.clamp(-velocity.y * 0.012 - localThrustZ * 0.08, -0.18, 0.18) : 0
     this.lean.rotation.x = MathUtils.damp(this.lean.rotation.x, alive
       ? plunging ? -0.31 : !grounded ? airPitch + MathUtils.clamp(this.localVelocity.z * 0.006, -0.055, 0.055)
         : MathUtils.clamp(this.localVelocity.z * 0.014, -0.13, 0.13) : 0, 9, elapsed)
@@ -514,10 +510,19 @@ export class Runner {
     if (motion !== this.motion) {
       const previous = this.motion && this.actions.get(this.motion)
       const fade = motion === 'death' || motion === 'slash' || motion === 'slashAlt' ? 0.065 : 0.12
+      // Cancel stale fades before starting the next transition. Keep the
+      // explicit fade pair here: crossFadeFrom uses a warp curve that can
+      // leave this rig's heavily keyed pelvis/spine tracks underweighted.
+      for (const candidate of this.actions.values()) {
+        candidate.stopFading()
+        if (candidate !== previous && candidate !== action) candidate.stop()
+      }
       action.reset().setEffectiveWeight(1).play()
       if (previous && previous !== action) {
         previous.fadeOut(fade)
         action.fadeIn(fade)
+      } else {
+        action.setEffectiveWeight(1)
       }
       if (motion === 'death') this.hitHold = 0
       if (motion === 'jump' || motion === 'land') this.blendFor = motion === 'jump' ? 0.22 : 0.21

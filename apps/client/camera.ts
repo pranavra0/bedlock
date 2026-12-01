@@ -11,6 +11,7 @@ export class FollowCamera {
   readonly view = new PerspectiveCamera(70, 1, 0.09, 300)
   fov = 70
   private readonly lookAt = new Vector3()
+  private readonly cameraForward = new Vector3()
   private meleeKick = 0
 
   confirmMelee() { this.meleeKick = 2.1 }
@@ -52,8 +53,10 @@ export class FollowCamera {
       return aim.direction
     }
     const aim = arena.aimRig.pose(m, position, input.sampleAim(), arena.recoil)
-    this.view.position.copy(aim.origin)
-    this.view.lookAt(this.lookAt.copy(aim.origin).add(aim.direction))
+    this.cameraForward.set(aim.direction.x, aim.direction.y, aim.direction.z)
+    const closer = arena.movement.cameraDistance(aim.origin, this.cameraForward, 0.55 * (1 - arena.aimRig.ads))
+    this.view.position.copy(aim.origin).addScaledVector(this.cameraForward, closer)
+    this.view.lookAt(this.lookAt.copy(aim.origin).add(this.cameraForward))
 
     const ads = arena.aimRig.ads
     const boost = MathUtils.clamp((length(flat(m.velocity)) - 7) * 0.58, 0, 7)
