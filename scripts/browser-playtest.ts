@@ -1,3 +1,4 @@
+import { createMatch, type Match } from '../packages/shared/match/world'
 import { environmentDamage } from '../packages/shared/combat/damage'
 import { equipAbility } from '../packages/shared/combat/casting'
 import assert from 'node:assert/strict'
@@ -11,59 +12,47 @@ import { WebSocketTransport } from '@colyseus/ws-transport'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { chromium, type Page } from 'playwright'
 import { createServer as createVite } from 'vite'
-import { PilotFfa } from '../apps/server/ffa'
 import { PilotRoom } from '../apps/server/room'
 import { facingOf } from '../packages/shared/combat/aim'
 import { FFA_ROOM, ffaRules } from '../packages/shared/match/ffa'
 import { encodeInput, type MatchSnapshot } from '../packages/shared/match/protocol'
 import { minus, plus, unit, vec } from '../packages/shared/movement/math'
 
-class TestRound extends PilotFfa {
+let testRound!: Match
+class TestRoom extends PilotRoom {
   private placed = false
 
-  protected override beforeStep() {
-    super.beforeStep()
-    if (this.status !== 'live' || this.placed) return
+  protected override createMatch() {
+    testRound = createMatch({ ...ffaRules, countdown: 1, duration: 36, transition: 1.5, bossDuration: 5, supplyInterval: 7,
+      supplyDescent: 1.2, supplyHealth: 25, supplyChipsMin: 4, supplyChipsMax: 4 }, undefined, 1, 47)
+    return testRound
+  }
+
+  protected override stepMatch() {
+    super.stepMatch()
+    if (this.session.status !== 'live' || this.placed) return
     this.placed = true
     // Place the browser and seven peers on the south apron for the visual profile.
     const marks = [vec(0, 0.018, 29), vec(-5.8, 0.018, 21), vec(-3.5, 0.018, 22.5), vec(-1.7, 0.018, 24),
       vec(0.9, 0.018, 22.4), vec(2.9, 0.018, 23.6), vec(5.1, 0.018, 22.5), vec(7.1, 0.018, 21)]
-    for (const { arena, seat } of this.operators.values()) {
-      arena.movement.reset(marks[seat])
-      if (seat === 0) {
+    for (const arena of this.session.pilots.values()) {
+      arena.movement.reset(marks[arena.seat])
+      if (arena.seat === 0) {
         equipAbility(arena, 'knockdown')
         equipAbility(arena, 'mirror')
       }
     }
   }
-
-  placeAt(id: string, position: ReturnType<typeof vec>) {
-    this.operators.get(id)!.arena.movement.reset(position)
-  }
-
-  directionFor(id: string, point: ReturnType<typeof vec>) {
-    const { arena } = this.operators.get(id)!
-    const { origin } = arena.aim.rig.pose(arena.movement, arena.movement.position, arena.aim.input, arena.aim.recoil)
-    return unit(minus(point, origin))
-  }
-
-  hasSecondary(id: string) {
-    return Boolean(this.operators.get(id)!.arena.weapon.arsenal.secondary)
-  }
-
-  forceFall(seat: number) {
-    const player = [...this.operators.values()].find(actor => actor.seat === seat)!
-    environmentDamage(player.arena, 'fall', 250)
-  }
 }
 
-let testRound!: TestRound
-class TestRoom extends PilotRoom {
-  protected override createMatch() {
-    testRound = new TestRound({ ...ffaRules, countdown: 1, duration: 36, transition: 1.5, bossDuration: 5, supplyInterval: 7,
-      supplyDescent: 1.2, supplyHealth: 25, supplyChipsMin: 4, supplyChipsMax: 4 }, undefined, 1, 47)
-    return testRound
-  }
+function placeAt(id: string, position: ReturnType<typeof vec>) {
+  testRound.pilots.get(id)!.movement.reset(position)
+}
+
+function directionFor(id: string, point: ReturnType<typeof vec>) {
+  const arena = testRound.pilots.get(id)!
+  const { origin } = arena.aim.rig.pose(arena.movement, arena.movement.position, arena.aim.input, arena.aim.recoil)
+  return unit(minus(point, origin))
 }
 
 interface Peer {
@@ -353,8 +342,8 @@ try {
   const attacker = peers[0]
   const facing = facingOf(parryTarget.aim.yaw)
   const guardPosition = vec(0, 0.018, 29)
-  testRound.placeAt(browserId, guardPosition)
-  testRound.placeAt(attacker.room.sessionId, plus(guardPosition, vec(facing.x * 2.15, 0, facing.z * 2.15)))
+  placeAt(browserId, guardPosition)
+  placeAt(attacker.room.sessionId, plus(guardPosition, vec(facing.x * 2.15, 0, facing.z * 2.15)))
   await page.keyboard.press('q')
   await until(() => attacker.snapshot?.operators.some(actor => actor.id === browserId && actor.guarding))
   send(attacker, parryTarget.aim.yaw + Math.PI, 0, vec(), false, false, true)
@@ -393,11 +382,11 @@ try {
   const supplier = peers[0]
   const supply = await until(() => supplier.snapshot?.ffa.supplies.find(item => item.height === 0))
   const shooter = supplier.room.sessionId
-  testRound.placeAt(shooter, plus(supply.position, vec(0, 0.02, 3.5)))
-  testRound.placeAt(browserId, plus(supply.position, vec(0, 0.02, 5.2)))
+  placeAt(shooter, plus(supply.position, vec(0, 0.02, 3.5)))
+  placeAt(browserId, plus(supply.position, vec(0, 0.02, 5.2)))
   const point = plus(supply.position, vec(0, 0.66))
   const shoot = setInterval(() => {
-    const direction = testRound.directionFor(shooter, point)
+    const direction = directionFor(shooter, point)
     send(supplier, Math.atan2(-direction.x, -direction.z), Math.asin(direction.y), vec(), true)
   }, 20)
   await capture(page, 'supply-capsule')
@@ -406,7 +395,7 @@ try {
   const duplicate = await until(() => peers[1].received.get(broken.tick))
   assert.deepEqual(broken.ffa, duplicate.ffa)
   assert.deepEqual(broken.operators, duplicate.operators)
-  testRound.placeAt(browserId, chip.position)
+  placeAt(browserId, chip.position)
   await waitText(page, '#pilot-rank', 'chips ·')
   await page.waitForFunction(() => Number(document.querySelector('#health-number')?.textContent?.split('/')[1]) > 100)
   const progressed = await until(() => supplier.snapshot?.ffa.ranking.find(row => row.id === browserId && row.chips > 0))
@@ -416,10 +405,10 @@ try {
   if ((await page.locator('#pilot-weapon').innerText()).includes(' · E ')) {
     await page.keyboard.press('g')
     await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent === 'Rifle')
-    await until(() => !testRound.hasSecondary(browserId))
-    testRound.placeAt(browserId, plus(chip.position, vec(0, 0.018, 6)))
+    await until(() => !testRound.pilots.get(browserId)!.weapon.arsenal.secondary)
+    placeAt(browserId, plus(chip.position, vec(0, 0.018, 6)))
   }
-  testRound.forceFall(0)
+  environmentDamage(testRound.pilots.get(browserId)!, 'fall', 250)
   await page.locator('#death-weapons button:enabled').first().waitFor()
   await waitText(page, '#respawn-time', 'Fall')
   await capture(page, 'death-shop')

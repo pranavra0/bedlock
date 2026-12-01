@@ -1,3 +1,7 @@
+import { disposeMatch, joinMatch, leaveMatch, startSolo, stepMatch, createMatch } from '../../packages/shared/match/world'
+import { matchSnapshots } from '../../packages/shared/match/snapshots'
+import { queueInput, queuePurchase } from '../../packages/shared/match/commands'
+import { setReady } from '../../packages/shared/match/round'
 import { abilityRemaining, equipAbility } from '../../packages/shared/combat/casting'
 import { disposePilotWorld, stepPilot } from '../../packages/shared/combat/combatant'
 import { environmentDamage } from '../../packages/shared/combat/damage'
@@ -13,48 +17,52 @@ import { createCombatWorld, spawnPilot } from '../../packages/shared/combat/worl
 import { ffaRules } from '../../packages/shared/match/ffa'
 import { minus, plus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { decodeInput, encodeInput, MAX_REWIND_TICKS } from '../../packages/shared/match/protocol'
-import { PilotFfa } from './ffa'
 
-class TestMatch extends PilotFfa {
-  arena(id: string) { return this.operators.get(id)!.arena }
-  advance(ticks: number) { for (let index = 0; index < ticks; index++) this.step() }
-  self(id = 'a') { return this.snapshots().get(id)! }
-  sequence = 0
+function testMatch(...options: Parameters<typeof createMatch>) {
+  const session = createMatch(...options)
+  let sequence = 0
+  return Object.assign(session, {
+    arena(id: string) { return session.pilots.get(id)! },
+    advance(ticks: number) { for (let index = 0; index < ticks; index++) stepMatch(session) },
+    self(id = 'a') { return matchSnapshots(session).get(id)! },
 
-  act(id: string, combat: Partial<ArenaInput['combat']> = {}, direction?: Vec3, viewTick = 0) {
-    const arena = this.arena(id)
-    const aim = direction ? { yaw: Math.atan2(-direction.x, -direction.z), pitch: Math.asin(direction.y) - arena.aim.recoil,
-      ads: true, shoulder: 1 } : arena.aim.input
-    return this.input(id, encodeInput(++this.sequence, viewTick, {
-      aim,
-      movement: { wish: vec(), facing: vec(0, 0, -1), jump: false, crouch: false },
-      combat: { fire: false, reload: false, melee: false, meleePressed: false, ...combat },
-    }, true, arena.life.revision))
-  }
+    act(id: string, combat: Partial<ArenaInput['combat']> = {}, direction?: Vec3, viewTick = 0) {
+      const arena = this.arena(id)
+      const aim = direction ? { yaw: Math.atan2(-direction.x, -direction.z), pitch: Math.asin(direction.y) - arena.aim.recoil,
+        ads: true, shoulder: 1 } : arena.aim.input
+      return queueInput(session, id, encodeInput(++sequence, viewTick, {
+        aim,
+        movement: { wish: vec(), facing: vec(0, 0, -1), jump: false, crouch: false },
+        combat: { fire: false, reload: false, melee: false, meleePressed: false, ...combat },
+      }, true, arena.life.revision))
+    },
 
-  execute(killer: string, victim: string) {
-    const attacker = this.arena(killer)
-    const target = this.arena(victim)
-    attacker.movement.reset(vec(1, 0.018, 13))
-    target.movement.reset(vec(1, 0.018, 11.5))
-    target.vitals.value = 1
-    target.life.protectedUntil = 0
-    this.act(killer, { meleePressed: true }, vec(0, 0, -1))
-    this.step()
-    expect(target.vitals.dead).toBe(true)
-  }
+    execute(killer: string, victim: string) {
+      const attacker = this.arena(killer)
+      const target = this.arena(victim)
+      attacker.movement.reset(vec(1, 0.018, 13))
+      target.movement.reset(vec(1, 0.018, 11.5))
+      target.vitals.value = 1
+      target.life.protectedUntil = 0
+      this.act(killer, { meleePressed: true }, vec(0, 0, -1))
+      stepMatch(session)
+      expect(target.vitals.dead).toBe(true)
+    }
+  })
 }
+
+type TestMatch = ReturnType<typeof testMatch>
 
 const sessions: TestMatch[] = []
 beforeAll(async () => { await RAPIER.init() })
-afterEach(() => { for (const session of sessions.splice(0)) session.dispose() })
+afterEach(() => { for (const session of sessions.splice(0)) disposeMatch(session) })
 
 function match(rules: Partial<typeof ffaRules> = {}, ids = ['a', 'b']) {
-  const session = new TestMatch({ ...ffaRules, countdown: 0, ...rules }, undefined, 1, 47)
+  const session = testMatch({ ...ffaRules, countdown: 0, ...rules }, undefined, 1, 47)
   sessions.push(session)
-  for (const id of ids) session.join(id)
-  for (const id of ids) session.ready(id, true)
-  session.step()
+  for (const id of ids) joinMatch(session, id)
+  for (const id of ids) setReady(session, id, true)
+  stepMatch(session)
   return session
 }
 
@@ -70,7 +78,7 @@ function openSupply(session: TestMatch) {
   for (let index = 0; index < 35; index++) {
     const { origin } = attacker.aim.rig.pose(attacker.movement, attacker.movement.position, attacker.aim.input, attacker.aim.recoil)
     session.act('a', { fire: true }, unit(minus(plus(ground, vec(0, 0.65)), origin)))
-    session.step()
+    stepMatch(session)
   }
   return session.self()
 }
@@ -82,7 +90,7 @@ it('shows the inbound ship before registering its capsule and releases at the sa
   expect(inbound).toMatchObject({ time: -0.5, released: false })
   expect(session.self().ffa.supplies).toHaveLength(0)
   session.advance(30)
-  const views = session.snapshots()
+  const views = matchSnapshots(session)
   const release = views.get('a')!.ffa
   expect(release.deliveries).toEqual([{ ...inbound, time: 0, released: true }])
   expect(release.supplies).toMatchObject([{ id: inbound.id, position: inbound.release, height: ffaRules.supplyHeight }])
@@ -97,7 +105,7 @@ it('keeps the cargo aboard if a pilot enters the release point during approach',
   session.advance(59)
   const inbound = session.self().ffa.deliveries[0]
   session.arena('a').movement.reset(inbound.release)
-  session.step()
+  stepMatch(session)
   const state = session.self().ffa
   expect(state.supplies).toHaveLength(0)
   expect(state.deliveries).toEqual([{ ...inbound, time: 0 }])
@@ -115,7 +123,7 @@ it('breaks a descending capsule with pilot weapons and awards contested chips on
   session.arena('a').vitals.value = 45
   session.arena('a').movement.reset(location)
   session.arena('b').movement.reset(location)
-  session.step()
+  stepMatch(session)
   const state = session.self()
   const collected = state.ffa.ranking.reduce((total, entry) => total + entry.chips, 0)
   expect(collected).toBe(4 - state.ffa.pickups.filter(item => item.kind === 'chip').length)
@@ -157,10 +165,10 @@ it('drops labeled abilities alongside guns and requires a swap command for a ful
   const loadout = abilityIds.filter(ability => ability !== pickup.ability)
   a.abilities.slots = [loadout[0], loadout[1], loadout[2], loadout[3]]
   a.movement.reset(pickup.position)
-  session.step()
+  stepMatch(session)
   expect(session.self().ffa.pickups.some(item => item.id === pickup.id)).toBe(true)
   expect(session.act('a', { abilitySlot: 2, replaceAbility: true })).toBe(true)
-  session.step()
+  stepMatch(session)
   expect(a.abilities.slots).toEqual([loadout[0], loadout[1], pickup.ability, loadout[3]])
   expect(a.weapon.arsenal.secondary?.weapon).toBe('precision')
   expect(session.self().progression).toContainEqual(expect.objectContaining({ type: 'pickup', kind: 'ability', ability: pickup.ability }))
@@ -173,10 +181,10 @@ it('buys abilities into empty slots during respawn and respects cooldowns, dupli
   a.abilities.readyAt.rift = session.tick + 240
   environmentDamage(a, 'fall', 100)
   const revision = a.life.revision
-  expect(session.shop('a', { id: 1, revision, ability: 'rift', slot: 4 })).toBe(false)
-  expect(session.shop('a', { id: 1, revision, ability: 'rift', slot: 0 })).toBe(true)
-  expect(session.shop('a', { id: 2, revision, ability: 'rift', slot: 1 })).toBe(true)
-  session.step()
+  expect(queuePurchase(session, 'a', { id: 1, revision, ability: 'rift', slot: 4 })).toBe(false)
+  expect(queuePurchase(session, 'a', { id: 1, revision, ability: 'rift', slot: 0 })).toBe(true)
+  expect(queuePurchase(session, 'a', { id: 2, revision, ability: 'rift', slot: 1 })).toBe(true)
+  stepMatch(session)
   const state = session.self()
   expect(state.shop).toEqual([{ id: 1, ok: true }, { id: 2, ok: false }])
   expect(state.credits).toBe(525 - pilotAbilities.rift.price)
@@ -192,10 +200,10 @@ it('uses death stipends, capped streak and bounty rewards, and validates shop re
   const session = match({ respawn: 0.15, supplyInterval: 1000 })
   const a = session.arena('a')
   const b = session.arena('b')
-  expect(session.shop('a', { id: 1, revision: a.life.revision, weapon: 'smg' })).toBe(false)
+  expect(queuePurchase(session, 'a', { id: 1, revision: a.life.revision, weapon: 'smg' })).toBe(false)
   for (let kill = 1; kill <= 7; kill++) {
     session.execute('a', 'b')
-    const state = session.snapshots()
+    const state = matchSnapshots(session)
     const aView = state.get('a')!
     const bView = state.get('b')!
     expect(aView.ffa.ranking[0]).toMatchObject({ id: 'a', streak: kill, bounty: kill >= 3 ? Math.min(100, kill * 20) : 0 })
@@ -203,13 +211,13 @@ it('uses death stipends, capped streak and bounty rewards, and validates shop re
     expect(aView.ffa).toEqual(bView.ffa)
     if (kill === 1) {
       const request = { id: 1, revision: b.life.revision, weapon: 'smg' }
-      expect(session.shop('b', { ...request, weapon: 'rifle' })).toBe(false)
-      expect(session.shop('b', { ...request, revision: b.life.revision - 1 })).toBe(false)
-      expect(session.shop('b', request)).toBe(true)
-      expect(session.shop('b', request)).toBe(false)
-      expect(session.shop('b', { ...request, id: 2, weapon: 'launcher' })).toBe(true)
+      expect(queuePurchase(session, 'b', { ...request, weapon: 'rifle' })).toBe(false)
+      expect(queuePurchase(session, 'b', { ...request, revision: b.life.revision - 1 })).toBe(false)
+      expect(queuePurchase(session, 'b', request)).toBe(true)
+      expect(queuePurchase(session, 'b', request)).toBe(false)
+      expect(queuePurchase(session, 'b', { ...request, id: 2, weapon: 'launcher' })).toBe(true)
       const deadline = b.vitals.respawnAt
-      session.step()
+      stepMatch(session)
       expect(b.vitals.respawnAt).toBe(deadline)
       expect(session.self('b').shop).toEqual([{ id: 1, ok: true }, { id: 2, ok: false }])
     }
@@ -218,7 +226,7 @@ it('uses death stipends, capped streak and bounty rewards, and validates shop re
   expect(session.self().credits).toBe(100 + 350 + 250)
   expect(b.weapon.arsenal.secondary?.weapon).toBe('smg')
   session.execute('b', 'a')
-  const snapshots = session.snapshots()
+  const snapshots = matchSnapshots(session)
   expect(snapshots.get('a')!.credits).toBe(725)
   expect(snapshots.get('b')!.credits).toBe(315)
   expect(snapshots.get('a')!.ffa.ranking.find(entry => entry.id === 'a')).toMatchObject({ streak: 0, bounty: 0 })
@@ -233,14 +241,14 @@ it('handles deliberate weapon drops, rejects stale input and preserves an occupi
   equipSecondary(b, 'shotgun')
   b.movement.reset(vec(10, 0.018, 13))
   session.act('a', { dropWeapon: true })
-  session.step()
+  stepMatch(session)
   const dropped = session.self().ffa.pickups[0]
   expect(dropped).toMatchObject({ kind: 'weapon', weapon: 'smg' })
   expect(a.weapon.arsenal.secondary).toBeUndefined()
   expect(b.weapon.arsenal.secondary?.weapon).toBe('shotgun')
   setSecondary(b)
   b.movement.reset(dropped.position)
-  session.step()
+  stepMatch(session)
   expect(b.weapon.arsenal.secondary?.weapon).toBe('smg')
   const revision = a.life.revision
   const stale = encodeInput(100, 0, {
@@ -249,11 +257,11 @@ it('handles deliberate weapon drops, rejects stale input and preserves an occupi
     aim: a.aim.input,
   }, true, revision)
   environmentDamage(a, 'fall', 100)
-  expect(session.input('a', stale)).toBe(false)
+  expect(queueInput(session, 'a', stale)).toBe(false)
   session.advance(5)
   expect(a.life.revision).toBeGreaterThan(revision)
-  expect(session.input('a', stale)).toBe(false)
-  expect(session.input('a', { ...stale, revision: a.life.revision })).toBe(true)
+  expect(queueInput(session, 'a', stale)).toBe(false)
+  expect(queueInput(session, 'a', { ...stale, revision: a.life.revision })).toBe(true)
 })
 
 it('selects the chip leader even while dead, clears combat, and starts a fresh rematch', () => {
@@ -263,7 +271,7 @@ it('selects the chip leader even while dead, clears combat, and starts a fresh r
   const chip = opened.ffa.pickups.find(item => item.kind === 'chip')!
   const a = session.arena('a')
   a.movement.reset(chip.position)
-  session.step()
+  stepMatch(session)
   expect(session.self().ffa.ranking[0].chips).toBeGreaterThan(1)
   equipSecondary(a, 'launcher')
   session.arena('b').life.kills = 99
@@ -276,12 +284,12 @@ it('selects the chip leader even while dead, clears combat, and starts a fresh r
   expect(selecting.self.arsenal.projectiles).toHaveLength(0)
   expect(selecting.self.vitals.value).toBe(selecting.ffa.bossMaxHealth)
   expect(selecting.self.role).toBe('mech')
-  expect(session.shop('a', { id: 1, revision, weapon: 'smg' })).toBe(false)
+  expect(queuePurchase(session, 'a', { id: 1, revision, weapon: 'smg' })).toBe(false)
   session.advance(25)
   expect(session.self().ffa.status).toBe('finished')
-  session.ready('a', true)
-  session.ready('b', true)
-  session.step()
+  setReady(session, 'a', true)
+  setReady(session, 'b', true)
+  stepMatch(session)
   const reset = session.self()
   expect(reset.ffa).toMatchObject({ round: 2, status: 'live', candidate: null })
   expect(reset.ffa.ranking.every(row => !row.chips && !row.kills && !row.deaths && !row.bounty)).toBe(true)
@@ -300,7 +308,7 @@ it('breaks exact ties reproducibly and replaces a disconnected nominee during se
   const first = a.self().ffa.ranking
   expect(first).toEqual(b.self().ffa.ranking)
   expect(a.self().ffa.candidate).toBe(first[0].id)
-  a.leave(first[0].id)
+  leaveMatch(a, first[0].id)
   expect(a.self(first[1].id).ffa.candidate).toBe(first[1].id)
 })
 
@@ -318,17 +326,17 @@ it('acknowledges only simulated commands and replays the same pilot snapshots cl
   }
   const first = encodeInput(1, 0, control, true, arena.life.revision)
   try {
-    expect(session.input('a', { ...first, moveX: Infinity })).toBe(false)
-    expect(session.input('a', { ...first, position: vec(999, 999, 999), ammo: -1 })).toBe(true)
-    expect(session.input('a', first)).toBe(false)
+    expect(queueInput(session, 'a', { ...first, moveX: Infinity })).toBe(false)
+    expect(queueInput(session, 'a', { ...first, position: vec(999, 999, 999), ammo: -1 })).toBe(true)
+    expect(queueInput(session, 'a', first)).toBe(false)
     expect(session.self().ack).toBe(0)
-    session.step()
+    stepMatch(session)
     stepPilot(local, decodeInput(first))
     for (let sequence = 2; sequence <= 26; sequence++) {
       const command = encodeInput(sequence, 0, { ...control,
         movement: { ...control.movement, jump: false, boost: sequence < 19 } }, true, arena.life.revision)
-      expect(session.input('a', command)).toBe(true)
-      session.step()
+      expect(queueInput(session, 'a', command)).toBe(true)
+      stepMatch(session)
       stepPilot(local, decodeInput(command))
     }
     const confirmed = session.self()
@@ -345,16 +353,16 @@ it('rewinds recent target poses and rejects shots into a previous life', () => {
     const b = session.arena('b')
     a.movement.reset(vec(0, 0.018, 30))
     b.movement.reset(vec(0.67, 0.018, 23))
-    session.step()
+    stepMatch(session)
     const viewTick = session.tick
     if (respawn) {
       environmentDamage(b, 'fall', 100)
-      session.step()
+      stepMatch(session)
       b.life.protectedUntil = 0
     } else b.movement.impulse(vec(35))
     session.advance(age)
     session.act('a', { fire: true }, vec(0, 0, -1), useRewind ? viewTick : 0)
-    session.step()
+    stepMatch(session)
     return session.self('b').self.vitals.value
   }
   expect(shot(false, 4)).toBe(100)
@@ -366,9 +374,9 @@ it('rewinds recent target poses and rejects shots into a previous life', () => {
 it('runs seven competing bots with real fights, capsule loot and purchased weapons', () => {
   const botAbilities = new Set<string>()
   for (const [seed, difficulty] of [[37, 'Easy'], [44, 'Normal'], [79, 'Hard']] as const) {
-    const session = new TestMatch({ ...ffaRules, duration: 90, transition: 0.1, bossDuration: 3 }, { seed, difficulty, bots: 7 })
+    const session = testMatch({ ...ffaRules, duration: 90, transition: 0.1, bossDuration: 3 }, { seed, difficulty, bots: 7 })
     sessions.push(session)
-    session.startSolo('inactive')
+    startSolo(session, 'inactive')
     session.debugBots = true
     session.advance(5660)
     const { ffa: end, events } = session.self('inactive')
@@ -410,7 +418,7 @@ it('transforms the ranked pilot, scales boss health, and freezes progression in 
   expect(abilityRemaining(pilot, 'kickback')).toBe(0)
   expect(pilot.defense.guard.readyAt).toBe(0)
   expect(pilot.abilities.mark).toBeUndefined()
-  expect(session.shop('b', { id: 1, revision: session.arena('b').life.revision, weapon: 'smg' })).toBe(false)
+  expect(queuePurchase(session, 'b', { id: 1, revision: session.arena('b').life.revision, weapon: 'smg' })).toBe(false)
   expect(session.arena('b').vitals.value).toBe(session.arena('b').vitals.max)
 })
 
@@ -426,14 +434,14 @@ it('prevents friendly damage among pilots and awards boss damage to the assault 
   c.movement.reset(vec(0, 0.018, 18.5))
   c.life.protectedUntil = 0
   session.act('b', { meleePressed: true }, vec(0, 0, -1))
-  session.step()
+  stepMatch(session)
   expect(c.vitals.value).toBe(100)
 
   a.movement.reset(vec(0, 0.018, 18))
   b.movement.reset(vec(0, 0.018, 20))
   a.life.protectedUntil = 0
   session.act('b', { fire: true }, vec(0, 0.15, -1))
-  session.step()
+  stepMatch(session)
   expect(a.vitals.value).toBeLessThan(a.vitals.max)
   const result = session.self('b').ffa
   expect(result.bossDamage.b).toBeGreaterThan(0)
@@ -453,16 +461,16 @@ it('ends on boss timeout or destruction and preserves a disconnected mech as an 
   destroyed.arena('a').movement.reset(vec(0, 0.018, 18.5))
   destroyed.arena('a').life.protectedUntil = 0
   destroyed.act('b', { meleePressed: true }, vec(0, 0, -1))
-  destroyed.step()
+  stepMatch(destroyed)
   expect(destroyed.self().ffa.result?.winner).toBe('pilots')
 
   const takeover = match({ duration: 0.05, transition: 0.05, bossDuration: 5, supplyInterval: 1000 })
   takeover.arena('a').life.kills = 7
   takeover.advance(8)
-  takeover.leave('a')
+  leaveMatch(takeover, 'a')
   expect(takeover.self('b').ffa).toMatchObject({ status: 'boss', candidate: 'a' })
   expect(takeover.debugBots).toBe(false)
-  takeover.step()
+  stepMatch(takeover)
   expect(takeover.self('b').operators.find(player => player.id === 'a')?.role).toBe('mech')
 })
 
@@ -479,12 +487,12 @@ it('respawns pilots during the boss phase and removes a disconnected mech from t
   expect(pilot.role).toBe('pilot')
   expect(pilot.vitals.value).toBe(pilot.vitals.max)
 
-  session.leave('a')
+  leaveMatch(session, 'a')
   session.advance(20)
   expect(session.self('b').ffa.status).toBe('finished')
-  session.ready('b', true)
-  session.ready('c', true)
-  session.step()
+  setReady(session, 'b', true)
+  setReady(session, 'c', true)
+  stepMatch(session)
   expect(session.self('b').ffa.round).toBe(2)
   expect(session.self('b').operators.map(operator => operator.id)).toEqual(['b', 'c'])
 })
@@ -506,7 +514,7 @@ it('lets a full Knockdown team contest the mech and preserves a movement window 
     const direction = unit(minus(vec(0, 3.5, 16), origin))
     session.act(id, { abilitySlot: 2, abilityTarget: 'a' }, direction)
   }
-  session.step()
+  stepMatch(session)
   expect(mech.abilities.mark).toBeDefined()
   expect(pilots.filter(id => abilityRemaining(session.arena(id), 'knockdown') > 0)).toHaveLength(1)
   const impact = mech.abilities.mark!.at
@@ -516,7 +524,7 @@ it('lets a full Knockdown team contest the mech and preserves a movement window 
   expect(propulsionScale(mech)).toBe(1)
   expect(knockdownAvailableAt(mech)).toBeGreaterThan(session.tick + 50)
   expect(session.act('a', { fire: true }, vec(0, 0, 1))).toBe(true)
-  session.step()
+  stepMatch(session)
   expect(session.self().events).toContainEqual(expect.objectContaining({ owner: 'a',
     event: expect.objectContaining({ type: 'shot' }) }))
 })

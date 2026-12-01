@@ -1,3 +1,5 @@
+import { isMatch } from '../match/world'
+import { scatter } from '../match/loot'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { swordTuning, pilotWeapons, type SecondaryWeapon } from '../../content/weapons/pilot'
 import { type Pilot, chestPoint, emitCombat, type SwordSwing } from './combatant'
@@ -8,7 +10,7 @@ import { parryTuning } from './recovery'
 import { guarding, receiveImpulse } from './status'
 import { facingOf } from './aim'
 import type { CombatInput } from './combat-input'
-import { combatTargets, type CombatTarget, sweepTarget, abilityImpulse, traceShot } from './hitboxes'
+import { canAffect, combatTargets, type CombatTarget, sweepTarget, abilityImpulse, traceShot } from './hitboxes'
 import { visible, wallDistance, cut } from './terrain'
 import { upright } from './targets'
 import { terrainQueries } from '../physics/stage'
@@ -122,7 +124,9 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: P
     arsenal.secondary = undefined
     arsenal.active = 'primary'
     arsenal.switchUntil = now + ticks(0.2)
-    entity.options.dropWeapon?.(weapon, entity.movement.position)
+    if (isMatch(entity.world)) {
+      scatter(entity.world, entity.world.pilots.get(entity.id)!, entity.movement.position, { kind: 'weapon', weapon }, entity.id)
+    }
   } else if (input.switchWeapon) switchSlot(arsenal, now)
   slot = activeSlot(arsenal)
   // Slashes and melee windup can overlap gunfire. A heavy lunge briefly owns
@@ -151,8 +155,7 @@ export function collectMelee(entity: Pilot) {
   const reach = swing.heavy ? swordTuning.heavyReach : swordTuning.reach
   const targets = combatTargets(entity).filter(target => !target.health.dead && !swing.struck.includes(target.id)
     && length(flat(minus(target.position, origin))) <= reach + (target.mech ? 2.6 : 0.85)
-    && (!target.peer || entity.world.tick >= target.peer.life.protectedUntil)
-    && (!entity.options.canDamage || entity.options.canDamage(entity.id, target.id))
+    && canAffect(entity, target)
     && visible(entity, origin, target.strikeOrigin))
   let direction = swing.direction
   let best = 0.91

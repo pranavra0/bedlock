@@ -1,6 +1,9 @@
+import { allowDamage } from '../match/round'
+import { isMatch } from '../match/world'
+import { rewindPose } from '../match/commands'
 import { type Vec3, vec, plus } from '../movement/math'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { Vitals, type Damage, clamp } from './rules'
+import { Vitals, clamp } from './rules'
 import { type Pilot, otherPilots } from './combatant'
 import { receiveImpulse } from './status'
 import { upright, targetZones, targetHitboxes } from './targets'
@@ -25,7 +28,6 @@ export interface StructureTarget {
   center: Vec3
   shape: RAPIER.Shape
   health: Vitals
-  damaged(damage: Damage): void
 }
 
 export interface CombatTarget {
@@ -56,7 +58,7 @@ export function areaTargetPoint(target: CombatTarget, point: Vec3) {
 
 export function canAffect(entity: Pilot, target: CombatTarget) {
   return (!target.peer || target.peer.life.protectedUntil <= entity.world.tick)
-    && (entity.options.canDamage?.(entity.id, target.id) ?? true)
+    && allowDamage(entity.world, entity.id, target.id)
 }
 
 export function abilityImpulse(target: CombatTarget, push: Vec3, strong = false) {
@@ -78,7 +80,7 @@ export function sweepTarget(entity: Pilot, shape: RAPIER.Shape, origin: Vec3, di
 
 export function combatTargets(entity: Pilot, rewind = false): readonly CombatTarget[] {
   const peers = (otherPilots(entity)).map((peer): CombatTarget => {
-    const { position, height } = (rewind && entity.world.rewind?.(entity.id, peer)) || peer.movement
+    const { position, height } = (rewind && isMatch(entity.world) && rewindPose(entity.world, entity.id, peer)) || peer.movement
     return {
       id: peer.id, health: peer.vitals, position, height, mech: peer.role === 'mech', strikeOrigin: plus(position, vec(0, height * 0.74)),
       knockback: velocity => peer.movement.impulse(velocity), peer,

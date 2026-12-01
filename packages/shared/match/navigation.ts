@@ -1,8 +1,8 @@
-import { hasClearPath } from '../../packages/shared/combat/terrain'
-import type { Pilot } from '../../packages/shared/combat/combatant'
-import { sluiceNavigation } from '../../packages/content/maps/sluice'
-import type { Move, NavigationNode } from '../../packages/content/maps/navigation'
-import { flat, length, minus, plus, vec, type Vec3 } from '../../packages/shared/movement/math'
+import { hasClearPath } from '../combat/terrain'
+import type { Pilot } from '../combat/combatant'
+import { sluiceNavigation } from '../../content/maps/sluice'
+import type { Move, NavigationNode } from '../../content/maps/navigation'
+import { flat, length, minus, plus, vec, type Vec3 } from '../movement/math'
 
 export interface RouteStep { position: Vec3; move: Move }
 
