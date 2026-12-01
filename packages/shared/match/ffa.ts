@@ -18,7 +18,8 @@ export const ffaRules = {
 export type RoundStatus = 'lobby' | 'countdown' | 'live' | 'transition' | 'boss' | 'finished'
 export const botDifficulties = ['Easy', 'Normal', 'Hard'] as const
 export type BotDifficulty = typeof botDifficulties[number]
-export interface SoloOptions { seed: number; bots: number; difficulty: BotDifficulty }
+export type BotMeleeStyle = 'off' | 'light' | 'mixed'
+export interface SoloOptions { seed: number; bots: number; difficulty: BotDifficulty; defensiveStarter?: boolean; botMelee?: BotMeleeStyle; experimentalAbilities?: boolean }
 
 export interface BotReport {
   seat: number
@@ -65,6 +66,7 @@ export interface Rank {
 }
 
 export interface FfaState {
+  experimentalAbilities?: boolean
   round: number
   status: RoundStatus
   remaining: number

@@ -3,7 +3,7 @@ import { isAbility, isAbilitySlot, type Ability } from '../../content/abilities/
 import { facingOf, validateAim, type AimInput } from '../combat/aim'
 import type { ArenaInput, ArenaState, CombatEvent } from '../combat/arena'
 import type { PilotProjectile } from '../combat/pilot'
-import type { AbilityProjectile, GravityField, MirrorBarrier, RailCharge } from '../combat/abilities'
+import type { AbilityProjectile, BouncePad, GravityField, MirrorBarrier, RailCharge, KnockdownMark } from '../combat/abilities'
 import { clamp, ticks } from '../combat/rules'
 import type { FfaState, ProgressEvent } from '../match/ffa'
 import { vec, type Vec3 } from '../movement/math'
@@ -24,12 +24,14 @@ export interface InputCommand {
   buttons: number
   revision: number
   abilityTarget?: string
+  abilityAim?: AimInput
+  expectedAbility?: Ability
 }
 
 const button = {
   active: 1 << 0, jump: 1 << 1, jumpHeld: 1 << 2, ads: 1 << 3, fire: 1 << 4,
   reload: 1 << 5, melee: 1 << 6, meleePressed: 1 << 7, boost: 1 << 8,
-  switchWeapon: 1 << 9, dropWeapon: 1 << 10,
+  switchWeapon: 1 << 9, dropWeapon: 1 << 10, parryPressed: 1 << 11,
   replaceAbility: 1 << 12, abilitySlot: 1 << 13,
 }
 const abilitySlotShift = 14
@@ -42,14 +44,16 @@ export function encodeInput(sequence: number, viewTick: number, input: ArenaInpu
     buttons = button.active
     const flags = { ...movement, ...combat, ads: aim.ads }
     for (const key of ['jump', 'jumpHeld', 'ads', 'fire', 'reload', 'melee', 'meleePressed',
-      'boost', 'switchWeapon', 'dropWeapon', 'replaceAbility'] as const) {
+      'boost', 'switchWeapon', 'dropWeapon', 'parryPressed', 'replaceAbility'] as const) {
       if (flags[key]) buttons |= button[key]
     }
     if (isAbilitySlot(combat.abilitySlot)) buttons |= button.abilitySlot | (combat.abilitySlot << abilitySlotShift)
   }
   return { sequence, viewTick, moveX: active ? movement.wish.x : 0, moveZ: active ? movement.wish.z : 0,
     yaw: aim.yaw, pitch: aim.pitch, shoulder: aim.shoulder, buttons, revision,
-    ...(buttons & button.abilitySlot && !combat.replaceAbility && combat.abilityTarget && { abilityTarget: combat.abilityTarget }),
+    ...(buttons & button.abilitySlot && !combat.replaceAbility && {
+      abilityTarget: combat.abilityTarget, abilityAim: combat.abilityAim, expectedAbility: combat.expectedAbility,
+    }),
   }
 }
 
@@ -59,14 +63,21 @@ const integer = (value: unknown): value is number => finite(value) && Number.isS
 
 export function validateInput(value: unknown): InputCommand | undefined {
   if (!record(value)) return
-  const { sequence, viewTick, moveX, moveZ, yaw, pitch, shoulder, buttons, revision, abilityTarget } = value
+  const { sequence, viewTick, moveX, moveZ, yaw, pitch, shoulder, buttons, revision, abilityTarget, abilityAim, expectedAbility } = value
   if (!integer(sequence) || sequence < 1 || !finite(viewTick) || viewTick < 0
     || !finite(moveX) || !finite(moveZ) || !finite(yaw) || !finite(pitch) || !finite(shoulder)
     || !integer(buttons) || buttons < 0 || buttons > maxButtons || !integer(revision) || revision < 0
     || (abilityTarget !== undefined && (typeof abilityTarget !== 'string' || !abilityTarget.length || abilityTarget.length > 64))) return
+  if (expectedAbility !== undefined && !isAbility(expectedAbility)) return
+  let capturedAim: AimInput | undefined
+  if (abilityAim !== undefined) {
+    if (!record(abilityAim) || !finite(abilityAim.yaw) || !finite(abilityAim.pitch)
+      || !finite(abilityAim.shoulder) || typeof abilityAim.ads !== 'boolean') return
+    capturedAim = validateAim({ yaw: abilityAim.yaw, pitch: abilityAim.pitch, shoulder: abilityAim.shoulder, ads: abilityAim.ads })
+  }
   const aim = validateAim({ yaw, pitch, shoulder, ads: false })
   return { sequence, viewTick, moveX: clamp(moveX, -1, 1), moveZ: clamp(moveZ, -1, 1),
-    yaw: aim.yaw, pitch: aim.pitch, shoulder: aim.shoulder, buttons, revision, abilityTarget }
+    yaw: aim.yaw, pitch: aim.pitch, shoulder: aim.shoulder, buttons, revision, abilityTarget, abilityAim: capturedAim, expectedAbility }
 }
 
 export function decodeInput(command: InputCommand, hold = false): ArenaInput & { active: boolean } {
@@ -83,9 +94,11 @@ export function decodeInput(command: InputCommand, hold = false): ArenaInput & {
     combat: {
       fire: edge(button.fire), reload: edge(button.reload), melee: pressed(button.melee),
       meleePressed: edge(button.meleePressed), switchWeapon: edge(button.switchWeapon), dropWeapon: edge(button.dropWeapon),
-      replaceAbility: edge(button.replaceAbility),
+      parryPressed: edge(button.parryPressed), replaceAbility: edge(button.replaceAbility),
       abilitySlot: edge(button.abilitySlot) ? command.buttons >> abilitySlotShift : undefined,
       abilityTarget: edge(button.abilitySlot) ? command.abilityTarget : undefined,
+      abilityAim: edge(button.abilitySlot) ? command.abilityAim : undefined,
+      expectedAbility: edge(button.abilitySlot) ? command.expectedAbility : undefined,
     },
     aim: { yaw: command.yaw, pitch: command.pitch, shoulder: command.shoulder, ads: pressed(button.ads) },
   }
@@ -131,10 +144,15 @@ export interface OperatorState {
   abilities?: readonly Omit<AbilityProjectile, 'struck'>[]
   mechRockets?: readonly PilotProjectile[]
   gravity?: GravityField
+  pad?: BouncePad
   rail?: RailCharge
   mirror?: MirrorBarrier
-  anchored?: boolean
-  anchorAvailableAt?: number
+  guarding?: boolean
+  recovering?: boolean
+  mark?: KnockdownMark
+  landing?: Vec3
+  knockedDown?: boolean
+  knockdownAvailableAt?: number
   warps?: number
 }
 

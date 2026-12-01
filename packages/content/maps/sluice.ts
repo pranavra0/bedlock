@@ -91,9 +91,18 @@ export const sluiceSupplies = [
 ]
 
 export const sluiceRangeSpawn = seat(4, 0, 38)
+export const sluicePracticeStarts = {
+  stationary: { spawn: sluiceRangeSpawn, yaw: 0 },
+  crossing: { spawn: seat(16, -5, 16), yaw: 0 },
+  cover: { spawn: seat(-10, -5, 4), yaw: 0 },
+  aerial: { spawn: seat(11, 13, 0), yaw: 0 },
+} as const
 export const sluiceRangeTargets: TargetDefinition[] = [
   { id: 'range', position: vec(4.3, 0, 30) },
   { id: 'bridge', position: vec(11, 8.5, -8.5) },
+  { id: 'cover-edge', position: vec(-14.75, -5, -5) },
+  { id: 'crossing', position: vec(16, -2.6, -7),
+    patrol: { offset: vec(5.2, 0, 0), period: 1.8, airborne: true } },
   { id: 'patrol', position: vec(16, -5, 2), behavior: 'drone',
     patrol: { offset: vec(4.2, 0, 0), period: 5.4 } },
 ]

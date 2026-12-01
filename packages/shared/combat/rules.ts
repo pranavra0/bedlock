@@ -28,6 +28,7 @@ export interface Damage {
   damageType: 'ballistic' | 'true'
   delivery: 'weapon' | 'ability' | 'melee' | 'environment'
   headshot?: boolean
+  heavy?: boolean
   point?: Vec3
 }
 

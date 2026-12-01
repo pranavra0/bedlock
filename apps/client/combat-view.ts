@@ -6,7 +6,7 @@ import type { CombatArena, CombatEvent } from '../../packages/shared/combat/aren
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import type { EventPhase } from './connection'
 import type { TargetDummy } from '../../packages/shared/combat/targets'
-import { plus, unit, minus, vec, type Vec3 } from '../../packages/shared/movement/math'
+import { plus, unit, minus, scale, vec, type Vec3 } from '../../packages/shared/movement/math'
 
 import { Runner } from './rendering'
 
@@ -230,9 +230,20 @@ export class CombatView {
         break
       case 'hit':
         if (event.melee) {
-          this.pulse().hitStar(event.point, 0xe69c4f, event.killed ? 0.92 : 0.68, 0.22)
-          this.pulse().hitStar(event.point, 0xfff0cc, 0.42, 0.135)
+          this.pulse().hitStar(event.point, 0xe69c4f, event.heavy ? 1.35 : 0.68, event.heavy ? 0.31 : 0.18)
+          if (event.heavy) this.pulse().wave(event.point, 1.15, 0xffe5b1, 0.24)
         } else this.pulse().flash(event.point, event.headshot ? 0xffbf64 : 0xc7fff6, event.killed ? 0.28 : 0.14, 0.16)
+        break
+      case 'parry':
+        this.pulse().hitStar(event.point, 0xb9faff, event.heavy ? 0.95 : 0.72, 0.17)
+        this.pulse().line(event.point, plus(event.point, scale(event.direction, 1.2)), 0xe8ffff, 0.06, 0.16)
+        break
+      case 'rebound':
+        this.pulse().hitStar(event.point, 0xbbf5ff, 0.91, 0.18)
+        this.pulse().line(event.point, plus(event.point, event.direction), 0xbbf5ff, 0.09, 0.17)
+        break
+      case 'launch':
+        this.pulse().line(event.point, plus(event.point, scale(event.direction, 1.75)), 0xf0ba83, 0.11, 0.19)
         break
       case 'area':
         this.pulse().wave(event.point, event.radius, 0xe5cfa9, event.authoritative ? 0.48 : 1.14)
@@ -263,7 +274,10 @@ export class CombatView {
     } else if (cue === 'reflect' && to) {
       this.pulse().hitStar(point, 0xf4fff0, 1.38, 0.28)
       this.pulse().line(point, to, color, 0.085, 0.22)
-    } else if (cue === 'anchored') {
+    } else if (cue === 'bounce' && to) {
+      this.pulse().hitStar(point, color, 0.95, 0.22)
+      this.pulse().line(point, to, color, 0.06, 0.16)
+    } else if (cue === 'marked' || cue === 'knockdown') {
       if (to) this.pulse().line(to, point, color, 0.043, 0.16, 0.64)
       this.pulse().hitStar(point, color, 1.15, 0.32)
     } else if (cue === 'impact' && radius) {
@@ -272,16 +286,15 @@ export class CombatView {
       this.pulse().wave(point, radius, color, 0.43)
       this.pulse().wave(point, radius * 0.72, 0xffdf8e, 0.25)
     } else if (cue === 'impact') {
-      const size = ability === 'rail' ? 0.9 : ability === 'repulse' ? 1.05 : 0.47
+      const size = ability === 'rail' ? 0.9 : ability === 'kickback' ? 1.05 : 0.47
       this.pulse().hitStar(point, color, size, 0.18)
     } else if (ability === 'rift' && to) {
       this.pulse().line(point, to, color, 0.2, 0.18, 0.56)
       this.pulse().hitStar(point, color, 1.7, 0.32)
       this.pulse().hitStar(to, 0xffdbfb, 1.4, 0.23)
-    } else if (ability === 'repulse' && radius) {
-      this.pulse().hitStar(point, 0xffe3a4, 2.25, 0.28)
-      this.pulse().wave(point, radius, color, 0.42)
-      this.pulse().wave(point, radius * 0.83, 0xffdaa3, 0.25)
+    } else if (ability === 'kickback' && to) {
+      this.pulse().hitStar(point, 0xffe3a4, 1.65, 0.24)
+      this.pulse().line(point, to, color, 0.22, 0.16, 0.58)
     } else if (ability === 'meteor' && to && radius) {
       this.pulse().wave(to, radius, color, 0.52)
       this.pulse().hitStar(point, color, 0.9, 0.25)

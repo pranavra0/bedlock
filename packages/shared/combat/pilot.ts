@@ -23,6 +23,7 @@ export interface PilotProjectile {
   direction: Vec3
   distance: number
   owner?: string
+  reflections?: number
 }
 
 export interface MechProjectile extends PilotProjectile {

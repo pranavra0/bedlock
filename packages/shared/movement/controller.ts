@@ -29,6 +29,8 @@ interface RocketState {
   depleted: boolean
   braked: boolean
   plunge: number
+  plungeStartY?: number
+  plungeDescent?: number
   recovery: number
 }
 
@@ -70,6 +72,8 @@ export class MovementController {
   lastWallNormal: Vec3 | null = null
   rocket: RocketState
   plunged = false
+  plungeDrop = 0
+  wallRebound?: Vec3
 
   collider: RAPIER.Collider
   private readonly solver: RAPIER.KinematicCharacterController
@@ -130,6 +134,8 @@ export class MovementController {
     this.airMode = 'Airborne'
     this.rocket = this.fullRocket()
     this.plunged = false
+    this.plungeDrop = 0
+    this.wallRebound = undefined
     this.clearWallContact()
   }
 
@@ -139,6 +145,11 @@ export class MovementController {
       this.grounded = false
       this.coyote = 0
     }
+  }
+
+  displacementDistance(direction: Vec3, range: number) {
+    const shape = this.height === this.tuning.standingHeight ? this.standing : this.crouching
+    return this.cast(this.center(), direction, shape, range)?.time_of_impact ?? range
   }
 
   displace(direction: Vec3, range: number, minimum: number) {
@@ -165,21 +176,64 @@ export class MovementController {
     this.velocity = scale(this.velocity, this.tuning.rocket.swordBrake)
   }
 
-  startPlunge() {
+  startPlunge(direction: Vec3) {
     const rocket = this.rocket
     if (this.grounded || rocket.plunge > 0 || rocket.recovery > 0) return false
+    this.velocity = this.plungeLaunchVelocity(direction)
     rocket.plunge = this.tuning.rocket.plungeSeconds
+    rocket.plungeStartY = this.position.y
+    rocket.plungeDescent = -this.velocity.y
     rocket.braked = true
-    this.velocity = scale(flat(this.velocity), 0.32)
     return true
   }
 
-  step(input: MovementInput, lunge?: Vec3, thrustScale = 1) {
+  cancelPlunge() {
+    this.rocket.plunge = 0
+    this.rocket.plungeStartY = this.rocket.plungeDescent = undefined
+  }
+
+  private plungeLaunchVelocity(direction: Vec3) {
+    const tuning = this.tuning.rocket
+    const steepness = Math.max(0, Math.min(1, -direction.y / 0.9))
+    const forward = scale(unit(flat(direction)), tuning.plungeForwardSpeed)
+    const carried = scale(flat(this.velocity), 0.22)
+    const horizontal = scale(plus(forward, carried), 1 - steepness)
+    const y = -(tuning.plungeGlideDescent + steepness * (tuning.plungeDescent - tuning.plungeGlideDescent))
+    return { ...horizontal, y }
+  }
+
+  plungeLanding(direction?: Vec3) {
+    const tuning = this.tuning.rocket
+    let velocity = direction ? this.plungeLaunchVelocity(direction)
+      : { ...this.velocity, y: -(this.rocket.plungeDescent ?? tuning.plungeDescent) }
+    if (length(velocity) > tuning.maxSpeed) velocity = scale(unit(velocity), tuning.maxSpeed)
+    const shape = this.height === this.tuning.standingHeight ? this.standing : this.crouching
+    let center = this.center()
+    let time = direction ? tuning.plungeSeconds : this.rocket.plunge
+    for (let contact = 0; contact < 4 && time > 0; contact++) {
+      const speed = length(velocity)
+      if (speed < 0.01) return
+      const heading = scale(velocity, 1 / speed)
+      const hit = this.cast(center, heading, shape, speed * time)
+      if (!hit) return
+      center = plus(center, scale(heading, hit.time_of_impact))
+      if (hit.normal1.y >= this.walkableNormal) return plus(center, vec(0, 0.06 - this.height / 2))
+      const inward = dot(velocity, hit.normal1)
+      if (inward >= 0) return
+      velocity = reject(velocity, hit.normal1)
+      center = plus(center, scale(hit.normal1, this.tuning.collisionMargin))
+      time -= hit.time_of_impact / speed
+    }
+  }
+
+  step(input: MovementInput, lunge?: Vec3, thrustScale = 1, steering = 1, externalImpulse?: Vec3, allowWallRebound = false) {
     input = this.validatedInput(input)
     const tuning = this.tuning.rocket
     const rocket = this.rocket
     const before = this.velocity
     this.plunged = false
+    this.plungeDrop = 0
+    this.wallRebound = undefined
     rocket.recovery = Math.max(0, rocket.recovery - TICK)
     const diving = rocket.plunge > 0
     this.jumpBuffer = input.jump ? this.tuning.jumpBuffer : Math.max(0, this.jumpBuffer - TICK)
@@ -231,25 +285,33 @@ export class MovementController {
         const rate = this.grounded ? tuning.groundRefuel : tuning.airRefuel
         rocket.fuel = Math.min(tuning.capacity, rocket.fuel + rate * TICK)
       }
-      if (!diving) {
-        if (this.grounded) this.accelerateOnGround(input.wish)
-        else this.accelerateInAir(input.wish)
-      }
+      if (diving) {
+        if (hasWish) {
+          const horizontal = flat(this.velocity)
+          const speed = Math.max(length(horizontal), tuning.plungeSteerSpeed)
+          const change = minus(scale(input.wish, speed), horizontal)
+          const correction = scale(unit(change), Math.min(length(change), tuning.plungeSteerAcceleration * steering * TICK))
+          this.velocity = plus(this.velocity, correction)
+        }
+      } else if (this.grounded) this.accelerateOnGround(input.wish, steering)
+      else this.accelerateInAir(scale(input.wish, steering))
     }
 
+    if (externalImpulse) this.impulse(externalImpulse)
     if (!this.grounded) this.velocity = plus(this.velocity, vec(0, -this.tuning.gravity * TICK))
-    if (diving) this.velocity = { ...this.velocity, y: -tuning.plungeSpeed }
+    if (diving) this.velocity = { ...this.velocity, y: -(rocket.plungeDescent ?? tuning.plungeDescent) }
     this.capSpeed(tuning.maxSpeed)
     const travel = scale(this.velocity, TICK)
-    this.move(lunge ? plus(travel, lunge) : travel, this.grounded, this.grounded || this.velocity.y <= 0)
+    this.move(lunge ? plus(travel, lunge) : travel, this.grounded, this.grounded || this.velocity.y <= 0, allowWallRebound)
     this.capSpeed(tuning.maxSpeed)
     if (!this.grounded && this.coyote > 0 && this.velocity.y > 0 && rocket.boosting) this.airMode = 'Launch'
     if (diving) {
       rocket.plunge = Math.max(0, rocket.plunge - TICK)
       if (this.grounded || rocket.plunge === 0) {
         this.plunged = this.grounded
-        rocket.plunge = 0
-        rocket.recovery = tuning.recoverySeconds
+        if (this.plunged) this.plungeDrop = Math.max(0, (rocket.plungeStartY ?? this.position.y) - this.position.y)
+        this.cancelPlunge()
+        rocket.recovery = this.grounded ? tuning.recoverySeconds : 0
       }
     }
     if (this.grounded) rocket.braked = false
@@ -317,6 +379,7 @@ export class MovementController {
     this.lastWallNormal = state.lastWallNormal && { ...state.lastWallNormal }
     this.rocket = { ...state.rocket, direction: { ...state.rocket.direction } }
     this.plunged = false
+    this.plungeDrop = 0
     this.mantle = state.mantle && {
       start: { ...state.mantle.start }, midpoint: { ...state.mantle.midpoint }, end: { ...state.mantle.end },
       elapsed: state.mantle.elapsed, duration: state.mantle.duration,
@@ -357,7 +420,7 @@ export class MovementController {
     }
   }
 
-  private accelerateOnGround(wish: Vec3) {
+  private accelerateOnGround(wish: Vec3, steering = 1) {
     const t = this.tuning
     const tangent = unit(reject(wish, this.surface))
     const carried = reject(this.velocity, this.surface)
@@ -372,7 +435,7 @@ export class MovementController {
     const speed = this.height === t.standingHeight ? t.runSpeed : t.crouchSpeed
     const difference = minus(scale(tangent, speed), carried)
     const rate = length(wish) ? t.groundAcceleration : t.groundFriction
-    this.velocity = plus(carried, scale(unit(difference), Math.min(length(difference), rate * TICK)))
+    this.velocity = plus(carried, scale(unit(difference), Math.min(length(difference), rate * TICK * steering)))
   }
 
   private accelerateInAir(wish: Vec3) {
@@ -504,7 +567,7 @@ export class MovementController {
     return length(flat(this.velocity)) > 0.2 ? 'Run' : 'Idle'
   }
 
-  private move(delta: Vec3, snap: boolean, detectGround = true) {
+  private move(delta: Vec3, snap: boolean, detectGround = true, allowWallRebound = false) {
     const t = this.tuning
     // A small downward component allows Rapier to snap to a descending slope.
     if (snap) {
@@ -529,7 +592,15 @@ export class MovementController {
         }
         continue
       }
-      if (dot(this.velocity, normal) < 0) this.velocity = reject(this.velocity, normal)
+      const inward = dot(this.velocity, normal)
+      if (inward >= 0) continue
+      const tangent = reject(this.velocity, normal)
+      if (allowWallRebound && !this.wallRebound && Math.abs(normal.y) < 0.25 && inward < -14) {
+        this.wallRebound = normal
+        this.velocity = plus(scale(tangent, 0.72), scale(normal, Math.min(12, -inward * 0.58)))
+      } else {
+        this.velocity = tangent
+      }
     }
 
     this.grounded = detectGround && this.solver.computedGrounded()

@@ -413,3 +413,10 @@ kbd {
 #death-ability-slot { margin-left: .4rem; }
 #death-credits, #shop-feedback { color: #efd4b1; }
 .launch:has(.launch-actions > button:not([hidden])) .launch-actions { margin-bottom: .3rem; }
+
+#ability-slots > div.aiming { outline: 2px solid var(--ability-color); outline-offset: 2px; }
+#ability-slots > div.rejected { outline: 1px dashed #ffa092; outline-offset: 2px; }
+#ability-message { text-align: center; color: #ffbc9b; margin-top: 0.4rem; font-size: 0.75rem; }
+#easy-cast-prompt.invalid b { border-style: dashed; }
+#easy-cast-prompt.invalid kbd { color: #ffb3a7; border-color: #ffb3a7; }
+#death-ability-items button small { display: block; margin-top: 0.25rem; color: var(--muted); }

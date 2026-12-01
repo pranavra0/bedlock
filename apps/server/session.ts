@@ -129,6 +129,8 @@ export abstract class ArenaSession {
       const first = this.tick % ready.length
       ready.push(...ready.splice(0, first))
     }
+    const melee = ready.map(({ player }) => player.arena.collectMelee())
+    for (const contact of melee) contact?.()
     for (const { player, input } of ready) player.arena.resolve(input.combat)
     if (active) for (const { arena, history } of this.operators.values()) {
       arena.advanceProjectiles()
@@ -152,9 +154,10 @@ export abstract class ArenaSession {
       rockets: arena.arsenal.projectiles.map(rocket => ({ ...rocket })),
       abilities: arena.abilities.projectiles.map(({ struck: _struck, ...projectile }) => projectile),
       mechRockets: arena.mechRockets.map(({ id, position, direction, distance, owner }) => ({ id, position, direction, distance, owner })),
-      gravity: arena.abilities.field, rail: arena.player.dead ? undefined : arena.abilities.rail,
-      mirror: arena.mirror, anchored: arena.anchored && !arena.player.dead, warps: arena.abilities.warps,
-      anchorAvailableAt: arena.anchorAvailableAt,
+      pad: arena.abilities.pad, gravity: arena.abilities.field, rail: arena.player.dead ? undefined : arena.abilities.rail,
+      mirror: arena.mirror, guarding: arena.guarding, recovering: arena.recovering, mark: arena.abilities.mark,
+      landing: arena.abilities.landing, knockedDown: arena.knockedDown && !arena.player.dead, warps: arena.abilities.warps,
+      knockdownAvailableAt: arena.knockdownAvailableAt,
     }))
     const events = this.events
     this.events = []

@@ -2,8 +2,8 @@ import type { Room } from '@colyseus/sdk'
 import { Vector3 } from 'three'
 import { sluiceSolids, sluiceSeats } from '../../packages/content/maps/sluice'
 import { FFA_ROOM, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
+import { easyCastPoint, type BouncePad, type GravityField } from '../../packages/shared/combat/abilities'
 import { CombatArena, type ArenaInput, type CombatEvent } from '../../packages/shared/combat/arena'
-import type { GravityField } from '../../packages/shared/combat/abilities'
 import type { PilotProjectile } from '../../packages/shared/combat/pilot'
 import { clamp } from '../../packages/shared/combat/rules'
 import { length, minus, plus, scale } from '../../packages/shared/movement/math'
@@ -40,6 +40,7 @@ export class MatchConnection {
   private readonly remoteEvents: MatchCombatEvent[] = []
   private receivedAt = 0
   private viewTick = 0
+  get presentationTick() { return this.viewTick }
   private sequence = 0
   private shopSequence = 0
   private lastPingAt = -Infinity
@@ -56,6 +57,7 @@ export class MatchConnection {
   operators: OperatorState[] = []
   ffa?: FfaState
   credits = 0
+  private externalPads: BouncePad[] = []
   private externalFields: GravityField[] = []
 
   private constructor(private readonly handlers: Handlers, private readonly room?: Room) {
@@ -239,6 +241,7 @@ export class MatchConnection {
     this.ffa = snapshot.ffa
     this.receivedAt = performance.now()
     this.operators = snapshot.operators
+    this.externalPads = snapshot.operators.flatMap(actor => actor.id !== this.id && actor.pad ? [actor.pad] : [])
     this.externalFields = snapshot.operators.flatMap(actor => actor.id !== this.id && actor.gravity ? [actor.gravity] : [])
     this.frames.push({ tick: snapshot.tick, operators: snapshot.operators })
     if (this.frames.length > 12) this.frames.shift()
@@ -251,7 +254,10 @@ export class MatchConnection {
       this.arena = new CombatArena(createStage(sluiceSolids), spawn, [], event => {
         if (!this.replaying && predicts(event)) this.handlers.event(event, 'predicted', this.id)
       }, false, undefined, {
-        id: this.id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, externalFields: () => this.externalFields,
+        id: this.id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, experimentalCombat: snapshot.ffa.experimentalAbilities, externalFields: () => this.externalFields, externalPads: () => this.externalPads,
+        externalAimTargets: () => this.operators
+          .filter(actor => actor.id !== this.id && actor.health > 0 && (this.ffa?.status !== 'boss' || actor.role === 'mech'))
+          .map(actor => ({ id: actor.id, point: easyCastPoint(actor.position, actor.height), availableAt: actor.knockdownAvailableAt ?? 0 })),
       })
     }
     const before = this.arena.movement.position

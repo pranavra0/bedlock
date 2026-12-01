@@ -9,13 +9,14 @@ const cues = ['rifle', 'smg', 'shotgun', 'precision', 'launcher', 'reload', 'foo
 type Cue = typeof cues[number]
 type Tone = readonly [wave: OscillatorType, from: number, to: number, length: number, delay?: number]
 const abilityTones: Record<Ability, readonly Tone[]> = {
-  pulse: [['square', 730, 280, 0.09]],
   rail: [['sawtooth', 164, 64, 0.26], ['triangle', 980, 530, 0.15]],
   mirror: [['sine', 1540, 920, 0.21], ['triangle', 620, 1200, 0.16, 0.04]],
-  repulse: [['sine', 103, 226, 0.1], ['triangle', 220, 53, 0.34, 0.075]],
+  kickback: [['sine', 103, 226, 0.1], ['triangle', 220, 53, 0.34, 0.075]],
   gravity: [['sine', 82, 52, 0.58], ['triangle', 340, 149, 0.43], ['sine', 410, 100, 0.47, 0.12]],
-  anchor: [['triangle', 960, 300, 0.15], ['square', 380, 180, 0.1, 0.11]],
+  knockdown: [['triangle', 960, 300, 0.15], ['square', 380, 180, 0.1, 0.11]],
   rift: [['sine', 450, 1400, 0.13], ['triangle', 950, 136, 0.20, 0.11]],
+  bouncePad: [['triangle', 200, 980, 0.2]],
+  bankShot: [['sine', 490, 140, 0.15], ['triangle', 360, 740, 0.13, 0.04]],
   meteor: [['sine', 1100, 98, 0.58], ['triangle', 200, 50, 0.47]],
 }
 
@@ -86,8 +87,14 @@ export class GameAudio {
         this.play('reload', point, listener, facing, 0.23, event.phase === 'start' ? 0.83 : 1)
         break
       case 'melee': this.play('sword', point, listener, facing, 0.37, event.heavy ? 0.75 : 1.15); break
+      case 'parry':
+        this.play('sword', point, listener, facing, 0.7, 1.75)
+        this.play('impact', point, listener, facing, 0.36, 1.42)
+        break
+      case 'rebound': this.play('impact', point, listener, facing, 0.34, 1.24); break
+      case 'launch': this.play('boost', point, listener, facing, 0.26, 1.4); break
       case 'hit':
-        if (event.melee) this.play('impact', point, listener, facing, 0.62, event.killed ? 0.83 : 1.13)
+        if (event.melee) this.play('impact', point, listener, facing, 0.62, event.heavy ? 0.72 : 1.15)
         break
       case 'footstep': this.play('footstep', point, listener, facing, event.heavy ? 0.34 : 0.13, event.heavy ? 0.58 : 1); break
       case 'land': this.play('land', point, listener, facing, 0.24); break
@@ -106,7 +113,7 @@ export class GameAudio {
     const distance = length(offset)
     if (distance > 65) return
     const { ability, cue } = event
-    if (ability === 'repulse' && cue === 'impact') return
+    if (ability === 'kickback' && cue === 'impact') return
     let tones = abilityTones[ability]
     let volume = 0.19
     if (cue === 'charge') {

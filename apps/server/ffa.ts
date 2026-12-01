@@ -1,7 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { assaultSpawns, mechSpawn, sluiceContains, sluiceSeats, sluiceSupplies } from '../../packages/content/maps/sluice'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
-import { abilityIds, pilotAbilities, type Ability } from '../../packages/content/abilities/pilot'
+import { abilityIds, coreAbilityIds, pilotAbilities, type Ability } from '../../packages/content/abilities/pilot'
 import type { ArenaOptions, StructureTarget } from '../../packages/shared/combat/arena'
 import { seconds, ticks, Vitals, type Damage } from '../../packages/shared/combat/rules'
 import { ffaRules, supplyFlight, type FfaState, type Loot, type LootContents, type ProgressEvent, type Rank, type RoundStatus, type SoloOptions } from '../../packages/shared/match/ffa'
@@ -70,7 +70,7 @@ export class PilotFfa extends ArenaSession {
   private mechHeat = 0
   private ventUntil = 0
   private volleyAt = 0
-  private bossBlasts: { at: number; radius: number; damage: number; direction: Vec3 }[] = []
+  private bossBlasts: { at: number; radius: number; damage: number; point: Vec3 }[] = []
   private boostAt = 0
   private closeAt = 0
   private mechKills = 0
@@ -92,7 +92,7 @@ export class PilotFfa extends ArenaSession {
       const seat = Math.round((index + 1) * sluiceSeats.length / (bots + 1))
       const id = 'bot-' + seat
       this.join(id, seat)
-      this.bots.set(id, new PilotBot(seat, seed, difficulty))
+      this.bots.set(id, new PilotBot(seat, seed, difficulty, this.solo.botMelee, this.solo.experimentalAbilities))
     }
     this.beginRound()
   }
@@ -153,6 +153,8 @@ export class PilotFfa extends ArenaSession {
 
   protected override arenaOptions(id: string): ArenaOptions {
     return {
+      experimentalCombat: this.solo?.experimentalAbilities,
+      defensiveStarter: this.solo?.defensiveStarter,
       respawnTicks: ticks(this.rules.respawn), respawnSite: () => this.status === 'boss' ? this.assaultSpawn(id) : this.spawnSite(id),
       dropWeapon: (weapon, position) => this.scatter(this.operators.get(id)!, position, { kind: 'weapon', weapon }, id),
       structures: () => [...this.supplies.values()].map(supply => supply.target),
@@ -170,6 +172,7 @@ export class PilotFfa extends ArenaSession {
   protected override transact({ arena }: Operator, request: ShopRequest) {
     if (this.status !== 'live' || !arena.player.dead || arena.revision !== request.revision) return false
     const state = this.progress.get(arena.id)!
+    if (request.ability && !this.solo?.experimentalAbilities && !coreAbilityIds.includes(request.ability)) return false
     const cost = request.weapon ? pilotWeapons[request.weapon].price : pilotAbilities[request.ability].price
     if (state.credits < cost) return false
     if (request.weapon) {
@@ -236,6 +239,7 @@ export class PilotFfa extends ArenaSession {
       mechBoostReady: Math.max(0, (this.boostAt - this.tick) / 60),
       mechCloseReady: Math.max(0, (this.closeAt - this.tick) / 60),
       ...(this.bossResult && { result: this.bossResult }),
+      experimentalAbilities: this.solo?.experimentalAbilities,
       pickups: [...this.loot.values()].map(({ expires: _expires, owner: _owner, lockedUntil: _lock, ...pickup }) => pickup),
       supplies: this.supplyStates(),
       deliveries: this.deliveries.map(({ id, release, releaseAt, approach, released }) => ({
@@ -318,9 +322,7 @@ export class PilotFfa extends ArenaSession {
     this.supplies.clear()
     this.deliveries.length = 0
     for (const { arena } of this.operators.values()) {
-      arena.arsenal.projectiles = []
-      arena.clearBufferedInput()
-      arena.clearAbilityEffects(true)
+      arena.resetForPhase()
     }
     this.chooseCandidate()
     const candidate = this.candidate && this.operators.get(this.candidate)
@@ -350,9 +352,7 @@ export class PilotFfa extends ArenaSession {
     for (const [id, player] of this.operators) {
       const arena = player.arena
       arena.revision++
-      arena.clearBufferedInput()
-      arena.arsenal.projectiles = []
-      arena.clearAbilityEffects(true)
+      arena.resetForPhase()
       arena.setRole(id === this.candidate ? 'mech' : 'pilot')
       if (id === this.candidate) {
         arena.movement.setProfile(mechMovement)
@@ -466,16 +466,17 @@ export class PilotFfa extends ArenaSession {
       }
     }
     for (const blast of this.bossBlasts.filter(item => item.at <= this.tick)) {
-      arena.mechSweep(blast.direction, blast.radius, blast.damage)
+      arena.mechShockwave(blast.point, blast.radius, blast.damage)
       this.bossBlasts.splice(this.bossBlasts.indexOf(blast), 1)
     }
     if (action.combat.meleePressed && this.tick >= this.closeAt) {
       this.closeAt = this.tick + ticks(10)
       const direction = arena.aimRig.pose(arena.movement, arena.movement.position, arena.aimInput, arena.recoil).direction
-      const point = plus(arena.movement.position, scale(unit(vec(direction.x, 0, direction.z)), 5))
+      const offset = plus(arena.movement.position, scale(unit(vec(direction.x, 0, direction.z)), 5))
+      const point = arena.groundPosition(offset, 8) ?? offset
       arena.mechSwing(direction, 9)
       arena.mechTelegraph(point, 9)
-      this.bossBlasts.push({ at: this.tick + ticks(0.72), radius: 9, damage: 78, direction })
+      this.bossBlasts.push({ at: this.tick + ticks(0.72), radius: 9, damage: 78, point })
     }
     if (action.movement.boost && this.tick >= this.boostAt) {
       this.boostAt = this.tick + ticks(6)
@@ -665,7 +666,7 @@ export class PilotFfa extends ArenaSession {
     }
     this.scatter(player, ground, this.random() < supplyHealChance ? { kind: 'health', amount: supplyHeal }
       : { kind: 'credits', amount: roll(supplyCreditsMin, supplyCreditsMax) })
-    if (!this.abilityPool.length) this.abilityPool.push(...abilityIds)
+    if (!this.abilityPool.length) this.abilityPool.push(...(this.solo?.experimentalAbilities ? abilityIds : coreAbilityIds))
     const ability = this.abilityPool.splice(Math.floor(this.abilityRandom() * this.abilityPool.length), 1)[0]
     this.scatter(player, ground, { kind: 'ability', ability })
   }
