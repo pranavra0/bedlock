@@ -28,7 +28,3 @@ The audio table uses source filenames without the `.ogg` extension.
 | sword | thrusterFire_003 | impact | explosionCrunch_001 |
 | pickup | computerNoise_001 | supply | doorOpen_002 |
 | bounty | computerNoise_003 | selection | forceField_004 |
-
-## Retired pilot assets
-
-An earlier pilot variant used **Female_Ranger** from Quaternius Modular Character Outfits – Fantasy Standard, with the head, eyes and eyebrows from **Superhero_Female_FullBody** and the separate **Hair_Buns** model from Universal Base Characters Standard. These assets were CC0 1.0. [Modular Character Outfits](https://quaternius.com/packs/modularcharacteroutfitsfantasy.html) · [Universal Base Characters](https://quaternius.com/packs/universalbasecharacters.html)
