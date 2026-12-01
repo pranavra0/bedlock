@@ -136,11 +136,12 @@ export class PilotFfa extends ArenaSession {
   }
 
   override dispose() {
-    for (const id of this.operators.keys()) super.leave(id)
+    super.dispose()
     this.bots.clear()
     this.progress.clear()
     this.loot.clear()
     this.supplies.clear()
+    this.combat.structures.clear()
     this.deliveries.length = 0
   }
 
@@ -157,7 +158,6 @@ export class PilotFfa extends ArenaSession {
       defensiveStarter: this.solo?.defensiveStarter,
       respawnTicks: ticks(this.rules.respawn), respawnSite: () => this.status === 'boss' ? this.assaultSpawn(id) : this.spawnSite(id),
       dropWeapon: (weapon, position) => this.scatter(this.operators.get(id)!, position, { kind: 'weapon', weapon }, id),
-      structures: () => [...this.supplies.values()].map(supply => supply.target),
       onDeath: damage => this.died(id, damage),
       canDamage: (source, target) => this.canDamage(source, target),
       onDamaged: (damage, amount) => {
@@ -298,6 +298,7 @@ export class PilotFfa extends ArenaSession {
     this.votes.clear()
     this.loot.clear()
     this.supplies.clear()
+    this.combat.structures.clear()
     this.deliveries.length = 0
     this.notices.length = 0
     this.nextId = 0
@@ -320,6 +321,7 @@ export class PilotFfa extends ArenaSession {
     this.endAt = this.tick + ticks(this.rules.transition)
     this.loot.clear()
     this.supplies.clear()
+    this.combat.structures.clear()
     this.deliveries.length = 0
     for (const { arena } of this.operators.values()) {
       arena.resetForPhase()
@@ -617,6 +619,7 @@ export class PilotFfa extends ArenaSession {
         damaged: damage => { if (target.health.dead) this.breakSupply(id, damage.source) },
       }
       this.supplies.set(id, { target, ground, landAt: this.tick + ticks(this.rules.supplyDescent) })
+      this.combat.structures.set(id, target)
       delivery.released = true
     }
   }
@@ -653,6 +656,7 @@ export class PilotFfa extends ArenaSession {
     const player = this.operators.get(attacker)
     if (!supply || !player) return
     this.supplies.delete(id)
+    this.combat.structures.delete(id)
     const { ground, target } = supply
     const { supplyChipsMin, supplyChipsMax, supplyWeaponChance, supplyHealChance, supplyHeal,
       supplyCreditsMin, supplyCreditsMax } = this.rules

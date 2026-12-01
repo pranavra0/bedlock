@@ -2,6 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { dot, flat, length, minus, plus, reject, scale, unit, vec, type Vec3 } from './math'
 import { TICK } from './tuning'
 import { pilotMovement } from './pilot'
+import { characterGroups, terrainQueries } from '../physics/stage'
 
 const down = vec(0, -1, 0)
 const up = vec(0, 1, 0)
@@ -100,11 +101,16 @@ export class MovementController {
     this.walkableNormal = Math.cos(t.maxSlope)
     this.standing = new RAPIER.Capsule(t.standingHeight / 2 - t.radius, t.radius)
     this.crouching = new RAPIER.Capsule(t.crouchingHeight / 2 - t.radius, t.radius)
-    this.collider = world.createCollider(new RAPIER.ColliderDesc(this.standing))
+    this.collider = world.createCollider(new RAPIER.ColliderDesc(this.standing).setCollisionGroups(characterGroups))
     this.solver = world.createCharacterController(t.collisionMargin)
     this.solver.setMaxSlopeClimbAngle(t.maxSlope)
     this.solver.setMinSlopeSlideAngle(t.maxSlope)
     this.reset(spawn)
+  }
+
+  dispose() {
+    this.world.removeCharacterController(this.solver)
+    this.world.removeCollider(this.collider, true)
   }
 
   setProfile(tuning: typeof pilotMovement) {
@@ -114,7 +120,7 @@ export class MovementController {
     this.standing = new RAPIER.Capsule(tuning.standingHeight / 2 - tuning.radius, tuning.radius)
     this.crouching = new RAPIER.Capsule(tuning.crouchingHeight / 2 - tuning.radius, tuning.radius)
     this.world.removeCollider(this.collider, true)
-    this.collider = this.world.createCollider(new RAPIER.ColliderDesc(this.standing))
+    this.collider = this.world.createCollider(new RAPIER.ColliderDesc(this.standing).setCollisionGroups(characterGroups))
     this.reset(this.position)
   }
 
@@ -576,7 +582,7 @@ export class MovementController {
     } else {
       this.solver.disableSnapToGround()
     }
-    this.solver.computeColliderMovement(this.collider, delta)
+    this.solver.computeColliderMovement(this.collider, delta, undefined, terrainQueries)
     this.position = plus(this.position, this.solver.computedMovement())
     this.syncCollider()
 
@@ -645,11 +651,11 @@ export class MovementController {
   private cast(origin: Vec3, direction: Vec3, shape: RAPIER.Shape, distance: number,
     margin = this.tuning.collisionMargin) {
     return this.world.castShape(origin, identity, direction, shape, margin, distance, false,
-      undefined, undefined, this.collider)
+      undefined, terrainQueries, this.collider)
   }
 
   private ray(origin: Vec3, direction: Vec3, distance: number) {
     return this.world.castRayAndGetNormal(new RAPIER.Ray(origin, direction), distance, true,
-      undefined, undefined, this.collider)
+      undefined, terrainQueries, this.collider)
   }
 }

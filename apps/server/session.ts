@@ -1,12 +1,12 @@
 import { sluiceSolids, sluiceSeats } from '../../packages/content/maps/sluice'
-import { CombatArena, type CombatEvent, type CombatPose, type ArenaOptions } from '../../packages/shared/combat/arena'
+import type { CombatArena, CombatEvent, CombatPose, ArenaOptions } from '../../packages/shared/combat/arena'
 import { clamp } from '../../packages/shared/combat/rules'
 import { minus, plus, scale } from '../../packages/shared/movement/math'
-import { createStage } from '../../packages/shared/physics/stage'
+import { createCombatWorld, disposeCombatWorld, removePilot, spawnPilot, stepCombat } from '../../packages/shared/combat/world'
 import { activeSlot } from '../../packages/shared/combat/pilot'
 import {
   decodeInput, idleInput, MAX_REWIND_TICKS, SPAWN_PITCH, validateInput, validateShop,
-  type InputCommand, type OperatorState, type MatchCombatEvent, type MatchSnapshot, type ShopReply, type ShopRequest,
+  type InputCommand, type OperatorState, type MatchSnapshot, type ShopReply, type ShopRequest,
 } from '../../packages/shared/match/protocol'
 
 const inputLimit = 12
@@ -32,10 +32,12 @@ export interface Operator {
 
 export abstract class ArenaSession {
   protected readonly operators = new Map<string, Operator>()
-  private events: MatchCombatEvent[] = []
+  protected readonly combat = createCombatWorld(sluiceSolids, true)
   tick = 0
 
-  constructor(private readonly combatSeed: number) {}
+  constructor(private readonly combatSeed: number) {
+    this.combat.rewind = (source, target) => this.rewind(target, this.operators.get(source)?.lastInput.viewTick ?? 0)
+  }
 
   protected abstract arenaOptions(id: string, seat: number): ArenaOptions
   protected abstract canPlay(): boolean
@@ -49,14 +51,9 @@ export abstract class ArenaSession {
       ![...this.operators.values()].some(player => player.seat === index))
     if (!sluiceSeats[seat] || this.operators.has(id) || [...this.operators.values()].some(player => player.seat === seat)) return false
     const { spawn, yaw } = sluiceSeats[seat]
-    const arena = new CombatArena(createStage(sluiceSolids), spawn, [],
-      event => this.events.push({ owner: id, tick: this.tick, revision: this.operators.get(id)?.arena.revision ?? 0, event }), false,
-      this.combatSeed ^ Math.imul(seat + 1, 0x4e5b361d), {
-        id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, ...this.arenaOptions(id, seat),
-        opponents: () => [...this.operators.values()].map(operator => operator.arena).filter(other => other.id !== id),
-        rewind: other => this.rewind(other, this.operators.get(id)?.lastInput.viewTick ?? 0),
-      })
-    arena.tick = this.tick
+    const arena = spawnPilot(this.combat, spawn, {
+      id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, ...this.arenaOptions(id, seat),
+    }, [], false, this.combatSeed ^ Math.imul(seat + 1, 0x4e5b361d))
     this.operators.set(id, {
       arena, seat, queue: [], lastInput: idleInput(arena.aimInput, arena.revision), lastInputAt: this.tick, lastSequence: 0,
       ack: 0, shops: [], lastShop: 0, replies: [], history: new Map(),
@@ -69,11 +66,12 @@ export abstract class ArenaSession {
     const operator = this.operators.get(id)
     if (!operator) return
     this.operators.delete(id)
-    operator.arena.dispose()
+    removePilot(this.combat, id)
   }
 
   dispose() {
-    for (const id of this.operators.keys()) this.leave(id)
+    this.operators.clear()
+    disposeCombatWorld(this.combat)
   }
 
   input(id: string, message: unknown) {
@@ -101,7 +99,6 @@ export abstract class ArenaSession {
     this.beforeStep()
     const active = this.canPlay()
     const turns = [...this.operators.values()].map(player => {
-      player.arena.beginTick()
       const command = player.queue.shift()
       if (command) {
         player.ack = command.sequence
@@ -114,26 +111,13 @@ export abstract class ArenaSession {
       player.currentInput = input
       return { player, input }
     })
-    const ready = turns.filter(({ player, input }) => {
-      const { arena } = player
+    for (const { player } of turns) {
       for (const request of player.shops.splice(0)) {
         player.replies.push({ id: request.id, ok: active && this.transact(player, request) })
       }
-      if (!active) return false
-      if (!input.active) arena.clearBufferedInput()
-      const advance = arena.advance(input)
-      return advance
-    })
-    // Rotate resolution order so one seat does not always resolve a simultaneous lethal hit first.
-    if (ready.length > 1) {
-      const first = this.tick % ready.length
-      ready.push(...ready.splice(0, first))
     }
-    const melee = ready.map(({ player }) => player.arena.collectMelee())
-    for (const contact of melee) contact?.()
-    for (const { player, input } of ready) player.arena.resolve(input.combat)
+    stepCombat(this.combat, turns.map(({ player, input }) => ({ pilot: player.arena, input })), active)
     if (active) for (const { arena, history } of this.operators.values()) {
-      arena.advanceProjectiles()
       history.set(this.tick, { position: { ...arena.movement.position }, height: arena.movement.height,
         revision: arena.revision, warps: arena.abilities.warps })
       history.delete(this.tick - MAX_REWIND_TICKS - 1)
@@ -159,8 +143,7 @@ export abstract class ArenaSession {
       landing: arena.abilities.landing, knockedDown: arena.knockedDown && !arena.player.dead, warps: arena.abilities.warps,
       knockdownAvailableAt: arena.knockdownAvailableAt,
     }))
-    const events = this.events
-    this.events = []
+    const events = this.combat.events.splice(0)
     const snapshots = new Map<string, MatchSnapshot>()
     for (const [id, player] of this.operators) {
       const shop = player.replies.splice(0)
