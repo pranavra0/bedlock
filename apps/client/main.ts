@@ -12,7 +12,6 @@ import { Vector3 } from 'three'
 import { sluicePracticeStarts, sluiceRangeSpawn, sluiceRangeTargets, sluiceSolids } from '../../packages/content/maps/sluice'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
 import { abilityIds, abilitySlotCount, isAbility, pilotAbilities } from '../../packages/content/abilities/pilot'
-import { easyCastPoint, type EasyCastTarget } from '../../packages/shared/combat/abilities'
 import { facingOf } from '../../packages/shared/combat/aim'
 import { activeSlot } from '../../packages/shared/combat/pilot'
 import { botDifficulties, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
@@ -34,7 +33,7 @@ import { Input, castModes } from './input'
 import { pilotName } from './pilots'
 import { PilotView } from './pilot-view'
 import { OpponentViews } from './opponent-view'
-import { predicts, MatchConnection, type EventPhase } from './connection'
+import { knockdownCandidate, MatchConnection, type EventPhase } from './connection'
 import { botTable, DeathShop, element, Hud, text } from './ui'
 import './style.css'
 
@@ -232,12 +231,9 @@ async function start() {
     && (practice || connection?.ffa?.status === 'live' || connection?.ffa?.status === 'boss')
   const updateCastContext = () => input.updateCastContext(
     `${arena.state.revision}/${arena.role}/${readyCast()}/${connection?.ffa?.status}/${arena.abilities.slots.join('/')}`)
-  const lockCandidates = (actors: readonly OperatorState[]): EasyCastTarget[] => [
+  const lockCandidates = (actors: readonly OperatorState[]) => [
     ...practiceEasyCastTargets(arena),
-    ...actors.filter(actor => actor.id !== arena.id && actor.health > 0
-      && (connection?.ffa?.status !== 'boss' || actor.role === 'mech')).map(actor => ({
-        id: actor.id, point: easyCastPoint(actor.position, actor.height), availableAt: actor.knockdownAvailableAt ?? 0,
-      })),
+    ...actors.flatMap(actor => knockdownCandidate(actor, connection?.ffa?.status) ?? []),
   ]
   input.abilityAt = slot => readyCast() ? arena.abilities.slots[slot] : null
   input.targetAt = aim => solveCast(arena, 'knockdown', aim, lockCandidates(connection?.remoteOperators() ?? [])).target?.id
@@ -250,12 +246,8 @@ async function start() {
 
   function handleEvent(event: CombatEvent, now: number, phase?: EventPhase, owner?: string) {
     const own = phase !== 'remote'
-    // Pilot melee is predicted locally. Mech attacks are resolved by the match
-    // server, so their confirmed event must reach the view to play the swing.
-    if (phase === 'confirmed' && event.type !== 'shot' && predicts(event)
-      && !(arena.role === 'mech' && event.type === 'melee')) return
     const sourceIsSelf = 'source' in event && (event.source === owner || event.source === 'player')
-    if (own && 'source' in event && sourceIsSelf) event = { ...event, source: 'player' }
+    if (own && sourceIsSelf && 'source' in event) event = { ...event, source: 'player' }
     if (own && (event.type === 'death' || event.type === 'respawn')) updateCastContext()
     if (own && event.type === 'respawn') {
       deathKiller = undefined
@@ -270,9 +262,7 @@ async function start() {
       ownView.confirmMelee()
       if (input.locked && !spectating && !input.aiming) camera.confirmMelee()
     }
-    if (own && event.type === 'hurt') {
-      if (arena.role !== 'mech') ownView.hurt()
-    }
+    if (own && event.type === 'hurt' && arena.role !== 'mech') ownView.hurt()
     if (event.type === 'parry') {
       if (event.attacker === arena.id) ownView.parried()
       else opponents.parried(event.attacker)
@@ -420,7 +410,6 @@ async function start() {
       },
       snapshot: receive,
       event(event, phase, owner) {
-        if (connection?.isSolo && connection.speed > 4 && phase === 'remote') return
         handleEvent(event, performance.now(), phase, owner)
       },
       closed() { exit(true) },

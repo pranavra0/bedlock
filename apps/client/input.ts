@@ -2,7 +2,7 @@ import type { MovementInput } from '../../packages/shared/movement/locomotion'
 import type { CombatInput } from '../../packages/shared/combat/combat-input'
 import { plus, scale, unit, vec } from '../../packages/shared/movement/math'
 import type { Ability } from '../../packages/content/abilities/pilot'
-import type { AimInput } from '../../packages/shared/combat/aim'
+import { facingOf, type AimInput } from '../../packages/shared/combat/aim'
 
 export const castModes = ['release', 'instant', 'toggle'] as const
 export type CastMode = typeof castModes[number]
@@ -23,17 +23,12 @@ export class Input {
   locked = false
   aiming = false
   private readonly keys = new Set<string>()
+  private readonly edges = new Set<string>()
   private jump = false
   private fireHeld = false
-  private firePressed = false
-  private reload = false
-  private meleePressed = false
-  private switchWeapon = false
-  private dropWeapon = false
   parryCode = 'KeyQ'
   cancelCode = 'KeyX'
   readonly castModes: CastMode[] = abilityKeys.map(() => 'release')
-  private parryPressed = false
   private readonly abilityEdges: AbilityEdge[] = []
   private binding?: 'parryCode' | 'cancelCode'
   private onBinding?: (code: string) => void
@@ -62,7 +57,10 @@ export class Input {
     canvas.addEventListener('contextmenu', event => event.preventDefault())
     document.addEventListener('mousedown', event => {
       if (!this.locked) return
-      if (event.button === 0) this.fireHeld = this.firePressed = true
+      if (event.button === 0) {
+        this.fireHeld = true
+        this.edges.add('Mouse0')
+      }
       if (event.button === 2) this.aiming = true
     })
     document.addEventListener('mouseup', event => {
@@ -94,12 +92,8 @@ export class Input {
       if (movementKeys.has(event.code) || shortcutKeys.has(event.code)) event.preventDefault()
       if (event.repeat) return
       this.keys.add(event.code)
+      this.edges.add(event.code)
       if (event.code === 'Space') this.jump = true
-      if (event.code === 'KeyR') this.reload = true
-      if (event.code === 'KeyF') this.meleePressed = true
-      if (event.code === 'KeyE') this.switchWeapon = true
-      if (event.code === 'KeyG' || event.code === 'Backquote') this.dropWeapon = true
-      if (event.code === this.parryCode) this.parryPressed = true
       if (event.code === this.cancelCode) this.clearAim()
       const slot = abilityKeys.indexOf(event.code)
       if (slot >= 0) this.pressAbility(slot)
@@ -155,18 +149,16 @@ export class Input {
 
   sampleCombat(): CombatInput {
     const input = {
-      fire: this.fireHeld || this.firePressed,
-      reload: this.reload,
+      fire: this.fireHeld || this.edges.has('Mouse0'),
+      reload: this.edges.has('KeyR'),
       melee: this.keys.has('KeyF'),
-      meleePressed: this.meleePressed,
-      switchWeapon: this.switchWeapon,
-      dropWeapon: this.dropWeapon,
-      parryPressed: this.parryPressed,
+      meleePressed: this.edges.has('KeyF'),
+      switchWeapon: this.edges.has('KeyE'),
+      dropWeapon: this.edges.has('KeyG') || this.edges.has('Backquote'),
+      parryPressed: this.edges.has(this.parryCode),
       ...this.abilityEdges.shift(),
     }
-    this.firePressed = this.reload = this.meleePressed = false
-    this.switchWeapon = this.dropWeapon = false
-    this.parryPressed = false
+    this.edges.clear()
     return input
   }
 
@@ -191,16 +183,13 @@ export class Input {
     return input
   }
 
-  facing() {
-    return vec(-Math.sin(this.yaw), 0, -Math.cos(this.yaw))
-  }
+  facing() { return facingOf(this.yaw) }
 
   clear() {
     this.keys.clear()
     this.jump = false
-    this.fireHeld = this.firePressed = this.reload = this.meleePressed = this.aiming = false
-    this.switchWeapon = this.dropWeapon = false
-    this.parryPressed = false
+    this.fireHeld = this.aiming = false
+    this.edges.clear()
     this.abilityEdges.length = 0
     this.clearAim()
   }

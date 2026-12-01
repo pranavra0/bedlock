@@ -10,7 +10,7 @@ import type { Room } from '@colyseus/sdk'
 import { Vector3 } from 'three'
 import { sluiceSolids, sluiceSeats } from '../../packages/content/maps/sluice'
 import { FFA_ROOM, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
-import { easyCastPoint } from '../../packages/shared/combat/abilities'
+import { easyCastPoint, type EasyCastTarget } from '../../packages/shared/combat/abilities'
 import type { ProjectileFlight } from '../../packages/shared/combat/projectiles'
 import { length, minus, plus, scale } from '../../packages/shared/movement/math'
 import { TICK } from '../../packages/shared/movement/tuning'
@@ -40,10 +40,15 @@ const predictedEvents = new Set<CombatEvent['type']>([
   'shot', 'melee', 'reload', 'boost', 'footstep', 'land', 'telegraph', 'area',
 ])
 
-export function predicts(event: CombatEvent) {
+function predicts(event: CombatEvent) {
   if (event.type === 'ability') return event.cue === 'cast' || event.cue === 'charge'
   return predictedEvents.has(event.type)
     && !(event.type === 'area' && event.authoritative)
+}
+
+export function knockdownCandidate(actor: OperatorState, status?: FfaState['status']): EasyCastTarget | undefined {
+  if (actor.health <= 0 || status === 'boss' && actor.role !== 'mech') return
+  return { id: actor.id, point: easyCastPoint(actor.position, actor.height), availableAt: actor.knockdownAvailableAt ?? 0 }
 }
 
 export class MatchConnection {
@@ -56,7 +61,6 @@ export class MatchConnection {
   private sequence = 0
   private shopSequence = 0
   private lastPingAt = -Infinity
-  private replaying = false
   private leaving = false
   private readonly shops = new Map<number, (ok: boolean) => void>()
   private startupTimer?: number
@@ -66,9 +70,10 @@ export class MatchConnection {
   private readonly correction = new Vector3()
   arena?: Pilot
   rtt?: number
-  operators: OperatorState[] = []
-  ffa?: FfaState
-  credits = 0
+  private snapshot?: MatchSnapshot
+  get operators() { return this.snapshot?.operators ?? [] }
+  get ffa() { return this.snapshot?.ffa }
+  get credits() { return this.snapshot?.credits ?? 0 }
 
   private constructor(private readonly handlers: Handlers, private readonly room?: Room) {
     if (!room) return
@@ -199,7 +204,7 @@ export class MatchConnection {
     const currentIds = new Map(this.operators.map(operator => [operator.id, operator.revision]))
     while (this.remoteEvents.length && this.remoteEvents[0].tick <= this.viewTick) {
       const { owner, revision, event } = this.remoteEvents.shift()!
-      if (currentIds.get(owner) === revision) this.handlers.event(event, 'remote', owner)
+      if (currentIds.get(owner) === revision && !(this.isSolo && this.speed > 4)) this.handlers.event(event, 'remote', owner)
     }
     if (now - this.lastPingAt >= 2000) {
       this.lastPingAt = now
@@ -247,10 +252,8 @@ export class MatchConnection {
       this.pending.length = this.remoteEvents.length = this.frames.length = 0
       this.viewTick = 0
     }
-    this.credits = snapshot.credits
-    this.ffa = snapshot.ffa
+    this.snapshot = snapshot
     this.receivedAt = performance.now()
-    this.operators = snapshot.operators
     this.frames.push({ tick: snapshot.tick, operators: snapshot.operators })
     if (this.frames.length > 12) this.frames.shift()
     const starting = !this.arena
@@ -265,23 +268,19 @@ export class MatchConnection {
     }
     this.arena.world.observed = snapshot.operators.filter(actor => actor.id !== this.id).map(actor => ({
       pad: actor.pad, field: actor.gravity,
-      aimTarget: actor.health > 0 && (snapshot.ffa.status !== 'boss' || actor.role === 'mech')
-        ? { id: actor.id, point: easyCastPoint(actor.position, actor.height), availableAt: actor.knockdownAvailableAt ?? 0 }
-        : undefined,
+      aimTarget: knockdownCandidate(actor, snapshot.ffa.status),
     }))
     const before = this.arena.movement.position
     const revision = this.arena.state.revision
     const warps = this.arena.abilities.warps
     restorePilot(this.arena, snapshot.self)
     while (this.pending.length && this.pending[0].sequence <= snapshot.ack) this.pending.shift()
-    this.replaying = true
-    const round = this.ffa
+    const round = snapshot.ffa
     if ((round.status === 'live' || round.status === 'boss') && !isDead(this.arena.vitals)) {
       for (const command of this.pending) {
-        if (command.revision === this.arena.state.revision) this.predict(command)
+        if (command.revision === this.arena.state.revision) this.predict(command, false)
       }
     }
-    this.replaying = false
     const difference = minus(before, this.arena.movement.position)
     const snapped = starting || roundChanged || revision !== this.arena.state.revision
       || warps !== this.arena.abilities.warps || length(difference) > 2
@@ -291,17 +290,19 @@ export class MatchConnection {
     this.handlers.snapshot(snapshot, snapped)
     for (const reply of snapshot.shop) this.shops.get(reply.id)?.(reply.ok)
     for (const entry of snapshot.events) {
-      if (entry.owner === this.id) this.handlers.event(entry.event, 'confirmed', entry.owner)
-      else this.remoteEvents.push(entry)
+      if (entry.owner !== this.id) this.remoteEvents.push(entry)
+      else if (entry.event.type === 'shot' || !predicts(entry.event) || this.arena.role === 'mech' && entry.event.type === 'melee') {
+        this.handlers.event(entry.event, 'confirmed', entry.owner)
+      }
     }
     while (this.remoteEvents.length && this.remoteEvents[0].tick < snapshot.tick - 30) this.remoteEvents.shift()
   }
 
-  private predict(command: InputCommand) {
+  private predict(command: InputCommand, notify = true) {
     const input = decodeInput(command)
     stepPilot(this.arena!, input)
     for (const { event } of this.arena!.world.events.splice(0)) {
-      if (!this.replaying && predicts(event)) this.handlers.event(event, 'predicted', this.id)
+      if (notify && predicts(event)) this.handlers.event(event, 'predicted', this.id)
     }
   }
 }

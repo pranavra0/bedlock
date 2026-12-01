@@ -71,16 +71,7 @@ const mirrorGlint = paint(0xeafff7, 0.95)
 const railPaint = paint(pilotAbilities.rail.color, 0.63)
 
 export class AbilityView {
-  private readonly projectiles: Group[] = []
-  private readonly wells: Group[] = []
-  private readonly mirrors: Group[] = []
-  private readonly anchors: Group[] = []
-  private readonly meteors: Group[] = []
-  private readonly rails: Group[] = []
-  private readonly guards: Group[] = []
-  private readonly trails: Group[] = []
-  private readonly landings: Group[] = []
-  private readonly pads: Group[] = []
+  private readonly pools = new Map<string, { groups: Group[]; used: number }>()
   private readonly previewRoot = new Group()
   private readonly guide = new LineSegments(new BufferGeometry(),
     new LineBasicMaterial({ color: 0xffffff, opacity: 0.75, transparent: true, depthWrite: false, toneMapped: false }))
@@ -97,54 +88,35 @@ export class AbilityView {
   }
 
   update(arena: Pilot, local: PilotViewState, peers: readonly PilotViewState[], now: number, viewTick: number) {
-    let projectiles = 0
-    let wells = 0
-    let mirrors = 0
-    let anchors = 0
-    let meteors = 0
-    let rails = 0
-    let guards = 0
-    let trails = 0
-    let landings = 0
-    let pads = 0
     const priorityRail = peers.filter(actor => actor.rail).reduce<PilotViewState | undefined>((closest, actor) =>
       !closest || length(minus(actor.position, local.position)) < length(minus(closest.position, local.position)) ? actor : closest, undefined)
     const draw = (actor: PilotViewState, tick: number) => {
-      for (const projectile of actor.abilities ?? []) this.drawProjectile(projectiles++, projectile)
-      if (actor.pad) this.drawPad(pads++, actor.pad)
-      if (actor.gravity) this.drawWell(wells++, actor.gravity.point, now)
-      if (actor.mirror) this.drawMirror(mirrors++, actor.mirror, now)
-      if (actor.mark) this.drawAnchor(anchors++, actor.position, actor.height, now, actor.mark.at - tick)
-      if (actor.recovering && length(actor.velocity) > 5) this.drawTrail(trails++, actor.position, actor.height, actor.velocity)
-      if (actor.guarding) this.drawGuard(guards++, actor.position, actor.height)
-      if (actor.landing) this.drawLanding(landings++, actor.landing)
-      if (actor.plunging) this.drawMeteor(meteors++, actor.position, now)
-      if (actor.rail) this.drawRail(rails++, arena, actor.rail, now, tick >= actor.rail.lockAt && (actor.rail === arena.abilities.rail || actor.rail === priorityRail?.rail))
+      for (const projectile of actor.abilities ?? []) this.drawProjectile(projectile)
+      if (actor.pad) this.drawPad(actor.pad)
+      if (actor.gravity) this.drawWell(actor.gravity.point, now)
+      if (actor.mirror) this.drawMirror(actor.mirror, now)
+      if (actor.mark) this.drawAnchor(actor.position, actor.height, now, actor.mark.at - tick)
+      if (actor.recovering && length(actor.velocity) > 5) this.drawTrail(actor.position, actor.height, actor.velocity)
+      if (actor.guarding) this.drawGuard(actor.position, actor.height)
+      if (actor.landing) this.drawLanding(actor.landing)
+      if (actor.plunging) this.drawMeteor(actor.position, now)
+      if (actor.rail) this.drawRail(arena, actor.rail, now, tick >= actor.rail.lockAt && (actor.rail === arena.abilities.rail || actor.rail === priorityRail?.rail))
     }
     draw({ ...local, plunging: local.health > 0 && local.plunging }, arena.world.tick)
     for (const actor of peers) draw(actor, viewTick)
     for (const target of arena.world.dummies.values()) {
-      if (!isDead(target.vitals) && target.mark) this.drawAnchor(anchors++, target.position, 1.72, now, target.mark.at - arena.world.tick)
+      if (!isDead(target.vitals) && target.mark) this.drawAnchor(target.position, 1.72, now, target.mark.at - arena.world.tick)
     }
-    this.hideExtra(this.projectiles, projectiles)
-    this.hideExtra(this.wells, wells)
-    this.hideExtra(this.mirrors, mirrors)
-    this.hideExtra(this.anchors, anchors)
-    this.hideExtra(this.meteors, meteors)
-    this.hideExtra(this.rails, rails)
-    this.hideExtra(this.guards, guards)
-    this.hideExtra(this.trails, trails)
-    this.hideExtra(this.landings, landings)
-    this.hideExtra(this.pads, pads)
+    this.finishFrame()
   }
 
   clear() {
-    for (const pool of [this.projectiles, this.wells, this.mirrors, this.anchors, this.meteors, this.rails, this.guards, this.trails, this.landings, this.pads]) this.hideExtra(pool, 0)
+    this.finishFrame()
     this.previewRoot.visible = false
   }
 
-  private drawProjectile(index: number, projectile: Omit<AbilityProjectile, 'struck'>) {
-    const root = this.effect(this.projectiles, index, () => {
+  private drawProjectile(projectile: Omit<AbilityProjectile, 'struck'>) {
+    const root = this.effect('projectiles', () => {
       const group = new Group()
       const trail = new Mesh(gem, paint(0xffffff, 0.72))
       group.add(trail, new Mesh(gem, projectileCore))
@@ -163,8 +135,8 @@ export class AbilityView {
     core.rotation.z = projectile.distance * 2.8
   }
 
-  private drawWell(index: number, position: Vec3, now: number) {
-    const root = this.effect(this.wells, index, () => {
+  private drawWell(position: Vec3, now: number) {
+    const root = this.effect('wells', () => {
       const group = new Group()
       const floor = new Mesh(ring, fieldFloor)
       floor.rotation.x = -Math.PI / 2
@@ -189,8 +161,8 @@ export class AbilityView {
     }
   }
 
-  private drawMirror(index: number, mirror: MirrorBarrier, now: number) {
-    const root = this.effect(this.mirrors, index, () => {
+  private drawMirror(mirror: MirrorBarrier, now: number) {
+    const root = this.effect('mirrors', () => {
       const group = new Group()
       const glint = new Mesh(gem, mirrorGlint)
       glint.scale.set(0.20, 0.06, 0.04)
@@ -205,8 +177,8 @@ export class AbilityView {
     glint.position.set(-0.3 + Math.sin(now * 0.009) * 0.39, 0.39, 0.02)
   }
 
-  private drawAnchor(index: number, position: Vec3, height: number, now: number, remaining: number) {
-    const root = this.effect(this.anchors, index, () => {
+  private drawAnchor(position: Vec3, height: number, now: number, remaining: number) {
+    const root = this.effect('anchors', () => {
       const group = new Group()
       const ringMesh = new Mesh(ring, anchorEdge)
       ringMesh.rotation.x = -Math.PI / 2
@@ -224,8 +196,8 @@ export class AbilityView {
     }
   }
 
-  private drawMeteor(index: number, position: Vec3, now: number) {
-    const root = this.effect(this.meteors, index, () => {
+  private drawMeteor(position: Vec3, now: number) {
+    const root = this.effect('meteors', () => {
       const group = new Group()
       for (let puff = 0; puff < 3; puff++) group.add(new Mesh(gem, meteorCore))
       return group
@@ -238,9 +210,9 @@ export class AbilityView {
     }
   }
 
-  private drawRail(index: number, arena: Pilot, charge: RailCharge, now: number, locked: boolean) {
+  private drawRail(arena: Pilot, charge: RailCharge, now: number, locked: boolean) {
     const position = charge.from
-    const root = this.effect(this.rails, index, () => {
+    const root = this.effect('rails', () => {
       const group = new Group()
       group.add(new Mesh(tube, paint(pilotAbilities.rail.color, 0.15)), new Mesh(box, railPaint), new Mesh(gem, railPaint))
       return group
@@ -261,8 +233,8 @@ export class AbilityView {
     core.rotation.z = now * 0.012
   }
 
-  private drawGuard(index: number, position: Vec3, height: number) {
-    const root = this.effect(this.guards, index, () => {
+  private drawGuard(position: Vec3, height: number) {
+    const root = this.effect('guards', () => {
       const group = new Group()
       const shell = new Mesh(guardShell, guardRim)
       const band = new Mesh(guardBand, guardPaint)
@@ -276,8 +248,8 @@ export class AbilityView {
     root.scale.set(0.76, height * 0.56, 0.76)
   }
 
-  private drawTrail(index: number, position: Vec3, height: number, velocity: Vec3) {
-    const root = this.effect(this.trails, index, () => {
+  private drawTrail(position: Vec3, height: number, velocity: Vec3) {
+    const root = this.effect('trails', () => {
       const group = new Group()
       group.add(new Mesh(gem, paint(0xffc387, 0.32)))
       return group
@@ -289,8 +261,8 @@ export class AbilityView {
     root.children[0].scale.set(0.23, 0.23, distance)
   }
 
-  private drawLanding(index: number, point: Vec3) {
-    const root = this.effect(this.landings, index, () => {
+  private drawLanding(point: Vec3) {
+    const root = this.effect('landings', () => {
       const group = new Group()
       const marker = new Mesh(ring, meteorCore)
       marker.rotation.x = -Math.PI / 2
@@ -301,8 +273,8 @@ export class AbilityView {
     root.scale.setScalar(pilotAbilities.meteor.radius)
   }
 
-  private drawPad(index: number, pad: BouncePad) {
-    const root = this.effect(this.pads, index, () => {
+  private drawPad(pad: BouncePad) {
+    const root = this.effect('pads', () => {
       const group = new Group()
       const { color, radius } = pilotAbilities.bouncePad
       const face = new Group()
@@ -438,18 +410,23 @@ export class AbilityView {
     this.segment(to, plus(base, scale(side, -size * 0.5)))
   }
 
-  private effect(pool: Group[], index: number, make: () => Group) {
-    let group = pool[index]
+  private effect(key: string, make: () => Group) {
+    let pool = this.pools.get(key)
+    if (!pool) this.pools.set(key, pool = { groups: [], used: 0 })
+    let group = pool.groups[pool.used++]
     if (!group) {
       group = make()
-      pool.push(group)
+      pool.groups.push(group)
       this.scene.add(group)
     }
     group.visible = true
     return group
   }
 
-  private hideExtra(pool: Group[], from: number) {
-    for (let index = from; index < pool.length; index++) pool[index].visible = false
+  private finishFrame() {
+    for (const pool of this.pools.values()) {
+      for (let index = pool.used; index < pool.groups.length; index++) pool.groups[index].visible = false
+      pool.used = 0
+    }
   }
 }
