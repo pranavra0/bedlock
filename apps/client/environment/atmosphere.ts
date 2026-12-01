@@ -1,20 +1,31 @@
-import {
-  BackSide, Color, Mesh, ShaderMaterial, SphereGeometry,
-  type Camera, type Scene,
-} from 'three'
+import { BackSide, Color, Mesh, ShaderMaterial, SphereGeometry, type Camera, type Scene } from 'three'
+import { makeCloudBanks } from './clouds'
 import { atmosphereGLSL, type EnvironmentMaterials } from './materials'
 import { palette } from './palette'
 
+const skyColor = /* glsl */ `
+  ${atmosphereGLSL}
+  varying vec3 vRay;
+  uniform vec3 uZenith, uBelow, uCloudLight;
+
+  vec3 skyGradient(vec3 ray) {
+    vec3 horizon = horizonColor(ray);
+    vec3 hue = mix(horizon, uZenith, smoothstep(-.015, .64, ray.y));
+    return mix(hue, uBelow, smoothstep(.05, .62, -ray.y));
+  }
+`
+
 export function addAtmosphere(scene: Scene, materials: EnvironmentMaterials) {
+  const uniforms = {
+    ...materials.atmosphere,
+    uZenith: { value: new Color(palette.skyZenith) },
+    uBelow: { value: new Color(palette.skyBelow) },
+    uCloud: { value: new Color(palette.cloud) },
+    uCloudLight: { value: new Color(palette.cloudLight) },
+  }
   const sky = new Mesh(new SphereGeometry(1, 32, 16), new ShaderMaterial({
     side: BackSide, depthWrite: false, toneMapped: false,
-    uniforms: {
-      ...materials.atmosphere,
-      uZenith: { value: new Color(palette.skyZenith) },
-      uBelow: { value: new Color(palette.skyBelow) },
-      uCloud: { value: new Color(palette.cloud) },
-      uCloudLight: { value: new Color(palette.cloudLight) },
-    },
+    uniforms,
     vertexShader: /* glsl */ `
       varying vec3 vRay;
       void main() {
@@ -24,48 +35,56 @@ export function addAtmosphere(scene: Scene, materials: EnvironmentMaterials) {
       }
     `,
     fragmentShader: /* glsl */ `
-      ${atmosphereGLSL}
+      ${skyColor}
+      void main() {
+        gl_FragColor = vec4(skyGradient(normalize(vRay)), 1.0);
+        #include <colorspace_fragment>
+      }
+    `,
+  }))
+  // The cloud contours live on a second dome, generated from the same billows and
+  // distance fields as their interior shading. Only covered pixels run this shader.
+  const clouds = new Mesh(makeCloudBanks(), new ShaderMaterial({
+    depthWrite: false, transparent: true, toneMapped: false,
+    uniforms,
+    vertexShader: /* glsl */ `
       varying vec3 vRay;
-      uniform vec3 uZenith, uBelow, uCloud, uCloudLight;
-
-      float lobe(vec2 p, vec2 center, vec2 span) {
-        return 1.0 - length((p - center) / span);
+      varying vec4 vBrush, vPigment;
+      attribute vec4 pigment;
+      attribute vec4 brush;
+      uniform float uTime;
+      void main() {
+        float drift = .013 * sin(uTime * .022);
+        vRay = vec3(position.x + position.z * drift, position.y, position.z - position.x * drift);
+        vPigment = pigment;
+        vBrush = brush;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(vRay, 1.0);
+        gl_Position.z = gl_Position.w;
       }
-
-      vec2 cloud(vec2 point, vec2 center, vec2 scale, float tilt) {
-        vec2 p = (point - center) / scale;
-        p.y -= p.x * tilt;
-        float cap = max(lobe(p, vec2(-0.38, 0.02), vec2(0.64, 0.26)),
-          lobe(p, vec2(0.08, 0.14), vec2(0.48, 0.45)));
-        cap = max(cap, lobe(p, vec2(0.43, 0.04), vec2(0.43, 0.27)));
-        cap = max(cap, lobe(p, vec2(0.81, -0.12), vec2(0.38, 0.14)));
-        float base = p.y + 0.22 + 0.023 * sin(17.0 * p.x);
-        float edge = min(cap + 0.045 * sin(p.x * 29.0 + p.y * 11.0), base * 3.0);
-        float coverage = smoothstep(-0.037, 0.037, edge);
-        float bounce = smoothstep(-0.015, 0.025, p.y + 0.1 * p.x + 0.06 * sin(p.x * 11.0));
-        return vec2(coverage, bounce);
-      }
-
-      vec3 paintCloud(vec3 sky, vec2 mask, float elevation) {
-        vec3 pigment = mix(uCloud, uCloudLight, mask.y * 0.85);
-        return mix(sky, pigment, mask.x * smoothstep(-0.01, 0.13, elevation) * 0.87);
-      }
-
+    `,
+    fragmentShader: /* glsl */ `
+      ${skyColor}
+      uniform vec3 uCloud;
+      varying vec4 vBrush, vPigment;
       void main() {
         vec3 ray = normalize(vRay);
-        vec3 hue = horizonColor(ray);
-        hue = mix(hue, uZenith, smoothstep(0.02, 0.83, ray.y));
-        hue = mix(hue, uBelow, smoothstep(0.05, 0.58, -ray.y));
-        float elevation = asin(ray.y);
-        float heading = atan(ray.x, -ray.z);
-        vec2 p = vec2(heading, elevation);
-        hue = paintCloud(hue, cloud(p, vec2(-0.67, 0.30), vec2(0.55, 0.38), 0.26), elevation);
-        hue = paintCloud(hue, cloud(p, vec2(0.81, 0.16), vec2(0.52, 0.16), -0.13), elevation);
-        hue = paintCloud(hue, cloud(p, vec2(1.8, 0.48), vec2(0.75, 0.39), 0.21), elevation);
-        p.x = mod(heading + 1.7 + 3.141593, 6.283185) - 3.141593;
-        hue = paintCloud(hue, cloud(p, vec2(0.02, 0.16), vec2(0.48, 0.17), -0.11), elevation);
-        hue = paintCloud(hue, cloud(p, vec2(-1.20, 0.39), vec2(0.73, 0.42), -0.19), elevation);
-        gl_FragColor = vec4(hue, 1.0);
+        float aa = clamp(fwidth(vBrush.x) * .69, .0025, .032);
+        float cover = smoothstep(-aa, aa, vBrush.x) * smoothstep(.01, .105, ray.y);
+        cover *= mix(smoothstep(-.014, .095, vBrush.x) * .82, 1.0, vPigment.w);
+        if (cover < .006) discard;
+        float rimWidth = mix(-.022, .002, smoothstep(.30, .68, vPigment.z));
+        float silver = (1.0 - smoothstep(rimWidth - aa, rimWidth + aa, vBrush.y))
+          * smoothstep(.24, .48, vPigment.z) * smoothstep(-.24, -.04, vBrush.z);
+        float fold = vBrush.w;
+        float face = smoothstep(.075, .106, vBrush.z) * (1.0 - smoothstep(-.01, .025, fold));
+        vec3 pigment = mix(uCloud * vec3(.81, .86, 1.04), mix(uCloud, uCloudLight, .11), face);
+        float crest = (1.0 - smoothstep(.006, .031, abs(fold))) * smoothstep(.015, .14, vBrush.z)
+          * smoothstep(.042, .13, vBrush.x) * smoothstep(.38, .62, vPigment.z);
+        pigment = mix(pigment, uCloudLight, max(silver * .94, crest * .64) * vPigment.y);
+        pigment = mix(mix(uCloud, uCloudLight, .64), pigment, vPigment.w);
+        float baseHaze = (1.0 - smoothstep(-.44, -.12, vBrush.z)) * .31 * vPigment.w;
+        pigment = mix(pigment, skyGradient(ray), mix(vPigment.x, 1.0, baseHaze));
+        gl_FragColor = vec4(pigment, cover);
         #include <colorspace_fragment>
       }
     `,
@@ -73,11 +92,9 @@ export function addAtmosphere(scene: Scene, materials: EnvironmentMaterials) {
   sky.scale.setScalar(150)
   sky.renderOrder = 100
   sky.frustumCulled = false
+  clouds.renderOrder = -100
+  clouds.frustumCulled = false
+  sky.add(clouds)
   scene.add(sky)
-
-  return {
-    update(camera: Camera) {
-      sky.position.copy(camera.position)
-    },
-  }
+  return { update(camera: Camera) { sky.position.copy(camera.position) } }
 }

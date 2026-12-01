@@ -1,11 +1,9 @@
 import {
-  Box3, Group, Mesh, MeshStandardMaterial, SkinnedMesh, Vector3,
-  type BufferGeometry,
-  type MeshBasicMaterial, type Object3D,
+  Box3, Group, LOD, Mesh, MeshStandardMaterial, Object3D, SkinnedMesh, Vector3, type BufferGeometry,
 } from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
-import { pilotFinish, pilotOutline } from '../character/lighting'
+import { companionOutline, pilotFinish, pilotOutline, type ActorOutline } from '../character/lighting'
 import { CelMaterial } from '../environment/materials'
 import type { PilotWeapon } from '../../../packages/content/weapons/pilot'
 import { batchPaintedPanels } from './paint-batches'
@@ -17,7 +15,7 @@ const filenames = ['pilot', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'preci
 const combatModels = new Set(['pilot', 'drone', 'mech-george', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher'])
 const sceneryModels = new Set(['support'])
 
-const outlineMaterials = new Map<CelMaterial, MeshBasicMaterial>()
+const outlineMaterials = new Map<CelMaterial, ActorOutline>()
 const softenedHair = new WeakSet<BufferGeometry>()
 
 function softenHairNormals(geometry: BufferGeometry) {
@@ -111,17 +109,17 @@ export async function loadModels(names: readonly string[] = filenames) {
             transparent: source.transparent, alphaTest: source.alphaTest, opacity: source.opacity,
             emissive: source.emissive, emissiveIntensity: source.emissiveIntensity, emissiveMap: source.emissiveMap,
           }, surface)
-          if (name === 'pilot' && typeof surface !== 'number') {
-            const outline = pilotOutline(surface, source)
-            if (outline) outlineMaterials.set(material, outline)
-          }
+          const outline = name === 'pilot' && typeof surface !== 'number' ? pilotOutline(surface, source)
+            : name === 'drone' || name === 'mech-george' ? companionOutline(name, source) : undefined
+          if (outline) outlineMaterials.set(material, outline)
           palette.set(source, material)
         }
         return material
       }
       node.material = Array.isArray(node.material) ? node.material.map(toon) : toon(node.material)
       if (!(node.material instanceof CelMaterial)) return
-      const panelFinish = name === 'katana' ? 'gear' : name === 'pilot' ? pilotFinish(sources[0]) : undefined
+      const panelFinish = name === 'katana' || name === 'mech-george' && outlineMaterials.has(node.material)
+        ? 'gear' : name === 'pilot' ? pilotFinish(sources[0]) : undefined
       if (panelFinish !== 'armor' && panelFinish !== 'suit' && panelFinish !== 'gear') return
       const parts = panels.get(panelFinish) ?? []
       parts.push(node as Mesh<BufferGeometry, CelMaterial>)
@@ -149,20 +147,23 @@ export function model(name: string, skinned = false) {
   if (skinned) {
     const sourceSkins: SkinnedMesh[] = []
     scene.traverse(node => { if ((node as SkinnedMesh).isSkinnedMesh) sourceSkins.push(node as SkinnedMesh) })
-    const outlineSkins: { skin: SkinnedMesh; material: MeshBasicMaterial }[] = []
+    const outlineSkins: { skin: SkinnedMesh; finish: ActorOutline }[] = []
     instance.traverse(skin => {
       if (!(skin instanceof SkinnedMesh)) return
       skin.boundingSphere = sourceSkins.shift()!.boundingSphere?.clone() ?? null
       if (skin.material instanceof CelMaterial) {
-        const material = outlineMaterials.get(skin.material)
-        if (material) outlineSkins.push({ skin, material })
+        const finish = outlineMaterials.get(skin.material)
+        if (finish) outlineSkins.push({ skin, finish })
       }
     })
-    for (const { skin, material } of outlineSkins) {
+    for (const { skin, finish: { material, range } } of outlineSkins) {
       const outline = new SkinnedMesh(skin.geometry, material)
       outline.bind(skin.skeleton, skin.bindMatrix)
       outline.boundingSphere = skin.boundingSphere?.clone() ?? null
-      skin.add(outline)
+      const lod = new LOD()
+      lod.addLevel(outline)
+      lod.addLevel(new Object3D(), range)
+      skin.add(lod)
     }
   }
   return instance

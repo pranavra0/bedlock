@@ -12,6 +12,7 @@ Kai Sama’s Elle face, hands, hair, and rig use [CC BY 4.0](https://creativecom
 | `katana.glb` | **Katana** from Animated Knight Pack, mounted on the pilot's right hand during attacks and on the back otherwise. [Animated Knight Pack](https://quaternius.com/packs/knightcharacter.html) |
 | `support.glb` | **Column_MetalSupport** from Modular Sci-Fi MegaKit Standard. Instanced as bridge brackets. [Modular Sci-Fi MegaKit](https://quaternius.itch.io/modular-sci-fi-megakit) |
 | `chimney.glb`, `switchhouse.glb` | **chimney-large** and **building-h** from City Kit (Industrial) 2.0. Embedded the shared color atlas. Instanced beyond the yard as part of the basin and pump complex. [Kenney City Kit (Industrial)](https://kenney.nl/assets/city-kit-industrial) |
+| `public/environment/sluice-lock.glb` | Original Bedlock spillgate, hoist housings and ruined crane. Built in Blender with [build-sluice-lock.py](scripts/build-sluice-lock.py) and exported as six material meshes for real-time cel shading. |
 | `mech-george.glb` | **George**, Flat Colors edition. Competitive and practice clients fit the rig to the mech profile and play the included `Idle`, `Walk`, `Run`, `Shoot`, `Punch`, `Kick`, `HitRecieve_1`, and `Death` clips. The asset contains 20 clips; presentation uses those exact embedded names. [Animated Mech Pack](https://quaternius.com/packs/animatedmech) |
 | `public/sfx/*.ogg` | Sci-Fi Sounds 1.0, renamed as listed below. [Kenney Sci-Fi Sounds](https://kenney.nl/assets/sci-fi-sounds) |
 The audio table uses source filenames without the `.ogg` extension.

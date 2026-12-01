@@ -6,7 +6,8 @@ import { addAtmosphere } from './atmosphere'
 import { EnvironmentKit } from './kit'
 import { EnvironmentMaterials, staticShadowLayer } from './materials'
 import { makeGameRenderer } from '../game-renderer'
-import { palette, readQuality, style } from './palette'
+import { palette, readQuality, style, type Quality } from './palette'
+import { addSluiceSteam } from './steam'
 
 function bakeSun(renderer: WebGLRenderer, scene: Scene, materials: EnvironmentMaterials, center: Vector3, span: number, resolution: number) {
   const camera = new OrthographicCamera(-span / 2, span / 2, span / 2, -span / 2, 1, span * 175 / 116)
@@ -26,7 +27,7 @@ function bakeSun(renderer: WebGLRenderer, scene: Scene, materials: EnvironmentMa
   return { target, depth, matrix: new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse) }
 }
 
-export function makeStage(canvas: HTMLCanvasElement, build: (kit: EnvironmentKit) => void,
+export function makeStage(canvas: HTMLCanvasElement, build: (kit: EnvironmentKit, tier: Quality) => boolean,
   shadowCenter: readonly [number, number, number], tier = readQuality(window.location.search)) {
   const game = makeGameRenderer(canvas, tier)
   const { renderer } = game
@@ -34,24 +35,29 @@ export function makeStage(canvas: HTMLCanvasElement, build: (kit: EnvironmentKit
   const scene = new Scene()
   scene.fog = new FogExp2(palette.skyHorizon, style.fog.actorDensity)
   const materials = new EnvironmentMaterials(import.meta.env.DEV
-    && new URLSearchParams(location.search).get('light') === 'soft')
+    && new URLSearchParams(location.search).get('light') === 'soft', tier)
   const root = new Group()
   const kit = new EnvironmentKit(root, materials)
-  build(kit)
-  kit.build()
+  const finished = build(kit, tier)
+  const ink = kit.build()
   scene.add(root)
   const resolution = tier === 'low' ? 1024 : style.shadow.resolution
   const sunlight = bakeSun(renderer, scene, materials, new Vector3(...shadowCenter), style.shadow.span,
     Math.min(resolution, renderer.capabilities.maxTextureSize))
   materials.setSunDepth(sunlight.depth, sunlight.matrix)
   const atmosphere = addAtmosphere(scene, materials)
+  if (finished) addSluiceSteam(root, materials, tier)
 
   return {
     scene,
     renderer,
-    resize: game.resize,
-    render(camera: Camera) {
+    resize(width: number, height: number) {
+      game.resize(width, height)
+      ink?.resize(width, height)
+    },
+    render(camera: Camera, seconds: number) {
       atmosphere.update(camera)
+      materials.atmosphere.uTime.value = seconds
       game.render(scene, camera)
     },
   }

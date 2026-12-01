@@ -1,5 +1,5 @@
 import {
-  BackSide, Color, MeshBasicMaterial, Vector3, Vector4, type MeshStandardMaterial,
+  BackSide, Color, MeshBasicMaterial, Vector2, Vector3, Vector4, type MeshStandardMaterial,
 } from 'three'
 
 export const characterLooks = {
@@ -23,6 +23,11 @@ const pilotLighting = {
   uActorSpecular: { value: 0 },
 }
 const outlineStrength = { value: 1 }
+const outlineViewport = { value: new Vector2(1, 1) }
+
+export function resizeActorOutlines(width: number, height: number) {
+  outlineViewport.value.set(Math.max(1, width), Math.max(1, height))
+}
 
 function direction(out: Vector3, azimuth: number, elevation: number) {
   const az = azimuth * Math.PI / 180
@@ -121,21 +126,38 @@ export const characterLightingGLSL = /* glsl */ `
 `
 
 export function pilotOutline(finish: CharacterFinish, source: MeshStandardMaterial) {
-  if (source.alphaTest || (finish !== 'hair' && finish !== 'armor' && finish !== 'suit')) return
+  if (source.alphaTest || source.transparent || (finish !== 'hair' && finish !== 'armor' && finish !== 'suit')) return
   const color = finish === 'hair' ? 0x30222d : finish === 'armor' ? 0x232f3c : 0x192732
-  const outline = new MeshBasicMaterial({ color, name: 'Pilot outline', side: BackSide, toneMapped: false, fog: false })
+  return actorOutline(color, 1.32, 9, 29, outlineStrength)
+}
+
+export function companionOutline(name: 'drone' | 'mech-george', source: MeshStandardMaterial) {
+  if (source.alphaTest || source.transparent || source.name === 'Eye' || source.name === 'Black') return
+  return name === 'drone' ? actorOutline(0x232c3e, .87, 8, 25) : actorOutline(0x20293b, 1.22, 17, 66)
+}
+
+export type ActorOutline = { material: MeshBasicMaterial; range: number }
+
+function actorOutline(color: number, width: number, near: number, far: number, strength = { value: 1 }): ActorOutline {
+  const outline = new MeshBasicMaterial({ color, name: 'Actor outline', side: BackSide, toneMapped: false, fog: false })
   outline.onBeforeCompile = shader => {
-    shader.uniforms.uOutlineStrength = outlineStrength
-    shader.vertexShader = 'uniform float uOutlineStrength;\n' + shader.vertexShader
+    shader.uniforms.uOutlineStrength = strength
+    shader.uniforms.uOutlineViewport = outlineViewport
+    shader.uniforms.uOutlineWidth = { value: new Vector3(width, near, far) }
+    shader.vertexShader = 'uniform float uOutlineStrength;\nuniform vec2 uOutlineViewport;\nuniform vec3 uOutlineWidth;\n' + shader.vertexShader
       .replace('#include <project_vertex>', /* glsl */ `
         #include <project_vertex>
-        // BackSide flips transformedNormal. Keep the extrusion perpendicular to the view.
-        float width = 0.0023 * uOutlineStrength * (1.0 - smoothstep(6.0, 18.0, -mvPosition.z));
-        mvPosition.xy -= normalize(transformedNormal).xy * width;
-        gl_Position = projectionMatrix * mvPosition;
+        // The back-face normal is flipped. Project the extrusion before measuring its width in pixels.
+        vec3 normal = normalize(transformedNormal);
+        float depth = max(.01, -mvPosition.z);
+        vec2 direction = normal.xy + normal.z * mvPosition.xy / depth;
+        vec2 extrusion = direction / max(length(direction), .55);
+        float distanceToEye = length(mvPosition.xyz);
+        float width = uOutlineWidth.x * uOutlineStrength * (1.0 - smoothstep(uOutlineWidth.y, uOutlineWidth.z, distanceToEye));
+        gl_Position.xy -= extrusion * width * 2.0 * gl_Position.w / uOutlineViewport;
       `)
     shader.fragmentShader = 'uniform float uOutlineStrength;\n' + shader.fragmentShader
       .replace('void main() {', 'void main() { if (uOutlineStrength <= 0.0) discard;')
   }
-  return outline
+  return { material: outline, range: far }
 }

@@ -20,6 +20,7 @@ import { CombatView } from './combat-view'
 import { buildSluice, addSluiceModules } from './environment/sluice'
 import { reviewView } from './environment/lookdev'
 import { makeStage } from './environment/stage'
+import { loadSpillgate } from './environment/spillway'
 import { FlightView } from './flight-view'
 import { Input } from './input'
 import { pilotName, pilots } from './pilots'
@@ -42,10 +43,10 @@ async function start() {
     await startCharacterLookdev(canvas, search)
     return
   }
-  await Promise.all([RAPIER.init(), loadModels()])
   const review = import.meta.env.DEV ? reviewView(search.get('lookdev')) : undefined
   const graybox = import.meta.env.DEV && search.has('graybox')
-  const stage = makeStage(canvas, kit => buildSluice(kit, graybox), [0, 0, 0])
+  const [, , gate] = await Promise.all([RAPIER.init(), loadModels(), graybox ? undefined : loadSpillgate()])
+  const stage = makeStage(canvas, (kit, tier) => buildSluice(kit, gate, tier), [0, 0, 0])
   const { scene, renderer } = stage
   if (!graybox) addSluiceModules(scene)
   const events: CombatEvent[] = []
@@ -622,7 +623,7 @@ async function start() {
       }
       lastHud = now
     }
-    stage.render(camera.view)
+    stage.render(camera.view, now * .001)
   })
 }
 

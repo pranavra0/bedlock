@@ -1,35 +1,46 @@
 import {
-  Color, Matrix4, MeshToonMaterial, ShaderMaterial, Vector3, Vector4, type DepthTexture, type MeshToonMaterialParameters,
+  Color, DoubleSide, FrontSide, Matrix4, MeshToonMaterial, ShaderMaterial, Vector3, Vector4, type DepthTexture, type MeshToonMaterialParameters,
 } from 'three'
 import { characterLightingGLSL, characterUniforms, type CharacterFinish } from '../character/lighting'
-import { palette, style } from './palette'
+import { palette, style, type Quality } from './palette'
+import { makeSurfaceNoise, paintNoiseGLSL } from './noise'
 
 export const staticShadowLayer = 1
 
 const surfaces = {
-  pavement: { color: palette.pavement },
-  bank: { color: palette.bank },
-  concrete: { color: palette.concrete },
-  steel: { color: palette.steel, rim: 0.18 },
-  ramp: { color: palette.roof },
-  trim: { color: palette.trim },
-  facade: { color: palette.facade },
-  recess: { color: 0x283741 },
-  hazard: { color: palette.hazard, rim: 0.16 },
-  lane: { color: palette.lane },
-} satisfies Record<string, { color: number; rim?: number }>
+  pavement: { color: palette.pavement, kind: 1 },
+  bank: { color: palette.bank, kind: 2 },
+  concrete: { color: palette.concrete, kind: 3 },
+  steel: { color: palette.steel, rim: 0.18, kind: 4 },
+  ramp: { color: palette.roof, kind: 4 },
+  trim: { color: palette.trim, kind: 0 },
+  facade: { color: palette.facade, kind: 3 },
+  recess: { color: 0x283741, kind: 0 },
+  hazard: { color: palette.hazard, rim: 0.16, kind: 4 },
+  lane: { color: palette.lane, kind: 6 },
+  water: { color: 0x698f9a, kind: 7 },
+  cascade: { color: 0xcdddcf, kind: 8 },
+  ridge: { color: 0x778e99, kind: 5 },
+  leaf: { color: 0xffffff, rim: 0.22, kind: 9 },
+} satisfies Record<string, { color: number; kind: number; rim?: number }>
 
 export type Finish = keyof typeof surfaces
+type MaterialFinish = Finish | 'architecture'
+
+export function surfaceAppearance(finish: Finish) {
+  const surface = surfaces[finish]
+  return { color: new Color(surface.color), kind: surface.kind, rim: 'rim' in surface ? surface.rim : 0 }
+}
 
 export const atmosphereGLSL = /* glsl */ `
   uniform vec3 uSun, uSkyHorizon, uSkyWarm;
   uniform vec4 uFog;
-  uniform float uFogMax, uSunWarmth;
+  uniform float uFogMax, uSunWarmth, uTime;
 
   float sunward(vec3 ray) {
-    vec3 horizonRay = normalize(vec3(ray.x, max(ray.y * 0.5, 0.0001), ray.z));
-    vec3 sunRay = normalize(vec3(uSun.x, uSun.y * 0.5, uSun.z));
-    return pow(max(0.0, dot(horizonRay, sunRay)), 5.0);
+    float glance = max(0.0, dot(ray.xz, normalize(uSun.xz)));
+    float square = glance * glance;
+    return square * square * glance;
   }
 
   vec3 horizonColor(vec3 ray) {
@@ -37,15 +48,16 @@ export const atmosphereGLSL = /* glsl */ `
   }
 
   float veil(vec3 start, vec3 end, float distanceToEye) {
-    vec3 h = max(vec3(start.y, (start.y + end.y) * 0.5, end.y) - uFog.y, 0.0);
-    vec3 density = exp(-h * uFog.z);
-    float heightDensity = dot(density, vec3(0.16667, 0.66666, 0.16667));
-    float opticalDepth = distanceToEye * uFog.x * mix(0.29, 1.12, heightDensity);
+    float middle = max((start.y + end.y) * .5 - uFog.y, 0.0);
+    float lowPoint = max(min(start.y, end.y) - uFog.y, 0.0);
+    float heightDensity = exp(-mix(middle, lowPoint, .23) * uFog.z);
+    float opticalDepth = distanceToEye * uFog.x * mix(0.18, 1.20, heightDensity);
     return min(uFogMax, 1.0 - exp(-opticalDepth)) * smoothstep(uFog.w, uFog.w + 22.0, distanceToEye);
   }
 `
 
 const atmosphere = {
+  uTime: { value: 0 },
   uSun: { value: new Vector3(...style.sun.direction).normalize() },
   uSkyHorizon: { value: new Color(palette.skyHorizon) },
   uSkyWarm: { value: new Color(palette.skyWarm) },
@@ -70,6 +82,9 @@ const lighting = {
 }
 
 const lightingGLSL = /* glsl */ `
+  #ifndef SHADOW_TAPS
+    #define SHADOW_TAPS 4
+  #endif
   ${atmosphereGLSL}
   uniform vec3 uShadowTint, uSunTint, uRimTint;
   uniform float uThreshold, uRimWidth, uRimStrength, uRimScale, uShade, uShadowBias, uShadowTexel;
@@ -81,23 +96,31 @@ const lightingGLSL = /* glsl */ `
     if (any(lessThan(coord, vec3(0.0))) || any(greaterThan(coord, vec3(1.0)))) return 1.0;
     float slope = sqrt(max(0.0, 1.0 - incidence * incidence)) / max(incidence, 0.25);
     float depth = coord.z - max(uShadowBias, slope * uShadowTexel * 0.85);
-    vec2 offset = vec2(uShadowTexel * 0.72, 0.0);
-    return (step(depth, texture2D(uSunDepth, coord.xy + offset).r)
-      + step(depth, texture2D(uSunDepth, coord.xy - offset).r)
-      + step(depth, texture2D(uSunDepth, coord.xy + offset.yx).r)
-      + step(depth, texture2D(uSunDepth, coord.xy - offset.yx).r)) * 0.25;
+    #if SHADOW_TAPS == 1
+      return step(depth, texture2D(uSunDepth, coord.xy).r);
+    #elif SHADOW_TAPS == 2
+      vec2 offset = vec2(uShadowTexel * .58);
+      return (step(depth, texture2D(uSunDepth, coord.xy + offset).r)
+        + step(depth, texture2D(uSunDepth, coord.xy - offset).r)) * .5;
+    #else
+      vec2 offset = vec2(uShadowTexel * .72, 0.0);
+      return (step(depth, texture2D(uSunDepth, coord.xy + offset).r)
+        + step(depth, texture2D(uSunDepth, coord.xy - offset).r)
+        + step(depth, texture2D(uSunDepth, coord.xy + offset.yx).r)
+        + step(depth, texture2D(uSunDepth, coord.xy - offset.yx).r)) * .25;
+    #endif
   }
 
-  vec3 cel(vec3 paint, vec3 world, vec3 normal, vec3 eye) {
+  vec3 cel(vec3 paint, vec3 world, vec3 normal, vec3 eye, float rimScale) {
     float incidence = dot(normal, uSun);
     float aa = clamp(fwidth(incidence), 0.012, 0.09);
     float lit = smoothstep(uThreshold - aa, uThreshold + aa, incidence);
     if (lit > 0.0) lit *= castLight(world, normal, incidence);
-    vec3 shadow = mix(paint * 0.45, uShadowTint, uShade);
+    vec3 shadow = mix(paint * vec3(0.30, 0.40, 0.51), uShadowTint, uShade);
     vec3 sun = paint * mix(vec3(1.15), uSunTint * 1.15, 0.27) + uSunTint * 0.012;
     float edge = abs(dot(normal, eye));
     float rim = (1.0 - smoothstep(uRimWidth * 0.62, uRimWidth, edge)) * smoothstep(0.17, 0.66, incidence);
-    return mix(mix(shadow, sun, lit), uRimTint, rim * uRimStrength * uRimScale);
+    return mix(mix(shadow, sun, lit), uRimTint, rim * uRimStrength * rimScale);
   }
 
   vec3 aerial(vec3 paint, vec3 world, vec3 ray, float distanceToEye) {
@@ -130,7 +153,7 @@ export class CelMaterial extends MeshToonMaterial {
           vec3 outgoingLight = mix(shadeActor(diffuseColor.rgb, worldNormal, -ray) + totalEmissiveRadiance,
             horizonColor(ray), 0.16 * veil(cameraPosition, world, distanceToEye));
         ` : /* glsl */ `
-          vec3 outgoingLight = aerial(cel(diffuseColor.rgb, world, worldNormal, -ray)
+          vec3 outgoingLight = aerial(cel(diffuseColor.rgb, world, worldNormal, -ray, uRimScale)
             + totalEmissiveRadiance, world, ray, distanceToEye);
         `}
       `)
@@ -142,26 +165,38 @@ export class CelMaterial extends MeshToonMaterial {
 }
 
 export class EnvironmentMaterials {
-  readonly atmosphere = atmosphere
-  private readonly cache = new Map<Finish, ShaderMaterial>()
+  readonly atmosphere: typeof atmosphere & { uSurfaceNoise: { value: ReturnType<typeof makeSurfaceNoise> } }
+  private readonly cache = new Map<MaterialFinish, ShaderMaterial>()
 
-  constructor(soft = false) {
+  constructor(soft = false, private readonly quality: Quality = 'high') {
+    this.atmosphere = { ...atmosphere, uSurfaceNoise: { value: makeSurfaceNoise(quality === 'low') } }
     lighting.uThreshold.value = soft ? 0.15 : style.sun.threshold
     lighting.uRimStrength.value = soft ? 0.31 : style.rim.strength
     lighting.uShade.value = soft ? 0.48 : style.shadow.tint
   }
 
-  get(finish: Finish) {
+  get(finish: MaterialFinish) {
     const cached = this.cache.get(finish)
     if (cached) return cached
-    const surface = surfaces[finish]
+    const surface = finish === 'architecture' ? { color: new Color(0xffffff), kind: 0, rim: 0 } : surfaceAppearance(finish)
     const material = new ShaderMaterial({
       toneMapped: false,
-      defines: { PAVEMENT: Number(finish === 'pavement'), CONCRETE: Number(finish === 'concrete' || finish === 'facade') },
+      vertexColors: finish === 'leaf' || finish === 'architecture',
+      side: finish === 'leaf' || finish === 'cascade' ? DoubleSide : FrontSide,
+      transparent: finish === 'cascade',
+      forceSinglePass: finish === 'cascade',
+      depthWrite: finish !== 'cascade',
+      defines: {
+        SHADOW_TAPS: this.quality === 'low' ? 1 : this.quality === 'medium' ? 2 : 4,
+        LOW_DETAIL: Number(this.quality === 'low'),
+        BATCHED: Number(finish === 'architecture'),
+        SURFACE_KIND: surface.kind,
+      },
       uniforms: {
         ...lighting,
-        uColor: { value: new Color(surface.color) },
-        uRimScale: { value: 'rim' in surface ? surface.rim : 0 },
+        uColor: { value: surface.color },
+        uSurfaceNoise: this.atmosphere.uSurfaceNoise,
+        uRimScale: { value: surface.rim },
       },
       vertexShader, fragmentShader,
     })
@@ -178,15 +213,31 @@ export class EnvironmentMaterials {
 
 const vertexShader = /* glsl */ `
   varying vec3 vWorld, vNormal;
+  #ifdef USE_COLOR
+    varying vec3 vTint;
+  #endif
+
+  #if BATCHED == 1
+    attribute vec2 finishStyle;
+    varying vec2 vFinishStyle;
+  #endif
 
   void main() {
+    #if BATCHED == 1
+      vFinishStyle = finishStyle;
+    #endif
+    #ifdef USE_COLOR
+      vTint = color;
+    #endif
     mat4 transform = modelMatrix;
     #ifdef USE_INSTANCING
       transform *= instanceMatrix;
+      mat3 basis = mat3(transform);
+      vec3 scaleSquared = vec3(dot(basis[0], basis[0]), dot(basis[1], basis[1]), dot(basis[2], basis[2]));
+      vNormal = normalize(basis * (normal / scaleSquared));
+    #else
+      vNormal = mat3(modelMatrix) * normal;
     #endif
-    mat3 basis = mat3(transform);
-    vec3 scaleSquared = vec3(dot(basis[0], basis[0]), dot(basis[1], basis[1]), dot(basis[2], basis[2]));
-    vNormal = normalize(basis * (normal / scaleSquared));
     vWorld = (transform * vec4(position, 1.0)).xyz;
     gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
   }
@@ -194,35 +245,149 @@ const vertexShader = /* glsl */ `
 
 const fragmentShader = /* glsl */ `
   ${lightingGLSL}
+  ${paintNoiseGLSL}
   uniform vec3 uColor;
+  uniform sampler2D uSurfaceNoise;
+
+  float surfaceNoise(vec2 p) {
+    return texture2D(uSurfaceNoise, (p + .5) / 32.0).r;
+  }
   varying vec3 vWorld, vNormal;
+  #ifdef USE_COLOR
+    varying vec3 vTint;
+  #endif
+
+  #if BATCHED == 1
+    varying vec2 vFinishStyle;
+  #endif
+
+  float line(float p, float width) {
+    float edge = abs(fract(p + 0.5) - 0.5);
+    return 1.0 - smoothstep(width, width + fwidth(p), edge);
+  }
 
   void main() {
     vec3 toEye = cameraPosition - vWorld;
     float distanceToEye = length(toEye);
     vec3 eye = toEye / max(distanceToEye, 0.001);
     vec3 normal = normalize(vNormal);
-    vec3 paint = uColor;
-    #if PAVEMENT == 1
-      vec2 slab = (vWorld.xz + vec2(0.75, 1.2)) / vec2(8.4, 6.5);
-      slab.x += mod(floor(slab.y), 2.0) * 0.5;
-      vec2 edge = 0.5 - abs(fract(slab) - 0.5);
-      float seam = min(edge.x, edge.y);
-      float contrast = 1.0 - smoothstep(20.0, 55.0, distanceToEye);
-      float mottling = fract(sin(dot(floor(slab), vec2(127.1, 311.7))) * 43758.55);
-      paint *= 0.94 + mottling * 0.11 - (1.0 - smoothstep(0.0, 0.005 + fwidth(seam), seam)) * contrast * 0.22;
-    #elif CONCRETE == 1
-      if (abs(normal.y) < 0.65 && distanceToEye < 48.0) {
-        float across = abs(normal.z) > 0.71 ? vWorld.x : vWorld.z;
-        float joint = abs(fract((across + 0.18) / 4.8) - 0.5);
-        float seam = smoothstep(0.487 - fwidth(joint), 0.498, joint);
-        float runoff = sin(across * 0.49) * sin(across * 1.29 + vWorld.y * 0.26);
-        float stains = smoothstep(0.38, 0.8, runoff) * (1.0 - smoothstep(-0.5, 5.0, vWorld.y));
-        float damp = 1.0 - smoothstep(0.05, 0.73, vWorld.y);
-        paint *= 1.0 - (seam * 0.18 + stains * 0.17 + damp * 0.10) * (1.0 - smoothstep(24.0, 48.0, distanceToEye));
-      }
+    #if SURFACE_KIND == 9
+      // Two-sided leaves transmit the clear sun color at the edge.
+      if (normal.y < 0.0) normal = -normal;
     #endif
-    gl_FragColor = vec4(aerial(cel(paint, vWorld, normal, eye), vWorld, -eye, distanceToEye), 1.0);
+    #if BATCHED == 1
+      int kind = int(vFinishStyle.x + .5);
+      float rimScale = vFinishStyle.y;
+    #else
+      const int kind = SURFACE_KIND;
+      float rimScale = uRimScale;
+    #endif
+    vec3 paint = uColor;
+    #ifdef USE_COLOR
+      paint *= vTint;
+    #endif
+    if (kind == 1 || kind == 2) {
+      vec2 p = vWorld.xz;
+      float close = 1.0 - smoothstep(17.0, 67.0, distanceToEye);
+      #if LOW_DETAIL == 1
+        float deposits = surfaceNoise(p * vec2(0.19, 0.085));
+        float grain = .5;
+      #else
+        float deposits = surfaceNoise(p * vec2(0.19, 0.085)) * 0.69 + surfaceNoise(p * 0.48) * 0.31;
+        float grain = close > .05 ? surfaceNoise(p * 9.1) : .5;
+      #endif
+      float silt = smoothstep(0.30, 0.62, deposits) * (0.83 + 0.17 * grain);
+      if (kind == 1) {
+        vec2 slab = (p + vec2(0.75, 1.2)) / vec2(6.4, 7.7);
+        slab.x += mod(floor(slab.y), 2.0) * 0.5;
+        float seam = max(line(slab.x, .0012), line(slab.y, .0021)) * close;
+        float panel = hash21(floor(slab));
+        paint *= 0.88 + panel * 0.14 - seam * (0.13 + 0.17 * silt);
+        float edge = max(smoothstep(48.0, 63.0, abs(p.x)), smoothstep(47.0, 61.0, abs(p.y)));
+        float ditch = (1.0 - smoothstep(2.9, 7.3, abs(p.x - 4.8 + (deposits - .48) * 3.4)))
+          * (1.0 - smoothstep(-1.0, 0.0, vWorld.y));
+        paint = mix(paint, vec3(.127, .169, .075), smoothstep(.26, .70, deposits + edge * .34) * edge * .85);
+        paint = mix(paint, vec3(.115, .177, .159), ditch * (0.40 + .30 * silt));
+        #if LOW_DETAIL == 0
+          float pickedOut = smoothstep(0.58, 0.67, deposits);
+          float scar = abs(fract((p.x + p.y * .26 + surfaceNoise(p * .14) * 1.17) / 12.5 + .5) - .5);
+          paint *= 1.0 - (1.0 - smoothstep(.001, .004 + fwidth(scar), scar)) * close * pickedOut * .37;
+        #endif
+      } else {
+        paint = mix(paint * (0.9 + silt * .17), paint * vec3(.52, .76, .38),
+          smoothstep(.38, .65, deposits) * .92);
+        float wash = line(vWorld.y / 1.3 + deposits * .075, .02);
+        paint *= 1.0 - wash * (0.08 + silt * .09) * close;
+      }
+      paint *= 0.96 + .08 * mix(.5, grain, close);
+    } else if (kind == 3 || kind == 4) {
+      bool wall = abs(normal.y) < 0.74;
+      float across = abs(normal.z) > 0.71 ? vWorld.x : vWorld.z;
+      vec2 p = wall ? vec2(across, vWorld.y) : vWorld.xz;
+      float close = 1.0 - smoothstep(30.0, 86.0, distanceToEye);
+      float blooms = surfaceNoise(p * vec2(0.31, 0.22));
+      float runoff = surfaceNoise(p * vec2(1.18, 0.10));
+      #if LOW_DETAIL == 0
+        runoff = runoff * .74 + surfaceNoise(p * vec2(3.6, 0.25)) * .26;
+      #endif
+      float broad = smoothstep(.44, .66, blooms);
+      float recess = smoothstep(.51, .74, runoff) * (.17 + .83 * broad);
+      if (kind == 3) {
+        if (wall) {
+          float formwork = line(p.x / 4.8 + .043, .002) * close;
+          float lift = line(p.y / 2.2, .002) * close;
+          vec2 bolt = abs(fract((p + vec2(0.50, 0.13)) / vec2(2.4, 2.2) + .5) - .5);
+          float tie = (1.0 - smoothstep(.012, .026, length(bolt))) * close;
+          paint *= 1.0 - (.24 * formwork + .14 * lift + .24 * tie);
+          paint = mix(paint, paint * vec3(.57, .69, .70), recess * .72);
+          float lineHeight = vWorld.y + blooms * .49 + 4.7;
+          float tide = (1.0 - smoothstep(0.12, .56, abs(lineHeight))) * (0.16 + .26 * broad);
+          paint *= 1.0 - tide;
+        }
+        paint *= .90 + .16 * broad;
+      } else {
+        float joint = line(p.y / 3.9, .0028) * close;
+        paint *= .93 + .10 * blooms - joint * .24;
+        paint = mix(paint, paint * vec3(.62, .52, .47), recess * (wall ? .57 : .26));
+      }
+    } else if (kind == 5) {
+      float geology = surfaceNoise(vWorld.xz * .051 + vec2(vWorld.y * .024, 0.0));
+      float scree = smoothstep(.48, .61, geology) * smoothstep(.31, .69, normal.y);
+      paint = mix(paint, vec3(.185, .253, .176), scree * .61);
+      paint *= .91 + .16 * smoothstep(.32, .69, geology);
+    } else if (kind == 6) {
+      float abrasion = surfaceNoise(vWorld.xz * 5.2 + vWorld.y * 3.1);
+      paint *= mix(0.65, 1.0, smoothstep(.27, .49, abrasion));
+    }
+    #if SURFACE_KIND == 8
+      vec2 p = vWorld.xy;
+      float run = p.y + uTime * 6.6;
+      float shear = surfaceNoise(vec2(p.x * 3.6, run * .17));
+      float trunks = surfaceNoise(vec2(p.x * .92 + shear * .24, run * .08));
+      float foam = smoothstep(.53, .75, trunks) * smoothstep(.28, .55, shear);
+      float sideDistance = abs(p.x - 65.65);
+      float streamWidth = mix(3.58, 2.57, smoothstep(-5.3, 12.6, p.y));
+      float margin = 1.0 - smoothstep(streamWidth - .85, streamWidth, sideDistance + shear * .31);
+      float foot = smoothstep(-5.3, -1.8, p.y) * (1.0 - smoothstep(12.2, 12.66, p.y));
+      vec3 body = mix(paint * vec3(.64, .81, .83), paint * 1.22, foam);
+      gl_FragColor = vec4(aerial(body, vWorld, -eye, distanceToEye), margin * foot * (.27 + foam * .56));
+    #elif SURFACE_KIND == 7
+      vec2 p = vWorld.xz;
+      float clock = uTime * .36;
+      float wave = sin(p.y * 1.03 + clock + 2.0 * sin(p.x * .105) + .48 * sin(p.y * .21 - p.x * .42));
+      float wind = surfaceNoise((p + vec2(-clock, 0.0)) * vec2(.061, .22));
+      float strokes = smoothstep(.88, .99, wave) * smoothstep(.42, .65, wind);
+      vec3 reflected = horizonColor(-eye);
+      float reflectedSky = .15 + .61 * pow(1.0 - abs(eye.y), 3.0);
+      float shore = max(abs(p.x) - 65.0, abs(p.y) - 64.0) + (wind - .5) * 5.5;
+      float shallows = 1.0 - smoothstep(0.0, 17.0, shore);
+      paint = mix(paint * vec3(.69, .86, .85), vec3(.167, .286, .247), shallows * .75);
+      paint = mix(paint, reflected, reflectedSky);
+      paint += vec3(.14, .19, .16) * strokes * (1.0 - smoothstep(42.0, 139.0, distanceToEye));
+      gl_FragColor = vec4(aerial(paint, vWorld, -eye, distanceToEye), 1.0);
+    #else
+      gl_FragColor = vec4(aerial(cel(paint, vWorld, normal, eye, rimScale), vWorld, -eye, distanceToEye), 1.0);
+    #endif
     #include <colorspace_fragment>
   }
 `

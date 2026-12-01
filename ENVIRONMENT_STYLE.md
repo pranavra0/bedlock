@@ -30,6 +30,6 @@ Avoid neon cyberpunk, glossy armor lighting, uniform gray concrete, random rubbl
 
 ### Sluice
 
-The transfer bridge crosses a banked spillway and joins two raised aprons. A broken return chute aims toward the catch deck, while the filter gallery rises from the north bank. The oxide intake gantry encloses the highest connected deck and provides a distinct silhouette across the arena. Pale paint marks the chute and reusable GLB fittings are inset into the transfer bridge.
+The transfer bridge crosses a drained spillway and joins two raised aprons. A broken return chute aims toward the catch deck, while the filter gallery rises from the north bank. Oxide guide rails on the intake gantry point toward the original spillgate beyond the arena. One of its arches survives with a crane above it. Bent reinforcement and the separated east abutment show where the second span failed.
 
-The directional treatment uses hard slate shadows, warm chalk light and a narrow cool rim keyed to the sun. Pilots, equipment, mechs and architecture share the same scene lighting and aerial perspective. The cloud masses are drawn in the sky shader, with a single painted shadow shape under each.
+Chalk concrete, teal steel, slate shadows, and faded oxide paint carry from the playable ramps into the old works. Tall shoreline trees and broad leaves frame the basin, with shorter plants growing in the seams and on existing baffles. Beyond the breakwater, ridges and a broken viaduct frame the reservoir. The sky uses procedural banks and cirrus with warm silver linings. Stack exhaust, a seeping outfall, and moving water sit beyond the playable routes.
