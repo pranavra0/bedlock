@@ -1,11 +1,11 @@
-import type { PilotWeapon } from '../../content/weapons/pilot'
+import { swordTuning, type PilotWeapon } from '../../content/weapons/pilot'
 import type { Vec3 } from '../movement/math'
 import type { AbilityProjectile, BouncePad, GravityField, KnockdownMark, MirrorBarrier, RailCharge } from './abilities'
 import type { AimInput } from './aim'
 import { mirrorBarrier } from './casting'
 import type { Pilot } from './combatant'
 import { activeSlot, type PilotProjectile } from './pilot'
-import { isDead } from './rules'
+import { isDead, ticks } from './rules'
 import { guarding, recovering, knockedDown, knockdownAvailableAt } from './motion'
 import { chargingMelee, reloadRemaining } from './weapons'
 import { projectilesFor } from './world'
@@ -17,7 +17,7 @@ export interface PilotViewState {
   height: number
   grounded: boolean
   aim: AimInput
-  charging: boolean
+  meleeWindup?: { from: number; heavy: boolean }
   reloading: boolean
   boost: Vec3
   plunging: boolean
@@ -44,10 +44,15 @@ export interface PilotViewState {
 
 export function pilotView(arena: Pilot): PilotViewState {
   const { launcher, ability, mech } = projectilesFor(arena)
+  const swing = arena.melee.swing
+  const meleeWindup = isDead(arena.vitals) || arena.role !== 'pilot' ? undefined
+    : chargingMelee(arena) ? { from: arena.melee.heldSince, heavy: true }
+      : swing && arena.world.tick < swing.start ? { from: swing.start - ticks(swordTuning.lightWindup), heavy: false }
+        : undefined
   return {
     id: arena.id, position: arena.movement.position, velocity: arena.movement.velocity,
     height: arena.movement.height, grounded: arena.movement.grounded,
-    aim: arena.aim.input, charging: chargingMelee(arena), reloading: reloadRemaining(arena) > 0,
+    aim: arena.aim.input, meleeWindup, reloading: reloadRemaining(arena) > 0,
     boost: arena.movement.rocket.direction, plunging: arena.movement.rocket.plunge > 0,
     health: arena.vitals.value, maxHealth: arena.vitals.max, revision: arena.life.revision,
     weapon: activeSlot(arena.weapon.arsenal).weapon, role: arena.role,

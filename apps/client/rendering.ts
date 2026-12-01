@@ -3,7 +3,7 @@ import {
   DynamicDrawUsage, IcosahedronGeometry, InstancedMesh, LoopOnce, MathUtils, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Vector3,
   type AnimationAction, type Object3D, type Scene, type SkinnedMesh,
 } from 'three'
-import type { PilotWeapon } from '../../packages/content/weapons/pilot'
+import { swordTuning, type PilotWeapon } from '../../packages/content/weapons/pilot'
 import type { Vec3 } from '../../packages/shared/movement/math'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { CelMaterial } from './environment/materials'
@@ -11,12 +11,19 @@ import { animationClips, model, weaponModel } from './assets/models'
 
 const names = {
   idle: 'Idle_Loop', run: 'Jog_Fwd_Loop', jump: 'Jump_Start', air: 'Jump_Loop', land: 'Jump_Land',
-  slash: 'Sword_Regular_A', slashAlt: 'Sword_Attack', plunge: 'Sword_Dash',
+  slash: 'Sword_Regular_A', slashAlt: 'Sword_Attack', heavy: 'Sword_Attack', plunge: 'Sword_Dash',
   impact: 'Hit_Chest', death: 'Death01',
 }
 type Motion = keyof typeof names
 
-const oneShots = new Set<Motion>(['jump', 'land', 'slash', 'slashAlt', 'plunge', 'impact', 'death'])
+const oneShots = new Set<Motion>(['jump', 'land', 'slash', 'slashAlt', 'heavy', 'plunge', 'impact', 'death'])
+// Clip sample times for the loaded pose, contact, follow-through and recovery.
+const swordPoses = {
+  slash: { load: 0.20, contact: 0.24, follow: 0.30, end: 0.43, followTime: 0.085, duration: 0.25 },
+  slashAlt: { load: 0.23, contact: 0.39, follow: 0.52, end: 1.07, followTime: 0.085, duration: 0.27 },
+  heavy: { load: 0.33, contact: 0.40, follow: 0.56, end: 1.27, followTime: 0.13, duration: 0.48 },
+}
+const swordPose = (motion?: Motion) => motion === 'slash' || motion === 'slashAlt' || motion === 'heavy' ? swordPoses[motion] : undefined
 const pilotRestHeight = 1.77
 const up = new Vector3(0, 1, 0)
 const forward = new Vector3(0, 0, -1)
@@ -63,6 +70,45 @@ for (let index = 0; index < 32 * 32; index++) {
 }
 const shadowMap = new DataTexture(shadowFalloff, 32, 32)
 shadowMap.needsUpdate = true
+
+const chargeShape = new IcosahedronGeometry(1, 0)
+const chargeCore = new MeshBasicMaterial({ color: 0xffbf5e, toneMapped: false })
+const chargeSpark = new MeshBasicMaterial({ color: 0xffdf9b, toneMapped: false })
+
+class BladeCharge {
+  readonly root = new Group()
+  private readonly aura = new Mesh(chargeShape, new MeshBasicMaterial({
+    color: 0xff8638, transparent: true, opacity: 0.36, depthWrite: false, toneMapped: false,
+  }))
+  private readonly core = new Mesh(chargeShape, chargeCore)
+  private readonly sparks = Array.from({ length: 5 }, () => new Mesh(chargeShape, chargeSpark))
+
+  constructor(blade: Group) {
+    this.core.position.y = this.aura.position.y = 0.36
+    this.root.add(this.aura, this.core, ...this.sparks)
+    this.root.visible = false
+    blade.add(this.root)
+  }
+
+  update(time: number, progress: number) {
+    this.root.visible = true
+    const width = 0.065 + 0.065 * progress + Math.sin(time * 48) * 0.012
+    this.aura.scale.set(width * 1.8, 0.39 + 0.12 * progress, width * 1.3)
+    this.aura.rotation.y = time * 11
+    this.core.scale.set(width * 0.7, 0.32 + 0.10 * progress, width * 0.42)
+    for (const [index, spark] of this.sparks.entries()) {
+      const phase = (time * 3.4 + index / this.sparks.length) % 1
+      const angle = index * 2.4 + phase * 3.8
+      const radius = width + phase * (0.16 + 0.14 * progress)
+      const size = (1 - phase) * 0.055
+      spark.position.set(Math.cos(angle) * radius, 0.12 + phase * 0.91, Math.sin(angle) * radius)
+      spark.scale.set(size, size * 2.3, size)
+      spark.rotation.z = phase * 2 - 1
+    }
+  }
+
+  dispose() { this.aura.material.dispose() }
+}
 
 interface Pose {
   height: number
@@ -238,6 +284,7 @@ export class Runner {
   private readonly gun = new Group()
   private readonly tool = new Group()
   private readonly blade = new Group()
+  private readonly bladeCharge = new BladeCharge(this.blade)
   private readonly sheath = new Group()
   private readonly feet: Object3D[]
   private readonly head: Object3D
@@ -358,16 +405,17 @@ export class Runner {
   fire() { this.recoil = 0.13 }
 
   melee(heavy: boolean, alternate = this.side) {
-    if (heavy && this.motion === 'plunge') {
-      this.gesture = 'plunge'
-      this.gestureFor = 0.16
-      this.trailFor = 0.15
-      return
-    }
-    this.gesture = heavy ? 'plunge' : alternate ? 'slashAlt' : 'slash'
-    this.side = !this.side
-    this.gestureFor = heavy ? 0.38 : 0.44
-    this.trailFor = this.gestureFor * 0.79
+    this.gesture = heavy ? 'heavy' : alternate ? 'slashAlt' : 'slash'
+    if (!heavy) this.side = !this.side
+    this.gestureFor = swordPoses[this.gesture].duration
+    this.trailFor = heavy ? 0.23 : 0.13
+    this.trail.idle()
+  }
+
+  parried() {
+    this.hitHold = this.trailFor = 0
+    this.gesture = 'impact'
+    this.gestureFor = 0.23
   }
 
   confirmMelee() {
@@ -391,21 +439,20 @@ export class Runner {
     this.dronePlaced = false
     this.droneBounce = this.droneBounceVelocity = 0
     this.lean.rotation.set(0, 0, 0, 'YXZ')
+    this.bladeCharge.root.visible = false
     this.trail.idle()
     this.boostTrail?.clear()
   }
 
   update(position: Vec3, pose: Pose, yaw: number, direction: Vec3, elapsed: number, alive: boolean,
-    reloading: boolean, charging = false, ground?: Vec3, aiming = false,
+    reloading: boolean, windup?: { age: number; heavy: boolean }, ground?: Vec3, aiming = false,
     groundAt?: (position: Vec3) => Vec3 | undefined) {
     const { grounded, velocity, boost, plunging, height } = pose
     if (!alive) this.boostTrail?.clear()
     const landed = grounded && this.grounded === false
     this.time += elapsed
-    const action = this.motion && this.actions.get(this.motion)
-    const contactPose = (this.motion === 'slash' || this.motion === 'slashAlt' || this.motion === 'plunge')
-      && action && action.time >= action.getClip().duration * 0.2
-    const hold = alive && contactPose ? Math.min(elapsed, this.hitHold) : 0
+    const strike = swordPose(this.gesture)
+    const hold = alive && this.gestureFor > 0 && strike ? Math.min(elapsed, this.hitHold) : 0
     this.hitHold -= hold
     const poseElapsed = elapsed - hold
     this.blendFor = Math.max(0, this.blendFor - poseElapsed)
@@ -419,10 +466,14 @@ export class Runner {
     const reverse = this.localVelocity.z > 0.18
     const strafe = Math.atan2(this.localVelocity.x, Math.abs(this.localVelocity.z) + 0.25)
     const travelTurn = running ? strafe * (reverse ? 0.57 : -0.68) : 0
+    const preparing = alive && !plunging && this.gestureFor === 0 ? windup : undefined
+    const heavyCharge = preparing?.heavy && preparing.age >= swordTuning.heavyCue
     const motion: Motion = !alive ? 'death' : plunging ? 'plunge'
       : this.gestureFor && this.gesture ? this.gesture
-        : grounded ? this.grounded === false || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
-          : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air'
+        : preparing ? heavyCharge ? 'heavy' : this.side ? 'slashAlt' : 'slash'
+          : grounded ? this.grounded === false || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
+            : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air'
+    const sword = swordPose(motion)
     if (plunging && this.motion !== 'plunge') this.trailFor = 0.22
     const targetRate = MathUtils.clamp(speed / 4.9, 0.42, 1.65) * (reverse ? -1 : 1)
     this.strideRate = MathUtils.damp(this.strideRate, targetRate, 15, elapsed)
@@ -447,10 +498,25 @@ export class Runner {
     }
 
     // Procedural aim is applied after mixer sampling and removed before it samples again.
-    const aimPitch = alive && !plunging && motion !== 'slash' && motion !== 'slashAlt' ? Math.asin(direction.y) : 0
+    const aimPitch = alive && !plunging && !sword ? Math.asin(direction.y) : 0
     if (this.posed) {
       this.head.quaternion.copy(this.headPose)
       this.spine.quaternion.copy(this.spinePose)
+    }
+    const chargeProgress = heavyCharge && preparing
+      ? MathUtils.clamp((preparing.age - swordTuning.heavyCue) / (swordTuning.heavyWindup - swordTuning.heavyCue), 0, 1)
+      : 0
+    if (sword) {
+      const action = this.actions.get(motion)!
+      action.paused = true
+      if (preparing) {
+        action.time = heavyCharge ? MathUtils.lerp(0.15, sword.load, MathUtils.smoothstep(chargeProgress, 0, 0.88))
+          : sword.load * MathUtils.smoothstep(preparing.age, 0, swordTuning.lightWindup)
+      } else {
+        const age = sword.duration - this.gestureFor
+        action.time = age < sword.followTime ? MathUtils.lerp(sword.contact, sword.follow, age / sword.followTime)
+          : MathUtils.lerp(sword.follow, sword.end, MathUtils.smoothstep(age, sword.followTime, sword.duration))
+      }
     }
     this.mixer.update(poseElapsed)
     this.headPose.copy(this.head.quaternion)
@@ -458,7 +524,9 @@ export class Runner {
     this.posed = true
     this.head.rotateX(MathUtils.clamp(aimPitch * 0.35, -0.28, 0.25))
     this.spine.rotateY(this.hipYaw)
-    this.blade.visible = alive && (motion === 'slash' || motion === 'slashAlt' || motion === 'plunge' || charging)
+    this.blade.visible = alive && (Boolean(sword) || motion === 'plunge')
+    if (heavyCharge) this.bladeCharge.update(this.time, chargeProgress)
+    else this.bladeCharge.root.visible = false
     this.sheath.visible = !this.blade.visible
     this.body.updateMatrixWorld(true)
     if (alive && this.trailFor > 0) {
@@ -532,7 +600,7 @@ export class Runner {
     const action = this.actions.get(motion)!
     if (motion !== this.motion) {
       const previous = this.motion && this.actions.get(this.motion)
-      const fade = motion === 'death' || motion === 'slash' || motion === 'slashAlt' ? 0.065 : 0.12
+      const fade = motion === 'death' || motion === 'impact' || swordPose(motion) ? 0.055 : 0.12
       // Cancel stale fades before starting the next transition. Keep the
       // explicit fade pair here: crossFadeFrom uses a warp curve that can
       // leave this rig's heavily keyed pelvis/spine tracks underweighted.
@@ -553,7 +621,7 @@ export class Runner {
     }
     const duration = action.getClip().duration
     if (motion === 'run') action.setEffectiveTimeScale(this.strideRate)
-    else if (motion === 'slash' || motion === 'slashAlt' || motion === 'plunge') action.setEffectiveTimeScale(duration / 0.42)
+    else if (motion === 'plunge') action.setEffectiveTimeScale(duration / 0.42)
     else if (motion === 'impact') action.setEffectiveTimeScale(duration / 0.23)
     else if (motion === 'jump' || motion === 'land') action.setEffectiveTimeScale(duration / 0.22)
   }
@@ -571,6 +639,7 @@ export class Runner {
     this.mixer.uncacheRoot(this.pilot)
     this.droneMixer.uncacheRoot(this.droneModel)
     this.trail.dispose()
+    this.bladeCharge.dispose()
     this.boostTrail?.dispose()
     for (const root of [this.body, this.drone]) {
       root.traverse(node => { if ((node as SkinnedMesh).isSkinnedMesh) (node as SkinnedMesh).skeleton.dispose() })

@@ -1,5 +1,6 @@
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import type { Ability } from '../../packages/content/abilities/pilot'
+import { swordTuning } from '../../packages/content/weapons/pilot'
 import type { ProgressEvent } from '../../packages/shared/match/ffa'
 import { dot, length, minus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import type { EventPhase } from './connection'
@@ -8,6 +9,10 @@ const cues = ['rifle', 'smg', 'shotgun', 'precision', 'launcher', 'reload', 'foo
   'sword', 'impact', 'pickup', 'supply', 'bounty', 'selection'] as const
 type Cue = typeof cues[number]
 type Tone = readonly [wave: OscillatorType, from: number, to: number, length: number, delay?: number]
+const heavyMeleeTones: readonly Tone[] = [
+  ['triangle', 268, 720, swordTuning.heavyWindup - swordTuning.heavyCue],
+  ['sine', 920, 1410, 0.15],
+]
 const abilityTones: Record<Ability, readonly Tone[]> = {
   rail: [['sawtooth', 164, 64, 0.26], ['triangle', 980, 530, 0.15]],
   mirror: [['sine', 1540, 920, 0.21], ['triangle', 620, 1200, 0.16, 0.04]],
@@ -101,17 +106,15 @@ export class GameAudio {
       case 'boost': this.play('boost', point, listener, facing, 0.27); break
       case 'area': this.play('impact', point, listener, facing, 0.51); break
       case 'death': this.play('impact', point, listener, facing, 0.28, 1.3); break
-      case 'telegraph': this.play('sword', point, listener, facing, 0.17, 0.68); break
+      case 'telegraph':
+        if (event.attack === 'heavy') this.playTones(heavyMeleeTones, point, listener, facing, 0.34)
+        else this.play('sword', point, listener, facing, 0.17, 0.68)
+        break
       case 'ability': this.playAbility(event, listener, facing); break
     }
   }
 
   private playAbility(event: Extract<CombatEvent, { type: 'ability' }>, listener: Vec3, facing: Vec3) {
-    const context = this.context
-    if (!context || context.state !== 'running') return
-    const offset = minus(event.point, listener)
-    const distance = length(offset)
-    if (distance > 65) return
     const { ability, cue } = event
     if (ability === 'kickback' && cue === 'impact') return
     let tones = abilityTones[ability]
@@ -129,6 +132,15 @@ export class GameAudio {
         volume = 0.09
       }
     }
+    this.playTones(tones, event.point, listener, facing, volume)
+  }
+
+  private playTones(tones: readonly Tone[], point: Vec3, listener: Vec3, facing: Vec3, volume: number) {
+    const context = this.context
+    if (!context || context.state !== 'running') return
+    const offset = minus(point, listener)
+    const distance = length(offset)
+    if (distance > 65) return
     const pan = context.createStereoPanner()
     pan.pan.value = dot(unit(offset), vec(-facing.z, 0, facing.x)) * Math.min(0.95, distance * 0.15)
     pan.connect(this.master!)

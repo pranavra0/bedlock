@@ -1,9 +1,10 @@
 import { plungeLanding } from '../movement/locomotion'
 import { aimPose, directionOf, facingOf } from '../combat/aim'
-import { isDead } from '../combat/rules'
+import { isDead, ticks } from '../combat/rules'
 import { projectilesFor } from '../combat/world'
 import { abilityRemaining } from '../combat/casting'
-import { chargingMelee, currentWeapon } from '../combat/weapons'
+import { chargingMelee, currentWeapon, showingHeavyWindup } from '../combat/weapons'
+import { parryTuning } from '../combat/recovery'
 import { groundPosition, hasClearPath } from '../physics/stage'
 import { knockdownAvailableAt, recovering } from '../combat/motion'
 import type { ArenaInput } from '../combat/combat-input'
@@ -11,7 +12,7 @@ import type { Pilot } from '../combat/combatant'
 import { sluicePatrol, sluiceContains } from '../../content/maps/sluice'
 import { easyCastPoint } from '../combat/abilities'
 import { activeSlot } from '../combat/pilot'
-import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../content/weapons/pilot'
+import { pilotWeapons, secondaryWeapons, swordTuning, type SecondaryWeapon } from '../../content/weapons/pilot'
 import { abilityIds, coreAbilityIds, pilotAbilities, type Ability } from '../../content/abilities/pilot'
 import type { BotDifficulty, BotMeleeStyle, BotReport, Loot, SupplyState } from './ffa'
 import type { ShopItem } from './protocol'
@@ -191,7 +192,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   const melee = bot.meleeStyle !== 'off' && Boolean(reactionReady && distance < 2.1 && !chargingMelee(arena) && !parry)
   if (bot.meleeStyle === 'mixed' && bot.heavyUntil <= tick && !chargingMelee(arena) && !recovering(arena)
     && reactionReady && distance > 2.5 && distance < 6 && (tick + bot.seat * 17) % 83 === 0) {
-    bot.heavyUntil = tick + 21
+    bot.heavyUntil = tick + ticks(swordTuning.heavyWindup) + 1
   }
   const heavy = !parry && tick < bot.heavyUntil
   const rebound = m.rocket.plunge > 0 && Boolean(enemy) && m.rocket.fuel > bot.skill.fuel
@@ -219,13 +220,15 @@ function safeLanding(arena: Pilot, wish: Vec3) {
 }
 
 function shouldParry(bot: BotBrain, arena: Pilot, enemy: Pilot | undefined, tick: number, distance: number) {
-  if (bot.meleeStyle === 'off' || bot.meleeStyle === 'light' || !(enemy && chargingMelee(enemy)) || distance > 8) {
+  if (bot.meleeStyle === 'off' || bot.meleeStyle === 'light' || !(enemy && showingHeavyWindup(enemy)) || distance > 8) {
     bot.seenWindup = undefined
     return false
   }
   if (bot.seenWindup?.id !== enemy.id) bot.seenWindup = { id: enemy.id, at: tick, tried: false }
   const windup = bot.seenWindup
-  if (windup.tried || distance > 5.6 || tick < Math.max(bot.parryAt, arena.defense.guard.readyAt, windup.at + Math.min(14, bot.skill.reaction))) return false
+  const parryWindow = enemy.melee.heldSince + ticks(swordTuning.heavyWindup - parryTuning.active * 0.55)
+  if (windup.tried || distance > 5.6 || tick < Math.max(bot.parryAt, arena.defense.guard.readyAt, arena.defense.attackLockUntil,
+    windup.at + Math.min(14, bot.skill.reaction), parryWindow)) return false
   windup.tried = true
   bot.parryAt = tick + 30
   return bot.random() < bot.skill.dodge

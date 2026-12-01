@@ -1,6 +1,7 @@
 import './lookdev.css'
 import { Color, Scene, Vector3 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { swordTuning } from '../../../packages/content/weapons/pilot'
 import { pilotMovement } from '../../../packages/shared/movement/pilot'
 import { loadModels } from '../assets/models'
 import { FollowCamera } from '../camera'
@@ -27,6 +28,7 @@ const motions = {
   strafe: { label: 'Lateral boost', air: true, velocity: [-16, 0, -4], thrust: [-0.97, 0, -0.24] },
   slash: { label: 'Sword slash', replay: 1.25 },
   slashAlt: { label: 'Alternate slash', replay: 1.25 },
+  heavy: { label: 'Heavy melee', replay: 1.5 },
   plunge: { label: 'Sword dive', air: true, velocity: [0, -12, -6], replay: 1.25 },
   impact: { label: 'Hit reaction', replay: 1.1 },
   death: { label: 'Knockout', replay: 2.3 },
@@ -106,7 +108,6 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
       if (motion === 'jump' || motion === 'land') {
         runner.update(origin, { ...pose, grounded: !pose.grounded }, 0, facing, 0, true, false)
       }
-      if (motion === 'slash' || motion === 'slashAlt' || motion === 'plunge') runner.melee(motion === 'plunge', motion === 'slashAlt')
       if (motion === 'impact') runner.hurt()
     }
     if (motion === 'fuel') {
@@ -121,7 +122,14 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
         boost.set(0, 0, 0)
       }
     }
-    runner.update(position, pose, 0, facing, elapsed, motion !== 'death', false)
+    let windup
+    if (motion === 'slash' || motion === 'slashAlt' || motion === 'heavy') {
+      const heavy = motion === 'heavy'
+      const strikeAt = heavy ? swordTuning.heavyWindup : swordTuning.lightWindup
+      if (age + elapsed < strikeAt) windup = { age: age + elapsed, heavy }
+      else if (age < strikeAt) runner.melee(heavy, motion === 'slashAlt')
+    }
+    runner.update(position, pose, 0, facing, elapsed, motion !== 'death', false, windup)
     age += elapsed
   }
 
@@ -247,7 +255,7 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
     }
     syncSliders()
   } else {
-    const frames = motion === 'fuel' ? 90
+    const frames = motion === 'fuel' ? 90 : motion === 'heavy' ? 20
       : motion === 'jump' || motion === 'slash' || motion === 'slashAlt' || motion === 'land' || motion === 'impact' ? 11 : 36
     for (let i = 1; i < frames; i++) step(1 / 60)
   }

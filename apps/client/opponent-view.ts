@@ -34,14 +34,16 @@ class OpponentView {
     if (event.type === 'impact') this.pilot.hurt()
   }
 
-  update(operator: OperatorState, rotation: Quaternion, elapsed: number, groundAt: (position: Vec3) => Vec3 | undefined) {
+  parried() { this.pilot.parried() }
+
+  update(operator: OperatorState, tick: number, rotation: Quaternion, elapsed: number, groundAt: (position: Vec3) => Vec3 | undefined) {
     const { position, height, health, maxHealth, revision, role } = operator
     if (this.revision !== revision) {
       this.revision = revision
       this.pilot.resetPose()
     }
     this.role = role
-    this.pilot.update(operator, elapsed, groundAt)
+    this.pilot.update(operator, tick, elapsed, groundAt)
     this.marker.visible = health > 0
     this.marker.position.set(position.x, position.y + height + 0.33, position.z)
     this.marker.quaternion.copy(rotation)
@@ -66,7 +68,9 @@ export class OpponentViews {
     this.players.get(id)?.event(event)
   }
 
-  update(operators: readonly OperatorState[], rotation: Quaternion, elapsed: number,
+  parried(id: string) { this.players.get(id)?.parried() }
+
+  update(operators: readonly OperatorState[], tick: number, rotation: Quaternion, elapsed: number,
     groundAt: (position: Vec3) => Vec3 | undefined) {
     for (const [id, view] of this.players) {
       if (operators.some(player => player.id === id)) continue
@@ -79,7 +83,7 @@ export class OpponentViews {
         view = new OpponentView(this.scene, pilots[operator.seat].color)
         this.players.set(operator.id, view)
       }
-      view.update(operator, rotation, elapsed, groundAt)
+      view.update(operator, tick, rotation, elapsed, groundAt)
     }
   }
 }

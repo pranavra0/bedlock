@@ -1,12 +1,14 @@
-import { isDead, combatTuning as t, ticks, createVitals, resetVitals, type Vitals } from './rules'
+import { clamp, isDead, combatTuning as t, ticks, createVitals, resetVitals, type Vitals } from './rules'
 import { projectilesFor, type CombatWorld } from './world'
 import { type Pilot, clearAbilityEffects, respawn, chestPoint, emitCombat } from './combatant'
 import { canParry, parrySuccess } from './weapons'
+import { swordTuning } from '../../content/weapons/pilot'
 import { type Ability, isAbilitySlot } from '../../content/abilities/pilot'
 import { freshCastStats, type EasyCastTarget, type KnockdownMark } from './abilities'
-import { minus, length, plus, scale, unit, flat, vec, type Vec3 } from '../movement/math'
-import { hasClearPath, cut, terrainQueries, upright } from '../physics/stage'
+import { dot, minus, length, plus, scale, unit, flat, vec, type Vec3 } from '../movement/math'
+import { distanceToTerrain, hasClearPath, cut, terrainQueries, upright } from '../physics/stage'
 import { parryTuning } from './recovery'
+import { receiveImpulse } from './motion'
 import { applyDamage } from './damage'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { traceShot, castPlayer, dummyHitbox } from './hitboxes'
@@ -43,37 +45,81 @@ export function stepPracticeTargets(world: CombatWorld) {
 }
 
 export function enemyCombat(entity: Pilot, target: Dummy) {
+  const now = entity.world.tick
   const chest = chestPoint(entity)
   const origin = dummyStrikeOrigin(target)
   const delta = minus(chest, origin)
-  const distance = length(delta)
   const rifle = dummyBehavior(target) === 'drone'
-  const inReach = distance <= (rifle ? t.droneRange : t.meleeRange) && hasClearPath(entity.world.terrain, origin, chest)
   if (!target.strikeAt) {
-    if (entity.world.tick < target.readyAt || !inReach) return
-    target.strikeAt = entity.world.tick + ticks(rifle ? t.droneWindup : t.dummyWindup)
-    target.aimPoint = rifle ? plus(chest, scale(entity.movement.velocity, 0.12)) : undefined
-    emitCombat(entity, { type: 'telegraph', source: target.id, from: origin, attack: rifle ? 'rifle' : 'melee' })
+    const reach = rifle ? t.droneRange : swordTuning.heavyReach + 2
+    const readyAt = rifle ? target.readyAt : Math.max(target.readyAt, target.knockedDownUntil)
+    if (now < readyAt || length(delta) > reach
+      || !hasClearPath(entity.world.terrain, origin, chest)) return
+    target.strikeAt = now + ticks(rifle ? t.droneWindup : swordTuning.heavyWindup)
+    if (rifle) {
+      target.aimPoint = plus(chest, scale(entity.movement.velocity, 0.12))
+      emitCombat(entity, { type: 'telegraph', source: target.id, from: origin, attack: 'rifle' })
+    }
     return
   }
-  if (entity.world.tick < target.strikeAt) return
+  if (now < target.strikeAt) {
+    if (!rifle && now === target.strikeAt - ticks(swordTuning.heavyWindup) + ticks(swordTuning.heavyCue)) {
+      emitCombat(entity, { type: 'telegraph', source: target.id, from: origin, attack: 'heavy' })
+    }
+    return
+  }
+  if (!rifle) {
+    sparringLunge(entity, target, chest, delta)
+    return
+  }
   const aim = target.aimPoint
   cancelStrike(target)
-  target.readyAt = entity.world.tick + ticks(rifle ? t.droneCooldown : t.dummyCooldown)
-  if (rifle && aim) {
-    enemyShot(entity, target, aim)
-  } else if (inReach) {
-    emitCombat(entity, { type: 'melee', from: origin, to: chest, heavy: false, source: target.id })
-    if (canParry(entity, origin)) {
-      parrySuccess(entity)
-      const direction = unit(plus(flat(minus(origin, chest)), vec(0, 1)))
-      pushDummy(target, scale(direction, parryTuning.lightLaunch))
-      emitCombat(entity, { type: 'parry', point: chest, source: entity.id, attacker: target.id, heavy: false, direction })
-      return
-    }
-    applyDamage(entity, { source: target.id, target: entity.id, amount: t.dummyDamage,
-      delivery: 'melee', point: chest })
+  target.readyAt = now + ticks(t.droneCooldown)
+  if (aim) enemyShot(entity, target, aim)
+}
+
+function sparringLunge(entity: Pilot, target: Dummy, chest: Vec3, delta: Vec3) {
+  const { terrain, tick } = entity.world
+  const age = tick - target.strikeAt
+  const finish = () => {
+    cancelStrike(target)
+    target.readyAt = tick + ticks(t.dummyCooldown)
   }
+  if (age >= ticks(swordTuning.heavyActive) || tick < target.knockedDownUntil) {
+    finish()
+    return
+  }
+  if (!target.lunge) {
+    const heading = unit(flat(delta))
+    const pitch = clamp(Math.atan2(delta.y, length(flat(delta))), -0.35, 0.35)
+    target.lunge = plus(scale(heading, Math.cos(pitch)), vec(0, Math.sin(pitch)))
+  }
+  const direction = target.lunge
+  const forward = unit(flat(direction))
+  if (age < swordTuning.heavyLungeTicks && length(forward) > cut) {
+    const travel = Math.min(swordTuning.heavyLunge, Math.max(0, dot(flat(delta), forward) - 0.75))
+    if (travel > cut) slideDummy(target, terrain, forward, travel)
+  }
+  const origin = dummyStrikeOrigin(target)
+  if (age === 0) {
+    const reach = distanceToTerrain(terrain, origin, direction, swordTuning.heavyReach)
+    emitCombat(entity, { type: 'melee', from: origin, to: plus(origin, scale(direction, reach)), heavy: true, source: target.id })
+  }
+  const offset = minus(chest, origin)
+  if (entity.life.protectedUntil > tick || length(offset) > swordTuning.heavyReach
+    || dot(direction, unit(offset)) < Math.cos(swordTuning.halfArc) || !hasClearPath(terrain, origin, chest)) return
+  finish()
+  if (canParry(entity)) {
+    parrySuccess(entity)
+    target.readyAt = tick + ticks(parryTuning.attackerLockout)
+    const away = unit(plus(unit(flat(minus(origin, chest))), vec(0, 0.23)))
+    pushDummy(target, scale(away, parryTuning.heavyShove))
+    emitCombat(entity, { type: 'parry', point: chest, source: entity.id, attacker: target.id, heavy: true, direction: away })
+    return
+  }
+  applyDamage(entity, { source: target.id, target: entity.id, amount: swordTuning.heavyDamage,
+    delivery: 'melee', heavy: true, point: chest })
+  if (!isDead(entity.vitals)) receiveImpulse(entity, scale(unit(plus(direction, vec(0, 0.42))), swordTuning.heavyPush), true)
 }
 
 function enemyShot(entity: Pilot, target: Dummy, aim: Vec3) {
@@ -96,7 +142,7 @@ function enemyShot(entity: Pilot, target: Dummy, aim: Vec3) {
 
 export function cancelStrike(target: Dummy) {
   target.strikeAt = 0
-  target.aimPoint = undefined
+  target.aimPoint = target.lunge = undefined
 }
 
 export interface TargetDefinition {
@@ -126,6 +172,7 @@ export interface Dummy {
   strikeAt: number
   readyAt: number
   aimPoint?: Vec3
+  lunge?: Vec3
   knockedDownUntil: number
   mark?: KnockdownMark
   knocked: boolean
@@ -147,9 +194,8 @@ export function resetDummy(dummy: Dummy, now: number) {
   resetVitals(dummy.health)
   dummy.position = dummy.previous = dummy.definition.position
   dummy.velocity = vec()
-  dummy.strikeAt = 0
+  cancelStrike(dummy)
   dummy.readyAt = now + 45
-  dummy.aimPoint = undefined
   dummy.knockedDownUntil = 0
   dummy.mark = undefined
   dummy.knocked = false
@@ -173,7 +219,7 @@ export function stepDummy(dummy: Dummy, now: number, world: RAPIER.World) {
   }
   const toward = minus(goal, dummy.position)
   const knockedDown = now < dummy.knockedDownUntil
-  const walking = !knockedDown && !dummy.knocked && (patrol || length(toward) > 0.04)
+  const walking = !knockedDown && !dummy.knocked && !dummy.lunge && (patrol || length(toward) > 0.04)
   if (!walking && !dummy.knocked && !knockedDown) return
   if (walking) {
     const stride = unit(vec(toward.x, 0, toward.z))
@@ -184,11 +230,7 @@ export function stepDummy(dummy: Dummy, now: number, world: RAPIER.World) {
   const horizontal = vec(dummy.velocity.x * TICK, 0, dummy.velocity.z * TICK)
   const travel = length(horizontal)
   if (travel > 0) {
-    const direction = unit(horizontal)
-    const hit = world.castShape(plus(dummy.position, vec(0, 0.56)), upright, direction, bumper,
-      0.015, travel, false, undefined, terrainQueries)
-    dummy.position = plus(dummy.position, scale(direction, hit ? hit.time_of_impact : travel))
-    if (hit) dummy.velocity = vec(0, dummy.velocity.y, 0)
+    if (slideDummy(dummy, world, unit(horizontal), travel)) dummy.velocity = vec(0, dummy.velocity.y, 0)
   }
   const fall = vec(0, -1)
   const cutoff = Math.max(0, -dummy.velocity.y * TICK) + 0.17
@@ -214,4 +256,11 @@ export function stepDummy(dummy: Dummy, now: number, world: RAPIER.World) {
     }
   }
   if (dummy.position.y < -10) resetDummy(dummy, now)
+}
+
+function slideDummy(dummy: Dummy, world: RAPIER.World, direction: Vec3, travel: number) {
+  const hit = world.castShape(plus(dummy.position, vec(0, 0.56)), upright, direction, bumper,
+    0.015, travel, false, undefined, terrainQueries)
+  dummy.position = plus(dummy.position, scale(direction, hit ? hit.time_of_impact : travel))
+  return hit
 }

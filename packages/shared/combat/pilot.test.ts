@@ -10,6 +10,7 @@ import { vec } from '../movement/math'
 import type { StageBox } from '../physics/stage'
 import { droneMuzzle } from './pilot'
 import { ticks } from './rules'
+import { swordTuning } from '../../content/weapons/pilot'
 
 const arenas: Pilot[] = []
 const floor: StageBox = { center: vec(0, -0.5), size: vec(150, 1, 150), tone: 'floor' }
@@ -71,14 +72,21 @@ it('tracks independent ammunition, cancels reload when switching, and clears a d
 it('sweeps the sword and hits each victim once with a tap or a charged strike', () => {
   const slash = pilot(vec(-0.42, 0, -1.65))
   slash.step({ meleePressed: true })
+  slash.step({}, ticks(swordTuning.lightWindup) - 1)
+  expect(slash.arena.world.dummies.get('target')!.health.value).toBe(100)
+  expect(slash.events()).toEqual([])
+  slash.step()
   expect(slash.arena.world.dummies.get('target')!.health.value).toBe(70)
   slash.step({ meleePressed: true })
   expect(slash.arena.world.dummies.get('target')!.health.value).toBe(70)
 
   const heavy = pilot(vec(0.8, 7, -4.2), [], vec(0, 8, 0))
   heavy.step({ meleePressed: true, melee: true })
-  heavy.step({ melee: true }, ticks(0.25) - 1)
+  heavy.step({ melee: true }, ticks(swordTuning.heavyWindup) - 1)
   expect(chargingMelee(heavy.arena)).toBe(true)
+  expect(heavy.events()).toContainEqual(expect.objectContaining({ type: 'telegraph', attack: 'heavy' }))
+  expect(heavy.events()).not.toContainEqual(expect.objectContaining({ type: 'melee' }))
+  expect(heavy.arena.world.dummies.get('target')!.health.value).toBe(100)
   heavy.step({ melee: true })
   expect(heavy.arena.movement.position.z).toBeLessThan(-0.35)
   heavy.step({ melee: true }, 68)
@@ -136,7 +144,7 @@ it('charges a deliberately held lunge after slash recovery, even if the tap buff
   step({ meleePressed: true })
   step({}, 2)
   step({ meleePressed: true, melee: true })
-  step({ melee: true }, ticks(0.8))
+  step({ melee: true }, ticks(swordTuning.repeat + swordTuning.heavyWindup))
   expect(events().filter(event => event.type === 'melee' && event.heavy)).toHaveLength(1)
   expect(events().filter(event => event.type === 'telegraph' && event.attack === 'heavy')).toHaveLength(1)
 })

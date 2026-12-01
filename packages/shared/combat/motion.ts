@@ -1,5 +1,5 @@
 import { displacementDistance, type MovementMotor, impulseMovement } from '../movement/motor'
-import { plungeLanding, stepMovement, cancelPlunge } from '../movement/locomotion'
+import { plungeLanding, stepMovement, cancelPlunge, swordBrake } from '../movement/locomotion'
 import { dummyBehavior, enemyCombat, dummyStrikeOrigin, pushDummy } from './practice'
 import { stepAim, validateAim, facingOf } from './aim'
 import { isDead, ticks, combatTuning as t, clamp } from './rules'
@@ -36,7 +36,9 @@ export function movePilot(entity: Pilot, input: ArenaInput) {
     prepareSword(entity, combat)
   }
   const swing = entity.melee.swing
-  let lunge = swing && entity.world.tick - swing.start < (swing.heavy ? swordTuning.heavyLungeTicks : swordTuning.lungeTicks)
+  if (swing && !swing.heavy && entity.world.tick === swing.start) swordBrake(m)
+  let lunge = swing && entity.world.tick >= swing.start
+    && entity.world.tick - swing.start < (swing.heavy ? swordTuning.heavyLungeTicks : swordTuning.lungeTicks)
     ? scale(unit(flat(swing.direction)), (swing.heavy ? swordTuning.heavyLunge : swordTuning.lunge)
       * (grounded || swing.heavy ? 1 : 0.72)) : undefined
   const dash = entity.abilities.dash

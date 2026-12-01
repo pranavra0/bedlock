@@ -273,6 +273,10 @@ async function start() {
     if (own && event.type === 'hurt') {
       if (arena.role !== 'mech') ownView.hurt()
     }
+    if (event.type === 'parry') {
+      if (event.attacker === arena.id) ownView.parried()
+      else opponents.parried(event.attacker)
+    }
     if (phase === 'remote' && owner) opponents.event(owner, event)
     effects.event(event, phase)
     if (own) hud.event(event, input.facing(), now)
@@ -288,7 +292,7 @@ async function start() {
     input.clear()
     input.yaw = next.aim.input.yaw
     input.pitch = next.aim.input.pitch
-    opponents.update([], camera.view.quaternion, 0, groundAt)
+    opponents.update([], next.world.tick, camera.view.quaternion, 0, groundAt)
     field.update([], [], [], 0, 0, camera.view.quaternion)
     showRoutes = watching = entered = false
     rosterSignature = ''
@@ -666,11 +670,12 @@ async function start() {
     if (local.mirror) local.mirror = { ...local.mirror,
       point: plus(local.mirror.point, minus(rendered, arena.movement.position)) }
     const alive = local.health > 0
-    ownView.update(local, viewElapsed, groundAt, {
+    const viewTick = connection?.presentationTick ?? arena.world.tick
+    ownView.update(local, arena.world.tick, viewElapsed, groundAt, {
       yaw: input.yaw, direction: aim, aiming: input.aiming, grounded: review?.grounded, mechElapsed: elapsed,
     })
-    opponents.update(remote, camera.view.quaternion, viewElapsed, groundAt)
-    abilityView.update(arena, local, remote, now, connection?.presentationTick ?? arena.world.tick)
+    opponents.update(remote, viewTick, camera.view.quaternion, viewElapsed, groundAt)
+    abilityView.update(arena, local, remote, now, viewTick)
     effects.update(elapsed, camera.view.quaternion, blend)
     const fieldState = connection?.ffa
     field.deliveries(fieldState?.deliveries ?? [], now,

@@ -45,7 +45,7 @@ function command(tick: number): ArenaInput {
   }
 }
 
-it('matches the pre-refactor practice range trace', () => {
+it('matches the practice range trace', () => {
   const world = createCombatWorld(yardBoxes, { targets: pilotRangeTargets })
   const arena = spawnPilot(world, pilotRangeSpawn)
   const run = trace()
@@ -60,13 +60,13 @@ it('matches the pre-refactor practice range trace', () => {
   } finally { disposeCombatWorld(arena.world) }
   expect(run.checkpoints).toEqual([
     'e63b87b783fe70a1dce8ab08b1c04bd4847a71f632b0a30720ee7e9b6e95ec55',
-    '6eb5d0521b0e8bc8b0c5d6312de430cf2e2987cc9052555778c077d03fd67336',
-    'b9c38701896d8540bf1ebefa1fc0ba79ba7ebcbf37abe98594e5570e82cd8331',
-    'cd510230fa54aa4445ec0f3c373fb759f4b053ad39ec730969e1adcca2885ae6',
+    'be4fe6328c00b44dbf42d0d42af8fc9c504b13830780471c9790929745efa7b9',
+    '74dee82265e3b801126db7aedf195f08ca6aca9d0d95f26f6313f60acacf5e1f',
+    '3cdf076bf669fea95fbe8455c03d5c46b8aedbd86dca8b50996a1dbee3c1bb5d',
   ])
 })
 
-it('matches the pre-refactor seeded match trace through the mech round', () => {
+it('matches the seeded match trace through the mech round', () => {
   const match = createMatch({ ...ffaRules, duration: 7, transition: 0.5, bossDuration: 3.5, supplyInterval: 1.3, respawn: 0.5 },
     { seed: 123, bots: 4, difficulty: 'Hard', botMelee: 'mixed', experimentalAbilities: true })
   const run = trace()
@@ -83,11 +83,11 @@ it('matches the pre-refactor seeded match trace through the mech round', () => {
     expect(frame.ffa.status).toBe('finished')
   } finally { disposeMatch(match) }
   expect(run.checkpoints).toEqual([
-    '67d072bad541d8cece7c697b0ac7999b204e720e1ef4febf703b2ed30f53caa2',
-    '07657d476ceac7a5873bccdc5a073220bf8143685f6481b283574d4cc798d9f0',
-    '4a27b435a9ea8d69c8875d21298c3a7b7cb8bc8e587ff9d65bb49850b3f24f5a',
-    '79bb3bf983573299b7593ba6ffc670f0d85c35ad5cf692dd591a623b7d17ef94',
-    '140ba18c796c04fbe9687278f2929198c317159fe7a738365185bd3cf6270443',
-    '0e74c6fc3701c5e8fb52cefc3526ed46bbb1f508bc7aca56f4c3727cdd01a60c',
+    '1606759b01acab254aa85662ad858960dfb5c4a06730b82330d6f8c80716604a',
+    '3dfdc1a008977bf0b3041c6151cdf7811710b32af6e1b4af65cc5f7e3effdb6e',
+    '6ec62f1f94f9cce0f536aaeaf4cfb8e981b1c22d7e94afee56868dc559d50f28',
+    'a2b4fc22165c5df89adf319fe52c585411094d13f7a3e1d11f7a1ac39c292727',
+    'd92a53dae0e30f8741a12ef10e2108f154a03b7a92f22b7dd741862aeafe058a',
+    '7354ed8dba8ee13e99af9ed9a08650b77976a48375d529ba43961186aff7f949',
   ])
 })

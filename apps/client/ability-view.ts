@@ -16,11 +16,12 @@ import {
   Mesh,
   MeshBasicMaterial,
   RingGeometry,
+  ShaderMaterial,
+  SphereGeometry,
   Vector3,
   type Scene,
 } from 'three'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
-import { parryTuning } from '../../packages/shared/combat/recovery'
 import type { AbilityProjectile, BouncePad, CastSolution, MirrorBarrier, RailCharge } from '../../packages/shared/combat/abilities'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import { length, minus, plus, scale, vec, type Vec3 } from '../../packages/shared/movement/math'
@@ -31,10 +32,32 @@ const disk = new CircleGeometry(1, 32)
 const gem = new IcosahedronGeometry(1)
 const box = new BoxGeometry(1, 1, 1)
 const tube = new CylinderGeometry(1, 1, 1, 14, 1, true).rotateX(Math.PI / 2)
-const guardShape = new RingGeometry(0.88, 1, 24, 1, -parryTuning.halfArc, 2 * parryTuning.halfArc).rotateZ(Math.PI / 2)
+const guardShell = new SphereGeometry(1, 32, 20)
+const guardBand = new RingGeometry(0.93, 1, 48).rotateX(-Math.PI / 2)
 const paint = (color: number, opacity = 1) => new MeshBasicMaterial({ color, opacity, transparent: opacity < 1,
   depthWrite: opacity === 1, side: DoubleSide, toneMapped: false })
 const guardPaint = paint(0x9deaff, 0.85)
+const guardRim = new ShaderMaterial({
+  transparent: true, depthWrite: false,
+  vertexShader: `
+    varying vec3 normalAt;
+    varying vec3 viewAt;
+    void main() {
+      vec4 point = modelViewMatrix * vec4(position, 1.0);
+      normalAt = normalMatrix * normal;
+      viewAt = -point.xyz;
+      gl_Position = projectionMatrix * point;
+    }
+  `,
+  fragmentShader: `
+    varying vec3 normalAt;
+    varying vec3 viewAt;
+    void main() {
+      float facing = clamp(dot(normalize(normalAt), normalize(viewAt)), 0.0, 1.0);
+      gl_FragColor = vec4(0.49, 0.87, 1.0, 0.045 + 0.54 * pow(1.0 - facing, 3.0));
+    }
+  `,
+})
 const mirrorFill = paint(pilotAbilities.mirror.color, 0.13)
 const mirrorEdge = paint(pilotAbilities.mirror.color, 0.87)
 const fieldEdge = paint(pilotAbilities.gravity.color, 0.46)
@@ -92,7 +115,7 @@ export class AbilityView {
       if (actor.mirror) this.drawMirror(mirrors++, actor.mirror, now)
       if (actor.mark) this.drawAnchor(anchors++, actor.position, actor.height, now, actor.mark.at - tick)
       if (actor.recovering && length(actor.velocity) > 5) this.drawTrail(trails++, actor.position, actor.height, actor.velocity)
-      if (actor.guarding) this.drawGuard(guards++, actor.position, actor.height, actor.aim.yaw)
+      if (actor.guarding) this.drawGuard(guards++, actor.position, actor.height)
       if (actor.landing) this.drawLanding(landings++, actor.landing)
       if (actor.plunging) this.drawMeteor(meteors++, actor.position, now)
       if (actor.rail) this.drawRail(rails++, arena, actor.rail, now, tick >= actor.rail.lockAt && (actor.rail === arena.abilities.rail || actor.rail === priorityRail?.rail))
@@ -237,18 +260,19 @@ export class AbilityView {
     core.rotation.z = now * 0.012
   }
 
-  private drawGuard(index: number, position: Vec3, height: number, yaw: number) {
+  private drawGuard(index: number, position: Vec3, height: number) {
     const root = this.effect(this.guards, index, () => {
       const group = new Group()
-      const arc = new Mesh(guardShape, guardPaint)
-      arc.rotation.x = -Math.PI / 2
-      group.add(arc)
+      const shell = new Mesh(guardShell, guardRim)
+      const band = new Mesh(guardBand, guardPaint)
+      band.position.y = 0.20
+      band.scale.setScalar(0.97)
+      group.add(shell, band)
       return group
     })
     root.position.copy(position)
-    root.position.y += height * 0.84
-    root.scale.setScalar(0.95)
-    root.rotation.y = yaw
+    root.position.y += height * 0.53
+    root.scale.set(0.76, height * 0.56, 0.76)
   }
 
   private drawTrail(index: number, position: Vec3, height: number, velocity: Vec3) {

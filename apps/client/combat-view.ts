@@ -1,5 +1,6 @@
 import { dummyBehavior, type Dummy } from '../../packages/shared/combat/practice'
-import { isDead } from '../../packages/shared/combat/rules'
+import { isDead, seconds } from '../../packages/shared/combat/rules'
+import { swordTuning } from '../../packages/content/weapons/pilot'
 import type { Pilot } from '../../packages/shared/combat/combatant'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import {
@@ -167,23 +168,29 @@ class DummyView {
 
   event(event: CombatEvent) {
     if (event.type === 'shot' && event.source === this.target.id) this.runner.fire()
+    if (event.type === 'melee' && event.source === this.target.id) this.runner.melee(event.heavy)
+    if (event.type === 'parry' && event.attacker === this.target.id) this.runner.parried()
     if (event.type === 'hit' && event.target === this.target.id) this.runner.hurt()
   }
 
   update(rotation: Quaternion, blend: number, tick: number, elapsed: number, player: Vec3) {
     const target = this.target
-    const windup = target.strikeAt > 0
+    const windup = target.strikeAt > tick
+    const behavior = dummyBehavior(target)
+    const swordWindup = windup && behavior === 'sparring'
+      ? { age: swordTuning.heavyWindup - seconds(target.strikeAt - tick), heavy: true }
+      : undefined
     this.position.copy(target.previous).lerp(target.position, blend)
     const point = plus(this.position, vec(0, 1.05))
-    const direction = unit(minus(target.aimPoint ?? player, point))
+    const direction = target.lunge ?? unit(minus(target.aimPoint ?? player, point))
     const yaw = Math.atan2(-direction.x, -direction.z)
     this.runner.update(this.position, { height: 1.74, grounded: true, velocity: target.velocity, boost: vec(), plunging: false },
-      yaw, direction, elapsed, !isDead(target.health), false, false, this.position)
+      yaw, direction, elapsed, !isDead(target.health), false, swordWindup, this.position)
     this.label.visible = !isDead(target.health)
     this.label.position.copy(this.position)
     this.label.position.y += 1.96
     this.label.quaternion.copy(rotation)
-    this.material.color.setHex(windup ? 0xffd6ab : dummyBehavior(target) === 'drone' ? 0xff9a78 : 0xb8ebe2)
+    this.material.color.setHex(windup ? 0xffd6ab : behavior === 'drone' ? 0xff9a78 : 0xb8ebe2)
     this.fill.scale.x = 0.60 * target.health.value / target.health.max
     this.fill.position.x = -0.30 + this.fill.scale.x / 2
     if (target.aimPoint && windup && !isDead(target.health)) {

@@ -1,6 +1,6 @@
 import { isDead, seconds } from '../../packages/shared/combat/rules'
 import { abilityRemaining } from '../../packages/shared/combat/casting'
-import { ammoRemaining, chargingMelee, currentWeapon, reloadRemaining, weaponSpread } from '../../packages/shared/combat/weapons'
+import { ammoRemaining, currentWeapon, reloadRemaining, showingHeavyWindup, weaponSpread } from '../../packages/shared/combat/weapons'
 import { guarding, recovering } from '../../packages/shared/combat/motion'
 import { hasClearPath } from '../../packages/shared/physics/stage'
 import { respawnRemaining, type Pilot } from '../../packages/shared/combat/combatant'
@@ -226,9 +226,10 @@ export class Hud {
     const mark = a.abilities.mark
     const parry = a.defense.guard.readyAt - a.world.tick
     text(this.state, mark ? `KNOCKDOWN · ${(seconds(mark.at - a.world.tick)).toFixed(1)}s · Break line of sight`
-      : guarding(a) ? 'Parrying' : recovering(a) ? 'Recovering'
+      : guarding(a) ? 'Parrying' : a.world.tick < a.defense.guard.attackAt ? 'Parry recovery'
+      : recovering(a) ? 'Recovering' : a.world.tick < a.defense.attackLockUntil ? 'Attack recovery'
       : reloadRemaining(a) ? 'Reloading · ' + reloadRemaining(a).toFixed(1) + ' s'
-      : chargingMelee(a) ? 'Heavy melee charge' : ammoRemaining(a) === 0 ? 'R  Reload'
+      : showingHeavyWindup(a) ? 'Heavy melee charge' : ammoRemaining(a) === 0 ? 'R  Reload'
         : rocket.fuel < 10 ? 'Low fuel' : parry > 0 ? `${this.parryKey} Parry · ${seconds(parry).toFixed(1)}s` : '')
     this.reload.hidden = !reloadRemaining(a)
     this.reload.style.scale = (1 - reloadRemaining(a) / currentWeapon(a).reload) + ' 1'

@@ -9,14 +9,14 @@ export const launchTuning = {
 }
 
 export const parryTuning = {
-  active: 0.22,
-  attackDelay: 0.26,
-  cooldown: 3.5,
-  successCooldown: 0.8,
-  halfArc: Math.PI * 0.38,
+  active: 0.75,
+  whiffDuration: 1,
+  cooldown: 4.5,
+  repeatDelay: 0.25,
+  successRecovery: 0.3,
+  attackerLockout: 2.75,
   lightLaunch: 19,
   heavyShove: 6,
-  heavyStagger: 0.30,
 }
 
 export interface RecoveryState {

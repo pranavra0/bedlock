@@ -347,10 +347,10 @@ try {
   const facing = facingOf(parryTarget.aim.yaw)
   const guardPosition = vec(0, 0.018, 29)
   placeAt(browserId, guardPosition)
-  placeAt(attacker.room.sessionId, plus(guardPosition, vec(facing.x * 2.15, 0, facing.z * 2.15)))
+  placeAt(attacker.room.sessionId, plus(guardPosition, vec(facing.x * -2.15, 0, facing.z * -2.15)))
   await page.keyboard.press('q')
   await until(() => attacker.snapshot?.operators.some(actor => actor.id === browserId && actor.guarding))
-  send(attacker, parryTarget.aim.yaw + Math.PI, 0, vec(), false, false, true)
+  send(attacker, parryTarget.aim.yaw, 0, vec(), false, false, true)
   await until(() => [...attacker.received.values()].some(snapshot => snapshot.events.some(({ event }) =>
     event.type === 'parry' && event.source === browserId && event.attacker === attacker.room.sessionId)))
   await until(() => attacker.snapshot?.self.recovery?.resistUntil && attacker.snapshot.self.recovery.resistUntil > attacker.snapshot.tick)

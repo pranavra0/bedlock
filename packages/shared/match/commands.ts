@@ -1,4 +1,5 @@
-import { isDead, clamp } from '../combat/rules'
+import { isDead, clamp, ticks } from '../combat/rules'
+import { swordTuning } from '../../content/weapons/pilot'
 import type { CombatPose } from '../combat/hitboxes'
 import type { Pilot } from '../combat/combatant'
 import { vec, plus, scale, minus } from '../movement/math'
@@ -9,7 +10,7 @@ import { transact } from './loot'
 
 const inputLimit = 12
 
-const inputHoldTicks = 5
+const inputHoldTicks = Math.max(5, ticks(swordTuning.lightWindup))
 
 const shopLimit = 6
 

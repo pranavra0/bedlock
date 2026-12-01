@@ -1,7 +1,8 @@
 import { stepPilot, disposeCombatWorld, projectilesFor, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
 import { impulseMovement, resetMovement } from '../../packages/shared/movement/motor'
 import { aimPose } from '../../packages/shared/combat/aim'
-import { isDead } from '../../packages/shared/combat/rules'
+import { isDead, ticks } from '../../packages/shared/combat/rules'
+import { swordTuning } from '../../packages/content/weapons/pilot'
 import { disposeMatch, joinMatch, leaveMatch, startSolo, stepMatch, createMatch } from '../../packages/shared/match/world'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
 import { queueInput, queuePurchase } from '../../packages/shared/match/commands'
@@ -47,7 +48,7 @@ function testMatch(...options: Parameters<typeof createMatch>) {
       target.vitals.value = 1
       target.life.protectedUntil = 0
       this.act(killer, { meleePressed: true }, vec(0, 0, -1))
-      stepMatch(session)
+      this.advance(1 + ticks(swordTuning.lightWindup))
       expect(isDead(target.vitals)).toBe(true)
     }
   })
@@ -435,7 +436,7 @@ it('prevents friendly damage among pilots and awards boss damage to the assault 
   resetMovement(c.movement, vec(0, 0.018, 18.5))
   c.life.protectedUntil = 0
   session.act('b', { meleePressed: true }, vec(0, 0, -1))
-  stepMatch(session)
+  session.advance(1 + ticks(swordTuning.lightWindup))
   expect(c.vitals.value).toBe(100)
 
   resetMovement(a.movement, vec(0, 0.018, 18))
@@ -462,7 +463,7 @@ it('ends on boss timeout or destruction and preserves a disconnected mech as an 
   resetMovement(destroyed.arena('a').movement, vec(0, 0.018, 18.5))
   destroyed.arena('a').life.protectedUntil = 0
   destroyed.act('b', { meleePressed: true }, vec(0, 0, -1))
-  stepMatch(destroyed)
+  destroyed.advance(1 + ticks(swordTuning.lightWindup))
   expect(destroyed.self().ffa.result?.winner).toBe('pilots')
 
   const takeover = match({ duration: 0.05, transition: 0.05, bossDuration: 5, supplyInterval: 1000 })

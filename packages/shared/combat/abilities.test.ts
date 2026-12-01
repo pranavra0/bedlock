@@ -14,6 +14,8 @@ import { pilotAbilities, type Ability } from '../../content/abilities/pilot'
 import { length, minus, vec, type Vec3 } from '../movement/math'
 import type { StageBox } from '../physics/stage'
 import { ticks } from './rules'
+import { swordTuning } from '../../content/weapons/pilot'
+import { parryTuning } from './recovery'
 
 const arenas: Pilot[] = []
 const floor: StageBox = { center: vec(0, -0.5), size: vec(150, 1, 150), tone: 'floor' }
@@ -336,46 +338,53 @@ it('breaks a mark after sustained cover or caster death and gives the mech thrus
   expect(b.abilities.mark).toBeUndefined()
 })
 
-it('parries simultaneous frontal air slashes once per swing and launches both attackers', () => {
+it('parries simultaneous air slashes from the front and rear and launches both attackers', () => {
   const { make, step, events } = stage()
   const defender = make('guard', vec(0, 6, 0))
   const first = make('first', vec(-1, 6, -2.2), Math.PI)
-  const second = make('second', vec(1, 6, -2.2), Math.PI)
+  const second = make('second', vec(1, 6, 2.2))
   step({ guard: { combat: { parryPressed: true } },
     first: { combat: { meleePressed: true }, aim: { yaw: Math.PI - 0.4 } },
-    second: { combat: { meleePressed: true }, aim: { yaw: Math.PI + 0.4 } } })
+    second: { combat: { meleePressed: true }, aim: { yaw: 0.4 } } })
+  step({}, ticks(swordTuning.lightWindup))
   expect(defender.vitals.value).toBe(100)
   expect(first.movement.velocity.y).toBeGreaterThan(8)
   expect(second.movement.velocity.y).toBeGreaterThan(8)
   const expires = defender.defense.guard.readyAt
+  expect(expires).toBe(defender.world.tick + ticks(parryTuning.repeatDelay - swordTuning.lightWindup))
+  expect(defender.defense.guard.attackAt).toBe(defender.world.tick + ticks(parryTuning.successRecovery))
   step({}, 14)
   expect(defender.defense.guard.readyAt).toBe(expires)
   expect(events().filter(event => event.type === 'parry')).toHaveLength(2)
   expect(recovering(first) || recovering(second)).toBe(false)
 })
 
-it('lets rear hits through a guard and keeps a whiffed parry punishable', () => {
+it('keeps a whiffed parry punishable after its active window', () => {
   const { make, step } = stage()
   const defender = make('guard', vec())
   const rear = make('rear', vec(0, 0, 2))
-  step({ guard: { combat: { parryPressed: true, fire: true } }, rear: { combat: { meleePressed: true } } })
+  step({ guard: { combat: { parryPressed: true, fire: true } } })
+  step({}, ticks(parryTuning.active - swordTuning.lightWindup) - 1)
+  step({ guard: { combat: { fire: true } }, rear: { combat: { meleePressed: true } } })
+  step({ guard: { combat: { fire: true } } }, ticks(swordTuning.lightWindup))
   expect(defender.vitals.value).toBe(70)
   expect(ammoRemaining(defender)).toBe(24)
-  expect(defender.defense.guard.readyAt).toBeGreaterThan(180)
-  step({ guard: { combat: { fire: true } } }, 18)
+  expect(defender.defense.guard.readyAt - defender.world.tick).toBe(ticks(parryTuning.cooldown - parryTuning.active))
+  step({ guard: { combat: { fire: true } } }, ticks(parryTuning.whiffDuration - parryTuning.active))
   expect(ammoRemaining(defender)).toBeLessThan(24)
 })
 
 it('stops a parried heavy from hitting on later active ticks and delays its gunfire', () => {
   const { make, step, events } = stage()
   const a = make('a', vec())
-  const b = make('b', vec(0, 0, -3.6), Math.PI)
-  step({ a: { combat: { melee: true, meleePressed: true } } }, ticks(0.25))
+  const b = make('b', vec(0, 0, -3.6))
+  step({ a: { combat: { melee: true, meleePressed: true } } }, ticks(swordTuning.heavyWindup))
   step({ a: { combat: { melee: true, fire: true } }, b: { combat: { parryPressed: true } } })
   expect(snapshotPilot(a).swordSwing).toBeUndefined()
   expect(ammoRemaining(a)).toBe(24)
   expect(b.vitals.value).toBe(100)
   expect(events()).toContainEqual(expect.objectContaining({ type: 'parry', source: 'b', attacker: 'a', heavy: true }))
+  expect(a.defense.attackLockUntil).toBe(a.world.tick + ticks(parryTuning.attackerLockout))
   step({ a: { combat: { melee: true, fire: true } } }, 13)
   expect(b.vitals.value).toBe(100)
   expect(ammoRemaining(a)).toBe(24)
@@ -472,7 +481,7 @@ it('commits an unobstructed aerial heavy lunge over the same distance as on the 
   const charge = { combat: { meleePressed: true, melee: true } }
   const hold = { combat: { melee: true } }
   step({ ground: charge, air: charge })
-  step({ ground: hold, air: hold }, ticks(0.25) + 17)
+  step({ ground: hold, air: hold }, ticks(swordTuning.heavyWindup) + 17)
   expect(ground.movement.position.z).toBeCloseTo(-8.1, 1)
   expect(air.movement.position.z).toBeCloseTo(ground.movement.position.z, 1)
 })

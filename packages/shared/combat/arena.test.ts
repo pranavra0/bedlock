@@ -10,6 +10,8 @@ import { FixedClock } from '../movement/clock'
 import { vec } from '../movement/math'
 import type { StageBox } from '../physics/stage'
 import type { TargetDefinition } from './practice'
+import { swordTuning } from '../../content/weapons/pilot'
+import { ticks } from './rules'
 
 const arenas: Pilot[] = []
 beforeAll(async () => { await RAPIER.init() })
@@ -51,6 +53,7 @@ describe('fixed-tick combat', () => {
 
     const melee = yard([target(-1.8)], [floor, { ...wall, center: vec(0, 2, -0.9) }])
     melee.step({ combat: { meleePressed: true } })
+    melee.step({}, ticks(swordTuning.lightWindup + swordTuning.active))
     expect(melee.arena.world.dummies.get('post')!.health.value).toBe(100)
   })
 

@@ -1,7 +1,9 @@
 import type { Scene } from 'three'
+import { swordTuning } from '../../packages/content/weapons/pilot'
 import { directionOf } from '../../packages/shared/combat/aim'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
+import { seconds } from '../../packages/shared/combat/rules'
 import type { Vec3 } from '../../packages/shared/movement/math'
 import { MechView } from './mech-view'
 import { Runner } from './rendering'
@@ -23,7 +25,7 @@ export class PilotView {
     if (persistentMech) this.mech = new MechView(scene)
   }
 
-  update(state: PilotViewState, elapsed: number, groundAt: (position: Vec3) => Vec3 | undefined, local?: LocalPose) {
+  update(state: PilotViewState, tick: number, elapsed: number, groundAt: (position: Vec3) => Vec3 | undefined, local?: LocalPose) {
     if (state.role === 'mech') {
       this.runner.visible(false)
       this.mech ??= new MechView(this.scene)
@@ -38,12 +40,15 @@ export class PilotView {
         this.mech = undefined
       }
     }
-    const { position, aim } = state
+    const { position, aim, meleeWindup } = state
+    const age = meleeWindup && seconds(tick - meleeWindup.from)
+    const windup = meleeWindup && age !== undefined && age < (meleeWindup.heavy ? swordTuning.heavyWindup : swordTuning.lightWindup)
+      ? { age, heavy: meleeWindup.heavy } : undefined
     this.runner.visible(true)
     this.runner.setWeapon(state.weapon)
     this.runner.update(position, local?.grounded === undefined ? state : { ...state, grounded: local.grounded },
       local?.yaw ?? aim.yaw, local?.direction ?? directionOf(aim.yaw, aim.pitch), elapsed, state.health > 0,
-      state.reloading, state.charging, state.grounded ? position : groundAt(position), local?.aiming, local && groundAt)
+      state.reloading, windup, state.grounded ? position : groundAt(position), local?.aiming, local && groundAt)
   }
 
   attack(event: CombatEvent, role: PilotViewState['role']) {
@@ -55,6 +60,7 @@ export class PilotView {
 
   resetPose() { this.runner.resetCombatPose() }
   confirmMelee() { this.runner.confirmMelee() }
+  parried() { this.runner.parried() }
   hurt() { this.runner.hurt() }
   hideMech() { this.mech?.hide() }
 
