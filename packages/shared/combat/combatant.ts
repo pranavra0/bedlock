@@ -50,6 +50,8 @@ export interface Pilot {
   meteorImpact?: { point: Vec3; damage: number }
 }
 
+const freshDefense = (): Pilot['defense'] => ({ guard: freshGuard(), recovery: freshRecovery(), attackLockUntil: 0 })
+
 export function createPilot(world: CombatWorld, position: Vec3, options: PilotOptions = {}): Pilot {
   const { id = 'player', spawnYaw: yaw = 0, spawnPitch: pitch = -0.07, seed = 0x4b39a221 } = options
   const movement = createMotor(world.terrain, position, options.pilotTuning ?? pilotMovement)
@@ -61,7 +63,7 @@ export function createPilot(world: CombatWorld, position: Vec3, options: PilotOp
     life: { revision: 0, kills: 0, deaths: 0, protectedUntil: 0, impactAt: 0 },
     weapon: { arsenal: freshArsenal(), seed, fireAt: 0, bufferedUntil: 0, shots: 0 },
     melee: { readyAt: 0, heldSince: 0, bufferedUntil: 0, consumed: false },
-    defense: { guard: freshGuard(), recovery: freshRecovery(), attackLockUntil: 0 },
+    defense: freshDefense(),
     projectiles: [], abilities: freshAbilities(options.defensiveStarter), role: 'pilot', stride: 0,
   }
 }
@@ -74,7 +76,7 @@ export function otherPilots(entity: Pilot) { return [...entity.world.pilots.valu
 
 export function respawnRemaining(entity: Pilot) { return seconds(entity.vitals.respawnAt - entity.world.tick) }
 
-export function clearAbilityEffects(entity: Pilot, clearProjectiles: boolean) {
+export function clearAbilityEffects(entity: Pilot) {
   entity.abilities.rail = entity.abilities.field = entity.abilities.pad = undefined
   entity.abilities.padReadyAt = {}
   for (const target of entity.world.dummies.values()) target.mark = undefined
@@ -82,20 +84,21 @@ export function clearAbilityEffects(entity: Pilot, clearProjectiles: boolean) {
   entity.abilities.mirrorUntil = entity.abilities.knockedDownUntil = 0
   entity.meteorImpact = undefined
   cancelPlunge(entity.movement)
-  entity.defense.guard = freshGuard()
-  entity.defense.recovery = freshRecovery()
-  entity.defense.attackLockUntil = 0
-  if (clearProjectiles) entity.projectiles = entity.projectiles.filter(projectile => projectile.kind === 'launcher')
+  entity.defense = freshDefense()
 }
 
 export function resetForPhase(entity: Pilot) {
   clearBufferedInput(entity)
-  clearAbilityEffects(entity, true)
+  clearAbilityEffects(entity)
   entity.abilities.readyAt = {}
   entity.projectiles.length = 0
   entity.weapon.arsenal.switchUntil = 0
   entity.weapon.arsenal.primary.fireAt = entity.weapon.arsenal.primary.reloadAt = 0
   if (entity.weapon.arsenal.secondary) entity.weapon.arsenal.secondary.fireAt = entity.weapon.arsenal.secondary.reloadAt = 0
+  resetActionTimers(entity)
+}
+
+function resetActionTimers(entity: Pilot) {
   entity.aim.recoil = entity.stride = entity.weapon.fireAt = entity.melee.readyAt = entity.life.impactAt = 0
 }
 
@@ -130,9 +133,9 @@ export function respawn(entity: Pilot) {
     projectileSequence: entity.weapon.arsenal.projectileSequence }
   entity.life.protectedUntil = entity.world.tick + ticks(0.8)
   entity.life.killer = undefined
-  entity.aim.recoil = entity.stride = entity.weapon.fireAt = entity.melee.readyAt = entity.life.impactAt = 0
+  resetActionTimers(entity)
   clearBufferedInput(entity)
-  clearAbilityEffects(entity, false)
+  clearAbilityEffects(entity)
   for (const target of entity.world.dummies.values()) cancelStrike(target)
   emitCombat(entity, { type: 'respawn', point: entity.movement.position })
 }

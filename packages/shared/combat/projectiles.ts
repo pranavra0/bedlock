@@ -5,7 +5,7 @@ import { rocketTuning, pilotWeapons } from '../../content/weapons/pilot'
 import { abilityIds, pilotAbilities } from '../../content/abilities/pilot'
 import { type Pilot, chestPoint, emitCombat } from './combatant'
 import { TICK } from '../movement/tuning'
-import { combatTargets, canAffect, type CombatTarget, sweepTarget, strikeOrigin, abilityImpulse } from './hitboxes'
+import { combatTargets, canAffect, type CombatTarget, sweepTarget, strikeOrigin, areaContact, abilityImpulse } from './hitboxes'
 import { plus, scale, type Vec3, dot, minus, length, unit, vec } from '../movement/math'
 import { mirrorBarrier, abilityCue } from './casting'
 import { reflect, bankStep, bounce } from './trajectory'
@@ -264,12 +264,11 @@ function rocketBlast(entity: Pilot, point: Vec3, targets: readonly CombatTarget[
   const { radius, selfScale, impulse } = rocketTuning
   emitCombat(entity, { type: 'area', point, radius, authoritative: true })
   for (const target of [...targets, entity]) {
-    const hit = target === direct
-    const offset = minus(strikeOrigin(target), point)
-    const distance = length(offset)
-    if (isDead(target.vitals) || target !== entity && !canAffect(entity, target) || !hit && (distance >= radius || !hasClearPath(entity.world.terrain, point, strikeOrigin(target)))) continue
-    const strength = hit ? 1 : 1 - distance / radius
-    applyDamage(entity, { source: entity.id, target: target.id, point: strikeOrigin(target),
+    const center = strikeOrigin(target)
+    const contact = areaContact(entity, target, point, radius, center, target === direct)
+    if (!contact?.strength) continue
+    const { strength, offset } = contact
+    applyDamage(entity, { source: entity.id, target: target.id, point: center,
       amount: pilotWeapons.launcher.damage * strength * (target === entity ? selfScale : 1),
       delivery: 'weapon' })
     if (!isDead(target.vitals)) abilityImpulse(target, scale(plus(unit(offset), vec(0, 0.42)), impulse * strength))

@@ -25,7 +25,7 @@ export function resetRange(entity: Pilot) {
   entity.life.kills = entity.life.deaths = entity.weapon.shots = 0
   for (const target of entity.world.dummies.values()) resetDummy(target, entity.world.tick)
   entity.projectiles.length = 0
-  clearAbilityEffects(entity, true)
+  clearAbilityEffects(entity)
   entity.abilities.readyAt = {}
   entity.abilities.stats = freshCastStats()
   respawn(entity)

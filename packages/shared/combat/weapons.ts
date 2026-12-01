@@ -4,7 +4,7 @@ import { isDead, ticks, seconds, clamp, combatTuning as t } from './rules'
 import { launchProjectile } from './projectiles'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { type Pilot, chestPoint, emitCombat } from './combatant'
-import { combatTargets, traceShot, sweepTarget, canAffect, areaTargetPoint, strikeOrigin, targetPosition, abilityImpulse, type CombatTarget } from './hitboxes'
+import { combatTargets, traceShot, sweepTarget, canAffect, areaTargetPoint, areaContact, strikeOrigin, targetPosition, abilityImpulse, type CombatTarget } from './hitboxes'
 import { unit, vec, plus, scale, minus, length, dot, type Vec3, flat } from '../movement/math'
 import { applyDamage } from './damage'
 import { swordTuning, pilotWeapons, type SecondaryWeapon } from '../../content/weapons/pilot'
@@ -69,16 +69,16 @@ export function mechShockwave(entity: Pilot, point: Vec3, radius: number, amount
 export function mechImpact(entity: Pilot, point: Vec3, radius: number, amount: number, shockwave = false) {
   emitCombat(entity, { type: 'area', point, radius, authoritative: true })
   for (const target of combatTargets(entity)) {
-    if (target.kind !== 'pilot' || isDead(target.vitals) || !canAffect(entity, target)) continue
-    const center = target.kind === 'pilot' && target.role === 'mech' ? areaTargetPoint(target, point) : strikeOrigin(target)
-    const distance = length(minus(center, point))
-    if (distance >= radius || !hasClearPath(entity.world.terrain, point, center)) continue
-    const fraction = 1 - distance / radius
-    applyDamage(entity, { source: entity.id, target: target.id, point: strikeOrigin(target),
+    if (target.kind !== 'pilot') continue
+    const chest = strikeOrigin(target)
+    const contact = areaContact(entity, target, point, radius, target.role === 'mech' ? areaTargetPoint(target, point) : chest)
+    if (!contact?.strength) continue
+    const { strength: fraction, offset } = contact
+    applyDamage(entity, { source: entity.id, target: target.id, point: chest,
       amount: amount * (shockwave ? 0.55 + fraction * 0.45 : fraction),
       delivery: shockwave ? 'melee' : 'weapon' })
     if (isDead(target.vitals)) continue
-    const away = unit(minus(center, point))
+    const away = unit(offset)
     const push = shockwave ? scale(unit(plus(away, vec(0, 0.42))), 12 * fraction) : scale(away, 7)
     abilityImpulse(target, push, shockwave && fraction > 0.25)
   }

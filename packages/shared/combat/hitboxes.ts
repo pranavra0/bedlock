@@ -1,6 +1,6 @@
-import { stageRay, upright } from '../physics/stage'
+import { stageRay, upright, hasClearPath } from '../physics/stage'
 import { isDead, type Vitals, clamp } from './rules'
-import { type Vec3, vec, plus } from '../movement/math'
+import { type Vec3, vec, plus, minus, length } from '../movement/math'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { type Pilot, chestPoint } from './combatant'
 import { receiveImpulse } from './motion'
@@ -73,6 +73,15 @@ export function areaTargetPoint(target: CombatTarget, point: Vec3) {
 export function canAffect(entity: Pilot, target: CombatTarget) {
   return (target.kind !== 'pilot' || target.life.protectedUntil <= entity.world.tick)
     && entity.world.policy.allowsDamage(entity.id, target.id)
+}
+
+export function areaContact(entity: Pilot, target: CombatTarget, point: Vec3, radius: number,
+  center = strikeOrigin(target), direct = false) {
+  if (isDead(target.vitals) || target !== entity && !canAffect(entity, target)) return
+  const offset = minus(center, point)
+  const distance = length(offset)
+  if (!direct && (distance > radius || !hasClearPath(entity.world.terrain, point, center))) return
+  return { offset, strength: direct ? 1 : 1 - distance / radius }
 }
 
 export function abilityImpulse(target: CombatTarget, push: Vec3, strong = false) {

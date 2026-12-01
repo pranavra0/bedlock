@@ -31,7 +31,7 @@ export function applyDamage(entity: Pilot, damage: Damage) {
   emitCombat(target, { type: 'hurt', from: attacker ? strikeOrigin(attacker) : point, amount })
   if (killed) {
     clearBufferedInput(target)
-    clearAbilityEffects(target, false)
+    clearAbilityEffects(target)
     target.life.killer = damage.source
     target.vitals.respawnAt = tick + ticks(policy.respawnTime)
     target.life.deaths++

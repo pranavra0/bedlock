@@ -1,7 +1,7 @@
 import { stageSurface, cut, hasClearPath, canPlace, groundPosition } from '../physics/stage'
 import { displacementDistance } from '../movement/motor'
 import { plungeLanding, startPlunge } from '../movement/locomotion'
-import { dummyStrikeOrigin, pushDummy, practiceEasyCastTargets } from './practice'
+import { pushDummy, practiceEasyCastTargets, type Dummy } from './practice'
 import { aimPose, directionOf, type AimInput, validateAim } from './aim'
 import { isDead, seconds, ticks } from './rules'
 import { type Pilot, chestPoint, emitCombat, otherPilots } from './combatant'
@@ -18,7 +18,7 @@ import {
 import { plus, scale, type Vec3, length, minus, dot, unit, reject, vec, flat } from '../movement/math'
 import { pilotAbilities, type Ability, isAbilitySlot, type AbilityOfKind } from '../../content/abilities/pilot'
 import type { CombatEvent, CombatInput } from './combat-input'
-import { traceShot, combatTargets, canAffect, areaTargetPoint, strikeOrigin, abilityImpulse } from './hitboxes'
+import { traceShot, combatTargets, areaContact, areaTargetPoint, strikeOrigin, abilityImpulse } from './hitboxes'
 import { knockdownAvailableAt, receiveImpulse } from './motion'
 import { projectileWall, abilityShapes, projectileTerrain, launchProjectile } from './projectiles'
 import { bankStep, bounce } from './trajectory'
@@ -153,7 +153,8 @@ export function solveCast(entity: Pilot, ability: Ability, aim: AimInput = entit
       break
     }
     case 'mirror':
-      result.to = plus(from, scale(direction, definition.offset))
+    case 'impulse':
+      result.to = plus(from, scale(direction, definition.kind === 'mirror' ? definition.offset : definition.radius))
       result.radius = definition.radius
       break
     case 'easyCast': {
@@ -163,33 +164,25 @@ export function solveCast(entity: Pilot, ability: Ability, aim: AimInput = entit
       result.reason = target?.reason ?? (!result.target ? 'No target' : undefined)
       break
     }
-    case 'impulse':
-      result.to = plus(from, scale(direction, definition.radius))
-      result.radius = definition.radius
-      break
-    case 'pad': {
+    case 'pad':
+    case 'field': {
       result.direction = abilityAim(entity, definition.range, aim, from, false)
-      const hit = stageSurface(entity.world.terrain, from, result.direction, definition.range)
-      result.to = plus(from, scale(result.direction, hit?.timeOfImpact ?? definition.range))
+      const { terrain } = entity.world
+      const hit = stageSurface(terrain, from, result.direction, definition.range)
+      const distance = hit?.timeOfImpact ?? definition.range
+      result.to = plus(from, scale(result.direction, distance))
       result.radius = definition.radius
-      if (!hit) result.reason = 'No placement surface'
-      else if (hit.timeOfImpact < 0.38) result.reason = 'Blocked by cover'
+      if (definition.kind === 'field') {
+        if (hit) result.to = plus(result.to, scale(hit.normal, 0.12))
+        if (distance < 0.45 || !canPlace(terrain, result.to, 0.06)) result.reason = 'Blocked by cover'
+      } else if (!hit) result.reason = 'No placement surface'
+      else if (distance < 0.38) result.reason = 'Blocked by cover'
       else {
         result.normal = hit.normal
         const tangent = unit(reject(result.direction, hit.normal))
         result.exit = unit(plus(plus(hit.normal, scale(tangent, 0.48)), vec(0, 0.58)))
         result.to = plus(result.to, scale(hit.normal, 0.045))
       }
-      break
-    }
-    case 'field': {
-      result.direction = abilityAim(entity, definition.range, aim, from, false)
-      const hit = stageSurface(entity.world.terrain, from, result.direction, definition.range)
-      const distance = hit?.timeOfImpact ?? definition.range
-      result.to = plus(from, scale(result.direction, distance))
-      if (hit) result.to = plus(result.to, scale(hit.normal, 0.12))
-      result.radius = definition.radius
-      if (distance < 0.45 || !canPlace(entity.world.terrain, result.to, 0.06)) result.reason = 'Blocked by cover'
       break
     }
     case 'dash': {
@@ -266,13 +259,8 @@ export function resolveAbilities(entity: Pilot, input: CombatInput) {
       break
     case 'easyCast': {
       const id = solution.target!.id
-      const peer = entity.world.pilots.get(id)
-      const mark = { source: entity.id, revision: entity.life.revision, at: entity.world.tick + ticks(definition.delay) }
-      if (peer) peer.abilities.mark = mark
-      else {
-        const dummy = entity.world.dummies.get(id)
-        if (dummy) dummy.mark = mark
-      }
+      const target = entity.world.pilots.get(id) ?? entity.world.dummies.get(id)
+      if (target) markedState(target).mark = { source: entity.id, revision: entity.life.revision, at: entity.world.tick + ticks(definition.delay) }
       abilityCue(entity, ability, 'marked', to, { duration: definition.delay })
       break
     }
@@ -304,47 +292,42 @@ export function resolveAbilities(entity: Pilot, input: CombatInput) {
   state.stats.casts[ability] = (state.stats.casts[ability] ?? 0) + 1
 }
 
+function markedState(target: Pilot | Dummy) {
+  return target.kind === 'pilot' ? target.abilities : target
+}
+
 export function advanceMark(entity: Pilot) {
-  const { knockdown } = pilotAbilities
-  const pending = (mark: KnockdownMark, source: Pilot, point: Vec3) => {
-    if (isDead(source.vitals) || source.life.revision !== mark.revision) return false
-    const exposed = hasClearPath(source.world.terrain, chestPoint(source), point)
-    if (exposed) mark.hiddenSince = undefined
-    else {
-      mark.hiddenSince ??= entity.world.tick
-      if (entity.world.tick - mark.hiddenSince + 1 >= ticks(knockdown.coverTime)) return false
-    }
-    if (entity.world.tick >= mark.at && !exposed) return false
-    return true
-  }
   const mark = entity.abilities.mark
-  if (mark) {
-    const source = entity.world.pilots.get(mark.source)
-    if (!source) {
-      if (entity.world.authoritative || entity.world.tick >= mark.at) entity.abilities.mark = undefined
-    } else if (!pending(mark, source, chestPoint(entity))) {
-      entity.abilities.mark = undefined
-      source.abilities.stats.misses++
-    } else if (entity.world.tick >= mark.at) {
-      entity.abilities.mark = undefined
-      source.abilities.stats.hits++
-      applyKnockdown(entity)
-    }
+  if (mark) advanceKnockdown(entity, entity.world.pilots.get(mark.source), entity.world)
+  for (const dummy of entity.world.dummies.values()) advanceKnockdown(dummy, entity, entity.world)
+}
+
+function advanceKnockdown(target: Pilot | Dummy, source: Pilot | undefined, { tick, terrain, authoritative }: Pilot['world']) {
+  const state = markedState(target)
+  const mark = state.mark
+  if (!mark) return
+  if (!source) {
+    if (authoritative || tick >= mark.at) state.mark = undefined
+    return
   }
-  for (const dummy of entity.world.dummies.values()) {
-    const mark = dummy.mark
-    if (!mark) continue
-    if (isDead(dummy.vitals) || !pending(mark, entity, dummyStrikeOrigin(dummy))) {
-      dummy.mark = undefined
-      entity.abilities.stats.misses++
-    } else if (entity.world.tick >= mark.at) {
-      dummy.mark = undefined
-      dummy.knockedDownUntil = entity.world.tick + ticks(launchTuning.resistance)
-      const airborne = !groundPosition(entity.world.terrain, dummy.position, 0.5)
-      dummy.velocity = scale(flat(dummy.velocity), 0.22)
-      if (airborne) pushDummy(dummy, vec(0, -knockdown.strength))
-      entity.abilities.stats.hits++
-      abilityCue(entity, 'knockdown', 'knockdown', dummyStrikeOrigin(dummy))
+  const point = strikeOrigin(target)
+  const invalid = isDead(source.vitals) || source.life.revision !== mark.revision || isDead(target.vitals)
+  const exposed = !invalid && hasClearPath(terrain, chestPoint(source), point)
+  if (exposed) mark.hiddenSince = undefined
+  else if (!invalid) mark.hiddenSince ??= tick
+  if (invalid || !exposed && (tick >= mark.at || tick - mark.hiddenSince! + 1 >= ticks(pilotAbilities.knockdown.coverTime))) {
+    state.mark = undefined
+    source.abilities.stats.misses++
+  } else if (tick >= mark.at) {
+    state.mark = undefined
+    source.abilities.stats.hits++
+    if (target.kind === 'pilot') applyKnockdown(target)
+    else {
+      target.knockedDownUntil = tick + ticks(launchTuning.resistance)
+      const airborne = !groundPosition(terrain, target.position, 0.5)
+      target.velocity = scale(flat(target.velocity), 0.22)
+      if (airborne) pushDummy(target, vec(0, -pilotAbilities.knockdown.strength))
+      abilityCue(source, 'knockdown', 'knockdown', point)
     }
   }
 }
@@ -384,11 +367,10 @@ function abilityArea(entity: Pilot, ability: AbilityOfKind<'impulse' | 'plunge'>
   abilityCue(entity, ability, kind === 'plunge' ? 'impact' : 'cast', point, { radius, to: direction && plus(point, scale(direction, radius)) })
   let hits = 0
   for (const target of combatTargets(entity)) {
-    if (isDead(target.vitals) || !canAffect(entity, target)) continue
     const center = areaTargetPoint(target, point)
-    const offset = minus(center, point)
-    const distance = length(offset)
-    if (distance > radius || !hasClearPath(entity.world.terrain, point, center)) continue
+    const contact = areaContact(entity, target, point, radius, center)
+    if (!contact) continue
+    const { offset } = contact
     if (kind === 'impulse' && (!direction || dot(unit(offset), direction) < Math.cos(definition.halfAngle)
       || target.kind === 'structure')) continue
     hits++
