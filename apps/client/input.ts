@@ -1,6 +1,6 @@
+import type { CombatInput } from '../../packages/shared/combat/combat-input'
 import { plus, scale, unit, vec } from '../../packages/shared/movement/math'
 import type { MovementInput } from '../../packages/shared/movement/controller'
-import type { CombatInput } from '../../packages/shared/combat/arena'
 import type { Ability } from '../../packages/content/abilities/pilot'
 import type { AimInput } from '../../packages/shared/combat/aim'
 

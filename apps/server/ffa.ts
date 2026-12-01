@@ -1,8 +1,14 @@
+import { canPlace, groundPosition, hasClearPath, hasClearSweep } from '../../packages/shared/combat/terrain'
+import { chargingMelee, equipSecondary, setSecondary } from '../../packages/shared/combat/weapons'
+import { clearBufferedInput, resetForPhase, setAim, setRole, type ArenaOptions } from '../../packages/shared/combat/combatant'
+import { equipAbility } from '../../packages/shared/combat/casting'
+import { mechFire, mechRocket, mechShockwave, mechSwing, mechTelegraph } from '../../packages/shared/combat/mech'
+import { propulsionScale } from '../../packages/shared/combat/status'
+import type { StructureTarget } from '../../packages/shared/combat/hitboxes'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { assaultSpawns, mechSpawn, sluiceContains, sluiceSeats, sluiceSupplies } from '../../packages/content/maps/sluice'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
 import { abilityIds, coreAbilityIds, pilotAbilities, type Ability } from '../../packages/content/abilities/pilot'
-import type { ArenaOptions, StructureTarget } from '../../packages/shared/combat/arena'
 import { seconds, ticks, Vitals, type Damage } from '../../packages/shared/combat/rules'
 import { ffaRules, supplyFlight, type FfaState, type Loot, type LootContents, type ProgressEvent, type Rank, type RoundStatus, type SoloOptions } from '../../packages/shared/match/ffa'
 import { seededRandom } from '../../packages/shared/match/random'
@@ -110,9 +116,9 @@ export class PilotFfa extends ArenaSession {
 
   override join(id: string, seat?: number) {
     if (this.status !== 'lobby' || !super.join(id, seat)) return false
-    this.operators.get(id)!.arena.revision = this.round * 65536
+    this.operators.get(id)!.arena.life.revision = this.round * 65536
     this.progress.set(id, { credits: this.rules.startingCredits, chips: 0, streak: 0 })
-    this.operators.get(id)!.arena.player.resize(this.rules.baseHealth)
+    this.operators.get(id)!.arena.vitals.resize(this.rules.baseHealth)
     return true
   }
 
@@ -121,7 +127,7 @@ export class PilotFfa extends ArenaSession {
       this.disconnected.add(id)
       this.bots.set(id, new PilotBot(this.operators.get(id)!.seat, this.seed ^ this.round, 'Normal'))
       this.operators.get(id)!.queue.length = 0
-      this.operators.get(id)!.lastInput = encodeInput(1, 0, this.idleFor(id), true, this.operators.get(id)!.arena.revision)
+      this.operators.get(id)!.lastInput = encodeInput(1, 0, this.idleFor(id), true, this.operators.get(id)!.arena.life.revision)
       return
     }
     this.votes.delete(id)
@@ -163,22 +169,22 @@ export class PilotFfa extends ArenaSession {
       onDamaged: (damage, amount) => {
         if (damage.target === this.candidate && this.status === 'boss' && damage.source !== this.candidate) {
           this.bossDamage[damage.source] = (this.bossDamage[damage.source] ?? 0) + amount
-          this.bossHealth = this.operators.get(this.candidate!)?.arena.player.value ?? 0
+          this.bossHealth = this.operators.get(this.candidate!)?.arena.vitals.value ?? 0
         }
       },
     }
   }
 
   protected override transact({ arena }: Operator, request: ShopRequest) {
-    if (this.status !== 'live' || !arena.player.dead || arena.revision !== request.revision) return false
+    if (this.status !== 'live' || !arena.vitals.dead || arena.life.revision !== request.revision) return false
     const state = this.progress.get(arena.id)!
     if (request.ability && !this.solo?.experimentalAbilities && !coreAbilityIds.includes(request.ability)) return false
     const cost = request.weapon ? pilotWeapons[request.weapon].price : pilotAbilities[request.ability].price
     if (state.credits < cost) return false
     if (request.weapon) {
-      if (arena.arsenal.secondary?.weapon === request.weapon) return false
-      arena.setSecondary(request.weapon)
-    } else if (!arena.equipAbility(request.ability, request.slot)) return false
+      if (arena.weapon.arsenal.secondary?.weapon === request.weapon) return false
+      setSecondary(arena, request.weapon)
+    } else if (!equipAbility(arena, request.ability, request.slot)) return false
     state.credits -= cost
     return true
   }
@@ -202,13 +208,13 @@ export class PilotFfa extends ArenaSession {
     for (const [id, bot] of this.bots) {
       const player = this.operators.get(id)!
       const { arena, lastSequence, lastShop } = player
-      if (arena.player.dead) {
+      if (arena.vitals.dead) {
         const item = bot.choosePurchase(arena, this.progress.get(id)!.credits)
-        if (item) this.shop(id, { id: lastShop + 1, ...item, revision: arena.revision })
+        if (item) this.shop(id, { id: lastShop + 1, ...item, revision: arena.life.revision })
         continue
       }
       this.input(id, encodeInput(lastSequence + 1, 0, bot.command(arena, this.tick, rivals, pickups, supplies,
-        this.progress.get(id)!.chips < this.rules.chipCap), true, arena.revision))
+        this.progress.get(id)!.chips < this.rules.chipCap), true, arena.life.revision))
     }
   }
 
@@ -220,7 +226,7 @@ export class PilotFfa extends ArenaSession {
     }
     if (this.status !== 'live') return
     for (const [id, { arena }] of this.operators) {
-      if (!arena.player.dead && arena.movement.grounded && sluiceContains(arena.movement.position)) {
+      if (!arena.vitals.dead && arena.movement.grounded && sluiceContains(arena.movement.position)) {
         this.progress.get(id)!.lastGround = arena.movement.position
       }
     }
@@ -264,11 +270,11 @@ export class PilotFfa extends ArenaSession {
     return [...this.operators.values()].sort((a, b) => {
       const left = this.progress.get(a.arena.id)!
       const right = this.progress.get(b.arena.id)!
-      return right.chips - left.chips || b.arena.kills - a.arena.kills || a.arena.deaths - b.arena.deaths
+      return right.chips - left.chips || b.arena.life.kills - a.arena.life.kills || a.arena.life.deaths - b.arena.life.deaths
         || this.tieOrder.indexOf(a.seat) - this.tieOrder.indexOf(b.seat)
     }).map(({ arena }) => {
       const { chips, streak } = this.progress.get(arena.id)!
-      return { id: arena.id, chips, kills: arena.kills, deaths: arena.deaths, streak, bounty: streak >= this.rules.bountyThreshold ? this.streakPayout(streak) : 0 }
+      return { id: arena.id, chips, kills: arena.life.kills, deaths: arena.life.deaths, streak, bounty: streak >= this.rules.bountyThreshold ? this.streakPayout(streak) : 0 }
     })
   }
 
@@ -324,21 +330,21 @@ export class PilotFfa extends ArenaSession {
     this.combat.structures.clear()
     this.deliveries.length = 0
     for (const { arena } of this.operators.values()) {
-      arena.resetForPhase()
+      resetForPhase(arena)
     }
     this.chooseCandidate()
     const candidate = this.candidate && this.operators.get(this.candidate)
     if (candidate) {
       const arena = candidate.arena
-      if (this.status !== 'transition' || arena.role !== 'mech') arena.revision++
-      arena.setRole('mech')
+      if (this.status !== 'transition' || arena.role !== 'mech') arena.life.revision++
+      setRole(arena, 'mech')
       arena.movement.reset(mechSpawn)
-      arena.setAim({ yaw: 0, pitch: 0, ads: false, shoulder: 1 })
-      arena.player.reset()
+      setAim(arena, { yaw: 0, pitch: 0, ads: false, shoulder: 1 })
+      arena.vitals.reset()
       this.bossMaxHealth = Math.max(this.rules.bossHealthFloor,
         this.rules.bossHealthPerPilot * Math.max(1, this.operators.size - 1))
-      arena.player.resize(this.bossMaxHealth)
-      arena.player.value = this.bossMaxHealth
+      arena.vitals.resize(this.bossMaxHealth)
+      arena.vitals.value = this.bossMaxHealth
     }
   }
 
@@ -353,28 +359,28 @@ export class PilotFfa extends ArenaSession {
     this.status = 'boss'
     for (const [id, player] of this.operators) {
       const arena = player.arena
-      arena.revision++
-      arena.resetForPhase()
-      arena.setRole(id === this.candidate ? 'mech' : 'pilot')
+      arena.life.revision++
+      resetForPhase(arena)
+      setRole(arena, id === this.candidate ? 'mech' : 'pilot')
       if (id === this.candidate) {
         arena.movement.setProfile(mechMovement)
         arena.movement.reset(mechSpawn)
-        arena.setAim({ yaw: 0, pitch: 0, ads: false, shoulder: 1 })
-        arena.player.reset()
-        arena.player.resize(this.bossMaxHealth)
-        arena.player.value = this.bossMaxHealth
+        setAim(arena, { yaw: 0, pitch: 0, ads: false, shoulder: 1 })
+        arena.vitals.reset()
+        arena.vitals.resize(this.bossMaxHealth)
+        arena.vitals.value = this.bossMaxHealth
       } else {
         arena.movement.setProfile(pilotMovement)
         const { spawn: assault, yaw } = this.assaultSpawn(id)
         arena.movement.reset(assault)
-        arena.setAim({ yaw, pitch: 0, ads: false, shoulder: 1 })
-        arena.player.resize(this.rules.baseHealth + this.progress.get(id)!.chips * this.rules.chipHealth)
-        arena.player.value = arena.player.max
-        arena.player.respawnAt = 0
-        arena.spawnProtectedUntil = this.tick + ticks(1.2)
+        setAim(arena, { yaw, pitch: 0, ads: false, shoulder: 1 })
+        arena.vitals.resize(this.rules.baseHealth + this.progress.get(id)!.chips * this.rules.chipHealth)
+        arena.vitals.value = arena.vitals.max
+        arena.vitals.respawnAt = 0
+        arena.life.protectedUntil = this.tick + ticks(1.2)
       }
       player.queue.length = 0
-      player.lastInput = encodeInput(player.lastSequence + 1, 0, this.idleFor(id), true, arena.revision)
+      player.lastInput = encodeInput(player.lastSequence + 1, 0, this.idleFor(id), true, arena.life.revision)
       player.lastInputAt = this.tick
       player.history.clear()
     }
@@ -387,7 +393,7 @@ export class PilotFfa extends ArenaSession {
   private idleFor(id: string) {
     const arena = this.operators.get(id)!.arena
     return { movement: { wish: vec(), facing: vec(0, 0, -1), jump: false, crouch: false },
-      combat: { fire: false, reload: false, melee: false, meleePressed: false }, aim: arena.aimInput }
+      combat: { fire: false, reload: false, melee: false, meleePressed: false }, aim: arena.aim.input }
   }
 
   private canDamage(source: string, target: string) {
@@ -398,7 +404,7 @@ export class PilotFfa extends ArenaSession {
   private assaultSpawn(id: string) {
     const player = this.operators.get(id)
     if (!player) return sluiceSeats[0]
-    const spawn = player.arena.groundPosition(assaultSpawns[player.seat], 4) ?? assaultSpawns[player.seat]
+    const spawn = groundPosition(player.arena, assaultSpawns[player.seat], 4) ?? assaultSpawns[player.seat]
     const towardMech = minus(mechSpawn, spawn)
     return { spawn, yaw: Math.atan2(-towardMech.x, -towardMech.z) }
   }
@@ -409,10 +415,10 @@ export class PilotFfa extends ArenaSession {
     this.endAt = this.tick + ticks(this.rules.resultDuration)
     this.bossResult = { winner, mech: this.candidate, mechKills: this.mechKills, damage: { ...this.bossDamage } }
     for (const player of this.operators.values()) {
-      player.arena.clearBufferedInput()
+      clearBufferedInput(player.arena)
       player.queue.length = 0
-      player.arena.arsenal.projectiles = []
-      player.arena.revision++
+      player.arena.weapon.arsenal.projectiles = []
+      player.arena.life.revision++
     }
   }
 
@@ -422,11 +428,11 @@ export class PilotFfa extends ArenaSession {
     const rivals = [...this.operators.values()].filter(player => player !== mech)
     for (const [id, bot] of this.bots) {
       const player = this.operators.get(id)
-      if (!player || player.arena.player.dead) continue
+      if (!player || player.arena.vitals.dead) continue
       const { arena, lastSequence } = player
       let command
       if (id === this.candidate) {
-        const target = [...rivals].filter(p => !p.arena.player.dead)
+        const target = [...rivals].filter(p => !p.arena.vitals.dead)
           .sort((a, b) => distance(arena.movement.position, a.arena.movement.position) - distance(arena.movement.position, b.arena.movement.position))[0]
         if (!target) continue
         const aim = unit(minus(plus(target.arena.movement.position, vec(0, 0.9)), plus(arena.movement.position, vec(0, 4.8))))
@@ -434,11 +440,11 @@ export class PilotFfa extends ArenaSession {
         const pitch = Math.asin(Math.max(-1, Math.min(1, aim.y)))
         command = { movement: { wish: unit(minus(target.arena.movement.position, arena.movement.position)), facing: vec(-Math.sin(yaw), 0, -Math.cos(yaw)), boost: distance(arena.movement.position, target.arena.movement.position) > 17 && this.tick >= this.boostAt, jump: false, crouch: false },
           aim: { yaw, pitch, ads: distance(arena.movement.position, target.arena.movement.position) < 18, shoulder: 1 },
-          combat: { fire: this.tick % 14 < 11, reload: distance(arena.movement.position, target.arena.movement.position) < 6 && !arena.chargingMelee, melee: false, meleePressed: distance(arena.movement.position, target.arena.movement.position) < 6 } }
+          combat: { fire: this.tick % 14 < 11, reload: distance(arena.movement.position, target.arena.movement.position) < 6 && !chargingMelee(arena), melee: false, meleePressed: distance(arena.movement.position, target.arena.movement.position) < 6 } }
       } else {
         command = bot.command(arena, this.tick, [{ seat: mech.seat, arena: mech.arena }], [], [], false)
       }
-      this.input(id, encodeInput(lastSequence + 1, 0, command, true, arena.revision))
+      this.input(id, encodeInput(lastSequence + 1, 0, command, true, arena.life.revision))
     }
   }
 
@@ -451,41 +457,41 @@ export class PilotFfa extends ArenaSession {
     if (this.mechHeat >= 100) this.ventUntil = Math.max(this.ventUntil, this.tick + ticks(1.4))
     if (action.combat.fire && this.tick >= this.bossFireAt && this.tick >= this.ventUntil) {
       this.bossFireAt = this.tick + ticks(0.18)
-      arena.mechFire(18)
+      mechFire(arena, 18)
       this.mechHeat = Math.min(100, this.mechHeat + 8)
     }
     if (action.aim.ads && this.tick >= this.volleyAt) {
       this.volleyAt = this.tick + ticks(8)
-      const pose = arena.aimRig.pose(arena.movement, arena.movement.position, arena.aimInput, arena.recoil)
+      const pose = arena.aim.rig.pose(arena.movement, arena.movement.position, arena.aim.input, arena.aim.recoil)
       const volleyPoint = plus(pose.origin, scale(pose.direction, 24))
       const side = unit(vec(-pose.direction.z, 0, pose.direction.x))
       for (const index of [-1, 0, 1]) {
         const point = plus(volleyPoint, scale(side, index * 2.6))
         const duration = 0.72 + (index + 1) * 0.16
         const from = plus(plus(arena.movement.position, vec(0, arena.movement.height * 0.74)), scale(side, 2.5))
-        arena.mechRocket(from, point, duration, 4.8, 55)
-        arena.mechTelegraph(point, 4.8)
+        mechRocket(arena, from, point, duration, 4.8, 55)
+        mechTelegraph(arena, point, 4.8)
       }
     }
     for (const blast of this.bossBlasts.filter(item => item.at <= this.tick)) {
-      arena.mechShockwave(blast.point, blast.radius, blast.damage)
+      mechShockwave(arena, blast.point, blast.radius, blast.damage)
       this.bossBlasts.splice(this.bossBlasts.indexOf(blast), 1)
     }
     if (action.combat.meleePressed && this.tick >= this.closeAt) {
       this.closeAt = this.tick + ticks(10)
-      const direction = arena.aimRig.pose(arena.movement, arena.movement.position, arena.aimInput, arena.recoil).direction
+      const direction = arena.aim.rig.pose(arena.movement, arena.movement.position, arena.aim.input, arena.aim.recoil).direction
       const offset = plus(arena.movement.position, scale(unit(vec(direction.x, 0, direction.z)), 5))
-      const point = arena.groundPosition(offset, 8) ?? offset
-      arena.mechSwing(direction, 9)
-      arena.mechTelegraph(point, 9)
+      const point = groundPosition(arena, offset, 8) ?? offset
+      mechSwing(arena, direction, 9)
+      mechTelegraph(arena, point, 9)
       this.bossBlasts.push({ at: this.tick + ticks(0.72), radius: 9, damage: 78, point })
     }
     if (action.movement.boost && this.tick >= this.boostAt) {
       this.boostAt = this.tick + ticks(6)
       const direction = unit(plus(action.movement.wish, vec(0, 0.25)))
-      arena.movement.impulse(scale(direction, 9 * arena.propulsionScale))
+      arena.movement.impulse(scale(direction, 9 * propulsionScale(arena)))
     }
-    if (arena.player.dead) this.finishBoss('pilots')
+    if (arena.vitals.dead) this.finishBoss('pilots')
   }
 
   private chooseCandidate() {
@@ -518,7 +524,7 @@ export class PilotFfa extends ArenaSession {
     state.credits += this.rules.deathCredits
     const drop = Math.ceil(state.chips / 3)
     state.chips -= drop
-    victim.arena.player.resize(this.rules.baseHealth + state.chips * this.rules.chipHealth)
+    victim.arena.vitals.resize(this.rules.baseHealth + state.chips * this.rules.chipHealth)
     const at = victim.arena.movement.position
     for (let index = 0; index < drop; index++) this.scatter(victim, at, { kind: 'chip', amount: 1 })
   }
@@ -536,8 +542,8 @@ export class PilotFfa extends ArenaSession {
     }
     for (const probe of attempts) {
       if (!sluiceContains(probe)) continue
-      const position = arena.groundPosition(probe, 44)
-      if (!position || !arena.canPlace(position, 0.1)) continue
+      const position = groundPosition(arena, probe, 44)
+      if (!position || !canPlace(arena, position, 0.1)) continue
       const id = ++this.nextId
       this.loot.set(id, { id, position, ...contents, owner, expires: this.tick + ticks(this.rules.lootLifetime),
         lockedUntil: this.tick + ticks(this.rules.pickupGrace) })
@@ -556,24 +562,24 @@ export class PilotFfa extends ArenaSession {
       for (let index = 0; index < players.length; index++) {
         const { arena, currentInput } = players[(this.tick + index) % players.length]
         const at = arena.movement.position
-        if (arena.player.dead || pickup.owner === arena.id && this.tick < pickup.lockedUntil
+        if (arena.vitals.dead || pickup.owner === arena.id && this.tick < pickup.lockedUntil
           || distance(at, pickup.position) > this.rules.pickupRadius
-          || !arena.hasClearPath(plus(at, vec(0, 0.5)), pickup.position)) continue
+          || !hasClearPath(arena, plus(at, vec(0, 0.5)), pickup.position)) continue
         const state = this.progress.get(arena.id)!
         if (pickup.kind === 'weapon') {
-          if (!arena.equipSecondary(pickup.weapon)) continue
+          if (!equipSecondary(arena, pickup.weapon)) continue
         } else if (pickup.kind === 'ability') {
           const replace = currentInput.combat.replaceAbility && !swapped.has(arena.id) ? currentInput.combat.abilitySlot : undefined
-          if (!arena.equipAbility(pickup.ability, replace)) continue
+          if (!equipAbility(arena, pickup.ability, replace)) continue
           if (replace !== undefined) swapped.add(arena.id)
         } else if (pickup.kind === 'chip') {
           if (state.chips >= this.rules.chipCap) continue
           state.chips = Math.min(this.rules.chipCap, state.chips + pickup.amount)
-          arena.player.resize(this.rules.baseHealth + state.chips * this.rules.chipHealth)
+          arena.vitals.resize(this.rules.baseHealth + state.chips * this.rules.chipHealth)
         } else if (pickup.kind === 'credits') state.credits += pickup.amount
         else {
-          if (arena.player.value >= arena.player.max) continue
-          arena.player.heal(pickup.amount)
+          if (arena.vitals.value >= arena.vitals.max) continue
+          arena.vitals.heal(pickup.amount)
         }
         this.loot.delete(id)
         const event: ProgressEvent = pickup.kind === 'ability'
@@ -627,7 +633,7 @@ export class PilotFfa extends ArenaSession {
   private supplyOverlapsPilot(point: Vec3, radius: number, below: number, above: number) {
     for (const { arena } of this.operators.values()) {
       const position = arena.movement.position
-      if (!arena.player.dead && groundDistance(position, point) < radius
+      if (!arena.vitals.dead && groundDistance(position, point) < radius
         && position.y >= point.y - below && position.y <= point.y + above) return true
     }
     return false
@@ -639,11 +645,11 @@ export class PilotFfa extends ArenaSession {
     const offset = Math.floor(this.random() * sluiceSupplies.length)
     for (let index = 0; index < sluiceSupplies.length; index++) {
       const site = sluiceSupplies[(offset + index) % sluiceSupplies.length]
-      const ground = arena.groundPosition(site, 1)
+      const ground = groundPosition(arena, site, 1)
       if (!ground || this.supplyOverlapsPilot(ground, 4, 1, this.rules.supplyHeight + 2)
         || [...this.supplies.values()].some(supply => distance(supply.ground, ground) < 6)) continue
       const center = plus(ground, capsuleCenter)
-      if (!arena.hasClearSweep(center, vec(0, 1), this.rules.supplyHeight, capsuleShape)) continue
+      if (!hasClearSweep(arena, center, vec(0, 1), this.rules.supplyHeight, capsuleShape)) continue
       this.deliveries.push({ id: 'capsule-' + ++this.nextId, ground,
         release: plus(ground, vec(0, this.rules.supplyHeight)), releaseAt, approach: seconds(releaseAt - this.tick),
         released: false })
@@ -677,7 +683,7 @@ export class PilotFfa extends ArenaSession {
 
   private spawnSite(id: string) {
     const self = this.operators.get(id)!
-    const rivals = [...this.operators.values()].filter(player => player !== self && !player.arena.player.dead)
+    const rivals = [...this.operators.values()].filter(player => player !== self && !player.arena.vitals.dead)
     let best = sluiceSeats[self.seat]
     let bestScore = -Infinity
     for (let offset = 0; offset < sluiceSeats.length; offset++) {
@@ -686,8 +692,8 @@ export class PilotFfa extends ArenaSession {
       const score = rivals.reduce((min, { arena }) => {
         const point = plus(arena.movement.position, vec(0, 1.25))
         const aimDistance = distance(point, eye)
-        const concealed = !self.arena.hasClearPath(point, eye)
-        const rocket = arena.arsenal.projectiles.some(projectile => distance(projectile.position, eye) < 5)
+        const concealed = !hasClearPath(self.arena, point, eye)
+        const rocket = arena.weapon.arsenal.projectiles.some(projectile => distance(projectile.position, eye) < 5)
         return Math.min(min, aimDistance + (concealed && aimDistance > 5 ? 45 : 0) - (rocket ? 120 : 0))
       }, 200)
       if (score <= bestScore) continue

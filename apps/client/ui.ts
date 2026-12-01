@@ -1,5 +1,10 @@
+import { abilityRemaining } from '../../packages/shared/combat/casting'
+import { ammoRemaining, chargingMelee, currentWeapon, reloadRemaining, weaponSpread } from '../../packages/shared/combat/weapons'
+import { guarding, recovering } from '../../packages/shared/combat/status'
+import { hasClearPath } from '../../packages/shared/combat/terrain'
+import { respawnRemaining, type Pilot } from '../../packages/shared/combat/combatant'
+import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import { seconds } from '../../packages/shared/combat/rules'
-import type { CombatArena, CombatEvent } from '../../packages/shared/combat/arena'
 import type { EasyCastTarget } from '../../packages/shared/combat/abilities'
 import { Vector3, type PerspectiveCamera } from 'three'
 import { activeSlot } from '../../packages/shared/combat/pilot'
@@ -58,7 +63,7 @@ export class Hud {
   private mech = false
   private active = false
 
-  constructor(private arena: CombatArena) {
+  constructor(private arena: Pilot) {
     text(element('easy-cast-icon'), pilotAbilities.knockdown.symbol)
   }
 
@@ -79,7 +84,7 @@ export class Hud {
 
   casting(slot?: number, reason?: string) {
     const rejection = this.arena.abilities.rejection
-    const rejected = rejection && this.arena.tick - rejection.at < 90 ? rejection : undefined
+    const rejected = rejection && this.arena.world.tick - rejection.at < 90 ? rejection : undefined
     this.slots.forEach(({ card }, index) => {
       card.classList.toggle('aiming', index === slot)
       card.classList.toggle('rejected', index === rejected?.slot)
@@ -118,7 +123,7 @@ export class Hud {
     }
     const nearby = pickups.find(pickup => pickup.kind === 'ability' && !slots.includes(pickup.ability)
       && length(minus(pickup.position, arena.movement.position)) <= ffaRules.pickupRadius
-      && arena.hasClearPath(plus(arena.movement.position, vec(0, 0.5)), pickup.position))
+      && hasClearPath(arena, plus(arena.movement.position, vec(0, 0.5)), pickup.position))
     this.pickup.hidden = !nearby
     if (nearby?.kind === 'ability') {
       const { name, description } = pilotAbilities[nearby.ability]
@@ -126,7 +131,7 @@ export class Hud {
     }
   }
 
-  setArena(arena: CombatArena, match: boolean) {
+  setArena(arena: Pilot, match: boolean) {
     this.arena = arena
     this.noticeUntil = this.hitUntil = this.hurtUntil = this.hitTime = this.hitTotal = 0
     element('range-score').hidden = match
@@ -193,7 +198,7 @@ export class Hud {
   }
 
   animate(now: number, fov: number, height: number, ads: boolean, weapon: string) {
-    const offset = this.arena.spread * height * 0.5 / Math.tan(fov * Math.PI / 360)
+    const offset = weaponSpread(this.arena) * height * 0.5 / Math.tan(fov * Math.PI / 360)
     this.reticle.style.setProperty('--spread', Math.max(4, offset).toFixed(1) + 'px')
     this.reticle.classList.toggle('ads', ads)
     const scope = this.active && !this.mech && ads && weapon === 'precision'
@@ -208,31 +213,31 @@ export class Hud {
 
   update() {
     const a = this.arena
-    const { movement: m, arsenal } = a
+    const { movement: m, weapon: { arsenal } } = a
     const rocket = m.rocket
     element<HTMLMeterElement>('fuel-fill').value = rocket.fuel
     text(element('pilot-weapon'), pilotWeapons[activeSlot(arsenal).weapon].name + (arsenal.secondary
       ? arsenal.active === 'secondary' ? ' · E Rifle' : ' · E ' + pilotWeapons[arsenal.secondary.weapon].name : ''))
-    text(element('ammo-capacity'), ' / ' + a.weapon.magazine)
-    this.health.style.scale = (a.player.value / a.player.max) + ' 1'
-    text(this.healthText, `${Math.ceil(a.player.value)} / ${a.player.max}`)
-    text(this.ammo, String(a.ammo).padStart(2, '0'))
-    this.ammo.classList.toggle('low', a.ammo <= 5)
+    text(element('ammo-capacity'), ' / ' + currentWeapon(a).magazine)
+    this.health.style.scale = (a.vitals.value / a.vitals.max) + ' 1'
+    text(this.healthText, `${Math.ceil(a.vitals.value)} / ${a.vitals.max}`)
+    text(this.ammo, String(ammoRemaining(a)).padStart(2, '0'))
+    this.ammo.classList.toggle('low', ammoRemaining(a) <= 5)
     const mark = a.abilities.mark
-    const parry = a.guard.readyAt - a.tick
-    text(this.state, mark ? `KNOCKDOWN · ${(seconds(mark.at - a.tick)).toFixed(1)}s · Break line of sight`
-      : a.guarding ? 'Parrying' : a.recovering ? 'Recovering'
-      : a.reloadRemaining ? 'Reloading · ' + a.reloadRemaining.toFixed(1) + ' s'
-      : a.chargingMelee ? 'Heavy melee charge' : a.ammo === 0 ? 'R  Reload'
+    const parry = a.defense.guard.readyAt - a.world.tick
+    text(this.state, mark ? `KNOCKDOWN · ${(seconds(mark.at - a.world.tick)).toFixed(1)}s · Break line of sight`
+      : guarding(a) ? 'Parrying' : recovering(a) ? 'Recovering'
+      : reloadRemaining(a) ? 'Reloading · ' + reloadRemaining(a).toFixed(1) + ' s'
+      : chargingMelee(a) ? 'Heavy melee charge' : ammoRemaining(a) === 0 ? 'R  Reload'
         : rocket.fuel < 10 ? 'Low fuel' : parry > 0 ? `${this.parryKey} Parry · ${seconds(parry).toFixed(1)}s` : '')
-    this.reload.hidden = !a.reloadRemaining
-    this.reload.style.scale = (1 - a.reloadRemaining / a.weapon.reload) + ' 1'
-    text(element('stats-kills'), String(a.kills))
-    text(element('stats-deaths'), String(a.deaths))
+    this.reload.hidden = !reloadRemaining(a)
+    this.reload.style.scale = (1 - reloadRemaining(a) / currentWeapon(a).reload) + ' 1'
+    text(element('stats-kills'), String(a.life.kills))
+    text(element('stats-deaths'), String(a.life.deaths))
     this.slots.forEach(({ card, icon, label, cooldown }, index) => {
       const ability = a.abilities.slots[index]
       const definition = ability && pilotAbilities[ability]
-      const remaining = ability ? a.abilityRemaining(ability) : 0
+      const remaining = ability ? abilityRemaining(a, ability) : 0
       const charging = ability === 'rail' && a.abilities.rail
       card.classList.toggle('empty', !ability)
       card.classList.toggle('cooling', Boolean(remaining))
@@ -303,19 +308,19 @@ export class DeathShop {
     })
   }
 
-  update(arena: CombatArena, live: boolean, credits?: number, killer?: string, experimental = false) {
-    const visible = live && arena.player.dead
+  update(arena: Pilot, live: boolean, credits?: number, killer?: string, experimental = false) {
+    const visible = live && arena.vitals.dead
     if (!visible || this.panel.hidden) this.feedback.textContent = ''
     this.panel.hidden = !visible
     this.list.hidden = credits === undefined
     this.abilities.hidden = credits === undefined
     if (!visible) return
-    text(element('respawn-time'), arena.respawnRemaining.toFixed(1) + ' s' + (killer ? ' · ' + killer : ''))
+    text(element('respawn-time'), respawnRemaining(arena).toFixed(1) + ' s' + (killer ? ' · ' + killer : ''))
     text(element('death-credits'), credits === undefined ? '' : `${credits} cr`)
     this.buttons.forEach((button, index) => {
       const weapon = secondaryWeapons[index]
       button.disabled = this.pending || credits === undefined || credits < pilotWeapons[weapon].price
-        || weapon === arena.arsenal.secondary?.weapon
+        || weapon === arena.weapon.arsenal.secondary?.weapon
     })
     const { slots } = arena.abilities
     const empty = slots.indexOf(null)

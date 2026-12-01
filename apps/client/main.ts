@@ -1,10 +1,15 @@
+import { chargingMelee, reloadRemaining } from '../../packages/shared/combat/weapons'
+import { clearBufferedInput, stepPilot, type Pilot } from '../../packages/shared/combat/combatant'
+import { groundPosition } from '../../packages/shared/combat/terrain'
+import { practiceEasyCastTargets, resetRange as resetPractice, setPracticeAbility, setPracticeSecondary } from '../../packages/shared/combat/practice'
+import { solveCast } from '../../packages/shared/combat/casting'
+import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import './style.css'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { Vector3 } from 'three'
 import { sluicePracticeStarts, sluiceRangeSpawn, sluiceRangeTargets, sluiceSolids } from '../../packages/content/maps/sluice'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
 import { abilityIds, abilitySlotCount, isAbility, pilotAbilities } from '../../packages/content/abilities/pilot'
-import type { CombatArena, CombatEvent } from '../../packages/shared/combat/arena'
 import { easyCastPoint, type EasyCastTarget } from '../../packages/shared/combat/abilities'
 import { facingOf } from '../../packages/shared/combat/aim'
 import { activeSlot } from '../../packages/shared/combat/pilot'
@@ -90,7 +95,7 @@ async function start() {
     for (const ability of abilityIds) select.add(new Option(pilotAbilities[ability].name, ability))
     select.onchange = () => {
       if (!practice) return
-      range.setPracticeAbility(slot, isAbility(select.value) ? select.value : null)
+      setPracticeAbility(range, slot, isAbility(select.value) ? select.value : null)
       practiceAbilities.forEach((control, index) => { control.value = range.abilities.slots[index] ?? '' })
       hud.update()
     }
@@ -171,12 +176,12 @@ async function start() {
     clock.reset()
     previous.copy(current)
     skipElapsed = true
-    if (!connection || connection.isSolo) arena.clearBufferedInput()
+    if (!connection || connection.isSolo) clearBufferedInput(arena)
     if (locked) {
       entered = true
       play.blur()
       message.hidden = true
-    } else if (entered && !arena.player.dead && priorStatus !== 'finished') {
+    } else if (entered && !arena.vitals.dead && priorStatus !== 'finished') {
       text(playLabel, 'Resume')
       if (!play.hidden) play.focus()
     }
@@ -211,7 +216,7 @@ async function start() {
 
   window.addEventListener('keyup', event => { if (event.code === 'Tab') hud.showScore(false) })
   window.addEventListener('blur', () => {
-    arena.clearBufferedInput()
+    clearBufferedInput(arena)
     if (input.locked) document.exitPointerLock()
   })
 
@@ -226,19 +231,19 @@ async function start() {
     }
   }
 
-  const readyCast = () => !arena.player.dead && arena.role === 'pilot'
+  const readyCast = () => !arena.vitals.dead && arena.role === 'pilot'
     && (practice || connection?.ffa?.status === 'live' || connection?.ffa?.status === 'boss')
   const updateCastContext = () => input.updateCastContext(
-    `${arena.revision}/${arena.role}/${readyCast()}/${connection?.ffa?.status}/${arena.abilities.slots.join('/')}`)
+    `${arena.life.revision}/${arena.role}/${readyCast()}/${connection?.ffa?.status}/${arena.abilities.slots.join('/')}`)
   const lockCandidates = (actors: readonly OperatorState[]): EasyCastTarget[] => [
-    ...arena.practiceEasyCastTargets(),
+    ...practiceEasyCastTargets(arena),
     ...actors.filter(actor => actor.id !== arena.id && actor.health > 0
       && (connection?.ffa?.status !== 'boss' || actor.role === 'mech')).map(actor => ({
         id: actor.id, point: easyCastPoint(actor.position, actor.height), availableAt: actor.knockdownAvailableAt ?? 0,
       })),
   ]
   input.abilityAt = slot => readyCast() ? arena.abilities.slots[slot] : null
-  input.targetAt = aim => arena.solveCast('knockdown', aim, lockCandidates(connection?.remoteOperators() ?? [])).target?.id
+  input.targetAt = aim => solveCast(arena, 'knockdown', aim, lockCandidates(connection?.remoteOperators() ?? [])).target?.id
   input.beforeAbility = updateCastContext
 
   function playerLabel(id: string) {
@@ -257,8 +262,8 @@ async function start() {
     if (own && (event.type === 'death' || event.type === 'respawn')) updateCastContext()
     if (own && event.type === 'respawn') {
       deathKiller = undefined
-      input.yaw = arena.aimInput.yaw
-      input.pitch = arena.spawnPitch
+      input.yaw = arena.aim.input.yaw
+      input.pitch = arena.spawn.pitch
       previous.copy(arena.movement.position)
       current.copy(previous)
       runner.resetCombatPose()
@@ -290,14 +295,14 @@ async function start() {
       spectating ? facingOf(spectating.aim.yaw) : input.facing(), phase)
   }
 
-  const groundAt = (position: Vec3) => arena.groundPosition(position, 3.4)
+  const groundAt = (position: Vec3) => groundPosition(arena, position, 3.4)
 
-  function switchArena(next: CombatArena) {
+  function switchArena(next: Pilot) {
     arena = next
     const online = Boolean(connection && !connection.isSolo)
     input.clear()
-    input.yaw = next.aimInput.yaw
-    input.pitch = next.aimInput.pitch
+    input.yaw = next.aim.input.yaw
+    input.pitch = next.aim.input.pitch
     opponents.update([], camera.view.quaternion, 0, groundAt)
     field.update([], [], [], [], 0, 0, camera.view.quaternion)
     showRoutes = watching = entered = false
@@ -326,7 +331,7 @@ async function start() {
     join.hidden = practiceButton.hidden = practiceBattle.hidden = Boolean(connection) || practice
     element('practice-side-label').hidden = Boolean(connection) || practice
     reset.hidden = element('practice-drill-control').hidden = element('practice-sparring-control').hidden = element('practice-weapon').hidden = element('practice-abilities').hidden = element('pilot-tuning').hidden = !practice
-    practiceWeapon.value = next.arsenal.secondary?.weapon ?? ''
+    practiceWeapon.value = next.weapon.arsenal.secondary?.weapon ?? ''
     practiceAbilities.forEach((select, index) => { select.value = next.abilities.slots[index] ?? '' })
     restart.hidden = !connection?.isSolo
     leave.hidden = !connection && !practice
@@ -387,8 +392,8 @@ async function start() {
     if (round !== state.round) {
       round = state.round
       followed = undefined
-      input.yaw = arena.aimInput.yaw
-      input.pitch = arena.aimInput.pitch
+      input.yaw = arena.aim.input.yaw
+      input.pitch = arena.aim.input.pitch
       runner.resetCombatPose()
       field.update([], [], [], [], 0, 0, camera.view.quaternion)
       field.deliveries([], 0, 0, 0)
@@ -396,8 +401,8 @@ async function start() {
     hud.score(state.ranking, snapshot.operators, arena.id, state.result?.damage)
     hud.match(state, snapshot.credits)
     if (debug.checked && state.bots) botTable(state.bots)
-    deathKiller = arena.killer === 'fall' ? 'Fall' : arena.killer === arena.id ? 'Self damage'
-      : arena.killer ? playerLabel(arena.killer) ?? 'Opponent' : undefined
+    deathKiller = arena.life.killer === 'fall' ? 'Fall' : arena.life.killer === arena.id ? 'Self damage'
+      : arena.life.killer ? playerLabel(arena.life.killer) ?? 'Opponent' : undefined
     for (const event of snapshot.progression) {
       field.event(event)
       audio.progression(event, spectating?.position ?? arena.movement.position, input.facing())
@@ -483,11 +488,11 @@ async function start() {
   }
   practiceWeapon.onchange = () => {
     if (!practice) return
-    range.setPracticeSecondary(practiceWeapon.value ? practiceWeapon.value as SecondaryWeapon : undefined)
+    setPracticeSecondary(range, practiceWeapon.value ? practiceWeapon.value as SecondaryWeapon : undefined)
     hud.update()
   }
   const resetRange = () => {
-    range.resetRange()
+    resetPractice(range)
     for (const { event } of rangeWorld.events.splice(0)) handleEvent(event, performance.now())
     hud.update()
   }
@@ -500,7 +505,7 @@ async function start() {
   }
   const practiceSparring = element<HTMLSelectElement>('practice-sparring')
   practiceSparring.onchange = () => {
-    range.targets[0].practiceBehavior = practiceSparring.value === 'sparring' ? 'sparring' : 'static'
+    range.world.dummies[0].practiceBehavior = practiceSparring.value === 'sparring' ? 'sparring' : 'static'
     resetRange()
   }
   restart.onclick = restartSolo
@@ -638,7 +643,7 @@ async function start() {
     const live = state?.status === 'live'
     const boss = state?.status === 'boss'
     const selecting = state?.status === 'transition'
-    const dead = arena.player.dead
+    const dead = arena.vitals.dead
     const simulate = connection?.isSolo ? Boolean(selecting || (live || boss) && (input.locked || dead))
       : Boolean(connection?.arena || practice && (input.locked || dead))
     const blend = simulate && !review ? clock.advance(elapsed, () => {
@@ -647,7 +652,7 @@ async function start() {
       updateCastContext()
       const command = { movement: input.sample(), combat: input.sampleCombat(), aim: input.sampleAim() }
       if (connection) connection.step(command, input.locked && !watching)
-      else arena.step(command)
+      else stepPilot(arena, command)
       current.copy(arena.movement.position)
       if (arena.abilities.warps !== warps || length(minus(current, previous)) > 2) previous.copy(current)
       for (const { event } of rangeWorld.events.splice(0)) handleEvent(event, now)
@@ -660,7 +665,7 @@ async function start() {
     const target = candidates.find(player => player.id === followed) ?? candidates[0]
     followed = target?.id
     spectating = target && (remote.find(player => player.id === target.id && player.health > 0) ?? target)
-    const weapon = activeSlot(arena.arsenal).weapon
+    const weapon = activeSlot(arena.weapon.arsenal).weapon
     const aim = camera.update(rendered, arena, input, elapsed, weapon)
     if (spectating) camera.spectate(spectating, arena, elapsed)
     let viewElapsed = elapsed
@@ -672,28 +677,28 @@ async function start() {
     }
     const m = arena.movement
     const rocket = m.rocket
-    const alive = !arena.player.dead
+    const alive = !arena.vitals.dead
     if (arena.role === 'mech') {
       runner.visible(false)
-      mechView.update({ position: rendered, velocity: m.velocity, aim: arena.aimInput, health: arena.player.value,
-        maxHealth: arena.player.max }, elapsed)
+      mechView.update({ position: rendered, velocity: m.velocity, aim: arena.aim.input, health: arena.vitals.value,
+        maxHealth: arena.vitals.max }, elapsed)
     } else {
       if (mechView.root.visible) mechView.hide()
       runner.visible(true)
       runner.setWeapon(weapon)
       runner.update(rendered, { height: m.height, velocity: m.velocity, grounded: review?.grounded ?? m.grounded,
         boost: rocket.direction,
-        plunging: rocket.plunge > 0 }, input.yaw, aim, viewElapsed, alive, arena.reloadRemaining > 0, arena.chargingMelee,
+        plunging: rocket.plunge > 0 }, input.yaw, aim, viewElapsed, alive, reloadRemaining(arena) > 0, chargingMelee(arena),
       m.grounded ? rendered : groundAt(rendered), input.aiming, groundAt)
     }
     opponents.update(remote, camera.view.quaternion, viewElapsed, groundAt)
-    abilityView.update(arena, rendered, remote, now, connection?.presentationTick ?? arena.tick)
+    abilityView.update(arena, rendered, remote, now, connection?.presentationTick ?? arena.world.tick)
     effects.update(elapsed, camera.view.quaternion, blend)
     const fieldState = connection?.ffa
     field.deliveries(fieldState?.deliveries ?? [], now,
       review || connection?.isSolo && !simulate ? 0 : elapsed * (connection?.speed ?? 1), elapsed)
     field.update(fieldState?.pickups ?? [], fieldState?.supplies ?? [], remote,
-      arena.arsenal.projectiles, now, elapsed, camera.view.quaternion, arena.mechRockets)
+      arena.weapon.arsenal.projectiles, now, elapsed, camera.view.quaternion, arena.mechRockets)
     const debugVisible = Boolean(connection?.isSolo && debug.checked && input.locked)
     element('bot-debug').hidden = !debugVisible
     field.routes(debugVisible && showRoutes ? state?.bots : undefined)
@@ -706,8 +711,8 @@ async function start() {
     const previewAim = input.sampleAim()
     const targetsInView = pending?.ability === 'knockdown' ? lockCandidates(remote) : []
     const pinned = input.targetHint
-    let preview = pending && arena.solveCast(pending.ability, previewAim, targetsInView, pinned)
-    if (pinned && !preview?.target) preview = pending && arena.solveCast(pending.ability, previewAim, targetsInView)
+    let preview = pending && solveCast(arena, pending.ability, previewAim, targetsInView, pinned)
+    if (pinned && !preview?.target) preview = pending && solveCast(arena, pending.ability, previewAim, targetsInView)
     const shownTarget = hud.abilityTarget(pending?.slot ?? -1, preview?.target, camera.view, preview?.reason)
     input.targetHint = shownTarget?.id
     abilityView.preview(arena, preview)

@@ -1,6 +1,7 @@
+import { hasClearPath } from '../../packages/shared/combat/terrain'
+import type { Pilot } from '../../packages/shared/combat/combatant'
 import { sluiceNavigation } from '../../packages/content/maps/sluice'
 import type { Move, NavigationNode } from '../../packages/content/maps/navigation'
-import type { CombatArena } from '../../packages/shared/combat/arena'
 import { flat, length, minus, plus, vec, type Vec3 } from '../../packages/shared/movement/math'
 
 export interface RouteStep { position: Vec3; move: Move }
@@ -8,21 +9,21 @@ export interface RouteStep { position: Vec3; move: Move }
 const distance = (a: Vec3, b: Vec3) => length(minus(a, b))
 const footLine = vec(0, 0.6)
 
-export function hasFloor(arena: CombatArena, position: Vec3) {
-  return !arena.hasClearPath(plus(position, vec(0, 0.35)), plus(position, vec(0, -0.85)))
+export function hasFloor(arena: Pilot, position: Vec3) {
+  return !hasClearPath(arena, plus(position, vec(0, 0.35)), plus(position, vec(0, -0.85)))
 }
 
-export function clearWalk(arena: CombatArena, from: Vec3, to: Vec3) {
+export function clearWalk(arena: Pilot, from: Vec3, to: Vec3) {
   const delta = minus(to, from)
   if (Math.abs(delta.y) > 0.5) return false
   const side = vec(delta.z, 0, -delta.x)
   const width = length(side)
   if (width < 0.05) return true
   // This shortcut also needs floor support, since a clear chest ray can span a pit.
-  if (!arena.hasClearPath(plus(from, footLine), plus(to, footLine))) return false
+  if (!hasClearPath(arena, plus(from, footLine), plus(to, footLine))) return false
   for (const sign of [-1, 1]) {
     const offset = vec(side.x * sign * 0.35 / width, 0.15, side.z * sign * 0.35 / width)
-    if (!arena.hasClearPath(plus(from, offset), plus(to, offset))) return false
+    if (!hasClearPath(arena, plus(from, offset), plus(to, offset))) return false
   }
   for (let i = 0.75; i < width; i += 1.5) {
     const p = vec(from.x + delta.x * i / width, from.y + delta.y * i / width, from.z + delta.z * i / width)
@@ -31,14 +32,14 @@ export function clearWalk(arena: CombatArena, from: Vec3, to: Vec3) {
   return true
 }
 
-function anchors(arena: CombatArena, position: Vec3, navigation: readonly NavigationNode[]) {
+function anchors(arena: Pilot, position: Vec3, navigation: readonly NavigationNode[]) {
   return navigation.map((node, index) => ({ index,
     cost: length(flat(minus(node.position, position))) + Math.abs(node.position.y - position.y) * 5 }))
     .sort((a, b) => a.cost - b.cost).slice(0, 12)
     .filter(({ index }) => clearWalk(arena, position, navigation[index].position)).slice(0, 3)
 }
 
-export function findRoute(arena: CombatArena, from: Vec3, to: Vec3): RouteStep[] {
+export function findRoute(arena: Pilot, from: Vec3, to: Vec3): RouteStep[] {
   const navigation = sluiceNavigation
   if (distance(from, to) < 15 && clearWalk(arena, from, to)) return [{ position: to, move: 'run' }]
   const sources = anchors(arena, from, navigation)

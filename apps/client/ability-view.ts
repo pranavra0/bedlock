@@ -1,10 +1,13 @@
+import { distanceToTerrain } from '../../packages/shared/combat/terrain'
+import { guarding, recovering } from '../../packages/shared/combat/status'
+import { mirrorBarrier, railEndpoint } from '../../packages/shared/combat/casting'
+import type { Pilot } from '../../packages/shared/combat/combatant'
 import { BoxGeometry, BufferAttribute, BufferGeometry, CircleGeometry, CylinderGeometry, DoubleSide, Group, IcosahedronGeometry,
   LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, RingGeometry, Vector3,
   type Scene } from 'three'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import { parryTuning } from '../../packages/shared/combat/recovery'
 import { ticks } from '../../packages/shared/combat/rules'
-import type { CombatArena } from '../../packages/shared/combat/arena'
 import type { AbilityProjectile, BouncePad, CastSolution, GravityField, KnockdownMark, MirrorBarrier, RailCharge } from '../../packages/shared/combat/abilities'
 import type { OperatorState } from '../../packages/shared/match/protocol'
 import { length, minus, plus, scale, vec, type Vec3 } from '../../packages/shared/movement/math'
@@ -56,7 +59,7 @@ export class AbilityView {
     scene.add(this.previewRoot)
   }
 
-  update(arena: CombatArena, rendered: Vec3, actors: readonly OperatorState[], now: number, viewTick: number) {
+  update(arena: Pilot, rendered: Vec3, actors: readonly OperatorState[], now: number, viewTick: number) {
     let projectiles = 0
     let wells = 0
     let mirrors = 0
@@ -83,16 +86,16 @@ export class AbilityView {
       if (actor.plunging) this.drawMeteor(meteors++, actor.position, now)
       if (actor.rail) this.drawRail(rails++, arena, actor.rail, now, actor.tick >= actor.rail.lockAt && (actor.rail === arena.abilities.rail || actor.rail === priorityRail?.rail))
     }
-    const mirror = arena.mirror
+    const mirror = mirrorBarrier(arena)
     draw({ position: rendered, height: arena.movement.height,
       abilities: arena.abilities.projectiles, gravity: arena.abilities.field, pad: arena.abilities.pad,
       mirror: mirror && { ...mirror, point: plus(mirror.point, minus(rendered, arena.movement.position)) },
-      rail: arena.player.dead ? undefined : arena.abilities.rail, mark: arena.abilities.mark,
-      guarding: arena.guarding, recovering: arena.recovering, velocity: arena.movement.velocity, aim: arena.aimInput, tick: arena.tick, landing: arena.abilities.landing,
-      plunging: !arena.player.dead && arena.movement.rocket.plunge > 0 })
+      rail: arena.vitals.dead ? undefined : arena.abilities.rail, mark: arena.abilities.mark,
+      guarding: guarding(arena), recovering: recovering(arena), velocity: arena.movement.velocity, aim: arena.aim.input, tick: arena.world.tick, landing: arena.abilities.landing,
+      plunging: !arena.vitals.dead && arena.movement.rocket.plunge > 0 })
     for (const actor of actors) draw({ ...actor, tick: viewTick })
-    for (const target of arena.targets) {
-      if (!target.health.dead && target.mark) this.drawAnchor(anchors++, target.position, 1.72, now, target.mark.at - arena.tick)
+    for (const target of arena.world.dummies) {
+      if (!target.health.dead && target.mark) this.drawAnchor(anchors++, target.position, 1.72, now, target.mark.at - arena.world.tick)
     }
     this.hideExtra(this.projectiles, projectiles)
     this.hideExtra(this.wells, wells)
@@ -206,14 +209,14 @@ export class AbilityView {
     }
   }
 
-  private drawRail(index: number, arena: CombatArena, charge: RailCharge, now: number, locked: boolean) {
+  private drawRail(index: number, arena: Pilot, charge: RailCharge, now: number, locked: boolean) {
     const position = charge.from
     const root = this.effect(this.rails, index, () => {
       const group = new Group()
       group.add(new Mesh(tube, paint(pilotAbilities.rail.color, 0.15)), new Mesh(box, railPaint), new Mesh(gem, railPaint))
       return group
     })
-    const distance = length(minus(arena.railEndpoint(position, charge.direction).to, position))
+    const distance = length(minus(railEndpoint(arena, position, charge.direction).to, position))
     root.position.copy(position)
     root.quaternion.setFromUnitVectors(unitZ, this.direction.copy(charge.direction))
     const [corridor, beam, core] = root.children
@@ -294,7 +297,7 @@ export class AbilityView {
     root.children[1].quaternion.setFromUnitVectors(unitZ, this.direction.copy(pad.direction))
   }
 
-  preview(arena: CombatArena, solution?: CastSolution) {
+  preview(arena: Pilot, solution?: CastSolution) {
     this.previewRoot.visible = Boolean(solution)
     if (!solution) return
     const { from, to, direction, ability, radius, blocked, reason } = solution
@@ -316,7 +319,7 @@ export class AbilityView {
         const ray = axis.clone().multiplyScalar(Math.cos(arc))
           .addScaledVector(side, Math.sin(arc) * Math.cos(angle))
           .addScaledVector(up, Math.sin(arc) * Math.sin(angle))
-        return plus(from, scale(ray, arena.distanceToTerrain(from, ray, reach)))
+        return plus(from, scale(ray, distanceToTerrain(arena, from, ray, reach)))
       }
       for (let i = 0; i < 24; i++) {
         const angle = i * Math.PI / 12

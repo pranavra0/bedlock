@@ -1,8 +1,9 @@
+import type { Pilot } from '../../packages/shared/combat/combatant'
+import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import {
   BoxGeometry, BufferGeometry, DoubleSide, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, OctahedronGeometry,
   Quaternion, RingGeometry, Scene, Vector3,
 } from 'three'
-import type { CombatArena, CombatEvent } from '../../packages/shared/combat/arena'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import type { EventPhase } from './connection'
 import type { TargetDummy } from '../../packages/shared/combat/targets'
@@ -197,12 +198,12 @@ export class CombatView {
 
   private training = true
 
-  constructor(private readonly scene: Scene, private arena: CombatArena) {
-    this.targets = arena.targets.map(target => new DummyView(scene, target))
+  constructor(private readonly scene: Scene, private arena: Pilot) {
+    this.targets = arena.world.dummies.map(target => new DummyView(scene, target))
     this.pulses = Array.from({ length: 36 }, () => new Pulse(scene))
   }
 
-  setArena(arena: CombatArena, training: boolean) {
+  setArena(arena: Pilot, training: boolean) {
     this.arena = arena
     this.training = training
     for (const target of this.targets) training ? target.show() : target.hide()
@@ -305,7 +306,7 @@ export class CombatView {
 
   update(elapsed: number, cameraRotation: Quaternion, blend: number) {
     const { arena } = this
-    if (this.training) for (const target of this.targets) target.update(cameraRotation, blend, arena.tick, elapsed, plus(arena.movement.position, vec(0, 1.35)))
+    if (this.training) for (const target of this.targets) target.update(cameraRotation, blend, arena.world.tick, elapsed, plus(arena.movement.position, vec(0, 1.35)))
     for (const pulse of this.pulses) pulse.update(elapsed, cameraRotation)
   }
 

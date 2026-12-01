@@ -1,5 +1,11 @@
+import { chargingMelee, reloadRemaining } from '../../packages/shared/combat/weapons'
+import { guarding, knockdownAvailableAt, knockedDown, recovering } from '../../packages/shared/combat/status'
+import { mirrorBarrier } from '../../packages/shared/combat/casting'
+import { snapshotPilot } from '../../packages/shared/combat/combat-snapshot'
+import type { Pilot, ArenaOptions } from '../../packages/shared/combat/combatant'
+import type { CombatEvent } from '../../packages/shared/combat/combat-input'
+import type { CombatPose } from '../../packages/shared/combat/hitboxes'
 import { sluiceSolids, sluiceSeats } from '../../packages/content/maps/sluice'
-import type { CombatArena, CombatEvent, CombatPose, ArenaOptions } from '../../packages/shared/combat/arena'
 import { clamp } from '../../packages/shared/combat/rules'
 import { minus, plus, scale } from '../../packages/shared/movement/math'
 import { createCombatWorld, disposeCombatWorld, removePilot, spawnPilot, stepCombat } from '../../packages/shared/combat/world'
@@ -16,7 +22,7 @@ const shopLimit = 6
 interface HistoryPose extends CombatPose { revision: number; warps: number }
 
 export interface Operator {
-  arena: CombatArena
+  arena: Pilot
   seat: number
   queue: InputCommand[]
   lastInput: InputCommand
@@ -55,9 +61,9 @@ export abstract class ArenaSession {
       id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, ...this.arenaOptions(id, seat),
     }, [], false, this.combatSeed ^ Math.imul(seat + 1, 0x4e5b361d))
     this.operators.set(id, {
-      arena, seat, queue: [], lastInput: idleInput(arena.aimInput, arena.revision), lastInputAt: this.tick, lastSequence: 0,
+      arena, seat, queue: [], lastInput: idleInput(arena.aim.input, arena.life.revision), lastInputAt: this.tick, lastSequence: 0,
       ack: 0, shops: [], lastShop: 0, replies: [], history: new Map(),
-      currentInput: decodeInput(idleInput(arena.aimInput, arena.revision)),
+      currentInput: decodeInput(idleInput(arena.aim.input, arena.life.revision)),
     })
     return true
   }
@@ -78,7 +84,7 @@ export abstract class ArenaSession {
     const player = this.operators.get(id)
     const command = validateInput(message)
     if (!this.canPlay() || !player || !command || command.sequence <= player.lastSequence || player.queue.length >= inputLimit
-      || command.revision !== player.arena.revision || player.arena.player.dead) return false
+      || command.revision !== player.arena.life.revision || player.arena.vitals.dead) return false
     player.lastSequence = command.sequence
     player.queue.push(command)
     return true
@@ -87,7 +93,7 @@ export abstract class ArenaSession {
   shop(id: string, message: unknown) {
     const player = this.operators.get(id)
     const request = validateShop(message)
-    if (!this.canPlay() || !player || !player.arena.player.dead || !request || request.revision !== player.arena.revision
+    if (!this.canPlay() || !player || !player.arena.vitals.dead || !request || request.revision !== player.arena.life.revision
       || request.id <= player.lastShop || player.shops.length >= shopLimit) return false
     player.lastShop = request.id
     player.shops.push(request)
@@ -105,9 +111,9 @@ export abstract class ArenaSession {
         player.lastInput = command
         player.lastInputAt = this.tick
       }
-      const currentLife = player.lastInput.revision === player.arena.revision
+      const currentLife = player.lastInput.revision === player.arena.life.revision
       const input = decodeInput(currentLife && this.tick - player.lastInputAt <= inputHoldTicks ? player.lastInput
-        : idleInput(currentLife ? player.lastInput : player.arena.aimInput, player.arena.revision), !command)
+        : idleInput(currentLife ? player.lastInput : player.arena.aim.input, player.arena.life.revision), !command)
       player.currentInput = input
       return { player, input }
     })
@@ -119,7 +125,7 @@ export abstract class ArenaSession {
     stepCombat(this.combat, turns.map(({ player, input }) => ({ pilot: player.arena, input })), active)
     if (active) for (const { arena, history } of this.operators.values()) {
       history.set(this.tick, { position: { ...arena.movement.position }, height: arena.movement.height,
-        revision: arena.revision, warps: arena.abilities.warps })
+        revision: arena.life.revision, warps: arena.abilities.warps })
       history.delete(this.tick - MAX_REWIND_TICKS - 1)
     }
     this.afterStep()
@@ -131,17 +137,17 @@ export abstract class ArenaSession {
     const operators = [...this.operators.values()].map(({ seat, arena }): OperatorState => ({
       id: arena.id, seat, position: arena.movement.position, velocity: arena.movement.velocity,
       height: arena.movement.height, grounded: arena.movement.grounded,
-      aim: arena.aimInput, charging: arena.chargingMelee, reloading: arena.reloadRemaining > 0,
+      aim: arena.aim.input, charging: chargingMelee(arena), reloading: reloadRemaining(arena) > 0,
       boost: arena.movement.rocket.direction, plunging: arena.movement.rocket.plunge > 0,
-      health: arena.player.value, maxHealth: arena.player.max, revision: arena.revision,
-      weapon: activeSlot(arena.arsenal).weapon, role: arena.role,
-      rockets: arena.arsenal.projectiles.map(rocket => ({ ...rocket })),
+      health: arena.vitals.value, maxHealth: arena.vitals.max, revision: arena.life.revision,
+      weapon: activeSlot(arena.weapon.arsenal).weapon, role: arena.role,
+      rockets: arena.weapon.arsenal.projectiles.map(rocket => ({ ...rocket })),
       abilities: arena.abilities.projectiles.map(({ struck: _struck, ...projectile }) => projectile),
       mechRockets: arena.mechRockets.map(({ id, position, direction, distance, owner }) => ({ id, position, direction, distance, owner })),
-      pad: arena.abilities.pad, gravity: arena.abilities.field, rail: arena.player.dead ? undefined : arena.abilities.rail,
-      mirror: arena.mirror, guarding: arena.guarding, recovering: arena.recovering, mark: arena.abilities.mark,
-      landing: arena.abilities.landing, knockedDown: arena.knockedDown && !arena.player.dead, warps: arena.abilities.warps,
-      knockdownAvailableAt: arena.knockdownAvailableAt,
+      pad: arena.abilities.pad, gravity: arena.abilities.field, rail: arena.vitals.dead ? undefined : arena.abilities.rail,
+      mirror: mirrorBarrier(arena), guarding: guarding(arena), recovering: recovering(arena), mark: arena.abilities.mark,
+      landing: arena.abilities.landing, knockedDown: knockedDown(arena) && !arena.vitals.dead, warps: arena.abilities.warps,
+      knockdownAvailableAt: knockdownAvailableAt(arena),
     }))
     const events = this.combat.events.splice(0)
     const snapshots = new Map<string, MatchSnapshot>()
@@ -149,7 +155,7 @@ export abstract class ArenaSession {
       const shop = player.replies.splice(0)
       if (!this.receivesSnapshots(id)) continue
       snapshots.set(id, {
-        tick: this.tick, ack: player.ack, self: player.arena.snapshot(), operators,
+        tick: this.tick, ack: player.ack, self: snapshotPilot(player.arena), operators,
         events: events.filter(({ owner, event }) => owner === id || this.publicEvent(event)), shop,
         ...this.progressFor(id),
       })
@@ -161,14 +167,14 @@ export abstract class ArenaSession {
     return event.type !== 'hurt' && event.type !== 'hit'
   }
 
-  private rewind(opponent: CombatArena, viewTick: number): CombatPose | undefined {
+  private rewind(opponent: Pilot, viewTick: number): CombatPose | undefined {
     if (viewTick === 0) return
     const at = clamp(viewTick, this.tick - MAX_REWIND_TICKS, this.tick)
     const history = this.operators.get(opponent.id)?.history
     const start = history?.get(Math.floor(at))
     const end = history?.get(Math.ceil(at))
     // A past life or the far side of a teleport must never receive the hit.
-    if (!start || start.revision !== opponent.revision || start.warps !== opponent.abilities.warps) return
+    if (!start || start.revision !== opponent.life.revision || start.warps !== opponent.abilities.warps) return
     if (!end || end.revision !== start.revision || end.warps !== start.warps) return start
     return { position: plus(start.position, scale(minus(end.position, start.position), at % 1)), height: start.height }
   }
