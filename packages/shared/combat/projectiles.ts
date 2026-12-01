@@ -18,9 +18,7 @@ import { mechImpact } from './weapons'
 
 const rocketShape = new RAPIER.Ball(rocketTuning.sweepRadius)
 
-const mechRocketRadius = 0.16
-
-const mechRocketShape = new RAPIER.Ball(mechRocketRadius)
+const mechRocketShape = new RAPIER.Ball(0.16)
 
 export const abilityShapes = new Map(abilityIds.flatMap(ability => {
   const definition = pilotAbilities[ability]
@@ -43,22 +41,12 @@ export function advanceProjectiles(entity: Pilot) {
   projectiles.launcher = projectiles.launcher.filter(rocket => {
     const owner = projectileOwner(entity, rocket.owner)
     if (!owner) return !entity.world.authoritative
-    const targets = combatTargets(owner).filter(target => canAffect(owner, target))
     const travel = Math.min(step, pilotWeapons.launcher.range - rocket.distance)
     if (travel <= cut) return false
-    const { position, direction } = rocket
-    const wall = projectileWall(entity, rocket, rocketShape, travel)
-    const impact = projectileTargets(entity, rocket, rocketShape, targets, wall ?? travel)[0]
-    const reflection = projectileMirror(owner, rocket, rocketTuning.sweepRadius, targets, impact?.time ?? wall ?? travel)
-    if (reflection) {
-      reflectProjectile(rocket, reflection)
-      return true
-    }
-    const time = impact?.time ?? wall ?? travel
-    rocket.position = plus(position, scale(direction, time))
-    rocket.distance += time
-    if (impact || wall !== undefined || travel < step) {
-      rocketBlast(owner, rocket.position, targets, impact?.target)
+    const contact = advanceMissile(entity, owner, rocket, rocketShape, travel)
+    if (!contact) return true
+    if (contact.wall || contact.target || travel < step) {
+      rocketBlast(owner, rocket.position, contact.targets, contact.target)
       return false
     }
     return true
@@ -221,7 +209,6 @@ function advanceMechRocket(entity: Pilot, rocket: MechProjectile) {
   if (!owner) return !entity.world.authoritative
   const { arc } = rocket
   const fraction = arc ? Math.min(1, (entity.world.tick - arc.start) / arc.duration) : 0
-  const targets = combatTargets(owner)
   let step = rocket.speed * TICK
   if (arc) {
     const point = plus(plus(arc.from, scale(minus(arc.to, arc.from), fraction)), vec(0, Math.sin(fraction * Math.PI) * 2.8))
@@ -232,20 +219,29 @@ function advanceMechRocket(entity: Pilot, rocket: MechProjectile) {
   }
   const travel = Math.min(step, rocket.range - rocket.distance)
   if (travel <= cut) return false
-  const wall = projectileWall(entity, rocket, mechRocketShape, travel)
-  const impact = projectileTargets(entity, rocket, mechRocketShape, targets.filter(target => canAffect(owner, target)), wall ?? travel)[0]
-  const time = impact?.time ?? wall ?? travel
-  const reflection = projectileMirror(owner, rocket, mechRocketRadius, targets, time)
-  if (reflection) {
-    reflectProjectile(rocket, reflection)
+  const contact = advanceMissile(entity, owner, rocket, mechRocketShape, travel)
+  if (!contact) {
     rocket.arc = undefined
     return true
   }
-  rocket.position = plus(rocket.position, scale(rocket.direction, time))
-  rocket.distance += time
-  if (impact || wall !== undefined || travel < step || fraction >= 1) {
+  if (contact.wall || contact.target || travel < step || fraction >= 1) {
     mechImpact(owner, rocket.position, rocket.radius, rocket.damage)
     return false
   }
   return true
+}
+
+function advanceMissile(spawner: Pilot, owner: Pilot, rocket: PilotProjectile, shape: RAPIER.Ball, travel: number) {
+  const targets = combatTargets(owner).filter(target => canAffect(owner, target))
+  const wall = projectileWall(spawner, rocket, shape, travel)
+  const impact = projectileTargets(spawner, rocket, shape, targets, wall ?? travel)[0]
+  const time = impact?.time ?? wall ?? travel
+  const reflection = projectileMirror(owner, rocket, shape.radius, targets, time)
+  if (reflection) {
+    reflectProjectile(rocket, reflection)
+    return
+  }
+  rocket.position = plus(rocket.position, scale(rocket.direction, time))
+  rocket.distance += time
+  return { targets, wall: wall !== undefined, target: impact?.target }
 }

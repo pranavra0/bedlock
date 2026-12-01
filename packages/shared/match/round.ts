@@ -1,16 +1,15 @@
-import { resetMovement } from '../movement/motor'
-import { isDead, resetVitals, resizeVitals, ticks } from '../combat/rules'
+import { isDead, ticks } from '../combat/rules'
 import { projectilesFor, removePilot, type CombatWorld } from '../combat/world'
 import { type Match, joinMatch, isMatch } from './world'
-import { beginBoss, finishBoss, driveBossBots, resolveBossAttacks, assaultSpawn } from './boss'
+import { deployMech, beginBoss, finishBoss, driveBossBots, resolveBossAttacks, assaultSpawn } from './boss'
 import { advanceSupplies, supplyStates, collectLoot, streakPayout, distance } from './loot'
 import { choosePurchase, botCommand } from './bot'
 import { queuePurchase, queueInput } from './commands'
 import { encodeInput } from './protocol'
-import { sluiceContains, mechSpawn, sluiceSeats } from '../../content/maps/sluice'
+import { sluiceContains, sluiceSeats } from '../../content/maps/sluice'
 import type { Rank } from './ffa'
 import { seededRandom } from './random'
-import { resetForPhase, setRole, setAim } from '../combat/combatant'
+import { resetForPhase } from '../combat/combatant'
 import { plus, vec } from '../movement/math'
 import { hasClearPath } from '../physics/stage'
 
@@ -121,23 +120,12 @@ export function select(match: Match) {
   match.loot.clear()
   match.structures.clear()
   match.deliveries.length = 0
-  for (const arena of match.pilots.values()) {
-    resetForPhase(arena)
-  }
+  for (const arena of match.pilots.values()) resetForPhase(arena)
   chooseCandidate(match)
   const candidate = match.candidate && match.pilots.get(match.candidate)
-  if (candidate) {
-    const arena = candidate
-    if (match.status !== 'transition' || arena.role !== 'mech') arena.life.revision++
-    setRole(arena, 'mech')
-    resetMovement(arena.movement, mechSpawn)
-    setAim(arena, { yaw: 0, pitch: 0, ads: false, shoulder: 1 })
-    resetVitals(arena.vitals)
-    match.bossMaxHealth = Math.max(match.rules.bossHealthFloor,
-      match.rules.bossHealthPerPilot * Math.max(1, match.pilots.size - 1))
-    resizeVitals(arena.vitals, match.bossMaxHealth)
-    arena.vitals.value = match.bossMaxHealth
-  }
+  if (!candidate) return
+  if (candidate.role !== 'mech') candidate.life.revision++
+  deployMech(match, candidate)
 }
 
 export function allowDamage(world: CombatWorld, source: string, target: string) {

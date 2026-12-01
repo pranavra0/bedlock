@@ -30,9 +30,7 @@ export interface CombatWorld {
   readonly events: CombatEventRecord[]
   readonly authoritative: boolean
   tick: number
-  remotePads: readonly BouncePad[]
-  remoteFields: readonly GravityField[]
-  remoteTargets: readonly EasyCastTarget[]
+  observed: readonly { pad?: BouncePad; field?: GravityField; aimTarget?: EasyCastTarget }[]
 }
 
 export function createCombatWorld(solids: readonly StageSolid[], options: {
@@ -43,7 +41,7 @@ export function createCombatWorld(solids: readonly StageSolid[], options: {
     mode: 'local', terrain: createStage(solids), authoritative: options.authoritative ?? false, tick: 0,
     pilots: new Map(), projectiles: new Map(), structures: new Map(), events: [],
     dummies: new Map(options.targets?.map(target => [target.id, createDummy(target)])),
-    remotePads: [], remoteFields: [], remoteTargets: [],
+    observed: [],
   }
 }
 

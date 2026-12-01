@@ -7,7 +7,7 @@ import { type Vec3, vec, plus } from '../movement/math'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { type Pilot, otherPilots } from './combatant'
 import { receiveImpulse } from './motion'
-import { targetZones, targetHitboxes, dummyStrikeOrigin, pushDummy, type Dummy } from './practice'
+import { targetHitboxes, dummyStrikeOrigin, pushDummy, type Dummy } from './practice'
 const still = vec()
 
 interface Trace {
@@ -42,13 +42,28 @@ export interface CombatTarget {
   structure?: StructureTarget
 }
 
-const playerBody = new RAPIER.Cuboid(0.29, 0.61, 0.26)
+interface Hitbox {
+  shape: RAPIER.Shape
+  center: Vec3
+  headshot?: boolean
+}
 
-const playerCrouchBody = new RAPIER.Cuboid(0.29, 0.35, 0.26)
-
-const playerHead = new RAPIER.Cuboid(0.205, 0.2, 0.205)
-
+const standingBody = { shape: new RAPIER.Cuboid(0.29, 0.61, 0.26), center: vec(0, 0.75) }
+const crouchingBody = { shape: new RAPIER.Cuboid(0.29, 0.35, 0.26), center: vec(0, 0.41) }
+const head = new RAPIER.Cuboid(0.205, 0.2, 0.205)
 const mechBody = new RAPIER.Cuboid(2.05, 3.15, 1.65)
+
+function pilotHitboxes(height: number, standingHeight: number): Hitbox[] {
+  return [height < standingHeight ? crouchingBody : standingBody,
+    { shape: head, center: vec(0, height - 0.2), headshot: true }]
+}
+
+function hitboxes(target: CombatTarget, standingHeight: number): readonly Hitbox[] {
+  if (target.structure) return [target.structure]
+  if (target.height === undefined) return targetHitboxes
+  if (target.mech) return [{ shape: mechBody, center: vec(0, target.height / 2) }]
+  return pilotHitboxes(target.height, standingHeight)
+}
 
 export function areaTargetPoint(target: CombatTarget, point: Vec3) {
   if (!target.peer) return target.strikeOrigin
@@ -67,15 +82,13 @@ export function abilityImpulse(target: CombatTarget, push: Vec3, strong = false)
 }
 
 export function sweepTarget(entity: Pilot, shape: RAPIER.Shape, origin: Vec3, direction: Vec3, target: CombatTarget, distance: number) {
-  const sweep = (hitbox: RAPIER.Shape, center: Vec3) => shape.castShape(origin, upright, direction,
-    hitbox, plus(target.position, center), upright, still, 0, distance, true)?.time_of_impact ?? Infinity
-  const crouched = (target.height ?? entity.movement.tuning.standingHeight) < entity.movement.tuning.standingHeight
-  const impact = target.structure ? sweep(target.structure.shape, target.structure.center)
-    : target.mech ? sweep(mechBody, vec(0, target.height! / 2, 0))
-    : target.height === undefined ? Math.min(...targetZones.map((zone, i) => sweep(targetHitboxes[i], zone.center)))
-      : Math.min(sweep(crouched ? playerCrouchBody : playerBody, vec(0, crouched ? 0.41 : 0.75)),
-        sweep(playerHead, vec(0, target.height - 0.2)))
-  return impact <= distance ? impact : undefined
+  let nearest = Infinity
+  for (const hitbox of hitboxes(target, entity.movement.tuning.standingHeight)) {
+    const hit = shape.castShape(origin, upright, direction, hitbox.shape, plus(target.position, hitbox.center),
+      upright, still, 0, distance, true)
+    if (hit && hit.time_of_impact < nearest) nearest = hit.time_of_impact
+  }
+  if (nearest <= distance) return nearest
 }
 
 export function dummyHitbox(dummy: Dummy): CombatTarget {
@@ -112,13 +125,20 @@ export function findCombatTarget(entity: Pilot, id: string) {
   if (structure) return structureHitbox(structure)
 }
 
+function castHitboxes(ray: RAPIER.Ray, position: Vec3, parts: readonly Hitbox[], limit: number) {
+  let distance = limit
+  let headshot = false
+  for (const part of parts) {
+    const impact = part.shape.castRay(ray, plus(position, part.center), upright, distance, true)
+    if (impact < 0 || impact >= distance) continue
+    distance = impact
+    headshot = Boolean(part.headshot)
+  }
+  if (distance < limit) return { distance, headshot }
+}
+
 export function castPlayer(entity: Pilot, ray: RAPIER.Ray, { position, height }: CombatPose, limit: number) {
-  const crouched = height < entity.movement.tuning.standingHeight
-  const body = (crouched ? playerCrouchBody : playerBody)
-    .castRay(ray, plus(position, vec(0, crouched ? 0.41 : 0.75)), upright, limit, true)
-  const head = playerHead.castRay(ray, plus(position, vec(0, height - 0.2)), upright, limit, true)
-  if (head >= 0 && head < limit && (body < 0 || head < body)) return { distance: head, headshot: true }
-  if (body >= 0 && body < limit) return { distance: body, headshot: false }
+  return castHitboxes(ray, position, pilotHitboxes(height, entity.movement.tuning.standingHeight), limit)
 }
 
 export function traceShot(entity: Pilot, origin: Vec3, direction: Vec3, range: number, targets: readonly CombatTarget[], ignore?: string): Trace {
@@ -129,38 +149,11 @@ export function traceShot(entity: Pilot, origin: Vec3, direction: Vec3, range: n
   let headshot = false
   for (const target of targets) {
     if (isDead(target.health) || target.id === ignore) continue
-    if (target.structure) {
-      const { shape, center } = target.structure
-      const impact = shape.castRay(ray, plus(target.position, center), upright, distance, true)
-      if (impact >= 0 && impact < distance) {
-        distance = impact
-        hit = target
-        headshot = false
-      }
-      continue
-    }
-    if (target.mech) {
-      const impact = mechBody.castRay(ray, plus(target.position, vec(0, target.height! / 2, 0)), upright, distance, true)
-      if (impact >= 0 && impact < distance) { distance = impact; hit = target; headshot = false }
-      continue
-    }
-    if (target.height !== undefined) {
-      const playerHit = castPlayer(entity, ray, { position: target.position, height: target.height }, distance)
-      if (playerHit) {
-        distance = playerHit.distance
-        headshot = playerHit.headshot
-        hit = target
-      }
-      continue
-    }
-    for (const [i, zone] of targetZones.entries()) {
-      const impact = targetHitboxes[i].castRay(ray, plus(target.position, zone.center), upright, distance, true)
-      if (impact >= 0 && impact < distance) {
-        distance = impact
-        hit = target
-        headshot = zone.headshot
-      }
-    }
+    const impact = castHitboxes(ray, target.position, hitboxes(target, entity.movement.tuning.standingHeight), distance)
+    if (!impact) continue
+    distance = impact.distance
+    headshot = impact.headshot
+    hit = target
   }
   return { target: hit, headshot, surface: Boolean(wall && !hit), point: ray.pointAt(distance) }
 }

@@ -263,12 +263,12 @@ export class MatchConnection {
         id: this.id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, experimentalCombat: snapshot.ffa.experimentalAbilities,
       })
     }
-    const world = this.arena.world
-    const peers = snapshot.operators.filter(actor => actor.id !== this.id)
-    world.remotePads = peers.flatMap(actor => actor.pad ? [actor.pad] : [])
-    world.remoteFields = peers.flatMap(actor => actor.gravity ? [actor.gravity] : [])
-    world.remoteTargets = peers.filter(actor => actor.health > 0 && (snapshot.ffa.status !== 'boss' || actor.role === 'mech'))
-      .map(actor => ({ id: actor.id, point: easyCastPoint(actor.position, actor.height), availableAt: actor.knockdownAvailableAt ?? 0 }))
+    this.arena.world.observed = snapshot.operators.filter(actor => actor.id !== this.id).map(actor => ({
+      pad: actor.pad, field: actor.gravity,
+      aimTarget: actor.health > 0 && (snapshot.ffa.status !== 'boss' || actor.role === 'mech')
+        ? { id: actor.id, point: easyCastPoint(actor.position, actor.height), availableAt: actor.knockdownAvailableAt ?? 0 }
+        : undefined,
+    }))
     const before = this.arena.movement.position
     const revision = this.arena.life.revision
     const warps = this.arena.abilities.warps
