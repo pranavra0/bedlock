@@ -1,3 +1,5 @@
+import { resetMovement } from '../packages/shared/movement/motor'
+import { aimPose } from "../packages/shared/combat/aim"
 import { createMatch, type Match } from '../packages/shared/match/world'
 import { environmentDamage } from '../packages/shared/combat/damage'
 import { equipAbility } from '../packages/shared/combat/casting'
@@ -36,7 +38,7 @@ class TestRoom extends PilotRoom {
     const marks = [vec(0, 0.018, 29), vec(-5.8, 0.018, 21), vec(-3.5, 0.018, 22.5), vec(-1.7, 0.018, 24),
       vec(0.9, 0.018, 22.4), vec(2.9, 0.018, 23.6), vec(5.1, 0.018, 22.5), vec(7.1, 0.018, 21)]
     for (const arena of this.session.pilots.values()) {
-      arena.movement.reset(marks[arena.seat])
+      resetMovement(arena.movement, marks[arena.seat])
       if (arena.seat === 0) {
         equipAbility(arena, 'knockdown')
         equipAbility(arena, 'mirror')
@@ -46,12 +48,12 @@ class TestRoom extends PilotRoom {
 }
 
 function placeAt(id: string, position: ReturnType<typeof vec>) {
-  testRound.pilots.get(id)!.movement.reset(position)
+  resetMovement(testRound.pilots.get(id)!.movement, position)
 }
 
 function directionFor(id: string, point: ReturnType<typeof vec>) {
   const arena = testRound.pilots.get(id)!
-  const { origin } = arena.aim.rig.pose(arena.movement, arena.movement.position, arena.aim.input, arena.aim.recoil)
+  const { origin } = aimPose(arena.aim.rig, arena.movement, arena.movement.position, arena.aim.input, arena.aim.recoil)
   return unit(minus(point, origin))
 }
 

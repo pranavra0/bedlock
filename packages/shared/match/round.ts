@@ -1,3 +1,6 @@
+import { resetMovement } from '../movement/motor'
+import { isDead, resetVitals, resizeVitals } from "../combat/rules"
+import { projectilesFor } from '../combat/world'
 import { type Match, joinMatch, isMatch } from './world'
 import { beginBoss, finishBoss, driveBossBots, resolveBossAttacks, assaultSpawn } from './boss'
 import { advanceSupplies, supplyStates, collectLoot, streakPayout, distance } from './loot'
@@ -38,7 +41,7 @@ export function prepareRoundTick(match: Match, tick: number) {
   for (const arena of rivals) {
     const { id, brain: bot, lastSequence, lastShop } = arena
     if (!bot) continue
-    if (arena.vitals.dead) {
+    if (isDead(arena.vitals)) {
       const item = choosePurchase(bot, arena, arena.progress.credits)
       if (item) queuePurchase(match, id, { id: lastShop + 1, ...item, revision: arena.life.revision })
       continue
@@ -55,7 +58,7 @@ export function finishRoundTick(match: Match) {
   }
   if (match.status !== 'live') return
   for (const arena of match.pilots.values()) {
-    if (!arena.vitals.dead && arena.movement.grounded && sluiceContains(arena.movement.position)) {
+    if (!isDead(arena.vitals) && arena.movement.grounded && sluiceContains(arena.movement.position)) {
       arena.progress.lastGround = arena.movement.position
     }
   }
@@ -129,12 +132,12 @@ export function select(match: Match) {
     const arena = candidate
     if (match.status !== 'transition' || arena.role !== 'mech') arena.life.revision++
     setRole(arena, 'mech')
-    arena.movement.reset(mechSpawn)
+    resetMovement(arena.movement, mechSpawn)
     setAim(arena, { yaw: 0, pitch: 0, ads: false, shoulder: 1 })
-    arena.vitals.reset()
+    resetVitals(arena.vitals)
     match.bossMaxHealth = Math.max(match.rules.bossHealthFloor,
       match.rules.bossHealthPerPilot * Math.max(1, match.pilots.size - 1))
-    arena.vitals.resize(match.bossMaxHealth)
+    resizeVitals(arena.vitals, match.bossMaxHealth)
     arena.vitals.value = match.bossMaxHealth
   }
 }
@@ -151,7 +154,7 @@ export function chooseCandidate(match: Match) {
 export function respawnSite(match: Match, id: string) {
   if (match.status === 'boss') return assaultSpawn(match, id)
   const self = match.pilots.get(id)!
-  const rivals = [...match.pilots.values()].filter(player => player !== self && !player.vitals.dead)
+  const rivals = [...match.pilots.values()].filter(player => player !== self && !isDead(player.vitals))
   let best = sluiceSeats[self.seat]
   let bestScore = -Infinity
   for (let offset = 0; offset < sluiceSeats.length; offset++) {
@@ -161,7 +164,7 @@ export function respawnSite(match: Match, id: string) {
       const point = plus(arena.movement.position, vec(0, 1.25))
       const aimDistance = distance(point, eye)
       const concealed = !hasClearPath(self, point, eye)
-      const rocket = arena.weapon.arsenal.projectiles.some(projectile => distance(projectile.position, eye) < 5)
+      const rocket = projectilesFor(arena).launcher.some(projectile => distance(projectile.position, eye) < 5)
       return Math.min(min, aimDistance + (concealed && aimDistance > 5 ? 45 : 0) - (rocket ? 120 : 0))
     }, 200)
     if (score <= bestScore) continue

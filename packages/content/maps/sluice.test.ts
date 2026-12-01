@@ -1,6 +1,7 @@
+import { createMotor, MovementMotor } from '../../shared/movement/motor'
+import { stepMovement } from '../../shared/movement/locomotion'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
-import { MovementController } from '../../shared/movement/controller'
 import { vec, type Vec3 } from '../../shared/movement/math'
 import { mechMovement } from '../../shared/movement/mech'
 import { createStage } from '../../shared/physics/stage'
@@ -15,11 +16,11 @@ afterEach(() => { for (const world of worlds.splice(0)) world.free() })
 function mover(start: Vec3, mech = false) {
   const world = createStage(sluiceSolids)
   worlds.push(world)
-  return new MovementController(world, start, mech ? mechMovement : undefined)
+  return createMotor(world, start, mech ? mechMovement : undefined)
 }
 
-function walk(actor: MovementController, wish: Vec3, steps: number) {
-  for (let i = 0; i < steps; i++) actor.step({ wish, facing: wish, jump: false, crouch: false })
+function walk(actor: MovementMotor, wish: Vec3, steps: number) {
+  for (let i = 0; i < steps; i++) stepMovement(actor, { wish, facing: wish, jump: false, crouch: false })
 }
 
 it('lets the mech cross both basin banks and clear the bridge overhead at full height', () => {
@@ -64,7 +65,7 @@ it.each([
   let crossedInAir = false
   for (let tick = 0; tick < 250; tick++) {
     const { z } = pilot.position
-    pilot.step({ wish: north, facing: north, boost: z < 39 && z > release, jump: false, crouch: false })
+    stepMovement(pilot, { wish: north, facing: north, boost: z < 39 && z > release, jump: false, crouch: false })
     if (!pilot.grounded && pilot.position.z < 20) crossedInAir = true
     if (crossedInAir && pilot.grounded) break
   }

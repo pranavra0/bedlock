@@ -1,7 +1,11 @@
+import { setSecondary } from '../../packages/shared/combat/weapons'
+import { stepPilot } from '../../packages/shared/combat/world'
+import { isDead } from "../../packages/shared/combat/rules"
+import { projectilesFor } from '../../packages/shared/combat/world'
 import { chargingMelee, reloadRemaining } from '../../packages/shared/combat/weapons'
-import { clearBufferedInput, stepPilot, type Pilot } from '../../packages/shared/combat/combatant'
+import { clearBufferedInput, type Pilot } from '../../packages/shared/combat/combatant'
 import { groundPosition } from '../../packages/shared/combat/terrain'
-import { practiceEasyCastTargets, resetRange as resetPractice, setPracticeAbility, setPracticeSecondary } from '../../packages/shared/combat/practice'
+import { practiceEasyCastTargets, resetRange as resetPractice, setPracticeAbility } from '../../packages/shared/combat/practice'
 import { solveCast } from '../../packages/shared/combat/casting'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import './style.css'
@@ -57,10 +61,9 @@ async function start() {
   const stage = makeStage(canvas, (kit, tier) => buildSluice(kit, gate, tier), [0, 0, 0])
   const { scene, renderer } = stage
   if (!graybox) addSluiceModules(scene)
-  const rangeWorld = createCombatWorld(sluiceSolids)
+  const rangeWorld = createCombatWorld(sluiceSolids, { targets: sluiceRangeTargets })
   const rangeTuning = { ...pilotMovement, rocket: { ...pilotMovement.rocket } }
-  const range = spawnPilot(rangeWorld, sluiceRangeSpawn, { pilotTuning: rangeTuning },
-    sluiceRangeTargets, true)
+  const range = spawnPilot(rangeWorld, sluiceRangeSpawn, { pilotTuning: rangeTuning })
   let arena = range
   let connection: MatchConnection | undefined
   const runner = new Runner(scene)
@@ -180,7 +183,7 @@ async function start() {
       entered = true
       play.blur()
       message.hidden = true
-    } else if (entered && !arena.vitals.dead && priorStatus !== 'finished') {
+    } else if (entered && !isDead(arena.vitals) && priorStatus !== 'finished') {
       text(playLabel, 'Resume')
       if (!play.hidden) play.focus()
     }
@@ -230,7 +233,7 @@ async function start() {
     }
   }
 
-  const readyCast = () => !arena.vitals.dead && arena.role === 'pilot'
+  const readyCast = () => !isDead(arena.vitals) && arena.role === 'pilot'
     && (practice || connection?.ffa?.status === 'live' || connection?.ffa?.status === 'boss')
   const updateCastContext = () => input.updateCastContext(
     `${arena.life.revision}/${arena.role}/${readyCast()}/${connection?.ffa?.status}/${arena.abilities.slots.join('/')}`)
@@ -487,7 +490,7 @@ async function start() {
   }
   practiceWeapon.onchange = () => {
     if (!practice) return
-    setPracticeSecondary(range, practiceWeapon.value ? practiceWeapon.value as SecondaryWeapon : undefined)
+    setSecondary(range, practiceWeapon.value ? practiceWeapon.value as SecondaryWeapon : undefined)
     hud.update()
   }
   const resetRange = () => {
@@ -506,7 +509,7 @@ async function start() {
   }
   const practiceSparring = element<HTMLSelectElement>('practice-sparring')
   practiceSparring.onchange = () => {
-    range.world.dummies[0].practiceBehavior = practiceSparring.value === 'sparring' ? 'sparring' : 'static'
+    range.world.dummies.get('range')!.practiceBehavior = practiceSparring.value === 'sparring' ? 'sparring' : 'static'
     resetRange()
   }
   restart.onclick = restartSolo
@@ -644,7 +647,7 @@ async function start() {
     const live = state?.status === 'live'
     const boss = state?.status === 'boss'
     const selecting = state?.status === 'transition'
-    const dead = arena.vitals.dead
+    const dead = isDead(arena.vitals)
     const simulate = connection?.isSolo ? Boolean(selecting || (live || boss) && (input.locked || dead))
       : Boolean(connection?.arena || practice && (input.locked || dead))
     const blend = simulate && !review ? clock.advance(elapsed, () => {
@@ -678,7 +681,7 @@ async function start() {
     }
     const m = arena.movement
     const rocket = m.rocket
-    const alive = !arena.vitals.dead
+    const alive = !isDead(arena.vitals)
     if (arena.role === 'mech') {
       runner.visible(false)
       mechView.update({ position: rendered, velocity: m.velocity, aim: arena.aim.input, health: arena.vitals.value,
@@ -699,7 +702,7 @@ async function start() {
     field.deliveries(fieldState?.deliveries ?? [], now,
       review || connection?.isSolo && !simulate ? 0 : elapsed * (connection?.speed ?? 1), elapsed)
     field.update(fieldState?.pickups ?? [], fieldState?.supplies ?? [], remote,
-      arena.weapon.arsenal.projectiles, now, elapsed, camera.view.quaternion, arena.mechRockets)
+      projectilesFor(arena).launcher, now, elapsed, camera.view.quaternion, projectilesFor(arena).mech)
     const debugVisible = Boolean(connection?.isSolo && debug.checked && input.locked)
     element('bot-debug').hidden = !debugVisible
     field.routes(debugVisible && showRoutes ? state?.bots : undefined)

@@ -1,3 +1,7 @@
+import { impulseMovement, resetMovement, setMovementProfile } from '../movement/motor'
+import { aimPose } from "../combat/aim"
+import { isDead, resetVitals, resizeVitals } from "../combat/rules"
+import { projectilesFor } from '../combat/world'
 import type { Match } from './world'
 import { type Damage, ticks } from '../combat/rules'
 import { chooseCandidate } from './round'
@@ -37,18 +41,18 @@ export function beginBoss(match: Match, tick = match.tick) {
     resetForPhase(arena)
     setRole(arena, id === match.candidate ? 'mech' : 'pilot')
     if (id === match.candidate) {
-      arena.movement.setProfile(mechMovement)
-      arena.movement.reset(mechSpawn)
+      setMovementProfile(arena.movement, mechMovement)
+      resetMovement(arena.movement, mechSpawn)
       setAim(arena, { yaw: 0, pitch: 0, ads: false, shoulder: 1 })
-      arena.vitals.reset()
-      arena.vitals.resize(match.bossMaxHealth)
+      resetVitals(arena.vitals)
+      resizeVitals(arena.vitals, match.bossMaxHealth)
       arena.vitals.value = match.bossMaxHealth
     } else {
-      arena.movement.setProfile(pilotMovement)
+      setMovementProfile(arena.movement, pilotMovement)
       const { spawn: assault, yaw } = assaultSpawn(match, id)
-      arena.movement.reset(assault)
+      resetMovement(arena.movement, assault)
       setAim(arena, { yaw, pitch: 0, ads: false, shoulder: 1 })
-      arena.vitals.resize(match.rules.baseHealth + arena.progress.chips * match.rules.chipHealth)
+      resizeVitals(arena.vitals, match.rules.baseHealth + arena.progress.chips * match.rules.chipHealth)
       arena.vitals.value = arena.vitals.max
       arena.vitals.respawnAt = 0
       arena.life.protectedUntil = tick + ticks(1.2)
@@ -80,7 +84,7 @@ export function finishBoss(match: Match, winner: 'pilots' | 'mech' | 'draw', tic
   for (const player of match.pilots.values()) {
     clearBufferedInput(player)
     player.queue.length = 0
-    player.weapon.arsenal.projectiles = []
+    projectilesFor(player).launcher = []
     player.life.revision++
   }
 }
@@ -91,10 +95,10 @@ export function driveBossBots(match: Match, tick: number) {
   const rivals = [...match.pilots.values()].filter(player => player !== mech)
   for (const arena of match.pilots.values()) {
     const { id, brain: bot, lastSequence } = arena
-    if (!bot || arena.vitals.dead) continue
+    if (!bot || isDead(arena.vitals)) continue
     let command
     if (id === match.candidate) {
-      const target = [...rivals].filter(p => !p.vitals.dead)
+      const target = [...rivals].filter(p => !isDead(p.vitals))
         .sort((a, b) => distance(arena.movement.position, a.movement.position) - distance(arena.movement.position, b.movement.position))[0]
       if (!target) continue
       const aim = unit(minus(plus(target.movement.position, vec(0, 0.9)), plus(arena.movement.position, vec(0, 4.8))))
@@ -124,7 +128,7 @@ export function resolveBossAttacks(match: Match) {
   }
   if (action.aim.ads && match.tick >= match.volleyAt) {
     match.volleyAt = match.tick + ticks(8)
-    const pose = arena.aim.rig.pose(arena.movement, arena.movement.position, arena.aim.input, arena.aim.recoil)
+    const pose = aimPose(arena.aim.rig, arena.movement, arena.movement.position, arena.aim.input, arena.aim.recoil)
     const volleyPoint = plus(pose.origin, scale(pose.direction, 24))
     const side = unit(vec(-pose.direction.z, 0, pose.direction.x))
     for (const index of [-1, 0, 1]) {
@@ -141,7 +145,7 @@ export function resolveBossAttacks(match: Match) {
   }
   if (action.combat.meleePressed && match.tick >= match.closeAt) {
     match.closeAt = match.tick + ticks(10)
-    const direction = arena.aim.rig.pose(arena.movement, arena.movement.position, arena.aim.input, arena.aim.recoil).direction
+    const direction = aimPose(arena.aim.rig, arena.movement, arena.movement.position, arena.aim.input, arena.aim.recoil).direction
     const offset = plus(arena.movement.position, scale(unit(vec(direction.x, 0, direction.z)), 5))
     const point = groundPosition(arena, offset, 8) ?? offset
     mechSwing(arena, direction, 9)
@@ -151,7 +155,7 @@ export function resolveBossAttacks(match: Match) {
   if (action.movement.boost && match.tick >= match.boostAt) {
     match.boostAt = match.tick + ticks(6)
     const direction = unit(plus(action.movement.wish, vec(0, 0.25)))
-    arena.movement.impulse(scale(direction, 9 * propulsionScale(arena)))
+    impulseMovement(arena.movement, scale(direction, 9 * propulsionScale(arena)))
   }
-  if (arena.vitals.dead) finishBoss(match, 'pilots')
+  if (isDead(arena.vitals)) finishBoss(match, 'pilots')
 }

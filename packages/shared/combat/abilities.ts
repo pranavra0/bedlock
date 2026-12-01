@@ -3,7 +3,6 @@ import { plus, vec, type Vec3 } from '../movement/math'
 import type { PilotProjectile } from './pilot'
 
 export type ProjectileAbility = AbilityOfKind<'projectile'>
-export type EasyCastAbility = AbilityOfKind<'easyCast'>
 export interface EasyCastTarget { id: string; point: Vec3; availableAt: number }
 export const easyCastPoint = (position: Vec3, height: number) => plus(position, vec(0, height * 0.55))
 export interface AbilityProjectile extends PilotProjectile {
@@ -59,7 +58,6 @@ export const freshCastStats = (): CastStats => ({
 export interface AbilityState {
   slots: [Ability | null, Ability | null, Ability | null, Ability | null]
   readyAt: Partial<Record<Ability, number>>
-  projectiles: AbilityProjectile[]
   projectileSequence: number
   field?: GravityField
   pad?: BouncePad
@@ -76,14 +74,12 @@ export interface AbilityState {
 }
 
 export function freshAbilities(defensiveStarter = false): AbilityState {
-  return { slots: ['kickback', defensiveStarter ? 'mirror' : 'meteor', null, null], readyAt: {}, projectiles: [],
+  return { slots: ['kickback', defensiveStarter ? 'mirror' : 'meteor', null, null], readyAt: {},
     projectileSequence: 0, padReadyAt: {}, mirrorUntil: 0, knockedDownUntil: 0, warps: 0, stats: freshCastStats() }
 }
 
 export function copyAbilities(state: AbilityState): AbilityState {
   return { ...state, slots: [...state.slots], readyAt: { ...state.readyAt },
-    projectiles: state.projectiles.map(projectile => ({ ...projectile, position: { ...projectile.position },
-      direction: { ...projectile.direction }, velocity: projectile.velocity && { ...projectile.velocity }, struck: [...projectile.struck] })),
     padReadyAt: { ...state.padReadyAt },
     pad: state.pad && { ...state.pad, point: { ...state.pad.point }, direction: { ...state.pad.direction }, normal: { ...state.pad.normal } },
     field: state.field && { ...state.field, point: { ...state.field.point } },

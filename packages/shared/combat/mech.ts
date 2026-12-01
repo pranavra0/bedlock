@@ -1,3 +1,6 @@
+import { aimPose } from "./aim"
+import { isDead } from "./rules"
+import { projectilesFor } from './world'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { type Pilot, chestPoint, emitCombat } from './combatant'
 import { combatTargets, traceShot, sweepTarget, canAffect, areaTargetPoint, abilityImpulse } from './hitboxes'
@@ -11,9 +14,9 @@ import { ticks } from './rules'
 const mechCannonShape = new RAPIER.Ball(0.28)
 
 export function mechFire(entity: Pilot, amount: number) {
-  if (entity.role !== 'mech' || entity.vitals.dead) return
+  if (entity.role !== 'mech' || isDead(entity.vitals)) return
   const targets = combatTargets(entity)
-  const aim = entity.aim.rig.pose(entity.movement, entity.movement.position, entity.aim.input, entity.aim.recoil)
+  const aim = aimPose(entity.aim.rig, entity.movement, entity.movement.position, entity.aim.input, entity.aim.recoil)
   const side = unit(vec(-aim.facing.z, 0, aim.facing.x))
   const chest = chestPoint(entity)
   const muzzle = plus(chest, scale(side, 2.5))
@@ -31,10 +34,10 @@ export function mechFire(entity: Pilot, amount: number) {
   let surface = trace.surface
   if (!target) {
     const wall = entity.world.terrain.castShape(origin, upright, heading, mechCannonShape, 0, 48, true,
-      undefined, terrainQueries, entity.movement.collider)
+      undefined, terrainQueries, entity.movement.physics.collider)
     let closest = wall?.time_of_impact ?? 48
     for (const candidate of targets) {
-      if (candidate.height === undefined || candidate.health.dead) continue
+      if (candidate.height === undefined || isDead(candidate.health)) continue
       const impact = sweepTarget(entity, mechCannonShape, origin, heading, candidate, closest)
       if (impact === undefined || impact >= closest) continue
       closest = impact
@@ -51,41 +54,41 @@ export function mechFire(entity: Pilot, amount: number) {
   emitCombat(entity, { type: 'shot', from: origin, to: point, source: entity.id, surface, weapon: 'launcher' })
   if (target && target.height !== undefined) {
     applyDamage(entity, { source: entity.id, target: target.id, point, amount,
-      damageType: 'ballistic', delivery: 'weapon' })
+      delivery: 'weapon' })
   }
 }
 
 export function mechRocket(entity: Pilot, from: Vec3, to: Vec3, duration: number, radius: number, damage: number) {
-  if (entity.role !== 'mech' || entity.vitals.dead) return
+  if (entity.role !== 'mech' || isDead(entity.vitals)) return
   const offset = minus(to, from)
   const range = length(offset)
-  entity.mechRockets.push({ id: ++entity.weapon.arsenal.projectileSequence, position: from, direction: unit(offset),
+  projectilesFor(entity).mech.push({ id: ++entity.weapon.arsenal.projectileSequence, position: from, direction: unit(offset),
     distance: 0, speed: range / duration, range: range * 2.3, radius, damage,
     arc: { from, to, start: entity.world.tick, duration: ticks(duration) } })
 }
 
 export function mechSwing(entity: Pilot, direction: Vec3, range: number) {
-  if (entity.role !== 'mech' || entity.vitals.dead) return
+  if (entity.role !== 'mech' || isDead(entity.vitals)) return
   const from = plus(entity.movement.position, vec(0, entity.movement.height * 0.72))
   emitCombat(entity, { type: 'melee', from, to: plus(from, scale(unit(direction), range)), source: entity.id, heavy: true })
 }
 
 export function mechShockwave(entity: Pilot, point: Vec3, radius: number, amount: number) {
-  if (entity.role === 'mech' && !entity.vitals.dead) mechImpact(entity, point, radius, amount, true)
+  if (entity.role === 'mech' && !isDead(entity.vitals)) mechImpact(entity, point, radius, amount, true)
 }
 
 export function mechImpact(entity: Pilot, point: Vec3, radius: number, amount: number, shockwave = false) {
   emitCombat(entity, { type: 'area', point, radius, authoritative: true })
   for (const target of combatTargets(entity)) {
-    if (target.height === undefined || target.health.dead || !canAffect(entity, target)) continue
+    if (target.height === undefined || isDead(target.health) || !canAffect(entity, target)) continue
     const center = target.mech ? areaTargetPoint(target, point) : target.strikeOrigin
     const distance = length(minus(center, point))
     if (distance >= radius || !visible(entity, point, center)) continue
     const fraction = 1 - distance / radius
     applyDamage(entity, { source: entity.id, target: target.id, point: target.strikeOrigin,
-      amount: amount * (shockwave ? 0.55 + fraction * 0.45 : fraction), damageType: 'ballistic',
+      amount: amount * (shockwave ? 0.55 + fraction * 0.45 : fraction),
       delivery: shockwave ? 'melee' : 'weapon' })
-    if (target.health.dead) continue
+    if (isDead(target.health)) continue
     const away = unit(minus(center, point))
     const push = shockwave ? scale(unit(plus(away, vec(0, 0.42))), 12 * fraction) : scale(away, 7)
     abilityImpulse(target, push, shockwave && fraction > 0.25)

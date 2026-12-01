@@ -1,3 +1,7 @@
+import { plungeLanding } from '../movement/locomotion'
+import { aimPose } from "../combat/aim"
+import { isDead } from "../combat/rules"
+import { projectilesFor } from '../combat/world'
 import { abilityRemaining } from '../combat/casting'
 import { chargingMelee, currentWeapon } from '../combat/weapons'
 import { groundPosition, hasClearPath } from '../combat/terrain'
@@ -84,7 +88,7 @@ export function choosePurchase(bot: BotBrain, arena: Pilot, credits: number): Sh
   if (weapon) return { weapon }
 }
 
-export function equipSlot(bot: BotBrain, arena: Pilot, ability: Ability) {
+function equipSlot(bot: BotBrain, arena: Pilot, ability: Ability) {
   const { slots } = arena.abilities
   if (slots.includes(ability)) return
   const empty = slots.indexOf(null)
@@ -109,7 +113,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     bot.seenWindup = undefined
     bot.revision = arena.life.revision
   }
-  if (tick >= bot.plannedAt && !arena.vitals.dead) {
+  if (tick >= bot.plannedAt && !isDead(arena.vitals)) {
     bot.plannedAt = tick + 9
     planBot(bot, arena, tick, rivals, pickups, supplies, canCollectChips)
   }
@@ -146,14 +150,14 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     bot.boostUntil = Math.max(bot.boostUntil, tick + 26)
   }
   if (arena.abilities.mark || recovering(arena)) {
-    const landing = safeLanding(bot, arena, wish)
+    const landing = safeLanding(arena, wish)
     if (landing) wish = landing
   }
   const boosting = m.rocket.fuel > bot.skill.fuel && (pathBoost || tick < bot.boostUntil || Boolean(arena.abilities.mark))
   const nearbyLoot = pickups.find(loot => loot.id === bot.objective && loot.kind === 'ability'
     && arena.abilities.slots.every(Boolean) && range(at, loot.position) < 1.25)
   const replace = nearbyLoot?.kind === 'ability' ? equipSlot(bot, arena, nearbyLoot.ability) : undefined
-  const cautions = rivals.filter(rival => rival !== arena && !rival.vitals.dead
+  const cautions = rivals.filter(rival => rival !== arena && !isDead(rival.vitals)
     && (chargingMelee(rival) || rival.abilities.rail) && range(origin, torso(rival.movement.position, rival.movement.height)) < 24)
   for (const rival of cautions) {
     const lane = rival.abilities.rail
@@ -173,7 +177,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
         scale(enemy.movement.velocity, distance / pilotAbilities.rail.speed + pilotAbilities.rail.lockTime)) : undefined
   const aimAt = move && move.point ? move.point : railTarget ?? (shootSupply ? capsuleCenter
     : canFight ? torso(target.point, target.height) : undefined)
-  const camera = aimAt ? arena.aim.rig.pose(m, at, arena.aim.input, arena.aim.recoil).origin : origin
+  const camera = aimAt ? aimPose(arena.aim.rig, m, at, arena.aim.input, arena.aim.recoil).origin : origin
   const look = aimAt ? unit(minus(aimAt, camera)) : wish
   const diveAim = move ? move.aim : undefined
   const yaw = diveAim?.yaw ?? (length(flat(look)) > 0
@@ -203,7 +207,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   }
 }
 
-export function safeLanding(bot: BotBrain, arena: Pilot, wish: Vec3) {
+function safeLanding(arena: Pilot, wish: Vec3) {
   const { position, velocity } = arena.movement
   const drift = plus(position, scale(flat(velocity), 0.4))
   if (!arena.abilities.mark && sluiceContains(drift) && groundPosition(arena, drift, 40)) return wish
@@ -215,7 +219,7 @@ export function safeLanding(bot: BotBrain, arena: Pilot, wish: Vec3) {
   })
 }
 
-export function shouldParry(bot: BotBrain, arena: Pilot, enemy: Pilot | undefined, tick: number, distance: number) {
+function shouldParry(bot: BotBrain, arena: Pilot, enemy: Pilot | undefined, tick: number, distance: number) {
   if (bot.meleeStyle === 'off' || bot.meleeStyle === 'light' || !(enemy && chargingMelee(enemy)) || distance > 8) {
     bot.seenWindup = undefined
     return false
@@ -228,7 +232,7 @@ export function shouldParry(bot: BotBrain, arena: Pilot, enemy: Pilot | undefine
   return bot.random() < bot.skill.dodge
 }
 
-export function chooseAbility(bot: BotBrain, arena: Pilot, rivals: readonly Pilot[], wish: Vec3, enemy?: Pilot, supply?: Vec3): { ability: Ability; point?: Vec3; targetId?: string; aim?: { yaw: number; pitch: number } } | undefined {
+function chooseAbility(bot: BotBrain, arena: Pilot, rivals: readonly Pilot[], wish: Vec3, enemy?: Pilot, supply?: Vec3): { ability: Ability; point?: Vec3; targetId?: string; aim?: { yaw: number; pitch: number } } | undefined {
   const { movement: m } = arena
   if (m.rocket.plunge > 0) return
   const ready = (ability: Ability) => arena.abilities.slots.includes(ability) && !abilityRemaining(arena, ability)
@@ -236,7 +240,8 @@ export function chooseAbility(bot: BotBrain, arena: Pilot, rivals: readonly Pilo
   if (ready('mirror')) {
     for (const rival of rivals) {
       if (arena === rival) continue
-      for (const projectile of [...rival.abilities.projectiles, ...rival.weapon.arsenal.projectiles, ...rival.mechRockets]) {
+      const { ability, launcher, mech } = projectilesFor(rival)
+      for (const projectile of [...ability, ...launcher, ...mech]) {
         if (projectile.owner === arena.id) continue
         const offset = minus(center, projectile.position)
         const distance = length(offset)
@@ -250,7 +255,7 @@ export function chooseAbility(bot: BotBrain, arena: Pilot, rivals: readonly Pilo
   if (enemy && target && targetPoint) {
     const distance = range(center, targetPoint)
     if (ready('meteor') && !m.grounded && !m.rocket.recovery && !recovering(arena)) {
-      const aim = meteorAim(bot, arena, target.position)
+      const aim = meteorAim(arena, target.position)
       if (aim) return { ability: 'meteor', aim }
     }
     if (ready('kickback') && distance < 4.8) return { ability: 'kickback', point: targetPoint }
@@ -279,7 +284,7 @@ export function chooseAbility(bot: BotBrain, arena: Pilot, rivals: readonly Pilo
   if (supply && ready('rail') && range(center, supply) < 36) return { ability: 'rail', point: supply }
 }
 
-export function meteorAim(bot: BotBrain, arena: Pilot, target: Vec3) {
+function meteorAim(arena: Pilot, target: Vec3) {
   const movement = arena.movement
   const offset = minus(target, movement.position)
   const distance = length(flat(offset))
@@ -291,7 +296,7 @@ export function meteorAim(bot: BotBrain, arena: Pilot, target: Vec3) {
   let bestPitch: number | undefined
   let nearest = radius * 0.7
   for (const pitch of [0, -0.14, -0.29, -0.43, -0.6, -0.79, -1.15]) {
-    const landing = movement.plungeLanding(directionOf(yaw, pitch))
+    const landing = plungeLanding(movement, directionOf(yaw, pitch))
     if (!landing) continue
     const distance = range(landing, target)
     if (distance < nearest) {
@@ -302,14 +307,14 @@ export function meteorAim(bot: BotBrain, arena: Pilot, target: Vec3) {
   if (bestPitch !== undefined) return { yaw, pitch: bestPitch }
 }
 
-export function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pilot & { seat: number })[], pickups: readonly Loot[], supplies: readonly SupplyState[], canCollectChips: boolean) {
+function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pilot & { seat: number })[], pickups: readonly Loot[], supplies: readonly SupplyState[], canCollectChips: boolean) {
   const { position: at, height, grounded } = arena.movement
   const from = torso(at, height)
   for (const contact of bot.contacts.values()) contact.visible = false
   for (const enemy of rivals) {
     if (arena === enemy) continue
     const point = enemy.movement.position
-    if (enemy.vitals.dead || range(at, point) > 65 || !hasClearPath(arena, from, torso(point, enemy.movement.height))) continue
+    if (isDead(enemy.vitals) || range(at, point) > 65 || !hasClearPath(arena, from, torso(point, enemy.movement.height))) continue
     const recent = bot.contacts.get(enemy.id)
     bot.contacts.set(enemy.id, { id: enemy.id, seat: enemy.seat, point, height: enemy.movement.height, seen: tick,
       first: recent && tick - recent.seen <= 18 ? recent.first : tick, visible: true })

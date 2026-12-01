@@ -1,3 +1,4 @@
+import { resizeVitals } from "../combat/rules"
 import { type Pilot, createPilot } from '../combat/combatant'
 import { BotBrain, createBot } from './bot'
 import { type InputCommand, type ShopRequest, type ShopReply, decodeInput, SPAWN_PITCH, idleInput, encodeInput } from './protocol'
@@ -94,7 +95,7 @@ export function isMatch(world: CombatWorld): world is Match { return world.mode 
 
 export function createMatch(rules = ffaRules, solo?: SoloOptions, round = 1,
   seed = solo?.seed ?? Math.floor(Math.random() * 0x100000000)): Match {
-  const combat = createCombatWorld(sluiceSolids, true)
+  const combat = createCombatWorld(sluiceSolids, { authoritative: true })
   const random = seededRandom(seed)
   const ties = sluiceSeats.map(() => random())
   const match: Match = {
@@ -140,7 +141,8 @@ export function joinMatch(match: Match, id: string, assignedSeat?: number) {
     ![...match.pilots.values()].some(player => player.seat === index))
   if (!sluiceSeats[seat] || match.pilots.has(id) || [...match.pilots.values()].some(player => player.seat === seat)) return false
   const { spawn, yaw } = sluiceSeats[seat]
-  const pilot = createPilot(match, spawn, false, match.seed ^ Math.imul(seat + 1, 0x4e5b361d), {
+  const pilot = createPilot(match, spawn, {
+    seed: match.seed ^ Math.imul(seat + 1, 0x4e5b361d),
     id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, experimentalCombat: match.solo?.experimentalAbilities, defensiveStarter: match.solo?.defensiveStarter,
   })
   const initial = idleInput(pilot.aim.input, pilot.life.revision)
@@ -150,7 +152,7 @@ export function joinMatch(match: Match, id: string, assignedSeat?: number) {
     ack: 0, shops: [], lastShop: 0, replies: [], history: new Map(), currentInput: decodeInput(initial),
   })
   pilot.life.revision = match.round * 65536
-  pilot.vitals.resize(match.rules.baseHealth)
+  resizeVitals(pilot.vitals, match.rules.baseHealth)
   return true
 }
 

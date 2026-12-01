@@ -1,10 +1,11 @@
+import { cameraDistance, createMotor, impulseMovement, restoreMovement, snapshotMovement, MovementMotor } from './motor'
+import { stepMovement, type MovementInput } from './locomotion'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { yardBoxes, pilotRangeSpawn } from '../../content/maps/yard'
 import { pilotMovement } from './pilot'
 import { createStage, type StageBox } from '../physics/stage'
 import { FixedClock } from './clock'
-import { MovementController, type MovementInput } from './controller'
 import { flat, length, vec } from './math'
 
 const forward = vec(0, 0, -1)
@@ -19,13 +20,13 @@ afterEach(() => { worlds.splice(0).forEach(world => world.free()) })
 function setup(boxes = [floor], start = vec(0, 0.035, 0)) {
   const world = createStage(boxes)
   worlds.push(world)
-  const controller = new MovementController(world, start, { ...pilotMovement, rocket: { ...pilotMovement.rocket, slide: true, mantle: true, wallJump: true } })
+  const controller = createMotor(world, start, { ...pilotMovement, rocket: { ...pilotMovement.rocket, slide: true, mantle: true, wallJump: true } })
   advance(controller, 3)
   return controller
 }
 
-function advance(player: MovementController, ticks: number, input: Partial<MovementInput> = {}) {
-  for (let i = 0; i < ticks; i++) player.step({ ...idle, ...input })
+function advance(player: MovementMotor, ticks: number, input: Partial<MovementInput> = {}) {
+  for (let i = 0; i < ticks; i++) stepMovement(player, { ...idle, ...input })
 }
 
 describe('movement playground', () => {
@@ -58,7 +59,7 @@ describe('movement playground', () => {
   it('buffers a jump pressed shortly before landing', () => {
     const world = createStage([floor])
     worlds.push(world)
-    const player = new MovementController(world, vec(0, 0.37, 0))
+    const player = createMotor(world, vec(0, 0.37, 0))
     player.velocity.y = -5
     advance(player, 1, { jump: true })
     expect(player.velocity.y).toBeLessThan(0)
@@ -120,16 +121,16 @@ describe('movement playground', () => {
     advance(player, 10, go)
     advance(player, 1, { ...go, jump: true })
     advance(player, 5)
-    const snapshot = player.getSnapshot()
+    const snapshot = snapshotMovement(player)
     const replayWorld = createStage([floor, ledge])
     worlds.push(replayWorld)
-    const replay = new MovementController(replayWorld, player.position, player.tuning)
-    replay.restoreSnapshot(snapshot)
+    const replay = createMotor(replayWorld, player.position, player.tuning)
+    restoreMovement(replay, snapshot)
     for (let tick = 0; tick < 20; tick++) {
-      player.step({ ...idle, ...go, crouch: tick > 5 })
-      replay.step({ ...idle, ...go, crouch: tick > 5 })
+      stepMovement(player, { ...idle, ...go, crouch: tick > 5 })
+      stepMovement(replay, { ...idle, ...go, crouch: tick > 5 })
     }
-    expect(replay.getSnapshot()).toEqual(player.getSnapshot())
+    expect(snapshotMovement(replay)).toEqual(snapshotMovement(player))
   })
 
   it('stays crouched under a low ceiling, then stands after clearing it', () => {
@@ -144,7 +145,7 @@ describe('movement playground', () => {
 
   it('rejects non-finite movement directions before simulation', () => {
     const player = setup()
-    player.step({
+    stepMovement(player, {
       ...idle,
       wish: vec(Number.NaN, 0, Number.POSITIVE_INFINITY),
       facing: vec(Number.NaN, 0, 0),
@@ -157,8 +158,8 @@ describe('movement playground', () => {
   it('sweeps through high-speed moves and keeps the camera in front of a wall', () => {
     const wall: StageBox = { center: vec(0, 2, -1), size: vec(12, 4, 0.06), tone: 'wall' }
     const player = setup([floor, wall])
-    expect(player.cameraDistance(vec(0, 1.4, 0), forward, 4)).toBeCloseTo(0.77, 2)
-    player.impulse(vec(0, 0, -40))
+    expect(cameraDistance(player, vec(0, 1.4, 0), forward, 4)).toBeCloseTo(0.77, 2)
+    impulseMovement(player, vec(0, 0, -40))
     advance(player, 30, go)
     expect(player.position.z).toBeGreaterThan(-0.65)
   })

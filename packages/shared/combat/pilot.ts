@@ -39,18 +39,16 @@ export interface PilotCombatState {
   secondary?: WeaponSlot<SecondaryWeapon>
   active: 'primary' | 'secondary'
   switchUntil: number
-  projectiles: PilotProjectile[]
   projectileSequence: number
 }
 
 export function freshArsenal(secondary?: SecondaryWeapon): PilotCombatState {
   return { primary: loadedSlot('rifle'), secondary: secondary && loadedSlot(secondary), active: 'primary',
-    switchUntil: 0, projectiles: [], projectileSequence: 0 }
+    switchUntil: 0, projectileSequence: 0 }
 }
 
 export function copyArsenal(state: PilotCombatState): PilotCombatState {
-  return { ...state, primary: { ...state.primary }, secondary: state.secondary && { ...state.secondary },
-    projectiles: state.projectiles.map(rocket => ({ ...rocket, position: { ...rocket.position }, direction: { ...rocket.direction } })) }
+  return { ...state, primary: { ...state.primary }, secondary: state.secondary && { ...state.secondary } }
 }
 
 export function activeSlot(state: PilotCombatState) { return state[state.active] ?? state.primary }

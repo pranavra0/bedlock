@@ -1,9 +1,13 @@
+import { stepPilot, disposeCombatWorld } from '../../packages/shared/combat/world'
+import { impulseMovement, resetMovement } from '../../packages/shared/movement/motor'
+import { aimPose } from "../../packages/shared/combat/aim"
+import { isDead } from "../../packages/shared/combat/rules"
+import { projectilesFor } from '../../packages/shared/combat/world'
 import { disposeMatch, joinMatch, leaveMatch, startSolo, stepMatch, createMatch } from '../../packages/shared/match/world'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
 import { queueInput, queuePurchase } from '../../packages/shared/match/commands'
 import { setReady } from '../../packages/shared/match/round'
 import { abilityRemaining, equipAbility } from '../../packages/shared/combat/casting'
-import { disposePilotWorld, stepPilot } from '../../packages/shared/combat/combatant'
 import { environmentDamage } from '../../packages/shared/combat/damage'
 import { equipSecondary, setSecondary } from '../../packages/shared/combat/weapons'
 import { knockdownAvailableAt, propulsionScale } from '../../packages/shared/combat/status'
@@ -40,13 +44,13 @@ function testMatch(...options: Parameters<typeof createMatch>) {
     execute(killer: string, victim: string) {
       const attacker = this.arena(killer)
       const target = this.arena(victim)
-      attacker.movement.reset(vec(1, 0.018, 13))
-      target.movement.reset(vec(1, 0.018, 11.5))
+      resetMovement(attacker.movement, vec(1, 0.018, 13))
+      resetMovement(target.movement, vec(1, 0.018, 11.5))
       target.vitals.value = 1
       target.life.protectedUntil = 0
       this.act(killer, { meleePressed: true }, vec(0, 0, -1))
       stepMatch(session)
-      expect(target.vitals.dead).toBe(true)
+      expect(isDead(target.vitals)).toBe(true)
     }
   })
 }
@@ -72,11 +76,11 @@ function openSupply(session: TestMatch) {
   expect(supply).toBeDefined()
   const attacker = session.arena('a')
   const ground = minus(supply.position, vec(0, supply.height))
-  attacker.movement.reset(plus(ground, vec(0, 0.018, 3)))
+  resetMovement(attacker.movement, plus(ground, vec(0, 0.018, 3)))
   const victim = session.arena('b')
-  victim.movement.reset(vec(40, 0.018, 40))
+  resetMovement(victim.movement, vec(40, 0.018, 40))
   for (let index = 0; index < 35; index++) {
-    const { origin } = attacker.aim.rig.pose(attacker.movement, attacker.movement.position, attacker.aim.input, attacker.aim.recoil)
+    const { origin } = aimPose(attacker.aim.rig, attacker.movement, attacker.movement.position, attacker.aim.input, attacker.aim.recoil)
     session.act('a', { fire: true }, unit(minus(plus(ground, vec(0, 0.65)), origin)))
     stepMatch(session)
   }
@@ -104,7 +108,7 @@ it('keeps the cargo aboard if a pilot enters the release point during approach',
   const session = match({ supplyInterval: 1, supplyLimit: 1 })
   session.advance(59)
   const inbound = session.self().ffa.deliveries[0]
-  session.arena('a').movement.reset(inbound.release)
+  resetMovement(session.arena('a').movement, inbound.release)
   stepMatch(session)
   const state = session.self().ffa
   expect(state.supplies).toHaveLength(0)
@@ -121,8 +125,8 @@ it('breaks a descending capsule with pilot weapons and awards contested chips on
   expect(chips).toHaveLength(4)
   const location = chips[0].position
   session.arena('a').vitals.value = 45
-  session.arena('a').movement.reset(location)
-  session.arena('b').movement.reset(location)
+  resetMovement(session.arena('a').movement, location)
+  resetMovement(session.arena('b').movement, location)
   stepMatch(session)
   const state = session.self()
   const collected = state.ffa.ranking.reduce((total, entry) => total + entry.chips, 0)
@@ -138,7 +142,7 @@ it('breaks a descending capsule with pilot weapons and awards contested chips on
   const leader = state.ffa.ranking[0]
   const victim = session.arena(leader.id)
   const droppedBefore = state.ffa.pickups.filter(item => item.kind === 'chip').length
-  victim.movement.reset(vec(10, 0.018, 28))
+  resetMovement(victim.movement, vec(10, 0.018, 28))
   environmentDamage(victim, 'fall', 250)
   const after = session.self()
   const retained = leader.chips - Math.ceil(leader.chips / 3)
@@ -164,7 +168,7 @@ it('drops labeled abilities alongside guns and requires a swap command for a ful
   if (!pickup || pickup.kind !== 'ability') throw new Error('Ability pickup missing')
   const loadout = abilityIds.filter(ability => ability !== pickup.ability)
   a.abilities.slots = [loadout[0], loadout[1], loadout[2], loadout[3]]
-  a.movement.reset(pickup.position)
+  resetMovement(a.movement, pickup.position)
   stepMatch(session)
   expect(session.self().ffa.pickups.some(item => item.id === pickup.id)).toBe(true)
   expect(session.act('a', { abilitySlot: 2, replaceAbility: true })).toBe(true)
@@ -191,7 +195,7 @@ it('buys abilities into empty slots during respawn and respects cooldowns, dupli
   expect(a.abilities.slots).toEqual(['kickback', 'meteor', 'rift', null])
   expect(a.weapon.arsenal.secondary?.weapon).toBe('launcher')
   session.advance(14)
-  expect(a.vitals.dead).toBe(false)
+  expect(isDead(a.vitals)).toBe(false)
   expect(a.abilities.slots[2]).toBe('rift')
   expect(abilityRemaining(a, 'rift')).toBeGreaterThan(0)
 })
@@ -237,9 +241,9 @@ it('handles deliberate weapon drops, rejects stale input and preserves an occupi
   const a = session.arena('a')
   const b = session.arena('b')
   equipSecondary(a, 'smg')
-  a.movement.reset(vec(10, 0.018, 13))
+  resetMovement(a.movement, vec(10, 0.018, 13))
   equipSecondary(b, 'shotgun')
-  b.movement.reset(vec(10, 0.018, 13))
+  resetMovement(b.movement, vec(10, 0.018, 13))
   session.act('a', { dropWeapon: true })
   stepMatch(session)
   const dropped = session.self().ffa.pickups[0]
@@ -247,7 +251,7 @@ it('handles deliberate weapon drops, rejects stale input and preserves an occupi
   expect(a.weapon.arsenal.secondary).toBeUndefined()
   expect(b.weapon.arsenal.secondary?.weapon).toBe('shotgun')
   setSecondary(b)
-  b.movement.reset(dropped.position)
+  resetMovement(b.movement, dropped.position)
   stepMatch(session)
   expect(b.weapon.arsenal.secondary?.weapon).toBe('smg')
   const revision = a.life.revision
@@ -270,13 +274,13 @@ it('selects the chip leader even while dead, clears combat, and starts a fresh r
   const opened = openSupply(session)
   const chip = opened.ffa.pickups.find(item => item.kind === 'chip')!
   const a = session.arena('a')
-  a.movement.reset(chip.position)
+  resetMovement(a.movement, chip.position)
   stepMatch(session)
   expect(session.self().ffa.ranking[0].chips).toBeGreaterThan(1)
   equipSecondary(a, 'launcher')
   session.arena('b').life.kills = 99
   environmentDamage(a, 'fall', 250)
-  a.weapon.arsenal.projectiles.push({ id: 50, position: a.movement.position, direction: vec(0, 1), distance: 0 })
+  projectilesFor(a).launcher.push({ id: 50, position: a.movement.position, direction: vec(0, 1), distance: 0 })
   const revision = a.life.revision
   session.advance(41)
   const selecting = session.self()
@@ -343,7 +347,7 @@ it('acknowledges only simulated commands and replays the same pilot snapshots cl
     expect(confirmed.ack).toBe(26)
     expect(confirmed.self).toEqual(snapshotPilot(local))
     expect(confirmed.self.movement.rocket.fuel).toBeLessThan(100)
-  } finally { disposePilotWorld(local) }
+  } finally { disposeCombatWorld(local.world) }
 })
 
 it('rewinds recent target poses and rejects shots into a previous life', () => {
@@ -351,15 +355,15 @@ it('rewinds recent target poses and rejects shots into a previous life', () => {
     const session = match({ supplyInterval: 1000, respawn: 0.02 })
     const a = session.arena('a')
     const b = session.arena('b')
-    a.movement.reset(vec(0, 0.018, 30))
-    b.movement.reset(vec(0.67, 0.018, 23))
+    resetMovement(a.movement, vec(0, 0.018, 30))
+    resetMovement(b.movement, vec(0.67, 0.018, 23))
     stepMatch(session)
     const viewTick = session.tick
     if (respawn) {
       environmentDamage(b, 'fall', 100)
       stepMatch(session)
       b.life.protectedUntil = 0
-    } else b.movement.impulse(vec(35))
+    } else impulseMovement(b.movement, vec(35))
     session.advance(age)
     session.act('a', { fire: true }, vec(0, 0, -1), useRewind ? viewTick : 0)
     stepMatch(session)
@@ -430,15 +434,15 @@ it('prevents friendly damage among pilots and awards boss damage to the assault 
   const a = session.arena('a')
   const b = session.arena('b')
   const c = session.arena('c')
-  b.movement.reset(vec(0, 0.018, 20))
-  c.movement.reset(vec(0, 0.018, 18.5))
+  resetMovement(b.movement, vec(0, 0.018, 20))
+  resetMovement(c.movement, vec(0, 0.018, 18.5))
   c.life.protectedUntil = 0
   session.act('b', { meleePressed: true }, vec(0, 0, -1))
   stepMatch(session)
   expect(c.vitals.value).toBe(100)
 
-  a.movement.reset(vec(0, 0.018, 18))
-  b.movement.reset(vec(0, 0.018, 20))
+  resetMovement(a.movement, vec(0, 0.018, 18))
+  resetMovement(b.movement, vec(0, 0.018, 20))
   a.life.protectedUntil = 0
   session.act('b', { fire: true }, vec(0, 0.15, -1))
   stepMatch(session)
@@ -457,8 +461,8 @@ it('ends on boss timeout or destruction and preserves a disconnected mech as an 
   destroyed.arena('a').life.kills = 7
   destroyed.advance(8)
   destroyed.arena('a').vitals.value = 1
-  destroyed.arena('b').movement.reset(vec(0, 0.018, 20))
-  destroyed.arena('a').movement.reset(vec(0, 0.018, 18.5))
+  resetMovement(destroyed.arena('b').movement, vec(0, 0.018, 20))
+  resetMovement(destroyed.arena('a').movement, vec(0, 0.018, 18.5))
   destroyed.arena('a').life.protectedUntil = 0
   destroyed.act('b', { meleePressed: true }, vec(0, 0, -1))
   stepMatch(destroyed)
@@ -481,9 +485,9 @@ it('respawns pilots during the boss phase and removes a disconnected mech from t
   const pilot = session.arena('b')
   pilot.vitals.value = 20
   environmentDamage(pilot, 'a', 20)
-  expect(pilot.vitals.dead).toBe(true)
+  expect(isDead(pilot.vitals)).toBe(true)
   session.advance(8)
-  expect(pilot.vitals.dead).toBe(false)
+  expect(isDead(pilot.vitals)).toBe(false)
   expect(pilot.role).toBe('pilot')
   expect(pilot.vitals.value).toBe(pilot.vitals.max)
 
@@ -506,11 +510,11 @@ it('lets a full Knockdown team contest the mech and preserves a movement window 
   session.advance(8)
   expect(session.self().ffa.status).toBe('boss')
   mech.life.protectedUntil = 0
-  mech.movement.reset(vec(0, 0.018, 16))
+  resetMovement(mech.movement, vec(0, 0.018, 16))
   for (const [index, id] of pilots.entries()) {
     const arena = session.arena(id)
-    arena.movement.reset(vec(-6 + index * 2, 0.018, 24))
-    const { origin } = arena.aim.rig.pose(arena.movement, arena.movement.position, arena.aim.input, 0)
+    resetMovement(arena.movement, vec(-6 + index * 2, 0.018, 24))
+    const { origin } = aimPose(arena.aim.rig, arena.movement, arena.movement.position, arena.aim.input, 0)
     const direction = unit(minus(vec(0, 3.5, 16), origin))
     session.act(id, { abilitySlot: 2, abilityTarget: 'a' }, direction)
   }

@@ -1,5 +1,8 @@
+import { stepPilot, disposeCombatWorld } from './world'
+import { impulseMovement } from '../movement/motor'
+import { projectilesFor } from './world'
 import { ammoRemaining, chargingMelee, equipSecondary, reloadRemaining } from './weapons'
-import { disposePilotWorld, stepPilot, type Pilot } from './combatant'
+import { type Pilot } from './combatant'
 import { restorePilot, snapshotPilot } from './combat-snapshot'
 import type { ArenaInput } from './combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
@@ -19,11 +22,11 @@ const idle: ArenaInput = {
 }
 
 beforeAll(async () => { await RAPIER.init() })
-afterEach(() => { for (const arena of arenas.splice(0)) disposePilotWorld(arena) })
+afterEach(() => { for (const arena of arenas.splice(0)) disposeCombatWorld(arena.world) })
 
 function pilot(target = vec(0.65, 0, -8), obstacles: StageBox[] = [], start = vec(0, 0.018, 0)) {
-  const world = createCombatWorld([floor, ...obstacles])
-  const arena = spawnPilot(world, start, {}, [{ id: 'target', position: target }], true, 42)
+  const world = createCombatWorld([floor, ...obstacles], { targets: [{ id: 'target', position: target }] })
+  const arena = spawnPilot(world, start, { seed: 42 })
   arenas.push(arena)
   const step = (combat: Partial<ArenaInput['combat']> = {}, count = 1, aim = idle.aim) => {
     for (let index = 0; index < count; index++) stepPilot(arena, { ...idle, aim, combat: { ...idle.combat, ...combat } })
@@ -38,12 +41,12 @@ it('fires from the drone anchor and checks obstruction between pilot and muzzle'
   expect(good.arena.vitals.max).toBe(100)
   expect(good.events()).toContainEqual(expect.objectContaining({ type: 'shot',
     from: droneMuzzle(movement.position, movement.height, idle.movement.facing) }))
-  expect(good.arena.world.dummies[0].health.value).toBeLessThan(100)
+  expect(good.arena.world.dummies.get('target')!.health.value).toBeLessThan(100)
 
   const blocked = pilot(vec(0.65, 0, -8), [{ center: vec(0.51, 1.5, -0.13), size: vec(0.2, 3, 0.65), tone: 'wall' }])
   blocked.step({ fire: true })
   expect(blocked.events()).toContainEqual(expect.objectContaining({ type: 'shot', surface: true }))
-  expect(blocked.arena.world.dummies[0].health.value).toBe(100)
+  expect(blocked.arena.world.dummies.get('target')!.health.value).toBe(100)
 })
 
 it('tracks independent ammunition, cancels reload when switching, and clears a dropped slot', () => {
@@ -70,9 +73,9 @@ it('tracks independent ammunition, cancels reload when switching, and clears a d
 it('sweeps the sword and hits each victim once with a tap or a charged strike', () => {
   const slash = pilot(vec(-0.42, 0, -1.65))
   slash.step({ meleePressed: true })
-  expect(slash.arena.world.dummies[0].health.value).toBe(70)
+  expect(slash.arena.world.dummies.get('target')!.health.value).toBe(70)
   slash.step({ meleePressed: true })
-  expect(slash.arena.world.dummies[0].health.value).toBe(70)
+  expect(slash.arena.world.dummies.get('target')!.health.value).toBe(70)
 
   const heavy = pilot(vec(0.8, 7, -4.2), [], vec(0, 8, 0))
   heavy.step({ meleePressed: true, melee: true })
@@ -82,7 +85,7 @@ it('sweeps the sword and hits each victim once with a tap or a charged strike', 
   expect(heavy.arena.movement.position.z).toBeLessThan(-0.35)
   heavy.step({ melee: true }, 68)
   expect(heavy.events().filter(event => event.type === 'melee' && event.heavy)).toHaveLength(1)
-  expect(heavy.arena.world.dummies[0].health.value).toBe(52)
+  expect(heavy.arena.world.dummies.get('target')!.health.value).toBe(52)
 })
 
 it('sweeps a finite-speed rocket and caps direct damage at 55 including splash', () => {
@@ -91,11 +94,11 @@ it('sweeps a finite-speed rocket and caps direct damage at 55 including splash',
   step({ switchWeapon: true })
   step({}, 12)
   step({ fire: true })
-  expect(arena.weapon.arsenal?.projectiles).toHaveLength(1)
-  expect(arena.world.dummies[0].health.value).toBe(100)
+  expect(projectilesFor(arena).launcher).toHaveLength(1)
+  expect(arena.world.dummies.get('target')!.health.value).toBe(100)
   step({}, 35)
-  expect(arena.weapon.arsenal?.projectiles).toHaveLength(0)
-  expect(arena.world.dummies[0].health.value).toBe(45)
+  expect(projectilesFor(arena).launcher).toHaveLength(0)
+  expect(arena.world.dummies.get('target')!.health.value).toBe(45)
   expect(events().filter(event => event.type === 'area')).toHaveLength(1)
 })
 
@@ -103,19 +106,19 @@ it('connects after a high-speed approach enters reach and retains hit history th
   const start = vec(0, 6, 0)
   const target = vec(0.68, 5.9, -4.8)
   const attack = pilot(target, [], start)
-  attack.arena.movement.impulse(vec(0, 0, -28))
+  impulseMovement(attack.arena.movement, vec(0, 0, -28))
   attack.step({ meleePressed: true })
   expect(attack.arena.movement.velocity.z).toBeLessThan(-20)
-  expect(attack.arena.world.dummies[0].health.value).toBe(100)
+  expect(attack.arena.world.dummies.get('target')!.health.value).toBe(100)
   attack.step({}, 6)
   expect(attack.events().filter(event => event.type === 'melee')).toHaveLength(1)
-  expect(attack.arena.world.dummies[0].health.value).toBe(70)
+  expect(attack.arena.world.dummies.get('target')!.health.value).toBe(70)
 
   const state = snapshotPilot(attack.arena)
   expect(state.swordSwing?.struck).toEqual(['target'])
   restorePilot(attack.arena, state)
   attack.step({}, 4)
-  expect(attack.arena.world.dummies[0].health.value).toBe(70)
+  expect(attack.arena.world.dummies.get('target')!.health.value).toBe(70)
 })
 
 it('buffers a follow-up, uses the movement collider for its lunge, and respects cover for the whole window', () => {
@@ -127,7 +130,7 @@ it('buffers a follow-up, uses the movement collider for its lunge, and respects 
   step({}, ticks(0.3))
   expect(events().filter(event => event.type === 'melee')).toHaveLength(2)
   expect(arena.movement.position.z).toBeGreaterThan(-0.61)
-  expect(arena.world.dummies[0].health.value).toBe(100)
+  expect(arena.world.dummies.get('target')!.health.value).toBe(100)
 })
 
 it('charges a deliberately held lunge after slash recovery, even if the tap buffer expired', () => {

@@ -1,3 +1,5 @@
+import { cameraDistance } from '../../packages/shared/movement/motor'
+import { aimPose } from "../../packages/shared/combat/aim"
 import type { Pilot } from '../../packages/shared/combat/combatant'
 import { MathUtils, PerspectiveCamera, Vector3 } from 'three'
 import { flat, length, type Vec3 } from '../../packages/shared/movement/math'
@@ -21,7 +23,7 @@ export class FollowCamera {
     const facing = facingOf(aim.yaw)
     const anchor = plus(position, vec(0, height * 0.86))
     const direction = unit(vec(-facing.x + Math.cos(aim.yaw) * 0.13, 0.32, -facing.z - Math.sin(aim.yaw) * 0.13))
-    const available = arena.movement.cameraDistance(anchor, direction, 5.2)
+    const available = cameraDistance(arena.movement, anchor, direction, 5.2)
     this.view.position.copy(plus(anchor, scale(direction, available)))
     this.view.lookAt(this.lookAt.copy(anchor).addScaledVector(new Vector3(facing.x, aim.pitch * 0.62, facing.z), 4))
     this.fovToward(this.fov, elapsed)
@@ -41,20 +43,20 @@ export class FollowCamera {
       const facing = facingOf(input.yaw)
       const anchor = plus(position, vec(0, m.height * 0.78, 0))
       const direction = unit(vec(-facing.x + Math.cos(input.yaw) * 0.12, 0.32, -facing.z - Math.sin(input.yaw) * 0.12))
-      const available = arena.movement.cameraDistance(anchor, direction, 11.5)
+      const available = cameraDistance(arena.movement, anchor, direction, 11.5)
       this.view.position.copy(plus(anchor, scale(direction, available)))
       // Aim from the camera along the same ray the server uses for mech attacks.
       // Looking at a fixed point near the mech made the camera's height and boom
       // offset add a large angle that was absent from the weapon trajectory.
-      const aim = arena.aim.rig.pose(m, position, input.sampleAim(), arena.aim.recoil)
+      const aim = aimPose(arena.aim.rig, m, position, input.sampleAim(), arena.aim.recoil)
       this.view.lookAt(this.lookAt.copy(this.view.position).addScaledVector(new Vector3(aim.direction.x,
         aim.direction.y, aim.direction.z), 50))
       this.fovToward(this.fov + Math.min(5, length(flat(m.velocity)) * 0.32), elapsed)
       return aim.direction
     }
-    const aim = arena.aim.rig.pose(m, position, input.sampleAim(), arena.aim.recoil)
+    const aim = aimPose(arena.aim.rig, m, position, input.sampleAim(), arena.aim.recoil)
     this.cameraForward.set(aim.direction.x, aim.direction.y, aim.direction.z)
-    const closer = arena.movement.cameraDistance(aim.origin, this.cameraForward, 0.55 * (1 - arena.aim.rig.ads))
+    const closer = cameraDistance(arena.movement, aim.origin, this.cameraForward, 0.55 * (1 - arena.aim.rig.ads))
     this.view.position.copy(aim.origin).addScaledVector(this.cameraForward, closer)
     this.view.lookAt(this.lookAt.copy(aim.origin).add(this.cameraForward))
 

@@ -1,6 +1,6 @@
+import type { MovementInput } from '../movement/locomotion'
 import type { AimInput } from './aim'
 import type { Ability } from '../../content/abilities/pilot'
-import type { MovementInput } from '../movement/controller'
 import type { Vec3 } from '../movement/math'
 import type { PilotWeapon } from '../../content/weapons/pilot'
 

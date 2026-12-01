@@ -1,3 +1,9 @@
+import { displacementDistance } from '../movement/motor'
+import { plungeLanding, startPlunge } from '../movement/locomotion'
+import { dummyStrikeOrigin, pushDummy } from "./targets"
+import { aimPose } from "./aim"
+import { isDead } from "./rules"
+import { projectilesFor } from './world'
 import { allowDamage } from '../match/round'
 import { type Pilot, chestPoint, emitCombat, otherPilots } from './combatant'
 import {
@@ -29,7 +35,7 @@ import { applyDamage } from './damage'
 
 export function mirrorBarrier(entity: Pilot): MirrorBarrier | undefined {
   const until = entity.abilities.mirrorUntil
-  if (entity.vitals.dead || entity.world.tick >= until) return
+  if (isDead(entity.vitals) || entity.world.tick >= until) return
   const direction = directionOf(entity.aim.input.yaw, entity.aim.input.pitch)
   return { until, direction, point: plus(chestPoint(entity), scale(direction, pilotAbilities.mirror.offset)) }
 }
@@ -52,7 +58,7 @@ export function abilityCue(entity: Pilot, ability: Ability, cue: Extract<CombatE
 }
 
 function abilityAim(entity: Pilot, range: number, aim: AimInput, from: Vec3, aimAtTarget: boolean) {
-  const { origin, direction } = entity.aim.rig.pose(entity.movement, entity.movement.position, aim, 0)
+  const { origin, direction } = aimPose(entity.aim.rig, entity.movement, entity.movement.position, aim, 0)
   const point = traceShot(entity, origin, direction, range + length(minus(origin, from)), aimAtTarget ? combatTargets(entity) : []).point
   const offset = minus(point, from)
   return dot(offset, direction) > cut ? unit(offset) : direction
@@ -61,7 +67,7 @@ function abilityAim(entity: Pilot, range: number, aim: AimInput, from: Vec3, aim
 function targetSolution(entity: Pilot, candidates: readonly EasyCastTarget[], aim: AimInput, requestedId?: string) {
   const { range, halfAngle } = pilotAbilities.knockdown
   const from = chestPoint(entity)
-  const { origin, direction } = entity.aim.rig.pose(entity.movement, entity.movement.position, aim, 0)
+  const { origin, direction } = aimPose(entity.aim.rig, entity.movement, entity.movement.position, aim, 0)
   let best: { target: EasyCastTarget; reason?: CastRejection } | undefined
   let bestScore = -Infinity
   for (const target of candidates) {
@@ -83,7 +89,7 @@ function targetSolution(entity: Pilot, candidates: readonly EasyCastTarget[], ai
 function easyCastTargets(entity: Pilot) {
   const peers = otherPilots(entity)
   return [...practiceEasyCastTargets(entity), ...entity.world.remoteTargets, ...peers
-    .filter(peer => !peer.vitals.dead && allowDamage(entity.world, entity.id, peer.id))
+    .filter(peer => !isDead(peer.vitals) && allowDamage(entity.world, entity.id, peer.id))
     .map(peer => ({ id: peer.id, point: easyCastPoint(peer.movement.position, peer.movement.height),
       availableAt: knockdownAvailableAt(peer) }))]
 }
@@ -170,7 +176,7 @@ export function solveCast(entity: Pilot, ability: Ability, aim: AimInput = entit
     case 'pad': {
       result.direction = abilityAim(entity, definition.range, aim, from, false)
       const hit = entity.world.terrain.castRayAndGetNormal(new RAPIER.Ray(from, result.direction), definition.range, true,
-        undefined, terrainQueries, entity.movement.collider)
+        undefined, terrainQueries, entity.movement.physics.collider)
       result.to = plus(from, scale(result.direction, hit?.timeOfImpact ?? definition.range))
       result.radius = definition.radius
       if (!hit) result.reason = 'No placement surface'
@@ -186,7 +192,7 @@ export function solveCast(entity: Pilot, ability: Ability, aim: AimInput = entit
     case 'field': {
       result.direction = abilityAim(entity, definition.range, aim, from, false)
       const hit = entity.world.terrain.castRayAndGetNormal(new RAPIER.Ray(from, result.direction), definition.range, true,
-        undefined, terrainQueries, entity.movement.collider)
+        undefined, terrainQueries, entity.movement.physics.collider)
       const distance = hit?.timeOfImpact ?? definition.range
       result.to = plus(from, scale(result.direction, distance))
       if (hit) result.to = plus(result.to, scale(hit.normal, 0.12))
@@ -195,7 +201,7 @@ export function solveCast(entity: Pilot, ability: Ability, aim: AimInput = entit
       break
     }
     case 'dash': {
-      const distance = m.displacementDistance(direction, definition.range)
+      const distance = displacementDistance(m, direction, definition.range)
       result.to = plus(from, scale(direction, distance))
       result.blocked = distance < definition.range
       if (m.grounded) result.reason = 'Airborne only'
@@ -203,7 +209,7 @@ export function solveCast(entity: Pilot, ability: Ability, aim: AimInput = entit
       break
     }
     case 'plunge': {
-      const landing = m.plungeLanding(direction)
+      const landing = plungeLanding(m, direction)
       result.to = landing ?? plus(from, scale(direction, m.tuning.rocket.plungeForwardSpeed * m.tuning.rocket.plungeSeconds))
       result.radius = definition.radius
       if (landing) result.damage = meteorDamage(m.position.y - landing.y)
@@ -272,7 +278,7 @@ export function resolveAbilities(entity: Pilot, input: CombatInput) {
       const mark = { source: entity.id, revision: entity.life.revision, at: entity.world.tick + ticks(definition.delay) }
       if (peer) peer.abilities.mark = mark
       else {
-        const dummy = entity.world.dummies.find(target => target.id === id)
+        const dummy = entity.world.dummies.get(id)
         if (dummy) dummy.mark = mark
       }
       abilityCue(entity, ability, 'marked', to, { duration: definition.delay })
@@ -297,7 +303,7 @@ export function resolveAbilities(entity: Pilot, input: CombatInput) {
       abilityCue(entity, ability, 'cast', from, { to, duration: definition.duration })
       break
     case 'plunge':
-      entity.movement.startPlunge(direction)
+      startPlunge(entity.movement, direction)
       state.landing = to
       abilityCue(entity, ability, 'cast', from, { to, radius: definition.radius })
       break
@@ -309,7 +315,7 @@ export function resolveAbilities(entity: Pilot, input: CombatInput) {
 export function advanceMark(entity: Pilot) {
   const { knockdown } = pilotAbilities
   const pending = (mark: KnockdownMark, source: Pilot, point: Vec3) => {
-    if (source.vitals.dead || source.life.revision !== mark.revision) return false
+    if (isDead(source.vitals) || source.life.revision !== mark.revision) return false
     const exposed = visible(source, chestPoint(source), point)
     if (exposed) mark.hiddenSince = undefined
     else {
@@ -333,10 +339,10 @@ export function advanceMark(entity: Pilot) {
       applyKnockdown(entity)
     }
   }
-  for (const dummy of entity.world.dummies) {
+  for (const dummy of entity.world.dummies.values()) {
     const mark = dummy.mark
     if (!mark) continue
-    if (dummy.health.dead || !pending(mark, entity, dummy.strikeOrigin)) {
+    if (isDead(dummy.health) || !pending(mark, entity, dummyStrikeOrigin(dummy))) {
       dummy.mark = undefined
       entity.abilities.stats.misses++
     } else if (entity.world.tick >= mark.at) {
@@ -344,9 +350,9 @@ export function advanceMark(entity: Pilot) {
       dummy.knockedDownUntil = entity.world.tick + ticks(launchTuning.resistance)
       const airborne = !groundPosition(entity, dummy.position, 0.5)
       dummy.velocity = scale(flat(dummy.velocity), 0.22)
-      if (airborne) dummy.knockback(vec(0, -knockdown.strength))
+      if (airborne) pushDummy(dummy, vec(0, -knockdown.strength))
       entity.abilities.stats.hits++
-      abilityCue(entity, 'knockdown', 'knockdown', dummy.strikeOrigin)
+      abilityCue(entity, 'knockdown', 'knockdown', dummyStrikeOrigin(dummy))
     }
   }
 }
@@ -374,7 +380,7 @@ function applyKnockdown(entity: Pilot) {
 
 function launchAbility(entity: Pilot, ability: ProjectileAbility, point: Vec3, direction: Vec3) {
   const state = entity.abilities
-  state.projectiles.push({ id: ++state.projectileSequence, position: point, direction, ability,
+  projectilesFor(entity).ability.push({ id: ++state.projectileSequence, position: point, direction, ability,
     distance: 0, owner: entity.id, struck: [],
     ...(ability === 'bankShot' && { velocity: scale(direction, pilotAbilities.bankShot.speed) }) })
   abilityCue(entity, ability, 'cast', point, { to: plus(point, scale(direction, 0.7)) })
@@ -386,7 +392,7 @@ function abilityArea(entity: Pilot, ability: AbilityOfKind<'impulse' | 'plunge'>
   abilityCue(entity, ability, kind === 'plunge' ? 'impact' : 'cast', point, { radius, to: direction && plus(point, scale(direction, radius)) })
   let hits = 0
   for (const target of combatTargets(entity)) {
-    if (target.health.dead || !canAffect(entity, target)) continue
+    if (isDead(target.health) || !canAffect(entity, target)) continue
     const center = areaTargetPoint(target, point)
     const offset = minus(center, point)
     const distance = length(offset)
@@ -397,8 +403,8 @@ function abilityArea(entity: Pilot, ability: AbilityOfKind<'impulse' | 'plunge'>
     const away = unit(flat(offset))
     if (kind === 'plunge') {
       applyDamage(entity, { source: entity.id, target: target.id, point: center, amount: damage ?? definition.damage,
-        damageType: 'true', delivery: 'ability' })
-      if (!target.health.dead) abilityImpulse(target, plus(scale(away, 3), vec(0, definition.lift)), true)
+        delivery: 'ability' })
+      if (!isDead(target.health)) abilityImpulse(target, plus(scale(away, 3), vec(0, definition.lift)), true)
     } else {
       abilityImpulse(target, scale(unit(plus(away, vec(0, 0.36))), definition.strength), true)
       abilityCue(entity, ability, 'impact', center)

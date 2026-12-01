@@ -1,3 +1,4 @@
+import { isDead } from "../combat/rules"
 import type { CombatPose } from '../combat/hitboxes'
 import type { Pilot } from '../combat/combatant'
 import { vec, plus, scale, minus } from '../movement/math'
@@ -24,7 +25,7 @@ export function queueInput(match: Match, id: string, message: unknown) {
   const player = match.pilots.get(id)
   const command = validateInput(message)
   if (!canPlay(match) || !player || !command || command.sequence <= player.lastSequence || player.queue.length >= inputLimit
-    || command.revision !== player.life.revision || player.vitals.dead) return false
+    || command.revision !== player.life.revision || isDead(player.vitals)) return false
   player.lastSequence = command.sequence
   player.queue.push(command)
   return true
@@ -33,7 +34,7 @@ export function queueInput(match: Match, id: string, message: unknown) {
 export function queuePurchase(match: Match, id: string, message: unknown) {
   const player = match.pilots.get(id)
   const request = validateShop(message)
-  if (!canPlay(match) || !player || !player.vitals.dead || !request || request.revision !== player.life.revision
+  if (!canPlay(match) || !player || !isDead(player.vitals) || !request || request.revision !== player.life.revision
     || request.id <= player.lastShop || player.shops.length >= shopLimit) return false
   player.lastShop = request.id
   player.shops.push(request)

@@ -1,7 +1,9 @@
+import { stepPilot, disposeCombatWorld } from '../../packages/shared/combat/world'
+import { isDead } from "../../packages/shared/combat/rules"
 import { createMatch, disposeMatch, startPracticeBattle, startSolo, stepMatch, type Match } from '../../packages/shared/match/world'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
 import { queueInput, queuePurchase } from '../../packages/shared/match/commands'
-import { disposePilotWorld, stepPilot, type Pilot } from '../../packages/shared/combat/combatant'
+import { type Pilot } from '../../packages/shared/combat/combatant'
 import { restorePilot } from '../../packages/shared/combat/combat-snapshot'
 import type { ArenaInput, CombatEvent, CombatEventRecord } from '../../packages/shared/combat/combat-input'
 import type { Room } from '@colyseus/sdk'
@@ -71,7 +73,7 @@ export class MatchConnection {
     room.onLeave(() => {
       window.clearTimeout(this.startupTimer)
       this.handlers.closed()
-      if (this.arena) disposePilotWorld(this.arena)
+      if (this.arena) disposeCombatWorld(this.arena.world)
       this.arena = undefined
       this.cancelShops()
     })
@@ -124,7 +126,7 @@ export class MatchConnection {
     if (this.room) return this.room.leave()
     if (this.local) disposeMatch(this.local)
     this.local = undefined
-    if (this.arena) disposePilotWorld(this.arena)
+    if (this.arena) disposeCombatWorld(this.arena.world)
     this.arena = undefined
     this.cancelShops()
   }
@@ -142,7 +144,7 @@ export class MatchConnection {
     }
     const canStep = this.ffa?.status === 'live' || this.ffa?.status === 'boss'
     if (!this.arena || !canStep || this.local && this.local.status !== 'live' && this.local.status !== 'boss') return
-    if (!this.arena.vitals.dead) {
+    if (!isDead(this.arena.vitals)) {
       const command = encodeInput(++this.sequence, this.operators.length > 1 ? this.viewTick : 0, input, active, this.arena.life.revision)
       this.pending.push(command)
       if (this.pending.length > 120) this.pending.shift()
@@ -162,7 +164,7 @@ export class MatchConnection {
   }
 
   shop(item: ShopItem): Promise<boolean> {
-    if (!this.arena?.vitals.dead || this.ffa?.status !== 'live') return Promise.resolve(false)
+    if (!this.arena || !isDead(this.arena.vitals) || this.ffa?.status !== 'live') return Promise.resolve(false)
     const request = { id: ++this.shopSequence, ...item, revision: this.arena.life.revision }
     if (this.local && !queuePurchase(this.local, this.id, request)) return Promise.resolve(false)
     return new Promise(resolve => {
@@ -268,7 +270,7 @@ export class MatchConnection {
     while (this.pending.length && this.pending[0].sequence <= snapshot.ack) this.pending.shift()
     this.replaying = true
     const round = this.ffa
-    if ((round.status === 'live' || round.status === 'boss') && !this.arena.vitals.dead) {
+    if ((round.status === 'live' || round.status === 'boss') && !isDead(this.arena.vitals)) {
       for (const command of this.pending) {
         if (command.revision === this.arena.life.revision) this.predict(command)
       }

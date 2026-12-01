@@ -1,8 +1,9 @@
+import { createMotor, resetMovement, restoreMovement, snapshotMovement, MovementMotor } from './motor'
+import { startPlunge, stepMovement, swordBrake, type MovementInput } from './locomotion'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { yardBoxes } from '../../content/maps/yard'
 import { createStage } from '../physics/stage'
-import { MovementController, type MovementInput } from './controller'
 import { flat, length, vec } from './math'
 import { pilotMovement } from './pilot'
 
@@ -16,11 +17,11 @@ afterEach(() => { for (const world of worlds.splice(0)) world.free() })
 function pilot(position = vec(5, 0.018, 36)) {
   const world = createStage(yardBoxes)
   worlds.push(world)
-  return new MovementController(world, position, pilotMovement)
+  return createMotor(world, position, pilotMovement)
 }
 
-function step(controller: MovementController, count: number, change: Partial<MovementInput> = {}) {
-  for (let tick = 0; tick < count; tick++) controller.step({ ...idle, ...change })
+function step(controller: MovementMotor, count: number, change: Partial<MovementInput> = {}) {
+  for (let tick = 0; tick < count; tick++) stepMovement(controller, { ...idle, ...change })
 }
 
 it('runs at eight meters per second and jumps about two meters without dash or a second jump', () => {
@@ -51,7 +52,7 @@ it('drains on accepted ticks, waits before refueling, and rearms after release',
   step(controller, 1)
   step(controller, 1, { boost: true, wish: vec(0, 0, 1) })
   expect(controller.rocket?.boosting).toBe(true)
-  controller.reset(vec(0, 0.018, 24))
+  resetMovement(controller, vec(0, 0.018, 24))
   expect(controller.rocket).toMatchObject({ boosting: false, fuel: 100, plunge: 0 })
 })
 
@@ -81,18 +82,18 @@ it('replays fuel, sword brake and plunge state through the same fixed ticks', ()
   const original = pilot(vec(0, 12, 28))
   step(original, 24, { wish: forward, boost: true })
   const speed = length(original.velocity)
-  original.swordBrake()
+  swordBrake(original)
   expect(length(original.velocity)).toBeCloseTo(speed * pilotMovement.rocket.swordBrake)
-  original.swordBrake()
+  swordBrake(original)
   expect(length(original.velocity)).toBeCloseTo(speed * pilotMovement.rocket.swordBrake)
-  expect(original.startPlunge(vec(0, -1))).toBe(true)
+  expect(startPlunge(original, vec(0, -1))).toBe(true)
   const replay = pilot()
-  replay.restoreSnapshot(original.getSnapshot())
+  restoreMovement(replay, snapshotMovement(original))
   let impacts = 0
   for (let tick = 0; tick < 72; tick++) {
     step(original, 1, { boost: true })
     step(replay, 1, { boost: true })
-    expect(original.getSnapshot()).toEqual(replay.getSnapshot())
+    expect(snapshotMovement(original)).toEqual(snapshotMovement(replay))
     if (original.plunged) {
       impacts++
       expect(original.grounded).toBe(true)

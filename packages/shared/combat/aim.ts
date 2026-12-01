@@ -1,4 +1,4 @@
-import type { MovementController } from '../movement/controller'
+import { cameraDistance, type MovementMotor } from '../movement/motor'
 import { minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { TICK } from '../movement/tuning'
 import { clamp } from './rules'
@@ -22,58 +22,41 @@ const damp = (from: number, to: number, rate: number) => to + (from - to) * Math
 
 export interface AimState { ads: number; shoulder: number; height: number; distance: number }
 
-export class AimRig {
-  ads = 0
-  private shoulder = 0.72
-  private height = 1.43
-  private distance = 4.8
+export function createAimRig(shoulder = 1): AimState {
+  return { ads: 0, shoulder: 0.72 * shoulder, height: 1.43, distance: 4.8 }
+}
 
-  snapshot(): AimState {
-    return { ads: this.ads, shoulder: this.shoulder, height: this.height, distance: this.distance }
-  }
+export function resetAim(rig: AimState, shoulder = 1) {
+  Object.assign(rig, createAimRig(shoulder))
+}
 
-  restore(state: AimState) {
-    this.ads = state.ads
-    this.shoulder = state.shoulder
-    this.height = state.height
-    this.distance = state.distance
-  }
+export function stepAim(rig: AimState, movement: MovementMotor, input: AimInput, recoil: number) {
+  rig.ads = damp(rig.ads, Number(input.ads), 12)
+  rig.shoulder = damp(rig.shoulder, input.shoulder * (0.72 - rig.ads * 0.15), 14)
+  rig.height = damp(rig.height, movement.height * (0.83 - rig.ads * 0.15), 16)
+  const pose = cameraBoom(rig, movement.position, input, recoil, movement.height)
+  const available = cameraDistance(movement, pose.anchor, pose.axis, pose.desired)
+  rig.distance = Math.min(available, damp(rig.distance, pose.desired, 11))
+}
 
-  reset(shoulder = 1) {
-    this.ads = 0
-    this.shoulder = 0.72 * shoulder
-    this.height = 1.43
-    this.distance = 4.8
-  }
+export function aimPose(rig: AimState, movement: MovementMotor, position: Vec3, input: AimInput, recoil: number) {
+  const { anchor, axis, desired, direction } = cameraBoom(rig, position, input, recoil, movement.height)
+  const distance = Math.min(rig.distance, cameraDistance(movement, anchor, axis, desired))
+  const thirdPerson = plus(anchor, scale(axis, distance))
+  const facing = facingOf(input.yaw)
+  const firstPersonDistance = Math.max(0, cameraDistance(movement, anchor, facing, 0.9) - 0.04)
+  const firstPerson = plus(anchor, scale(facing, firstPersonDistance))
+  const origin = plus(thirdPerson, scale(minus(firstPerson, thirdPerson), rig.ads))
+  return { origin, direction, facing }
+}
 
-  step(movement: MovementController, input: AimInput, recoil: number) {
-    this.ads = damp(this.ads, Number(input.ads), 12)
-    this.shoulder = damp(this.shoulder, input.shoulder * (0.72 - this.ads * 0.15), 14)
-    this.height = damp(this.height, movement.height * (0.83 - this.ads * 0.15), 16)
-    const pose = this.boom(movement.position, input, recoil, movement.height)
-    const available = movement.cameraDistance(pose.anchor, pose.axis, pose.desired)
-    this.distance = Math.min(available, damp(this.distance, pose.desired, 11))
-  }
-
-  pose(movement: MovementController, position: Vec3, input: AimInput, recoil: number) {
-    const { anchor, axis, desired, direction } = this.boom(position, input, recoil, movement.height)
-    const distance = Math.min(this.distance, movement.cameraDistance(anchor, axis, desired))
-    const thirdPerson = plus(anchor, scale(axis, distance))
-    const facing = facingOf(input.yaw)
-    const firstPersonDistance = Math.max(0, movement.cameraDistance(anchor, facing, 0.9) - 0.04)
-    const firstPerson = plus(anchor, scale(facing, firstPersonDistance))
-    const origin = plus(thirdPerson, scale(minus(firstPerson, thirdPerson), this.ads))
-    return { origin, direction, facing }
-  }
-
-  private boom(position: Vec3, { yaw, pitch }: AimInput, recoil: number, height: number) {
-    const corrected = clamp(pitch + recoil, -1.25, 1.18)
-    const direction = directionOf(yaw, corrected)
-    const anchor = plus(position, vec(0, Math.min(this.height, height - 0.12)))
-    const boom = plus(vec(Math.cos(yaw) * this.shoulder, 0.24, -Math.sin(yaw) * this.shoulder),
-      scale(direction, -5.2))
-    // Keep the shoulder camera at its normal boom length; pose() blends to the gunbot view.
-    const desired = 5.2
-    return { anchor, axis: unit(boom), desired, direction }
-  }
+function cameraBoom(rig: AimState, position: Vec3, { yaw, pitch }: AimInput, recoil: number, height: number) {
+  const corrected = clamp(pitch + recoil, -1.25, 1.18)
+  const direction = directionOf(yaw, corrected)
+  const anchor = plus(position, vec(0, Math.min(rig.height, height - 0.12)))
+  const boom = plus(vec(Math.cos(yaw) * rig.shoulder, 0.24, -Math.sin(yaw) * rig.shoulder),
+    scale(direction, -5.2))
+  // Keep the shoulder camera at its normal boom length; pose() blends to the gunbot view.
+  const desired = 5.2
+  return { anchor, axis: unit(boom), desired, direction }
 }
