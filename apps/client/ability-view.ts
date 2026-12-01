@@ -1,17 +1,28 @@
-import { isDead } from "../../packages/shared/combat/rules"
-import { projectilesFor } from '../../packages/shared/combat/world'
-import { distanceToTerrain } from '../../packages/shared/combat/terrain'
-import { guarding, recovering } from '../../packages/shared/combat/status'
-import { mirrorBarrier, railEndpoint } from '../../packages/shared/combat/casting'
+import { isDead, ticks } from '../../packages/shared/combat/rules'
+import { distanceToTerrain } from '../../packages/shared/physics/stage'
+import { railEndpoint } from '../../packages/shared/combat/casting'
 import type { Pilot } from '../../packages/shared/combat/combatant'
-import { BoxGeometry, BufferAttribute, BufferGeometry, CircleGeometry, CylinderGeometry, DoubleSide, Group, IcosahedronGeometry,
-  LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, RingGeometry, Vector3,
-  type Scene } from 'three'
+import {
+  BoxGeometry,
+  BufferAttribute,
+  BufferGeometry,
+  CircleGeometry,
+  CylinderGeometry,
+  DoubleSide,
+  Group,
+  IcosahedronGeometry,
+  LineBasicMaterial,
+  LineSegments,
+  Mesh,
+  MeshBasicMaterial,
+  RingGeometry,
+  Vector3,
+  type Scene,
+} from 'three'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import { parryTuning } from '../../packages/shared/combat/recovery'
-import { ticks } from '../../packages/shared/combat/rules'
-import type { AbilityProjectile, BouncePad, CastSolution, GravityField, KnockdownMark, MirrorBarrier, RailCharge } from '../../packages/shared/combat/abilities'
-import type { OperatorState } from '../../packages/shared/match/protocol'
+import type { AbilityProjectile, BouncePad, CastSolution, MirrorBarrier, RailCharge } from '../../packages/shared/combat/abilities'
+import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import { length, minus, plus, scale, vec, type Vec3 } from '../../packages/shared/movement/math'
 
 const unitZ = new Vector3(0, 0, 1)
@@ -61,7 +72,7 @@ export class AbilityView {
     scene.add(this.previewRoot)
   }
 
-  update(arena: Pilot, rendered: Vec3, actors: readonly OperatorState[], now: number, viewTick: number) {
+  update(arena: Pilot, local: PilotViewState, peers: readonly PilotViewState[], now: number, viewTick: number) {
     let projectiles = 0
     let wells = 0
     let mirrors = 0
@@ -72,30 +83,22 @@ export class AbilityView {
     let trails = 0
     let landings = 0
     let pads = 0
-    const priorityRail = actors.filter(actor => actor.rail).reduce<OperatorState | undefined>((closest, actor) =>
-      !closest || length(minus(actor.position, rendered)) < length(minus(closest.position, rendered)) ? actor : closest, undefined)
-    const draw = (actor: { position: Vec3; height: number; abilities?: readonly Omit<AbilityProjectile, 'struck'>[];
-      gravity?: GravityField; pad?: BouncePad; rail?: RailCharge; mirror?: MirrorBarrier; mark?: KnockdownMark; plunging?: boolean;
-      guarding?: boolean; recovering?: boolean; landing?: Vec3; aim?: { yaw: number }; tick: number; velocity?: Vec3 }) => {
+    const priorityRail = peers.filter(actor => actor.rail).reduce<PilotViewState | undefined>((closest, actor) =>
+      !closest || length(minus(actor.position, local.position)) < length(minus(closest.position, local.position)) ? actor : closest, undefined)
+    const draw = (actor: PilotViewState, tick: number) => {
       for (const projectile of actor.abilities ?? []) this.drawProjectile(projectiles++, projectile)
       if (actor.pad) this.drawPad(pads++, actor.pad)
       if (actor.gravity) this.drawWell(wells++, actor.gravity.point, now)
       if (actor.mirror) this.drawMirror(mirrors++, actor.mirror, now)
-      if (actor.mark) this.drawAnchor(anchors++, actor.position, actor.height, now, actor.mark.at - actor.tick)
-      if (actor.recovering && actor.velocity && length(actor.velocity) > 5) this.drawTrail(trails++, actor.position, actor.height, actor.velocity)
-      if (actor.guarding && actor.aim) this.drawGuard(guards++, actor.position, actor.height, actor.aim.yaw)
+      if (actor.mark) this.drawAnchor(anchors++, actor.position, actor.height, now, actor.mark.at - tick)
+      if (actor.recovering && length(actor.velocity) > 5) this.drawTrail(trails++, actor.position, actor.height, actor.velocity)
+      if (actor.guarding) this.drawGuard(guards++, actor.position, actor.height, actor.aim.yaw)
       if (actor.landing) this.drawLanding(landings++, actor.landing)
       if (actor.plunging) this.drawMeteor(meteors++, actor.position, now)
-      if (actor.rail) this.drawRail(rails++, arena, actor.rail, now, actor.tick >= actor.rail.lockAt && (actor.rail === arena.abilities.rail || actor.rail === priorityRail?.rail))
+      if (actor.rail) this.drawRail(rails++, arena, actor.rail, now, tick >= actor.rail.lockAt && (actor.rail === arena.abilities.rail || actor.rail === priorityRail?.rail))
     }
-    const mirror = mirrorBarrier(arena)
-    draw({ position: rendered, height: arena.movement.height,
-      abilities: projectilesFor(arena).ability, gravity: arena.abilities.field, pad: arena.abilities.pad,
-      mirror: mirror && { ...mirror, point: plus(mirror.point, minus(rendered, arena.movement.position)) },
-      rail: isDead(arena.vitals) ? undefined : arena.abilities.rail, mark: arena.abilities.mark,
-      guarding: guarding(arena), recovering: recovering(arena), velocity: arena.movement.velocity, aim: arena.aim.input, tick: arena.world.tick, landing: arena.abilities.landing,
-      plunging: !isDead(arena.vitals) && arena.movement.rocket.plunge > 0 })
-    for (const actor of actors) draw({ ...actor, tick: viewTick })
+    draw({ ...local, plunging: local.health > 0 && local.plunging }, arena.world.tick)
+    for (const actor of peers) draw(actor, viewTick)
     for (const target of arena.world.dummies.values()) {
       if (!isDead(target.health) && target.mark) this.drawAnchor(anchors++, target.position, 1.72, now, target.mark.at - arena.world.tick)
     }
@@ -321,7 +324,7 @@ export class AbilityView {
         const ray = axis.clone().multiplyScalar(Math.cos(arc))
           .addScaledVector(side, Math.sin(arc) * Math.cos(angle))
           .addScaledVector(up, Math.sin(arc) * Math.sin(angle))
-        return plus(from, scale(ray, distanceToTerrain(arena, from, ray, reach)))
+        return plus(from, scale(ray, distanceToTerrain(arena.world.terrain, from, ray, reach)))
       }
       for (let i = 0; i < 24; i++) {
         const angle = i * Math.PI / 12

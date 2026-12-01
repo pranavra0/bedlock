@@ -1,15 +1,14 @@
-import { isDead } from "./rules"
+import { stageRay, upright } from '../physics/stage'
+import { isDead, type Vitals, clamp } from './rules'
 import { allowDamage } from '../match/round'
 import { isMatch } from '../match/world'
 import { rewindPose } from '../match/commands'
 import { type Vec3, vec, plus } from '../movement/math'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { type Vitals, clamp } from './rules'
 import { type Pilot, otherPilots } from './combatant'
-import { receiveImpulse } from './status'
-import { upright, targetZones, targetHitboxes, dummyStrikeOrigin, pushDummy, type Dummy } from './targets'
-import { still } from './terrain'
-import { terrainQueries } from '../physics/stage'
+import { receiveImpulse } from './motion'
+import { targetZones, targetHitboxes, dummyStrikeOrigin, pushDummy, type Dummy } from './practice'
+const still = vec()
 
 interface Trace {
   point: Vec3
@@ -124,7 +123,7 @@ export function castPlayer(entity: Pilot, ray: RAPIER.Ray, { position, height }:
 
 export function traceShot(entity: Pilot, origin: Vec3, direction: Vec3, range: number, targets: readonly CombatTarget[], ignore?: string): Trace {
   const ray = new RAPIER.Ray(origin, direction)
-  const wall = entity.world.terrain.castRay(ray, range, true, undefined, terrainQueries, entity.movement.physics.collider)
+  const wall = stageRay(entity.world.terrain, ray, range)
   let distance = wall?.timeOfImpact ?? range
   let hit: CombatTarget | undefined
   let headshot = false

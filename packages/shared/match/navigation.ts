@@ -1,4 +1,4 @@
-import { hasClearPath } from '../combat/terrain'
+import { hasClearPath } from '../physics/stage'
 import type { Pilot } from '../combat/combatant'
 import { sluiceNavigation } from '../../content/maps/sluice'
 import type { Move, NavigationNode } from '../../content/maps/navigation'
@@ -10,7 +10,7 @@ const distance = (a: Vec3, b: Vec3) => length(minus(a, b))
 const footLine = vec(0, 0.6)
 
 export function hasFloor(arena: Pilot, position: Vec3) {
-  return !hasClearPath(arena, plus(position, vec(0, 0.35)), plus(position, vec(0, -0.85)))
+  return !hasClearPath(arena.world.terrain, plus(position, vec(0, 0.35)), plus(position, vec(0, -0.85)))
 }
 
 export function clearWalk(arena: Pilot, from: Vec3, to: Vec3) {
@@ -20,10 +20,10 @@ export function clearWalk(arena: Pilot, from: Vec3, to: Vec3) {
   const width = length(side)
   if (width < 0.05) return true
   // This shortcut also needs floor support, since a clear chest ray can span a pit.
-  if (!hasClearPath(arena, plus(from, footLine), plus(to, footLine))) return false
+  if (!hasClearPath(arena.world.terrain, plus(from, footLine), plus(to, footLine))) return false
   for (const sign of [-1, 1]) {
     const offset = vec(side.x * sign * 0.35 / width, 0.15, side.z * sign * 0.35 / width)
-    if (!hasClearPath(arena, plus(from, offset), plus(to, offset))) return false
+    if (!hasClearPath(arena.world.terrain, plus(from, offset), plus(to, offset))) return false
   }
   for (let i = 0.75; i < width; i += 1.5) {
     const p = vec(from.x + delta.x * i / width, from.y + delta.y * i / width, from.z + delta.z * i / width)

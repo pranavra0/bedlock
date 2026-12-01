@@ -1,6 +1,6 @@
 import { setSecondary } from './weapons'
-import { stepPilot, disposeCombatWorld } from './world'
-import { type Pilot } from './combatant'
+import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from './world'
+import type { Pilot } from './combatant'
 import { snapshotPilot } from './combat-snapshot'
 import type { ArenaInput } from './combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
@@ -9,8 +9,7 @@ import { pilotRangeSpawn, pilotRangeTargets, yardBoxes } from '../../content/map
 import { FixedClock } from '../movement/clock'
 import { vec } from '../movement/math'
 import type { StageBox } from '../physics/stage'
-import { createCombatWorld, spawnPilot } from './world'
-import type { TargetDefinition } from './targets'
+import type { TargetDefinition } from './practice'
 
 const arenas: Pilot[] = []
 beforeAll(async () => { await RAPIER.init() })

@@ -1,10 +1,8 @@
 import { cameraDistance } from '../../packages/shared/movement/motor'
-import { aimPose } from "../../packages/shared/combat/aim"
+import { aimPose, facingOf } from '../../packages/shared/combat/aim'
 import type { Pilot } from '../../packages/shared/combat/combatant'
 import { MathUtils, PerspectiveCamera, Vector3 } from 'three'
-import { flat, length, type Vec3 } from '../../packages/shared/movement/math'
-import { facingOf } from '../../packages/shared/combat/aim'
-import { plus, scale, unit, vec } from '../../packages/shared/movement/math'
+import { flat, length, type Vec3, plus, scale, unit, vec } from '../../packages/shared/movement/math'
 import type { OperatorState } from '../../packages/shared/match/protocol'
 import type { Input } from './input'
 import type { PilotWeapon } from '../../packages/content/weapons/pilot'

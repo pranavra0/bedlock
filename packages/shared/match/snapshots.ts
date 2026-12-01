@@ -1,5 +1,4 @@
-import { isDead } from "../combat/rules"
-import { projectilesFor } from '../combat/world'
+import { pilotView } from '../combat/presentation'
 import type { Match } from './world'
 import type { FfaState } from './ffa'
 import { seconds } from '../combat/rules'
@@ -8,10 +7,6 @@ import { supplyStates } from './loot'
 import { TICK } from '../movement/tuning'
 import { botReport } from './bot'
 import type { MatchSnapshot, OperatorState } from './protocol'
-import { chargingMelee, reloadRemaining } from '../combat/weapons'
-import { activeSlot } from '../combat/pilot'
-import { mirrorBarrier } from '../combat/casting'
-import { guarding, recovering, knockedDown, knockdownAvailableAt } from '../combat/status'
 import { snapshotPilot } from '../combat/combat-snapshot'
 
 export function matchSnapshots(match: Match) {
@@ -39,21 +34,10 @@ export function matchSnapshots(match: Match) {
 }
 
 function buildSnapshots(match: Match, ffa: FfaState): Map<string, MatchSnapshot> {
-  const operators = [...match.pilots.values()].map((arena): OperatorState => ({
-    id: arena.id, seat: arena.seat, position: arena.movement.position, velocity: arena.movement.velocity,
-    height: arena.movement.height, grounded: arena.movement.grounded,
-    aim: arena.aim.input, charging: chargingMelee(arena), reloading: reloadRemaining(arena) > 0,
-    boost: arena.movement.rocket.direction, plunging: arena.movement.rocket.plunge > 0,
-    health: arena.vitals.value, maxHealth: arena.vitals.max, revision: arena.life.revision,
-    weapon: activeSlot(arena.weapon.arsenal).weapon, role: arena.role,
-    rockets: projectilesFor(arena).launcher.map(rocket => ({ ...rocket })),
-    abilities: projectilesFor(arena).ability.map(({ struck: _struck, ...projectile }) => projectile),
-    mechRockets: projectilesFor(arena).mech.map(({ id, position, direction, distance, owner }) => ({ id, position, direction, distance, owner })),
-    pad: arena.abilities.pad, gravity: arena.abilities.field, rail: isDead(arena.vitals) ? undefined : arena.abilities.rail,
-    mirror: mirrorBarrier(arena), guarding: guarding(arena), recovering: recovering(arena), mark: arena.abilities.mark,
-    landing: arena.abilities.landing, knockedDown: knockedDown(arena) && !isDead(arena.vitals), warps: arena.abilities.warps,
-    knockdownAvailableAt: knockdownAvailableAt(arena),
-  }))
+  const operators: OperatorState[] = [...match.pilots.values()].map(pilot => {
+    const { id, ...view } = pilotView(pilot)
+    return { id, seat: pilot.seat, ...view }
+  })
   const events = match.events.splice(0)
   const snapshots = new Map<string, MatchSnapshot>()
   for (const [id, player] of match.pilots) {

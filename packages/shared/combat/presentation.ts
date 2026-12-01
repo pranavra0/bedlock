@@ -1,0 +1,62 @@
+import type { PilotWeapon } from '../../content/weapons/pilot'
+import type { Vec3 } from '../movement/math'
+import type { AbilityProjectile, BouncePad, GravityField, KnockdownMark, MirrorBarrier, RailCharge } from './abilities'
+import type { AimInput } from './aim'
+import { mirrorBarrier } from './casting'
+import type { Pilot } from './combatant'
+import { activeSlot, type PilotProjectile } from './pilot'
+import { isDead } from './rules'
+import { guarding, recovering, knockedDown, knockdownAvailableAt } from './motion'
+import { chargingMelee, reloadRemaining } from './weapons'
+import { projectilesFor } from './world'
+
+export interface PilotViewState {
+  id: string
+  position: Vec3
+  velocity: Vec3
+  height: number
+  grounded: boolean
+  aim: AimInput
+  charging: boolean
+  reloading: boolean
+  boost: Vec3
+  plunging: boolean
+  health: number
+  maxHealth: number
+  revision: number
+  role: 'pilot' | 'mech'
+  weapon: PilotWeapon
+  rockets: readonly PilotProjectile[]
+  abilities?: readonly Omit<AbilityProjectile, 'struck'>[]
+  mechRockets?: readonly PilotProjectile[]
+  gravity?: GravityField
+  pad?: BouncePad
+  rail?: RailCharge
+  mirror?: MirrorBarrier
+  guarding?: boolean
+  recovering?: boolean
+  mark?: KnockdownMark
+  landing?: Vec3
+  knockedDown?: boolean
+  knockdownAvailableAt?: number
+  warps?: number
+}
+
+export function pilotView(arena: Pilot): PilotViewState {
+  const { launcher, ability, mech } = projectilesFor(arena)
+  return {
+    id: arena.id, position: arena.movement.position, velocity: arena.movement.velocity,
+    height: arena.movement.height, grounded: arena.movement.grounded,
+    aim: arena.aim.input, charging: chargingMelee(arena), reloading: reloadRemaining(arena) > 0,
+    boost: arena.movement.rocket.direction, plunging: arena.movement.rocket.plunge > 0,
+    health: arena.vitals.value, maxHealth: arena.vitals.max, revision: arena.life.revision,
+    weapon: activeSlot(arena.weapon.arsenal).weapon, role: arena.role,
+    rockets: launcher.map(rocket => ({ ...rocket })),
+    abilities: ability.map(({ struck: _struck, ...projectile }) => projectile),
+    mechRockets: mech.map(({ id, position, direction, distance, owner }) => ({ id, position, direction, distance, owner })),
+    pad: arena.abilities.pad, gravity: arena.abilities.field, rail: isDead(arena.vitals) ? undefined : arena.abilities.rail,
+    mirror: mirrorBarrier(arena), guarding: guarding(arena), recovering: recovering(arena), mark: arena.abilities.mark,
+    landing: arena.abilities.landing, knockedDown: knockedDown(arena) && !isDead(arena.vitals), warps: arena.abilities.warps,
+    knockdownAvailableAt: knockdownAvailableAt(arena),
+  }
+}

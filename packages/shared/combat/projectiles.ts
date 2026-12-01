@@ -1,22 +1,20 @@
-import { isDead } from "./rules"
+import { sweepStage, cut, hasClearPath } from '../physics/stage'
+import { isDead } from './rules'
 import { projectilesFor } from './world'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { rocketTuning, pilotWeapons } from '../../content/weapons/pilot'
 import { abilityIds, pilotAbilities } from '../../content/abilities/pilot'
 import { type Pilot, chestPoint, emitCombat } from './combatant'
-import { advanceField } from './status'
+import { advanceField } from './motion'
 import { TICK } from '../movement/tuning'
 import { combatTargets, canAffect, type CombatTarget, sweepTarget, abilityImpulse } from './hitboxes'
-import { cut, visible } from './terrain'
 import { plus, scale, type Vec3, dot, minus, length, unit, vec } from '../movement/math'
 import type { PilotProjectile, MechProjectile } from './pilot'
-import { upright } from './targets'
-import { terrainQueries } from '../physics/stage'
 import { mirrorBarrier, abilityCue } from './casting'
 import { reflect, bankStep, bounce } from './trajectory'
 import type { AbilityProjectile } from './abilities'
 import { applyDamage } from './damage'
-import { mechImpact } from './mech'
+import { mechImpact } from './weapons'
 
 const rocketShape = new RAPIER.Ball(rocketTuning.sweepRadius)
 
@@ -73,8 +71,7 @@ function projectileOwner(entity: Pilot, owner?: string) {
 }
 
 export function projectileTerrain(entity: Pilot, projectile: Pick<PilotProjectile, 'position' | 'direction'>, shape: RAPIER.Shape, travel: number) {
-  return entity.world.terrain.castShape(projectile.position, upright, projectile.direction, shape, 0, travel, true,
-    undefined, terrainQueries, entity.movement.physics.collider)
+  return sweepStage(entity.world.terrain, projectile.position, projectile.direction, shape, travel)
 }
 
 export function projectileWall(entity: Pilot, projectile: Pick<PilotProjectile, 'position' | 'direction'>, shape: RAPIER.Shape, travel: number) {
@@ -108,7 +105,7 @@ function projectileMirror(entity: Pilot, projectile: PilotProjectile, radius: nu
     const point = plus(position, scale(direction, time))
     const offset = minus(point, mirror.point)
     if (length(minus(offset, scale(mirror.direction, dot(offset, mirror.direction)))) > pilotAbilities.mirror.radius + radius) continue
-    if (!visible(peer, chestPoint(peer), point)) continue
+    if (!hasClearPath(peer.world.terrain, chestPoint(peer), point)) continue
     contact = { time, normal: mirror.direction, peer }
   }
   return contact
@@ -174,7 +171,7 @@ function advanceAbilityProjectile(entity: Pilot, projectile: AbilityProjectile) 
   const nearShape = ability === 'rail' ? railNearShape : bankNearShape
   projectile.near ||= !projectile.hit && targets.some(target => !isDead(target.health)
     && sweepTarget(entity, nearShape, position, direction, target, limit) !== undefined
-    && visible(entity, position, target.strikeOrigin))
+    && hasClearPath(entity.world.terrain, position, target.strikeOrigin))
   projectile.position = plus(position, scale(direction, limit))
   projectile.distance += limit
   stats.travel += limit
@@ -210,7 +207,7 @@ function rocketBlast(entity: Pilot, point: Vec3, targets: readonly CombatTarget[
     const hit = target === direct
     const offset = minus(target.strikeOrigin, point)
     const distance = length(offset)
-    if (isDead(target.health) || target !== self && !canAffect(entity, target) || !hit && (distance >= radius || !visible(entity, point, target.strikeOrigin))) continue
+    if (isDead(target.health) || target !== self && !canAffect(entity, target) || !hit && (distance >= radius || !hasClearPath(entity.world.terrain, point, target.strikeOrigin))) continue
     const strength = hit ? 1 : 1 - distance / radius
     applyDamage(entity, { source: entity.id, target: target.id, point: target.strikeOrigin,
       amount: pilotWeapons.launcher.damage * strength * (target === self ? selfScale : 1),

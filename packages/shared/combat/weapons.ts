@@ -1,24 +1,108 @@
-import { swordBrake } from '../movement/locomotion'
-import { aimPose } from "./aim"
-import { isDead } from "./rules"
+import { sweepStage, cut, hasClearPath, distanceToTerrain } from '../physics/stage'
+import { aimPose, facingOf } from './aim'
+import { isDead, ticks, seconds, clamp, combatTuning as t } from './rules'
 import { projectilesFor } from './world'
+import RAPIER from '@dimforge/rapier3d-compat'
+import { type Pilot, chestPoint, emitCombat } from './combatant'
+import { combatTargets, traceShot, sweepTarget, canAffect, areaTargetPoint, abilityImpulse, type CombatTarget } from './hitboxes'
+import { unit, vec, plus, scale, minus, length, dot, type Vec3, flat } from '../movement/math'
+import { applyDamage } from './damage'
+import { swordBrake } from '../movement/locomotion'
 import { isMatch } from '../match/world'
 import { scatter } from '../match/loot'
-import RAPIER from '@dimforge/rapier3d-compat'
 import { swordTuning, pilotWeapons, type SecondaryWeapon } from '../../content/weapons/pilot'
-import { type Pilot, chestPoint, emitCombat } from './combatant'
 import { activeSlot, loadedSlot, type PilotCombatState, switchSlot, droneMuzzle } from './pilot'
-import { seconds, clamp, ticks, combatTuning as t } from './rules'
-import { length, flat, type Vec3, dot, unit, minus, plus, scale, vec } from '../movement/math'
 import { parryTuning } from './recovery'
-import { guarding, receiveImpulse } from './status'
-import { facingOf } from './aim'
+import { guarding, receiveImpulse } from './motion'
 import type { CombatInput } from './combat-input'
-import { canAffect, combatTargets, type CombatTarget, sweepTarget, abilityImpulse, traceShot } from './hitboxes'
-import { visible, wallDistance, cut } from './terrain'
-import { upright } from './targets'
-import { terrainQueries } from '../physics/stage'
-import { applyDamage } from './damage'
+
+const mechCannonShape = new RAPIER.Ball(0.28)
+
+export function mechFire(entity: Pilot, amount: number) {
+  if (entity.role !== 'mech' || isDead(entity.vitals)) return
+  const targets = combatTargets(entity)
+  const aim = aimPose(entity.aim.rig, entity.movement, entity.movement.position, entity.aim.input, entity.aim.recoil)
+  const side = unit(vec(-aim.facing.z, 0, aim.facing.x))
+  const chest = chestPoint(entity)
+  const muzzle = plus(chest, scale(side, 2.5))
+  const barrel = minus(muzzle, chest)
+  const clearance = traceShot(entity, chest, unit(barrel), length(barrel), targets)
+  const blocked = clearance.surface || Boolean(clearance.target)
+  const intended = traceShot(entity, aim.origin, aim.direction, 48, targets)
+  const delta = minus(intended.point, muzzle)
+  const heading = blocked ? unit(barrel)
+    : dot(delta, aim.direction) > cut ? unit(delta) : aim.direction
+  const origin = blocked ? chest : muzzle
+  const trace = blocked ? clearance : traceShot(entity, origin, heading, 48, targets)
+  let target = trace.target
+  let point = trace.point
+  let surface = trace.surface
+  if (!target) {
+    const wall = sweepStage(entity.world.terrain, origin, heading, mechCannonShape, 48)
+    let closest = wall?.time_of_impact ?? 48
+    for (const candidate of targets) {
+      if (candidate.height === undefined || isDead(candidate.health)) continue
+      const impact = sweepTarget(entity, mechCannonShape, origin, heading, candidate, closest)
+      if (impact === undefined || impact >= closest) continue
+      closest = impact
+      target = candidate
+    }
+    if (target) {
+      point = plus(origin, scale(heading, closest))
+      surface = false
+    } else if (wall) {
+      point = plus(origin, scale(heading, closest))
+      surface = true
+    }
+  }
+  emitCombat(entity, { type: 'shot', from: origin, to: point, source: entity.id, surface, weapon: 'launcher' })
+  if (target && target.height !== undefined) {
+    applyDamage(entity, { source: entity.id, target: target.id, point, amount,
+      delivery: 'weapon' })
+  }
+}
+
+export function mechRocket(entity: Pilot, from: Vec3, to: Vec3, duration: number, radius: number, damage: number) {
+  if (entity.role !== 'mech' || isDead(entity.vitals)) return
+  const offset = minus(to, from)
+  const range = length(offset)
+  projectilesFor(entity).mech.push({ id: ++entity.weapon.arsenal.projectileSequence, position: from, direction: unit(offset),
+    distance: 0, speed: range / duration, range: range * 2.3, radius, damage,
+    arc: { from, to, start: entity.world.tick, duration: ticks(duration) } })
+}
+
+export function mechSwing(entity: Pilot, direction: Vec3, range: number) {
+  if (entity.role !== 'mech' || isDead(entity.vitals)) return
+  const from = plus(entity.movement.position, vec(0, entity.movement.height * 0.72))
+  emitCombat(entity, { type: 'melee', from, to: plus(from, scale(unit(direction), range)), source: entity.id, heavy: true })
+}
+
+export function mechShockwave(entity: Pilot, point: Vec3, radius: number, amount: number) {
+  if (entity.role === 'mech' && !isDead(entity.vitals)) mechImpact(entity, point, radius, amount, true)
+}
+
+export function mechImpact(entity: Pilot, point: Vec3, radius: number, amount: number, shockwave = false) {
+  emitCombat(entity, { type: 'area', point, radius, authoritative: true })
+  for (const target of combatTargets(entity)) {
+    if (target.height === undefined || isDead(target.health) || !canAffect(entity, target)) continue
+    const center = target.mech ? areaTargetPoint(target, point) : target.strikeOrigin
+    const distance = length(minus(center, point))
+    if (distance >= radius || !hasClearPath(entity.world.terrain, point, center)) continue
+    const fraction = 1 - distance / radius
+    applyDamage(entity, { source: entity.id, target: target.id, point: target.strikeOrigin,
+      amount: amount * (shockwave ? 0.55 + fraction * 0.45 : fraction),
+      delivery: shockwave ? 'melee' : 'weapon' })
+    if (isDead(target.health)) continue
+    const away = unit(minus(center, point))
+    const push = shockwave ? scale(unit(plus(away, vec(0, 0.42))), 12 * fraction) : scale(away, 7)
+    abilityImpulse(target, push, shockwave && fraction > 0.25)
+  }
+}
+
+export function mechTelegraph(entity: Pilot, point: Vec3, radius: number) {
+  emitCombat(entity, { type: 'telegraph', source: entity.id, from: point, attack: 'heavy' })
+  emitCombat(entity, { type: 'area', point, radius })
+}
 
 const swordShape = new RAPIER.Ball(swordTuning.sweepRadius)
 
@@ -160,7 +244,7 @@ export function collectMelee(entity: Pilot) {
   const targets = combatTargets(entity).filter(target => !isDead(target.health) && !swing.struck.includes(target.id)
     && length(flat(minus(target.position, origin))) <= reach + (target.mech ? 2.6 : 0.85)
     && canAffect(entity, target)
-    && visible(entity, origin, target.strikeOrigin))
+    && hasClearPath(entity.world.terrain, origin, target.strikeOrigin))
   let direction = swing.direction
   let best = 0.91
   // A small pull inside the frontal cone helps connect during a fast pass.
@@ -175,15 +259,14 @@ export function collectMelee(entity: Pilot) {
     direction = unit(plus(scale(swing.direction, 0.68), scale(towards, 0.32)))
   }
   if (entity.world.tick === swing.start) {
-    emitCombat(entity, { type: 'melee', from: origin, to: plus(origin, scale(direction, wallDistance(entity, origin, direction, reach))),
+    emitCombat(entity, { type: 'melee', from: origin, to: plus(origin, scale(direction, distanceToTerrain(entity.world.terrain, origin, direction, reach))),
       source: entity.id, heavy: Boolean(swing.heavy) })
   }
   if (!targets.length) return
   const contacts = new Map<CombatTarget, Vec3>()
   for (const { sin, cos } of slashAngles) {
     const ray = vec(direction.x * cos + direction.z * sin, direction.y, direction.z * cos - direction.x * sin)
-    const wall = entity.world.terrain.castShape(origin, upright, ray, swordShape, 0, reach, true,
-      undefined, terrainQueries, entity.movement.physics.collider)
+    const wall = sweepStage(entity.world.terrain, origin, ray, swordShape, reach)
     for (const target of targets) {
       if (contacts.has(target)) continue
       const impact = sweepTarget(entity, swordShape, origin, ray, target, reach)

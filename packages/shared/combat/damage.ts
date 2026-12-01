@@ -1,10 +1,9 @@
-import { damageVitals, isDead } from "./rules"
+import { damageVitals, isDead, type Damage, ticks, combatTuning as t } from './rules'
 import { allowDamage } from '../match/round'
 import { isMatch } from '../match/world'
 import { recordDamage } from '../match/boss'
 import { breakSupply, died } from '../match/loot'
 import { type Pilot, chestPoint, emitCombat, clearBufferedInput, clearAbilityEffects } from './combatant'
-import { type Damage, ticks, combatTuning as t } from './rules'
 import { findCombatTarget } from './hitboxes'
 import { cancelStrike } from './practice'
 

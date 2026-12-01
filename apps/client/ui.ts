@@ -1,11 +1,10 @@
-import { isDead } from "../../packages/shared/combat/rules"
+import { isDead, seconds } from '../../packages/shared/combat/rules'
 import { abilityRemaining } from '../../packages/shared/combat/casting'
 import { ammoRemaining, chargingMelee, currentWeapon, reloadRemaining, weaponSpread } from '../../packages/shared/combat/weapons'
-import { guarding, recovering } from '../../packages/shared/combat/status'
-import { hasClearPath } from '../../packages/shared/combat/terrain'
+import { guarding, recovering } from '../../packages/shared/combat/motion'
+import { hasClearPath } from '../../packages/shared/physics/stage'
 import { respawnRemaining, type Pilot } from '../../packages/shared/combat/combatant'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
-import { seconds } from '../../packages/shared/combat/rules'
 import type { EasyCastTarget } from '../../packages/shared/combat/abilities'
 import { Vector3, type PerspectiveCamera } from 'three'
 import { activeSlot } from '../../packages/shared/combat/pilot'
@@ -124,7 +123,7 @@ export class Hud {
     }
     const nearby = pickups.find(pickup => pickup.kind === 'ability' && !slots.includes(pickup.ability)
       && length(minus(pickup.position, arena.movement.position)) <= ffaRules.pickupRadius
-      && hasClearPath(arena, plus(arena.movement.position, vec(0, 0.5)), pickup.position))
+      && hasClearPath(arena.world.terrain, plus(arena.movement.position, vec(0, 0.5)), pickup.position))
     this.pickup.hidden = !nearby
     if (nearby?.kind === 'ability') {
       const { name, description } = pilotAbilities[nearby.ability]

@@ -1,9 +1,9 @@
-import { stepPilot, disposeCombatWorld } from '../../packages/shared/combat/world'
-import { isDead } from "../../packages/shared/combat/rules"
+import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
+import { isDead, clamp } from '../../packages/shared/combat/rules'
 import { createMatch, disposeMatch, startPracticeBattle, startSolo, stepMatch, type Match } from '../../packages/shared/match/world'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
 import { queueInput, queuePurchase } from '../../packages/shared/match/commands'
-import { type Pilot } from '../../packages/shared/combat/combatant'
+import type { Pilot } from '../../packages/shared/combat/combatant'
 import { restorePilot } from '../../packages/shared/combat/combat-snapshot'
 import type { ArenaInput, CombatEvent, CombatEventRecord } from '../../packages/shared/combat/combat-input'
 import type { Room } from '@colyseus/sdk'
@@ -12,13 +12,19 @@ import { sluiceSolids, sluiceSeats } from '../../packages/content/maps/sluice'
 import { FFA_ROOM, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
 import { easyCastPoint } from '../../packages/shared/combat/abilities'
 import type { PilotProjectile } from '../../packages/shared/combat/pilot'
-import { clamp } from '../../packages/shared/combat/rules'
 import { length, minus, plus, scale } from '../../packages/shared/movement/math'
 import { TICK } from '../../packages/shared/movement/tuning'
-import { createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
 import {
-  decodeInput, encodeInput, INTERPOLATION_TICKS, SPAWN_PITCH, SNAPSHOT_INTERVAL,
-  type InputCommand, type OperatorState, type MatchSnapshot, type ShopItem, type ShopReply,
+  decodeInput,
+  encodeInput,
+  INTERPOLATION_TICKS,
+  SPAWN_PITCH,
+  SNAPSHOT_INTERVAL,
+  type InputCommand,
+  type OperatorState,
+  type MatchSnapshot,
+  type ShopItem,
+  type ShopReply,
 } from '../../packages/shared/match/protocol'
 
 export type EventPhase = 'predicted' | 'confirmed' | 'remote'

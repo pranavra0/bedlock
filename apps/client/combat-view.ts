@@ -1,16 +1,24 @@
-import { dummyBehavior } from "../../packages/shared/combat/targets"
-import { isDead } from "../../packages/shared/combat/rules"
+import { dummyBehavior, type Dummy } from '../../packages/shared/combat/practice'
+import { isDead } from '../../packages/shared/combat/rules'
 import type { Pilot } from '../../packages/shared/combat/combatant'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import {
-  BoxGeometry, BufferGeometry, DoubleSide, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, OctahedronGeometry,
-  Quaternion, RingGeometry, Scene, Vector3,
+  BoxGeometry,
+  BufferGeometry,
+  DoubleSide,
+  Float32BufferAttribute,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  OctahedronGeometry,
+  Quaternion,
+  RingGeometry,
+  Scene,
+  Vector3,
 } from 'three'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import type { EventPhase } from './connection'
-import type { Dummy } from '../../packages/shared/combat/targets'
 import { plus, unit, minus, scale, vec, type Vec3 } from '../../packages/shared/movement/math'
-
 import { Runner } from './rendering'
 
 const box = new BoxGeometry(1, 1, 1)
@@ -200,7 +208,7 @@ export class CombatView {
 
   private training = true
 
-  constructor(private readonly scene: Scene, private arena: Pilot) {
+  constructor(scene: Scene, private arena: Pilot) {
     this.targets = [...arena.world.dummies.values()].map(target => new DummyView(scene, target))
     this.pulses = Array.from({ length: 36 }, () => new Pulse(scene))
   }

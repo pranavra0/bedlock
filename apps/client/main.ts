@@ -1,14 +1,12 @@
 import { setSecondary } from '../../packages/shared/combat/weapons'
-import { stepPilot } from '../../packages/shared/combat/world'
-import { isDead } from "../../packages/shared/combat/rules"
-import { projectilesFor } from '../../packages/shared/combat/world'
-import { chargingMelee, reloadRemaining } from '../../packages/shared/combat/weapons'
+import { stepPilot, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
+import { isDead, clamp } from '../../packages/shared/combat/rules'
+import { pilotView } from '../../packages/shared/combat/presentation'
 import { clearBufferedInput, type Pilot } from '../../packages/shared/combat/combatant'
-import { groundPosition } from '../../packages/shared/combat/terrain'
+import { groundPosition } from '../../packages/shared/physics/stage'
 import { practiceEasyCastTargets, resetRange as resetPractice, setPracticeAbility } from '../../packages/shared/combat/practice'
 import { solveCast } from '../../packages/shared/combat/casting'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
-import './style.css'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { Vector3 } from 'three'
 import { sluicePracticeStarts, sluiceRangeSpawn, sluiceRangeTargets, sluiceSolids } from '../../packages/content/maps/sluice'
@@ -17,12 +15,10 @@ import { abilityIds, abilitySlotCount, isAbility, pilotAbilities } from '../../p
 import { easyCastPoint, type EasyCastTarget } from '../../packages/shared/combat/abilities'
 import { facingOf } from '../../packages/shared/combat/aim'
 import { activeSlot } from '../../packages/shared/combat/pilot'
-import { clamp } from '../../packages/shared/combat/rules'
 import { botDifficulties, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
 import { FixedClock } from '../../packages/shared/movement/clock'
-import { length, minus, vec, type Vec3 } from '../../packages/shared/movement/math'
+import { length, minus, plus, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
-import { createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
 import type { OperatorState, MatchSnapshot } from '../../packages/shared/match/protocol'
 import { loadModels } from './assets/models'
 import { GameAudio } from './audio'
@@ -35,12 +31,12 @@ import { makeStage } from './environment/stage'
 import { loadSpillgate } from './environment/spillway'
 import { FlightView } from './flight-view'
 import { Input, castModes } from './input'
-import { pilotName, pilots } from './pilots'
-import { Runner } from './rendering'
+import { pilotName } from './pilots'
+import { PilotView } from './pilot-view'
 import { OpponentViews } from './opponent-view'
-import { MechView } from './mech-view'
 import { predicts, MatchConnection, type EventPhase } from './connection'
 import { botTable, DeathShop, element, Hud, text } from './ui'
+import './style.css'
 
 const canvas = element<HTMLCanvasElement>('view')
 const play = element<HTMLButtonElement>('play')
@@ -66,14 +62,13 @@ async function start() {
   const range = spawnPilot(rangeWorld, sluiceRangeSpawn, { pilotTuning: rangeTuning })
   let arena = range
   let connection: MatchConnection | undefined
-  const runner = new Runner(scene)
+  const ownView = new PilotView(scene, true)
   const opponents = new OpponentViews(scene)
   const effects = new CombatView(scene, arena)
   const abilityView = new AbilityView(scene)
   const hud = new Hud(arena)
   const field = new FlightView(scene)
   const audio = new GameAudio()
-  const mechView = new MechView(scene)
   const camera = new FollowCamera()
   const clock = new FixedClock()
   const previous = new Vector3().copy(arena.movement.position)
@@ -268,27 +263,15 @@ async function start() {
       input.pitch = arena.spawn.pitch
       previous.copy(arena.movement.position)
       current.copy(previous)
-      runner.resetCombatPose()
+      ownView.resetPose()
     }
-    if (own && phase !== 'confirmed' && sourceIsSelf) {
-      if (arena.role === 'mech') {
-        if (event.type === 'shot') mechView.event('shot')
-        if (event.type === 'melee') mechView.event('melee')
-      } else {
-        if (event.type === 'shot') runner.fire()
-        if (event.type === 'melee') runner.melee(event.heavy)
-      }
-    }
-    if (own && phase === 'confirmed' && sourceIsSelf && arena.role === 'mech') {
-      if (event.type === 'shot') mechView.event('shot')
-      if (event.type === 'melee') mechView.event('melee')
-    }
+    if (own && sourceIsSelf && (phase !== 'confirmed' || arena.role === 'mech')) ownView.attack(event, arena.role)
     if (own && phase !== 'predicted' && event.type === 'hit' && event.heavy && arena.role === 'pilot') {
-      runner.confirmMelee()
+      ownView.confirmMelee()
       if (input.locked && !spectating && !input.aiming) camera.confirmMelee()
     }
     if (own && event.type === 'hurt') {
-      if (arena.role !== 'mech') runner.hurt()
+      if (arena.role !== 'mech') ownView.hurt()
     }
     if (phase === 'remote' && owner) opponents.event(owner, event)
     effects.event(event, phase)
@@ -297,7 +280,7 @@ async function start() {
       spectating ? facingOf(spectating.aim.yaw) : input.facing(), phase)
   }
 
-  const groundAt = (position: Vec3) => groundPosition(arena, position, 3.4)
+  const groundAt = (position: Vec3) => groundPosition(arena.world.terrain, position, 3.4)
 
   function switchArena(next: Pilot) {
     arena = next
@@ -306,7 +289,7 @@ async function start() {
     input.yaw = next.aim.input.yaw
     input.pitch = next.aim.input.pitch
     opponents.update([], camera.view.quaternion, 0, groundAt)
-    field.update([], [], [], [], 0, 0, camera.view.quaternion)
+    field.update([], [], [], 0, 0, camera.view.quaternion)
     showRoutes = watching = entered = false
     rosterSignature = ''
     priorStatus = undefined
@@ -318,8 +301,8 @@ async function start() {
     clock.reset()
     skipElapsed = true
     rangeWorld.events.length = 0
-    runner.resetCombatPose()
-    mechView.hide()
+    ownView.resetPose()
+    ownView.hideMech()
     effects.setArena(next, next === range)
     abilityView.clear()
     hud.setArena(next, Boolean(connection))
@@ -396,8 +379,8 @@ async function start() {
       followed = undefined
       input.yaw = arena.aim.input.yaw
       input.pitch = arena.aim.input.pitch
-      runner.resetCombatPose()
-      field.update([], [], [], [], 0, 0, camera.view.quaternion)
+      ownView.resetPose()
+      field.update([], [], [], 0, 0, camera.view.quaternion)
       field.deliveries([], 0, 0, 0)
     }
     hud.score(state.ranking, snapshot.operators, arena.id, state.result?.damage)
@@ -427,7 +410,6 @@ async function start() {
   function handlers(): Parameters<typeof MatchConnection.solo>[0] {
     return {
       ready(next) {
-        const player = connection?.operators.find(actor => actor.id === next.id)
         switchArena(next)
         text(element('room-code'), 'Room ' + (connection?.code ?? ''))
         if (connection && !connection.isSolo) ready.focus()
@@ -679,30 +661,21 @@ async function start() {
       review.frame(camera.view)
       rendered.fromArray(review.pilot)
     }
-    const m = arena.movement
-    const rocket = m.rocket
-    const alive = !isDead(arena.vitals)
-    if (arena.role === 'mech') {
-      runner.visible(false)
-      mechView.update({ position: rendered, velocity: m.velocity, aim: arena.aim.input, health: arena.vitals.value,
-        maxHealth: arena.vitals.max }, elapsed)
-    } else {
-      if (mechView.root.visible) mechView.hide()
-      runner.visible(true)
-      runner.setWeapon(weapon)
-      runner.update(rendered, { height: m.height, velocity: m.velocity, grounded: review?.grounded ?? m.grounded,
-        boost: rocket.direction,
-        plunging: rocket.plunge > 0 }, input.yaw, aim, viewElapsed, alive, reloadRemaining(arena) > 0, chargingMelee(arena),
-      m.grounded ? rendered : groundAt(rendered), input.aiming, groundAt)
-    }
+    const local = pilotView(arena)
+    local.position = rendered
+    if (local.mirror) local.mirror = { ...local.mirror,
+      point: plus(local.mirror.point, minus(rendered, arena.movement.position)) }
+    const alive = local.health > 0
+    ownView.update(local, viewElapsed, groundAt, {
+      yaw: input.yaw, direction: aim, aiming: input.aiming, grounded: review?.grounded, mechElapsed: elapsed,
+    })
     opponents.update(remote, camera.view.quaternion, viewElapsed, groundAt)
-    abilityView.update(arena, rendered, remote, now, connection?.presentationTick ?? arena.world.tick)
+    abilityView.update(arena, local, remote, now, connection?.presentationTick ?? arena.world.tick)
     effects.update(elapsed, camera.view.quaternion, blend)
     const fieldState = connection?.ffa
     field.deliveries(fieldState?.deliveries ?? [], now,
       review || connection?.isSolo && !simulate ? 0 : elapsed * (connection?.speed ?? 1), elapsed)
-    field.update(fieldState?.pickups ?? [], fieldState?.supplies ?? [], remote,
-      projectilesFor(arena).launcher, now, elapsed, camera.view.quaternion, projectilesFor(arena).mech)
+    field.update(fieldState?.pickups ?? [], fieldState?.supplies ?? [], [local, ...remote], now, elapsed, camera.view.quaternion)
     const debugVisible = Boolean(connection?.isSolo && debug.checked && input.locked)
     element('bot-debug').hidden = !debugVisible
     field.routes(debugVisible && showRoutes ? state?.bots : undefined)
@@ -751,7 +724,7 @@ async function start() {
     death.update(arena, Boolean(live || boss || practice), live ? connection?.credits : undefined, deathKiller, state?.experimentalAbilities)
     pause.hidden = Boolean(review) || (input.locked || !death.panel.hidden) && priorStatus !== 'finished'
     hud.animate(now, camera.view.fov, canvas.clientHeight, input.aiming, weapon)
-    audio.updateBoost(Boolean(input.locked && alive && rocket.boosting && !spectating && (live || practice)))
+    audio.updateBoost(Boolean(input.locked && alive && arena.movement.rocket.boosting && !spectating && (live || practice)))
     if (now - lastHud > 42) {
       hud.update()
       hud.abilityPickup(fieldState?.pickups ?? [])

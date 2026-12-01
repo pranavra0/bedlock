@@ -1,13 +1,12 @@
+import type { PilotViewState } from '../combat/presentation'
 import type { ArenaInput, CombatEventRecord } from '../combat/combat-input'
 import type { ArenaState } from '../combat/combat-snapshot'
-import { isSecondaryWeapon, type PilotWeapon, type SecondaryWeapon } from '../../content/weapons/pilot'
+import { isSecondaryWeapon, type SecondaryWeapon } from '../../content/weapons/pilot'
 import { isAbility, isAbilitySlot, type Ability } from '../../content/abilities/pilot'
 import { facingOf, validateAim, type AimInput } from '../combat/aim'
-import type { PilotProjectile } from '../combat/pilot'
-import type { AbilityProjectile, BouncePad, GravityField, MirrorBarrier, RailCharge, KnockdownMark } from '../combat/abilities'
 import { clamp, ticks } from '../combat/rules'
 import type { FfaState, ProgressEvent } from './ffa'
-import { vec, type Vec3 } from '../movement/math'
+import { vec } from '../movement/math'
 
 export const SNAPSHOT_INTERVAL = 3
 export const INTERPOLATION_TICKS = ticks(0.1)
@@ -124,38 +123,7 @@ export function validateShop(value: unknown): ShopRequest | undefined {
   }
 }
 
-export interface OperatorState {
-  id: string
-  seat: number
-  position: Vec3
-  velocity: Vec3
-  height: number
-  grounded: boolean
-  aim: AimInput
-  charging: boolean
-  reloading: boolean
-  boost: Vec3
-  plunging: boolean
-  health: number
-  maxHealth: number
-  revision: number
-  role: 'pilot' | 'mech'
-  weapon: PilotWeapon
-  rockets: readonly PilotProjectile[]
-  abilities?: readonly Omit<AbilityProjectile, 'struck'>[]
-  mechRockets?: readonly PilotProjectile[]
-  gravity?: GravityField
-  pad?: BouncePad
-  rail?: RailCharge
-  mirror?: MirrorBarrier
-  guarding?: boolean
-  recovering?: boolean
-  mark?: KnockdownMark
-  landing?: Vec3
-  knockedDown?: boolean
-  knockdownAvailableAt?: number
-  warps?: number
-}
+export interface OperatorState extends PilotViewState { seat: number }
 
 export interface MatchSnapshot {
   tick: number

@@ -1,9 +1,26 @@
-import { BufferGeometry, CanvasTexture, ConeGeometry, Group, LineBasicMaterial, LineSegments, MathUtils, Mesh, MeshBasicMaterial,
-  OctahedronGeometry, PlaneGeometry, RingGeometry, Sprite, SpriteMaterial, SRGBColorSpace, Vector3, type Scene } from 'three'
+import {
+  BufferGeometry,
+  CanvasTexture,
+  ConeGeometry,
+  Group,
+  LineBasicMaterial,
+  LineSegments,
+  MathUtils,
+  Mesh,
+  MeshBasicMaterial,
+  OctahedronGeometry,
+  PlaneGeometry,
+  RingGeometry,
+  Sprite,
+  SpriteMaterial,
+  SRGBColorSpace,
+  Vector3,
+  type Scene,
+} from 'three'
 import { pilotAbilities, type Ability } from '../../packages/content/abilities/pilot'
 import type { PilotProjectile } from '../../packages/shared/combat/pilot'
 import type { BotReport, Loot, ProgressEvent, SupplyDelivery, SupplyState } from '../../packages/shared/match/ffa'
-import type { OperatorState } from '../../packages/shared/match/protocol'
+import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import { fitModel, model, weaponModel } from './assets/models'
 import { DropshipView, supplyCapsuleModel } from './dropship-view'
 
@@ -116,9 +133,8 @@ export class FlightView {
     }
   }
 
-  update(pickups: readonly Loot[], supplies: readonly SupplyState[], actors: readonly OperatorState[],
-    own: readonly PilotProjectile[], now: number, elapsed: number, camera: Scene['quaternion'],
-    ownMechRockets: readonly PilotProjectile[] = []) {
+  update(pickups: readonly Loot[], supplies: readonly SupplyState[], actors: readonly PilotViewState[],
+    now: number, elapsed: number, camera: Scene['quaternion']) {
     for (const [id, item] of this.loot) {
       if (pickups.some(pickup => pickup.id === id)) continue
       item.root.removeFromParent()
@@ -214,8 +230,6 @@ export class FlightView {
       mesh.quaternion.setFromUnitVectors(this.up, this.direction.copy(rocket.direction))
       count++
     }
-    for (const rocket of own) draw(rocket)
-    for (const rocket of ownMechRockets) draw(rocket, 1.55)
     for (const actor of actors) {
       for (const rocket of actor.rockets) draw(rocket)
       for (const rocket of actor.mechRockets ?? []) draw(rocket, 1.55)

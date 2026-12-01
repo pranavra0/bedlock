@@ -1,7 +1,7 @@
 import { vec, type Vec3, plus, scale, dot, reject, flat } from './math'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { pilotMovement } from './pilot'
-import { characterGroups, terrainQueries } from '../physics/stage'
+import { characterGroups, terrainQueries, upright } from '../physics/stage'
 import { TICK } from './tuning'
 
 export const down = vec(0, -1, 0)
@@ -9,8 +9,6 @@ export const down = vec(0, -1, 0)
 export const up = vec(0, 1, 0)
 
 const cameraProbe = new RAPIER.Ball(0.20)
-
-const identity = { x: 0, y: 0, z: 0, w: 1 }
 
 export type MovementMode = 'Idle' | 'Run' | 'Crouch' | 'Slide' | 'Jump' | 'Wall jump'
   | 'Mantle' | 'Airborne' | 'Launch' | 'Boost' | 'Plunge'
@@ -254,7 +252,7 @@ export function syncCollider(motor: MovementMotor) {
 }
 
 export function sweepTerrain(motor: MovementMotor, origin: Vec3, direction: Vec3, shape: RAPIER.Shape, distance: number, margin = motor.tuning.collisionMargin) {
-  return motor.physics.world.castShape(origin, identity, direction, shape, margin, distance, false,
+  return motor.physics.world.castShape(origin, upright, direction, shape, margin, distance, false,
     undefined, terrainQueries, motor.physics.collider)
 }
 

@@ -1,15 +1,14 @@
 import { plungeLanding } from '../movement/locomotion'
-import { aimPose } from "../combat/aim"
-import { isDead } from "../combat/rules"
+import { aimPose, directionOf, facingOf } from '../combat/aim'
+import { isDead } from '../combat/rules'
 import { projectilesFor } from '../combat/world'
 import { abilityRemaining } from '../combat/casting'
 import { chargingMelee, currentWeapon } from '../combat/weapons'
-import { groundPosition, hasClearPath } from '../combat/terrain'
-import { knockdownAvailableAt, recovering } from '../combat/status'
+import { groundPosition, hasClearPath } from '../physics/stage'
+import { knockdownAvailableAt, recovering } from '../combat/motion'
 import type { ArenaInput } from '../combat/combat-input'
 import type { Pilot } from '../combat/combatant'
 import { sluicePatrol, sluiceContains } from '../../content/maps/sluice'
-import { directionOf, facingOf } from '../combat/aim'
 import { easyCastPoint } from '../combat/abilities'
 import { activeSlot } from '../combat/pilot'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../content/weapons/pilot'
@@ -129,13 +128,13 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     const side = vec(-forward.z * bot.side, 0, forward.x * bot.side)
     const ideal = arena.weapon.arsenal?.secondary?.weapon === 'shotgun' ? 8 : 19
     wish = unit(plus(side, scale(forward, bot.intent === 'Disengage' ? -1.4 : (distance - ideal) / 11)))
-    if (!hasClearPath(arena, origin, plus(origin, scale(wish, 2.2)))) wish = scale(side, -1)
+    if (!hasClearPath(arena.world.terrain, origin, plus(origin, scale(wish, 2.2)))) wish = scale(side, -1)
   }
   if (!sluiceContains(plus(at, scale(wish, 4)))) wish = unit(scale(flat(at), -1))
   const pathBoost = step?.move === 'launch' || (step?.move === 'ramp' && step.position.y > at.y + 0.4)
   const capsule = bot.supply && supplies.find(supply => supply.id === bot.supply!.id)
   const capsuleCenter = capsule && plus(capsule.position, vec(0, 0.66))
-  const shootSupply = capsuleCenter && range(at, capsuleCenter) < 33 && hasClearPath(arena, origin, capsuleCenter)
+  const shootSupply = capsuleCenter && range(at, capsuleCenter) < 33 && hasClearPath(arena.world.terrain, origin, capsuleCenter)
     && !(canFight && distance < 8)
   const fire = Boolean((shootSupply || canFight && tick - target.first >= bot.skill.reaction)
     && (tick + bot.seat * 13) % (bot.skill.burst + 13) < bot.skill.burst)
@@ -161,7 +160,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     && (chargingMelee(rival) || rival.abilities.rail) && range(origin, torso(rival.movement.position, rival.movement.height)) < 24)
   for (const rival of cautions) {
     const lane = rival.abilities.rail
-    if (!lane || !hasClearPath(arena, origin, lane.from)) continue
+    if (!lane || !hasClearPath(arena.world.terrain, origin, lane.from)) continue
     const offset = minus(origin, lane.from)
     const ahead = dot(offset, lane.direction)
     const side = minus(offset, scale(lane.direction, ahead))
@@ -210,12 +209,12 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
 function safeLanding(arena: Pilot, wish: Vec3) {
   const { position, velocity } = arena.movement
   const drift = plus(position, scale(flat(velocity), 0.4))
-  if (!arena.abilities.mark && sluiceContains(drift) && groundPosition(arena, drift, 40)) return wish
+  if (!arena.abilities.mark && sluiceContains(drift) && groundPosition(arena.world.terrain, drift, 40)) return wish
   const directions = [wish, unit(scale(flat(position), -1)), vec(-wish.z, 0, wish.x), vec(wish.z, 0, -wish.x)]
   return directions.find(direction => {
     const destination = plus(position, scale(direction, 6))
-    return length(direction) && sluiceContains(destination) && groundPosition(arena, destination, 40)
-      && hasClearPath(arena, torso(position, arena.movement.height), torso(destination, arena.movement.height))
+    return length(direction) && sluiceContains(destination) && groundPosition(arena.world.terrain, destination, 40)
+      && hasClearPath(arena.world.terrain, torso(position, arena.movement.height), torso(destination, arena.movement.height))
   })
 }
 
@@ -246,7 +245,7 @@ function chooseAbility(bot: BotBrain, arena: Pilot, rivals: readonly Pilot[], wi
         const offset = minus(center, projectile.position)
         const distance = length(offset)
         if (distance < 10 && dot(unit(offset), projectile.direction) > 0.94
-          && hasClearPath(arena, center, projectile.position)) return { ability: 'mirror', point: projectile.position }
+          && hasClearPath(arena.world.terrain, center, projectile.position)) return { ability: 'mirror', point: projectile.position }
       }
     }
   }
@@ -260,7 +259,7 @@ function chooseAbility(bot: BotBrain, arena: Pilot, rivals: readonly Pilot[], wi
     }
     if (ready('kickback') && distance < 4.8) return { ability: 'kickback', point: targetPoint }
     if (ready('rift') && !m.grounded && distance < 15 && arena.vitals.value < arena.vitals.max * 0.34 && length(wish)
-      && sluiceContains(plus(m.position, scale(wish, 10))) && hasClearPath(arena, center, plus(center, scale(wish, 4)))) {
+      && sluiceContains(plus(m.position, scale(wish, 10))) && hasClearPath(arena.world.terrain, center, plus(center, scale(wish, 4)))) {
       return { ability: 'rift', point: plus(center, scale(wish, 28)) }
     }
     const knockdownPoint = easyCastPoint(target.position, target.height)
@@ -278,7 +277,7 @@ function chooseAbility(bot: BotBrain, arena: Pilot, rivals: readonly Pilot[], wi
     return { ability: 'bankShot', point: plus(targetPoint, lead) }
   }
   if (!m.grounded && m.velocity.y < -3 && m.rocket.fuel < bot.skill.fuel && ready('bouncePad')) {
-    const ground = groundPosition(arena, m.position, 9)
+    const ground = groundPosition(arena.world.terrain, m.position, 9)
     if (ground) return { ability: 'bouncePad', point: ground }
   }
   if (supply && ready('rail') && range(center, supply) < 36) return { ability: 'rail', point: supply }
@@ -314,7 +313,7 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
   for (const enemy of rivals) {
     if (arena === enemy) continue
     const point = enemy.movement.position
-    if (isDead(enemy.vitals) || range(at, point) > 65 || !hasClearPath(arena, from, torso(point, enemy.movement.height))) continue
+    if (isDead(enemy.vitals) || range(at, point) > 65 || !hasClearPath(arena.world.terrain, from, torso(point, enemy.movement.height))) continue
     const recent = bot.contacts.get(enemy.id)
     bot.contacts.set(enemy.id, { id: enemy.id, seat: enemy.seat, point, height: enemy.movement.height, seen: tick,
       first: recent && tick - recent.seen <= 18 ? recent.first : tick, visible: true })
@@ -340,7 +339,7 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
   }
   for (const loot of pickups) {
     const dist = range(at, loot.position)
-    if (dist > 27 || !hasClearPath(arena, from, loot.position)) continue
+    if (dist > 27 || !hasClearPath(arena.world.terrain, from, loot.position)) continue
     const value = loot.kind === 'weapon' ? (arena.weapon.arsenal.secondary ? 0 : 53)
       : loot.kind === 'ability' ? (equipSlot(bot, arena, loot.ability) !== undefined ? 55 : 0)
       : loot.kind === 'health' ? (arena.vitals.value < arena.vitals.max * 0.75 ? 64 : 0)

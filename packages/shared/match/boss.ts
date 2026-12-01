@@ -1,9 +1,8 @@
 import { impulseMovement, resetMovement, setMovementProfile } from '../movement/motor'
-import { aimPose } from "../combat/aim"
-import { isDead, resetVitals, resizeVitals } from "../combat/rules"
+import { aimPose } from '../combat/aim'
+import { isDead, resetVitals, resizeVitals, type Damage, ticks } from '../combat/rules'
 import { projectilesFor } from '../combat/world'
 import type { Match } from './world'
-import { type Damage, ticks } from '../combat/rules'
 import { chooseCandidate } from './round'
 import { resetForPhase, setRole, setAim, clearBufferedInput } from '../combat/combatant'
 import { mechMovement } from '../movement/mech'
@@ -11,13 +10,12 @@ import { mechSpawn, sluiceSeats, assaultSpawns } from '../../content/maps/sluice
 import { pilotMovement } from '../movement/pilot'
 import { encodeInput } from './protocol'
 import { idleFor, queueInput } from './commands'
-import { groundPosition } from '../combat/terrain'
+import { groundPosition } from '../physics/stage'
 import { minus, unit, plus, vec, scale } from '../movement/math'
 import { distance } from './loot'
-import { chargingMelee } from '../combat/weapons'
+import { chargingMelee, mechFire, mechRocket, mechTelegraph, mechShockwave, mechSwing } from '../combat/weapons'
 import { botCommand } from './bot'
-import { mechFire, mechRocket, mechTelegraph, mechShockwave, mechSwing } from '../combat/mech'
-import { propulsionScale } from '../combat/status'
+import { propulsionScale } from '../combat/motion'
 
 export function recordDamage(match: Match, damage: Damage, amount: number) {
   if (damage.target === match.candidate && match.status === 'boss' && damage.source !== match.candidate) {
@@ -71,7 +69,7 @@ export function beginBoss(match: Match, tick = match.tick) {
 export function assaultSpawn(match: Match, id: string) {
   const player = match.pilots.get(id)
   if (!player) return sluiceSeats[0]
-  const spawn = groundPosition(player, assaultSpawns[player.seat], 4) ?? assaultSpawns[player.seat]
+  const spawn = groundPosition(player.world.terrain, assaultSpawns[player.seat], 4) ?? assaultSpawns[player.seat]
   const towardMech = minus(mechSpawn, spawn)
   return { spawn, yaw: Math.atan2(-towardMech.x, -towardMech.z) }
 }
@@ -147,7 +145,7 @@ export function resolveBossAttacks(match: Match) {
     match.closeAt = match.tick + ticks(10)
     const direction = aimPose(arena.aim.rig, arena.movement, arena.movement.position, arena.aim.input, arena.aim.recoil).direction
     const offset = plus(arena.movement.position, scale(unit(vec(direction.x, 0, direction.z)), 5))
-    const point = groundPosition(arena, offset, 8) ?? offset
+    const point = groundPosition(arena.world.terrain, offset, 8) ?? offset
     mechSwing(arena, direction, 9)
     mechTelegraph(arena, point, 9)
     match.bossBlasts.push({ at: match.tick + ticks(0.72), radius: 9, damage: 78, point })

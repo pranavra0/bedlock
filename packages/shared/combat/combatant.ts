@@ -1,14 +1,12 @@
 import { cancelPlunge, stepMovement } from '../movement/locomotion'
 import { createMotor, resetMovement, setMovementProfile, type MovementMotor } from '../movement/motor'
-import { createAimRig, resetAim } from "./aim"
-import { createVitals, resetVitals } from "./rules"
+import { createAimRig, resetAim, type AimInput, type AimState, facingOf, validateAim } from './aim'
+import { createVitals, resetVitals, seconds, ticks, type Vitals } from './rules'
 import { isMatch } from '../match/world'
 import { respawnSite } from '../match/round'
-import { seconds, ticks, type Vitals } from './rules'
 import { pilotMovement } from '../movement/pilot'
 import { type Vec3, vec, plus } from '../movement/math'
 import { type CombatWorld, projectilesFor } from './world'
-import { type AimInput, type AimState, facingOf, validateAim } from './aim'
 import { type PilotCombatState, freshArsenal } from './pilot'
 import { type GuardState, type RecoveryState, freshGuard, freshRecovery } from './recovery'
 import { type AbilityState, freshAbilities } from './abilities'
