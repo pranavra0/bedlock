@@ -46,14 +46,17 @@ Powerful abilities should create meaningful opportunities for opponents when una
 | Space | Jump |
 | Shift | Rocket propulsion |
 | F | Existing sword attacks |
-| Existing weapon inputs | Select, aim and fire guns as they work today |
+| LMB | Fire current gun |
+| RMB | Aim |
+| R | Reload current gun |
+| E | Switch gun slots |
+| G / backtick | Drop secondary gun |
 | 1–4 | Select ability |
-| Ability activation input | Activate selected ability |
-| E | Equip ability |
+| Q | Activate selected ability |
 
 Targeting behavior depends on the ability: directional, targeted, positional or self-centered.
 
-Keep gun controls distinct from ability controls. Preserve existing movement, gun and sword mechanics.
+Keep gun controls distinct from ability controls. Ability pickups equip into ability slots independently of the gun slots. Preserve existing movement, gun and sword mechanics.
 
 ## 5. Shared primitives
 
@@ -122,14 +125,14 @@ Integrate both guns and abilities into the existing dropship and supply capsule 
 
 - Keep existing gun drops, including secondary weapon drops, and add ability pickups to the loot pool.
 - Preserve existing delivery, destruction and loot behavior for gun and ability drops.
-- Start with the existing gun loadout, plus Pulse, Mirror and two empty ability slots.
+- Start with the existing rifle and empty secondary gun slot, plus Pulse, Mirror and two empty ability slots.
 - Display ability identity before collection.
 - Fill empty slots before requiring replacement.
 - Allow players to replace equipped abilities.
 - Prohibit duplicate equipped abilities.
 - Draw guns and abilities from seeded loot pools, with drop opportunities for both throughout a match.
 - Keep gun offerings in the weapon shop and add ability offerings alongside them.
-- Make gun and ability pickup decisions compete for appropriate loadout space without one category displacing the other.
+- Keep weapon replacement rules scoped to the gun slots and ability replacement rules scoped to the ability slots; collecting one category never silently replaces an item in the other.
 
 Preserve existing chip, credit, health and match progression systems.
 
