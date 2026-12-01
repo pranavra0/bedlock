@@ -4,7 +4,7 @@ import {
 
 export const characterLooks = {
   production: { keyAzimuth: -37, keyElevation: 38, rimAzimuth: 136, rimElevation: 32,
-    threshold: 0.16, fill: 0.34, softness: 0.009, rim: 0.72, specular: 0.78, outline: 0.82 },
+    threshold: 0.16, fill: 0.42, softness: 0.045, rim: 0.40, specular: 0.50, outline: 0.65 },
   soft: { keyAzimuth: -30, keyElevation: 35, rimAzimuth: 136, rimElevation: 32,
     threshold: 0.07, fill: 0.63, softness: 0.09, rim: 0.24, specular: 0.35, outline: 0.55 },
   hard: { keyAzimuth: -68, keyElevation: 32, rimAzimuth: 116, rimElevation: 24,
@@ -55,11 +55,11 @@ const finishes = {
   faceDetail: { shadow: [1.32, 1.13, 1.12], base: [0, 0, 0],
     light: [1.025, 1.00, 0.98], lift: [0, 0, 0], response: [-0.21, 0.21, 0, 0.18], spec: [1, 0, 0] },
   hair: { shadow: [0.90, 0.85, 1.23], base: [0.008, 0.008, 0.014],
-    light: [1.16, 1.06, 0.99], lift: [0.018, 0.010, 0.008], response: [-0.015, 0, 0.57, 0.19], spec: [0.925, 0.13, 1] },
+    light: [1.16, 1.06, 0.99], lift: [0.018, 0.010, 0.008], response: [-0.015, 0, 0.22, 0.19], spec: [0.925, 0.035, 1] },
   suit: { shadow: [0.74, 0.91, 1.18], base: [0.006, 0.008, 0.016],
     light: [1.19, 1.18, 1.13], lift: [0.018, 0.022, 0.024], response: [0.01, 0, 0.62, 0.22], spec: [0.95, 0.059, 0] },
   armor: { shadow: [0.73, 0.89, 1.13], base: [0.007, 0.010, 0.017],
-    light: [1.20, 1.15, 1.07], lift: [0.025, 0.023, 0.020], response: [0, 0.015, 0.84, 0.20], spec: [0.965, 0.27, 0] },
+    light: [1.20, 1.15, 1.07], lift: [0.025, 0.023, 0.020], response: [0, 0.015, 0.84, 0.20], spec: [0.965, 0.10, 0] },
 }
 
 export type CharacterFinish = keyof typeof finishes
@@ -107,7 +107,10 @@ export const characterLightingGLSL = /* glsl */ `
       * smoothstep(0.18, 0.76, max(dot(normal, eye), 0.0));
     float spec = mix(sharpSpec, broadHairSpec, step(0.5, uFinishSpec.z)) * lit
       * smoothstep(0.20, 0.36, abs(dot(normal, eye)));
-    light += vec3(1.0, 0.86, 0.75) * spec * uFinishSpec.y * uActorSpecular;
+    // Broad hair highlights stay within the painted pigment instead of lifting
+    // sculpted strands toward grey or white.
+    vec3 specularTint = mix(vec3(1.0, 0.86, 0.75), paint * vec3(1.12, 1.02, 0.98), step(0.5, uFinishSpec.z));
+    light += specularTint * spec * uFinishSpec.y * uActorSpecular;
 
     float edge = abs(dot(normal, eye));
     float edgeAA = clamp(0.5 * fwidth(edge), 0.006, 0.07);
