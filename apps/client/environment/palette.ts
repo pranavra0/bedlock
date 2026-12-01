@@ -24,7 +24,7 @@ export const palette = {
   cloudLight: 0xffe7be,
 } as const
 
-const azimuth = -55
+const azimuth = -40
 const elevation = 28
 const az = azimuth * Math.PI / 180
 const el = elevation * Math.PI / 180

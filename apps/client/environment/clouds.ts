@@ -43,7 +43,8 @@ const banks: readonly Cloud[] = [
   ['cluster', -1.37, .17, .19, .12, -14.8, .56, .76],
   ['bank', -.98, .196, .15, .084, 14.3, .54, .81],
   ['cluster', .66, .36, .13, .126, 10.3, .51, .86],
-  ['tower', -.56, .26, .16, .19, 17.8, .24, .96],
+  // The sun catches the upper left shoulder of this bank.
+  ['tower', MathUtils.degToRad(style.sun.azimuth) + .038, .338, .16, .19, 17.8, .24, .96],
   ['cluster', -.13, .30, .11, .14, -21.6, .40, .93],
   ['cluster', .17, .40, .153, .124, -16.1, .32, .96],
   ['bank', .50, .22, .17, .103, 12.9, .43, .87],

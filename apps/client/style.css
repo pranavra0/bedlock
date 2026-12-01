@@ -59,18 +59,6 @@ kbd {
 #hurt-dir { position: absolute; inset: calc(50% - 86px) auto auto calc(50% - 74px); width: 148px; height: 172px; }
 #hurt-dir::before { content: ''; position: absolute; inset: 0 48px auto; height: 12px; background: #ff856c; clip-path: polygon(0 100%, 50% 0, 100% 100%, 50% 43%); }
 
-#compass {
-  position: absolute;
-  top: .85rem;
-  left: 50%;
-  translate: -50% 0;
-  padding: .25rem .45rem;
-  text-shadow: 0 1px 3px #171b1d, 0 0 5px #171b1d;
-  color: var(--paper);
-  text-align: center;
-  font: 700 .8125rem var(--ui);
-  white-space: pre;
-}
 .network-status {
   position: absolute;
   z-index: 2;
@@ -168,7 +156,7 @@ kbd {
 .speed small { color: var(--muted); }
 
 .player-hud, .aim-hud { pointer-events: none; }
-#game:has(.launch:not([hidden])) :is(.player-hud, .aim-hud, .telemetry, .scoreboard, .respawn, #compass) {
+#game:has(.launch:not([hidden])) :is(.player-hud, .aim-hud, .telemetry, .scoreboard, .respawn) {
   display: none;
 }
 .player-hud {

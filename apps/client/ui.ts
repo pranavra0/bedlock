@@ -117,7 +117,7 @@ export class Hud {
     this.noticeUntil = now + 1100
   }
 
-  animate(now: number, fov: number, height: number, yaw: number, ads: boolean, weapon: string) {
+  animate(now: number, fov: number, height: number, ads: boolean, weapon: string) {
     const offset = this.arena.spread * height * 0.5 / Math.tan(fov * Math.PI / 360)
     this.reticle.style.setProperty('--spread', Math.max(4, offset).toFixed(1) + 'px')
     this.reticle.classList.toggle('ads', ads)
@@ -129,8 +129,6 @@ export class Hud {
     this.hit.hidden = this.hitUntil <= now
     this.hurt.style.opacity = String(Math.max(0, (this.hurtUntil - now) / 365))
     this.notice.hidden = this.noticeUntil <= now
-    const heading = Math.round(((-yaw * 180 / Math.PI) % 360 + 360) % 360) % 360
-    text(element('compass'), ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(heading / 45) % 8] + '  ' + String(heading).padStart(3, '0') + '°')
   }
 
   update() {

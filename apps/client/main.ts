@@ -513,7 +513,7 @@ async function start() {
     connection = MatchConnection.practiceBattle(handlers(), 'pilot')
     if (connection.arena) switchArena(connection.arena)
     input.yaw = review.yaw
-    element('compass').hidden = element('player-hud').hidden = true
+    element('player-hud').hidden = true
   }
 
   let last = performance.now()
@@ -616,7 +616,7 @@ async function start() {
     }
     death.update(arena, Boolean(live || boss || practice), live ? connection?.credits : undefined, deathKiller)
     pause.hidden = Boolean(review) || (input.locked || !death.panel.hidden) && priorStatus !== 'finished'
-    hud.animate(now, camera.view.fov, canvas.clientHeight, spectating?.aim.yaw ?? input.yaw, input.aiming, weapon)
+    hud.animate(now, camera.view.fov, canvas.clientHeight, input.aiming, weapon)
     audio.updateBoost(Boolean(input.locked && alive && rocket.boosting && !spectating && (live || practice)))
     if (now - lastHud > 42) {
       hud.update()

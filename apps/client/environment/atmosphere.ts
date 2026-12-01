@@ -17,6 +17,42 @@ const skyColor = /* glsl */ `
   }
 `
 
+const sunShafts = /* glsl */ `
+  float shaft(vec2 fan, float radius, vec2 direction, float width, float reach) {
+    vec2 offset = fan - direction;
+    float edge = 1.0 - smoothstep(0.0, width * width, dot(offset, offset));
+    return edge * (1.0 - smoothstep(reach * .32, reach, radius));
+  }
+
+  vec3 scatterSunlight(vec3 sky, vec3 ray) {
+    if (dot(ray, uSun) < .80 || ray.y <= 0.0) return sky;
+
+    // Work in the sun's tangent plane so the shafts stay fixed in the world.
+    vec3 right = normalize(cross(uSun, vec3(0.0, 1.0, 0.0)));
+    vec3 up = cross(right, uSun);
+    vec2 offset = vec2(dot(ray, right), dot(ray, up));
+    float radius = length(offset);
+    vec2 fan = offset / max(radius, .001);
+
+    float beams =
+        .21 * shaft(fan, radius, vec2(-.998,  .063), .18, .57)
+      + .38 * shaft(fan, radius, vec2(-.940, -.342), .22, .57)
+      + .29 * shaft(fan, radius, vec2(-.743, -.669), .15, .48)
+      + .16 * shaft(fan, radius, vec2(-.469, -.883), .13, .39)
+      + .22 * shaft(fan, radius, vec2( .875, -.485), .18, .53)
+      + .18 * shaft(fan, radius, vec2( .993, -.122), .13, .57)
+      + .13 * shaft(fan, radius, vec2( .743,  .669), .16, .39)
+      + .16 * shaft(fan, radius, vec2(-.643,  .766), .19, .42);
+    beams *= smoothstep(.01, .079, radius);
+
+    float glow = .30 * (1.0 - smoothstep(0.0, .24, radius))
+      + .45 * (1.0 - smoothstep(0.0, .061, radius));
+    float scatter = (glow + beams) * smoothstep(0.0, .13, ray.y);
+    vec3 light = mix(uCloudLight, vec3(1.0), .42);
+    return mix(sky, light, scatter);
+  }
+`
+
 export function addAtmosphere(scene: Scene, materials: EnvironmentMaterials) {
   const uniforms = {
     ...materials.atmosphere,
@@ -38,8 +74,10 @@ export function addAtmosphere(scene: Scene, materials: EnvironmentMaterials) {
     `,
     fragmentShader: /* glsl */ `
       ${skyColor}
+      ${sunShafts}
       void main() {
-        gl_FragColor = vec4(skyGradient(normalize(vRay)), 1.0);
+        vec3 ray = normalize(vRay);
+        gl_FragColor = vec4(scatterSunlight(skyGradient(ray), ray), 1.0);
         #include <colorspace_fragment>
       }
     `,
