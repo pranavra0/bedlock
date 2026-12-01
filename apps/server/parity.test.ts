@@ -1,3 +1,6 @@
+import { createMatch, disposeMatch, startSolo, stepMatch, Match } from '../../packages/shared/match/world'
+import { matchSnapshots } from '../../packages/shared/match/snapshots'
+import { queueInput } from '../../packages/shared/match/commands'
 import { disposePilotWorld, stepPilot } from '../../packages/shared/combat/combatant'
 import { resetRange, setPracticeAbility, setPracticeSecondary } from '../../packages/shared/combat/practice'
 import { snapshotPilot } from '../../packages/shared/combat/combat-snapshot'
@@ -10,7 +13,6 @@ import { ffaRules } from '../../packages/shared/match/ffa'
 import { encodeInput } from '../../packages/shared/match/protocol'
 import { vec } from '../../packages/shared/movement/math'
 import { createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
-import { PilotFfa } from './ffa'
 
 beforeAll(async () => { await RAPIER.init() })
 
@@ -65,21 +67,21 @@ it('matches the pre-refactor practice range trace', () => {
 })
 
 it('matches the pre-refactor seeded match trace through the mech round', () => {
-  const match = new PilotFfa({ ...ffaRules, duration: 7, transition: 0.5, bossDuration: 3.5, supplyInterval: 1.3, respawn: 0.5 },
+  const match = createMatch({ ...ffaRules, duration: 7, transition: 0.5, bossDuration: 3.5, supplyInterval: 1.3, respawn: 0.5 },
     { seed: 123, bots: 4, difficulty: 'Hard', botMelee: 'mixed', experimentalAbilities: true })
   const run = trace()
   try {
     match.debugBots = true
-    match.startSolo('local')
-    let frame = match.snapshots().get('local')!
+    startSolo(match, 'local')
+    let frame = matchSnapshots(match).get('local')!
     for (let tick = 1; tick <= 720; tick++) {
-      match.input('local', encodeInput(tick, Math.max(0, frame.tick - 3.5), command(tick), tick % 119 !== 0, frame.self.revision))
-      match.step()
-      frame = match.snapshots().get('local')!
+      queueInput(match, 'local', encodeInput(tick, Math.max(0, frame.tick - 3.5), command(tick), tick % 119 !== 0, frame.self.revision))
+      stepMatch(match)
+      frame = matchSnapshots(match).get('local')!
       run.record(tick, frame)
     }
     expect(frame.ffa.status).toBe('finished')
-  } finally { match.dispose() }
+  } finally { disposeMatch(match) }
   expect(run.checkpoints).toEqual([
     '67d072bad541d8cece7c697b0ac7999b204e720e1ef4febf703b2ed30f53caa2',
     '07657d476ceac7a5873bccdc5a073220bf8143685f6481b283574d4cc798d9f0',

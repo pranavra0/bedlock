@@ -6,7 +6,7 @@ import { facingOf, validateAim, type AimInput } from '../combat/aim'
 import type { PilotProjectile } from '../combat/pilot'
 import type { AbilityProjectile, BouncePad, GravityField, MirrorBarrier, RailCharge, KnockdownMark } from '../combat/abilities'
 import { clamp, ticks } from '../combat/rules'
-import type { FfaState, ProgressEvent } from '../match/ffa'
+import type { FfaState, ProgressEvent } from './ffa'
 import { vec, type Vec3 } from '../movement/math'
 
 export const SNAPSHOT_INTERVAL = 3

@@ -1,3 +1,5 @@
+import { isMatch } from '../match/world'
+import { respawnSite } from '../match/round'
 import { type Damage, Vitals, seconds, ticks } from './rules'
 import { pilotMovement } from '../movement/pilot'
 import type { SecondaryWeapon } from '../../content/weapons/pilot'
@@ -16,15 +18,9 @@ export interface ArenaOptions {
   id?: string
   spawnYaw?: number
   spawnPitch?: number
-  respawnTicks?: number
-  onDeath?: (damage: Damage) => void
   experimentalCombat?: boolean
   defensiveStarter?: boolean
   pilotTuning?: typeof pilotMovement
-  dropWeapon?: (weapon: SecondaryWeapon, position: Vec3) => void
-  respawnSite?: () => { spawn: Vec3; yaw: number }
-  canDamage?: (source: string, target: string) => boolean
-  onDamaged?: (damage: Damage, amount: number) => void
 }
 
 export interface SwordSwing {
@@ -39,7 +35,7 @@ export interface Pilot {
   readonly world: CombatWorld
   readonly movement: MovementController
   readonly vitals: Vitals
-  readonly options: ArenaOptions
+  readonly experimentalCombat?: boolean
   readonly practice: boolean
   readonly spawn: { position: Vec3; yaw: number; pitch: number }
   aim: { input: AimInput; rig: AimRig; recoil: number }
@@ -59,7 +55,7 @@ export function createPilot(world: CombatWorld, position: Vec3, practice: boolea
   const movement = new MovementController(world.terrain, position, options.pilotTuning ?? pilotMovement)
   movement.step({ wish: vec(), facing: facingOf(yaw), jump: false, crouch: false })
   return {
-    id, world, practice, options, movement, spawn: { position, yaw, pitch },
+    id, world, practice, experimentalCombat: options.experimentalCombat, movement, spawn: { position, yaw, pitch },
     vitals: new Vitals(),
     aim: { input: { yaw, pitch, ads: false, shoulder: 1 }, rig: new AimRig(), recoil: 0 },
     life: { revision: 0, kills: 0, deaths: 0, protectedUntil: 0, impactAt: 0 },
@@ -130,7 +126,7 @@ export function clearBufferedInput(entity: Pilot) {
 export function respawn(entity: Pilot) {
   entity.life.revision++
   entity.vitals.reset()
-  const site = entity.options.respawnSite?.()
+  const site = isMatch(entity.world) ? respawnSite(entity.world, entity.id) : undefined
   entity.movement.reset(site?.spawn ?? entity.spawn.position)
   entity.aim.input.yaw = site?.yaw ?? entity.spawn.yaw
   entity.aim.input.pitch = entity.spawn.pitch

@@ -3,7 +3,7 @@ import { clearBufferedInput, createPilot, type Pilot, type ArenaOptions } from '
 import { movePilot, resolvePilot } from './motion'
 import { collectMelee, resolveMelee } from './weapons'
 import type { ArenaInput, CombatEventRecord } from './combat-input'
-import type { CombatPose, StructureTarget } from './hitboxes'
+import type { StructureTarget } from './hitboxes'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import { createStage, type StageSolid } from '../physics/stage'
 import type { BouncePad, EasyCastTarget, GravityField } from './abilities'
@@ -11,6 +11,7 @@ import { TargetDummy, type TargetDefinition } from './targets'
 import type { Vec3 } from '../movement/math'
 
 export interface CombatWorld {
+  readonly mode: 'local' | 'match'
   readonly terrain: RAPIER.World
   readonly pilots: Map<string, Pilot>
   readonly dummies: TargetDummy[]
@@ -21,12 +22,11 @@ export interface CombatWorld {
   remotePads: readonly BouncePad[]
   remoteFields: readonly GravityField[]
   remoteTargets: readonly EasyCastTarget[]
-  rewind?: (source: string, target: Pilot) => CombatPose | undefined
 }
 
 export function createCombatWorld(solids: readonly StageSolid[], authoritative = false): CombatWorld {
   return {
-    terrain: createStage(solids), authoritative, tick: 0, pilots: new Map(), dummies: [], structures: new Map(), events: [],
+    mode: 'local', terrain: createStage(solids), authoritative, tick: 0, pilots: new Map(), dummies: [], structures: new Map(), events: [],
     remotePads: [], remoteFields: [], remoteTargets: [],
   }
 }

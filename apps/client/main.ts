@@ -59,8 +59,7 @@ async function start() {
   if (!graybox) addSluiceModules(scene)
   const rangeWorld = createCombatWorld(sluiceSolids)
   const rangeTuning = { ...pilotMovement, rocket: { ...pilotMovement.rocket } }
-  let drill: keyof typeof sluicePracticeStarts = 'stationary'
-  const range = spawnPilot(rangeWorld, sluiceRangeSpawn, { pilotTuning: rangeTuning, respawnSite: () => sluicePracticeStarts[drill] },
+  const range = spawnPilot(rangeWorld, sluiceRangeSpawn, { pilotTuning: rangeTuning },
     sluiceRangeTargets, true)
   let arena = range
   let connection: MatchConnection | undefined
@@ -500,7 +499,9 @@ async function start() {
   const practiceDrill = element<HTMLSelectElement>('practice-drill')
   practiceDrill.onchange = () => {
     if (!Object.hasOwn(sluicePracticeStarts, practiceDrill.value)) return
-    drill = practiceDrill.value as keyof typeof sluicePracticeStarts
+    const { spawn, yaw } = sluicePracticeStarts[practiceDrill.value as keyof typeof sluicePracticeStarts]
+    range.spawn.position = spawn
+    range.spawn.yaw = yaw
     resetRange()
   }
   const practiceSparring = element<HTMLSelectElement>('practice-sparring')

@@ -1,3 +1,6 @@
+import { createMatch, disposeMatch, startPracticeBattle, startSolo, stepMatch, type Match } from '../../packages/shared/match/world'
+import { matchSnapshots } from '../../packages/shared/match/snapshots'
+import { queueInput, queuePurchase } from '../../packages/shared/match/commands'
 import { disposePilotWorld, stepPilot, type Pilot } from '../../packages/shared/combat/combatant'
 import { restorePilot } from '../../packages/shared/combat/combat-snapshot'
 import type { ArenaInput, CombatEvent, CombatEventRecord } from '../../packages/shared/combat/combat-input'
@@ -15,7 +18,6 @@ import {
   decodeInput, encodeInput, INTERPOLATION_TICKS, SPAWN_PITCH, SNAPSHOT_INTERVAL,
   type InputCommand, type OperatorState, type MatchSnapshot, type ShopItem, type ShopReply,
 } from '../../packages/shared/match/protocol'
-import { PilotFfa } from '../server/ffa'
 
 export type EventPhase = 'predicted' | 'confirmed' | 'remote'
 
@@ -50,7 +52,7 @@ export class MatchConnection {
   private leaving = false
   private readonly shops = new Map<number, (ok: boolean) => void>()
   private startupTimer?: number
-  private local?: PilotFfa
+  private local?: Match
   private debug = false
   speed = 1
   private readonly correction = new Vector3()
@@ -92,9 +94,9 @@ export class MatchConnection {
 
   static practiceBattle(handlers: Handlers, side: 'pilot' | 'mech') {
     const connection = new MatchConnection(handlers)
-    connection.local = new PilotFfa(undefined, { seed: 17, bots: 1, difficulty: 'Normal' })
-    connection.local.startPractice(connection.id, side)
-    connection.receive(connection.local.snapshots().get(connection.id)!)
+    connection.local = createMatch(undefined, { seed: 17, bots: 1, difficulty: 'Normal' })
+    startPracticeBattle(connection.local, connection.id, side)
+    connection.receive(matchSnapshots(connection.local).get(connection.id)!)
     return connection
   }
 
@@ -105,11 +107,11 @@ export class MatchConnection {
   restart(options: SoloOptions) {
     if (!this.isSolo) return
     this.cancelShops()
-    this.local?.dispose()
-    this.local = new PilotFfa(undefined, options, (this.ffa?.round ?? 0) + 1)
+    if (this.local) disposeMatch(this.local)
+    this.local = createMatch(undefined, options, (this.ffa?.round ?? 0) + 1)
     this.local.debugBots = this.debug
-    this.local.startSolo(this.id)
-    this.receive(this.local.snapshots().get(this.id)!)
+    startSolo(this.local, this.id)
+    this.receive(matchSnapshots(this.local).get(this.id)!)
   }
 
   setBotDebug(value: boolean) {
@@ -120,7 +122,7 @@ export class MatchConnection {
   leave() {
     this.leaving = true
     if (this.room) return this.room.leave()
-    this.local?.dispose()
+    if (this.local) disposeMatch(this.local)
     this.local = undefined
     if (this.arena) disposePilotWorld(this.arena)
     this.arena = undefined
@@ -135,7 +137,7 @@ export class MatchConnection {
 
   step(input: ArenaInput, active: boolean) {
     if (this.local?.status === 'transition') {
-      this.local.step()
+      stepMatch(this.local)
       return
     }
     const canStep = this.ffa?.status === 'live' || this.ffa?.status === 'boss'
@@ -144,25 +146,25 @@ export class MatchConnection {
       const command = encodeInput(++this.sequence, this.operators.length > 1 ? this.viewTick : 0, input, active, this.arena.life.revision)
       this.pending.push(command)
       if (this.pending.length > 120) this.pending.shift()
-      if (this.local) this.local.input(this.id, command)
+      if (this.local) queueInput(this.local, this.id, command)
       else this.room?.send('input', command)
       this.predict(command)
     }
-    this.local?.step()
+    if (this.local) stepMatch(this.local)
   }
 
   flushSolo() {
     if (!this.local) return
     const gap = this.local.tick - (this.frames.at(-1)?.tick ?? 0)
     if (gap >= SNAPSHOT_INTERVAL || (gap > 0 && this.local.status === 'finished')) {
-      this.receive(this.local.snapshots().get(this.id)!)
+      this.receive(matchSnapshots(this.local).get(this.id)!)
     }
   }
 
   shop(item: ShopItem): Promise<boolean> {
     if (!this.arena?.vitals.dead || this.ffa?.status !== 'live') return Promise.resolve(false)
     const request = { id: ++this.shopSequence, ...item, revision: this.arena.life.revision }
-    if (this.local && !this.local.shop(this.id, request)) return Promise.resolve(false)
+    if (this.local && !queuePurchase(this.local, this.id, request)) return Promise.resolve(false)
     return new Promise(resolve => {
       const timeout = window.setTimeout(() => this.shops.get(request.id)?.(false), 3000)
       this.shops.set(request.id, ok => {

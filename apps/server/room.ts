@@ -1,34 +1,37 @@
+import { createMatch, disposeMatch, joinMatch, leaveMatch, stepMatch, Match } from '../../packages/shared/match/world'
+import { matchSnapshots } from '../../packages/shared/match/snapshots'
+import { queueInput, queuePurchase } from '../../packages/shared/match/commands'
+import { setReady } from '../../packages/shared/match/round'
 import { Room, type Client } from '@colyseus/core'
 import { sluiceSeats } from '../../packages/content/maps/sluice'
 import { SNAPSHOT_INTERVAL } from '../../packages/shared/match/protocol'
-import { PilotFfa } from './ffa'
 
 export class PilotRoom extends Room {
   maxClients = sluiceSeats.length
   maxMessagesPerSecond = 150
   protected readonly session = this.createMatch()
-  protected createMatch() { return new PilotFfa() }
+  protected createMatch() { return createMatch() }
   private readonly subscribed = new Set<string>()
   private roundLocked = false
 
   onCreate() {
     this.onMessage('ready', client => { this.subscribed.add(client.sessionId) })
-    this.onMessage('input', (client, message: unknown) => { this.session.input(client.sessionId, message) })
+    this.onMessage('input', (client, message: unknown) => { queueInput(this.session, client.sessionId, message) })
     this.onMessage('shop', (client, message: unknown) => {
-      if (this.session.shop(client.sessionId, message)) return
+      if (queuePurchase(this.session, client.sessionId, message)) return
       if (typeof message === 'object' && message && 'id' in message && Number.isSafeInteger(message.id)) {
         client.send('purchase', { id: message.id, ok: false })
       }
     })
     this.onMessage('roundReady', (client, ready: unknown) => {
       if (typeof ready !== 'boolean') return
-      this.session.ready(client.sessionId, ready)
+      setReady(this.session, client.sessionId, ready)
       this.updateLock()
     })
     this.setFixedTimestep(() => {
-      this.session.step()
+      this.stepMatch()
       if (this.session.tick % SNAPSHOT_INTERVAL) return
-      const snapshots = this.session.snapshots()
+      const snapshots = matchSnapshots(this.session)
       for (const client of this.clients) {
         if (!this.subscribed.has(client.sessionId)) continue
         const snapshot = snapshots.get(client.sessionId)
@@ -38,16 +41,18 @@ export class PilotRoom extends Room {
   }
 
   onJoin(client: Client) {
-    if (!this.session.join(client.sessionId)) throw new Error('The room is full or the round is underway.')
+    if (!joinMatch(this.session, client.sessionId)) throw new Error('The room is full or the round is underway.')
   }
 
   onLeave(client: Client) {
     this.subscribed.delete(client.sessionId)
-    this.session.leave(client.sessionId)
+    leaveMatch(this.session, client.sessionId)
     this.updateLock()
   }
 
-  onDispose() { this.session.dispose() }
+  onDispose() { disposeMatch(this.session) }
+
+  protected stepMatch() { stepMatch(this.session) }
 
   private updateLock() {
     const lock = this.session.status !== 'lobby'

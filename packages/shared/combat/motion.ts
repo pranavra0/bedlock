@@ -58,7 +58,7 @@ export function movePilot(entity: Pilot, input: ArenaInput) {
     }
   }
   const before = m.position
-  const rebound = entity.options.experimentalCombat && entity.defense.recovery.canRebound && entity.world.tick < entity.defense.recovery.resistUntil
+  const rebound = entity.experimentalCombat && entity.defense.recovery.canRebound && entity.world.tick < entity.defense.recovery.resistUntil
   m.step(movement, lunge, propulsionScale(entity), recovering(entity) ? launchTuning.steering : 1, fieldForce(entity), rebound)
   if (m.wallRebound) {
     entity.defense.recovery.canRebound = false

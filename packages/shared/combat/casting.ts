@@ -1,3 +1,4 @@
+import { allowDamage } from '../match/round'
 import { type Pilot, chestPoint, emitCombat, otherPilots } from './combatant'
 import {
   type MirrorBarrier,
@@ -82,7 +83,7 @@ function targetSolution(entity: Pilot, candidates: readonly EasyCastTarget[], ai
 function easyCastTargets(entity: Pilot) {
   const peers = otherPilots(entity)
   return [...practiceEasyCastTargets(entity), ...entity.world.remoteTargets, ...peers
-    .filter(peer => !peer.vitals.dead && (entity.options.canDamage?.(entity.id, peer.id) ?? true))
+    .filter(peer => !peer.vitals.dead && allowDamage(entity.world, entity.id, peer.id))
     .map(peer => ({ id: peer.id, point: easyCastPoint(peer.movement.position, peer.movement.height),
       availableAt: knockdownAvailableAt(peer) }))]
 }
