@@ -21,14 +21,20 @@
       <aside id="network-status" class="network-status" aria-label="Room status" hidden>
         <i aria-hidden="true"></i><span id="network-population" role="status"></span><span id="network-rtt"></span>
       </aside>
-      <aside id="telemetry" class="panel telemetry" aria-label="Movement telemetry" hidden>
-        <div class="telemetry-title"><h2>Movement</h2><kbd>H</kbd></div>
+      <aside id="telemetry" class="panel telemetry" aria-label="Movement and combat telemetry" hidden>
+        <div class="telemetry-title"><h2>Telemetry</h2><kbd>H</kbd></div>
         <dl>
           <div class="speed"><dt>Speed</dt><dd><span id="speed">0.0</span> <small>m/s</small></dd></div>
+          <div><dt>Position XYZ</dt><dd id="debug-position"></dd></div>
           <div><dt>Velocity XYZ</dt><dd id="velocity">0.0 / 0.0 / 0.0</dd></div>
           <div><dt >Fuel</dt><dd id="debug-fuel">100 / 100</dd></div>
           <div><dt>Grounded</dt><dd id="grounded">Yes</dd></div>
           <div><dt>Mode</dt><dd id="mode">Idle</dd></div>
+          <div><dt>Attempts / rejected</dt><dd id="debug-casts"></dd></div>
+          <div><dt>Hits / misses</dt><dd id="debug-cast-hits"></dd></div>
+          <div><dt>Terrain / expired</dt><dd id="debug-cast-terrain"></dd></div>
+          <div><dt>Reflected / near miss</dt><dd id="debug-cast-redirects"></dd></div>
+          <div><dt>Projectile travel</dt><dd id="debug-cast-travel"></dd></div>
         </dl>
       </aside>
 
@@ -80,14 +86,26 @@
           <button id="reset-range" type="button" class="subtle" disabled hidden>Reset practice</button>
           <button id="leave-match" type="button" class="subtle" hidden>Main menu</button>
         </div>
+        <label id="practice-drill-control" hidden>Practice drill
+          <select id="practice-drill"><option value="stationary">Stationary target</option><option value="crossing">Crossing boosts</option>
+            <option value="cover">Cover edge</option><option value="aerial">Aerial approach</option></select>
+        </label>
+        <label id="practice-sparring-control" hidden>Range target
+          <select id="practice-sparring"><option value="static">Stationary</option><option value="sparring">Sword sparring</option></select>
+        </label>
         <label id="practice-weapon" hidden>Practice secondary
           <select id="practice-secondary"><option value="">Empty</option></select>
         </label>
+        <fieldset id="practice-abilities" hidden><legend>Practice abilities</legend></fieldset>
         <details>
           <summary>Settings</summary>
           <fieldset id="solo-settings">
             <legend>Solo match</legend>
             <label>Seed <span class="seed-controls"><input id="solo-seed" type="number" min="0" max="4294967295" step="1" /><button id="new-seed" type="button" class="subtle">New seed</button></span></label>
+            <label>Starter loadout <select id="solo-starter"><option value="meteor">Kickback + Meteor</option><option value="mirror">Kickback + Mirror</option></select></label>
+            <label class="check"><input id="solo-experimental" type="checkbox" /> Bounce Pad, Bank Shot, and wall rebound prototypes</label>
+            <label>Bot melee <select id="solo-bot-melee"><option value="mixed">Slash, lunge, and parry</option>
+              <option value="light">Light slashes</option><option value="off">Off</option></select></label>
             <label>Bots <input id="solo-count" type="number" min="1" max="7" value="7" step="1" /></label>
             <label>Difficulty <select id="solo-difficulty"><option>Easy</option><option selected>Normal</option><option>Hard</option></select></label>
             <label>Match speed <select id="solo-speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option></select></label>
@@ -101,6 +119,9 @@
             <label for="pilot-thrust">Boost acceleration <output id="pilot-thrust-value" for="pilot-thrust">34 m/s²</output></label>
             <input id="pilot-thrust" type="range" min="26" max="46" step="1" value="34" />
           </fieldset>
+          <fieldset id="cast-settings"><legend>Ability casting</legend></fieldset>
+          <label>Parry <button id="bind-parry" type="button" class="subtle">Q</button></label>
+          <label>Cancel aiming <button id="bind-cancel" type="button" class="subtle">X</button></label>
           <label for="sensitivity">Mouse sensitivity <output id="sensitivity-value" for="sensitivity">1.0×</output></label>
           <input id="sensitivity" type="range" min="0.3" max="2.5" step="0.1" value="1" />
           <label for="fov">Field of view <output id="fov-value" for="fov">70°</output></label>
@@ -115,6 +136,8 @@
             <span><kbd>WASD</kbd> Move</span><span><kbd>Space</kbd> Jump</span><span><kbd>Shift</kbd> Boost</span>
             <span><kbd>LMB</kbd> Fire</span><span><kbd>RMB</kbd> Aim</span><span><kbd>R</kbd> Reload</span>
             <span><kbd>F</kbd> Slash / hold for heavy lunge</span><span><kbd>E</kbd> Switch weapon</span><span><kbd>G</kbd> Drop weapon</span>
+            <span><kbd>1–4</kbd> Hold to aim, release to cast</span><span><kbd>V</kbd> + <kbd>1–4</kbd> Swap ability at a pickup</span>
+            <span><kbd id="parry-key">Q</kbd> Parry</span><span><kbd id="cancel-key">X</kbd> Cancel ability aim</span>
             <span><kbd>C</kbd> Shoulder</span><span><kbd>Tab</kbd> Scoreboard</span><span><kbd>Esc</kbd> Menu</span>
             <span><kbd>H</kbd> Movement</span><span><kbd>F2</kbd> Bot debug</span><span><kbd>F3</kbd> Restart solo</span>
           </div>
@@ -132,9 +155,14 @@
       <section id="selection" class="panel" aria-live="polite" hidden>
         <strong id="selection-name"></strong>
       </section>
-      <section id="respawn" class="panel respawn" aria-label="Respawn and weapons" hidden>
+      <section id="respawn" class="panel respawn" aria-label="Respawn shop" hidden>
         <strong>Respawn</strong><p id="respawn-time"></p>
         <div id="death-weapons"></div>
+        <div id="death-abilities" hidden>
+          <label for="death-ability-slot">Ability slot</label>
+          <select id="death-ability-slot"></select>
+          <div id="death-ability-items"></div>
+        </div>
         <p id="death-credits"></p><p id="shop-feedback" role="status"></p>
       </section>
       <section id="scoreboard" class="panel scoreboard" aria-labelledby="scoreboard-title" hidden>
@@ -170,6 +198,14 @@
           <div id="combat-notice" hidden></div>
         </div>
       </section>
+      <section id="ability-hud" aria-label="Ability loadout" hidden>
+        <div id="ability-pickup" hidden></div>
+        <div id="ability-slots"></div>
+        <div id="ability-message" role="status" hidden></div>
+      </section>
+      <div id="easy-cast-prompt" aria-label="Knockdown target" hidden>
+        <b id="easy-cast-icon" aria-hidden="true"></b><kbd id="easy-cast-key"></kbd>
+      </div>
 
     </main>
     <script type="module" src="/apps/client/main.ts"></script>

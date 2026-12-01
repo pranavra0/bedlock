@@ -1,0 +1,99 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { decodeInput, encodeInput, validateInput } from '../../packages/shared/match/protocol'
+import { Input } from './input'
+
+let input: Input
+let windowEvents: EventTarget
+let documentEvents: EventTarget & { pointerLockElement: unknown }
+let canvas: HTMLCanvasElement
+
+function key(code: string, down = true) {
+  windowEvents.dispatchEvent(Object.assign(new Event(down ? 'keydown' : 'keyup'), { code, repeat: false }))
+}
+
+beforeEach(() => {
+  canvas = new EventTarget() as HTMLCanvasElement
+  documentEvents = Object.assign(new EventTarget(), { pointerLockElement: canvas })
+  windowEvents = new EventTarget()
+  vi.stubGlobal('window', windowEvents)
+  vi.stubGlobal('document', documentEvents)
+  input = new Input(canvas, () => {}, () => {})
+  input.abilityAt = slot => slot === 0 ? 'kickback' : 'knockdown'
+  input.targetAt = () => 'aimed-target'
+  documentEvents.dispatchEvent(new Event('pointerlockchange'))
+})
+
+afterEach(() => vi.unstubAllGlobals())
+
+it('captures a quick tap at the release edge and sends it once across the protocol', () => {
+  key('Digit1')
+  expect(input.pending?.slot).toBe(0)
+  input.yaw = 0.5
+  input.aiming = true
+  key('Digit1', false)
+  input.yaw = 0.8
+  input.aiming = false
+  const wire = validateInput(encodeInput(1, 0, {
+    movement: input.sample(), aim: input.sampleAim(), combat: input.sampleCombat(),
+  }, true, 4))!
+  expect(decodeInput(wire).combat).toMatchObject({ abilitySlot: 0, expectedAbility: 'kickback',
+    abilityAim: { yaw: 0.5, ads: true } })
+  expect(decodeInput(wire, true).combat.abilityAim).toBeUndefined()
+  expect(input.sampleCombat().abilitySlot).toBeUndefined()
+})
+
+it('supports instant and toggle, superseding old aim without submitting its release', () => {
+  input.castModes[1] = 'toggle'
+  key('Digit1')
+  key('Digit2')
+  key('Digit1', false)
+  key('Digit2', false)
+  expect(input.sampleCombat().abilitySlot).toBeUndefined()
+  input.targetHint = 'displayed-target'
+  key('Digit2')
+  expect(input.sampleCombat()).toMatchObject({ abilitySlot: 1, abilityTarget: 'displayed-target' })
+  input.castModes[0] = 'instant'
+  key('Digit1')
+  expect(input.sampleCombat().abilitySlot).toBe(0)
+  key('Digit1', false)
+  expect(input.sampleCombat().abilitySlot).toBeUndefined()
+})
+
+it('clears pending aim on cancel, pickup, context change, focus loss and unlock', () => {
+  key('Digit1')
+  key('KeyX')
+  key('Digit1', false)
+  expect(input.sampleCombat().abilitySlot).toBeUndefined()
+  key('Digit1')
+  key('KeyV')
+  key('Digit2')
+  key('Digit1', false)
+  expect(input.sampleCombat()).toMatchObject({ abilitySlot: 1, replaceAbility: true })
+  key('KeyV', false)
+  key('Digit1')
+  input.updateCastContext('slot-changed')
+  key('Digit1', false)
+  expect(input.sampleCombat().abilitySlot).toBeUndefined()
+  key('Digit1')
+  windowEvents.dispatchEvent(new Event('blur'))
+  key('Digit1', false)
+  expect(input.sampleCombat().abilitySlot).toBeUndefined()
+  key('Digit1')
+  documentEvents.pointerLockElement = null
+  documentEvents.dispatchEvent(new Event('pointerlockchange'))
+  key('Digit1', false)
+  expect(input.sampleCombat().abilitySlot).toBeUndefined()
+})
+
+it('keeps movement and ADS available while aiming, and sends parry as a press edge', () => {
+  key('Digit1')
+  key('KeyW')
+  key('ShiftLeft')
+  documentEvents.dispatchEvent(Object.assign(new Event('mousedown'), { button: 2 }))
+  expect(input.sample()).toMatchObject({ boost: true, wish: { z: -1 } })
+  expect(input.sampleAim().ads).toBe(true)
+  key('KeyQ')
+  expect(input.sampleCombat().parryPressed).toBe(true)
+  expect(input.sampleCombat().parryPressed).toBe(false)
+  expect(input.pending?.slot).toBe(0)
+})

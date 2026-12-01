@@ -26,8 +26,9 @@ export interface Damage {
   target: string
   amount: number
   damageType: 'ballistic' | 'true'
-  delivery: 'weapon' | 'melee' | 'environment'
+  delivery: 'weapon' | 'ability' | 'melee' | 'environment'
   headshot?: boolean
+  heavy?: boolean
   point?: Vec3
 }
 

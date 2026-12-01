@@ -14,6 +14,9 @@ export function validateAim(input: AimInput): AimInput {
 }
 
 export function facingOf(yaw: number) { return vec(-Math.sin(yaw), 0, -Math.cos(yaw)) }
+export function directionOf(yaw: number, pitch: number) {
+  return plus(scale(facingOf(yaw), Math.cos(pitch)), vec(0, Math.sin(pitch)))
+}
 
 const damp = (from: number, to: number, rate: number) => to + (from - to) * Math.exp(-rate * TICK)
 
@@ -65,7 +68,7 @@ export class AimRig {
 
   private boom(position: Vec3, { yaw, pitch }: AimInput, recoil: number, height: number) {
     const corrected = clamp(pitch + recoil, -1.25, 1.18)
-    const direction = vec(-Math.sin(yaw) * Math.cos(corrected), Math.sin(corrected), -Math.cos(yaw) * Math.cos(corrected))
+    const direction = directionOf(yaw, corrected)
     const anchor = plus(position, vec(0, Math.min(this.height, height - 0.12)))
     const boom = plus(vec(Math.cos(yaw) * this.shoulder, 0.24, -Math.sin(yaw) * this.shoulder),
       scale(direction, -5.2))

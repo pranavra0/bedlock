@@ -16,12 +16,17 @@ Open the Vite URL and select **Play** to compete against seven bots in the brows
 - **WASD** steers, **Space** jumps, and **Shift** boosts. Look up for more lift. Boost uphill on the pale-edged ramps to carry speed off the lip.
 - **Left mouse** fires the gunbot weapon and **right mouse** aims. **R** reloads, **E** switches slots, and **G** or **backtick** drops the secondary.
 - Tap **F** to slash. Aerial slashes soften momentum once per airtime. Hold **F** to charge a directional heavy melee lunge, on the ground or in the air.
-- Destroy descending supply capsules to release chips, credit or health pickups, and occasional secondary weapons. Loot collects on contact. Drop your secondary first if you want to take another.
-- Each chip adds 10 HP. Death drops one-third of held chips rounded up and awards 25 credits. Kills and ending streaks award additional credits. While waiting to respawn, use **1–4** to spend credits on a secondary. Press **Esc** to release the mouse if you prefer the weapon buttons. The respawn timer keeps running.
+- Press **Q** to parry frontal sword strikes on the ground or in the air. A parried light slash launches the attacker. A parried heavy staggers them. Missing a parry briefly delays your attacks.
+- Hold **1–4** to preview an ability and release to cast. **X** cancels the preview. Settings let you rebind parry and cancel, or select instant cast or press twice per slot.
+- Pilots start with Kickback and Meteor. Solo settings offer Kickback and Mirror as a comparison. Mirror reflects traveling shots, including launcher rockets and mech volleys. Knockdown marks an exposed pilot for a short countdown before forcing them down. Breaking line of sight cancels the mark.
+- With Meteor, aim shallow to cover ground or down for a steep slam. Steer with **WASD** after release and hold **Space** to rebound on impact. A longer vertical drop deals more damage.
+- Practice includes stationary, crossing, cover-edge, and aerial drills. Bounce Pad and Bank Shot are available in Practice. Solo settings can add both to the loot pool and enable experimental wall rebounds. Press **H** for movement and cast telemetry.
+- Destroy supply capsules to release chips, credit or health pickups, an ability, and occasional secondary weapons. Walk over pickups to fill empty slots. With a full ability loadout, hold **V** and press the number of the slot to replace beside the pickup. Drop your secondary to take a different gun.
+- Each chip adds 10 HP. Death drops one-third of held chips rounded up and awards 25 credits. Kills and ending streaks award additional credits. During the respawn timer, use **1–4** for secondary purchases or press **Esc** to release the mouse and browse guns and abilities in the shop.
 - **Tab** shows chips, kills, deaths, and public bounties. **C** swaps shoulders and **H** opens movement telemetry. In solo, **F2** toggles bot debug, **M** shows routes while debug is active, and **F4** watches a bot. Use **[** and **]** to switch the watched pilot.
 - As the mech, **LMB** fires the heavy automatic cannon, **RMB** marks and launches an explosive volley, **F** telegraphs a close shockwave, and **Shift** performs a heavy directional boost. Both sides see the boss health and phase timer.
 
-**Practice** uses Sluice with stationary and moving targets, free secondary selection, and a reset button. Look under **Settings → Pilot range tuning** for gravity and thrust. **Mech battle** exercises both asymmetric roles immediately against the same authoritative bot rules used in a match.
+**Practice** uses Sluice with stationary and moving targets, free secondary and ability selection, and a reset button. Look under **Settings → Pilot range tuning** for gravity and thrust. **Mech battle** exercises both asymmetric roles immediately against the same authoritative bot rules used in a match.
 
 ## Sluice
 

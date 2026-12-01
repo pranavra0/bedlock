@@ -1,13 +1,14 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { TICK } from '../movement/tuning'
+import type { KnockdownMark } from './abilities'
 import { Vitals } from './rules'
 
 export interface TargetDefinition {
   id: string
   position: Vec3
   behavior?: 'static' | 'sparring' | 'drone'
-  patrol?: { offset: Vec3; period: number; phase?: number }
+  patrol?: { offset: Vec3; period: number; phase?: number; airborne?: boolean }
 }
 
 export const targetZones = [
@@ -27,6 +28,8 @@ export class TargetDummy {
   strikeAt = 0
   readyAt = 0
   aimPoint: Vec3 | undefined
+  knockedDownUntil = 0
+  mark?: KnockdownMark
   private knocked = false
 
   constructor(readonly definition: TargetDefinition) {
@@ -34,7 +37,8 @@ export class TargetDummy {
   }
 
   get id() { return this.definition.id }
-  get behavior() { return this.definition.behavior ?? 'static' }
+  practiceBehavior?: TargetDefinition['behavior']
+  get behavior() { return this.practiceBehavior ?? this.definition.behavior ?? 'static' }
   get strikeOrigin() { return plus(this.position, vec(0, 1.05)) }
 
   reset(now: number) {
@@ -44,6 +48,8 @@ export class TargetDummy {
     this.strikeAt = 0
     this.readyAt = now + 45
     this.aimPoint = undefined
+    this.knockedDownUntil = 0
+    this.mark = undefined
     this.knocked = false
   }
 
@@ -58,9 +64,15 @@ export class TargetDummy {
     const patrol = this.definition.patrol
     const wave = patrol ? Math.sin(2 * Math.PI * (now * TICK / patrol.period + (patrol.phase ?? 0))) : 0
     const goal = patrol ? plus(this.definition.position, scale(patrol.offset, wave)) : this.definition.position
+    if (patrol?.airborne && !this.knocked && this.knockedDownUntil <= now) {
+      this.position = goal
+      this.velocity = scale(minus(goal, this.previous), 1 / TICK)
+      return
+    }
     const toward = minus(goal, this.position)
-    const walking = !this.knocked && (patrol || length(toward) > 0.04)
-    if (!walking && !this.knocked) return
+    const knockedDown = now < this.knockedDownUntil
+    const walking = !knockedDown && !this.knocked && (patrol || length(toward) > 0.04)
+    if (!walking && !this.knocked && !knockedDown) return
     if (walking) {
       const stride = unit(vec(toward.x, 0, toward.z))
       const limit = (patrol ? Math.max(2.5, 2 * Math.PI * length(patrol.offset) / patrol.period) : 2)
@@ -83,7 +95,7 @@ export class TargetDummy {
     if (this.velocity.y <= 0 && floor) {
       this.position = plus(this.position, vec(0, 0.16 - floor.timeOfImpact))
       this.velocity.y = 0
-      if (this.knocked) {
+      if (this.knocked || knockedDown) {
         this.velocity = scale(this.velocity, 0.88)
         if (length(this.velocity) < 0.35) this.knocked = false
       }

@@ -1,9 +1,15 @@
 import { plus, scale, unit, vec } from '../../packages/shared/movement/math'
 import type { MovementInput } from '../../packages/shared/movement/controller'
 import type { CombatInput } from '../../packages/shared/combat/arena'
+import type { Ability } from '../../packages/content/abilities/pilot'
 import type { AimInput } from '../../packages/shared/combat/aim'
 
-const shortcutKeys = new Set(['Tab', 'KeyE', 'KeyM', 'BracketLeft', 'BracketRight', 'F2', 'F3', 'F4'])
+export const castModes = ['release', 'instant', 'toggle'] as const
+export type CastMode = typeof castModes[number]
+type AbilityEdge = Pick<CombatInput, 'abilitySlot' | 'replaceAbility' | 'abilityTarget' | 'abilityAim' | 'expectedAbility'>
+
+const abilityKeys = ['Digit1', 'Digit2', 'Digit3', 'Digit4']
+const shortcutKeys = new Set(['Tab', 'KeyE', 'KeyM', 'KeyV', ...abilityKeys, 'BracketLeft', 'BracketRight', 'F2', 'F3', 'F4'])
 
 const movementKeys = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight',
@@ -24,6 +30,19 @@ export class Input {
   private meleePressed = false
   private switchWeapon = false
   private dropWeapon = false
+  parryCode = 'KeyQ'
+  cancelCode = 'KeyX'
+  readonly castModes: CastMode[] = abilityKeys.map(() => 'release')
+  private parryPressed = false
+  private readonly abilityEdges: AbilityEdge[] = []
+  private binding?: 'parryCode' | 'cancelCode'
+  private onBinding?: (code: string) => void
+  private castContext?: string
+  pending?: { slot: number; ability: Ability; mode: CastMode }
+  targetHint?: string
+  abilityAt: (slot: number) => Ability | null = () => null
+  beforeAbility = () => {}
+  targetAt: (aim: AimInput) => string | undefined = () => undefined
 
   constructor(
     public readonly canvas: HTMLCanvasElement,
@@ -32,6 +51,10 @@ export class Input {
   ) {
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === canvas
+      if (this.locked && this.binding) {
+        this.onBinding?.(this[this.binding])
+        this.binding = this.onBinding = undefined
+      }
       this.clear()
       onLock(this.locked)
     })
@@ -52,6 +75,20 @@ export class Input {
       this.pitch = Math.max(-1.25, Math.min(1.15, this.pitch - event.movementY * 0.0022 * this.sensitivity))
     })
     window.addEventListener('keydown', (event) => {
+      if (this.binding) {
+        event.preventDefault()
+        const binding = this.binding
+        if (event.code === 'Escape') this.onBinding?.(this[binding])
+        else {
+          const blocked = new Set([...movementKeys, ...shortcutKeys, 'KeyR', 'KeyF', 'KeyG', 'KeyC', 'KeyH', 'Backquote',
+            this[binding === 'parryCode' ? 'cancelCode' : 'parryCode']])
+          if (blocked.has(event.code) || !/^Key[A-Z]$/.test(event.code)) return
+          this[binding] = event.code
+          this.onBinding?.(event.code)
+        }
+        this.binding = this.onBinding = undefined
+        return
+      }
       if (!this.locked) return
       if (event.code === 'Escape') document.exitPointerLock()
       if (movementKeys.has(event.code) || shortcutKeys.has(event.code)) event.preventDefault()
@@ -62,10 +99,59 @@ export class Input {
       if (event.code === 'KeyF') this.meleePressed = true
       if (event.code === 'KeyE') this.switchWeapon = true
       if (event.code === 'KeyG' || event.code === 'Backquote') this.dropWeapon = true
+      if (event.code === this.parryCode) this.parryPressed = true
+      if (event.code === this.cancelCode) this.clearAim()
+      const slot = abilityKeys.indexOf(event.code)
+      if (slot >= 0) this.pressAbility(slot)
       onShortcut(event.code)
     })
-    window.addEventListener('keyup', (event) => this.keys.delete(event.code))
+    window.addEventListener('keyup', (event) => {
+      this.keys.delete(event.code)
+      if (abilityKeys.includes(event.code)) this.beforeAbility()
+      const pending = this.pending
+      if (this.locked && pending?.mode === 'release' && abilityKeys[pending.slot] === event.code) this.commit(pending)
+    })
   }
+
+  private pressAbility(slot: number) {
+    this.beforeAbility()
+    if (this.keys.has('KeyV')) {
+      this.clearAim()
+      this.abilityEdges.push({ abilitySlot: slot, replaceAbility: true })
+      return
+    }
+    if (this.pending?.slot === slot && this.pending.mode === 'toggle') {
+      this.commit(this.pending)
+      return
+    }
+    this.clearAim()
+    const ability = this.abilityAt(slot)
+    if (!ability) return
+    const mode = this.castModes[slot]
+    this.pending = { slot, ability, mode }
+    if (mode === 'instant') this.commit(this.pending)
+  }
+
+  private commit({ slot, ability }: NonNullable<Input['pending']>) {
+    const aim = this.sampleAim()
+    this.abilityEdges.push({ abilitySlot: slot, expectedAbility: ability, abilityAim: aim,
+      abilityTarget: ability === 'knockdown' ? this.targetHint ?? this.targetAt(aim) : undefined })
+    this.clearAim()
+  }
+
+  bind(action: 'parryCode' | 'cancelCode', done: (code: string) => void) {
+    this.binding = action
+    this.onBinding = done
+  }
+
+  updateCastContext(context: string) {
+    if (context === this.castContext) return
+    this.castContext = context
+    this.clearAim()
+    this.abilityEdges.length = 0
+  }
+
+  clearAim() { this.pending = undefined; this.targetHint = undefined }
 
   sampleCombat(): CombatInput {
     const input = {
@@ -75,9 +161,12 @@ export class Input {
       meleePressed: this.meleePressed,
       switchWeapon: this.switchWeapon,
       dropWeapon: this.dropWeapon,
+      parryPressed: this.parryPressed,
+      ...this.abilityEdges.shift(),
     }
     this.firePressed = this.reload = this.meleePressed = false
     this.switchWeapon = this.dropWeapon = false
+    this.parryPressed = false
     return input
   }
 
@@ -111,5 +200,8 @@ export class Input {
     this.jump = false
     this.fireHeld = this.firePressed = this.reload = this.meleePressed = this.aiming = false
     this.switchWeapon = this.dropWeapon = false
+    this.parryPressed = false
+    this.abilityEdges.length = 0
+    this.clearAim()
   }
 }

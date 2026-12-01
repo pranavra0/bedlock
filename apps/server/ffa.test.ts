@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { sluiceSolids } from '../../packages/content/maps/sluice'
+import { abilityIds, pilotAbilities } from '../../packages/content/abilities/pilot'
 import { CombatArena, type ArenaInput } from '../../packages/shared/combat/arena'
 import { createStage } from '../../packages/shared/physics/stage'
 import { ffaRules } from '../../packages/shared/match/ffa'
@@ -14,7 +15,7 @@ class TestMatch extends PilotFfa {
   self(id = 'a') { return this.snapshots().get(id)! }
   sequence = 0
 
-  act(id: string, combat: { fire?: boolean; meleePressed?: boolean; dropWeapon?: boolean } = {}, direction?: Vec3, viewTick = 0) {
+  act(id: string, combat: Partial<ArenaInput['combat']> = {}, direction?: Vec3, viewTick = 0) {
     const arena = this.arena(id)
     const aim = direction ? { yaw: Math.atan2(-direction.x, -direction.z), pitch: Math.asin(direction.y) - arena.recoil,
       ads: true, shoulder: 1 } : arena.aimInput
@@ -133,6 +134,52 @@ it('breaks a descending capsule with pilot weapons and awards contested chips on
   expect(victim.player.max).toBe(100 + retained * 10)
   session.advance(181)
   expect(victim.player.value).toBe(victim.player.max)
+})
+
+it('drops labeled abilities alongside guns and requires a swap command for a full loadout', () => {
+  const session = match({ supplyInterval: 0.15, supplyDescent: 0.1, supplyLimit: 1, supplyHealth: 20, supplyWeaponChance: 1 })
+  const a = session.arena('a')
+  expect(a.abilities.slots).toEqual(['kickback', 'meteor', null, null])
+  a.equipAbility('mirror')
+  a.equipAbility('knockdown')
+  a.setSecondary('precision')
+  const opened = openSupply(session)
+  const pickup = opened.ffa.pickups.find(item => item.kind === 'ability')
+  expect(pickup).toBeDefined()
+  expect(opened.ffa.pickups.some(item => item.kind === 'weapon')).toBe(true)
+  if (!pickup || pickup.kind !== 'ability') throw new Error('Ability pickup missing')
+  const loadout = abilityIds.filter(ability => ability !== pickup.ability)
+  a.abilities.slots = [loadout[0], loadout[1], loadout[2], loadout[3]]
+  a.movement.reset(pickup.position)
+  session.step()
+  expect(session.self().ffa.pickups.some(item => item.id === pickup.id)).toBe(true)
+  expect(session.act('a', { abilitySlot: 2, replaceAbility: true })).toBe(true)
+  session.step()
+  expect(a.abilities.slots).toEqual([loadout[0], loadout[1], pickup.ability, loadout[3]])
+  expect(a.arsenal.secondary?.weapon).toBe('precision')
+  expect(session.self().progression).toContainEqual(expect.objectContaining({ type: 'pickup', kind: 'ability', ability: pickup.ability }))
+})
+
+it('buys abilities into empty slots during respawn and respects cooldowns, duplicates, and separate gun slots', () => {
+  const session = match({ supplyInterval: 1000, startingCredits: 500, respawn: 0.18 })
+  const a = session.arena('a')
+  a.setSecondary('launcher')
+  a.abilities.readyAt.rift = session.tick + 240
+  a.environmentDamage('fall', 100)
+  const revision = a.revision
+  expect(session.shop('a', { id: 1, revision, ability: 'rift', slot: 4 })).toBe(false)
+  expect(session.shop('a', { id: 1, revision, ability: 'rift', slot: 0 })).toBe(true)
+  expect(session.shop('a', { id: 2, revision, ability: 'rift', slot: 1 })).toBe(true)
+  session.step()
+  const state = session.self()
+  expect(state.shop).toEqual([{ id: 1, ok: true }, { id: 2, ok: false }])
+  expect(state.credits).toBe(525 - pilotAbilities.rift.price)
+  expect(a.abilities.slots).toEqual(['kickback', 'meteor', 'rift', null])
+  expect(a.arsenal.secondary?.weapon).toBe('launcher')
+  session.advance(14)
+  expect(a.player.dead).toBe(false)
+  expect(a.abilities.slots[2]).toBe('rift')
+  expect(a.abilityRemaining('rift')).toBeGreaterThan(0)
 })
 
 it('uses death stipends, capped streak and bounty rewards, and validates shop requests by life', () => {
@@ -311,26 +358,38 @@ it('rewinds recent target poses and rejects shots into a previous life', () => {
 })
 
 it('runs seven competing bots with real fights, capsule loot and purchased weapons', () => {
+  const botAbilities = new Set<string>()
   for (const [seed, difficulty] of [[37, 'Easy'], [44, 'Normal'], [79, 'Hard']] as const) {
     const session = new TestMatch({ ...ffaRules, duration: 90, transition: 0.1, bossDuration: 3 }, { seed, difficulty, bots: 7 })
     sessions.push(session)
     session.startSolo('inactive')
     session.debugBots = true
     session.advance(5660)
-    const end = session.self('inactive').ffa
+    const { ffa: end, events } = session.self('inactive')
     expect(end.status).toBe('finished')
     expect(end.bots).toHaveLength(7)
     const bots = end.ranking.filter(row => row.id.startsWith('bot-'))
     expect(bots.filter(row => row.kills > 0).length, difficulty).toBeGreaterThanOrEqual(2)
     expect(bots.some(row => row.chips > 0), difficulty).toBe(true)
     expect(bots.some(row => session.arena(row.id).arsenal.secondary), difficulty).toBe(true)
+    expect(bots.some(row => session.arena(row.id).abilities.slots.filter(Boolean).length > 2), difficulty).toBe(true)
     expect(end.candidate, difficulty).toMatch(/^bot-/)
+    for (const { owner, event } of events) {
+      if (owner.startsWith('bot-') && event.type === 'ability' && event.cue === 'cast') botAbilities.add(event.ability)
+    }
   }
+  expect(botAbilities.has('kickback')).toBe(true)
+  expect(botAbilities.size).toBeGreaterThanOrEqual(4)
 }, 45_000)
 
 it('transforms the ranked pilot, scales boss health, and freezes progression in the finale', () => {
   const session = match({ duration: 0.05, transition: 0.1, bossDuration: 0.3, supplyInterval: 1000 }, ['a', 'b', 'c'])
   session.arena('a').kills = 7
+  const pilot = session.arena('b')
+  pilot.equipAbility('mirror')
+  pilot.abilities.readyAt.kickback = session.tick + 240
+  pilot.guard.readyAt = session.tick + 180
+  pilot.abilities.mark = { source: 'a', revision: session.arena('a').revision, at: session.tick + 40 }
   session.advance(4)
   expect(session.self().ffa.status).toBe('transition')
   expect(session.self().ffa.candidate).toBe('a')
@@ -341,6 +400,10 @@ it('transforms the ranked pilot, scales boss health, and freezes progression in 
   expect(boss.ffa.bossMaxHealth).toBe(900)
   expect(boss.operators.find(player => player.id === 'a')?.role).toBe('mech')
   expect(boss.operators.filter(player => player.id !== 'a').every(player => player.role === 'pilot')).toBe(true)
+  expect(session.self('b').self.abilities?.slots).toContain('mirror')
+  expect(pilot.abilityRemaining('kickback')).toBe(0)
+  expect(pilot.guard.readyAt).toBe(0)
+  expect(pilot.abilities.mark).toBeUndefined()
   expect(session.shop('b', { id: 1, revision: session.arena('b').revision, weapon: 'smg' })).toBe(false)
   expect(session.arena('b').player.value).toBe(session.arena('b').player.max)
 })
@@ -418,4 +481,36 @@ it('respawns pilots during the boss phase and removes a disconnected mech from t
   session.step()
   expect(session.self('b').ffa.round).toBe(2)
   expect(session.self('b').operators.map(operator => operator.id)).toEqual(['b', 'c'])
+})
+
+it('lets a full Knockdown team contest the mech and preserves a movement window after the first mark', () => {
+  const pilots = ['b', 'c', 'd', 'e', 'f', 'g', 'h']
+  const session = match({ duration: 0.05, transition: 0.05, bossDuration: 6, supplyInterval: 1000 }, ['a', ...pilots])
+  const mech = session.arena('a')
+  mech.kills = 7
+  for (const id of pilots) session.arena(id).equipAbility('knockdown')
+  session.advance(8)
+  expect(session.self().ffa.status).toBe('boss')
+  mech.spawnProtectedUntil = 0
+  mech.movement.reset(vec(0, 0.018, 16))
+  for (const [index, id] of pilots.entries()) {
+    const arena = session.arena(id)
+    arena.movement.reset(vec(-6 + index * 2, 0.018, 24))
+    const { origin } = arena.aimRig.pose(arena.movement, arena.movement.position, arena.aimInput, 0)
+    const direction = unit(minus(vec(0, 3.5, 16), origin))
+    session.act(id, { abilitySlot: 2, abilityTarget: 'a' }, direction)
+  }
+  session.step()
+  expect(mech.abilities.mark).toBeDefined()
+  expect(pilots.filter(id => session.arena(id).abilityRemaining('knockdown') > 0)).toHaveLength(1)
+  const impact = mech.abilities.mark!.at
+  session.advance(impact - session.tick)
+  expect(mech.propulsionScale).toBeLessThan(1)
+  session.advance(7)
+  expect(mech.propulsionScale).toBe(1)
+  expect(mech.knockdownAvailableAt).toBeGreaterThan(session.tick + 50)
+  expect(session.act('a', { fire: true }, vec(0, 0, 1))).toBe(true)
+  session.step()
+  expect(session.self().events).toContainEqual(expect.objectContaining({ owner: 'a',
+    event: expect.objectContaining({ type: 'shot' }) }))
 })

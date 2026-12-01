@@ -13,7 +13,7 @@ const inputLimit = 12
 const inputHoldTicks = 5
 const shopLimit = 6
 
-interface HistoryPose extends CombatPose { revision: number }
+interface HistoryPose extends CombatPose { revision: number; warps: number }
 
 export interface Operator {
   arena: CombatArena
@@ -122,10 +122,6 @@ export abstract class ArenaSession {
       if (!active) return false
       if (!input.active) arena.clearBufferedInput()
       const advance = arena.advance(input)
-      player.history.set(this.tick, {
-        position: { ...arena.movement.position }, height: arena.movement.height, revision: arena.revision,
-      })
-      player.history.delete(this.tick - MAX_REWIND_TICKS - 1)
       return advance
     })
     // Rotate resolution order so one seat does not always resolve a simultaneous lethal hit first.
@@ -133,8 +129,15 @@ export abstract class ArenaSession {
       const first = this.tick % ready.length
       ready.push(...ready.splice(0, first))
     }
+    const melee = ready.map(({ player }) => player.arena.collectMelee())
+    for (const contact of melee) contact?.()
     for (const { player, input } of ready) player.arena.resolve(input.combat)
-    if (active) for (const { arena } of this.operators.values()) arena.advanceProjectiles()
+    if (active) for (const { arena, history } of this.operators.values()) {
+      arena.advanceProjectiles()
+      history.set(this.tick, { position: { ...arena.movement.position }, height: arena.movement.height,
+        revision: arena.revision, warps: arena.abilities.warps })
+      history.delete(this.tick - MAX_REWIND_TICKS - 1)
+    }
     this.afterStep()
   }
 
@@ -149,6 +152,12 @@ export abstract class ArenaSession {
       health: arena.player.value, maxHealth: arena.player.max, revision: arena.revision,
       weapon: activeSlot(arena.arsenal).weapon, role: arena.role,
       rockets: arena.arsenal.projectiles.map(rocket => ({ ...rocket })),
+      abilities: arena.abilities.projectiles.map(({ struck: _struck, ...projectile }) => projectile),
+      mechRockets: arena.mechRockets.map(({ id, position, direction, distance, owner }) => ({ id, position, direction, distance, owner })),
+      pad: arena.abilities.pad, gravity: arena.abilities.field, rail: arena.player.dead ? undefined : arena.abilities.rail,
+      mirror: arena.mirror, guarding: arena.guarding, recovering: arena.recovering, mark: arena.abilities.mark,
+      landing: arena.abilities.landing, knockedDown: arena.knockedDown && !arena.player.dead, warps: arena.abilities.warps,
+      knockdownAvailableAt: arena.knockdownAvailableAt,
     }))
     const events = this.events
     this.events = []
@@ -176,8 +185,8 @@ export abstract class ArenaSession {
     const start = history?.get(Math.floor(at))
     const end = history?.get(Math.ceil(at))
     // A past life or the far side of a teleport must never receive the hit.
-    if (!start || start.revision !== opponent.revision) return
-    if (!end || end.revision !== start.revision) return start
+    if (!start || start.revision !== opponent.revision || start.warps !== opponent.abilities.warps) return
+    if (!end || end.revision !== start.revision || end.warps !== start.warps) return start
     return { position: plus(start.position, scale(minus(end.position, start.position), at % 1)), height: start.height }
   }
 }

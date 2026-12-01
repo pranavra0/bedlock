@@ -26,7 +26,13 @@ class TestRound extends PilotFfa {
     // Place the browser and seven peers on the south apron for the visual profile.
     const marks = [vec(0, 0.018, 29), vec(-5.8, 0.018, 21), vec(-3.5, 0.018, 22.5), vec(-1.7, 0.018, 24),
       vec(0.9, 0.018, 22.4), vec(2.9, 0.018, 23.6), vec(5.1, 0.018, 22.5), vec(7.1, 0.018, 21)]
-    for (const { arena, seat } of this.operators.values()) arena.movement.reset(marks[seat])
+    for (const { arena, seat } of this.operators.values()) {
+      arena.movement.reset(marks[seat])
+      if (seat === 0) {
+        arena.equipAbility('knockdown')
+        arena.equipAbility('mirror')
+      }
+    }
   }
 
   placeAt(id: string, position: ReturnType<typeof vec>) {
@@ -67,6 +73,7 @@ interface Peer {
 
 const artifacts = process.env.BEDLOCK_PLAYTEST_DIR
 const video = process.env.BEDLOCK_PLAYTEST_VIDEO
+const rtt = Number(process.env.BEDLOCK_PLAYTEST_RTT ?? 120)
 const quality = process.env.BEDLOCK_PLAYTEST_QUALITY ?? 'medium'
 const size = { width: 1152, height: 720 }
 const errors: string[] = []
@@ -95,12 +102,12 @@ async function until<T>(read: () => T | undefined | false, timeout = 12000): Pro
   throw new Error('Timed out waiting for authoritative state.')
 }
 
-function send(peer: Peer, yaw: number, pitch: number, movement = vec(), fire = false, boost = false) {
+function send(peer: Peer, yaw: number, pitch: number, movement = vec(), fire = false, boost = false, slash = false) {
   if (!peer.snapshot) return
   peer.room.send('input', encodeInput(++peer.sequence, peer.snapshot.tick - 5, {
     aim: { yaw, pitch, shoulder: 1, ads: fire },
     movement: { facing: facingOf(yaw), wish: movement, boost, jump: false, crouch: false },
-    combat: { fire, melee: false, meleePressed: false, reload: false },
+    combat: { fire, melee: false, meleePressed: slash, reload: false },
   }, true, peer.snapshot.self.revision))
 }
 
@@ -112,7 +119,7 @@ const game = new Server({
 })
 game.define(FFA_ROOM, TestRoom)
 await game.listen(0, '127.0.0.1')
-game.simulateLatency(120)
+game.simulateLatency(rtt)
 const endpoint = 'http://127.0.0.1:' + (http.address() as AddressInfo).port
 process.env.VITE_BEDLOCK_ENDPOINT = endpoint
 const vite = await createVite({ server: { host: '127.0.0.1', port: 0, strictPort: true, watch: null, hmr: false } })
@@ -224,10 +231,20 @@ try {
   await locked(page)
   await page.locator('#aim-hud').waitFor()
   await page.waitForTimeout(350)
+  await waitText(page, '#ability-slots', 'Kickback')
+  await waitText(page, '#ability-slots', 'Meteor')
+  await page.keyboard.press('2')
+  await waitText(page, '#ability-message', 'Airborne only')
+  assert.equal(await page.locator('#ability-slots > :nth-child(2).cooling').count(), 0)
+  assert.equal(await page.locator('#ammo').textContent(), '24')
   await capture(page, 'practice-ground')
+  await page.keyboard.press('h')
   await page.keyboard.down('w')
   try {
-    await page.waitForTimeout(1030)
+    await page.waitForFunction(() => {
+      const z = document.querySelector('#debug-position')?.textContent?.split(' / ').at(2)
+      return z !== undefined && Number(z) < 32.3
+    })
     await page.keyboard.press('f')
     await waitText(page, '#hit-damage', '30', 4000)
     await capture(page, 'melee-contact')
@@ -239,7 +256,6 @@ try {
   await page.evaluate(() => document.dispatchEvent(new MouseEvent('mousemove', { movementY: -174 })))
   await capture(page, 'practice-upward')
   await page.evaluate(() => document.dispatchEvent(new MouseEvent('mousemove', { movementY: 174 })))
-  await page.keyboard.press('h')
   await page.mouse.down()
   try { await page.waitForFunction(() => Number(document.querySelector('#ammo')?.textContent) < 24) }
   finally { await page.mouse.up() }
@@ -261,10 +277,29 @@ try {
   } finally { await page.keyboard.up('f') }
   await unlocked(page)
   await page.locator('#practice-secondary').selectOption('launcher')
+  await page.locator('#practice-abilities select').nth(2).selectOption('rail')
+  await page.locator('#practice-abilities select').nth(3).selectOption('knockdown')
   await page.locator('#reset-range').click()
   await page.locator('#play').click()
   await locked(page)
   await page.locator('#aim-hud').waitFor()
+  await page.keyboard.down('4')
+  await page.locator('#easy-cast-prompt').waitFor()
+  assert.equal(await page.locator('#easy-cast-key').textContent(), '4')
+  await page.keyboard.up('4')
+  await page.locator('#ability-slots > :nth-child(4).cooling').waitFor()
+  await page.locator('#easy-cast-prompt').waitFor({ state: 'hidden' })
+  await page.keyboard.down('3')
+  await page.locator('#ability-slots > :nth-child(3).aiming').waitFor()
+  await page.keyboard.press('x')
+  await page.keyboard.up('3')
+  assert.equal(await page.locator('#ability-slots > :nth-child(3).cooling').count(), 0)
+  await page.evaluate(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit1' }))
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Digit1' }))
+  })
+  await page.locator('#ability-slots > :nth-child(1).cooling').waitFor()
+  await capture(page, 'practice-kickback')
   await page.keyboard.press('e')
   await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent?.startsWith('Rocket launcher'))
   await waitText(page, '#ammo-capacity', '/ 3')
@@ -278,7 +313,7 @@ try {
   await page.locator('#leave-match').click()
   assert.deepEqual(gameRequests, [])
   page.off('request', record)
-  console.log('Chromium solo FFA-to-mech results, bot spectating, both immediate mech practice roles, a confirmed sword hit, and range inputs passed offline.')
+  console.log('Chromium solo FFA-to-mech results, bot spectating, both mech practice roles, range abilities and a confirmed sword hit passed offline.')
 
   await page.locator('#join-match').click()
   await waitText(page, '#lobby-status', '1 / 8')
@@ -303,6 +338,28 @@ try {
   await waitText(page, '#network-population', 'Match in progress')
   const atStart = await until(() => peers[0].snapshot?.ffa.status === 'live' && peers[0].snapshot)
   const browserId = atStart.operators.find(player => player.seat === 0)!.id
+  await page.keyboard.press('4')
+  await until(() => [...peers[0].received.values()].some(snapshot => snapshot.events.some(({ owner, event }) =>
+    owner === browserId && event.type === 'ability' && event.ability === 'mirror' && event.cue === 'cast')))
+  await page.keyboard.down('3')
+  await page.locator('#easy-cast-prompt').waitFor()
+  assert.equal(await page.locator('#easy-cast-key').textContent(), '3')
+  await page.keyboard.up('3')
+  await until(() => [...peers[0].received.values()].some(snapshot => snapshot.operators.some(actor => actor.mark?.source === browserId)))
+  await until(() => [...peers[0].received.values()].some(snapshot => snapshot.operators.some(actor => actor.knockedDown)))
+  const parryTarget = atStart.operators.find(player => player.seat === 0)!
+  const attacker = peers[0]
+  const facing = facingOf(parryTarget.aim.yaw)
+  const guardPosition = vec(0, 0.018, 29)
+  testRound.placeAt(browserId, guardPosition)
+  testRound.placeAt(attacker.room.sessionId, plus(guardPosition, vec(facing.x * 2.15, 0, facing.z * 2.15)))
+  await page.keyboard.press('q')
+  await until(() => attacker.snapshot?.operators.some(actor => actor.id === browserId && actor.guarding))
+  send(attacker, parryTarget.aim.yaw + Math.PI, 0, vec(), false, false, true)
+  await until(() => [...attacker.received.values()].some(snapshot => snapshot.events.some(({ event }) =>
+    event.type === 'parry' && event.source === browserId && event.attacker === attacker.room.sessionId)))
+  await until(() => attacker.snapshot?.self.recovery?.resistUntil && attacker.snapshot.self.recovery.resistUntil > attacker.snapshot.tick)
+
   drive = setInterval(() => {
     for (const [index, peer] of peers.entries()) {
       const sign = Math.sin(Date.now() / 310 + index * 0.73) > 0 ? 1 : -1
@@ -315,6 +372,8 @@ try {
   await page.waitForTimeout(750)
   await capture(page, 'eight-pilots')
   await page.waitForTimeout(2800)
+  await page.waitForFunction(() => (window as unknown as { frameReports: unknown[] }).frameReports.length >= 8,
+    undefined, { timeout: 10000 })
   const frames = await page.evaluate(() => (window as unknown as { frameReports: { calls: number; ms: number }[] }).frameReports)
   const percentile = (value: number[], p: number) => value.sort((a, b) => a - b)[Math.round((value.length - 1) * p)]
   const peak = Math.max(...frames.map(frame => frame.calls))
@@ -385,7 +444,7 @@ try {
   assert.equal(rematch.ffa.candidate, null)
   assert.ok(rematch.ffa.ranking.every(row => !row.chips && !row.kills && !row.deaths))
   assert.deepEqual(errors, [])
-  console.log('Chromium plus seven Colyseus peers passed at 120 ms simulated RTT. Shared loot and ranking, private credits, death purchase, respawn, selection and rematch agreed.')
+  console.log(`Chromium plus seven Colyseus peers passed at ${rtt} ms simulated RTT. Hold/release casting, Knockdown, parry, loot, shop, respawn, selection and rematch agreed.`)
 } finally {
   if (drive) clearInterval(drive)
   await context.close()

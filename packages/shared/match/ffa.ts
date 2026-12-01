@@ -1,4 +1,5 @@
 import type { SecondaryWeapon } from '../../content/weapons/pilot'
+import type { Ability } from '../../content/abilities/pilot'
 import type { Vec3 } from '../movement/math'
 
 export const FFA_ROOM = 'bedlock_ffa'
@@ -17,7 +18,8 @@ export const ffaRules = {
 export type RoundStatus = 'lobby' | 'countdown' | 'live' | 'transition' | 'boss' | 'finished'
 export const botDifficulties = ['Easy', 'Normal', 'Hard'] as const
 export type BotDifficulty = typeof botDifficulties[number]
-export interface SoloOptions { seed: number; bots: number; difficulty: BotDifficulty }
+export type BotMeleeStyle = 'off' | 'light' | 'mixed'
+export interface SoloOptions { seed: number; bots: number; difficulty: BotDifficulty; defensiveStarter?: boolean; botMelee?: BotMeleeStyle; experimentalAbilities?: boolean }
 
 export interface BotReport {
   seat: number
@@ -30,10 +32,10 @@ export interface BotReport {
   recoveries: number
 }
 
-export type Loot = { id: number; position: Vec3 } & (
-  | { kind: 'weapon'; weapon: SecondaryWeapon }
+export type LootContents = { kind: 'weapon'; weapon: SecondaryWeapon }
+  | { kind: 'ability'; ability: Ability }
   | { kind: 'chip' | 'credits' | 'health'; amount: number }
-)
+export type Loot = { id: number; position: Vec3 } & LootContents
 
 export interface SupplyState {
   id: string
@@ -64,6 +66,7 @@ export interface Rank {
 }
 
 export interface FfaState {
+  experimentalAbilities?: boolean
   round: number
   status: RoundStatus
   remaining: number
@@ -85,7 +88,8 @@ export interface FfaState {
 }
 
 export type ProgressEvent =
-  | { type: 'pickup'; kind: Loot['kind']; position: Vec3 }
+  | { type: 'pickup'; kind: Exclude<Loot['kind'], 'ability'>; position: Vec3 }
+  | { type: 'pickup'; kind: 'ability'; ability: Ability; position: Vec3 }
   | { type: 'supplyArrival' | 'supplyBreak'; position: Vec3 }
   | { type: 'bounty'; position: Vec3 }
   | { type: 'selection' }

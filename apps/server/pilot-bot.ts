@@ -1,10 +1,13 @@
 import { sluicePatrol, sluiceContains } from '../../packages/content/maps/sluice'
-import { facingOf } from '../../packages/shared/combat/aim'
+import { directionOf, facingOf } from '../../packages/shared/combat/aim'
+import { easyCastPoint } from '../../packages/shared/combat/abilities'
 import type { ArenaInput, CombatArena } from '../../packages/shared/combat/arena'
 import { activeSlot } from '../../packages/shared/combat/pilot'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
-import type { BotDifficulty, BotReport, Loot, SupplyState } from '../../packages/shared/match/ffa'
-import { flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
+import { abilityIds, coreAbilityIds, pilotAbilities, type Ability } from '../../packages/content/abilities/pilot'
+import type { BotDifficulty, BotMeleeStyle, BotReport, Loot, SupplyState } from '../../packages/shared/match/ffa'
+import type { ShopItem } from '../../packages/shared/match/protocol'
+import { dot, flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { seededRandom } from '../../packages/shared/match/random'
 import { findRoute, type RouteStep } from './bot-navigation'
 
@@ -30,6 +33,7 @@ export class PilotBot {
   private objective?: number | string
   private attemptedPurchase = -1
   private readonly preference: readonly SecondaryWeapon[]
+  private readonly abilityPreference: readonly Ability[]
   private patrol?: Vec3
   private side = 1
   private aimError = 0
@@ -39,20 +43,44 @@ export class PilotBot {
   private revision = -1
   private lastPosition?: Vec3
   private recoveries = 0
+  private heavyUntil = 0
+  private parryAt = 0
+  private seenWindup?: { id: string; at: number; tried: boolean }
   private intent = 'Patrol'
 
-  constructor(readonly seat: number, seed: number, difficulty: BotDifficulty) {
+  constructor(readonly seat: number, seed: number, difficulty: BotDifficulty, private readonly meleeStyle: BotMeleeStyle = 'mixed', experimentalAbilities = false) {
     this.random = seededRandom(seed ^ Math.imul(seat + 1, 0x4e5b361d))
     this.skill = profiles[difficulty]
     const order = secondaryWeapons.map(weapon => ({ weapon, weight: this.random() }))
     this.preference = order.sort((a, b) => a.weight - b.weight).map(({ weapon }) => weapon)
+    const abilities = seededRandom(seed ^ Math.imul(seat + 1, 0x27d4eb2d))
+    this.abilityPreference = (experimentalAbilities ? abilityIds : coreAbilityIds).map(ability => ({ ability, weight: abilities() }))
+      .sort((a, b) => a.weight - b.weight).map(({ ability }) => ability)
   }
 
-  choosePurchase(current: SecondaryWeapon | undefined, credits: number, revision: number) {
-    if (this.attemptedPurchase === revision) return
-    this.attemptedPurchase = revision
-    return this.preference.find(weapon => pilotWeapons[weapon].price <= credits
+  choosePurchase(arena: CombatArena, credits: number): ShopItem | undefined {
+    if (this.attemptedPurchase === arena.revision) return
+    this.attemptedPurchase = arena.revision
+    const current = arena.arsenal.secondary?.weapon
+    const weapon = this.preference.find(weapon => pilotWeapons[weapon].price <= credits
       && (!current || this.preference.indexOf(weapon) < this.preference.indexOf(current)))
+    if (weapon && !current) return { weapon }
+    for (const ability of this.abilityPreference) {
+      if (pilotAbilities[ability].price > credits) continue
+      const slot = this.equipSlot(arena, ability)
+      if (slot !== undefined) return { ability, slot }
+    }
+    if (weapon) return { weapon }
+  }
+
+  private equipSlot(arena: CombatArena, ability: Ability) {
+    const { slots } = arena.abilities
+    if (slots.includes(ability)) return
+    const empty = slots.indexOf(null)
+    if (empty >= 0) return empty
+    const scores = slots.map(item => this.abilityPreference.indexOf(item!))
+    const worst = Math.max(...scores)
+    if (this.abilityPreference.indexOf(ability) < worst) return scores.indexOf(worst)
   }
 
   command(arena: CombatArena, tick: number, rivals: readonly { seat: number; arena: CombatArena }[],
@@ -67,6 +95,8 @@ export class PilotBot {
       this.supply = this.objective = undefined
       this.plannedAt = this.boostUntil = 0
       this.lastPosition = undefined
+      this.heavyUntil = this.parryAt = 0
+      this.seenWindup = undefined
       this.revision = arena.revision
     }
     if (tick >= this.plannedAt && !arena.player.dead) {
@@ -89,7 +119,6 @@ export class PilotBot {
     }
     if (!sluiceContains(plus(at, scale(wish, 4)))) wish = unit(scale(flat(at), -1))
     const pathBoost = step?.move === 'launch' || (step?.move === 'ramp' && step.position.y > at.y + 0.4)
-    const boosting = m.rocket.fuel > this.skill.fuel && (pathBoost || tick < this.boostUntil)
     const capsule = this.supply && supplies.find(supply => supply.id === this.supply!.id)
     const capsuleCenter = capsule && plus(capsule.position, vec(0, 0.66))
     const shootSupply = capsuleCenter && range(at, capsuleCenter) < 33 && arena.hasClearPath(origin, capsuleCenter)
@@ -100,19 +129,169 @@ export class PilotBot {
     const secondary = arena.arsenal?.secondary?.weapon
     const preferSecondary = secondary === 'smg' && distance < 22 || secondary === 'shotgun' && distance < 13
       || secondary === 'precision' && distance > 24 || secondary === 'launcher' && distance > 9 && distance < 34
-    const aimAt = shootSupply ? capsuleCenter : canFight ? torso(target.point, target.height) : undefined
+    const enemy = canFight && rivals.find(({ arena }) => arena.id === target.id)?.arena
+    const reactionReady = canFight && tick - target.first >= this.skill.reaction
+    if (reactionReady && m.grounded && distance < 6 && arena.abilities.slots.includes('meteor')
+      && !arena.abilityRemaining('meteor') && m.rocket.fuel > this.skill.fuel) {
+      this.boostUntil = Math.max(this.boostUntil, tick + 26)
+    }
+    if (arena.abilities.mark || arena.recovering) {
+      const landing = this.safeLanding(arena, wish)
+      if (landing) wish = landing
+    }
+    const boosting = m.rocket.fuel > this.skill.fuel && (pathBoost || tick < this.boostUntil || Boolean(arena.abilities.mark))
+    const nearbyLoot = pickups.find(loot => loot.id === this.objective && loot.kind === 'ability'
+      && arena.abilities.slots.every(Boolean) && range(at, loot.position) < 1.25)
+    const replace = nearbyLoot?.kind === 'ability' ? this.equipSlot(arena, nearbyLoot.ability) : undefined
+    const cautions = rivals.filter(({ arena: rival }) => rival !== arena && !rival.player.dead
+      && (rival.chargingMelee || rival.abilities.rail) && range(origin, torso(rival.movement.position, rival.movement.height)) < 24)
+    for (const { arena: rival } of cautions) {
+      const lane = rival.abilities.rail
+      if (!lane || !arena.hasClearPath(origin, lane.from)) continue
+      const offset = minus(origin, lane.from)
+      const ahead = dot(offset, lane.direction)
+      const side = minus(offset, scale(lane.direction, ahead))
+      if (tick < lane.lockAt || tick - lane.lockAt < this.skill.reaction * 0.25
+        || ahead < 0 || length(side) > 2.2) continue
+      const dodge = unit(flat(side))
+      wish = length(dodge) ? dodge : unit(vec(lane.direction.z, 0, -lane.direction.x))
+      break
+    }
+    const move = replace === undefined && this.chooseAbility(arena, rivals, wish,
+      reactionReady && enemy || undefined, shootSupply ? capsuleCenter : undefined)
+    const railTarget = arena.abilities.rail && enemy && tick <= arena.abilities.rail.lockAt
+      ? plus(torso(enemy.movement.position, enemy.movement.height),
+          scale(enemy.movement.velocity, distance / pilotAbilities.rail.speed + pilotAbilities.rail.lockTime)) : undefined
+    const aimAt = move && move.point ? move.point : railTarget ?? (shootSupply ? capsuleCenter
+      : canFight ? torso(target.point, target.height) : undefined)
     const camera = aimAt ? arena.aimRig.pose(m, at, arena.aimInput, arena.recoil).origin : origin
     const look = aimAt ? unit(minus(aimAt, camera)) : wish
-    const yaw = length(flat(look)) > 0 ? Math.atan2(-look.x, -look.z) + (canFight ? this.aimError : 0) : arena.aimInput.yaw
-    const pitch = aimAt ? Math.asin(look.y) + this.pitchError - arena.recoil : pathBoost && step.move === 'launch' ? 0.3 : 0
-    const melee = Boolean(canFight && distance < 1.85 && !arena.chargingMelee)
+    const diveAim = move ? move.aim : undefined
+    const yaw = diveAim?.yaw ?? (length(flat(look)) > 0
+      ? Math.atan2(-look.x, -look.z) + (canFight ? this.aimError : 0) : arena.aimInput.yaw)
+    const pitch = diveAim?.pitch ?? (aimAt
+      ? Math.asin(look.y) + this.pitchError - arena.recoil : pathBoost && step.move === 'launch' ? 0.3 : 0)
+    if (m.rocket.plunge > 0 && enemy) {
+      const adjustment = flat(minus(enemy.movement.position, arena.abilities.landing ?? m.position))
+      wish = length(adjustment) > 2.5 ? unit(adjustment) : vec()
+    }
+    const parry = this.shouldParry(arena, enemy || undefined, tick, distance)
+    const melee = this.meleeStyle !== 'off' && Boolean(reactionReady && distance < 2.1 && !arena.chargingMelee && !parry)
+    if (this.meleeStyle === 'mixed' && this.heavyUntil <= tick && !arena.chargingMelee && !arena.recovering
+      && reactionReady && distance > 2.5 && distance < 6 && (tick + this.seat * 17) % 83 === 0) {
+      this.heavyUntil = tick + 21
+    }
+    const heavy = !parry && tick < this.heavyUntil
+    const rebound = m.rocket.plunge > 0 && Boolean(enemy) && m.rocket.fuel > this.skill.fuel
     return {
-      movement: { wish, facing: facingOf(yaw), boost: boosting, jump: false, crouch: false },
+      movement: { wish, facing: facingOf(yaw), boost: boosting, jump: false, jumpHeld: rebound, crouch: false },
       aim: { yaw, pitch, ads: Boolean(shootSupply || canFight && distance > 8), shoulder: 1 },
-      combat: { fire: fire && !melee, reload: weapon.ammo === 0 || !fire && !canFight && weapon.ammo < 4,
-        melee: false, meleePressed: melee,
+      combat: { fire: fire && !melee && !parry && !(move && move.ability === 'rift'), reload: weapon.ammo === 0 || !fire && !canFight && weapon.ammo < 4,
+        melee: heavy, meleePressed: melee, parryPressed: parry,
+        abilitySlot: replace ?? (move ? arena.abilities.slots.indexOf(move.ability) : undefined),
+        abilityTarget: move ? move.targetId : undefined, replaceAbility: replace !== undefined,
         switchWeapon: Boolean(secondary && preferSecondary !== (arena.arsenal!.active === 'secondary')) },
     }
+  }
+
+  private safeLanding(arena: CombatArena, wish: Vec3) {
+    const { position, velocity } = arena.movement
+    const drift = plus(position, scale(flat(velocity), 0.4))
+    if (!arena.abilities.mark && sluiceContains(drift) && arena.groundPosition(drift, 40)) return wish
+    const directions = [wish, unit(scale(flat(position), -1)), vec(-wish.z, 0, wish.x), vec(wish.z, 0, -wish.x)]
+    return directions.find(direction => {
+      const destination = plus(position, scale(direction, 6))
+      return length(direction) && sluiceContains(destination) && arena.groundPosition(destination, 40)
+        && arena.hasClearPath(torso(position, arena.movement.height), torso(destination, arena.movement.height))
+    })
+  }
+
+  private shouldParry(arena: CombatArena, enemy: CombatArena | undefined, tick: number, distance: number) {
+    if (this.meleeStyle === 'off' || this.meleeStyle === 'light' || !enemy?.chargingMelee || distance > 8) {
+      this.seenWindup = undefined
+      return false
+    }
+    if (this.seenWindup?.id !== enemy.id) this.seenWindup = { id: enemy.id, at: tick, tried: false }
+    const windup = this.seenWindup
+    if (windup.tried || distance > 5.6 || tick < Math.max(this.parryAt, arena.guard.readyAt, windup.at + Math.min(14, this.skill.reaction))) return false
+    windup.tried = true
+    this.parryAt = tick + 30
+    return this.random() < this.skill.dodge
+  }
+
+  private chooseAbility(arena: CombatArena, rivals: readonly { arena: CombatArena }[], wish: Vec3,
+    enemy?: CombatArena, supply?: Vec3): { ability: Ability; point?: Vec3; targetId?: string; aim?: { yaw: number; pitch: number } } | undefined {
+    const { movement: m } = arena
+    if (m.rocket.plunge > 0) return
+    const ready = (ability: Ability) => arena.abilities.slots.includes(ability) && !arena.abilityRemaining(ability)
+    const center = torso(m.position, m.height)
+    if (ready('mirror')) {
+      for (const { arena: rival } of rivals) {
+        if (arena === rival) continue
+        for (const projectile of [...rival.abilities.projectiles, ...rival.arsenal.projectiles, ...rival.mechRockets]) {
+          if (projectile.owner === arena.id) continue
+          const offset = minus(center, projectile.position)
+          const distance = length(offset)
+          if (distance < 10 && dot(unit(offset), projectile.direction) > 0.94
+            && arena.hasClearPath(center, projectile.position)) return { ability: 'mirror', point: projectile.position }
+        }
+      }
+    }
+    const target = enemy?.movement
+    const targetPoint = target && torso(target.position, target.height)
+    if (enemy && target && targetPoint) {
+      const distance = range(center, targetPoint)
+      if (ready('meteor') && !m.grounded && !m.rocket.recovery && !arena.recovering) {
+        const aim = this.meteorAim(arena, target.position)
+        if (aim) return { ability: 'meteor', aim }
+      }
+      if (ready('kickback') && distance < 4.8) return { ability: 'kickback', point: targetPoint }
+      if (ready('rift') && !m.grounded && distance < 15 && arena.player.value < arena.player.max * 0.34 && length(wish)
+        && sluiceContains(plus(m.position, scale(wish, 10))) && arena.hasClearPath(center, plus(center, scale(wish, 4)))) {
+        return { ability: 'rift', point: plus(center, scale(wish, 28)) }
+      }
+      const knockdownPoint = easyCastPoint(target.position, target.height)
+      if (ready('knockdown') && range(center, knockdownPoint) < pilotAbilities.knockdown.range && arena.tick >= enemy.knockdownAvailableAt
+        && (target.rocket.boosting || !target.grounded || distance < 11)) {
+        return { ability: 'knockdown', point: knockdownPoint, targetId: enemy.id }
+      }
+      if (ready('gravity') && distance < 21 && distance > 5) {
+        return { ability: 'gravity', point: plus(target.position, scale(flat(target.velocity), 0.23)) }
+      }
+      if (ready('rail') && distance > 9) return { ability: 'rail', point: plus(targetPoint, scale(target.velocity, distance / pilotAbilities.rail.speed + pilotAbilities.rail.lockTime)) }
+    }
+    if (targetPoint && ready('bankShot') && range(center, targetPoint) < 18) {
+      const lead = plus(scale(target!.velocity, 0.35), vec(0, range(center, targetPoint) * 0.14))
+      return { ability: 'bankShot', point: plus(targetPoint, lead) }
+    }
+    if (!m.grounded && m.velocity.y < -3 && m.rocket.fuel < this.skill.fuel && ready('bouncePad')) {
+      const ground = arena.groundPosition(m.position, 9)
+      if (ground) return { ability: 'bouncePad', point: ground }
+    }
+    if (supply && ready('rail') && range(center, supply) < 36) return { ability: 'rail', point: supply }
+  }
+
+  private meteorAim(arena: CombatArena, target: Vec3) {
+    const movement = arena.movement
+    const offset = minus(target, movement.position)
+    const distance = length(flat(offset))
+    const drop = -offset.y
+    const tuning = movement.tuning.rocket
+    const radius = pilotAbilities.meteor.radius
+    if (drop < 1.9 || distance > drop * tuning.plungeForwardSpeed / tuning.plungeGlideDescent + radius) return
+    const yaw = distance > 0.1 ? Math.atan2(-offset.x, -offset.z) : arena.aimInput.yaw
+    let bestPitch: number | undefined
+    let nearest = radius * 0.7
+    for (const pitch of [0, -0.14, -0.29, -0.43, -0.6, -0.79, -1.15]) {
+      const landing = movement.plungeLanding(directionOf(yaw, pitch))
+      if (!landing) continue
+      const distance = range(landing, target)
+      if (distance < nearest) {
+        nearest = distance
+        bestPitch = pitch
+      }
+    }
+    if (bestPitch !== undefined) return { yaw, pitch: bestPitch }
   }
 
   private think(arena: CombatArena, tick: number, rivals: readonly { seat: number; arena: CombatArena }[],
@@ -151,6 +330,7 @@ export class PilotBot {
       const dist = range(at, loot.position)
       if (dist > 27 || !arena.hasClearPath(from, loot.position)) continue
       const value = loot.kind === 'weapon' ? (arena.arsenal.secondary ? 0 : 53)
+        : loot.kind === 'ability' ? (this.equipSlot(arena, loot.ability) !== undefined ? 55 : 0)
         : loot.kind === 'health' ? (arena.player.value < arena.player.max * 0.75 ? 64 : 0)
           : loot.kind === 'chip' ? (canCollectChips ? 57 : 0) : 38
       if (value) goals.push({ point: loot.position, score: value - dist * 1.1, intent: 'Collect ' + loot.kind, id: loot.id })

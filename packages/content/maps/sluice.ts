@@ -17,6 +17,23 @@ const gallery = { north: vec(-13, 0, -52), entry: vec(-13, 4.1, -35),
 const kicker = { entry: vec(19, 0, 43), knee: vec(19, 2.8, 30), lip: vec(19, 7, 21) }
 const catchDeck = { lip: vec(19, 4.1, 5), span: vec(19, 8.5, -7) }
 
+const upperGate = [
+  road(east.rear, east.upper, 10),
+  deck(48, 15, -41, 14, 8),
+  block(48, 6.9, -44, 3.4, 13.8, 3.4, 'facade'),
+]
+
+// The tall oxide flank still carries part of the crosshead.
+const intakeGantry = [
+  block(56.5, 11, -42, 3, 22, 6, 'oxide'),
+  block(36, 9.5, -42, 3.5, 21, 5, 'facade'),
+  block(46.25, 20.7, -42, 24, 2.2, 5.5, 'steel'),
+  block(56.5, 24, -42, 2.2, 4, 5, 'oxide'),
+  ramp(vec(38, 21, -42), vec(28, 25, -42), 4.2, 1.6),
+]
+
+export const sluiceIntakeSolids: ReadonlySet<StageSolid> = new Set([...upperGate, ...intakeGantry])
+
 export const sluiceSolids: readonly StageSolid[] = [
   ...terrainGrid([-edgeX, -38, -23, 24, 39, edgeX], [-edgeZ, -47, -32, 6, 20, edgeZ],
     [crest, crest, channel, channel, crest, crest], -9),
@@ -29,10 +46,8 @@ export const sluiceSolids: readonly StageSolid[] = [
   road(west.north, west.rear, 12),
   road(east.south, east.mouth, 12),
 
-  // An upper gate platform and the low switchback that feeds the viaduct.
-  road(east.rear, east.upper, 10),
-  deck(48, 15, -41, 14, 8),
-  block(48, 6.9, -44, 3.4, 13.8, 3.4, 'facade'),
+  ...upperGate,
+  // The low switchback feeds the viaduct.
   road(gallery.north, gallery.entry, 10),
   deck(-13, 4.1, -31, 20, 8, 0.8),
   road(gallery.lip, gallery.span, 10),
@@ -45,12 +60,7 @@ export const sluiceSolids: readonly StageSolid[] = [
   { ...road(catchDeck.lip, catchDeck.span, 17), openEnd: 'start' },
   deck(19, 8.5, -20, 20, 6),
 
-  // Intake gantry. The tall oxide flank still carries part of the crosshead.
-  block(56.5, 11, -42, 3, 22, 6, 'oxide'),
-  block(36, 9.5, -42, 3.5, 21, 5, 'facade'),
-  block(46.25, 20.7, -42, 24, 2.2, 5.5, 'steel'),
-  block(56.5, 24, -42, 2.2, 4, 5, 'oxide'),
-  ramp(vec(38, 21, -42), vec(28, 25, -42), 4.2, 1.6),
+  ...intakeGantry,
 
   // Intermittent baffles interrupt fire across the waterline and shield perimeter seats.
   block(-10, -3.55, -1, 10, 2.9, 1.8, 'wall'),
@@ -81,9 +91,18 @@ export const sluiceSupplies = [
 ]
 
 export const sluiceRangeSpawn = seat(4, 0, 38)
+export const sluicePracticeStarts = {
+  stationary: { spawn: sluiceRangeSpawn, yaw: 0 },
+  crossing: { spawn: seat(16, -5, 16), yaw: 0 },
+  cover: { spawn: seat(-10, -5, 4), yaw: 0 },
+  aerial: { spawn: seat(11, 13, 0), yaw: 0 },
+} as const
 export const sluiceRangeTargets: TargetDefinition[] = [
   { id: 'range', position: vec(4.3, 0, 30) },
   { id: 'bridge', position: vec(11, 8.5, -8.5) },
+  { id: 'cover-edge', position: vec(-14.75, -5, -5) },
+  { id: 'crossing', position: vec(16, -2.6, -7),
+    patrol: { offset: vec(5.2, 0, 0), period: 1.8, airborne: true } },
   { id: 'patrol', position: vec(16, -5, 2), behavior: 'drone',
     patrol: { offset: vec(4.2, 0, 0), period: 5.4 } },
 ]

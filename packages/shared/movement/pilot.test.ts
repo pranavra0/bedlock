@@ -85,7 +85,7 @@ it('replays fuel, sword brake and plunge state through the same fixed ticks', ()
   expect(length(original.velocity)).toBeCloseTo(speed * pilotMovement.rocket.swordBrake)
   original.swordBrake()
   expect(length(original.velocity)).toBeCloseTo(speed * pilotMovement.rocket.swordBrake)
-  expect(original.startPlunge()).toBe(true)
+  expect(original.startPlunge(vec(0, -1))).toBe(true)
   const replay = pilot()
   replay.restoreSnapshot(original.getSnapshot())
   let impacts = 0

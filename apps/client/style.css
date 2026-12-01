@@ -214,6 +214,74 @@ kbd {
 #combat-notice { color: #f8d0a4; }
 #combat-notice, #weapon-state { padding: .2rem .35rem; background: #1e2527e6; }
 
+#ability-hud {
+  position: absolute;
+  bottom: .9rem;
+  left: 50%;
+  translate: -50% 0;
+  text-align: center;
+  font: 700 .75rem/1.1 var(--ui);
+  pointer-events: none;
+}
+#ability-slots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; }
+#ability-slots > div {
+  position: relative;
+  display: grid;
+  grid-template-rows: 1.65rem 1em 1em;
+  justify-items: center;
+  gap: .15rem;
+  width: clamp(3.7rem, 10vw, 5.6rem);
+  padding: .32rem .13rem .35rem;
+  background: #192123ed;
+  border: 1px solid #677172;
+  border-radius: .32rem;
+  overflow: hidden;
+}
+#ability-slots > div.target-ready { border-color: var(--ability-color); box-shadow: 0 0 0 1px var(--ability-color); }
+#ability-slots > div.empty { color: #a7b0af; }
+#ability-slots > div::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: var(--ability-color);
+  scale: var(--cooldown) 1;
+  transform-origin: left;
+}
+#ability-slots kbd { position: absolute; inset: .19rem auto auto .19rem; font-size: .59rem; }
+#ability-slots b { color: var(--ability-color); font: 800 1.5rem/1 system-ui, sans-serif; }
+#ability-slots span { font-size: clamp(.56rem, 1.4vw, .71rem); white-space: nowrap; }
+#ability-slots small { color: var(--ability-color); font-size: .61rem; font-variant-numeric: tabular-nums; }
+#ability-slots .cooling b { opacity: .58; }
+#easy-cast-prompt {
+  position: absolute;
+  z-index: 1;
+  translate: .8rem -50%;
+  display: flex;
+  align-items: center;
+  gap: .28rem;
+  padding: .2rem .24rem .2rem .35rem;
+  border: 1px solid #f7e67f;
+  border-radius: .35rem;
+  background: #222426ed;
+  color: #f7e67f;
+  box-shadow: 0 2px 7px #15191b99;
+  pointer-events: none;
+}
+#easy-cast-prompt.left { translate: calc(-100% - .8rem) -50%; }
+#easy-cast-prompt b { font: 800 1.15rem/1 system-ui, sans-serif; }
+#easy-cast-prompt kbd { color: #f7e67f; border-color: #9c925e; }
+#ability-pickup {
+  display: table;
+  margin: 0 auto .45rem;
+  padding: .32rem .52rem;
+  border-radius: .25rem;
+  background: #192123ed;
+  color: #f6efbf;
+}
+#practice-abilities label { display: flex; align-items: center; justify-content: space-between; gap: .4rem; }
+@media (max-width: 720px) { #ability-hud { bottom: 4.05rem; } }
+
 .reticle { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; --spread: 8px; }
 .reticle > i, .reticle > b { position: absolute; background: #f7fafa; box-shadow: 0 0 2px #191d1e; }
 .reticle > i:nth-child(1) { width: 1px; height: 5px; left: -.5px; bottom: var(--spread); }
@@ -249,7 +317,7 @@ kbd {
   padding: .9rem 1.25rem;
   text-align: center;
 }
-.respawn { top: 39%; }
+.respawn { top: 43%; width: min(27rem, calc(100% - 2rem)); max-height: 85%; overflow: auto; }
 .respawn strong { color: #ffb28d; font-size: 1rem; }
 .respawn p { margin-top: .4rem; font: .8125rem var(--ui); }
 .scoreboard { width: min(18rem, calc(100% - 2rem)); }
@@ -334,12 +402,21 @@ kbd {
   padding: .85rem 1.15rem;
   text-align: center;
 }
-#death-weapons {
+#death-weapons, #death-ability-items {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: .35rem;
   margin-top: .6rem;
 }
-#death-weapons button { text-align: left; font-variant-numeric: tabular-nums; }
+#death-weapons button, #death-ability-items button { text-align: left; font-variant-numeric: tabular-nums; }
+#death-abilities { margin-top: .55rem; border-top: 1px solid var(--line); padding-top: .5rem; font: .78rem var(--ui); }
+#death-ability-slot { margin-left: .4rem; }
 #death-credits, #shop-feedback { color: #efd4b1; }
 .launch:has(.launch-actions > button:not([hidden])) .launch-actions { margin-bottom: .3rem; }
+
+#ability-slots > div.aiming { outline: 2px solid var(--ability-color); outline-offset: 2px; }
+#ability-slots > div.rejected { outline: 1px dashed #ffa092; outline-offset: 2px; }
+#ability-message { text-align: center; color: #ffbc9b; margin-top: 0.4rem; font-size: 0.75rem; }
+#easy-cast-prompt.invalid b { border-style: dashed; }
+#easy-cast-prompt.invalid kbd { color: #ffb3a7; border-color: #ffb3a7; }
+#death-ability-items button small { display: block; margin-top: 0.25rem; color: var(--muted); }
