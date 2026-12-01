@@ -2,9 +2,9 @@
 
 ## 1. Objective
 
-Augment existing Bedlock gameplay with mechanically distinct, interchangeable abilities that substantially change how players approach combat.
+Augment existing Bedlock gameplay with mechanically distinct, interchangeable abilities that substantially change how players approach combat, while preserving and expanding the variety of guns available to pilots.
 
-Replace conventional gunbot weapons with abilities. Preserve the existing game mode, progression, movement, sword combat, supply drops and mech finale.
+Guns and abilities are complementary parts of the combat loadout. Preserve the existing gun system and its role in combat; add abilities alongside it. Preserve the existing game mode, progression, movement, sword combat, supply drops and mech finale.
 
 **Simple primitives. Complex interactions.**
 
@@ -19,7 +19,7 @@ Replace conventional gunbot weapons with abilities. Preserve the existing game m
 
 ## 3. Ability system
 
-Each pilot has four interchangeable ability slots alongside their permanent sword and rocket boots.
+Each pilot has four interchangeable ability slots in addition to their existing gun loadout, permanent sword and rocket boots. Guns retain their own equipment, firing, ammunition and balancing rules; ability cooldowns do not replace or consume gun resources.
 
 Abilities have unlimited uses, governed exclusively by individual cooldowns.
 
@@ -46,14 +46,14 @@ Powerful abilities should create meaningful opportunities for opponents when una
 | Space | Jump |
 | Shift | Rocket propulsion |
 | F | Existing sword attacks |
+| Existing weapon inputs | Select, aim and fire guns as they work today |
 | 1–4 | Select ability |
-| LMB | Activate selected ability |
-| RMB | Aim / soft target lock |
+| Ability activation input | Activate selected ability |
 | E | Equip ability |
 
 Targeting behavior depends on the ability: directional, targeted, positional or self-centered.
 
-Preserve existing movement and sword mechanics.
+Keep gun controls distinct from ability controls. Preserve existing movement, gun and sword mechanics.
 
 ## 5. Shared primitives
 
@@ -118,17 +118,18 @@ These interactions emerge from simulation rules. No explicit combo bonuses or pr
 
 ## 8. Ability acquisition
 
-Integrate abilities into the existing dropship and supply capsule system.
+Integrate both guns and abilities into the existing dropship and supply capsule system. Drops should provide meaningful variety in both categories, so acquiring abilities does not replace opportunities to find or choose guns.
 
-- Replace secondary weapon drops with ability pickups.
-- Preserve existing delivery, destruction and loot behavior.
-- Start with Pulse, Mirror and two empty slots.
+- Keep existing gun drops, including secondary weapon drops, and add ability pickups to the loot pool.
+- Preserve existing delivery, destruction and loot behavior for gun and ability drops.
+- Start with the existing gun loadout, plus Pulse, Mirror and two empty ability slots.
 - Display ability identity before collection.
 - Fill empty slots before requiring replacement.
 - Allow players to replace equipped abilities.
 - Prohibit duplicate equipped abilities.
-- Draw abilities from a seeded loot pool.
-- Replace secondary weapon shop offerings with abilities.
+- Draw guns and abilities from seeded loot pools, with drop opportunities for both throughout a match.
+- Keep gun offerings in the weapon shop and add ability offerings alongside them.
+- Make gun and ability pickup decisions compete for appropriate loadout space without one category displacing the other.
 
 Preserve existing chip, credit, health and match progression systems.
 
@@ -136,7 +137,7 @@ Preserve existing chip, credit, health and match progression systems.
 
 Retain the current free-for-all and subsequent mech battle.
 
-During the free-for-all, players acquire abilities alongside existing upgrades.
+During the free-for-all, players acquire guns, abilities and existing upgrades.
 
 During the mech finale, pilots retain their acquired abilities and cooperate against the mech.
 
@@ -182,7 +183,7 @@ Extend existing systems rather than replace them.
 1. Add ability slots, activation and cooldown tracking.
 2. Extend shared combat primitives.
 3. Implement initial abilities.
-4. Integrate existing supply drops and weapon shop.
+4. Integrate gun and ability pickups into supply drops and the weapon shop.
 5. Update HUD and combat presentation.
 6. Extend bot ability selection and usage.
 7. Validate interactions with existing progression and mech combat.
