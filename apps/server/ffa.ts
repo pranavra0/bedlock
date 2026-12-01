@@ -560,7 +560,7 @@ export class PilotFfa extends ArenaSession {
         if (pickup.kind === 'weapon') {
           if (!arena.equipSecondary(pickup.weapon)) continue
         } else if (pickup.kind === 'ability') {
-          const replace = currentInput.combat.replaceAbility && !swapped.has(arena.id) ? arena.abilities.selected : undefined
+          const replace = currentInput.combat.replaceAbility && !swapped.has(arena.id) ? currentInput.combat.abilitySlot : undefined
           if (!arena.equipAbility(pickup.ability, replace)) continue
           if (replace !== undefined) swapped.add(arena.id)
         } else if (pickup.kind === 'chip') {

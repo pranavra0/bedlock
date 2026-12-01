@@ -27,6 +27,7 @@ export class TargetDummy {
   strikeAt = 0
   readyAt = 0
   aimPoint: Vec3 | undefined
+  anchoredUntil = 0
   private knocked = false
 
   constructor(readonly definition: TargetDefinition) {
@@ -44,6 +45,7 @@ export class TargetDummy {
     this.strikeAt = 0
     this.readyAt = now + 45
     this.aimPoint = undefined
+    this.anchoredUntil = 0
     this.knocked = false
   }
 
@@ -59,8 +61,9 @@ export class TargetDummy {
     const wave = patrol ? Math.sin(2 * Math.PI * (now * TICK / patrol.period + (patrol.phase ?? 0))) : 0
     const goal = patrol ? plus(this.definition.position, scale(patrol.offset, wave)) : this.definition.position
     const toward = minus(goal, this.position)
-    const walking = !this.knocked && (patrol || length(toward) > 0.04)
-    if (!walking && !this.knocked) return
+    const anchored = now < this.anchoredUntil
+    const walking = !anchored && !this.knocked && (patrol || length(toward) > 0.04)
+    if (!walking && !this.knocked && !anchored) return
     if (walking) {
       const stride = unit(vec(toward.x, 0, toward.z))
       const limit = (patrol ? Math.max(2.5, 2 * Math.PI * length(patrol.offset) / patrol.period) : 2)
@@ -83,7 +86,7 @@ export class TargetDummy {
     if (this.velocity.y <= 0 && floor) {
       this.position = plus(this.position, vec(0, 0.16 - floor.timeOfImpact))
       this.velocity.y = 0
-      if (this.knocked) {
+      if (this.knocked || anchored) {
         this.velocity = scale(this.velocity, 0.88)
         if (length(this.velocity) < 0.35) this.knocked = false
       }

@@ -1,8 +1,11 @@
 import type { Ability, AbilityOfKind } from '../../content/abilities/pilot'
-import type { Vec3 } from '../movement/math'
+import { plus, vec, type Vec3 } from '../movement/math'
 import type { PilotProjectile } from './pilot'
 
 export type ProjectileAbility = AbilityOfKind<'projectile'>
+export type EasyCastAbility = AbilityOfKind<'easyCast'>
+export interface EasyCastTarget { id: string; point: Vec3; availableAt: number }
+export const easyCastPoint = (position: Vec3, height: number) => plus(position, vec(0, height * 0.55))
 export interface AbilityProjectile extends PilotProjectile {
   ability: ProjectileAbility
   owner: string
@@ -15,7 +18,6 @@ export interface MirrorBarrier { point: Vec3; direction: Vec3; until: number }
 
 export interface AbilityState {
   slots: [Ability | null, Ability | null, Ability | null, Ability | null]
-  selected: number
   readyAt: Partial<Record<Ability, number>>
   projectiles: AbilityProjectile[]
   projectileSequence: number
@@ -28,7 +30,7 @@ export interface AbilityState {
 }
 
 export function freshAbilities(): AbilityState {
-  return { slots: ['pulse', 'mirror', null, null], selected: 0, readyAt: {}, projectiles: [],
+  return { slots: ['pulse', 'mirror', null, null], readyAt: {}, projectiles: [],
     projectileSequence: 0, mirrorUntil: 0, anchoredUntil: 0, anchorResistUntil: 0, warps: 0 }
 }
 

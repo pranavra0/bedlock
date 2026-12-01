@@ -5,6 +5,7 @@ import { sluiceRangeSpawn, sluiceRangeTargets, sluiceSolids } from '../../packag
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
 import { abilityIds, abilitySlotCount, isAbility, pilotAbilities } from '../../packages/content/abilities/pilot'
 import { CombatArena, type CombatEvent } from '../../packages/shared/combat/arena'
+import { easyCastPoint } from '../../packages/shared/combat/abilities'
 import { facingOf } from '../../packages/shared/combat/aim'
 import { activeSlot } from '../../packages/shared/combat/pilot'
 import { clamp } from '../../packages/shared/combat/rules'
@@ -612,6 +613,16 @@ async function start() {
 
     const gameplay = !review && (live || boss || practice) && alive && input.locked && !spectating
     hud.visible(Boolean(gameplay), arena.role === 'mech')
+    const anchorSlot = arena.abilities.slots.indexOf('anchor')
+    const canAnchor = gameplay && arena.role === 'pilot' && anchorSlot >= 0
+      && !arena.abilityRemaining('anchor') && rocket.plunge <= 0
+    const anchorTarget = canAnchor ? arena.findEasyCastTarget('anchor', [
+      ...arena.practiceEasyCastTargets(),
+      ...remote.filter(actor => actor.health > 0 && (!boss || actor.role === 'mech')).map(actor => ({
+        id: actor.id, point: easyCastPoint(actor.position, actor.height), availableAt: actor.anchorAvailableAt ?? 0,
+      })),
+    ], input.sampleAim()) : undefined
+    input.easyCastTarget = hud.abilityTarget(anchorSlot, anchorTarget, camera.view)
     element('game').dataset.spectating = String(Boolean(spectating))
     element('pilot-round').hidden = !(live || selecting) || (!input.locked && !dead && !selecting)
     element('boss-hud').hidden = !boss || Boolean(review)

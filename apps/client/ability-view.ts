@@ -58,6 +58,9 @@ export class AbilityView {
       rail: arena.player.dead ? undefined : arena.abilities.rail, anchored: arena.anchored && !arena.player.dead,
       plunging: !arena.player.dead && arena.movement.rocket.plunge > 0 })
     for (const actor of actors) draw(actor)
+    for (const target of arena.targets) {
+      if (!target.health.dead && target.anchoredUntil > arena.tick) this.drawAnchor(anchors++, target.position, 1.72, now)
+    }
     this.hideExtra(this.projectiles, projectiles)
     this.hideExtra(this.wells, wells)
     this.hideExtra(this.mirrors, mirrors)
@@ -81,7 +84,7 @@ export class AbilityView {
     root.quaternion.setFromUnitVectors(unitZ, this.direction.copy(projectile.direction))
     const { ability } = projectile
     const { color, radius } = pilotAbilities[ability]
-    const length = ability === 'rail' ? 4.5 : ability === 'pulse' ? 0.83 : 0.52
+    const length = ability === 'rail' ? 4.5 : 0.83
     const [trail, core] = root.children as Mesh<IcosahedronGeometry, MeshBasicMaterial>[]
     trail.material.color.setHex(color)
     trail.scale.set(radius * 1.3, radius * 1.3, length)

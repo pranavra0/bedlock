@@ -154,6 +154,7 @@ export abstract class ArenaSession {
       mechRockets: arena.mechRockets.map(({ id, position, direction, distance, owner }) => ({ id, position, direction, distance, owner })),
       gravity: arena.abilities.field, rail: arena.player.dead ? undefined : arena.abilities.rail,
       mirror: arena.mirror, anchored: arena.anchored && !arena.player.dead, warps: arena.abilities.warps,
+      anchorAvailableAt: arena.anchorAvailableAt,
     }))
     const events = this.events
     this.events = []

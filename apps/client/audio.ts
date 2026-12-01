@@ -113,8 +113,6 @@ export class GameAudio {
       tones = [['triangle', 100, 890, event.duration ?? 0.65], ['sine', 146, 1120, 0.48, 0.12]]
     } else if (cue === 'reflect') {
       tones = [['triangle', 820, 1660, 0.17], ['sine', 1440, 1220, 0.22, 0.05]]
-    } else if (cue === 'anchored') {
-      tones = [['sine', 470, 110, 0.31]]
     } else if (cue === 'impact') {
       if (ability === 'meteor') {
         tones = [['triangle', 130, 38, 0.44], ['square', 190, 62, 0.17]]

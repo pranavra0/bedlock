@@ -264,7 +264,8 @@ export class CombatView {
       this.pulse().hitStar(point, 0xf4fff0, 1.38, 0.28)
       this.pulse().line(point, to, color, 0.085, 0.22)
     } else if (cue === 'anchored') {
-      this.pulse().hitStar(point, color, 0.9, 0.32)
+      if (to) this.pulse().line(to, point, color, 0.043, 0.16, 0.64)
+      this.pulse().hitStar(point, color, 1.15, 0.32)
     } else if (cue === 'impact' && radius) {
       this.pulse().hitStar(plus(point, vec(0, 0.45)), color, 2.8, 0.36)
       this.pulse().hitStar(plus(point, vec(0, 0.65)), 0xfff1b8, 1.5, 0.21)

@@ -23,13 +23,14 @@ export interface InputCommand {
   shoulder: number
   buttons: number
   revision: number
+  abilityTarget?: string
 }
 
 const button = {
   active: 1 << 0, jump: 1 << 1, jumpHeld: 1 << 2, ads: 1 << 3, fire: 1 << 4,
   reload: 1 << 5, melee: 1 << 6, meleePressed: 1 << 7, boost: 1 << 8,
   switchWeapon: 1 << 9, dropWeapon: 1 << 10,
-  castAbility: 1 << 11, replaceAbility: 1 << 12, abilitySlot: 1 << 13,
+  replaceAbility: 1 << 12, abilitySlot: 1 << 13,
 }
 const abilitySlotShift = 14
 const maxButtons = (1 << 16) - 1
@@ -41,13 +42,15 @@ export function encodeInput(sequence: number, viewTick: number, input: ArenaInpu
     buttons = button.active
     const flags = { ...movement, ...combat, ads: aim.ads }
     for (const key of ['jump', 'jumpHeld', 'ads', 'fire', 'reload', 'melee', 'meleePressed',
-      'boost', 'switchWeapon', 'dropWeapon', 'castAbility', 'replaceAbility'] as const) {
+      'boost', 'switchWeapon', 'dropWeapon', 'replaceAbility'] as const) {
       if (flags[key]) buttons |= button[key]
     }
     if (isAbilitySlot(combat.abilitySlot)) buttons |= button.abilitySlot | (combat.abilitySlot << abilitySlotShift)
   }
   return { sequence, viewTick, moveX: active ? movement.wish.x : 0, moveZ: active ? movement.wish.z : 0,
-    yaw: aim.yaw, pitch: aim.pitch, shoulder: aim.shoulder, buttons, revision }
+    yaw: aim.yaw, pitch: aim.pitch, shoulder: aim.shoulder, buttons, revision,
+    ...(buttons & button.abilitySlot && !combat.replaceAbility && combat.abilityTarget && { abilityTarget: combat.abilityTarget }),
+  }
 }
 
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object'
@@ -56,13 +59,14 @@ const integer = (value: unknown): value is number => finite(value) && Number.isS
 
 export function validateInput(value: unknown): InputCommand | undefined {
   if (!record(value)) return
-  const { sequence, viewTick, moveX, moveZ, yaw, pitch, shoulder, buttons, revision } = value
+  const { sequence, viewTick, moveX, moveZ, yaw, pitch, shoulder, buttons, revision, abilityTarget } = value
   if (!integer(sequence) || sequence < 1 || !finite(viewTick) || viewTick < 0
     || !finite(moveX) || !finite(moveZ) || !finite(yaw) || !finite(pitch) || !finite(shoulder)
-    || !integer(buttons) || buttons < 0 || buttons > maxButtons || !integer(revision) || revision < 0) return
+    || !integer(buttons) || buttons < 0 || buttons > maxButtons || !integer(revision) || revision < 0
+    || (abilityTarget !== undefined && (typeof abilityTarget !== 'string' || !abilityTarget.length || abilityTarget.length > 64))) return
   const aim = validateAim({ yaw, pitch, shoulder, ads: false })
   return { sequence, viewTick, moveX: clamp(moveX, -1, 1), moveZ: clamp(moveZ, -1, 1),
-    yaw: aim.yaw, pitch: aim.pitch, shoulder: aim.shoulder, buttons, revision }
+    yaw: aim.yaw, pitch: aim.pitch, shoulder: aim.shoulder, buttons, revision, abilityTarget }
 }
 
 export function decodeInput(command: InputCommand, hold = false): ArenaInput & { active: boolean } {
@@ -79,8 +83,9 @@ export function decodeInput(command: InputCommand, hold = false): ArenaInput & {
     combat: {
       fire: edge(button.fire), reload: edge(button.reload), melee: pressed(button.melee),
       meleePressed: edge(button.meleePressed), switchWeapon: edge(button.switchWeapon), dropWeapon: edge(button.dropWeapon),
-      castAbility: edge(button.castAbility), replaceAbility: edge(button.replaceAbility),
+      replaceAbility: edge(button.replaceAbility),
       abilitySlot: edge(button.abilitySlot) ? command.buttons >> abilitySlotShift : undefined,
+      abilityTarget: edge(button.abilitySlot) ? command.abilityTarget : undefined,
     },
     aim: { yaw: command.yaw, pitch: command.pitch, shoulder: command.shoulder, ads: pressed(button.ads) },
   }
@@ -129,6 +134,7 @@ export interface OperatorState {
   rail?: RailCharge
   mirror?: MirrorBarrier
   anchored?: boolean
+  anchorAvailableAt?: number
   warps?: number
 }
 

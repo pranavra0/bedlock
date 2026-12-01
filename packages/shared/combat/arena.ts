@@ -10,7 +10,8 @@ import { clamp, combatTuning as t, seconds, ticks, Vitals, type Damage, type Vit
 import { targetHitboxes, TargetDummy, targetZones, upright, type TargetDefinition } from './targets'
 import { activeSlot, copyArsenal, droneMuzzle, freshArsenal, loadedSlot, switchSlot, type MechProjectile, type PilotCombatState, type PilotProjectile } from './pilot'
 import { abilityIds, isAbilitySlot, pilotAbilities, type Ability, type AbilityOfKind } from '../../content/abilities/pilot'
-import { copyAbilities, freshAbilities, type AbilityProjectile, type AbilityState, type GravityField, type MirrorBarrier, type ProjectileAbility } from './abilities'
+import { copyAbilities, easyCastPoint, freshAbilities, type AbilityProjectile, type AbilityState, type EasyCastAbility, type EasyCastTarget,
+  type GravityField, type MirrorBarrier, type ProjectileAbility } from './abilities'
 
 export interface CombatInput {
   fire: boolean
@@ -20,7 +21,7 @@ export interface CombatInput {
   switchWeapon?: boolean
   dropWeapon?: boolean
   abilitySlot?: number
-  castAbility?: boolean
+  abilityTarget?: string
   replaceAbility?: boolean
 }
 
@@ -200,6 +201,7 @@ export class CombatArena {
   get respawnRemaining() { return seconds(this.player.respawnAt - this.tick) }
   get chargingMelee() { return this.meleeSince > 0 }
   get anchored() { return this.tick < this.abilities.anchoredUntil }
+  get anchorAvailableAt() { return Math.max(this.spawnProtectedUntil, this.abilities.anchorResistUntil) }
   get propulsionScale() { return this.anchored ? this.movement.tuning.propulsionResistance : 1 }
   get mirror(): MirrorBarrier | undefined {
     const until = this.abilities.mirrorUntil
@@ -543,6 +545,33 @@ export class CombatArena {
     return { point, direction: heading }
   }
 
+  findEasyCastTarget(ability: EasyCastAbility, candidates: readonly EasyCastTarget[],
+    aim: AimInput = this.aim, requestedId?: string) {
+    const { range, halfAngle } = pilotAbilities[ability]
+    const minimumAlignment = Math.cos(halfAngle)
+    const from = this.chest()
+    const { origin, direction } = this.aimRig.pose(this.movement, this.movement.position, aim, 0)
+    let best: EasyCastTarget | undefined
+    let bestScore = -Infinity
+    for (const target of candidates) {
+      if ((requestedId !== undefined && target.id !== requestedId) || target.availableAt > this.tick) continue
+      const distance = length(minus(target.point, from))
+      if (distance > range) continue
+      const alignment = dot(unit(minus(target.point, origin)), direction)
+      if (alignment < minimumAlignment) continue
+      const score = alignment - 0.025 * distance / range
+      if (score <= bestScore || !this.visible(from, target.point) || !this.visible(origin, target.point)) continue
+      best = target
+      bestScore = score
+    }
+    return best
+  }
+
+  practiceEasyCastTargets(): EasyCastTarget[] {
+    return this.targets.filter(target => !target.health.dead)
+      .map(target => ({ id: target.id, point: target.strikeOrigin, availableAt: target.anchoredUntil }))
+  }
+
   private resolveAbilities(input: CombatInput) {
     const state = this.abilities
     if (this.meteorImpact) {
@@ -554,10 +583,9 @@ export class CombatArena {
       this.launchAbility('rail', state.rail.direction)
       state.rail = undefined
     }
-    if (isAbilitySlot(input.abilitySlot)) state.selected = input.abilitySlot
-    const ability = state.slots[state.selected]
-    if (!ability || !input.castAbility || this.abilityRemaining(ability) > 0
-      || this.movement.rocket.plunge > 0) return
+    if (!isAbilitySlot(input.abilitySlot) || input.replaceAbility || this.movement.rocket.plunge > 0) return
+    const ability = state.slots[input.abilitySlot]
+    if (!ability || this.abilityRemaining(ability) > 0) return
     const definition = pilotAbilities[ability]
     const from = this.chest()
     switch (definition.kind) {
@@ -573,6 +601,20 @@ export class CombatArena {
         state.mirrorUntil = this.tick + ticks(definition.duration)
         this.abilityCue(ability, 'cast', this.mirror!.point)
         break
+      case 'easyCast': {
+        const peers = this.options.opponents?.() ?? []
+        const candidates = peers.filter(peer => !peer.player.dead && (this.options.canDamage?.(this.id, peer.id) ?? true))
+          .map(peer => ({ id: peer.id, point: easyCastPoint(peer.movement.position, peer.movement.height),
+            availableAt: peer.anchorAvailableAt }))
+        const target = this.findEasyCastTarget(ability as EasyCastAbility,
+          [...candidates, ...this.practiceEasyCastTargets()], this.aim, input.abilityTarget)
+        if (!target) return
+        const receiver = peers.find(peer => peer.id === target.id)
+        if (receiver) receiver.applyAnchor(definition.duration)
+        else this.targets.find(dummy => dummy.id === target.id)!.anchoredUntil = this.tick + ticks(definition.duration)
+        this.abilityCue(ability, 'anchored', target.point, { to: from })
+        break
+      }
       case 'impulse':
         this.abilityArea(ability as AbilityOfKind<'impulse'>, from)
         break
@@ -684,15 +726,12 @@ export class CombatArena {
     this.abilityImpulse(target, scale(offset, pull * TICK))
   }
 
-  private applyAnchor(target: CombatTarget, duration: number, point: Vec3) {
-    const peer = target.peer
-    if (!peer || !this.canAffect(target) || this.tick < peer.abilities.anchorResistUntil) return
-    const resistance = peer.movement.tuning.propulsionResistance
+  private applyAnchor(duration: number) {
+    const resistance = this.movement.tuning.propulsionResistance
     const until = this.tick + ticks(duration * (1 - resistance))
-    peer.abilities.anchoredUntil = until
+    this.abilities.anchoredUntil = until
     // Recovery time increases with resistance so coordinated hits leave a thrust window.
-    peer.abilities.anchorResistUntil = until + ticks(2.5 * resistance)
-    this.abilityCue('anchor', 'anchored', point)
+    this.abilities.anchorResistUntil = until + ticks(2.5 * resistance)
   }
 
   private pilotFire(chest: Vec3, arsenal: PilotCombatState) {
@@ -831,11 +870,8 @@ export class CombatArena {
     const hits = this.projectileTargets(projectile, shape, targets, reflection?.time ?? limit, projectile.struck)
     for (const { target, time } of hits) {
       const point = plus(position, scale(direction, time))
-      if ('damage' in definition) {
-        owner.applyDamage({ source: owner.id, target: target.id, point, amount: definition.damage,
-          damageType: 'true', delivery: 'ability' })
-      }
-      if ('anchor' in definition) owner.applyAnchor(target, definition.anchor, point)
+      owner.applyDamage({ source: owner.id, target: target.id, point, amount: definition.damage,
+        damageType: 'true', delivery: 'ability' })
       owner.abilityCue(ability, 'impact', point)
       if (!('pierces' in definition)) return false
       projectile.struck.push(target.id)

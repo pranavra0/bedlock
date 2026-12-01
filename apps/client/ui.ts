@@ -1,4 +1,6 @@
 import type { CombatArena, CombatEvent } from '../../packages/shared/combat/arena'
+import type { EasyCastTarget } from '../../packages/shared/combat/abilities'
+import { Vector3, type PerspectiveCamera } from 'three'
 import { activeSlot } from '../../packages/shared/combat/pilot'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
 import { abilityIds, abilitySlotCount, pilotAbilities } from '../../packages/content/abilities/pilot'
@@ -31,7 +33,9 @@ export class Hud {
   private readonly scoreboard = element('scoreboard')
   private readonly abilityHud = element('ability-hud')
   private readonly pickup = element('ability-pickup')
-  private readonly abilityAction = element('ability-action-label')
+  private readonly easyCast = element('easy-cast-prompt')
+  private readonly easyCastKey = element('easy-cast-key')
+  private readonly screenPoint = new Vector3()
   private readonly slots = Array.from({ length: abilitySlotCount }, (_, index) => {
     const card = document.createElement('div')
     const key = document.createElement('kbd')
@@ -53,7 +57,9 @@ export class Hud {
   private mech = false
   private active = false
 
-  constructor(private arena: CombatArena) {}
+  constructor(private arena: CombatArena) {
+    text(element('easy-cast-icon'), pilotAbilities.anchor.symbol)
+  }
 
   visible(active: boolean, mech = false) {
     this.active = active
@@ -68,9 +74,27 @@ export class Hud {
 
   showScore(active: boolean) { this.scoreboard.hidden = !active }
 
+  abilityTarget(slot: number, target: EasyCastTarget | undefined, camera: PerspectiveCamera) {
+    if (target) {
+      camera.updateMatrixWorld()
+      this.screenPoint.copy(target.point).project(camera)
+    }
+    const { x, y, z } = this.screenPoint
+    const visible = Boolean(target && z >= -1 && z <= 1 && Math.abs(x) <= 0.97 && Math.abs(y) <= 0.97)
+    this.easyCast.hidden = !visible
+    this.slots.forEach(({ card }, index) => card.classList.toggle('target-ready', visible && index === slot))
+    if (!visible || !target) return
+    text(this.easyCastKey, String(slot + 1))
+    this.easyCast.style.left = (50 + x * 50) + '%'
+    this.easyCast.style.top = (50 - y * 50) + '%'
+    this.easyCast.classList.toggle('left', x > 0.8)
+    this.easyCast.hidden = false
+    return { slot, id: target.id }
+  }
+
   abilityPickup(pickups: readonly Loot[]) {
     const arena = this.arena
-    const { slots, selected } = arena.abilities
+    const { slots } = arena.abilities
     if (!slots.every(Boolean) || this.abilityHud.hidden) {
       this.pickup.hidden = true
       return
@@ -80,7 +104,7 @@ export class Hud {
       && arena.hasClearPath(plus(arena.movement.position, vec(0, 0.5)), pickup.position))
     this.pickup.hidden = !nearby
     if (nearby?.kind === 'ability') {
-      text(this.pickup, `V · Swap ${pilotAbilities[slots[selected]!].name} for ${pilotAbilities[nearby.ability].name}`)
+      text(this.pickup, `Hold V + 1–4 to equip ${pilotAbilities[nearby.ability].name}`)
     }
   }
 
@@ -188,7 +212,6 @@ export class Hud {
       const definition = ability && pilotAbilities[ability]
       const remaining = ability ? a.abilityRemaining(ability) : 0
       const charging = ability === 'rail' && a.abilities.rail
-      card.classList.toggle('selected', index === a.abilities.selected)
       card.classList.toggle('empty', !ability)
       card.classList.toggle('cooling', Boolean(remaining))
       card.style.setProperty('--ability-color', definition ? '#' + definition.color.toString(16) : '#718182')
@@ -196,11 +219,9 @@ export class Hud {
       card.title = definition ? definition.description : 'Empty ability slot'
       text(icon, definition ? definition.symbol : '·')
       text(label, definition ? definition.name : 'Empty')
-      text(cooldown, charging ? 'CHARGE' : remaining ? (Math.ceil(remaining * 10) / 10).toFixed(1) + 's' : ability ? 'Ready' : '')
+      text(cooldown, charging ? 'CHARGE' : remaining ? (Math.ceil(remaining * 10) / 10).toFixed(1) + 's'
+        : ability === 'meteor' && m.grounded ? 'Air only' : ability ? 'Ready' : '')
     })
-    const selected = a.abilities.slots[a.abilities.selected]
-    text(this.abilityAction, selected === 'meteor' && m.grounded
-      ? 'Meteor requires airtime' : selected ? 'Cast ' + pilotAbilities[selected].name : 'Select an ability')
 
     if (element('telemetry').hidden) return
     const { x, y, z } = m.velocity

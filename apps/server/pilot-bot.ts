@@ -1,5 +1,6 @@
 import { sluicePatrol, sluiceContains } from '../../packages/content/maps/sluice'
 import { facingOf } from '../../packages/shared/combat/aim'
+import { easyCastPoint } from '../../packages/shared/combat/abilities'
 import type { ArenaInput, CombatArena } from '../../packages/shared/combat/arena'
 import { activeSlot } from '../../packages/shared/combat/pilot'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
@@ -147,13 +148,13 @@ export class PilotBot {
       combat: { fire: fire && !melee && !(move && move.ability === 'rift'), reload: weapon.ammo === 0 || !fire && !canFight && weapon.ammo < 4,
         melee: false, meleePressed: melee,
         abilitySlot: replace ?? (move ? arena.abilities.slots.indexOf(move.ability) : undefined),
-        castAbility: Boolean(move), replaceAbility: replace !== undefined,
+        abilityTarget: move ? move.targetId : undefined, replaceAbility: replace !== undefined,
         switchWeapon: Boolean(secondary && preferSecondary !== (arena.arsenal!.active === 'secondary')) },
     }
   }
 
   private chooseAbility(arena: CombatArena, rivals: readonly { arena: CombatArena }[], wish: Vec3,
-    enemy?: CombatArena, supply?: Vec3): { ability: Ability; point?: Vec3 } | undefined {
+    enemy?: CombatArena, supply?: Vec3): { ability: Ability; point?: Vec3; targetId?: string } | undefined {
     const { movement: m } = arena
     if (m.rocket.plunge > 0) return
     const ready = (ability: Ability) => arena.abilities.slots.includes(ability) && !arena.abilityRemaining(ability)
@@ -172,7 +173,7 @@ export class PilotBot {
     }
     const target = enemy?.movement
     const targetPoint = target && torso(target.position, target.height)
-    if (target && targetPoint) {
+    if (enemy && target && targetPoint) {
       const distance = range(center, targetPoint)
       if (ready('meteor') && !m.grounded && !m.rocket.recovery && m.position.y > target.position.y + 1.9
         && length(flat(minus(target.position, m.position))) < 3.5) return { ability: 'meteor' }
@@ -181,8 +182,10 @@ export class PilotBot {
         && sluiceContains(plus(m.position, scale(wish, 10))) && arena.hasClearPath(center, plus(center, scale(wish, 4)))) {
         return { ability: 'rift', point: plus(center, scale(wish, 28)) }
       }
-      if (ready('anchor') && distance < 28 && (target.rocket.boosting || !target.grounded || distance < 11)) {
-        return { ability: 'anchor', point: plus(targetPoint, scale(target.velocity, distance / pilotAbilities.anchor.speed)) }
+      const anchorPoint = easyCastPoint(target.position, target.height)
+      if (ready('anchor') && range(center, anchorPoint) < pilotAbilities.anchor.range && arena.tick >= enemy.anchorAvailableAt
+        && (target.rocket.boosting || !target.grounded || distance < 11)) {
+        return { ability: 'anchor', point: anchorPoint, targetId: enemy.id }
       }
       if (ready('gravity') && distance < 21 && distance > 5) {
         return { ability: 'gravity', point: plus(target.position, scale(flat(target.velocity), 0.23)) }

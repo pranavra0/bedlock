@@ -51,10 +51,11 @@ Powerful abilities should create meaningful opportunities for opponents when una
 | R | Reload current gun |
 | E | Switch gun slots |
 | G / backtick | Drop secondary gun |
-| 1–4 | Select ability |
-| Q | Activate selected ability |
+| 1–4 | Cast the ability in that slot |
+| V + 1–4 | Replace that ability slot beside a pickup |
 
 Targeting behavior depends on the ability: directional, targeted, positional or self-centered.
+Easy-cast abilities show their slot key beside a valid target. Pressing that key applies the effect immediately. Anchor uses easy cast within 18m, with line of sight and a target near the player's aim.
 
 Keep gun controls distinct from ability controls. Ability pickups equip into ability slots independently of the gun slots. Preserve existing movement, gun and sword mechanics.
 
@@ -88,7 +89,7 @@ Values are provisional.
 | **Mirror** | Frontal projectile reflection for 0.75s | 5s |
 | **Repulse** | Radial outward impulse within 6m | 4s |
 | **Gravity Well** | Field pulling entities toward its center; 7m radius; 2s duration | 8s |
-| **Anchor** | Projectile disabling enemy rocket propulsion for 1.25s | 6s |
+| **Anchor** | Easy cast that disables a marked enemy's rocket propulsion for 1.25s | 6s |
 | **Rift** | Directional teleport up to 10m, preserving momentum | 5s |
 | **Meteor** | Airborne dive with 30 area damage on impact | 6s |
 

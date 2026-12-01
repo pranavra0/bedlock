@@ -26,7 +26,10 @@ class TestRound extends PilotFfa {
     // Place the browser and seven peers on the south apron for the visual profile.
     const marks = [vec(0, 0.018, 29), vec(-5.8, 0.018, 21), vec(-3.5, 0.018, 22.5), vec(-1.7, 0.018, 24),
       vec(0.9, 0.018, 22.4), vec(2.9, 0.018, 23.6), vec(5.1, 0.018, 22.5), vec(7.1, 0.018, 21)]
-    for (const { arena, seat } of this.operators.values()) arena.movement.reset(marks[seat])
+    for (const { arena, seat } of this.operators.values()) {
+      arena.movement.reset(marks[seat])
+      if (seat === 0) arena.equipAbility('anchor')
+    }
   }
 
   placeAt(id: string, position: ReturnType<typeof vec>) {
@@ -227,11 +230,8 @@ try {
   await waitText(page, '#ability-slots', 'Pulse')
   await waitText(page, '#ability-slots', 'Mirror')
   await page.keyboard.press('2')
-  await waitText(page, '#ability-action', 'Cast Mirror')
-  await page.keyboard.press('q')
-  await page.waitForFunction(() => document.querySelector('#ability-slots .selected')?.classList.contains('cooling'))
+  await page.locator('#ability-slots > :nth-child(2).cooling').waitFor()
   assert.equal(await page.locator('#ammo').textContent(), '24')
-  await page.keyboard.press('1')
   await capture(page, 'practice-ground')
   await page.keyboard.down('w')
   try {
@@ -270,14 +270,18 @@ try {
   await unlocked(page)
   await page.locator('#practice-secondary').selectOption('launcher')
   await page.locator('#practice-abilities select').nth(2).selectOption('repulse')
+  await page.locator('#practice-abilities select').nth(3).selectOption('anchor')
   await page.locator('#reset-range').click()
   await page.locator('#play').click()
   await locked(page)
   await page.locator('#aim-hud').waitFor()
+  await page.locator('#easy-cast-prompt').waitFor()
+  assert.equal(await page.locator('#easy-cast-key').textContent(), '4')
+  await page.keyboard.press('4')
+  await page.locator('#ability-slots > :nth-child(4).cooling').waitFor()
+  await page.locator('#easy-cast-prompt').waitFor({ state: 'hidden' })
   await page.keyboard.press('3')
-  await waitText(page, '#ability-action', 'Cast Repulse')
-  await page.keyboard.press('q')
-  await page.waitForFunction(() => document.querySelector('#ability-slots .selected')?.classList.contains('cooling'))
+  await page.locator('#ability-slots > :nth-child(3).cooling').waitFor()
   await capture(page, 'practice-repulse')
   await page.keyboard.press('e')
   await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent?.startsWith('Rocket launcher'))
@@ -318,10 +322,12 @@ try {
   const atStart = await until(() => peers[0].snapshot?.ffa.status === 'live' && peers[0].snapshot)
   const browserId = atStart.operators.find(player => player.seat === 0)!.id
   await page.keyboard.press('2')
-  await waitText(page, '#ability-action', 'Cast Mirror')
-  await page.keyboard.press('q')
   await until(() => [...peers[0].received.values()].some(snapshot => snapshot.events.some(({ owner, event }) =>
     owner === browserId && event.type === 'ability' && event.ability === 'mirror' && event.cue === 'cast')))
+  await page.locator('#easy-cast-prompt').waitFor()
+  assert.equal(await page.locator('#easy-cast-key').textContent(), '3')
+  await page.keyboard.press('3')
+  await until(() => [...peers[0].received.values()].some(snapshot => snapshot.operators.some(actor => actor.anchored)))
   drive = setInterval(() => {
     for (const [index, peer] of peers.entries()) {
       const sign = Math.sin(Date.now() / 310 + index * 0.73) > 0 ? 1 : -1
@@ -404,7 +410,7 @@ try {
   assert.equal(rematch.ffa.candidate, null)
   assert.ok(rematch.ffa.ranking.every(row => !row.chips && !row.kills && !row.deaths))
   assert.deepEqual(errors, [])
-  console.log('Chromium plus seven Colyseus peers passed at 120 ms simulated RTT. Mirror cast, shared loot and ranking, private credits, death purchase, respawn, selection and rematch agreed.')
+  console.log('Chromium plus seven Colyseus peers passed at 120 ms simulated RTT. Quick cast, Anchor targeting, shared loot and ranking, private credits, death purchase, respawn, selection and rematch agreed.')
 } finally {
   if (drive) clearInterval(drive)
   await context.close()

@@ -44,8 +44,8 @@ function stage(solids = [floor]) {
       for (const arena of active) arena.advanceProjectiles()
     }
   }
-  const cast = (arena: CombatArena, ability: Ability, aim?: Controls['aim']) => {
-    step({ [arena.id]: { combat: { abilitySlot: arena.abilities.slots.indexOf(ability), castAbility: true }, aim } })
+  const cast = (arena: CombatArena, ability: Ability, aim?: Controls['aim'], abilityTarget?: string) => {
+    step({ [arena.id]: { combat: { abilitySlot: arena.abilities.slots.indexOf(ability), abilityTarget }, aim } })
   }
   return { make, step, cast, events }
 }
@@ -69,8 +69,7 @@ it('fires Pulse independently of gun ammo and retains cooldown when a slot is re
   cast(a, 'pulse')
   step({}, 9)
   expect(b.player.value).toBe(88)
-  expect(snapshot.abilities?.selected).toBe(0)
-  expect(a.abilities.selected).toBe(3)
+  expect(a.abilities.slots[3]).toBe('pulse')
 })
 
 it('telegraphs Rail, pierces multiple targets once, and stops at terrain', () => {
@@ -99,8 +98,7 @@ it('redirects Rail at full strength and permits another Mirror to send it back',
     step({}, 90)
     cast(shooter, 'rail')
     step({}, ticks(pilotAbilities.rail.windup) - 1)
-    step({ shooter: { combat: { abilitySlot: 1, castAbility: double } },
-      reflector: { combat: { abilitySlot: 1, castAbility: true } } })
+    step({ shooter: { combat: { abilitySlot: double ? 1 : undefined } }, reflector: { combat: { abilitySlot: 1 } } })
     step({}, 15)
     return { shooter, reflector, events }
   }
@@ -156,19 +154,46 @@ it('anchors thrust without altering momentum, and prevents repeated hits from ex
   a.equipAbility('anchor')
   step({}, 90)
   cast(a, 'anchor')
-  step({}, 16)
   expect(b.anchored).toBe(true)
+  expect(a.abilities.projectiles).toHaveLength(0)
   const end = b.abilities.anchoredUntil
   const tank = b.movement.rocket.fuel
   b.movement.impulse(vec(3, 2))
   a.abilities.readyAt.anchor = 0
   cast(a, 'anchor')
+  expect(a.abilityRemaining('anchor')).toBe(0)
   step({ b: { movement: { boost: true } } }, 3)
   expect(b.movement.rocket.boosting).toBe(false)
   expect(b.movement.rocket.fuel).toBe(tank)
   expect(b.movement.velocity.x).toBeGreaterThan(2.9)
   step({}, 15)
   expect(b.abilities.anchoredUntil).toBe(end)
+})
+
+it('locks Anchor to the aim and honors the prompted enemy without retargeting through cover', () => {
+  const cover = { ...wall, center: vec(2, 2, -5), size: vec(0.9, 6, 0.5) }
+  const { make, step, cast } = stage([floor, cover])
+  const a = make('a', vec())
+  const centered = make('centered', vec(0, 0, -10))
+  const offCenter = make('off-center', vec(-2, 0, -8))
+  const behindWall = make('covered', vec(3.2, 0, -8))
+  const tooFar = make('far', vec(0, 0, -20))
+  a.equipAbility('anchor')
+  step({}, 90)
+  for (const id of [behindWall.id, tooFar.id, 'gone']) {
+    cast(a, 'anchor', undefined, id)
+    expect(a.abilityRemaining('anchor')).toBe(0)
+    expect(centered.anchored).toBe(false)
+  }
+  cast(a, 'anchor', { yaw: Math.PI })
+  expect(a.abilityRemaining('anchor')).toBe(0)
+  cast(a, 'anchor', undefined, offCenter.id)
+  expect(offCenter.anchored).toBe(true)
+  expect(centered.anchored).toBe(false)
+  a.abilities.readyAt.anchor = 0
+  cast(a, 'anchor')
+  expect(centered.anchored).toBe(true)
+  expect(a.abilityRemaining('anchor')).toBe(pilotAbilities.anchor.cooldown)
 })
 
 it('Rifts up to cover without changing momentum or protection and rejects a blocked cast', () => {
