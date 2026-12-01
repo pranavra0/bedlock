@@ -5,12 +5,14 @@ import { clearBufferedInput, createPilot, type Pilot, type PilotOptions } from '
 import { movePilot, resolvePilot } from './motion'
 import { collectMelee, resolveMelee } from './weapons'
 import type { ArenaInput, CombatEventRecord } from './combat-input'
-import type { StructureTarget } from './hitboxes'
+import type { CombatPose, CombatTarget, StructureTarget } from './hitboxes'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import { createStage, type StageSolid } from '../physics/stage'
 import type { AbilityProjectile, BouncePad, EasyCastTarget, GravityField } from './abilities'
 import type { MechProjectile, PilotProjectile } from './pilot'
 import type { Vec3 } from '../movement/math'
+import type { SecondaryWeapon } from '../../content/weapons/pilot'
+import { combatTuning, type Damage } from './rules'
 
 // Indexed by the launcher's ID. A reflection changes damage ownership while the
 // projectile retains its launch identity, tick order and wire ID.
@@ -20,8 +22,23 @@ interface Projectiles {
   mech: MechProjectile[]
 }
 
+export interface CombatPolicy {
+  allowsDamage(source: string, target: string): boolean
+  respawn(id: string): { spawn: Vec3; yaw: number } | undefined
+  respawnTime: number
+  rewind(source: string, target: Pilot): CombatPose | undefined
+  damaged(damage: Damage, amount: number): void
+  killed(target: CombatTarget, damage: Damage): void
+  dropWeapon(pilot: Pilot, weapon: SecondaryWeapon): void
+}
+
+const practicePolicy: CombatPolicy = {
+  allowsDamage: () => true, respawn: () => undefined, respawnTime: combatTuning.respawnTime,
+  rewind: () => undefined, damaged() {}, killed() {}, dropWeapon() {},
+}
+
 export interface CombatWorld {
-  readonly mode: 'local' | 'match'
+  readonly policy: CombatPolicy
   readonly terrain: RAPIER.World
   readonly pilots: Map<string, Pilot>
   readonly dummies: Map<string, Dummy>
@@ -34,11 +51,12 @@ export interface CombatWorld {
 }
 
 export function createCombatWorld(solids: readonly StageSolid[], options: {
+  policy?: CombatPolicy
   authoritative?: boolean
   targets?: readonly TargetDefinition[]
 } = {}): CombatWorld {
   return {
-    mode: 'local', terrain: createStage(solids), authoritative: options.authoritative ?? false, tick: 0,
+    policy: options.policy ?? practicePolicy, terrain: createStage(solids), authoritative: options.authoritative ?? false, tick: 0,
     pilots: new Map(), projectiles: new Map(), structures: new Map(), events: [],
     dummies: new Map(options.targets?.map(target => [target.id, createDummy(target)])),
     observed: [],

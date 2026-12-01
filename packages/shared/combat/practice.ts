@@ -11,7 +11,7 @@ import { parryTuning } from './recovery'
 import { receiveImpulse } from './motion'
 import { applyDamage } from './damage'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { traceShot, castPlayer, dummyHitbox } from './hitboxes'
+import { traceShot, castPlayer } from './hitboxes'
 import { TICK } from '../movement/tuning'
 
 export function setPracticeAbility(entity: Pilot, slot: number, ability: Ability | null) {
@@ -32,14 +32,14 @@ export function resetRange(entity: Pilot) {
 }
 
 export function practiceEasyCastTargets(entity: Pilot): EasyCastTarget[] {
-  return [...entity.world.dummies.values()].filter(target => !isDead(target.health))
+  return [...entity.world.dummies.values()].filter(target => !isDead(target.vitals))
     .map(target => ({ id: target.id, point: dummyStrikeOrigin(target),
       availableAt: Math.max(target.knockedDownUntil, (target.mark?.at ?? -1) + 1) }))
 }
 
 export function stepPracticeTargets(world: CombatWorld) {
   for (const target of world.dummies.values()) {
-    if (isDead(target.health) && world.tick >= target.health.respawnAt) resetDummy(target, world.tick)
+    if (isDead(target.vitals) && world.tick >= target.vitals.respawnAt) resetDummy(target, world.tick)
     stepDummy(target, world.tick, world.terrain)
   }
 }
@@ -128,7 +128,7 @@ function enemyShot(entity: Pilot, target: Dummy, aim: Vec3) {
   if (length(dir) < cut) return
   const ray = new RAPIER.Ray(from, dir)
   const max = t.droneRange + 2
-  const trace = traceShot(entity, from, dir, max, [...entity.world.dummies.values()].map(dummyHitbox), target.id)
+  const trace = traceShot(entity, from, dir, max, entity.world.dummies.values(), { ignore: target.id })
   let distance = length(minus(trace.point, from))
   const playerHit = castPlayer(entity, ray, entity.movement, distance)
   if (playerHit) distance = playerHit.distance
@@ -163,9 +163,10 @@ export const targetHitboxes = targetZones.map(({ center, headshot, size }) => ({
 const bumper = new RAPIER.Ball(0.36)
 
 export interface Dummy {
+  readonly kind: 'dummy'
   readonly id: string
   readonly definition: TargetDefinition
-  readonly health: Vitals
+  readonly vitals: Vitals
   position: Vec3
   previous: Vec3
   velocity: Vec3
@@ -181,7 +182,7 @@ export interface Dummy {
 
 export function createDummy(definition: TargetDefinition): Dummy {
   return {
-    id: definition.id, definition, health: createVitals(), position: definition.position,
+    kind: 'dummy', id: definition.id, definition, vitals: createVitals(), position: definition.position,
     previous: definition.position, velocity: vec(), strikeAt: 0, readyAt: 0, knockedDownUntil: 0, knocked: false,
   }
 }
@@ -191,7 +192,7 @@ export function dummyBehavior(dummy: Dummy) { return dummy.practiceBehavior ?? d
 export function dummyStrikeOrigin(dummy: Dummy) { return plus(dummy.position, vec(0, 1.05)) }
 
 export function resetDummy(dummy: Dummy, now: number) {
-  resetVitals(dummy.health)
+  resetVitals(dummy.vitals)
   dummy.position = dummy.previous = dummy.definition.position
   dummy.velocity = vec()
   cancelStrike(dummy)
@@ -208,7 +209,7 @@ export function pushDummy(dummy: Dummy, velocity: Vec3) {
 
 export function stepDummy(dummy: Dummy, now: number, world: RAPIER.World) {
   dummy.previous = dummy.position
-  if (isDead(dummy.health)) return
+  if (isDead(dummy.vitals)) return
   const patrol = dummy.definition.patrol
   const wave = patrol ? Math.sin(2 * Math.PI * (now * TICK / patrol.period + (patrol.phase ?? 0))) : 0
   const goal = patrol ? plus(dummy.definition.position, scale(patrol.offset, wave)) : dummy.definition.position

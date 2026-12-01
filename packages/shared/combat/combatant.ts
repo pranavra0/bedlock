@@ -2,8 +2,6 @@ import { cancelPlunge, stepMovement } from '../movement/locomotion'
 import { createMotor, resetMovement, setMovementProfile, type MovementMotor } from '../movement/motor'
 import { createAimRig, resetAim, type AimInput, type AimState, facingOf, validateAim } from './aim'
 import { createVitals, resetVitals, seconds, ticks, type Vitals } from './rules'
-import { isMatch } from '../match/world'
-import { respawnSite } from '../match/round'
 import { pilotMovement } from '../movement/pilot'
 import { type Vec3, vec, plus } from '../movement/math'
 import { type CombatWorld, projectilesFor } from './world'
@@ -32,6 +30,7 @@ export interface SwordSwing {
 }
 
 export interface Pilot {
+  readonly kind: 'pilot'
   readonly id: string
   readonly world: CombatWorld
   readonly movement: MovementMotor
@@ -55,7 +54,7 @@ export function createPilot(world: CombatWorld, position: Vec3, options: PilotOp
   stepMovement(movement, { wish: vec(), facing: facingOf(yaw), jump: false, crouch: false })
   world.projectiles.set(id, { launcher: [], ability: [], mech: [] })
   return {
-    id, world, experimentalCombat: options.experimentalCombat, movement, spawn: { position, yaw, pitch },
+    kind: 'pilot', id, world, experimentalCombat: options.experimentalCombat, movement, spawn: { position, yaw, pitch },
     vitals: createVitals(),
     aim: { input: { yaw, pitch, ads: false, shoulder: 1 }, rig: createAimRig(), recoil: 0 },
     life: { revision: 0, kills: 0, deaths: 0, protectedUntil: 0, impactAt: 0 },
@@ -125,7 +124,7 @@ export function clearBufferedInput(entity: Pilot) {
 export function respawn(entity: Pilot) {
   entity.life.revision++
   resetVitals(entity.vitals)
-  const site = isMatch(entity.world) ? respawnSite(entity.world, entity.id) : undefined
+  const site = entity.world.policy.respawn(entity.id)
   resetMovement(entity.movement, site?.spawn ?? entity.spawn.position)
   entity.aim.input.yaw = site?.yaw ?? entity.spawn.yaw
   entity.aim.input.pitch = entity.spawn.pitch

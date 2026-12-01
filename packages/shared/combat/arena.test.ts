@@ -48,13 +48,13 @@ describe('fixed-tick combat', () => {
     expect(close.events()).toContainEqual(expect.objectContaining({ type: 'hit', headshot: true, amount: 12.15 }))
     const far = yard([target(-58)])
     far.step({ combat: { fire: true }, aim: { pitch: -0.005 } })
-    expect(far.arena.world.dummies.get('post')!.health.value).toBeGreaterThan(close.arena.world.dummies.get('post')!.health.value)
-    expect(far.arena.world.dummies.get('post')!.health.value).toBeLessThan(100)
+    expect(far.arena.world.dummies.get('post')!.vitals.value).toBeGreaterThan(close.arena.world.dummies.get('post')!.vitals.value)
+    expect(far.arena.world.dummies.get('post')!.vitals.value).toBeLessThan(100)
 
     const melee = yard([target(-1.8)], [floor, { ...wall, center: vec(0, 2, -0.9) }])
     melee.step({ combat: { meleePressed: true } })
     melee.step({}, ticks(swordTuning.lightWindup + swordTuning.active))
-    expect(melee.arena.world.dummies.get('post')!.health.value).toBe(100)
+    expect(melee.arena.world.dummies.get('post')!.vitals.value).toBe(100)
   })
 
   it('telegraphs a patrolling training shot and checks arena cover', () => {
@@ -85,7 +85,7 @@ describe('fixed-tick combat', () => {
           aim: { pitch: -0.07, ads: true },
         })
       })
-      return { state: snapshotPilot(arena), events: events(), enemies: [...arena.world.dummies.values()].map(target => [target.position, target.health.value]) }
+      return { state: snapshotPilot(arena), events: events(), enemies: [...arena.world.dummies.values()].map(target => [target.position, target.vitals.value]) }
     }
     expect(replay(30)).toEqual(replay(144))
   })

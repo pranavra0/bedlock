@@ -89,7 +89,7 @@ export function resolvePilot(entity: Pilot, combat: CombatInput) {
   resolvePilotCombat(entity, combat, entity.weapon.arsenal)
   for (const target of entity.world.dummies.values()) {
     if (isDead(entity.vitals)) break
-    if (!isDead(target.health) && dummyBehavior(target) !== 'static') enemyCombat(entity, target)
+    if (!isDead(target.vitals) && dummyBehavior(target) !== 'static') enemyCombat(entity, target)
   }
 }
 
@@ -206,7 +206,7 @@ export function advanceField(entity: Pilot) {
   if (!field) return
   if (entity.world.tick >= field.until) entity.abilities.field = undefined
   else for (const target of entity.world.dummies.values()) {
-    if (!isDead(target.health)) {
+    if (!isDead(target.vitals)) {
       const push = gravityPull(entity, dummyStrikeOrigin(target), field)
       if (length(push) > cut) pushDummy(target, push)
     }

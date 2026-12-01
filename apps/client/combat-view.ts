@@ -185,15 +185,15 @@ class DummyView {
     const direction = target.lunge ?? unit(minus(target.aimPoint ?? player, point))
     const yaw = Math.atan2(-direction.x, -direction.z)
     this.runner.update(this.position, { height: 1.74, grounded: true, velocity: target.velocity, boost: vec(), plunging: false },
-      yaw, direction, elapsed, !isDead(target.health), false, swordWindup, this.position)
-    this.label.visible = !isDead(target.health)
+      yaw, direction, elapsed, !isDead(target.vitals), false, swordWindup, this.position)
+    this.label.visible = !isDead(target.vitals)
     this.label.position.copy(this.position)
     this.label.position.y += 1.96
     this.label.quaternion.copy(rotation)
     this.material.color.setHex(windup ? 0xffd6ab : behavior === 'drone' ? 0xff9a78 : 0xb8ebe2)
-    this.fill.scale.x = 0.60 * target.health.value / target.health.max
+    this.fill.scale.x = 0.60 * target.vitals.value / target.vitals.max
     this.fill.position.x = -0.30 + this.fill.scale.x / 2
-    if (target.aimPoint && windup && !isDead(target.health)) {
+    if (target.aimPoint && windup && !isDead(target.vitals)) {
       const intensity = Math.max(0, 1 - (target.strikeAt - tick) / 39)
       this.threat.line(point, target.aimPoint, 0xff834f, 0.014, 1, 0.23 + 0.5 * intensity)
     } else this.threat.hide()

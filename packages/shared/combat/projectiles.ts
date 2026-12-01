@@ -7,7 +7,7 @@ import { abilityIds, pilotAbilities } from '../../content/abilities/pilot'
 import { type Pilot, chestPoint, emitCombat } from './combatant'
 import { advanceField } from './motion'
 import { TICK } from '../movement/tuning'
-import { combatTargets, canAffect, type CombatTarget, sweepTarget, abilityImpulse } from './hitboxes'
+import { combatTargets, canAffect, type CombatTarget, sweepTarget, strikeOrigin, abilityImpulse } from './hitboxes'
 import { plus, scale, type Vec3, dot, minus, length, unit, vec } from '../movement/math'
 import type { PilotProjectile, MechProjectile } from './pilot'
 import { mirrorBarrier, abilityCue } from './casting'
@@ -69,7 +69,7 @@ export function projectileWall(entity: Pilot, projectile: Pick<PilotProjectile, 
 function projectileTargets(entity: Pilot, projectile: PilotProjectile, shape: RAPIER.Shape, targets: readonly CombatTarget[], limit: number, struck: readonly string[] = []) {
   const hits: { target: CombatTarget; time: number }[] = []
   for (const target of targets) {
-    if (isDead(target.health) || struck.includes(target.id)) continue
+    if (isDead(target.vitals) || struck.includes(target.id)) continue
     const time = sweepTarget(entity, shape, projectile.position, projectile.direction, target, limit)
     if (time !== undefined && time < limit) hits.push({ target, time })
   }
@@ -81,9 +81,10 @@ function projectileMirror(entity: Pilot, projectile: PilotProjectile, radius: nu
   const { direction, position } = projectile
   let contact: { time: number; normal: Vec3; peer: Pilot } | undefined
   for (const target of targets) {
-    const peer = target.peer
-    const mirror = (peer && mirrorBarrier(peer))
-    if (!peer || !mirror || !canAffect(entity, target)) continue
+    if (target.kind !== 'pilot' || !canAffect(entity, target)) continue
+    const peer = target
+    const mirror = mirrorBarrier(peer)
+    if (!mirror) continue
     const alignment = dot(direction, mirror.direction)
     if (alignment >= -0.15) continue
     const front = dot(minus(position, mirror.point), mirror.direction)
@@ -138,13 +139,13 @@ function advanceAbilityProjectile(entity: Pilot, projectile: AbilityProjectile) 
     applyDamage(owner, { source: owner.id, target: target.id, point, amount: definition.damage,
       delivery: 'ability' })
     abilityCue(owner, ability, 'impact', point)
-    if (!isDead(target.health)) abilityImpulse(target, scale(direction, definition.push))
+    if (!isDead(target.vitals)) abilityImpulse(target, scale(direction, definition.push))
     stats.hits++
     projectile.hit = true
     projectile.struck.push(target.id)
-    if (target.structure || projectile.struck.length >= definition.maxHits) {
+    if (target.kind === 'structure' || projectile.struck.length >= definition.maxHits) {
       stats.travel += time
-      if (target.structure) stats.terrain++
+      if (target.kind === 'structure') stats.terrain++
       return false
     }
   }
@@ -157,9 +158,9 @@ function advanceAbilityProjectile(entity: Pilot, projectile: AbilityProjectile) 
     return true
   }
   const nearShape = ability === 'rail' ? railNearShape : bankNearShape
-  projectile.near ||= !projectile.hit && targets.some(target => !isDead(target.health)
+  projectile.near ||= !projectile.hit && targets.some(target => !isDead(target.vitals)
     && sweepTarget(entity, nearShape, position, direction, target, limit) !== undefined
-    && hasClearPath(entity.world.terrain, position, target.strikeOrigin))
+    && hasClearPath(entity.world.terrain, position, strikeOrigin(target)))
   projectile.position = plus(position, scale(direction, limit))
   projectile.distance += limit
   stats.travel += limit
@@ -188,19 +189,16 @@ function advanceAbilityProjectile(entity: Pilot, projectile: AbilityProjectile) 
 function rocketBlast(entity: Pilot, point: Vec3, targets: readonly CombatTarget[], direct?: CombatTarget) {
   const { radius, selfScale, impulse } = rocketTuning
   emitCombat(entity, { type: 'area', point, radius, authoritative: true })
-  const center = chestPoint(entity)
-  const self: CombatTarget = { id: entity.id, position: entity.movement.position, strikeOrigin: center, health: entity.vitals,
-    peer: entity }
-  for (const target of [...targets, self]) {
+  for (const target of [...targets, entity]) {
     const hit = target === direct
-    const offset = minus(target.strikeOrigin, point)
+    const offset = minus(strikeOrigin(target), point)
     const distance = length(offset)
-    if (isDead(target.health) || target !== self && !canAffect(entity, target) || !hit && (distance >= radius || !hasClearPath(entity.world.terrain, point, target.strikeOrigin))) continue
+    if (isDead(target.vitals) || target !== entity && !canAffect(entity, target) || !hit && (distance >= radius || !hasClearPath(entity.world.terrain, point, strikeOrigin(target)))) continue
     const strength = hit ? 1 : 1 - distance / radius
-    applyDamage(entity, { source: entity.id, target: target.id, point: target.strikeOrigin,
-      amount: pilotWeapons.launcher.damage * strength * (target === self ? selfScale : 1),
+    applyDamage(entity, { source: entity.id, target: target.id, point: strikeOrigin(target),
+      amount: pilotWeapons.launcher.damage * strength * (target === entity ? selfScale : 1),
       delivery: 'weapon' })
-    if (!isDead(target.health)) abilityImpulse(target, scale(plus(unit(offset), vec(0, 0.42)), impulse * strength))
+    if (!isDead(target.vitals)) abilityImpulse(target, scale(plus(unit(offset), vec(0, 0.42)), impulse * strength))
   }
 }
 

@@ -2,7 +2,7 @@ import { resizeVitals } from '../combat/rules'
 import { type Pilot, createPilot } from '../combat/combatant'
 import { BotBrain, createBot } from './bot'
 import { type InputCommand, type ShopRequest, type ShopReply, decodeInput, SPAWN_PITCH, idleInput, encodeInput } from './protocol'
-import { type HistoryPose, idleFor, applyCommands, recordHistory } from './commands'
+import { type HistoryPose, idleFor, applyCommands, recordHistory, rewindPose } from './commands'
 import { type Loot, type ProgressEvent, ffaRules, type SoloOptions, type RoundStatus, type FfaState } from './ffa'
 import type { StructureTarget } from '../combat/hitboxes'
 import type { Vec3 } from '../movement/math'
@@ -11,8 +11,9 @@ import type { Ability } from '../../content/abilities/pilot'
 import type { SecondaryWeapon } from '../../content/weapons/pilot'
 import { sluiceSolids, sluiceSeats } from '../../content/maps/sluice'
 import { seededRandom } from './random'
-import { beginRound, select, chooseCandidate, checkVotes, prepareRoundTick, canPlay, finishRoundTick } from './round'
-import { beginBoss, finishBoss } from './boss'
+import { beginRound, select, chooseCandidate, checkVotes, prepareRoundTick, canPlay, finishRoundTick, respawnSite } from './round'
+import { breakSupply, died, scatter } from './loot'
+import { beginBoss, finishBoss, recordDamage } from './boss'
 
 export interface Operator extends Pilot {
   readonly seat: number
@@ -55,7 +56,6 @@ interface Progress {
 }
 
 export interface Match extends CombatWorld {
-  readonly mode: 'match'
   readonly pilots: Map<string, Operator>
   readonly votes: Set<string>
   readonly loot: Map<number, FieldLoot>
@@ -91,15 +91,26 @@ export interface Match extends CombatWorld {
   mechKills: number
 }
 
-export function isMatch(world: CombatWorld): world is Match { return world.mode === 'match' }
-
 export function createMatch(rules = ffaRules, solo?: SoloOptions, round = 1,
   seed = solo?.seed ?? Math.floor(Math.random() * 0x100000000)): Match {
-  const combat = createCombatWorld(sluiceSolids, { authoritative: true })
+  const combat = createCombatWorld(sluiceSolids, {
+    authoritative: true,
+    policy: {
+      allowsDamage: (source, target) => match.status !== 'boss' || (source === match.candidate) !== (target === match.candidate),
+      respawn: id => respawnSite(match, id), respawnTime: rules.respawn,
+      rewind: (source, target) => rewindPose(match, source, target),
+      damaged: (damage, amount) => recordDamage(match, damage, amount),
+      killed(target, damage) {
+        if (target.kind === 'structure') breakSupply(match, target.id, damage.source)
+        else died(match, target.id, damage)
+      },
+      dropWeapon: (pilot, weapon) => scatter(match, match.pilots.get(pilot.id)!, pilot.movement.position, { kind: 'weapon', weapon }, pilot.id),
+    },
+  })
   const random = seededRandom(seed)
   const ties = sluiceSeats.map(() => random())
   const match: Match = {
-    ...combat, mode: 'match', rules, solo, seed, round, status: 'lobby', debugBots: false,
+    ...combat, rules, solo, seed, round, status: 'lobby', debugBots: false,
     pilots: new Map(), votes: new Set(),
     loot: new Map(), structures: new Map(), deliveries: [], notices: [],
     abilityPool: [], weaponPool: [], random, abilityRandom: seededRandom(seed ^ 0x27d4eb2d),

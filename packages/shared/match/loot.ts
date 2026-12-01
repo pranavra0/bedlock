@@ -128,9 +128,9 @@ export function collectLoot(match: Match) {
 }
 
 export function supplyStates(match: Match) {
-  return [...match.structures.values()].map(({ id, position, health, ground }) => ({
+  return [...match.structures.values()].map(({ id, position, vitals, ground }) => ({
     id, position, height: position.y - ground.y,
-    health: health.value, maxHealth: health.max,
+    health: vitals.value, maxHealth: vitals.max,
   }))
 }
 
@@ -156,7 +156,7 @@ export function advanceSupplies(match: Match, tick: number) {
     if (delivery.releaseAt !== tick || supplyOverlapsPilot(match, delivery.release, 1.35, 2.2, 1.35)) continue
     const { id, ground, release } = delivery
     match.structures.set(id, {
-      id, shape: capsuleShape, center: capsuleCenter, position: release, health: createVitals(match.rules.supplyHealth),
+      kind: 'structure', id, shape: capsuleShape, center: capsuleCenter, position: release, vitals: createVitals(match.rules.supplyHealth),
       ground, landAt: tick + ticks(match.rules.supplyDescent),
     })
     delivery.released = true

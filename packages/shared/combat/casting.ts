@@ -5,7 +5,6 @@ import { dummyStrikeOrigin, pushDummy, practiceEasyCastTargets } from './practic
 import { aimPose, directionOf, type AimInput, validateAim } from './aim'
 import { isDead, seconds, ticks } from './rules'
 import { projectilesFor } from './world'
-import { allowDamage } from '../match/round'
 import { type Pilot, chestPoint, emitCombat, otherPilots } from './combatant'
 import {
   type MirrorBarrier,
@@ -20,7 +19,7 @@ import {
 import { plus, scale, type Vec3, length, minus, dot, unit, reject, vec, flat } from '../movement/math'
 import { pilotAbilities, type Ability, isAbilitySlot, type AbilityOfKind } from '../../content/abilities/pilot'
 import type { CombatEvent, CombatInput } from './combat-input'
-import { traceShot, combatTargets, canAffect, areaTargetPoint, abilityImpulse } from './hitboxes'
+import { traceShot, combatTargets, canAffect, areaTargetPoint, strikeOrigin, abilityImpulse } from './hitboxes'
 import { knockdownAvailableAt, receiveImpulse } from './motion'
 import { projectileWall, abilityShapes, projectileTerrain } from './projectiles'
 import { bankStep, bounce } from './trajectory'
@@ -85,7 +84,7 @@ function easyCastTargets(entity: Pilot) {
   const peers = otherPilots(entity)
   const observed = entity.world.observed.flatMap(peer => peer.aimTarget ? [peer.aimTarget] : [])
   return [...practiceEasyCastTargets(entity), ...observed, ...peers
-    .filter(peer => !isDead(peer.vitals) && allowDamage(entity.world, entity.id, peer.id))
+    .filter(peer => !isDead(peer.vitals) && entity.world.policy.allowsDamage(entity.id, peer.id))
     .map(peer => ({ id: peer.id, point: easyCastPoint(peer.movement.position, peer.movement.height),
       availableAt: knockdownAvailableAt(peer) }))]
 }
@@ -336,7 +335,7 @@ export function advanceMark(entity: Pilot) {
   for (const dummy of entity.world.dummies.values()) {
     const mark = dummy.mark
     if (!mark) continue
-    if (isDead(dummy.health) || !pending(mark, entity, dummyStrikeOrigin(dummy))) {
+    if (isDead(dummy.vitals) || !pending(mark, entity, dummyStrikeOrigin(dummy))) {
       dummy.mark = undefined
       entity.abilities.stats.misses++
     } else if (entity.world.tick >= mark.at) {
@@ -386,19 +385,19 @@ function abilityArea(entity: Pilot, ability: AbilityOfKind<'impulse' | 'plunge'>
   abilityCue(entity, ability, kind === 'plunge' ? 'impact' : 'cast', point, { radius, to: direction && plus(point, scale(direction, radius)) })
   let hits = 0
   for (const target of combatTargets(entity)) {
-    if (isDead(target.health) || !canAffect(entity, target)) continue
+    if (isDead(target.vitals) || !canAffect(entity, target)) continue
     const center = areaTargetPoint(target, point)
     const offset = minus(center, point)
     const distance = length(offset)
     if (distance > radius || !hasClearPath(entity.world.terrain, point, center)) continue
     if (kind === 'impulse' && (!direction || dot(unit(offset), direction) < Math.cos(definition.halfAngle)
-      || target.structure)) continue
+      || target.kind === 'structure')) continue
     hits++
     const away = unit(flat(offset))
     if (kind === 'plunge') {
       applyDamage(entity, { source: entity.id, target: target.id, point: center, amount: damage ?? definition.damage,
         delivery: 'ability' })
-      if (!isDead(target.health)) abilityImpulse(target, plus(scale(away, 3), vec(0, definition.lift)), true)
+      if (!isDead(target.vitals)) abilityImpulse(target, plus(scale(away, 3), vec(0, definition.lift)), true)
     } else {
       abilityImpulse(target, scale(unit(plus(away, vec(0, 0.36))), definition.strength), true)
       abilityCue(entity, ability, 'impact', center)

@@ -55,7 +55,7 @@ it('matches the practice range trace', () => {
     for (let tick = 1; tick <= 480; tick++) {
       if (tick === 301) resetRange(arena)
       stepPilot(arena, command(tick))
-      run.record(tick, [snapshotPilot(arena), [...arena.world.dummies.values()].map(target => [target.position, target.velocity, target.health]), world.events.splice(0).map(({ event }) => event)])
+      run.record(tick, [snapshotPilot(arena), [...arena.world.dummies.values()].map(target => [target.position, target.velocity, target.vitals]), world.events.splice(0).map(({ event }) => event)])
     }
   } finally { disposeCombatWorld(arena.world) }
   expect(run.checkpoints).toEqual([

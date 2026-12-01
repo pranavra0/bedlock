@@ -1,6 +1,6 @@
 import { isDead, ticks } from '../combat/rules'
-import { projectilesFor, removePilot, type CombatWorld } from '../combat/world'
-import { type Match, joinMatch, isMatch } from './world'
+import { projectilesFor, removePilot } from '../combat/world'
+import { type Match, joinMatch } from './world'
 import { deployMech, beginBoss, finishBoss, driveBossBots, resolveBossAttacks, assaultSpawn } from './boss'
 import { advanceSupplies, supplyStates, collectLoot, streakPayout, distance } from './loot'
 import { choosePurchase, botCommand } from './bot'
@@ -126,10 +126,6 @@ export function select(match: Match) {
   if (!candidate) return
   if (candidate.role !== 'mech') candidate.life.revision++
   deployMech(match, candidate)
-}
-
-export function allowDamage(world: CombatWorld, source: string, target: string) {
-  return !isMatch(world) || world.status !== 'boss' || (source === world.candidate) !== (target === world.candidate)
 }
 
 export function chooseCandidate(match: Match) {

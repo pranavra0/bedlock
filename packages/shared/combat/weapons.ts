@@ -4,11 +4,9 @@ import { isDead, ticks, seconds, clamp, combatTuning as t } from './rules'
 import { projectilesFor } from './world'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { type Pilot, chestPoint, emitCombat } from './combatant'
-import { combatTargets, traceShot, sweepTarget, canAffect, areaTargetPoint, abilityImpulse, type CombatTarget } from './hitboxes'
+import { combatTargets, traceShot, sweepTarget, canAffect, areaTargetPoint, strikeOrigin, targetPosition, abilityImpulse, type CombatTarget } from './hitboxes'
 import { unit, vec, plus, scale, minus, length, dot, type Vec3, flat } from '../movement/math'
 import { applyDamage } from './damage'
-import { isMatch } from '../match/world'
-import { scatter } from '../match/loot'
 import { swordTuning, pilotWeapons, type SecondaryWeapon } from '../../content/weapons/pilot'
 import { activeSlot, loadedSlot, type PilotCombatState, switchSlot, droneMuzzle } from './pilot'
 import { parryTuning } from './recovery'
@@ -19,19 +17,7 @@ const mechCannonShape = new RAPIER.Ball(0.28)
 
 export function mechFire(entity: Pilot, amount: number) {
   if (entity.role !== 'mech' || isDead(entity.vitals)) return
-  const targets = combatTargets(entity)
-  const aim = aimPose(entity.aim.rig, entity.movement, entity.movement.position, entity.aim.input, entity.aim.recoil)
-  const side = unit(vec(-aim.facing.z, 0, aim.facing.x))
-  const chest = chestPoint(entity)
-  const muzzle = plus(chest, scale(side, 2.5))
-  const barrel = minus(muzzle, chest)
-  const clearance = traceShot(entity, chest, unit(barrel), length(barrel), targets)
-  const blocked = clearance.surface || Boolean(clearance.target)
-  const intended = traceShot(entity, aim.origin, aim.direction, 48, targets)
-  const delta = minus(intended.point, muzzle)
-  const heading = blocked ? unit(barrel)
-    : dot(delta, aim.direction) > cut ? unit(delta) : aim.direction
-  const origin = blocked ? chest : muzzle
+  const { from: origin, direction: heading, clearance, blocked, targets } = weaponLane(entity, 48, true)
   const trace = blocked ? clearance : traceShot(entity, origin, heading, 48, targets)
   let target = trace.target
   let point = trace.point
@@ -40,7 +26,7 @@ export function mechFire(entity: Pilot, amount: number) {
     const wall = sweepStage(entity.world.terrain, origin, heading, mechCannonShape, 48)
     let closest = wall?.time_of_impact ?? 48
     for (const candidate of targets) {
-      if (candidate.height === undefined || isDead(candidate.health)) continue
+      if (candidate.kind !== 'pilot' || isDead(candidate.vitals)) continue
       const impact = sweepTarget(entity, mechCannonShape, origin, heading, candidate, closest)
       if (impact === undefined || impact >= closest) continue
       closest = impact
@@ -55,7 +41,7 @@ export function mechFire(entity: Pilot, amount: number) {
     }
   }
   emitCombat(entity, { type: 'shot', from: origin, to: point, source: entity.id, surface, weapon: 'launcher' })
-  if (target && target.height !== undefined) {
+  if (target && target.kind === 'pilot') {
     applyDamage(entity, { source: entity.id, target: target.id, point, amount,
       delivery: 'weapon' })
   }
@@ -83,15 +69,15 @@ export function mechShockwave(entity: Pilot, point: Vec3, radius: number, amount
 export function mechImpact(entity: Pilot, point: Vec3, radius: number, amount: number, shockwave = false) {
   emitCombat(entity, { type: 'area', point, radius, authoritative: true })
   for (const target of combatTargets(entity)) {
-    if (target.height === undefined || isDead(target.health) || !canAffect(entity, target)) continue
-    const center = target.mech ? areaTargetPoint(target, point) : target.strikeOrigin
+    if (target.kind !== 'pilot' || isDead(target.vitals) || !canAffect(entity, target)) continue
+    const center = target.kind === 'pilot' && target.role === 'mech' ? areaTargetPoint(target, point) : strikeOrigin(target)
     const distance = length(minus(center, point))
     if (distance >= radius || !hasClearPath(entity.world.terrain, point, center)) continue
     const fraction = 1 - distance / radius
-    applyDamage(entity, { source: entity.id, target: target.id, point: target.strikeOrigin,
+    applyDamage(entity, { source: entity.id, target: target.id, point: strikeOrigin(target),
       amount: amount * (shockwave ? 0.55 + fraction * 0.45 : fraction),
       delivery: shockwave ? 'melee' : 'weapon' })
-    if (isDead(target.health)) continue
+    if (isDead(target.vitals)) continue
     const away = unit(minus(center, point))
     const push = shockwave ? scale(unit(plus(away, vec(0, 0.42))), 12 * fraction) : scale(away, 7)
     abilityImpulse(target, push, shockwave && fraction > 0.25)
@@ -219,9 +205,7 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: P
     arsenal.secondary = undefined
     arsenal.active = 'primary'
     arsenal.switchUntil = now + ticks(0.2)
-    if (isMatch(entity.world)) {
-      scatter(entity.world, entity.world.pilots.get(entity.id)!, entity.movement.position, { kind: 'weapon', weapon }, entity.id)
-    }
+    entity.world.policy.dropWeapon(entity, weapon)
   } else if (input.switchWeapon) switchSlot(arsenal, now)
   slot = activeSlot(arsenal)
   // Slashes and melee windup can overlap gunfire. A heavy lunge briefly owns
@@ -239,7 +223,7 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: P
     slot.fireAt = now + ticks(1 / weapon.rate)
     entity.weapon.fireAt = slot.fireAt
     entity.weapon.bufferedUntil = 0
-    pilotFire(entity, point, arsenal)
+    pilotFire(entity, arsenal)
   }
 }
 
@@ -248,16 +232,16 @@ export function collectMelee(entity: Pilot) {
   if (isDead(entity.vitals) || entity.role !== 'pilot' || !swing || entity.world.tick < swing.start) return
   const origin = chestPoint(entity)
   const reach = swing.heavy ? swordTuning.heavyReach : swordTuning.reach
-  const targets = combatTargets(entity).filter(target => !isDead(target.health) && !swing.struck.includes(target.id)
-    && length(flat(minus(target.position, origin))) <= reach + (target.mech ? 2.6 : 0.85)
+  const targets = combatTargets(entity).filter(target => !isDead(target.vitals) && !swing.struck.includes(target.id)
+    && length(flat(minus(targetPosition(target), origin))) <= reach + (target.kind === 'pilot' && target.role === 'mech' ? 2.6 : 0.85)
     && canAffect(entity, target)
-    && hasClearPath(entity.world.terrain, origin, target.strikeOrigin))
+    && hasClearPath(entity.world.terrain, origin, strikeOrigin(target)))
   let direction = swing.direction
   let best = 0.91
   // A small pull inside the frontal cone helps connect during a fast pass.
   // It changes the blade aim only. The lunge follows the same input on both peers.
   for (const target of targets) {
-    const offset = minus(target.strikeOrigin, origin)
+    const offset = minus(strikeOrigin(target), origin)
     if (length(offset) > reach + 0.45) continue
     const towards = unit(offset)
     const alignment = dot(swing.direction, towards)
@@ -284,7 +268,7 @@ export function collectMelee(entity: Pilot) {
   return {
     entity, swing, origin,
     contacts: [...contacts].sort(([a], [b]) => a.id.localeCompare(b.id))
-      .map(([target, point]) => ({ target, point, guarding: target.peer && canParry(target.peer) ? target.peer : undefined })),
+      .map(([target, point]) => ({ target, point, guarding: target.kind === 'pilot' && canParry(target) ? target : undefined })),
   }
 }
 
@@ -303,32 +287,22 @@ export function resolveMelee({ entity, swing, origin, contacts }: NonNullable<Re
     countered = true
   }
   for (const { target, point, guarding } of contacts) {
-    if (guarding || isDead(target.health)) continue
+    if (guarding || isDead(target.vitals)) continue
     swing.struck.push(target.id)
     applyDamage(entity, { source: entity.id, target: target.id, point,
       amount: swing.heavy ? swordTuning.heavyDamage : swordTuning.damage,
       delivery: 'melee', heavy: swing.heavy })
-    if (isDead(target.health)) continue
-    const away = swing.heavy ? swing.direction : unit(flat(minus(target.strikeOrigin, origin)))
+    if (isDead(target.vitals)) continue
+    const away = swing.heavy ? swing.direction : unit(flat(minus(strikeOrigin(target), origin)))
     const launch = unit(plus(away, vec(0, swing.heavy ? 0.42 : 0.17)))
     abilityImpulse(target, scale(launch, swing.heavy ? swordTuning.heavyPush : swordTuning.lightPush), Boolean(swing.heavy))
   }
 }
 
-function pilotFire(entity: Pilot, chest: Vec3, arsenal: PilotCombatState) {
+function pilotFire(entity: Pilot, arsenal: PilotCombatState) {
   const weaponId = activeSlot(arsenal).weapon
   const weapon = pilotWeapons[weaponId]
-  const m = entity.movement
-  const aim = aimPose(entity.aim.rig, m, m.position, entity.aim.input, entity.aim.recoil)
-  const muzzle = droneMuzzle(m.position, m.height, aim.facing)
-  const barrel = minus(muzzle, chest)
-  const targets = combatTargets(entity, weapon.delivery === 'hitscan')
-  const clearance = traceShot(entity, chest, unit(barrel), length(barrel), targets)
-  const blocked = clearance.surface || clearance.target
-  const intended = traceShot(entity, aim.origin, aim.direction, weapon.range, targets)
-  const delta = minus(intended.point, muzzle)
-  const from = blocked ? chest : muzzle
-  const direction = blocked ? unit(barrel) : dot(delta, aim.direction) > cut ? unit(delta) : aim.direction
+  const { from, direction, blocked, clearance, targets, options } = weaponLane(entity, weapon.range, false, weapon.delivery === 'hitscan')
   const spread = weaponSpread(entity)
   entity.aim.recoil = Math.min(t.recoilLimit, entity.aim.recoil + weapon.recoil * (entity.aim.input.ads ? 0.68 : 1))
   if (weapon.delivery === 'rocket') {
@@ -338,7 +312,7 @@ function pilotFire(entity: Pilot, chest: Vec3, arsenal: PilotCombatState) {
     return
   }
   for (let pellet = 0; pellet < weapon.pellets; pellet++) {
-    const trace = blocked ? clearance : traceShot(entity, from, spreadDirection(entity, direction, spread), weapon.range, targets)
+    const trace = blocked ? clearance : traceShot(entity, from, spreadDirection(entity, direction, spread), weapon.range, targets, options)
     if (pellet < 3) emitCombat(entity, { type: 'shot', from, to: trace.point, source: entity.id, surface: trace.surface, weapon: weaponId })
     if (!trace.target) continue
     const distance = length(minus(trace.point, from))
@@ -347,6 +321,23 @@ function pilotFire(entity: Pilot, chest: Vec3, arsenal: PilotCombatState) {
       amount: weapon.damage * (1 - falloff * 0.55) * (trace.headshot ? 1.35 : 1),
       headshot: trace.headshot, point: trace.point })
   }
+}
+
+function weaponLane(entity: Pilot, range: number, mech: boolean, rewind = false) {
+  const m = entity.movement
+  const aim = aimPose(entity.aim.rig, m, m.position, entity.aim.input, entity.aim.recoil)
+  const chest = chestPoint(entity)
+  const muzzle = mech ? plus(chest, scale(unit(vec(-aim.facing.z, 0, aim.facing.x)), 2.5))
+    : droneMuzzle(m.position, m.height, aim.facing)
+  const barrel = minus(muzzle, chest)
+  const targets = combatTargets(entity)
+  const options = { rewind }
+  const clearance = traceShot(entity, chest, unit(barrel), length(barrel), targets, options)
+  const blocked = clearance.surface || Boolean(clearance.target)
+  const intended = traceShot(entity, aim.origin, aim.direction, range, targets, options)
+  const delta = minus(intended.point, muzzle)
+  const direction = blocked ? unit(barrel) : dot(delta, aim.direction) > cut ? unit(delta) : aim.direction
+  return { from: blocked ? chest : muzzle, direction, blocked, clearance, targets, options }
 }
 
 function spreadDirection(entity: Pilot, forward: Vec3, spread = weaponSpread(entity)) {

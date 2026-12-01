@@ -123,7 +123,7 @@ export class AbilityView {
     draw({ ...local, plunging: local.health > 0 && local.plunging }, arena.world.tick)
     for (const actor of peers) draw(actor, viewTick)
     for (const target of arena.world.dummies.values()) {
-      if (!isDead(target.health) && target.mark) this.drawAnchor(anchors++, target.position, 1.72, now, target.mark.at - arena.world.tick)
+      if (!isDead(target.vitals) && target.mark) this.drawAnchor(anchors++, target.position, 1.72, now, target.mark.at - arena.world.tick)
     }
     this.hideExtra(this.projectiles, projectiles)
     this.hideExtra(this.wells, wells)
