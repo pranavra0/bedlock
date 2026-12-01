@@ -1,31 +1,16 @@
 import {
-  BoxGeometry, CylinderGeometry, Euler, ExtrudeGeometry, InstancedMesh, Matrix4, Quaternion, Shape, Vector3,
+  BoxGeometry, BufferGeometry, Float32BufferAttribute, InstancedMesh, Matrix4, Mesh, Quaternion, Vector3,
   type Object3D,
 } from 'three'
+import type { StageHull } from '../../../packages/shared/physics/stage'
 import { staticShadowLayer, type EnvironmentMaterials, type Finish } from './materials'
 
-// Cut faces read at range without putting small debris in the flight lanes.
-const brokenSection = new Shape()
-brokenSection.moveTo(-0.5, -0.5)
-brokenSection.lineTo(0.44, -0.5)
-brokenSection.lineTo(0.5, -0.12)
-brokenSection.lineTo(0.37, 0.03)
-brokenSection.lineTo(0.5, 0.31)
-brokenSection.lineTo(0.26, 0.5)
-brokenSection.lineTo(-0.5, 0.5)
-brokenSection.closePath()
-
-const forms = {
-  fracture: new ExtrudeGeometry(brokenSection, { depth: 1, bevelEnabled: false }).translate(0, 0, -0.5),
-  box: new BoxGeometry(1, 1, 1),
-  duct: new CylinderGeometry(0.5, 0.5, 1, 8),
-}
-
-type Form = keyof typeof forms
+const box = new BoxGeometry(1, 1, 1)
 type XYZ = readonly [number, number, number]
 
 export class EnvironmentKit {
-  private readonly batches = new Map<string, { finish: Finish; form: Form; cast: boolean; matrices: Matrix4[] }>()
+  private readonly batches = new Map<string, { finish: Finish; cast: boolean; matrices: Matrix4[] }>()
+  private readonly panels = new Map<Finish, number[]>()
 
   constructor(private readonly scene: Object3D, private readonly materials: EnvironmentMaterials) {}
 
@@ -33,16 +18,25 @@ export class EnvironmentKit {
     return new KitFrame(this, new Matrix4().compose(new Vector3(x, y, z), rotation, new Vector3(1, 1, 1)))
   }
 
-  add(finish: Finish, form: Form, matrix: Matrix4, cast: boolean) {
-    const key = [finish, form, cast ? 'shadow' : 'detail'].join('/')
+  add(finish: Finish, matrix: Matrix4, cast: boolean) {
+    const key = finish + (cast ? '/shadow' : '/detail')
     const batch = this.batches.get(key)
     if (batch) batch.matrices.push(matrix)
-    else this.batches.set(key, { finish, form, cast, matrices: [matrix] })
+    else this.batches.set(key, { finish, cast, matrices: [matrix] })
+  }
+
+  hull(finish: Finish, { faces, vertices }: StageHull) {
+    const positions = this.panels.get(finish) ?? []
+    for (const index of faces) {
+      const { x, y, z } = vertices[index]
+      positions.push(x, y, z)
+    }
+    this.panels.set(finish, positions)
   }
 
   build() {
-    for (const [name, { finish, form, cast, matrices }] of this.batches) {
-      const batch = new InstancedMesh(forms[form], this.materials.get(finish), matrices.length)
+    for (const [name, { finish, cast, matrices }] of this.batches) {
+      const batch = new InstancedMesh(box, this.materials.get(finish), matrices.length)
       matrices.forEach((matrix, index) => batch.setMatrixAt(index, matrix))
       batch.instanceMatrix.needsUpdate = true
       batch.computeBoundingSphere()
@@ -51,19 +45,24 @@ export class EnvironmentKit {
       this.scene.add(batch)
     }
     this.batches.clear()
+    for (const [finish, positions] of this.panels) {
+      const geometry = new BufferGeometry()
+      geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+      geometry.computeVertexNormals()
+      const mesh = new Mesh(geometry, this.materials.get(finish))
+      mesh.name = finish + '/terrain'
+      mesh.layers.enable(staticShadowLayer)
+      this.scene.add(mesh)
+    }
+    this.panels.clear()
   }
 }
 
 export class KitFrame {
   constructor(private readonly kit: EnvironmentKit, private readonly transform: Matrix4) {}
 
-  part(finish: Finish, center: XYZ, size: XYZ, form: Form = 'box', rotation?: XYZ, cast = false) {
-    const quaternion = rotation ? new Quaternion().setFromEuler(new Euler(...rotation)) : new Quaternion()
-    this.place(finish, form, new Vector3(...center), new Vector3(...size), quaternion, cast)
-  }
-
-  private place(finish: Finish, form: Form, center: Vector3, size: Vector3, rotation: Quaternion, cast: boolean) {
-    const pose = new Matrix4().compose(center, rotation, size)
-    this.kit.add(finish, form, this.transform.clone().multiply(pose), cast)
+  part(finish: Finish, center: XYZ, size: XYZ, cast = false) {
+    const pose = new Matrix4().makeScale(...size).setPosition(...center)
+    this.kit.add(finish, this.transform.clone().multiply(pose), cast)
   }
 }

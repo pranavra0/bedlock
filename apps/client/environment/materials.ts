@@ -8,12 +8,12 @@ export const staticShadowLayer = 1
 
 const surfaces = {
   pavement: { color: palette.pavement },
+  bank: { color: palette.bank },
   concrete: { color: palette.concrete },
   steel: { color: palette.steel, rim: 0.18 },
   ramp: { color: palette.roof },
   trim: { color: palette.trim },
   facade: { color: palette.facade },
-  distance: { color: palette.distance },
   recess: { color: 0x283741 },
   hazard: { color: palette.hazard, rim: 0.16 },
   lane: { color: palette.lane },
@@ -76,10 +76,11 @@ const lightingGLSL = /* glsl */ `
   uniform sampler2D uSunDepth;
   uniform mat4 uSunMatrix;
 
-  float castLight(vec3 world, vec3 normal) {
+  float castLight(vec3 world, vec3 normal, float incidence) {
     vec3 coord = (uSunMatrix * vec4(world + normal * 0.065, 1.0)).xyz * 0.5 + 0.5;
     if (any(lessThan(coord, vec3(0.0))) || any(greaterThan(coord, vec3(1.0)))) return 1.0;
-    float depth = coord.z - uShadowBias;
+    float slope = sqrt(max(0.0, 1.0 - incidence * incidence)) / max(incidence, 0.25);
+    float depth = coord.z - max(uShadowBias, slope * uShadowTexel * 0.85);
     vec2 offset = vec2(uShadowTexel * 0.72, 0.0);
     return (step(depth, texture2D(uSunDepth, coord.xy + offset).r)
       + step(depth, texture2D(uSunDepth, coord.xy - offset).r)
@@ -91,7 +92,7 @@ const lightingGLSL = /* glsl */ `
     float incidence = dot(normal, uSun);
     float aa = clamp(fwidth(incidence), 0.012, 0.09);
     float lit = smoothstep(uThreshold - aa, uThreshold + aa, incidence);
-    if (lit > 0.0) lit *= castLight(world, normal);
+    if (lit > 0.0) lit *= castLight(world, normal, incidence);
     vec3 shadow = mix(paint * 0.45, uShadowTint, uShade);
     vec3 sun = paint * mix(vec3(1.15), uSunTint * 1.15, 0.27) + uSunTint * 0.012;
     float edge = abs(dot(normal, eye));
@@ -179,7 +180,10 @@ const vertexShader = /* glsl */ `
   varying vec3 vWorld, vNormal;
 
   void main() {
-    mat4 transform = modelMatrix * instanceMatrix;
+    mat4 transform = modelMatrix;
+    #ifdef USE_INSTANCING
+      transform *= instanceMatrix;
+    #endif
     mat3 basis = mat3(transform);
     vec3 scaleSquared = vec3(dot(basis[0], basis[0]), dot(basis[1], basis[1]), dot(basis[2], basis[2]));
     vNormal = normalize(basis * (normal / scaleSquared));

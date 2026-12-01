@@ -1,0 +1,63 @@
+import RAPIER from '@dimforge/rapier3d-compat'
+import { afterEach, beforeAll, expect, it } from 'vitest'
+import { MovementController } from '../../shared/movement/controller'
+import { vec, type Vec3 } from '../../shared/movement/math'
+import { mechMovement } from '../../shared/movement/mech'
+import { createStage } from '../../shared/physics/stage'
+import { sluiceSolids } from './sluice'
+
+const worlds: RAPIER.World[] = []
+const north = vec(0, 0, -1)
+
+beforeAll(async () => { await RAPIER.init() })
+afterEach(() => { for (const world of worlds.splice(0)) world.free() })
+
+function mover(start: Vec3, mech = false) {
+  const world = createStage(sluiceSolids)
+  worlds.push(world)
+  return new MovementController(world, start, mech ? mechMovement : undefined)
+}
+
+function walk(actor: MovementController, wish: Vec3, steps: number) {
+  for (let i = 0; i < steps; i++) actor.step({ wish, facing: wish, jump: false, crouch: false })
+}
+
+it('lets the mech cross both basin banks and clear the bridge overhead at full height', () => {
+  const mech = mover(vec(1, 0.018, 30), true)
+  walk(mech, north, 370)
+  expect(mech.position.z).toBeLessThan(-17)
+  expect(mech.position.y).toBeCloseTo(-5, 1)
+  walk(mech, north, 235)
+  expect(mech.position.z).toBeLessThan(-47)
+  expect(mech.position.y).toBeCloseTo(0, 1)
+  expect(mech.grounded).toBe(true)
+})
+
+it('lets the mech ascend the west ramp and turn across the transfer deck', () => {
+  const mech = mover(vec(-47, 0.018, 33), true)
+  walk(mech, north, 320)
+  expect(mech.position.y).toBeCloseTo(8.5, 1)
+  walk(mech, vec(1), 590)
+  expect(mech.position.x).toBeGreaterThan(20)
+  expect(mech.position.y).toBeCloseTo(8.5, 1)
+  expect(mech.grounded).toBe(true)
+})
+
+it.each([
+  { release: 22.5, minHeight: 4, maxHeight: 8.5 },
+  { release: 21, minHeight: 8.5, maxHeight: 8.6 },
+])('catches a pilot crossing the basin after releasing boost near the chute lip ($release)', ({ release, minHeight, maxHeight }) => {
+  const pilot = mover(vec(19, 0.018, 47))
+  let crossedInAir = false
+  for (let tick = 0; tick < 250; tick++) {
+    const { z } = pilot.position
+    pilot.step({ wish: north, facing: north, boost: z < 39 && z > release, jump: false, crouch: false })
+    if (!pilot.grounded && pilot.position.z < 20) crossedInAir = true
+    if (crossedInAir && pilot.grounded) break
+  }
+  expect(crossedInAir).toBe(true)
+  expect(pilot.grounded).toBe(true)
+  expect(pilot.position.z).toBeLessThan(5)
+  expect(pilot.position.y).toBeGreaterThan(minHeight)
+  expect(pilot.position.y).toBeLessThan(maxHeight)
+})

@@ -1,10 +1,10 @@
 import { Room, type Client } from '@colyseus/core'
-import { yardSeats } from '../../packages/content/maps/yard'
+import { sluiceSeats } from '../../packages/content/maps/sluice'
 import { SNAPSHOT_INTERVAL } from '../../packages/shared/match/protocol'
 import { PilotFfa } from './ffa'
 
 export class PilotRoom extends Room {
-  maxClients = yardSeats.length
+  maxClients = sluiceSeats.length
   maxMessagesPerSecond = 150
   protected readonly session = this.createMatch()
   protected createMatch() { return new PilotFfa() }

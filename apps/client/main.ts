@@ -1,7 +1,7 @@
 import './style.css'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { Vector3 } from 'three'
-import { pilotRangeSpawn, pilotRangeTargets, yardBoxes } from '../../packages/content/maps/yard'
+import { sluiceRangeSpawn, sluiceRangeTargets, sluiceSolids } from '../../packages/content/maps/sluice'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
 import { CombatArena, type CombatEvent } from '../../packages/shared/combat/arena'
 import { facingOf } from '../../packages/shared/combat/aim'
@@ -17,7 +17,7 @@ import { loadModels } from './assets/models'
 import { GameAudio } from './audio'
 import { FollowCamera } from './camera'
 import { CombatView } from './combat-view'
-import { buildFlightYard, addYardModules } from './environment/flight-yard'
+import { buildSluice, addSluiceModules } from './environment/sluice'
 import { reviewView } from './environment/lookdev'
 import { makeStage } from './environment/stage'
 import { FlightView } from './flight-view'
@@ -44,12 +44,13 @@ async function start() {
   }
   await Promise.all([RAPIER.init(), loadModels()])
   const review = import.meta.env.DEV ? reviewView(search.get('lookdev')) : undefined
-  const stage = makeStage(canvas, buildFlightYard, [0, 0, 0])
+  const graybox = import.meta.env.DEV && search.has('graybox')
+  const stage = makeStage(canvas, kit => buildSluice(kit, graybox), [0, 0, 0])
   const { scene, renderer } = stage
-  addYardModules(scene)
+  if (!graybox) addSluiceModules(scene)
   const events: CombatEvent[] = []
   const rangeTuning = { ...pilotMovement, rocket: { ...pilotMovement.rocket } }
-  const range = new CombatArena(createStage(yardBoxes), pilotRangeSpawn, pilotRangeTargets, event => events.push(event),
+  const range = new CombatArena(createStage(sluiceSolids), sluiceRangeSpawn, sluiceRangeTargets, event => events.push(event),
     true, undefined, { pilotTuning: rangeTuning })
   let arena = range
   let connection: MatchConnection | undefined

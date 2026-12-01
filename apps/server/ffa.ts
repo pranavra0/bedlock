@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat'
-import { supplySites, yardContains, yardSeats } from '../../packages/content/maps/yard'
+import { assaultSpawns, mechSpawn, sluiceContains, sluiceSeats, sluiceSupplies } from '../../packages/content/maps/sluice'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
 import type { ArenaOptions, StructureTarget } from '../../packages/shared/combat/arena'
 import { seconds, ticks, Vitals, type Damage } from '../../packages/shared/combat/rules'
@@ -30,9 +30,6 @@ const capsuleShape = new RAPIER.Ball(0.66)
 const capsuleCenter = vec(0, 0.66)
 const distance = (a: Vec3, b: Vec3) => length(minus(a, b))
 const groundDistance = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z)
-const mechSpawn = vec(0, 0.018, 29)
-const assaultSpawns = [vec(-20, 0.018, 42), vec(18, 0.018, 44), vec(40, 0.018, 21), vec(42, 0.018, -12),
-  vec(20, 0.018, -40), vec(-20, 0.018, -40), vec(-42, 0.018, -12), vec(-38, 0.018, 25)]
 
 export class PilotFfa extends ArenaSession {
   status: RoundStatus = 'lobby'
@@ -70,15 +67,15 @@ export class PilotFfa extends ArenaSession {
     super(seed)
     this.round = round
     this.random = seededRandom(seed)
-    const ties = yardSeats.map(() => this.random())
-    this.tieOrder = yardSeats.map((_, index) => index).sort((a, b) => ties[a] - ties[b] || a - b)
+    const ties = sluiceSeats.map(() => this.random())
+    this.tieOrder = sluiceSeats.map((_, index) => index).sort((a, b) => ties[a] - ties[b] || a - b)
   }
 
   startSolo(id: string) {
     if (!this.solo || !this.join(id, 0)) throw new Error('Solo match could not start.')
     const { bots, difficulty, seed } = this.solo
     for (let index = 0; index < bots; index++) {
-      const seat = Math.round((index + 1) * yardSeats.length / (bots + 1))
+      const seat = Math.round((index + 1) * sluiceSeats.length / (bots + 1))
       const id = 'bot-' + seat
       this.join(id, seat)
       this.bots.set(id, new PilotBot(seat, seed, difficulty))
@@ -203,7 +200,7 @@ export class PilotFfa extends ArenaSession {
     }
     if (this.status !== 'live') return
     for (const [id, { arena }] of this.operators) {
-      if (!arena.player.dead && arena.movement.grounded && yardContains(arena.movement.position)) {
+      if (!arena.player.dead && arena.movement.grounded && sluiceContains(arena.movement.position)) {
         this.progress.get(id)!.lastGround = arena.movement.position
       }
     }
@@ -372,7 +369,7 @@ export class PilotFfa extends ArenaSession {
 
   private assaultSpawn(id: string) {
     const player = this.operators.get(id)
-    if (!player) return yardSeats[0]
+    if (!player) return sluiceSeats[0]
     const spawn = player.arena.groundPosition(assaultSpawns[player.seat], 4) ?? assaultSpawns[player.seat]
     const towardMech = minus(mechSpawn, spawn)
     return { spawn, yaw: Math.atan2(-towardMech.x, -towardMech.z) }
@@ -507,10 +504,10 @@ export class PilotFfa extends ArenaSession {
     const attempts = [plus(at, offset), at]
     if (!owner && contents.kind === 'chip') {
       if (lastGround) attempts.push(plus(lastGround, offset), lastGround)
-      attempts.push(yardSeats[seat].spawn)
+      attempts.push(sluiceSeats[seat].spawn)
     }
     for (const probe of attempts) {
-      if (!yardContains(probe)) continue
+      if (!sluiceContains(probe)) continue
       const position = arena.groundPosition(probe, 44)
       if (!position || !arena.canPlace(position, 0.1)) continue
       const id = ++this.nextId
@@ -571,9 +568,9 @@ export class PilotFfa extends ArenaSession {
     const players = [...this.operators.values()]
     const arena = players[0]?.arena
     if (!arena) return
-    const offset = Math.floor(this.random() * supplySites.length)
-    for (let index = 0; index < supplySites.length; index++) {
-      const site = supplySites[(offset + index) % supplySites.length]
+    const offset = Math.floor(this.random() * sluiceSupplies.length)
+    for (let index = 0; index < sluiceSupplies.length; index++) {
+      const site = sluiceSupplies[(offset + index) % sluiceSupplies.length]
       const ground = arena.groundPosition(site, 1)
       if (!ground || players.some(({ arena }) => {
         const position = arena.movement.position
@@ -616,10 +613,10 @@ export class PilotFfa extends ArenaSession {
   private spawnSite(id: string) {
     const self = this.operators.get(id)!
     const rivals = [...this.operators.values()].filter(player => player !== self && !player.arena.player.dead)
-    let best = yardSeats[self.seat]
+    let best = sluiceSeats[self.seat]
     let bestScore = -Infinity
-    for (let offset = 0; offset < yardSeats.length; offset++) {
-      const site = yardSeats[(self.seat + offset) % yardSeats.length]
+    for (let offset = 0; offset < sluiceSeats.length; offset++) {
+      const site = sluiceSeats[(self.seat + offset) % sluiceSeats.length]
       const eye = plus(site.spawn, vec(0, 1.25))
       const score = rivals.reduce((min, { arena }) => {
         const point = plus(arena.movement.position, vec(0, 1.25))

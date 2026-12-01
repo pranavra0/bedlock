@@ -12,9 +12,9 @@ import type { PilotWeapon } from '../../../packages/content/weapons/pilot'
 const loader = new GLTFLoader()
 const models = new Map<string, GLTF>()
 const filenames = ['pilot', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'capsule', 'credits', 'health',
-  'support', 'chimney', 'switchhouse', 'mech-george']
+  'support', 'mech-george']
 const combatModels = new Set(['pilot', 'drone', 'mech-george', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher'])
-const sceneryModels = new Set(['support', 'chimney', 'switchhouse'])
+const sceneryModels = new Set(['support'])
 
 const outlineMaterials = new Map<CelMaterial, MeshBasicMaterial>()
 const softenedHair = new WeakSet<BufferGeometry>()

@@ -21,7 +21,11 @@ Open the Vite URL and select **Play** to compete against seven bots in the brows
 - **Tab** shows chips, kills, deaths, and public bounties. **C** swaps shoulders and **H** opens movement telemetry. In solo, **F2** toggles bot debug, **M** shows routes while debug is active, and **F4** watches a bot. Use **[** and **]** to switch the watched pilot.
 - As the mech, **LMB** fires the heavy automatic cannon, **RMB** marks and launches an explosive volley, **F** telegraphs a close shockwave, and **Shift** performs a heavy directional boost. Both sides see the boss health and phase timer.
 
-**Practice** uses the same yard with stationary and moving targets, free secondary selection, and a reset button. Look under **Settings → Pilot range tuning** for gravity and thrust. **Mech battle** exercises both asymmetric roles immediately against the same authoritative bot rules used in a match.
+**Practice** uses Sluice with stationary and moving targets, free secondary selection, and a reset button. Look under **Settings → Pilot range tuning** for gravity and thrust. **Mech battle** exercises both asymmetric roles immediately against the same authoritative bot rules used in a match.
+
+## Sluice
+
+The spillway leads under the transfer bridge, with banks back up to both side aprons. The west and east ramps climb to the bridge and have room for the mech to turn. From the south apron, follow the painted lane onto the broken chute. Build speed uphill, then release boost near the lip to land on the sloped catch deck or farther up on the bridge. The northern filter gallery provides a lower route to the bridge, and the oxide intake gantry marks the high platform in the northeast.
 
 ## Multiplayer
 
@@ -52,7 +56,7 @@ This serves the built client and the game endpoint at `http://localhost:2567`. T
 
 Open `/?lookdev=character` to orbit and zoom the gameplay pilot. The camera and animation selectors cover turnarounds, gameplay distance, and aerial motions. Pause or replay an animation while adjusting the key and rim lights, shadow bands, specular intensity, and outline width. Use Production, Soft fill, and Hard key to compare from the same angle. [Character screenshots and treatment comparison](docs/character-lookdev/README.md)
 
-On the Vite development server, open `?lookdev=ground&quality=medium` for the fixed ground camera in the seeded pilot-side practice battle. Use `ramp`, `high`, `down`, or `mech` for the other fixed cameras. Add `&light=soft` to compare a lower-contrast treatment from the same viewpoint. Drop the query parameters to return to normal play.
+On the Vite development server, open `?lookdev=ground&quality=medium` for the fixed ground camera in the seeded pilot-side practice battle. Use `ramp`, `high`, `down` (overhead), or `mech` for the other fixed cameras. Add `&light=soft` to compare a lower-contrast treatment or `&graybox` to inspect the shared solids. Open `?graybox` by itself to play with the graybox treatment.
 
 ## Verification
 

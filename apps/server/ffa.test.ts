@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
-import { yardBoxes } from '../../packages/content/maps/yard'
+import { sluiceSolids } from '../../packages/content/maps/sluice'
 import { CombatArena, type ArenaInput } from '../../packages/shared/combat/arena'
 import { createStage } from '../../packages/shared/physics/stage'
 import { ffaRules } from '../../packages/shared/match/ffa'
@@ -227,7 +227,7 @@ it('acknowledges only simulated commands and replays the same pilot snapshots cl
   const session = match({ supplyInterval: 1000 })
   const arena = session.arena('a')
   const baseline = session.self()
-  const local = new CombatArena(createStage(yardBoxes), arena.movement.position, [])
+  const local = new CombatArena(createStage(sluiceSolids), arena.movement.position, [])
   local.restore(baseline.self)
   const control: ArenaInput = {
     aim: arena.aimInput,

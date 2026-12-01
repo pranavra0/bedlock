@@ -1,4 +1,5 @@
-import { yardNavigation, type Move, type NavigationNode } from '../../packages/content/maps/yard'
+import { sluiceNavigation } from '../../packages/content/maps/sluice'
+import type { Move, NavigationNode } from '../../packages/content/maps/navigation'
 import type { CombatArena } from '../../packages/shared/combat/arena'
 import { flat, length, minus, plus, vec, type Vec3 } from '../../packages/shared/movement/math'
 
@@ -38,7 +39,7 @@ function anchors(arena: CombatArena, position: Vec3, navigation: readonly Naviga
 }
 
 export function findRoute(arena: CombatArena, from: Vec3, to: Vec3): RouteStep[] {
-  const navigation = yardNavigation
+  const navigation = sluiceNavigation
   if (distance(from, to) < 15 && clearWalk(arena, from, to)) return [{ position: to, move: 'run' }]
   const sources = anchors(arena, from, navigation)
   const destinations = anchors(arena, to, navigation)

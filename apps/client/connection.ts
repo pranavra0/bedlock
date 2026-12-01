@@ -1,7 +1,7 @@
 import type { SecondaryWeapon } from '../../packages/content/weapons/pilot'
 import type { Room } from '@colyseus/sdk'
 import { Vector3 } from 'three'
-import { yardBoxes, yardSeats } from '../../packages/content/maps/yard'
+import { sluiceSolids, sluiceSeats } from '../../packages/content/maps/sluice'
 import { FFA_ROOM, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
 import { CombatArena, type ArenaInput, type CombatEvent } from '../../packages/shared/combat/arena'
 import { clamp } from '../../packages/shared/combat/rules'
@@ -236,8 +236,8 @@ export class MatchConnection {
       const local = snapshot.operators.find(operator => operator.id === this.id)
       if (!local) return
       window.clearTimeout(this.startupTimer)
-      const { spawn, yaw } = yardSeats[local.seat]
-      this.arena = new CombatArena(createStage(yardBoxes), spawn, [], event => {
+      const { spawn, yaw } = sluiceSeats[local.seat]
+      this.arena = new CombatArena(createStage(sluiceSolids), spawn, [], event => {
         if (!this.replaying && predicts(event)) this.handlers.event(event, 'predicted', this.id)
       }, false, undefined, { id: this.id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH })
     }

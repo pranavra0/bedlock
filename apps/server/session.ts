@@ -1,4 +1,4 @@
-import { yardBoxes, yardSeats } from '../../packages/content/maps/yard'
+import { sluiceSolids, sluiceSeats } from '../../packages/content/maps/sluice'
 import { CombatArena, type CombatEvent, type CombatPose, type ArenaOptions } from '../../packages/shared/combat/arena'
 import { clamp } from '../../packages/shared/combat/rules'
 import { minus, plus, scale } from '../../packages/shared/movement/math'
@@ -45,11 +45,11 @@ export abstract class ArenaSession {
   protected abstract progressFor(id: string): Pick<MatchSnapshot, 'ffa' | 'credits' | 'progression'>
 
   join(id: string, assignedSeat?: number) {
-    const seat = assignedSeat ?? yardSeats.findIndex((_, index) =>
+    const seat = assignedSeat ?? sluiceSeats.findIndex((_, index) =>
       ![...this.operators.values()].some(player => player.seat === index))
-    if (!yardSeats[seat] || this.operators.has(id) || [...this.operators.values()].some(player => player.seat === seat)) return false
-    const { spawn, yaw } = yardSeats[seat]
-    const arena = new CombatArena(createStage(yardBoxes), spawn, [],
+    if (!sluiceSeats[seat] || this.operators.has(id) || [...this.operators.values()].some(player => player.seat === seat)) return false
+    const { spawn, yaw } = sluiceSeats[seat]
+    const arena = new CombatArena(createStage(sluiceSolids), spawn, [],
       event => this.events.push({ owner: id, tick: this.tick, revision: this.operators.get(id)?.arena.revision ?? 0, event }), false,
       this.combatSeed ^ Math.imul(seat + 1, 0x4e5b361d), {
         id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, ...this.arenaOptions(id, seat),

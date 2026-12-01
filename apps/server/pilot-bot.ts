@@ -1,4 +1,4 @@
-import { patrolPoints, yardContains } from '../../packages/content/maps/yard'
+import { sluicePatrol, sluiceContains } from '../../packages/content/maps/sluice'
 import { facingOf } from '../../packages/shared/combat/aim'
 import type { ArenaInput, CombatArena } from '../../packages/shared/combat/arena'
 import { activeSlot } from '../../packages/shared/combat/pilot'
@@ -87,7 +87,7 @@ export class PilotBot {
       wish = unit(plus(side, scale(forward, this.intent === 'Disengage' ? -1.4 : (distance - ideal) / 11)))
       if (!arena.hasClearPath(origin, plus(origin, scale(wish, 2.2)))) wish = scale(side, -1)
     }
-    if (!yardContains(plus(at, scale(wish, 4)))) wish = unit(scale(flat(at), -1))
+    if (!sluiceContains(plus(at, scale(wish, 4)))) wish = unit(scale(flat(at), -1))
     const pathBoost = step?.move === 'launch' || (step?.move === 'ramp' && step.position.y > at.y + 0.4)
     const boosting = m.rocket.fuel > this.skill.fuel && (pathBoost || tick < this.boostUntil)
     const capsule = this.supply && supplies.find(supply => supply.id === this.supply!.id)
@@ -138,7 +138,7 @@ export class PilotBot {
     if (contact && grounded && tick >= this.boostUntil && this.random() < this.skill.dodge * 0.16) {
       this.boostUntil = tick + 14
     }
-    if (!this.patrol || range(at, this.patrol) < 2.5) this.patrol = patrolPoints[Math.floor(this.random() * patrolPoints.length)]
+    if (!this.patrol || range(at, this.patrol) < 2.5) this.patrol = sluicePatrol[Math.floor(this.random() * sluicePatrol.length)]
     const goals: { point: Vec3; score: number; intent: string; id?: number | string; supply?: SupplyState }[] = [
       { point: this.patrol, score: 7, intent: 'Patrol' },
     ]

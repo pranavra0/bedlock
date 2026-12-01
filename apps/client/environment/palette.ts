@@ -6,8 +6,8 @@ export const palette = {
   roof: 0xa3a89d,
   trim: 0xd7d4c3,
   pavement: 0xa7a18f,
+  bank: 0xb3a689,
   facade: 0x9a9386,
-  distance: 0x818e96,
   hazard: 0xa36e5d,
   lane: 0xd4c4a4,
   rim: 0xddecf2,
@@ -22,7 +22,7 @@ export const palette = {
 
 export const style = {
   sun: { direction: [-0.67, 0.48, -0.56] as const, threshold: 0.25 },
-  shadow: { tint: 0.32, resolution: 2048, span: 116, bias: 0.0008 },
+  shadow: { tint: 0.32, resolution: 2048, span: 154, bias: 0.0008 },
   rim: { threshold: 0.25, strength: 0.83 },
   fog: { density: 0.0082, baseHeight: 2, falloff: 0.035, near: 25, max: 0.94, sunWarmth: 0.39, actorDensity: 0.0022 },
 } as const

@@ -20,16 +20,16 @@ Muted does not mean monochrome. Use dusty stone, washed concrete, aged steel, fa
 
 See ART_BIBLE.md for the starting palette and visual rules. Treat exact colors as look-development values, not immutable requirements.
 Implementation
-Retain the existing Three.js environment infrastructure. Use makeStage, addStageBox, the environment kit and shared map descriptors. Establish a common two-tone lighting response across imported GLBs and environment materials; do not stack unrelated shading systems or post effects to disguise mismatched assets.
+Use `makeStage`, `addStageSolid`, and the environment kit. Author collision surfaces with the deck, ramp, terrain grid and viaduct builders in `packages/content/maps/architecture.ts`. The client and Rapier use the same solids, including the terrain panel vertices and ramp transforms.
 
-Start with the current flight yard and one representative gameplay vista. Add visual-only distant structures and licensed modular assets before rebuilding collision geometry. Keep gameplay-affecting changes explicit and shared between physics and rendering. Instance repeated scenery; keep transparent effects and shadow costs bounded.
+Review routes in the playable graybox before adding finishes. Keep paint, trim and GLB fittings in the client environment. Instance repeated modules and keep their visible profiles flush with the shared collision surfaces.
 Acceptance
 Capture comparable gameplay screenshots at ground level, ramp approach, high altitude, looking down and during the mech battle. The arena should read as a strange ruined place, not a graybox with a fog filter. Landings, cover and enemy silhouettes must remain legible at speed and on lower quality settings. Confirm that the art pass does not compromise flight, bot routes, mech clearance or multiplayer behavior.
 
 Avoid neon cyberpunk, glossy armor lighting, uniform gray concrete, random rubble, ornamental sci-fi greebles, gratuitous warning stripes, thick outlines everywhere and heavy post-processing.
 
-### Flight yard treatment
+### Sluice
 
-The yard sits above a sunken basin. A severed transfer station closes the north skyline, a pump house exposes the mouths of its feed ducts to the east, and a broken viaduct descends to the west. The damaged infrastructure uses deliberate missing spans, displaced sections and off-axis supports. Kenney chimneys and switchhouses give the basin further layers. Distant structures are visual scenery outside the playable yard.
+The transfer bridge crosses a banked spillway and joins two raised aprons. A broken return chute aims toward the catch deck, while the filter gallery rises from the north bank. The oxide intake gantry encloses the highest connected deck and provides a distinct silhouette across the arena. Pale paint marks the chute and reusable GLB fittings are inset into the transfer bridge.
 
 The directional treatment uses hard slate shadows, warm chalk light and a narrow cool rim keyed to the sun. Pilots, equipment, mechs and architecture share the same scene lighting and aerial perspective. The cloud masses are drawn in the sky shader, with a single painted shadow shape under each.
