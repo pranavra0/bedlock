@@ -3,11 +3,12 @@ import { assaultSpawns, mechSpawn, sluiceContains, sluiceSeats, sluiceSupplies }
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
 import type { ArenaOptions, StructureTarget } from '../../packages/shared/combat/arena'
 import { seconds, ticks, Vitals, type Damage } from '../../packages/shared/combat/rules'
-import { ffaRules, type FfaState, type Loot, type ProgressEvent, type Rank, type RoundStatus, type SoloOptions } from '../../packages/shared/match/ffa'
+import { ffaRules, supplyFlight, type FfaState, type Loot, type ProgressEvent, type Rank, type RoundStatus, type SoloOptions } from '../../packages/shared/match/ffa'
 import { seededRandom } from '../../packages/shared/match/random'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
 import { mechMovement } from '../../packages/shared/movement/mech'
 import { length, minus, plus, scale, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
+import { TICK } from '../../packages/shared/movement/tuning'
 import { encodeInput, type ShopRequest } from '../../packages/shared/match/protocol'
 import { PilotBot } from './pilot-bot'
 import { ArenaSession, type Operator } from './session'
@@ -18,6 +19,14 @@ interface Supply {
   target: StructureTarget
   ground: Vec3
   landAt: number
+}
+interface Delivery {
+  id: string
+  ground: Vec3
+  release: Vec3
+  releaseAt: number
+  approach: number
+  released: boolean
 }
 interface Progress {
   credits: number
@@ -39,6 +48,7 @@ export class PilotFfa extends ArenaSession {
   private readonly progress = new Map<string, Progress>()
   private readonly loot = new Map<number, FieldLoot>()
   private readonly supplies = new Map<string, Supply>()
+  private readonly deliveries: Delivery[] = []
   private readonly notices: { owner?: string; event: ProgressEvent }[] = []
   private readonly disconnected = new Set<string>()
   private readonly tieOrder: number[]
@@ -127,6 +137,7 @@ export class PilotFfa extends ArenaSession {
     this.progress.clear()
     this.loot.clear()
     this.supplies.clear()
+    this.deliveries.length = 0
   }
 
   ready(id: string, ready: boolean) {
@@ -221,6 +232,9 @@ export class PilotFfa extends ArenaSession {
       ...(this.bossResult && { result: this.bossResult }),
       pickups: [...this.loot.values()].map(({ expires: _expires, owner: _owner, lockedUntil: _lock, ...pickup }) => pickup),
       supplies: this.supplyStates(),
+      deliveries: this.deliveries.map(({ id, release, releaseAt, approach, released }) => ({
+        id, release, approach, time: (this.tick - releaseAt) * TICK, released,
+      })),
       ...(this.debugBots && { bots: [...this.bots].map(([id, bot]) => bot.report(this.operators.get(id)!.arena)) }),
     }
     const snapshots = super.snapshots()
@@ -274,6 +288,7 @@ export class PilotFfa extends ArenaSession {
     this.votes.clear()
     this.loot.clear()
     this.supplies.clear()
+    this.deliveries.length = 0
     this.notices.length = 0
     this.nextId = 0
     this.candidate = null
@@ -293,6 +308,7 @@ export class PilotFfa extends ArenaSession {
     this.endAt = this.tick + ticks(this.rules.transition)
     this.loot.clear()
     this.supplies.clear()
+    this.deliveries.length = 0
     for (const { arena } of this.operators.values()) {
       arena.arsenal.projectiles = []
       arena.clearBufferedInput()
@@ -563,30 +579,53 @@ export class PilotFfa extends ArenaSession {
       supply.target.position = plus(supply.ground, vec(0, height))
       if (this.tick === supply.landAt) this.notices.push({ event: { type: 'supplyArrival', position: supply.ground } })
     }
-    if (this.tick < this.supplyAt || this.supplies.size >= this.rules.supplyLimit) return
-    this.supplyAt = this.tick + ticks(this.rules.supplyInterval)
-    const players = [...this.operators.values()]
-    const arena = players[0]?.arena
+    while (this.deliveries.length && this.tick >= this.deliveries[0].releaseAt + ticks(supplyFlight.departure)) {
+      this.deliveries.shift()
+    }
+    const interval = Math.max(1, ticks(this.rules.supplyInterval))
+    const lead = Math.min(ticks(supplyFlight.approach), Math.floor(interval / 2))
+    const releaseAt = Math.max(this.supplyAt, this.tick + lead)
+    if (this.tick >= this.supplyAt - lead && releaseAt < this.endAt && this.supplies.size < this.rules.supplyLimit) {
+      this.supplyAt = releaseAt + interval
+      this.dispatchSupply(releaseAt)
+    }
+
+    for (const delivery of this.deliveries) {
+      if (delivery.releaseAt !== this.tick || this.supplyOverlapsPilot(delivery.release, 1.35, 2.2, 1.35)) continue
+      const { id, ground, release } = delivery
+      const target: StructureTarget = {
+        id, shape: capsuleShape, center: capsuleCenter,
+        position: release, health: new Vitals(this.rules.supplyHealth),
+        damaged: damage => { if (target.health.dead) this.breakSupply(id, damage.source) },
+      }
+      this.supplies.set(id, { target, ground, landAt: this.tick + ticks(this.rules.supplyDescent) })
+      delivery.released = true
+    }
+  }
+
+  private supplyOverlapsPilot(point: Vec3, radius: number, below: number, above: number) {
+    for (const { arena } of this.operators.values()) {
+      const position = arena.movement.position
+      if (!arena.player.dead && groundDistance(position, point) < radius
+        && position.y >= point.y - below && position.y <= point.y + above) return true
+    }
+    return false
+  }
+
+  private dispatchSupply(releaseAt: number) {
+    const arena = this.operators.values().next().value?.arena
     if (!arena) return
     const offset = Math.floor(this.random() * sluiceSupplies.length)
     for (let index = 0; index < sluiceSupplies.length; index++) {
       const site = sluiceSupplies[(offset + index) % sluiceSupplies.length]
       const ground = arena.groundPosition(site, 1)
-      if (!ground || players.some(({ arena }) => {
-        const position = arena.movement.position
-        return !arena.player.dead && groundDistance(position, ground) < 4
-          && position.y >= ground.y - 1 && position.y <= ground.y + this.rules.supplyHeight + 2
-      })
+      if (!ground || this.supplyOverlapsPilot(ground, 4, 1, this.rules.supplyHeight + 2)
         || [...this.supplies.values()].some(supply => distance(supply.ground, ground) < 6)) continue
       const center = plus(ground, capsuleCenter)
       if (!arena.hasClearSweep(center, vec(0, 1), this.rules.supplyHeight, capsuleShape)) continue
-      const id = 'capsule-' + ++this.nextId
-      const target: StructureTarget = {
-        id, shape: capsuleShape, center: capsuleCenter,
-        position: plus(ground, vec(0, this.rules.supplyHeight)), health: new Vitals(this.rules.supplyHealth),
-        damaged: damage => { if (target.health.dead) this.breakSupply(id, damage.source) },
-      }
-      this.supplies.set(id, { target, ground, landAt: this.tick + ticks(this.rules.supplyDescent) })
+      this.deliveries.push({ id: 'capsule-' + ++this.nextId, ground,
+        release: plus(ground, vec(0, this.rules.supplyHeight)), releaseAt, approach: seconds(releaseAt - this.tick),
+        released: false })
       return
     }
   }

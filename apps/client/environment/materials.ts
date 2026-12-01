@@ -9,9 +9,12 @@ export const staticShadowLayer = 1
 
 const surfaces = {
   pavement: { color: palette.pavement, kind: 1 },
+  asphalt: { color: palette.asphalt, kind: 10 },
+  roadConcrete: { color: palette.roadConcrete, kind: 3 },
+  roadPaint: { color: palette.roadPaint, kind: 6 },
   bank: { color: palette.bank, kind: 2 },
   concrete: { color: palette.concrete, kind: 3 },
-  steel: { color: palette.steel, rim: 0.18, kind: 4 },
+  steel: { color: palette.steel, rim: 0.26, kind: 4 },
   ramp: { color: palette.roof, kind: 4 },
   trim: { color: palette.trim, kind: 0 },
   facade: { color: palette.facade, kind: 3 },
@@ -52,7 +55,7 @@ export const atmosphereGLSL = /* glsl */ `
     float lowPoint = max(min(start.y, end.y) - uFog.y, 0.0);
     float heightDensity = exp(-mix(middle, lowPoint, .23) * uFog.z);
     float opticalDepth = distanceToEye * uFog.x * mix(0.18, 1.20, heightDensity);
-    return min(uFogMax, 1.0 - exp(-opticalDepth)) * smoothstep(uFog.w, uFog.w + 22.0, distanceToEye);
+    return min(uFogMax, 1.0 - exp(-opticalDepth)) * smoothstep(uFog.w, uFog.w + 52.0, distanceToEye);
   }
 `
 
@@ -103,11 +106,15 @@ const lightingGLSL = /* glsl */ `
       return (step(depth, texture2D(uSunDepth, coord.xy + offset).r)
         + step(depth, texture2D(uSunDepth, coord.xy - offset).r)) * .5;
     #else
-      vec2 offset = vec2(uShadowTexel * .72, 0.0);
-      return (step(depth, texture2D(uSunDepth, coord.xy + offset).r)
-        + step(depth, texture2D(uSunDepth, coord.xy - offset).r)
-        + step(depth, texture2D(uSunDepth, coord.xy + offset.yx).r)
-        + step(depth, texture2D(uSunDepth, coord.xy - offset.yx).r)) * .25;
+      vec2 cell = coord.xy / uShadowTexel - .5;
+      vec2 center = (floor(cell) + .5) * uShadowTexel;
+      vec2 weight = fract(cell);
+      vec2 offset = vec2(uShadowTexel, 0.0);
+      float rowA = mix(step(depth, texture2D(uSunDepth, center).r),
+        step(depth, texture2D(uSunDepth, center + offset).r), weight.x);
+      float rowB = mix(step(depth, texture2D(uSunDepth, center + offset.yx).r),
+        step(depth, texture2D(uSunDepth, center + vec2(uShadowTexel)).r), weight.x);
+      return mix(rowA, rowB, weight.y);
     #endif
   }
 
@@ -116,8 +123,8 @@ const lightingGLSL = /* glsl */ `
     float aa = clamp(fwidth(incidence), 0.012, 0.09);
     float lit = smoothstep(uThreshold - aa, uThreshold + aa, incidence);
     if (lit > 0.0) lit *= castLight(world, normal, incidence);
-    vec3 shadow = mix(paint * vec3(0.30, 0.40, 0.51), uShadowTint, uShade);
-    vec3 sun = paint * mix(vec3(1.15), uSunTint * 1.15, 0.27) + uSunTint * 0.012;
+    vec3 shadow = mix(paint * vec3(0.24, 0.29, 0.43), uShadowTint, uShade);
+    vec3 sun = paint * mix(vec3(1.04), uSunTint * 1.04, 0.29) + uSunTint * 0.009;
     float edge = abs(dot(normal, eye));
     float rim = (1.0 - smoothstep(uRimWidth * 0.62, uRimWidth, edge)) * smoothstep(0.17, 0.66, incidence);
     return mix(mix(shadow, sun, lit), uRimTint, rim * uRimStrength * rimScale);
@@ -358,6 +365,11 @@ const fragmentShader = /* glsl */ `
     } else if (kind == 6) {
       float abrasion = surfaceNoise(vWorld.xz * 5.2 + vWorld.y * 3.1);
       paint *= mix(0.65, 1.0, smoothstep(.27, .49, abrasion));
+    } else if (kind == 10) {
+      float weathering = surfaceNoise(vWorld.xz * .19);
+      float close = 1.0 - smoothstep(16.0, 48.0, distanceToEye);
+      float grain = close > 0.0 ? surfaceNoise(vWorld.xz * 10.4) : .5;
+      paint *= .87 + weathering * .20 + (grain - .5) * close * .13;
     }
     #if SURFACE_KIND == 8
       vec2 p = vWorld.xy;

@@ -30,26 +30,32 @@ type Cloud = readonly [shape: keyof typeof shapes, heading: number, elevation: n
 
 // Paint the wisps and horizon first, then the nearer cloud masses.
 const banks: readonly Cloud[] = [
-  ['wisp', -.87, .59, .30, .085, -19.4, .82, .40],
-  ['wisp', .22, .60, .26, .070, -4.8, .83, .30],
-  ['wisp', 1.14, .55, .28, .081, -28.9, .82, .36],
+  ['wisp', -.92, .62, .35, .135, -19.4, .77, .40],
+  ['wisp', -.31, .54, .30, .103, -4.8, .79, .30],
+  ['wisp', .46, .69, .35, .096, 11.6, .81, .33],
+  ['wisp', 1.14, .58, .31, .125, -28.9, .79, .36],
   ['wisp', 2.87, .44, .38, .088, 8.8, .84, .31],
   ['wisp', -2.08, .56, .28, .077, 13.6, .86, .27],
-  ['bank', -.25, .123, .16, .055, -12.5, .65, .79],
+  ['bank', -.32, .106, .22, .073, -12.5, .66, .79],
   ['cluster', .29, .145, .13, .081, 2.3, .58, .86],
   ['bank', .94, .127, .20, .063, 3.8, .62, .86],
   ['bank', -2.77, .15, .29, .12, 31.5, .47, .77],
   ['cluster', -1.37, .17, .19, .12, -14.8, .56, .76],
+  ['bank', -.98, .196, .15, .084, 14.3, .54, .81],
+  ['cluster', .66, .36, .13, .126, 10.3, .51, .86],
   ['tower', -.56, .26, .16, .19, 17.8, .24, .96],
   ['cluster', -.13, .30, .11, .14, -21.6, .40, .93],
   ['cluster', .17, .40, .153, .124, -16.1, .32, .96],
   ['bank', .50, .22, .17, .103, 12.9, .43, .87],
   ['tower', .82, .31, .184, .22, -24.2, .19, .98],
   ['cluster', 1.40, .31, .14, .14, 45.6, .39, .81],
+  ['bank', 1.82, .56, .21, .13, -11.2, .42, .82],
   ['tower', 2.12, .37, .26, .24, 9.4, .18, .84],
   ['cluster', 2.75, .25, .23, .17, -7.8, .22, .79],
   ['tower', -2.54, .39, .26, .22, 38.1, .24, .83],
   ['bank', -1.84, .31, .23, .16, 25.6, .35, .82],
+  ['cluster', -1.19, .72, .21, .19, -20.8, .26, .90],
+  ['bank', .22, .81, .24, .14, 28.3, .37, .87],
 ]
 
 function hash(x: number, y: number) {
@@ -87,7 +93,7 @@ export function makeCloudBanks() {
   for (const [shape, heading, elevation, width, height, seed, haze, light] of banks) {
     const direction = Math.sign(seed)
     const sunAcross = style.sun.direction[0] * Math.cos(heading) + style.sun.direction[2] * Math.sin(heading)
-    const rimX = sunAcross * direction * .050
+    const rimX = sunAcross * direction * .065
     const samples = Array.from({ length: rowSize * (rows + 1) }, (_, index) => {
       const x = MathUtils.lerp(-1.53, 1.53, index % rowSize / columns)
       const y = MathUtils.lerp(-.72, 1.15, Math.floor(index / rowSize) / rows)
@@ -99,7 +105,7 @@ export function makeCloudBanks() {
       const { x, y, edge } = sample
       const yaw = heading + direction * x * width
       const pitch = elevation + y * height
-      const inside = billow(x + rimX, y + .048, seed, shape)
+      const inside = billow(x + rimX, y + .054, seed, shape)
       const breakInRim = noise(x * 5.7 + seed * 1.7, y * 6.4) * .65 + noise(x * 12.1, y * 10.8 + seed) * .35
       const fold = lobe(x, y, shape === 'cluster' ? .27 : -.14, -.15, .84, .54)
         + .16 * (noise(x * 3.6 + seed, y * 3.3 + seed) - .5)

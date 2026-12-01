@@ -10,8 +10,10 @@ const skyColor = /* glsl */ `
 
   vec3 skyGradient(vec3 ray) {
     vec3 horizon = horizonColor(ray);
-    vec3 hue = mix(horizon, uZenith, smoothstep(-.015, .64, ray.y));
-    return mix(hue, uBelow, smoothstep(.05, .62, -ray.y));
+    vec3 hue = mix(horizon, uZenith, smoothstep(-.045, .51, ray.y));
+    float solarVeil = smoothstep(.72, .995, dot(ray, uSun));
+    hue = mix(hue, uSkyWarm, .23 * solarVeil);
+    return mix(hue, uBelow, smoothstep(.05, .64, -ray.y));
   }
 `
 
@@ -72,17 +74,19 @@ export function addAtmosphere(scene: Scene, materials: EnvironmentMaterials) {
         float cover = smoothstep(-aa, aa, vBrush.x) * smoothstep(.01, .105, ray.y);
         cover *= mix(smoothstep(-.014, .095, vBrush.x) * .82, 1.0, vPigment.w);
         if (cover < .006) discard;
-        float rimWidth = mix(-.022, .002, smoothstep(.30, .68, vPigment.z));
+        float rimWidth = mix(-.023, .008, smoothstep(.23, .65, vPigment.z));
         float silver = (1.0 - smoothstep(rimWidth - aa, rimWidth + aa, vBrush.y))
-          * smoothstep(.24, .48, vPigment.z) * smoothstep(-.24, -.04, vBrush.z);
+          * smoothstep(.19, .44, vPigment.z) * smoothstep(-.28, -.03, vBrush.z);
         float fold = vBrush.w;
-        float face = smoothstep(.075, .106, vBrush.z) * (1.0 - smoothstep(-.01, .025, fold));
-        vec3 pigment = mix(uCloud * vec3(.81, .86, 1.04), mix(uCloud, uCloudLight, .11), face);
+        float face = smoothstep(.065, .105, vBrush.z) * (1.0 - smoothstep(-.016, .018, fold));
+        vec3 cloudShadow = uCloud * vec3(.71, .79, 1.06);
+        vec3 cloudFace = mix(uCloud, uCloudLight, .17);
+        vec3 pigment = mix(cloudShadow, cloudFace, face);
         float crest = (1.0 - smoothstep(.006, .031, abs(fold))) * smoothstep(.015, .14, vBrush.z)
           * smoothstep(.042, .13, vBrush.x) * smoothstep(.38, .62, vPigment.z);
-        pigment = mix(pigment, uCloudLight, max(silver * .94, crest * .64) * vPigment.y);
+        pigment = mix(pigment, uCloudLight, max(silver * .94, crest * .76) * vPigment.y);
         pigment = mix(mix(uCloud, uCloudLight, .64), pigment, vPigment.w);
-        float baseHaze = (1.0 - smoothstep(-.44, -.12, vBrush.z)) * .31 * vPigment.w;
+        float baseHaze = (1.0 - smoothstep(-.48, -.10, vBrush.z)) * .26 * vPigment.w;
         pigment = mix(pigment, skyGradient(ray), mix(vPigment.x, 1.0, baseHaze));
         gl_FragColor = vec4(pigment, cover);
         #include <colorspace_fragment>

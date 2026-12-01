@@ -1,5 +1,5 @@
 import { vec, type Vec3 } from '../../shared/movement/math'
-import type { StageBox, StageHull, StageSolid, StageTone } from '../../shared/physics/stage'
+import type { StageBox, StageHull, StageRoad, StageSolid, StageTone } from '../../shared/physics/stage'
 
 export function block(x: number, y: number, z: number, width: number, height: number, depth: number,
   tone: StageTone): StageBox {
@@ -7,8 +7,12 @@ export function block(x: number, y: number, z: number, width: number, height: nu
 }
 
 export function deck(x: number, y: number, z: number, width: number, depth: number, thickness = 1.2,
-  tone: StageTone = 'steel'): StageBox {
+  tone: StageTone = 'deck'): StageBox {
   return block(x, y - thickness / 2, z, width, thickness, depth, tone)
+}
+
+export function road(from: Vec3, to: Vec3, width: number, thickness = 1.1): StageRoad {
+  return { ...ramp(from, to, width, thickness), edgeRise: Math.min(.42, width * .035) }
 }
 
 // Endpoints mark the center of each top edge. The slab is offset below that surface.
@@ -73,16 +77,12 @@ export function terrainGrid(xs: readonly number[], zs: readonly number[], elevat
   return tiles
 }
 
-export function rampRun(points: readonly Vec3[], width: number): StageBox[] {
-  return points.slice(1).map((point, index) => ramp(points[index], point, width))
-}
-
 export function viaduct(x: number, y: number, z: number, span: number, width: number,
-  piers: readonly number[], footing: number): StageBox[] {
+  piers: readonly number[], footing: number): StageSolid[] {
   const girder = 1.25
   const clearance = y - girder - footing
   return [
-    deck(x, y, z, span, width, girder),
+    road(vec(x - span / 2, y, z), vec(x + span / 2, y, z), width, girder),
     ...piers.map(offset => block(x + offset, footing + clearance / 2, z, 3.5, clearance, width * 0.48, 'facade')),
   ]
 }

@@ -68,11 +68,40 @@ function openSupply(session: TestMatch) {
   return session.self()
 }
 
+it('shows the inbound ship before registering its capsule and releases at the same position for every pilot', () => {
+  const session = match({ supplyInterval: 1, supplyLimit: 1 })
+  session.advance(30)
+  const inbound = session.self().ffa.deliveries[0]
+  expect(inbound).toMatchObject({ time: -0.5, released: false })
+  expect(session.self().ffa.supplies).toHaveLength(0)
+  session.advance(30)
+  const views = session.snapshots()
+  const release = views.get('a')!.ffa
+  expect(release.deliveries).toEqual([{ ...inbound, time: 0, released: true }])
+  expect(release.supplies).toMatchObject([{ id: inbound.id, position: inbound.release, height: ffaRules.supplyHeight }])
+  expect(views.get('b')!.ffa).toEqual(release)
+  session.advance(289)
+  expect(session.self().ffa.deliveries).toHaveLength(0)
+  expect(session.self().ffa.supplies).toMatchObject([{ id: inbound.id, height: 0 }])
+})
+
+it('keeps the cargo aboard if a pilot enters the release point during approach', () => {
+  const session = match({ supplyInterval: 1, supplyLimit: 1 })
+  session.advance(59)
+  const inbound = session.self().ffa.deliveries[0]
+  session.arena('a').movement.reset(inbound.release)
+  session.step()
+  const state = session.self().ffa
+  expect(state.supplies).toHaveLength(0)
+  expect(state.deliveries).toEqual([{ ...inbound, time: 0 }])
+})
+
 it('breaks a descending capsule with pilot weapons and awards contested chips once, up to the health cap', () => {
   const session = match({ supplyInterval: 0.15, supplyDescent: 0.1, supplyLimit: 1, supplyHealth: 20,
     supplyChipsMin: 4, supplyChipsMax: 4, chipCap: 3 })
   const opened = openSupply(session)
   expect(opened.progression.some(event => event.type === 'supplyBreak')).toBe(true)
+  expect(opened.ffa.deliveries[0]).toMatchObject({ id: 'capsule-1', released: true })
   const chips = opened.ffa.pickups.filter(item => item.kind === 'chip')
   expect(chips).toHaveLength(4)
   const location = chips[0].position

@@ -1,7 +1,7 @@
 import type { TargetDefinition } from '../../shared/combat/targets'
 import { vec, type Vec3 } from '../../shared/movement/math'
 import type { StageSolid } from '../../shared/physics/stage'
-import { block, deck, ramp, rampRun, terrainGrid, viaduct } from './architecture'
+import { block, deck, ramp, road, terrainGrid, viaduct } from './architecture'
 import { routeGraph } from './navigation'
 
 const edgeX = 62
@@ -25,23 +25,24 @@ export const sluiceSolids: readonly StageSolid[] = [
   ...viaduct(-0.5, 8.5, -12, 81, 10, [-30.5, 34.5], -5),
   deck(-48, 8.5, -13, 14, 20),
   deck(48, 8.5, -10.5, 16, 21),
-  ramp(west.south, west.mouth, 12),
-  ramp(west.north, west.rear, 12),
-  ramp(east.south, east.mouth, 12),
+  road(west.south, west.mouth, 12),
+  road(west.north, west.rear, 12),
+  road(east.south, east.mouth, 12),
 
   // An upper gate platform and the low switchback that feeds the viaduct.
-  ramp(east.rear, east.upper, 10),
+  road(east.rear, east.upper, 10),
   deck(48, 15, -41, 14, 8),
   block(48, 6.9, -44, 3.4, 13.8, 3.4, 'facade'),
-  ramp(gallery.north, gallery.entry, 10),
+  road(gallery.north, gallery.entry, 10),
   deck(-13, 4.1, -31, 20, 8, 0.8),
-  ramp(gallery.lip, gallery.span, 10),
+  road(gallery.lip, gallery.span, 10),
   block(-21.6, -0.7, -30, 2.1, 8, 3, 'facade'),
 
   // The failed return chute points over the bowl and frees its outer edges for takeoffs.
-  ...rampRun([kicker.entry, kicker.knee, kicker.lip], 11),
+  road(kicker.entry, kicker.knee, 11),
+  { ...road(kicker.knee, kicker.lip, 11), openEnd: 'end' },
   block(19, 2.5, 22.8, 3.2, 5, 1.8, 'facade'),
-  ramp(catchDeck.lip, catchDeck.span, 17),
+  { ...road(catchDeck.lip, catchDeck.span, 17), openEnd: 'start' },
   deck(19, 8.5, -20, 20, 6),
 
   // Intake gantry. The tall oxide flank still carries part of the crosshead.

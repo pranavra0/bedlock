@@ -1,9 +1,10 @@
 import { BufferGeometry, ConeGeometry, Group, LineBasicMaterial, LineSegments, MathUtils, Mesh, MeshBasicMaterial,
   OctahedronGeometry, PlaneGeometry, RingGeometry, Vector3, type Scene } from 'three'
 import type { PilotProjectile } from '../../packages/shared/combat/pilot'
-import type { BotReport, Loot, ProgressEvent, SupplyState } from '../../packages/shared/match/ffa'
+import type { BotReport, Loot, ProgressEvent, SupplyDelivery, SupplyState } from '../../packages/shared/match/ffa'
 import type { OperatorState } from '../../packages/shared/match/protocol'
 import { fitModel, model, weaponModel } from './assets/models'
+import { DropshipView, supplyCapsuleModel } from './dropship-view'
 
 const ring = new RingGeometry(0.48, 0.51, 32)
 ring.rotateX(-Math.PI / 2)
@@ -24,6 +25,7 @@ const rangeMaterial = new MeshBasicMaterial({ color: 0x413f38 })
 export class FlightView {
   private readonly loot = new Map<number, { root: Group; model: Group }>()
   private readonly capsules = new Map<string, { root: Group; shell: Group; marker: Group; health: Mesh }>()
+  private readonly ships = new Map<string, DropshipView>()
   private readonly rockets: Group[] = []
   private readonly bursts = Array.from({ length: 5 }, () => {
     const ringMesh = new Mesh(ring, new MeshBasicMaterial({ color: 0xe7b877, transparent: true, depthWrite: false }))
@@ -68,6 +70,23 @@ export class FlightView {
     burst.mesh.position.y += 0.05
   }
 
+  deliveries(deliveries: readonly SupplyDelivery[], now: number, advance: number, elapsed: number) {
+    for (const [id, ship] of this.ships) {
+      if (deliveries.some(delivery => delivery.id === id)) continue
+      ship.dispose()
+      this.ships.delete(id)
+    }
+    for (const delivery of deliveries) {
+      let ship = this.ships.get(delivery.id)
+      if (!ship) {
+        ship = new DropshipView(delivery)
+        this.scene.add(ship.root)
+        this.ships.set(delivery.id, ship)
+      }
+      ship.update(delivery, now, advance, elapsed)
+    }
+  }
+
   update(pickups: readonly Loot[], supplies: readonly SupplyState[], actors: readonly OperatorState[],
     own: readonly PilotProjectile[], now: number, elapsed: number, camera: Scene['quaternion']) {
     for (const [id, item] of this.loot) {
@@ -105,10 +124,7 @@ export class FlightView {
       if (!item) {
         const root = new Group()
         const modelPivot = new Group()
-        modelPivot.add(fitModel(model('capsule'), 1.31))
-        const scale = modelPivot.children[0].scale
-        scale.x *= 1.20
-        scale.z *= 1.20
+        modelPivot.add(supplyCapsuleModel())
         const marker = new Group()
         const track = new Mesh(healthRail, rangeMaterial)
         const health = new Mesh(healthRail, capsuleMaterial)

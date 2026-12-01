@@ -20,7 +20,6 @@ function dressTransfer(kit: EnvironmentKit) {
       bridge.part('concrete', [x, 7.9, face + side * .037], [.31, .91, .065])
       bridge.part('hazard', [x + 1.02, 7.76, face + side * .034], [1.4, .20, .06])
     }
-    bridge.part('lane', [-0.5, 8.509, -12 + side * 3.58], [80.35, .006, .11])
     bridge.part('facade', [5.0 + side * 2.55, -4.990, -13.05], [.17, .006, 35.2])
     for (const [x, z] of [[-31, -12], [34, -12]]) {
       bridge.part('recess', [x + side * .89, 1.65, z + side * 2.414], [.24, 10.1, .022])

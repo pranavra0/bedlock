@@ -1,7 +1,8 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { vec, type Vec3 } from '../movement/math'
+import { roadMesh } from './road'
 
-export type StageTone = 'floor' | 'bank' | 'steel' | 'ramp' | 'ledge' | 'wall' | 'facade' | 'oxide'
+export type StageTone = 'floor' | 'bank' | 'steel' | 'deck' | 'ramp' | 'ledge' | 'wall' | 'facade' | 'oxide'
 
 export interface StageBox {
   center: Vec3
@@ -16,7 +17,12 @@ export interface StageHull {
   tone: StageTone
 }
 
-export type StageSolid = StageBox | StageHull
+export interface StageRoad extends StageBox {
+  edgeRise: number
+  openEnd?: 'start' | 'end'
+}
+
+export type StageSolid = StageBox | StageHull | StageRoad
 
 export function createStage(solids: readonly StageSolid[]) {
   const world = new RAPIER.World(vec())
@@ -29,11 +35,18 @@ export function createStage(solids: readonly StageSolid[]) {
       continue
     }
     const { center, size, rotation } = solid
-    const collider = RAPIER.ColliderDesc.cuboid(size.x / 2, size.y / 2, size.z / 2)
-      .setTranslation(center.x, center.y, center.z)
+    const collider = 'edgeRise' in solid ? roadCollider(solid)
+      : RAPIER.ColliderDesc.cuboid(size.x / 2, size.y / 2, size.z / 2)
+    collider.setTranslation(center.x, center.y, center.z)
     if (rotation) collider.setRotation(rotation)
     world.createCollider(collider)
   }
   world.step()
   return world
+}
+
+function roadCollider(road: StageRoad) {
+  const { vertices, asphalt, stripes, shoulders, shell } = roadMesh(road)
+  return RAPIER.ColliderDesc.trimesh(new Float32Array(vertices.flatMap(({ x, y, z }) => [x, y, z])),
+    new Uint32Array([...asphalt, ...stripes, ...shoulders, ...shell]), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
 }

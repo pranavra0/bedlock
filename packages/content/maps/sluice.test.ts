@@ -43,6 +43,19 @@ it('lets the mech ascend the west ramp and turn across the transfer deck', () =>
   expect(mech.grounded).toBe(true)
 })
 
+it('raises both shoulders of the viaduct and ramp while keeping the deck junction level', () => {
+  const world = createStage(sluiceSolids)
+  worlds.push(world)
+  const height = (x: number, z: number) => {
+    const hit = world.castRay(new RAPIER.Ray(vec(x, 10, z), vec(0, -1)), 12, true)
+    return 10 - hit!.timeOfImpact
+  }
+  expect(height(0, -12)).toBeCloseTo(8.5, 2)
+  for (const z of [-16.9, -7.1]) expect(height(0, z)).toBeGreaterThan(8.8)
+  for (const x of [-52.9, -41.1]) expect(height(x, 12)).toBeGreaterThan(height(-47, 12) + .3)
+  expect(height(-40.9, -7.1)).toBeCloseTo(8.5, 1)
+})
+
 it.each([
   { release: 22.5, minHeight: 4, maxHeight: 8.5 },
   { release: 21, minHeight: 8.5, maxHeight: 8.6 },

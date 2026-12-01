@@ -1,10 +1,12 @@
 import {
   BackSide, Color, MeshBasicMaterial, Vector2, Vector3, Vector4, type MeshStandardMaterial,
 } from 'three'
+import { palette, style } from '../environment/palette'
 
 export const characterLooks = {
-  production: { keyAzimuth: -37, keyElevation: 38, rimAzimuth: 136, rimElevation: 32,
-    threshold: 0.16, fill: 0.42, softness: 0.045, rim: 0.40, specular: 0.50, outline: 0.65 },
+  production: { keyAzimuth: style.sun.azimuth, keyElevation: style.sun.elevation,
+    rimAzimuth: style.sun.azimuth, rimElevation: style.sun.elevation,
+    threshold: 0.18, fill: 0.38, softness: 0.027, rim: 0.75, specular: 0.50, outline: 0.65 },
   soft: { keyAzimuth: -30, keyElevation: 35, rimAzimuth: 136, rimElevation: 32,
     threshold: 0.07, fill: 0.63, softness: 0.09, rim: 0.24, specular: 0.35, outline: 0.55 },
   hard: { keyAzimuth: -68, keyElevation: 32, rimAzimuth: 116, rimElevation: 24,
@@ -14,7 +16,7 @@ export const characterLooks = {
 export type CharacterLook = { -readonly [K in keyof typeof characterLooks.production]: number }
 export type CharacterLookName = keyof typeof characterLooks
 
-const rimTint = { value: new Color(0xcee6f6) }
+const rimTint = { value: new Color(palette.rim) }
 const pilotLighting = {
   uActorKey: { value: new Vector3() },
   uActorRim: { value: new Vector3() },
@@ -45,15 +47,15 @@ export function setCharacterLook(look: CharacterLook) {
 setCharacterLook(characterLooks.production)
 
 const companionLighting = {
-  uActorKey: { value: new Vector3(-0.59, 0.74, 0.34).normalize() },
-  uActorRim: { value: new Vector3(0.66, 0.48, -0.57).normalize() },
-  uActorRimTint: { value: new Color(0xcef0ff) },
-  uActorBands: { value: new Vector4(0.18, 0.31, 0, 0.76) },
+  uActorKey: { value: new Vector3(...style.sun.direction) },
+  uActorRim: { value: new Vector3(...style.sun.direction) },
+  uActorRimTint: rimTint,
+  uActorBands: { value: new Vector4(0.19, 0.34, 0.012, 0.79) },
   uActorSpecular: { value: 0 },
 }
 
 const finishes = {
-  gear: { shadow: [0.24 / 0.31, 1, 0.48 / 0.31], base: [0.003, 0.006, 0.014],
+  gear: { shadow: [0.72, 0.91, 1.34], base: [0.003, 0.006, 0.014],
     light: [1.16, 1.10, 1.03], lift: [0.011, 0.011, 0.013], response: [0, 0, 1, 0.22], spec: [1, 0, 0] },
   skin: { shadow: [1.35, 0.93, 0.88], base: [0.023, 0.009, 0.008],
     light: [0.97, 0.94, 0.93], lift: [0.018, 0.012, 0.009], response: [-0.20, 0.13, 0.40, 0.18], spec: [0.98, 0.024, 0] },

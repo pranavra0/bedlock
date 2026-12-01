@@ -1,5 +1,5 @@
 import {
-  Box3, Group, LOD, Mesh, MeshStandardMaterial, Object3D, SkinnedMesh, Vector3, type BufferGeometry,
+  Box3, Group, LOD, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, SkinnedMesh, Vector3, type BufferGeometry,
 } from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
@@ -11,9 +11,9 @@ import { batchPaintedPanels } from './paint-batches'
 const loader = new GLTFLoader()
 const models = new Map<string, GLTF>()
 const filenames = ['pilot', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'capsule', 'credits', 'health',
-  'support', 'mech-george']
+  'support', 'mech-george', 'supply-dropship']
 const combatModels = new Set(['pilot', 'drone', 'mech-george', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher'])
-const sceneryModels = new Set(['support'])
+const sceneryRim = new Map([['support', 0.18], ['supply-dropship', 0.63]])
 
 const outlineMaterials = new Map<CelMaterial, ActorOutline>()
 const softenedHair = new WeakSet<BufferGeometry>()
@@ -78,8 +78,8 @@ function softenHairNormals(geometry: BufferGeometry) {
 export async function loadModels(names: readonly string[] = filenames) {
   await Promise.all(names.map(async name => {
     const asset = await loader.loadAsync(import.meta.env.BASE_URL + 'models/' + name + '.glb')
-    const finish = combatModels.has(name) ? 'gear' : sceneryModels.has(name) ? 0.18 : 1
-    const palette = new Map<MeshStandardMaterial, CelMaterial>()
+    const finish = combatModels.has(name) ? 'gear' : sceneryRim.get(name) ?? 1
+    const palette = new Map<MeshStandardMaterial, CelMaterial | MeshBasicMaterial>()
     const panels = new Map<'armor' | 'suit' | 'gear', Mesh<BufferGeometry, CelMaterial>[]>()
     asset.scene.traverse(node => {
       if (!(node instanceof Mesh)) return
@@ -88,6 +88,11 @@ export async function loadModels(names: readonly string[] = filenames) {
       const toon = (source: MeshStandardMaterial) => {
         let material = palette.get(source)
         if (!material) {
+          if (name === 'supply-dropship' && source.name === 'Dropship lights') {
+            material = new MeshBasicMaterial({ vertexColors: true, side: source.side })
+            palette.set(source, material)
+            return material
+          }
           const surface = name === 'pilot' ? pilotFinish(source) : finish
           const paint = source.color.clone()
           if (name === 'pilot') {

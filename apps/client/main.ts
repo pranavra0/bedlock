@@ -343,6 +343,7 @@ async function start() {
       input.pitch = arena.aimInput.pitch
       runner.resetCombatPose()
       field.update([], [], [], [], 0, 0, camera.view.quaternion)
+      field.deliveries([], 0, 0, 0)
     }
     hud.score(state.ranking, snapshot.operators, arena.id, state.result?.damage)
     hud.match(state, snapshot.credits)
@@ -575,7 +576,10 @@ async function start() {
     }
     opponents.update(remote, camera.view.quaternion, viewElapsed, groundAt)
     effects.update(elapsed, camera.view.quaternion, blend)
-    field.update(state?.pickups ?? [], state?.supplies ?? [], remote,
+    const fieldState = connection?.ffa
+    field.deliveries(fieldState?.deliveries ?? [], now,
+      review || connection?.isSolo && !simulate ? 0 : elapsed * (connection?.speed ?? 1), elapsed)
+    field.update(fieldState?.pickups ?? [], fieldState?.supplies ?? [], remote,
       arena.arsenal.projectiles, now, elapsed, camera.view.quaternion)
     const debugVisible = Boolean(connection?.isSolo && debug.checked && input.locked)
     element('bot-debug').hidden = !debugVisible

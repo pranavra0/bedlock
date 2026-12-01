@@ -43,6 +43,17 @@ export interface SupplyState {
   maxHealth: number
 }
 
+export const supplyFlight = { approach: 3.2, departure: 4.8 }
+
+export interface SupplyDelivery {
+  id: string
+  release: Vec3
+  approach: number
+  /** Seconds from capsule release, negative on approach. */
+  time: number
+  released: boolean
+}
+
 export interface Rank {
   id: string
   chips: number
@@ -69,6 +80,7 @@ export interface FfaState {
   ranking: Rank[]
   pickups: Loot[]
   supplies: SupplyState[]
+  deliveries: SupplyDelivery[]
   bots?: BotReport[]
 }
 

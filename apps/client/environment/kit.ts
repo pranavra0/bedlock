@@ -1,6 +1,6 @@
 import {
   BoxGeometry, BufferGeometry, Float32BufferAttribute, Matrix4, Mesh, MeshDepthMaterial, Quaternion, ShapeUtils, Vector2, Vector3,
-  type Object3D,
+  type BufferAttribute, type InterleavedBufferAttribute, type Object3D,
 } from 'three'
 import type { StageHull } from '../../../packages/shared/physics/stage'
 import { staticShadowLayer, surfaceAppearance, type EnvironmentMaterials, type Finish } from './materials'
@@ -14,9 +14,11 @@ class ArchitectureBatch {
   private readonly positions: number[] = []
   private readonly colors: number[] = []
   private readonly finishes: number[] = []
+  private readonly smoothNormals: { offset: number; values: number[] }[] = []
 
-  add(finish: Finish, positions: readonly number[]) {
+  add(finish: Finish, positions: readonly number[], normals?: number[]) {
     const { color, kind, rim } = surfaceAppearance(finish)
+    if (normals) this.smoothNormals.push({ offset: this.positions.length, values: normals })
     for (const position of positions) this.positions.push(position)
     for (let i = 0; i < positions.length; i += 3) {
       this.colors.push(color.r, color.g, color.b)
@@ -31,6 +33,8 @@ class ArchitectureBatch {
     geometry.setAttribute('color', new Float32BufferAttribute(this.colors, 3))
     geometry.setAttribute('finishStyle', new Float32BufferAttribute(this.finishes, 2))
     geometry.computeVertexNormals()
+    const normals = geometry.getAttribute('normal').array
+    for (const { offset, values } of this.smoothNormals) normals.set(values, offset)
     return geometry
   }
 }
@@ -103,12 +107,19 @@ export class EnvironmentKit {
     for (const position of positions) this.shadow.push(position)
   }
 
-  hull(finish: Finish, { faces, vertices }: StageHull) {
+  hull(finish: Finish, { faces, vertices }: Pick<StageHull, 'faces' | 'vertices'>, transform?: Matrix4,
+    normals?: BufferAttribute | InterleavedBufferAttribute) {
+    const point = new Vector3()
     const positions = faces.flatMap(index => {
       const { x, y, z } = vertices[index]
-      return [x, y, z]
+      return transform ? point.set(x, y, z).applyMatrix4(transform).toArray() : [x, y, z]
     })
-    this.arena.add(finish, positions)
+    const placedNormals = normals && faces.flatMap(index => {
+      point.fromBufferAttribute(normals, index)
+      if (transform) point.transformDirection(transform)
+      return point.toArray()
+    })
+    this.arena.add(finish, positions, placedNormals)
     this.shadow.push(...positions)
   }
 
@@ -149,6 +160,10 @@ export class EnvironmentKit {
 
 export class KitFrame {
   constructor(private readonly kit: EnvironmentKit, private readonly transform: Matrix4) {}
+
+  hull(finish: Finish, hull: Pick<StageHull, 'faces' | 'vertices'>, normals?: BufferAttribute | InterleavedBufferAttribute) {
+    this.kit.hull(finish, hull, this.transform, normals)
+  }
 
   stroke(path: readonly XYZ[], weight: number) {
     const points = path.map(point => new Vector3(...point).applyMatrix4(this.transform).toArray() as XYZ)
