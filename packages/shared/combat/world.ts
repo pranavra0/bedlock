@@ -1,16 +1,14 @@
 import { disposeMotor } from '../movement/motor'
-import { createDummy } from "./targets"
+import { createDummy, stepPracticeTargets, Dummy, type TargetDefinition } from './practice'
 import { advanceProjectiles } from './projectiles'
 import { clearBufferedInput, createPilot, type Pilot, type PilotOptions } from './combatant'
 import { movePilot, resolvePilot } from './motion'
 import { collectMelee, resolveMelee } from './weapons'
-import { stepPracticeTargets } from './practice'
 import type { ArenaInput, CombatEventRecord } from './combat-input'
 import type { StructureTarget } from './hitboxes'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import { createStage, type StageSolid } from '../physics/stage'
 import type { AbilityProjectile, BouncePad, EasyCastTarget, GravityField } from './abilities'
-import { Dummy, type TargetDefinition } from './targets'
 import type { MechProjectile, PilotProjectile } from './pilot'
 import type { Vec3 } from '../movement/math'
 

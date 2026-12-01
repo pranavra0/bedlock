@@ -1,4 +1,4 @@
-import { isDead } from "../combat/rules"
+import { isDead, clamp } from '../combat/rules'
 import type { CombatPose } from '../combat/hitboxes'
 import type { Pilot } from '../combat/combatant'
 import { vec, plus, scale, minus } from '../movement/math'
@@ -6,7 +6,6 @@ import type { Match } from './world'
 import { validateInput, validateShop, decodeInput, idleInput, MAX_REWIND_TICKS } from './protocol'
 import { canPlay } from './round'
 import { transact } from './loot'
-import { clamp } from '../combat/rules'
 
 const inputLimit = 12
 

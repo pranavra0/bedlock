@@ -1,5 +1,5 @@
 import { setSecondary } from '../../packages/shared/combat/weapons'
-import { stepPilot, disposeCombatWorld } from '../../packages/shared/combat/world'
+import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
 import { createMatch, disposeMatch, startSolo, stepMatch } from '../../packages/shared/match/world'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
 import { queueInput } from '../../packages/shared/match/commands'
@@ -13,7 +13,6 @@ import { pilotRangeSpawn, pilotRangeTargets, yardBoxes } from '../../packages/co
 import { ffaRules } from '../../packages/shared/match/ffa'
 import { encodeInput } from '../../packages/shared/match/protocol'
 import { vec } from '../../packages/shared/movement/math'
-import { createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
 
 beforeAll(async () => { await RAPIER.init() })
 

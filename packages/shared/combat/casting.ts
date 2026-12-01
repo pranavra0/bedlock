@@ -1,8 +1,9 @@
+import { stageSurface, cut, hasClearPath, canPlace, groundPosition } from '../physics/stage'
 import { displacementDistance } from '../movement/motor'
 import { plungeLanding, startPlunge } from '../movement/locomotion'
-import { dummyStrikeOrigin, pushDummy } from "./targets"
-import { aimPose } from "./aim"
-import { isDead } from "./rules"
+import { dummyStrikeOrigin, pushDummy, practiceEasyCastTargets } from './practice'
+import { aimPose, directionOf, type AimInput, validateAim } from './aim'
+import { isDead, seconds, ticks } from './rules'
 import { projectilesFor } from './world'
 import { allowDamage } from '../match/round'
 import { type Pilot, chestPoint, emitCombat, otherPilots } from './combatant'
@@ -16,19 +17,13 @@ import {
   type KnockdownMark,
   type ProjectileAbility,
 } from './abilities'
-import { directionOf, type AimInput, validateAim } from './aim'
 import { plus, scale, type Vec3, length, minus, dot, unit, reject, vec, flat } from '../movement/math'
 import { pilotAbilities, type Ability, isAbilitySlot, type AbilityOfKind } from '../../content/abilities/pilot'
-import { seconds, ticks } from './rules'
 import type { CombatEvent, CombatInput } from './combat-input'
 import { traceShot, combatTargets, canAffect, areaTargetPoint, abilityImpulse } from './hitboxes'
-import { cut, visible, canPlace, groundPosition } from './terrain'
-import { practiceEasyCastTargets } from './practice'
-import { knockdownAvailableAt, receiveImpulse } from './status'
+import { knockdownAvailableAt, receiveImpulse } from './motion'
 import { projectileWall, abilityShapes, projectileTerrain } from './projectiles'
 import { bankStep, bounce } from './trajectory'
-import RAPIER from '@dimforge/rapier3d-compat'
-import { terrainQueries } from '../physics/stage'
 import { attacksBlocked } from './weapons'
 import { launchTuning, acceptLaunch } from './recovery'
 import { applyDamage } from './damage'
@@ -76,7 +71,7 @@ function targetSolution(entity: Pilot, candidates: readonly EasyCastTarget[], ai
     const alignment = dot(unit(minus(target.point, origin)), direction)
     const angle = halfAngle + (requestedId !== undefined ? 0.045 : 0)
     if (alignment < Math.cos(angle)) continue
-    const reason = distance > range ? 'Out of range' : !visible(entity, from, target.point) || !visible(entity, origin, target.point)
+    const reason = distance > range ? 'Out of range' : !hasClearPath(entity.world.terrain, from, target.point) || !hasClearPath(entity.world.terrain, origin, target.point)
       ? 'Blocked by cover' : target.availableAt > entity.world.tick ? 'Target recovering' : undefined
     const score = alignment - 0.025 * distance / range - (reason ? 1 : 0)
     if (score <= bestScore) continue
@@ -175,8 +170,7 @@ export function solveCast(entity: Pilot, ability: Ability, aim: AimInput = entit
       break
     case 'pad': {
       result.direction = abilityAim(entity, definition.range, aim, from, false)
-      const hit = entity.world.terrain.castRayAndGetNormal(new RAPIER.Ray(from, result.direction), definition.range, true,
-        undefined, terrainQueries, entity.movement.physics.collider)
+      const hit = stageSurface(entity.world.terrain, from, result.direction, definition.range)
       result.to = plus(from, scale(result.direction, hit?.timeOfImpact ?? definition.range))
       result.radius = definition.radius
       if (!hit) result.reason = 'No placement surface'
@@ -191,13 +185,12 @@ export function solveCast(entity: Pilot, ability: Ability, aim: AimInput = entit
     }
     case 'field': {
       result.direction = abilityAim(entity, definition.range, aim, from, false)
-      const hit = entity.world.terrain.castRayAndGetNormal(new RAPIER.Ray(from, result.direction), definition.range, true,
-        undefined, terrainQueries, entity.movement.physics.collider)
+      const hit = stageSurface(entity.world.terrain, from, result.direction, definition.range)
       const distance = hit?.timeOfImpact ?? definition.range
       result.to = plus(from, scale(result.direction, distance))
       if (hit) result.to = plus(result.to, scale(hit.normal, 0.12))
       result.radius = definition.radius
-      if (distance < 0.45 || !canPlace(entity, result.to, 0.06)) result.reason = 'Blocked by cover'
+      if (distance < 0.45 || !canPlace(entity.world.terrain, result.to, 0.06)) result.reason = 'Blocked by cover'
       break
     }
     case 'dash': {
@@ -235,7 +228,7 @@ export function resolveAbilities(entity: Pilot, input: CombatInput) {
   if (rail) {
     if (entity.world.tick <= rail.lockAt) Object.assign(rail, railLane(entity, entity.aim.input))
     if (entity.world.tick >= rail.at) {
-      if (visible(entity, chestPoint(entity), rail.from)) launchAbility(entity, 'rail', rail.from, rail.direction)
+      if (hasClearPath(entity.world.terrain, chestPoint(entity), rail.from)) launchAbility(entity, 'rail', rail.from, rail.direction)
       else {
         state.stats.terrain++
         state.stats.misses++
@@ -316,7 +309,7 @@ export function advanceMark(entity: Pilot) {
   const { knockdown } = pilotAbilities
   const pending = (mark: KnockdownMark, source: Pilot, point: Vec3) => {
     if (isDead(source.vitals) || source.life.revision !== mark.revision) return false
-    const exposed = visible(source, chestPoint(source), point)
+    const exposed = hasClearPath(source.world.terrain, chestPoint(source), point)
     if (exposed) mark.hiddenSince = undefined
     else {
       mark.hiddenSince ??= entity.world.tick
@@ -348,7 +341,7 @@ export function advanceMark(entity: Pilot) {
     } else if (entity.world.tick >= mark.at) {
       dummy.mark = undefined
       dummy.knockedDownUntil = entity.world.tick + ticks(launchTuning.resistance)
-      const airborne = !groundPosition(entity, dummy.position, 0.5)
+      const airborne = !groundPosition(entity.world.terrain, dummy.position, 0.5)
       dummy.velocity = scale(flat(dummy.velocity), 0.22)
       if (airborne) pushDummy(dummy, vec(0, -knockdown.strength))
       entity.abilities.stats.hits++
@@ -396,7 +389,7 @@ function abilityArea(entity: Pilot, ability: AbilityOfKind<'impulse' | 'plunge'>
     const center = areaTargetPoint(target, point)
     const offset = minus(center, point)
     const distance = length(offset)
-    if (distance > radius || !visible(entity, point, center)) continue
+    if (distance > radius || !hasClearPath(entity.world.terrain, point, center)) continue
     if (kind === 'impulse' && (!direction || dot(unit(offset), direction) < Math.cos(definition.halfAngle)
       || target.structure)) continue
     hits++

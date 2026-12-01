@@ -1,4 +1,4 @@
-import type { TargetDefinition } from '../../shared/combat/targets'
+import type { TargetDefinition } from '../../shared/combat/practice'
 import { length, minus, vec, type Vec3 } from '../../shared/movement/math'
 import type { StageBox } from '../../shared/physics/stage'
 

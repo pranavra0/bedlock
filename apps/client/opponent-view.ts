@@ -1,25 +1,23 @@
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import { CircleGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry, type Quaternion, type Scene } from 'three'
-import { facingOf } from '../../packages/shared/combat/aim'
-import { vec, type Vec3 } from '../../packages/shared/movement/math'
+import type { Vec3 } from '../../packages/shared/movement/math'
 import type { OperatorState } from '../../packages/shared/match/protocol'
 import { pilots } from './pilots'
-import { Runner } from './rendering'
-import { MechView } from './mech-view'
+import { PilotView } from './pilot-view'
 
 const glyph = new CircleGeometry(0.105, 4)
 const rail = new PlaneGeometry(0.48, 0.046)
 const backing = new MeshBasicMaterial({ color: 0x303638, polygonOffset: true, polygonOffsetFactor: 1 })
 
 class OpponentView {
-  readonly runner: Runner
+  private readonly pilot: PilotView
+  private role: OperatorState['role'] = 'pilot'
   private readonly marker = new Group()
   private readonly health: Mesh<PlaneGeometry, MeshBasicMaterial>
   private revision?: number
-  mech?: MechView
 
-  constructor(private readonly scene: Scene, color: number) {
-    this.runner = new Runner(scene)
+  constructor(scene: Scene, color: number) {
+    this.pilot = new PilotView(scene)
     const signal = new MeshBasicMaterial({ color })
     const border = new Mesh(glyph, backing)
     border.scale.setScalar(1.23)
@@ -31,27 +29,20 @@ class OpponentView {
     scene.add(this.marker)
   }
 
-  update(operator: OperatorState, rotation: Quaternion, elapsed: number, ground?: Vec3) {
-    const { position, aim, height, health, maxHealth, revision } = operator
-    const alive = health > 0
-    const face = facingOf(aim.yaw)
-    const direction = vec(face.x * Math.cos(aim.pitch), Math.sin(aim.pitch), face.z * Math.cos(aim.pitch))
+  event(event: CombatEvent) {
+    this.pilot.attack(event, this.role)
+    if (event.type === 'impact') this.pilot.hurt()
+  }
+
+  update(operator: OperatorState, rotation: Quaternion, elapsed: number, groundAt: (position: Vec3) => Vec3 | undefined) {
+    const { position, height, health, maxHealth, revision, role } = operator
     if (this.revision !== revision) {
       this.revision = revision
-      this.runner.resetCombatPose()
+      this.pilot.resetPose()
     }
-    if (operator.role === 'mech') {
-      this.runner.visible(false)
-      this.mech ??= new MechView(this.scene)
-      this.mech.update(operator, elapsed)
-    } else {
-      this.mech?.dispose()
-      this.mech = undefined
-      this.runner.visible(true)
-      this.runner.setWeapon(operator.weapon)
-      this.runner.update(position, operator, aim.yaw, direction, elapsed, alive, operator.reloading, operator.charging, ground)
-    }
-    this.marker.visible = alive
+    this.role = role
+    this.pilot.update(operator, elapsed, groundAt)
+    this.marker.visible = health > 0
     this.marker.position.set(position.x, position.y + height + 0.33, position.z)
     this.marker.quaternion.copy(rotation)
     const fraction = health / maxHealth
@@ -60,8 +51,7 @@ class OpponentView {
   }
 
   dispose() {
-    this.runner.dispose()
-    this.mech?.dispose()
+    this.pilot.dispose()
     this.marker.removeFromParent()
     this.health.material.dispose()
   }
@@ -73,15 +63,8 @@ export class OpponentViews {
   constructor(private readonly scene: Scene) {}
 
   event(id: string, event: CombatEvent) {
-    const view = this.players.get(id)
-    const runner = view?.runner
-    if (view?.mech && event.type === 'shot') view.mech.event('shot')
-    if (view?.mech && event.type === 'melee') view.mech.event('melee')
-    if (event.type === 'shot') runner?.fire()
-    if (event.type === 'melee') runner?.melee(event.heavy)
-    if (event.type === 'impact') runner?.hurt()
+    this.players.get(id)?.event(event)
   }
-
 
   update(operators: readonly OperatorState[], rotation: Quaternion, elapsed: number,
     groundAt: (position: Vec3) => Vec3 | undefined) {
@@ -96,7 +79,7 @@ export class OpponentViews {
         view = new OpponentView(this.scene, pilots[operator.seat].color)
         this.players.set(operator.id, view)
       }
-      view.update(operator, rotation, elapsed, operator.grounded ? operator.position : groundAt(operator.position))
+      view.update(operator, rotation, elapsed, groundAt)
     }
   }
 }

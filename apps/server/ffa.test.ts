@@ -1,8 +1,7 @@
-import { stepPilot, disposeCombatWorld } from '../../packages/shared/combat/world'
+import { stepPilot, disposeCombatWorld, projectilesFor, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
 import { impulseMovement, resetMovement } from '../../packages/shared/movement/motor'
-import { aimPose } from "../../packages/shared/combat/aim"
-import { isDead } from "../../packages/shared/combat/rules"
-import { projectilesFor } from '../../packages/shared/combat/world'
+import { aimPose } from '../../packages/shared/combat/aim'
+import { isDead } from '../../packages/shared/combat/rules'
 import { disposeMatch, joinMatch, leaveMatch, startSolo, stepMatch, createMatch } from '../../packages/shared/match/world'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
 import { queueInput, queuePurchase } from '../../packages/shared/match/commands'
@@ -10,14 +9,13 @@ import { setReady } from '../../packages/shared/match/round'
 import { abilityRemaining, equipAbility } from '../../packages/shared/combat/casting'
 import { environmentDamage } from '../../packages/shared/combat/damage'
 import { equipSecondary, setSecondary } from '../../packages/shared/combat/weapons'
-import { knockdownAvailableAt, propulsionScale } from '../../packages/shared/combat/status'
+import { knockdownAvailableAt, propulsionScale } from '../../packages/shared/combat/motion'
 import { restorePilot, snapshotPilot } from '../../packages/shared/combat/combat-snapshot'
 import type { ArenaInput } from '../../packages/shared/combat/combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { sluiceSolids } from '../../packages/content/maps/sluice'
 import { abilityIds, pilotAbilities } from '../../packages/content/abilities/pilot'
-import { createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
 import { ffaRules } from '../../packages/shared/match/ffa'
 import { minus, plus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { decodeInput, encodeInput, MAX_REWIND_TICKS } from '../../packages/shared/match/protocol'
@@ -315,7 +313,6 @@ it('breaks exact ties reproducibly and replaces a disconnected nominee during se
   leaveMatch(a, first[0].id)
   expect(a.self(first[1].id).ffa.candidate).toBe(first[1].id)
 })
-
 
 it('acknowledges only simulated commands and replays the same pilot snapshots client-side', () => {
   const session = match({ supplyInterval: 1000 })

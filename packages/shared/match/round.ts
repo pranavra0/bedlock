@@ -1,6 +1,6 @@
 import { resetMovement } from '../movement/motor'
-import { isDead, resetVitals, resizeVitals } from "../combat/rules"
-import { projectilesFor } from '../combat/world'
+import { isDead, resetVitals, resizeVitals, ticks } from '../combat/rules'
+import { projectilesFor, removePilot, type CombatWorld } from '../combat/world'
 import { type Match, joinMatch, isMatch } from './world'
 import { beginBoss, finishBoss, driveBossBots, resolveBossAttacks, assaultSpawn } from './boss'
 import { advanceSupplies, supplyStates, collectLoot, streakPayout, distance } from './loot'
@@ -9,12 +9,10 @@ import { queuePurchase, queueInput } from './commands'
 import { encodeInput } from './protocol'
 import { sluiceContains, mechSpawn, sluiceSeats } from '../../content/maps/sluice'
 import type { Rank } from './ffa'
-import { removePilot, type CombatWorld } from '../combat/world'
-import { ticks } from '../combat/rules'
 import { seededRandom } from './random'
 import { resetForPhase, setRole, setAim } from '../combat/combatant'
 import { plus, vec } from '../movement/math'
-import { hasClearPath } from '../combat/terrain'
+import { hasClearPath } from '../physics/stage'
 
 export function setReady(match: Match, id: string, ready: boolean) {
   if (match.solo || !match.pilots.has(id) || match.status !== 'lobby' && match.status !== 'finished') return
@@ -163,7 +161,7 @@ export function respawnSite(match: Match, id: string) {
     const score = rivals.reduce((min, arena) => {
       const point = plus(arena.movement.position, vec(0, 1.25))
       const aimDistance = distance(point, eye)
-      const concealed = !hasClearPath(self, point, eye)
+      const concealed = !hasClearPath(self.world.terrain, point, eye)
       const rocket = projectilesFor(arena).launcher.some(projectile => distance(projectile.position, eye) < 5)
       return Math.min(min, aimDistance + (concealed && aimDistance > 5 ? 45 : 0) - (rocket ? 120 : 0))
     }, 200)

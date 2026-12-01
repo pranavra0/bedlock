@@ -1,4 +1,4 @@
-import { createVitals, healVitals, isDead, resizeVitals } from "../combat/rules"
+import { createVitals, healVitals, isDead, resizeVitals, type Damage, ticks, seconds } from '../combat/rules'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { vec, type Vec3, length, minus, plus } from '../movement/math'
 import type { Match, Operator } from './world'
@@ -7,11 +7,10 @@ import { coreAbilityIds, pilotAbilities, abilityIds } from '../../content/abilit
 import { pilotWeapons, secondaryWeapons } from '../../content/weapons/pilot'
 import { setSecondary, equipSecondary } from '../combat/weapons'
 import { equipAbility } from '../combat/casting'
-import { type Damage, ticks, seconds } from '../combat/rules'
 import { finishBoss } from './boss'
 import { type LootContents, type ProgressEvent, supplyFlight } from './ffa'
 import { sluiceSeats, sluiceContains, sluiceSupplies } from '../../content/maps/sluice'
-import { groundPosition, canPlace, hasClearPath, hasClearSweep } from '../combat/terrain'
+import { groundPosition, canPlace, hasClearPath, sweepStage } from '../physics/stage'
 
 const capsuleShape = new RAPIER.Ball(0.66)
 
@@ -78,8 +77,8 @@ export function scatter(match: Match, arena: Operator, at: Vec3, contents: LootC
   }
   for (const probe of attempts) {
     if (!sluiceContains(probe)) continue
-    const position = groundPosition(arena, probe, 44)
-    if (!position || !canPlace(arena, position, 0.1)) continue
+    const position = groundPosition(arena.world.terrain, probe, 44)
+    if (!position || !canPlace(arena.world.terrain, position, 0.1)) continue
     const id = ++match.nextId
     match.loot.set(id, { id, position, ...contents, owner, expires: match.tick + ticks(match.rules.lootLifetime),
       lockedUntil: match.tick + ticks(match.rules.pickupGrace) })
@@ -101,7 +100,7 @@ export function collectLoot(match: Match) {
       const at = arena.movement.position
       if (isDead(arena.vitals) || pickup.owner === arena.id && match.tick < pickup.lockedUntil
         || distance(at, pickup.position) > match.rules.pickupRadius
-        || !hasClearPath(arena, plus(at, vec(0, 0.5)), pickup.position)) continue
+        || !hasClearPath(arena.world.terrain, plus(at, vec(0, 0.5)), pickup.position)) continue
       const state = arena.progress
       if (pickup.kind === 'weapon') {
         if (!equipSecondary(arena, pickup.weapon)) continue
@@ -179,11 +178,11 @@ function dispatchSupply(match: Match, releaseAt: number, tick: number) {
   const offset = Math.floor(match.random() * sluiceSupplies.length)
   for (let index = 0; index < sluiceSupplies.length; index++) {
     const site = sluiceSupplies[(offset + index) % sluiceSupplies.length]
-    const ground = groundPosition(arena, site, 1)
+    const ground = groundPosition(arena.world.terrain, site, 1)
     if (!ground || supplyOverlapsPilot(match, ground, 4, 1, match.rules.supplyHeight + 2)
       || [...match.structures.values()].some(supply => distance(supply.ground, ground) < 6)) continue
     const center = plus(ground, capsuleCenter)
-    if (!hasClearSweep(arena, center, vec(0, 1), match.rules.supplyHeight, capsuleShape)) continue
+    if (sweepStage(match.terrain, center, vec(0, 1), capsuleShape, match.rules.supplyHeight)) continue
     match.deliveries.push({ id: 'capsule-' + ++match.nextId, ground,
       release: plus(ground, vec(0, match.rules.supplyHeight)), releaseAt, approach: seconds(releaseAt - tick),
       released: false })

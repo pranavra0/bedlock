@@ -1,4 +1,4 @@
-import { resizeVitals } from "../combat/rules"
+import { resizeVitals } from '../combat/rules'
 import { type Pilot, createPilot } from '../combat/combatant'
 import { BotBrain, createBot } from './bot'
 import { type InputCommand, type ShopRequest, type ShopReply, decodeInput, SPAWN_PITCH, idleInput, encodeInput } from './protocol'
