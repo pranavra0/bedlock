@@ -66,15 +66,3 @@ export function freshAbilities(defensiveStarter = false): AbilityState {
   return { slots: ['kickback', defensiveStarter ? 'mirror' : 'meteor', null, null], readyAt: {},
     projectileSequence: 0, padReadyAt: {}, mirrorUntil: 0, knockedDownUntil: 0, warps: 0, stats: freshCastStats() }
 }
-
-export function copyAbilities(state: AbilityState): AbilityState {
-  return { ...state, slots: [...state.slots], readyAt: { ...state.readyAt },
-    padReadyAt: { ...state.padReadyAt },
-    pad: state.pad && { ...state.pad, point: { ...state.pad.point }, direction: { ...state.pad.direction }, normal: { ...state.pad.normal } },
-    field: state.field && { ...state.field, point: { ...state.field.point } },
-    rail: state.rail && { ...state.rail, from: { ...state.rail.from }, direction: { ...state.rail.direction } },
-    dash: state.dash && { ...state.dash, direction: { ...state.dash.direction } },
-    mark: state.mark && { ...state.mark }, landing: state.landing && { ...state.landing },
-    stats: { ...state.stats, casts: { ...state.stats.casts }, acquired: { ...state.stats.acquired } }, rejection: state.rejection && { ...state.rejection },
-  }
-}

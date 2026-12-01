@@ -55,7 +55,7 @@ function placeAt(id: string, position: ReturnType<typeof vec>) {
 
 function directionFor(id: string, point: ReturnType<typeof vec>) {
   const arena = testRound.pilots.get(id)!
-  const { origin } = aimPose(arena.aim.rig, arena.movement, arena.movement.position, arena.aim.input, arena.aim.recoil)
+  const { origin } = aimPose(arena.state.aimRig, arena.movement, arena.movement.position, arena.state.aim, arena.state.recoil)
   return unit(minus(point, origin))
 }
 
@@ -409,7 +409,7 @@ try {
   if ((await page.locator('#pilot-weapon').innerText()).includes(' · E ')) {
     await page.keyboard.press('g')
     await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent === 'Rifle')
-    await until(() => !testRound.pilots.get(browserId)!.weapon.arsenal.secondary)
+    await until(() => !testRound.pilots.get(browserId)!.state.arsenal.secondary)
     placeAt(browserId, plus(chip.position, vec(0, 0.018, 6)))
   }
   environmentDamage(testRound.pilots.get(browserId)!, 'fall', 250)

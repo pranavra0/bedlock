@@ -22,7 +22,7 @@ export function setPracticeAbility(entity: Pilot, slot: number, ability: Ability
 }
 
 export function resetRange(entity: Pilot) {
-  entity.life.kills = entity.life.deaths = entity.weapon.shots = 0
+  entity.state.kills = entity.state.deaths = entity.state.shots = 0
   for (const target of entity.world.dummies.values()) resetDummy(target, entity.world.tick)
   entity.projectiles.length = 0
   clearAbilityEffects(entity)
@@ -106,7 +106,7 @@ function sparringLunge(entity: Pilot, target: Dummy, chest: Vec3, delta: Vec3) {
     emitCombat(entity, { type: 'melee', from: origin, to: plus(origin, scale(direction, reach)), heavy: true, source: target.id })
   }
   const offset = minus(chest, origin)
-  if (entity.life.protectedUntil > tick || length(offset) > swordTuning.heavyReach
+  if (entity.state.spawnProtectedUntil > tick || length(offset) > swordTuning.heavyReach
     || dot(direction, unit(offset)) < Math.cos(swordTuning.halfArc) || !hasClearPath(terrain, origin, chest)) return
   finish()
   if (canParry(entity)) {

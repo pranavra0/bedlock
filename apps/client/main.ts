@@ -231,7 +231,7 @@ async function start() {
   const readyCast = () => !isDead(arena.vitals) && arena.role === 'pilot'
     && (practice || connection?.ffa?.status === 'live' || connection?.ffa?.status === 'boss')
   const updateCastContext = () => input.updateCastContext(
-    `${arena.life.revision}/${arena.role}/${readyCast()}/${connection?.ffa?.status}/${arena.abilities.slots.join('/')}`)
+    `${arena.state.revision}/${arena.role}/${readyCast()}/${connection?.ffa?.status}/${arena.abilities.slots.join('/')}`)
   const lockCandidates = (actors: readonly OperatorState[]): EasyCastTarget[] => [
     ...practiceEasyCastTargets(arena),
     ...actors.filter(actor => actor.id !== arena.id && actor.health > 0
@@ -259,7 +259,7 @@ async function start() {
     if (own && (event.type === 'death' || event.type === 'respawn')) updateCastContext()
     if (own && event.type === 'respawn') {
       deathKiller = undefined
-      input.yaw = arena.aim.input.yaw
+      input.yaw = arena.state.aim.yaw
       input.pitch = arena.spawn.pitch
       previous.copy(arena.movement.position)
       current.copy(previous)
@@ -290,8 +290,8 @@ async function start() {
     arena = next
     const online = Boolean(connection && !connection.isSolo)
     input.clear()
-    input.yaw = next.aim.input.yaw
-    input.pitch = next.aim.input.pitch
+    input.yaw = next.state.aim.yaw
+    input.pitch = next.state.aim.pitch
     opponents.update([], next.world.tick, camera.view.quaternion, 0, groundAt)
     field.update([], [], [], 0, 0, camera.view.quaternion)
     showRoutes = watching = entered = false
@@ -320,7 +320,7 @@ async function start() {
     join.hidden = practiceButton.hidden = practiceBattle.hidden = Boolean(connection) || practice
     element('practice-side-label').hidden = Boolean(connection) || practice
     reset.hidden = element('practice-drill-control').hidden = element('practice-sparring-control').hidden = element('practice-weapon').hidden = element('practice-abilities').hidden = element('pilot-tuning').hidden = !practice
-    practiceWeapon.value = next.weapon.arsenal.secondary?.weapon ?? ''
+    practiceWeapon.value = next.state.arsenal.secondary?.weapon ?? ''
     practiceAbilities.forEach((select, index) => { select.value = next.abilities.slots[index] ?? '' })
     restart.hidden = !connection?.isSolo
     leave.hidden = !connection && !practice
@@ -381,8 +381,8 @@ async function start() {
     if (round !== state.round) {
       round = state.round
       followed = undefined
-      input.yaw = arena.aim.input.yaw
-      input.pitch = arena.aim.input.pitch
+      input.yaw = arena.state.aim.yaw
+      input.pitch = arena.state.aim.pitch
       ownView.resetPose()
       field.update([], [], [], 0, 0, camera.view.quaternion)
       field.deliveries([], 0, 0, 0)
@@ -390,8 +390,8 @@ async function start() {
     hud.score(state.ranking, snapshot.operators, arena.id, state.result?.damage)
     hud.match(state, snapshot.credits)
     if (debug.checked && state.bots) botTable(state.bots)
-    deathKiller = arena.life.killer === 'fall' ? 'Fall' : arena.life.killer === arena.id ? 'Self damage'
-      : arena.life.killer ? playerLabel(arena.life.killer) ?? 'Opponent' : undefined
+    deathKiller = arena.state.killer === 'fall' ? 'Fall' : arena.state.killer === arena.id ? 'Self damage'
+      : arena.state.killer ? playerLabel(arena.state.killer) ?? 'Opponent' : undefined
     for (const event of snapshot.progression) {
       field.event(event)
       audio.progression(event, spectating?.position ?? arena.movement.position, input.facing())
@@ -655,7 +655,7 @@ async function start() {
     const target = candidates.find(player => player.id === followed) ?? candidates[0]
     followed = target?.id
     spectating = target && (remote.find(player => player.id === target.id && player.health > 0) ?? target)
-    const weapon = activeSlot(arena.weapon.arsenal).weapon
+    const weapon = activeSlot(arena.state.arsenal).weapon
     const aim = camera.update(rendered, arena, input, elapsed, weapon)
     if (spectating) camera.spectate(spectating, arena, elapsed)
     let viewElapsed = elapsed

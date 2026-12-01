@@ -151,7 +151,7 @@ export class MatchConnection {
     const canStep = this.ffa?.status === 'live' || this.ffa?.status === 'boss'
     if (!this.arena || !canStep || this.local && this.local.status !== 'live' && this.local.status !== 'boss') return
     if (!isDead(this.arena.vitals)) {
-      const command = encodeInput(++this.sequence, this.operators.length > 1 ? this.viewTick : 0, input, active, this.arena.life.revision)
+      const command = encodeInput(++this.sequence, this.operators.length > 1 ? this.viewTick : 0, input, active, this.arena.state.revision)
       this.pending.push(command)
       if (this.pending.length > 120) this.pending.shift()
       if (this.local) queueInput(this.local, this.id, command)
@@ -171,7 +171,7 @@ export class MatchConnection {
 
   shop(item: ShopItem): Promise<boolean> {
     if (!this.arena || !isDead(this.arena.vitals) || this.ffa?.status !== 'live') return Promise.resolve(false)
-    const request = { id: ++this.shopSequence, ...item, revision: this.arena.life.revision }
+    const request = { id: ++this.shopSequence, ...item, revision: this.arena.state.revision }
     if (this.local && !queuePurchase(this.local, this.id, request)) return Promise.resolve(false)
     return new Promise(resolve => {
       const timeout = window.setTimeout(() => this.shops.get(request.id)?.(false), 3000)
@@ -270,7 +270,7 @@ export class MatchConnection {
         : undefined,
     }))
     const before = this.arena.movement.position
-    const revision = this.arena.life.revision
+    const revision = this.arena.state.revision
     const warps = this.arena.abilities.warps
     restorePilot(this.arena, snapshot.self)
     while (this.pending.length && this.pending[0].sequence <= snapshot.ack) this.pending.shift()
@@ -278,12 +278,12 @@ export class MatchConnection {
     const round = this.ffa
     if ((round.status === 'live' || round.status === 'boss') && !isDead(this.arena.vitals)) {
       for (const command of this.pending) {
-        if (command.revision === this.arena.life.revision) this.predict(command)
+        if (command.revision === this.arena.state.revision) this.predict(command)
       }
     }
     this.replaying = false
     const difference = minus(before, this.arena.movement.position)
-    const snapped = starting || roundChanged || revision !== this.arena.life.revision
+    const snapped = starting || roundChanged || revision !== this.arena.state.revision
       || warps !== this.arena.abilities.warps || length(difference) > 2
     if (snapped) this.correction.set(0, 0, 0)
     else this.correction.add(difference).clampLength(0, 1)

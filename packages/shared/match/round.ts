@@ -40,10 +40,10 @@ export function prepareRoundTick(match: Match, tick: number) {
     if (!bot) continue
     if (isDead(arena.vitals)) {
       const item = choosePurchase(bot, arena, arena.progress.credits)
-      if (item) queuePurchase(match, id, { id: lastShop + 1, ...item, revision: arena.life.revision })
+      if (item) queuePurchase(match, id, { id: lastShop + 1, ...item, revision: arena.state.revision })
       continue
     }
-    queueInput(match, id, encodeInput(lastSequence + 1, 0, botCommand(bot, arena, tick, rivals, pickups, supplies, arena.progress.chips < match.rules.chipCap), true, arena.life.revision))
+    queueInput(match, id, encodeInput(lastSequence + 1, 0, botCommand(bot, arena, tick, rivals, pickups, supplies, arena.progress.chips < match.rules.chipCap), true, arena.state.revision))
   }
 }
 
@@ -67,11 +67,11 @@ export function ranking(match: Match): Rank[] {
   return [...match.pilots.values()].sort((a, b) => {
     const left = a.progress
     const right = b.progress
-    return right.chips - left.chips || b.life.kills - a.life.kills || a.life.deaths - b.life.deaths
+    return right.chips - left.chips || b.state.kills - a.state.kills || a.state.deaths - b.state.deaths
       || match.tieOrder.indexOf(a.seat) - match.tieOrder.indexOf(b.seat)
   }).map(arena => {
     const { chips, streak } = arena.progress
-    return { id: arena.id, chips, kills: arena.life.kills, deaths: arena.life.deaths, streak, bounty: streak >= match.rules.bountyThreshold ? streakPayout(match, streak) : 0 }
+    return { id: arena.id, chips, kills: arena.state.kills, deaths: arena.state.deaths, streak, bounty: streak >= match.rules.bountyThreshold ? streakPayout(match, streak) : 0 }
   })
 }
 
@@ -124,7 +124,7 @@ export function select(match: Match) {
   chooseCandidate(match)
   const candidate = match.candidate && match.pilots.get(match.candidate)
   if (!candidate) return
-  if (candidate.role !== 'mech') candidate.life.revision++
+  if (candidate.role !== 'mech') candidate.state.revision++
   deployMech(match, candidate)
 }
 

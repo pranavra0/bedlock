@@ -29,7 +29,7 @@ import { applyDamage } from './damage'
 export function mirrorBarrier(entity: Pilot): MirrorBarrier | undefined {
   const until = entity.abilities.mirrorUntil
   if (isDead(entity.vitals) || entity.world.tick >= until) return
-  const direction = directionOf(entity.aim.input.yaw, entity.aim.input.pitch)
+  const direction = directionOf(entity.state.aim.yaw, entity.state.aim.pitch)
   return { until, direction, point: plus(chestPoint(entity), scale(direction, pilotAbilities.mirror.offset)) }
 }
 
@@ -51,7 +51,7 @@ export function abilityCue(entity: Pilot, ability: Ability, cue: Extract<CombatE
 }
 
 function abilityAim(entity: Pilot, range: number, aim: AimInput, from: Vec3, aimAtTarget: boolean) {
-  const { origin, direction } = aimPose(entity.aim.rig, entity.movement, entity.movement.position, aim, 0)
+  const { origin, direction } = aimPose(entity.state.aimRig, entity.movement, entity.movement.position, aim, 0)
   const point = traceShot(entity, origin, direction, range + length(minus(origin, from)), aimAtTarget ? combatTargets(entity) : []).point
   const offset = minus(point, from)
   return dot(offset, direction) > cut ? unit(offset) : direction
@@ -60,7 +60,7 @@ function abilityAim(entity: Pilot, range: number, aim: AimInput, from: Vec3, aim
 function targetSolution(entity: Pilot, candidates: readonly EasyCastTarget[], aim: AimInput, requestedId?: string) {
   const { range, halfAngle } = pilotAbilities.knockdown
   const from = chestPoint(entity)
-  const { origin, direction } = aimPose(entity.aim.rig, entity.movement, entity.movement.position, aim, 0)
+  const { origin, direction } = aimPose(entity.state.aimRig, entity.movement, entity.movement.position, aim, 0)
   let best: { target: EasyCastTarget; reason?: CastRejection } | undefined
   let bestScore = -Infinity
   for (const target of candidates) {
@@ -133,7 +133,7 @@ function bankPath(entity: Pilot, from: Vec3, direction: Vec3) {
   return { to: position, path, bouncePoint, blocked }
 }
 
-export function solveCast(entity: Pilot, ability: Ability, aim: AimInput = entity.aim.input, candidates?: readonly EasyCastTarget[], requestedId?: string): CastSolution {
+export function solveCast(entity: Pilot, ability: Ability, aim: AimInput = entity.state.aim, candidates?: readonly EasyCastTarget[], requestedId?: string): CastSolution {
   aim = validateAim(aim)
   const m = entity.movement
   const from = chestPoint(entity)
@@ -218,7 +218,7 @@ export function resolveAbilities(entity: Pilot, input: CombatInput) {
   }
   const rail = state.rail
   if (rail) {
-    if (entity.world.tick <= rail.lockAt) Object.assign(rail, railLane(entity, entity.aim.input))
+    if (entity.world.tick <= rail.lockAt) Object.assign(rail, railLane(entity, entity.state.aim))
     if (entity.world.tick >= rail.at) {
       if (hasClearPath(entity.world.terrain, chestPoint(entity), rail.from)) launchAbility(entity, 'rail', rail.from, rail.direction)
       else {
@@ -232,7 +232,7 @@ export function resolveAbilities(entity: Pilot, input: CombatInput) {
   if (!isAbilitySlot(input.abilitySlot) || input.replaceAbility) return
   state.stats.attempts++
   const ability = state.slots[input.abilitySlot]
-  const solution = ability && solveCast(entity, ability, input.abilityAim ?? entity.aim.input, undefined, input.abilityTarget)
+  const solution = ability && solveCast(entity, ability, input.abilityAim ?? entity.state.aim, undefined, input.abilityTarget)
   const reason = !solution || !ability || input.expectedAbility && ability !== input.expectedAbility
     ? 'Slot changed' : solution.reason
   if (!solution || !ability || reason) {
@@ -260,7 +260,7 @@ export function resolveAbilities(entity: Pilot, input: CombatInput) {
     case 'easyCast': {
       const id = solution.target!.id
       const target = entity.world.pilots.get(id) ?? entity.world.dummies.get(id)
-      if (target) markedState(target).mark = { source: entity.id, revision: entity.life.revision, at: entity.world.tick + ticks(definition.delay) }
+      if (target) markedState(target).mark = { source: entity.id, revision: entity.state.revision, at: entity.world.tick + ticks(definition.delay) }
       abilityCue(entity, ability, 'marked', to, { duration: definition.delay })
       break
     }
@@ -311,7 +311,7 @@ function advanceKnockdown(target: Pilot | Dummy, source: Pilot | undefined, { ti
     return
   }
   const point = strikeOrigin(target)
-  const invalid = isDead(source.vitals) || source.life.revision !== mark.revision || isDead(target.vitals)
+  const invalid = isDead(source.vitals) || source.state.revision !== mark.revision || isDead(target.vitals)
   const exposed = !invalid && hasClearPath(terrain, chestPoint(source), point)
   if (exposed) mark.hiddenSince = undefined
   else if (!invalid) mark.hiddenSince ??= tick
@@ -337,16 +337,16 @@ function applyKnockdown(entity: Pilot) {
   const resistance = entity.movement.tuning.propulsionResistance
   const grounded = entity.movement.grounded
   const duration = grounded ? knockdown.groundDuration : knockdown.duration
-  const accepted = acceptLaunch(entity.defense.recovery, entity.world.tick, duration, launchTuning.resistance + resistance * 1.7)
+  const accepted = acceptLaunch(entity.state.recovery, entity.world.tick, duration, launchTuning.resistance + resistance * 1.7)
   if (accepted) {
-    entity.defense.recovery.canRebound = false
-    entity.abilities.knockedDownUntil = entity.defense.recovery.until
+    entity.state.recovery.canRebound = false
+    entity.abilities.knockedDownUntil = entity.state.recovery.until
     const velocity = entity.movement.velocity
     entity.movement.velocity = { ...scale(flat(velocity), 0.22 + resistance * 0.78), y: Math.min(velocity.y, 0) }
     if (entity.role === 'pilot') {
-      entity.defense.attackLockUntil = Math.max(entity.defense.attackLockUntil, entity.defense.recovery.until)
-      entity.melee.heldSince = 0
-      entity.melee.swing = undefined
+      entity.state.attackLockUntil = Math.max(entity.state.attackLockUntil, entity.state.recovery.until)
+      entity.state.meleeSince = 0
+      entity.state.swordSwing = undefined
     }
   }
   if (!grounded) receiveImpulse(entity, vec(0, -knockdown.strength * (accepted ? 1 : launchTuning.repeatedScale)))

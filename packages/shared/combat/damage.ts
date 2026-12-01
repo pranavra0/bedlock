@@ -12,7 +12,7 @@ export function applyDamage(entity: Pilot, damage: Damage) {
   const self = damage.target === entity.id
   const target = self ? entity : findCombatTarget(entity, damage.target)
   if (!target || isDead(target.vitals) || !self && !policy.allowsDamage(damage.source, damage.target)) return
-  if (target.kind === 'pilot' && damage.delivery !== 'environment' && target.life.protectedUntil > tick) return
+  if (target.kind === 'pilot' && damage.delivery !== 'environment' && target.state.spawnProtectedUntil > tick) return
   const credited = !self && damage.source === entity.id
   const point = damage.point ?? strikeOrigin(target)
   const amount = damageVitals(target.vitals, damage.amount, tick)
@@ -23,7 +23,7 @@ export function applyDamage(entity: Pilot, damage: Damage) {
   if (credited || target.kind === 'structure') {
     emitCombat(entity, { type: 'hit', point, headshot: target.kind !== 'structure' && Boolean(damage.headshot),
       killed, amount, target: target.id, ...(damage.delivery === 'melee' && { melee: true, heavy: damage.heavy }) })
-    if (killed && target.kind !== 'structure') entity.life.kills++
+    if (killed && target.kind !== 'structure') entity.state.kills++
   }
   if (target.kind === 'dummy' && killed) cancelStrike(target)
   if (target.kind !== 'pilot') return
@@ -32,13 +32,13 @@ export function applyDamage(entity: Pilot, damage: Damage) {
   if (killed) {
     clearBufferedInput(target)
     clearAbilityEffects(target)
-    target.life.killer = damage.source
+    target.state.killer = damage.source
     target.vitals.respawnAt = tick + ticks(policy.respawnTime)
-    target.life.deaths++
+    target.state.deaths++
     policy.killed(target, damage)
     emitCombat(target, { type: 'death', point: target.movement.position })
-  } else if (tick >= target.life.impactAt) {
-    target.life.impactAt = tick + ticks(0.22)
+  } else if (tick >= target.impactAt) {
+    target.impactAt = tick + ticks(0.22)
     emitCombat(target, { type: 'impact', point })
   }
 }

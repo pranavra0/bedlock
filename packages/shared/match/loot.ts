@@ -21,13 +21,13 @@ export const distance = (a: Vec3, b: Vec3) => length(minus(a, b))
 const groundDistance = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z)
 
 export function transact(match: Match, arena: Operator, request: ShopRequest) {
-  if (match.status !== 'live' || !isDead(arena.vitals) || arena.life.revision !== request.revision) return false
+  if (match.status !== 'live' || !isDead(arena.vitals) || arena.state.revision !== request.revision) return false
   const state = arena.progress
   if (request.ability && !match.solo?.experimentalAbilities && !coreAbilityIds.includes(request.ability)) return false
   const cost = request.weapon ? pilotWeapons[request.weapon].price : pilotAbilities[request.ability].price
   if (state.credits < cost) return false
   if (request.weapon) {
-    if (arena.weapon.arsenal.secondary?.weapon === request.weapon) return false
+    if (arena.state.arsenal.secondary?.weapon === request.weapon) return false
     setSecondary(arena, request.weapon)
   } else if (!equipAbility(arena, request.ability, request.slot)) return false
   state.credits -= cost

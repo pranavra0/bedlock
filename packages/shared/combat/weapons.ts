@@ -51,7 +51,7 @@ export function mechRocket(entity: Pilot, from: Vec3, to: Vec3, duration: number
   if (entity.role !== 'mech' || isDead(entity.vitals)) return
   const offset = minus(to, from)
   const range = length(offset)
-  launchProjectile(entity, { kind: 'mech', id: ++entity.weapon.arsenal.projectileSequence, position: from, direction: unit(offset),
+  launchProjectile(entity, { kind: 'mech', id: ++entity.state.arsenal.projectileSequence, position: from, direction: unit(offset),
     distance: 0, speed: range / duration, range: range * 2.3, radius, damage,
     arc: { from, to, start: entity.world.tick, duration: ticks(duration) } })
 }
@@ -94,101 +94,101 @@ const swordShape = new RAPIER.Ball(swordTuning.sweepRadius)
 const slashAngles = Array.from({ length: 9 }, (_, index) => (index / 4 - 1) * swordTuning.halfArc)
   .map(angle => ({ sin: Math.sin(angle), cos: Math.cos(angle) }))
 
-export function currentWeapon(entity: Pilot) { return pilotWeapons[activeSlot(entity.weapon.arsenal).weapon] }
+export function currentWeapon(entity: Pilot) { return pilotWeapons[activeSlot(entity.state.arsenal).weapon] }
 
-export function ammoRemaining(entity: Pilot) { return activeSlot(entity.weapon.arsenal).ammo }
+export function ammoRemaining(entity: Pilot) { return activeSlot(entity.state.arsenal).ammo }
 
-export function reloadRemaining(entity: Pilot) { return seconds(activeSlot(entity.weapon.arsenal).reloadAt - entity.world.tick) }
+export function reloadRemaining(entity: Pilot) { return seconds(activeSlot(entity.state.arsenal).reloadAt - entity.world.tick) }
 
-export function chargingMelee(entity: Pilot) { return entity.melee.heldSince > 0 }
+export function chargingMelee(entity: Pilot) { return entity.state.meleeSince > 0 }
 
 export function showingHeavyWindup(entity: Pilot) {
-  return chargingMelee(entity) && entity.world.tick - entity.melee.heldSince >= ticks(swordTuning.heavyCue)
+  return chargingMelee(entity) && entity.world.tick - entity.state.meleeSince >= ticks(swordTuning.heavyCue)
 }
 
 export function weaponSpread(entity: Pilot) {
   const speed = length(flat(entity.movement.velocity))
-  const movementSpread = clamp((speed - 1) / 16, 0, 1) * (entity.aim.input.ads ? 0.004 : 0.011)
-  const base = currentWeapon(entity).spread * (entity.aim.input.ads ? 0.46 : 1)
-  return base + movementSpread + entity.aim.recoil * 0.3
+  const movementSpread = clamp((speed - 1) / 16, 0, 1) * (entity.state.aim.ads ? 0.004 : 0.011)
+  const base = currentWeapon(entity).spread * (entity.state.aim.ads ? 0.46 : 1)
+  return base + movementSpread + entity.state.recoil * 0.3
 }
 
 export function equipSecondary(entity: Pilot, weapon: SecondaryWeapon) {
-  if (isDead(entity.vitals) || entity.weapon.arsenal.secondary) return false
-  entity.weapon.arsenal.secondary = loadedSlot(weapon)
+  if (isDead(entity.vitals) || entity.state.arsenal.secondary) return false
+  entity.state.arsenal.secondary = loadedSlot(weapon)
   return true
 }
 
 export function setSecondary(entity: Pilot, weapon?: SecondaryWeapon) {
-  entity.weapon.arsenal.secondary = weapon && loadedSlot(weapon)
-  entity.weapon.arsenal.active = 'primary'
+  entity.state.arsenal.secondary = weapon && loadedSlot(weapon)
+  entity.state.arsenal.active = 'primary'
 }
 
 export function prepareParry(entity: Pilot) {
   const now = entity.world.tick
-  if (now < Math.max(entity.defense.guard.readyAt, entity.defense.attackLockUntil) || entity.melee.swing || entity.abilities.dash
+  if (now < Math.max(entity.state.guard.readyAt, entity.state.attackLockUntil) || entity.state.swordSwing || entity.abilities.dash
     || entity.movement.rocket.plunge > 0) return
-  entity.melee.heldSince = entity.melee.bufferedUntil = entity.weapon.bufferedUntil = 0
-  entity.defense.guard = { until: now + ticks(parryTuning.active), readyAt: now + ticks(parryTuning.cooldown),
+  entity.state.meleeSince = entity.state.meleeBufferedUntil = entity.state.fireBufferedUntil = 0
+  entity.state.guard = { until: now + ticks(parryTuning.active), readyAt: now + ticks(parryTuning.cooldown),
     attackAt: now + ticks(parryTuning.whiffDuration), successTick: -1 }
 }
 
 export function canParry(entity: Pilot) {
-  return entity.role === 'pilot' && (guarding(entity) || entity.defense.guard.successTick === entity.world.tick)
+  return entity.role === 'pilot' && (guarding(entity) || entity.state.guard.successTick === entity.world.tick)
 }
 
 export function parrySuccess(entity: Pilot) {
   const now = entity.world.tick
-  if (entity.defense.guard.successTick === now) return
+  if (entity.state.guard.successTick === now) return
   // The repeat delay starts at the original press. Attack recovery starts on contact.
-  const startedAt = entity.defense.guard.until - ticks(parryTuning.active)
-  entity.defense.guard = { until: now, readyAt: Math.max(now, startedAt + ticks(parryTuning.repeatDelay)),
+  const startedAt = entity.state.guard.until - ticks(parryTuning.active)
+  entity.state.guard = { until: now, readyAt: Math.max(now, startedAt + ticks(parryTuning.repeatDelay)),
     attackAt: now + ticks(parryTuning.successRecovery), successTick: now }
 }
 
 export function attacksBlocked(entity: Pilot) {
-  return entity.world.tick < Math.max(entity.defense.guard.attackAt, entity.defense.attackLockUntil)
+  return entity.world.tick < Math.max(entity.state.guard.attackAt, entity.state.attackLockUntil)
 }
 
 export function prepareSword(entity: Pilot, input: CombatInput) {
   const m = entity.movement
   const now = entity.world.tick
-  if (entity.melee.swing && entity.world.tick >= entity.melee.swing.start
-    + ticks(entity.melee.swing.heavy ? swordTuning.heavyActive : swordTuning.active)) {
-    if (entity.melee.swing.heavy && !entity.melee.swing.struck.length) {
-      entity.defense.attackLockUntil = entity.world.tick + ticks(swordTuning.heavyWhiff)
+  if (entity.state.swordSwing && entity.world.tick >= entity.state.swordSwing.start
+    + ticks(entity.state.swordSwing.heavy ? swordTuning.heavyActive : swordTuning.active)) {
+    if (entity.state.swordSwing.heavy && !entity.state.swordSwing.struck.length) {
+      entity.state.attackLockUntil = entity.world.tick + ticks(swordTuning.heavyWhiff)
     }
-    entity.melee.swing = undefined
+    entity.state.swordSwing = undefined
   }
-  if (!input.melee) entity.melee.consumed = false
-  if (input.meleePressed) entity.melee.bufferedUntil = entity.world.tick + ticks(swordTuning.buffer)
-  if (attacksBlocked(entity) || entity.abilities.dash || entity.world.tick < entity.melee.readyAt || m.rocket.plunge > 0 || m.rocket.recovery > 0) return
-  if (!entity.melee.heldSince) {
-    if (entity.melee.bufferedUntil < entity.world.tick && !(input.melee && !entity.melee.consumed)) return
-    entity.melee.bufferedUntil = 0
-    entity.melee.heldSince = entity.world.tick
+  if (!input.melee) entity.state.meleeConsumed = false
+  if (input.meleePressed) entity.state.meleeBufferedUntil = entity.world.tick + ticks(swordTuning.buffer)
+  if (attacksBlocked(entity) || entity.abilities.dash || entity.world.tick < entity.state.meleeAt || m.rocket.plunge > 0 || m.rocket.recovery > 0) return
+  if (!entity.state.meleeSince) {
+    if (entity.state.meleeBufferedUntil < entity.world.tick && !(input.melee && !entity.state.meleeConsumed)) return
+    entity.state.meleeBufferedUntil = 0
+    entity.state.meleeSince = entity.world.tick
   }
   if (input.melee) {
-    const held = now - entity.melee.heldSince
+    const held = now - entity.state.meleeSince
     if (held === ticks(swordTuning.heavyCue)) {
       emitCombat(entity, { type: 'telegraph', from: chestPoint(entity), source: entity.id, attack: 'heavy' })
     }
     if (held < ticks(swordTuning.heavyWindup)) return
-    entity.melee.heldSince = 0
-    entity.melee.readyAt = entity.world.tick + ticks(swordTuning.repeat)
-    entity.melee.consumed = true
-    const pitch = clamp(entity.aim.input.pitch, -0.35, 0.35)
-    const direction = plus(scale(facingOf(entity.aim.input.yaw), Math.cos(pitch)), vec(0, Math.sin(pitch)))
-    entity.melee.swing = { start: entity.world.tick, direction, struck: [], heavy: true }
+    entity.state.meleeSince = 0
+    entity.state.meleeAt = entity.world.tick + ticks(swordTuning.repeat)
+    entity.state.meleeConsumed = true
+    const pitch = clamp(entity.state.aim.pitch, -0.35, 0.35)
+    const direction = plus(scale(facingOf(entity.state.aim.yaw), Math.cos(pitch)), vec(0, Math.sin(pitch)))
+    entity.state.swordSwing = { start: entity.world.tick, direction, struck: [], heavy: true }
     return
   }
-  const start = Math.max(now, entity.melee.heldSince + ticks(swordTuning.lightWindup))
-  entity.melee.heldSince = 0
-  entity.melee.readyAt = now + ticks(swordTuning.repeat)
+  const start = Math.max(now, entity.state.meleeSince + ticks(swordTuning.lightWindup))
+  entity.state.meleeSince = 0
+  entity.state.meleeAt = now + ticks(swordTuning.repeat)
   const verticalLimit = m.grounded ? 0.42 : 0.92
-  const pitch = clamp(entity.aim.input.pitch, -verticalLimit, verticalLimit)
-  const direction = plus(scale(facingOf(entity.aim.input.yaw), Math.cos(pitch)), vec(0, Math.sin(pitch)))
-  entity.melee.swing = { start, direction, struck: [] }
+  const pitch = clamp(entity.state.aim.pitch, -verticalLimit, verticalLimit)
+  const direction = plus(scale(facingOf(entity.state.aim.yaw), Math.cos(pitch)), vec(0, Math.sin(pitch)))
+  entity.state.swordSwing = { start, direction, struck: [] }
 }
 
 export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: PilotCombatState) {
@@ -211,8 +211,8 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: P
   // Slashes and melee windup can overlap gunfire. A heavy lunge briefly owns
   // the attack animation, but does not pause the authoritative simulation.
 
-  if (input.fire) entity.weapon.bufferedUntil = now + ticks(0.08)
-  const firing = !attacksBlocked(entity) && entity.weapon.bufferedUntil >= now
+  if (input.fire) entity.state.fireBufferedUntil = now + ticks(0.08)
+  const firing = !attacksBlocked(entity) && entity.state.fireBufferedUntil >= now
   const weapon = pilotWeapons[slot.weapon]
   if ((input.reload || firing && !slot.ammo && now >= slot.fireAt) && slot.ammo < weapon.magazine && !slot.reloadAt) {
     slot.reloadAt = now + ticks(weapon.reload)
@@ -221,14 +221,14 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: P
   if (firing && slot.ammo > 0 && !slot.reloadAt && now >= slot.fireAt && now >= arsenal.switchUntil) {
     slot.ammo--
     slot.fireAt = now + ticks(1 / weapon.rate)
-    entity.weapon.fireAt = slot.fireAt
-    entity.weapon.bufferedUntil = 0
+    entity.state.fireAt = slot.fireAt
+    entity.state.fireBufferedUntil = 0
     pilotFire(entity, arsenal)
   }
 }
 
 export function collectMelee(entity: Pilot) {
-  const swing = entity.melee.swing
+  const swing = entity.state.swordSwing
   if (isDead(entity.vitals) || entity.role !== 'pilot' || !swing || entity.world.tick < swing.start) return
   const origin = chestPoint(entity)
   const reach = swing.heavy ? swordTuning.heavyReach : swordTuning.reach
@@ -278,10 +278,10 @@ export function resolveMelee({ entity, swing, origin, contacts }: NonNullable<Re
     if (!guarding || countered) continue
     const defender = guarding
     parrySuccess(defender)
-    entity.melee.swing = undefined
+    entity.state.swordSwing = undefined
     const away = unit(flat(minus(origin, chestPoint(defender))))
     const launch = unit(plus(away, vec(0, swing.heavy ? 0.23 : 0.63)))
-    entity.defense.attackLockUntil = Math.max(entity.defense.attackLockUntil, entity.world.tick + ticks(parryTuning.attackerLockout))
+    entity.state.attackLockUntil = Math.max(entity.state.attackLockUntil, entity.world.tick + ticks(parryTuning.attackerLockout))
     receiveImpulse(entity, scale(launch, swing.heavy ? parryTuning.heavyShove : parryTuning.lightLaunch), true)
     emitCombat(defender, { type: 'parry', point, source: defender.id, attacker: entity.id, heavy: Boolean(swing.heavy), direction: launch })
     countered = true
@@ -304,7 +304,7 @@ function pilotFire(entity: Pilot, arsenal: PilotCombatState) {
   const weapon = pilotWeapons[weaponId]
   const { from, direction, blocked, clearance, targets, options } = weaponLane(entity, weapon.range, false, weapon.delivery === 'hitscan')
   const spread = weaponSpread(entity)
-  entity.aim.recoil = Math.min(t.recoilLimit, entity.aim.recoil + weapon.recoil * (entity.aim.input.ads ? 0.68 : 1))
+  entity.state.recoil = Math.min(t.recoilLimit, entity.state.recoil + weapon.recoil * (entity.state.aim.ads ? 0.68 : 1))
   if (weapon.delivery === 'rocket') {
     const heading = blocked ? direction : spreadDirection(entity, direction, spread)
     launchProjectile(entity, { kind: 'launcher', id: ++arsenal.projectileSequence, position: from, direction: heading, distance: 0 })
@@ -325,7 +325,7 @@ function pilotFire(entity: Pilot, arsenal: PilotCombatState) {
 
 function weaponLane(entity: Pilot, range: number, mech: boolean, rewind = false) {
   const m = entity.movement
-  const aim = aimPose(entity.aim.rig, m, m.position, entity.aim.input, entity.aim.recoil)
+  const aim = aimPose(entity.state.aimRig, m, m.position, entity.state.aim, entity.state.recoil)
   const chest = chestPoint(entity)
   const muzzle = mech ? plus(chest, scale(unit(vec(-aim.facing.z, 0, aim.facing.x)), 2.5))
     : droneMuzzle(m.position, m.height, aim.facing)
@@ -341,7 +341,7 @@ function weaponLane(entity: Pilot, range: number, mech: boolean, rewind = false)
 }
 
 function spreadDirection(entity: Pilot, forward: Vec3, spread = weaponSpread(entity)) {
-  let bits = (entity.weapon.seed + Math.imul(++entity.weapon.shots, 0x9e3779b9)) | 0
+  let bits = (entity.weaponSeed + Math.imul(++entity.state.shots, 0x9e3779b9)) | 0
   bits ^= bits >>> 16
   bits = Math.imul(bits, 0x21f0aaad)
   bits ^= bits >>> 15

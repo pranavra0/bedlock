@@ -30,6 +30,30 @@ export interface SwordSwing {
   heavy?: boolean
 }
 
+export interface PilotState {
+  aim: AimInput
+  aimRig: AimState
+  kills: number
+  deaths: number
+  recoil: number
+  revision: number
+  fireAt: number
+  fireBufferedUntil: number
+  meleeAt: number
+  meleeBufferedUntil: number
+  swordSwing?: SwordSwing
+  meleeSince: number
+  meleeConsumed: boolean
+  shots: number
+  stride: number
+  guard: GuardState
+  recovery: RecoveryState
+  attackLockUntil: number
+  arsenal: PilotCombatState
+  spawnProtectedUntil: number
+  killer?: string
+}
+
 export interface Pilot {
   readonly kind: 'pilot'
   readonly id: string
@@ -38,19 +62,16 @@ export interface Pilot {
   readonly vitals: Vitals
   readonly experimentalCombat?: boolean
   readonly spawn: { position: Vec3; yaw: number; pitch: number }
-  aim: { input: AimInput; rig: AimState; recoil: number }
-  life: { revision: number; kills: number; deaths: number; protectedUntil: number; impactAt: number; killer?: string }
-  weapon: { arsenal: PilotCombatState; seed: number; fireAt: number; bufferedUntil: number; shots: number }
-  melee: { readyAt: number; heldSince: number; bufferedUntil: number; consumed: boolean; swing?: SwordSwing }
-  defense: { guard: GuardState; recovery: RecoveryState; attackLockUntil: number }
+  readonly weaponSeed: number
+  state: PilotState
   projectiles: Projectile[]
   abilities: AbilityState
   role: 'pilot' | 'mech'
-  stride: number
+  impactAt: number
   meteorImpact?: { point: Vec3; damage: number }
 }
 
-const freshDefense = (): Pilot['defense'] => ({ guard: freshGuard(), recovery: freshRecovery(), attackLockUntil: 0 })
+export const freshDefense = () => ({ guard: freshGuard(), recovery: freshRecovery(), attackLockUntil: 0 })
 
 export function createPilot(world: CombatWorld, position: Vec3, options: PilotOptions = {}): Pilot {
   const { id = 'player', spawnYaw: yaw = 0, spawnPitch: pitch = -0.07, seed = 0x4b39a221 } = options
@@ -59,17 +80,19 @@ export function createPilot(world: CombatWorld, position: Vec3, options: PilotOp
   return {
     kind: 'pilot', id, world, experimentalCombat: options.experimentalCombat, movement, spawn: { position, yaw, pitch },
     vitals: createVitals(),
-    aim: { input: { yaw, pitch, ads: false, shoulder: 1 }, rig: createAimRig(), recoil: 0 },
-    life: { revision: 0, kills: 0, deaths: 0, protectedUntil: 0, impactAt: 0 },
-    weapon: { arsenal: freshArsenal(), seed, fireAt: 0, bufferedUntil: 0, shots: 0 },
-    melee: { readyAt: 0, heldSince: 0, bufferedUntil: 0, consumed: false },
-    defense: freshDefense(),
-    projectiles: [], abilities: freshAbilities(options.defensiveStarter), role: 'pilot', stride: 0,
+    weaponSeed: seed, impactAt: 0, role: 'pilot',
+    projectiles: [], abilities: freshAbilities(options.defensiveStarter),
+    state: {
+      aim: { yaw, pitch, ads: false, shoulder: 1 }, aimRig: createAimRig(),
+      kills: 0, deaths: 0, recoil: 0, revision: 0, fireAt: 0, fireBufferedUntil: 0,
+      meleeAt: 0, meleeBufferedUntil: 0, swordSwing: undefined, meleeSince: 0, meleeConsumed: false,
+      shots: 0, stride: 0, ...freshDefense(), arsenal: freshArsenal(), spawnProtectedUntil: 0,
+    },
   }
 }
 
 export function emitCombat(entity: Pilot, event: CombatEvent) {
-  entity.world.events.push({ owner: entity.id, tick: entity.world.tick, revision: entity.life.revision, event })
+  entity.world.events.push({ owner: entity.id, tick: entity.world.tick, revision: entity.state.revision, event })
 }
 
 export function otherPilots(entity: Pilot) { return [...entity.world.pilots.values()].filter(pilot => pilot !== entity) }
@@ -84,7 +107,7 @@ export function clearAbilityEffects(entity: Pilot) {
   entity.abilities.mirrorUntil = entity.abilities.knockedDownUntil = 0
   entity.meteorImpact = undefined
   cancelPlunge(entity.movement)
-  entity.defense = freshDefense()
+  Object.assign(entity.state, freshDefense())
 }
 
 export function resetForPhase(entity: Pilot) {
@@ -92,47 +115,47 @@ export function resetForPhase(entity: Pilot) {
   clearAbilityEffects(entity)
   entity.abilities.readyAt = {}
   entity.projectiles.length = 0
-  entity.weapon.arsenal.switchUntil = 0
-  entity.weapon.arsenal.primary.fireAt = entity.weapon.arsenal.primary.reloadAt = 0
-  if (entity.weapon.arsenal.secondary) entity.weapon.arsenal.secondary.fireAt = entity.weapon.arsenal.secondary.reloadAt = 0
+  entity.state.arsenal.switchUntil = 0
+  entity.state.arsenal.primary.fireAt = entity.state.arsenal.primary.reloadAt = 0
+  if (entity.state.arsenal.secondary) entity.state.arsenal.secondary.fireAt = entity.state.arsenal.secondary.reloadAt = 0
   resetActionTimers(entity)
 }
 
 function resetActionTimers(entity: Pilot) {
-  entity.aim.recoil = entity.stride = entity.weapon.fireAt = entity.melee.readyAt = entity.life.impactAt = 0
+  entity.state.recoil = entity.state.stride = entity.state.fireAt = entity.state.meleeAt = entity.impactAt = 0
 }
 
 export function setRole(entity: Pilot, role: 'pilot' | 'mech') {
   if (entity.role === role) return
   entity.role = role
-  if (role === 'mech') entity.aim.input.ads = false
+  if (role === 'mech') entity.state.aim.ads = false
   setMovementProfile(entity.movement, role === 'mech' ? mechMovement : pilotMovement)
 }
 
 export function setAim(entity: Pilot, aim: AimInput) {
-  entity.aim.input = validateAim(aim)
-  if (entity.role === 'mech') entity.aim.input.ads = false
-  resetAim(entity.aim.rig, entity.aim.input.shoulder)
+  entity.state.aim = validateAim(aim)
+  if (entity.role === 'mech') entity.state.aim.ads = false
+  resetAim(entity.state.aimRig, entity.state.aim.shoulder)
 }
 
 export function clearBufferedInput(entity: Pilot) {
-  entity.melee.heldSince = entity.melee.bufferedUntil = entity.weapon.bufferedUntil = 0
-  entity.melee.consumed = false
-  entity.melee.swing = undefined
+  entity.state.meleeSince = entity.state.meleeBufferedUntil = entity.state.fireBufferedUntil = 0
+  entity.state.meleeConsumed = false
+  entity.state.swordSwing = undefined
 }
 
 export function respawn(entity: Pilot) {
-  entity.life.revision++
+  entity.state.revision++
   resetVitals(entity.vitals)
   const site = entity.world.policy.respawn(entity.id)
   resetMovement(entity.movement, site?.spawn ?? entity.spawn.position)
-  entity.aim.input.yaw = site?.yaw ?? entity.spawn.yaw
-  entity.aim.input.pitch = entity.spawn.pitch
-  resetAim(entity.aim.rig, entity.aim.input.shoulder)
-  entity.weapon.arsenal = { ...freshArsenal(entity.weapon.arsenal.secondary?.weapon),
-    projectileSequence: entity.weapon.arsenal.projectileSequence }
-  entity.life.protectedUntil = entity.world.tick + ticks(0.8)
-  entity.life.killer = undefined
+  entity.state.aim.yaw = site?.yaw ?? entity.spawn.yaw
+  entity.state.aim.pitch = entity.spawn.pitch
+  resetAim(entity.state.aimRig, entity.state.aim.shoulder)
+  entity.state.arsenal = { ...freshArsenal(entity.state.arsenal.secondary?.weapon),
+    projectileSequence: entity.state.arsenal.projectileSequence }
+  entity.state.spawnProtectedUntil = entity.world.tick + ticks(0.8)
+  entity.state.killer = undefined
   resetActionTimers(entity)
   clearBufferedInput(entity)
   clearAbilityEffects(entity)

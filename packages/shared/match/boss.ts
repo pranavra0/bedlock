@@ -46,7 +46,7 @@ export function beginBoss(match: Match, tick = match.tick) {
   match.endAt = tick + ticks(match.rules.bossDuration)
   match.status = 'boss'
   for (const arena of match.pilots.values()) {
-    arena.life.revision++
+    arena.state.revision++
     resetForPhase(arena)
     if (arena === mech) deployMech(match, arena)
     else {
@@ -58,10 +58,10 @@ export function beginBoss(match: Match, tick = match.tick) {
       resizeVitals(arena.vitals, match.rules.baseHealth + arena.progress.chips * match.rules.chipHealth)
       arena.vitals.value = arena.vitals.max
       arena.vitals.respawnAt = 0
-      arena.life.protectedUntil = tick + ticks(1.2)
+      arena.state.spawnProtectedUntil = tick + ticks(1.2)
     }
     arena.queue.length = 0
-    arena.lastInput = encodeInput(arena.lastSequence + 1, 0, idleFor(arena), true, arena.life.revision)
+    arena.lastInput = encodeInput(arena.lastSequence + 1, 0, idleFor(arena), true, arena.state.revision)
     arena.lastInputAt = tick
     arena.history.clear()
   }
@@ -89,7 +89,7 @@ export function finishBoss(match: Match, winner: 'pilots' | 'mech' | 'draw', tic
     clearBufferedInput(player)
     player.queue.length = 0
     player.projectiles = player.projectiles.filter(projectile => projectile.kind !== 'launcher')
-    player.life.revision++
+    player.state.revision++
   }
 }
 
@@ -114,7 +114,7 @@ export function driveBossBots(match: Match, tick: number) {
     } else {
       command = botCommand(bot, arena, tick, [mech], [], [], false)
     }
-    queueInput(match, id, encodeInput(lastSequence + 1, 0, command, true, arena.life.revision))
+    queueInput(match, id, encodeInput(lastSequence + 1, 0, command, true, arena.state.revision))
   }
 }
 
@@ -132,7 +132,7 @@ export function resolveBossAttacks(match: Match) {
   }
   if (action.aim.ads && match.tick >= match.volleyAt) {
     match.volleyAt = match.tick + ticks(8)
-    const pose = aimPose(arena.aim.rig, arena.movement, arena.movement.position, arena.aim.input, arena.aim.recoil)
+    const pose = aimPose(arena.state.aimRig, arena.movement, arena.movement.position, arena.state.aim, arena.state.recoil)
     const volleyPoint = plus(pose.origin, scale(pose.direction, 24))
     const side = unit(vec(-pose.direction.z, 0, pose.direction.x))
     for (const index of [-1, 0, 1]) {
@@ -149,7 +149,7 @@ export function resolveBossAttacks(match: Match) {
   }
   if (action.combat.meleePressed && match.tick >= match.closeAt) {
     match.closeAt = match.tick + ticks(10)
-    const direction = aimPose(arena.aim.rig, arena.movement, arena.movement.position, arena.aim.input, arena.aim.recoil).direction
+    const direction = aimPose(arena.state.aimRig, arena.movement, arena.movement.position, arena.state.aim, arena.state.recoil).direction
     const offset = plus(arena.movement.position, scale(unit(vec(direction.x, 0, direction.z)), 5))
     const point = groundPosition(arena.world.terrain, offset, 8) ?? offset
     mechSwing(arena, direction, 9)

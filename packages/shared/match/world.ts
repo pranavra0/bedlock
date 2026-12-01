@@ -156,13 +156,13 @@ export function joinMatch(match: Match, id: string, assignedSeat?: number) {
     seed: match.seed ^ Math.imul(seat + 1, 0x4e5b361d),
     id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, experimentalCombat: match.solo?.experimentalAbilities, defensiveStarter: match.solo?.defensiveStarter,
   })
-  const initial = idleInput(pilot.aim.input, pilot.life.revision)
+  const initial = idleInput(pilot.state.aim, pilot.state.revision)
   match.pilots.set(id, {
     ...pilot, seat, connected: true, progress: { credits: match.rules.startingCredits, chips: 0, streak: 0 },
     queue: [], lastInput: initial, lastInputAt: match.tick, lastSequence: 0,
     ack: 0, shops: [], lastShop: 0, replies: [], history: new Map(), currentInput: decodeInput(initial),
   })
-  pilot.life.revision = match.round * 65536
+  pilot.state.revision = match.round * 65536
   resizeVitals(pilot.vitals, match.rules.baseHealth)
   return true
 }
@@ -173,7 +173,7 @@ export function leaveMatch(match: Match, id: string) {
     pilot.connected = false
     pilot.brain = createBot(pilot.seat, match.seed ^ match.round, 'Normal')
     pilot.queue.length = 0
-    pilot.lastInput = encodeInput(1, 0, idleFor(pilot), true, pilot.life.revision)
+    pilot.lastInput = encodeInput(1, 0, idleFor(pilot), true, pilot.state.revision)
     return
   }
   match.votes.delete(id)

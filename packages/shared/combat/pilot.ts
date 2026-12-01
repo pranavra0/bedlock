@@ -30,10 +30,6 @@ export function freshArsenal(secondary?: SecondaryWeapon): PilotCombatState {
     switchUntil: 0, projectileSequence: 0 }
 }
 
-export function copyArsenal(state: PilotCombatState): PilotCombatState {
-  return { ...state, primary: { ...state.primary }, secondary: state.secondary && { ...state.secondary } }
-}
-
 export function activeSlot(state: PilotCombatState) { return state[state.active] ?? state.primary }
 
 export function switchSlot(state: PilotCombatState, now: number) {

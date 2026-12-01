@@ -46,19 +46,19 @@ export class FollowCamera {
       // Aim from the camera along the same ray the server uses for mech attacks.
       // Looking at a fixed point near the mech made the camera's height and boom
       // offset add a large angle that was absent from the weapon trajectory.
-      const aim = aimPose(arena.aim.rig, m, position, input.sampleAim(), arena.aim.recoil)
+      const aim = aimPose(arena.state.aimRig, m, position, input.sampleAim(), arena.state.recoil)
       this.view.lookAt(this.lookAt.copy(this.view.position).addScaledVector(new Vector3(aim.direction.x,
         aim.direction.y, aim.direction.z), 50))
       this.fovToward(this.fov + Math.min(5, length(flat(m.velocity)) * 0.32), elapsed)
       return aim.direction
     }
-    const aim = aimPose(arena.aim.rig, m, position, input.sampleAim(), arena.aim.recoil)
+    const aim = aimPose(arena.state.aimRig, m, position, input.sampleAim(), arena.state.recoil)
     this.cameraForward.set(aim.direction.x, aim.direction.y, aim.direction.z)
-    const closer = cameraDistance(arena.movement, aim.origin, this.cameraForward, 0.55 * (1 - arena.aim.rig.ads))
+    const closer = cameraDistance(arena.movement, aim.origin, this.cameraForward, 0.55 * (1 - arena.state.aimRig.ads))
     this.view.position.copy(aim.origin).addScaledVector(this.cameraForward, closer)
     this.view.lookAt(this.lookAt.copy(aim.origin).add(this.cameraForward))
 
-    const ads = arena.aim.rig.ads
+    const ads = arena.state.aimRig.ads
     const boost = MathUtils.clamp((length(flat(m.velocity)) - 7) * 0.58, 0, 7)
     const aimedFov = weapon === 'precision' ? 22 : 52
     this.fovToward(this.fov + (boost + this.meleeKick) * (1 - ads) + (aimedFov - this.fov) * ads, elapsed)

@@ -213,7 +213,7 @@ export class Hud {
 
   update() {
     const a = this.arena
-    const { movement: m, weapon: { arsenal } } = a
+    const { movement: m, state: { arsenal } } = a
     const rocket = m.rocket
     element<HTMLMeterElement>('fuel-fill').value = rocket.fuel
     text(element('pilot-weapon'), pilotWeapons[activeSlot(arsenal).weapon].name + (arsenal.secondary
@@ -224,17 +224,17 @@ export class Hud {
     text(this.ammo, String(ammoRemaining(a)).padStart(2, '0'))
     this.ammo.classList.toggle('low', ammoRemaining(a) <= 5)
     const mark = a.abilities.mark
-    const parry = a.defense.guard.readyAt - a.world.tick
+    const parry = a.state.guard.readyAt - a.world.tick
     text(this.state, mark ? `KNOCKDOWN · ${(seconds(mark.at - a.world.tick)).toFixed(1)}s · Break line of sight`
-      : guarding(a) ? 'Parrying' : a.world.tick < a.defense.guard.attackAt ? 'Parry recovery'
-      : recovering(a) ? 'Recovering' : a.world.tick < a.defense.attackLockUntil ? 'Attack recovery'
+      : guarding(a) ? 'Parrying' : a.world.tick < a.state.guard.attackAt ? 'Parry recovery'
+      : recovering(a) ? 'Recovering' : a.world.tick < a.state.attackLockUntil ? 'Attack recovery'
       : reloadRemaining(a) ? 'Reloading · ' + reloadRemaining(a).toFixed(1) + ' s'
       : showingHeavyWindup(a) ? 'Heavy melee charge' : ammoRemaining(a) === 0 ? 'R  Reload'
         : rocket.fuel < 10 ? 'Low fuel' : parry > 0 ? `${this.parryKey} Parry · ${seconds(parry).toFixed(1)}s` : '')
     this.reload.hidden = !reloadRemaining(a)
     this.reload.style.scale = (1 - reloadRemaining(a) / currentWeapon(a).reload) + ' 1'
-    text(element('stats-kills'), String(a.life.kills))
-    text(element('stats-deaths'), String(a.life.deaths))
+    text(element('stats-kills'), String(a.state.kills))
+    text(element('stats-deaths'), String(a.state.deaths))
     this.slots.forEach(({ card, icon, label, cooldown }, index) => {
       const ability = a.abilities.slots[index]
       const definition = ability && pilotAbilities[ability]
@@ -321,7 +321,7 @@ export class DeathShop {
     this.buttons.forEach((button, index) => {
       const weapon = secondaryWeapons[index]
       button.disabled = this.pending || credits === undefined || credits < pilotWeapons[weapon].price
-        || weapon === arena.weapon.arsenal.secondary?.weapon
+        || weapon === arena.state.arsenal.secondary?.weapon
     })
     const { slots } = arena.abilities
     const empty = slots.indexOf(null)

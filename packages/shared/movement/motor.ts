@@ -74,10 +74,10 @@ export function createMotor(world: RAPIER.World, spawn: Vec3, tuning = pilotMove
   solver.setMaxSlopeClimbAngle(tuning.maxSlope)
   solver.setMinSlopeSlideAngle(tuning.maxSlope)
   const motor: MovementMotor = {
-    tuning, position: { ...spawn }, height: tuning.standingHeight, grounded: false, sliding: false,
-    velocity: vec(), acceleration: vec(), surfaceNormal: up, mode: 'Idle', airMode: 'Airborne',
-    jumpBuffer: 0, coyoteTime: 0, lastWall: null, lastWallNormal: null, mantle: null,
-    rocket: fullRocket(tuning), plunged: false, plungeDrop: 0,
+    position: { ...spawn }, velocity: vec(), acceleration: vec(), grounded: false, surfaceNormal: up,
+    height: tuning.standingHeight, jumpBuffer: 0, coyoteTime: 0, sliding: false, mode: 'Idle', airMode: 'Airborne',
+    lastWall: null, lastWallNormal: null, rocket: fullRocket(tuning), mantle: null,
+    tuning, plunged: false, plungeDrop: 0,
     physics: {
       world, solver, standing,
       crouching: new RAPIER.Capsule(tuning.crouchingHeight / 2 - tuning.radius, tuning.radius),
@@ -143,25 +143,14 @@ function fullRocket(tuning: typeof pilotMovement): RocketState {
     braked: false, plunge: 0, recovery: 0 }
 }
 
-export function snapshotMovement(motor: MovementState): MovementState {
-  return {
-    position: { ...motor.position }, velocity: { ...motor.velocity }, acceleration: { ...motor.acceleration },
-    grounded: motor.grounded, surfaceNormal: { ...motor.surfaceNormal }, height: motor.height,
-    jumpBuffer: motor.jumpBuffer, coyoteTime: motor.coyoteTime, sliding: motor.sliding, mode: motor.mode, airMode: motor.airMode,
-    lastWall: motor.lastWall, lastWallNormal: motor.lastWallNormal && { ...motor.lastWallNormal },
-    rocket: { ...motor.rocket, direction: { ...motor.rocket.direction } },
-    mantle: motor.mantle && {
-      start: { ...motor.mantle.start }, midpoint: { ...motor.mantle.midpoint }, end: { ...motor.mantle.end },
-      elapsed: motor.mantle.elapsed, duration: motor.mantle.duration,
-      exitVelocity: { ...motor.mantle.exitVelocity }, slideOnExit: motor.mantle.slideOnExit,
-    },
-  }
+export function snapshotMovement({ physics, tuning, plunged, plungeDrop, wallRebound, ...state }: MovementMotor): MovementState {
+  return structuredClone(state)
 }
 
 export function restoreMovement(motor: MovementMotor, state: MovementState) {
   const { standingHeight, crouchingHeight } = motor.tuning
   const height = state.height === crouchingHeight ? crouchingHeight : standingHeight
-  const copy = snapshotMovement(state)
+  const copy = structuredClone(state)
   motor.position = copy.position
   setHeight(motor, height)
   Object.assign(motor, copy, {

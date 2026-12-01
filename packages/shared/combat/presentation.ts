@@ -44,18 +44,18 @@ export interface PilotViewState {
 
 export function pilotView(arena: Pilot): PilotViewState {
   const { launcher, ability, mech } = projectileGroups(arena)
-  const swing = arena.melee.swing
+  const swing = arena.state.swordSwing
   const meleeWindup = isDead(arena.vitals) || arena.role !== 'pilot' ? undefined
-    : chargingMelee(arena) ? { from: arena.melee.heldSince, heavy: true }
+    : chargingMelee(arena) ? { from: arena.state.meleeSince, heavy: true }
       : swing && arena.world.tick < swing.start ? { from: swing.start - ticks(swordTuning.lightWindup), heavy: false }
         : undefined
   return {
     id: arena.id, position: arena.movement.position, velocity: arena.movement.velocity,
     height: arena.movement.height, grounded: arena.movement.grounded,
-    aim: arena.aim.input, meleeWindup, reloading: reloadRemaining(arena) > 0,
+    aim: arena.state.aim, meleeWindup, reloading: reloadRemaining(arena) > 0,
     boost: arena.movement.rocket.direction, plunging: arena.movement.rocket.plunge > 0,
-    health: arena.vitals.value, maxHealth: arena.vitals.max, revision: arena.life.revision,
-    weapon: activeSlot(arena.weapon.arsenal).weapon, role: arena.role,
+    health: arena.vitals.value, maxHealth: arena.vitals.max, revision: arena.state.revision,
+    weapon: activeSlot(arena.state.arsenal).weapon, role: arena.role,
     rockets: launcher.map(rocket => ({ ...rocket })),
     abilities: ability.map(({ struck: _struck, ...projectile }) => projectile),
     mechRockets: mech.map(({ id, position, direction, distance, owner }) => ({ id, position, direction, distance, owner })),

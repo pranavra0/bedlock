@@ -18,9 +18,9 @@ import { advanceMark, resolveAbilities, abilityCue } from './casting'
 
 export function movePilot(entity: Pilot, input: ArenaInput) {
   entity.meteorImpact = undefined
-  entity.aim.input = validateAim(input.aim)
-  if (entity.role === 'mech') entity.aim.input.ads = false
-  if (entity.world.tick > entity.weapon.fireAt + ticks(0.035)) entity.aim.recoil = Math.max(0, entity.aim.recoil - t.recoilRecovery * TICK)
+  entity.state.aim = validateAim(input.aim)
+  if (entity.role === 'mech') entity.state.aim.ads = false
+  if (entity.world.tick > entity.state.fireAt + ticks(0.035)) entity.state.recoil = Math.max(0, entity.state.recoil - t.recoilRecovery * TICK)
   if (isDead(entity.vitals)) {
     if (entity.vitals.respawnAt > 0 && entity.world.tick >= entity.vitals.respawnAt) respawn(entity)
     return false
@@ -30,12 +30,12 @@ export function movePilot(entity: Pilot, input: ArenaInput) {
   const m = entity.movement
   const grounded = m.grounded
   const mode = m.mode
-  const movement = { ...input.movement, facing: facingOf(entity.aim.input.yaw), pitch: entity.aim.input.pitch }
+  const movement = { ...input.movement, facing: facingOf(entity.state.aim.yaw), pitch: entity.state.aim.pitch }
   if (entity.role === 'pilot') {
     if (combat.parryPressed) prepareParry(entity)
     prepareSword(entity, combat)
   }
-  const swing = entity.melee.swing
+  const swing = entity.state.swordSwing
   if (swing && !swing.heavy && entity.world.tick === swing.start) swordBrake(m)
   let lunge = swing && entity.world.tick >= swing.start
     && entity.world.tick - swing.start < (swing.heavy ? swordTuning.heavyLungeTicks : swordTuning.lungeTicks)
@@ -56,10 +56,10 @@ export function movePilot(entity: Pilot, input: ArenaInput) {
     }
   }
   const before = m.position
-  const rebound = entity.experimentalCombat && entity.defense.recovery.canRebound && entity.world.tick < entity.defense.recovery.resistUntil
+  const rebound = entity.experimentalCombat && entity.state.recovery.canRebound && entity.world.tick < entity.state.recovery.resistUntil
   stepMovement(m, movement, lunge, propulsionScale(entity), recovering(entity) ? launchTuning.steering : 1, fieldForce(entity), rebound)
   if (m.wallRebound) {
-    entity.defense.recovery.canRebound = false
+    entity.state.recovery.canRebound = false
     emitCombat(entity, { type: 'rebound', point: chestPoint(entity), direction: m.wallRebound })
   }
   if (m.position.y < -10) {
@@ -77,7 +77,7 @@ export function movePilot(entity: Pilot, input: ArenaInput) {
     }
   }
   entity.abilities.landing = m.rocket.plunge > 0 ? plungeLanding(m) : undefined
-  stepAim(entity.aim.rig, m, entity.aim.input, entity.aim.recoil)
+  stepAim(entity.state.aimRig, m, entity.state.aim, entity.state.recoil)
   return true
 }
 
@@ -86,7 +86,7 @@ export function resolvePilot(entity: Pilot, combat: CombatInput) {
   advanceMark(entity)
   if (entity.role === 'mech') return
   resolveAbilities(entity, combat)
-  resolvePilotCombat(entity, combat, entity.weapon.arsenal)
+  resolvePilotCombat(entity, combat, entity.state.arsenal)
   for (const target of entity.world.dummies.values()) {
     if (isDead(entity.vitals)) break
     if (!isDead(target.vitals) && dummyBehavior(target) !== 'static') enemyCombat(entity, target)
@@ -98,27 +98,27 @@ function movementEvents(entity: Pilot, before: Vec3, grounded: boolean, mode: Mo
   if (current === 'Boost' && current !== mode) emitCombat(entity, { type: 'boost', point: position })
   if (onGround && !grounded) emitCombat(entity, { type: 'land', point: position })
   if (onGround && (current === 'Run' || current === 'Crouch')) {
-    entity.stride += length(flat(minus(position, before)))
-    if (entity.stride >= 2.15) {
-      entity.stride -= 2.15
+    entity.state.stride += length(flat(minus(position, before)))
+    if (entity.state.stride >= 2.15) {
+      entity.state.stride -= 2.15
       emitCombat(entity, { type: 'footstep', point: position, heavy: entity.role === 'mech' })
     }
   }
 }
 
-export function guarding(entity: Pilot) { return !isDead(entity.vitals) && entity.world.tick < entity.defense.guard.until }
+export function guarding(entity: Pilot) { return !isDead(entity.vitals) && entity.world.tick < entity.state.guard.until }
 
-export function recovering(entity: Pilot) { return entity.world.tick < entity.defense.recovery.until }
+export function recovering(entity: Pilot) { return entity.world.tick < entity.state.recovery.until }
 
 export function knockedDown(entity: Pilot) { return entity.world.tick < entity.abilities.knockedDownUntil }
 
-export function knockdownAvailableAt(entity: Pilot) { return Math.max(entity.life.protectedUntil, entity.defense.recovery.resistUntil, (entity.abilities.mark?.at ?? -1) + 1) }
+export function knockdownAvailableAt(entity: Pilot) { return Math.max(entity.state.spawnProtectedUntil, entity.state.recovery.resistUntil, (entity.abilities.mark?.at ?? -1) + 1) }
 
 export function propulsionScale(entity: Pilot) { return knockedDown(entity) ? entity.movement.tuning.propulsionResistance
   : recovering(entity) ? launchTuning.steering : 1 }
 
 export function receiveImpulse(entity: Pilot, push: Vec3, strong = false, self = false) {
-  const state = entity.defense.recovery
+  const state = entity.state.recovery
   if (state.impulseTick !== entity.world.tick) {
     state.impulseTick = entity.world.tick
     state.impulseUsed = 0
@@ -136,8 +136,8 @@ export function receiveImpulse(entity: Pilot, push: Vec3, strong = false, self =
     entity.abilities.dash = undefined
     cancelPlunge(entity.movement)
     entity.abilities.landing = undefined
-    entity.melee.heldSince = 0
-    entity.melee.swing = undefined
+    entity.state.meleeSince = 0
+    entity.state.swordSwing = undefined
     emitCombat(entity, { type: 'launch', point: chestPoint(entity), target: entity.id, direction: unit(push) })
   }
 }
@@ -187,7 +187,7 @@ export function tryBouncePad(entity: Pilot, before: Vec3) {
 export function fieldForce(entity: Pilot) {
   const fields: GravityField[] = []
   if (entity.abilities.field) fields.push(entity.abilities.field)
-  if (entity.world.tick >= entity.life.protectedUntil) {
+  if (entity.world.tick >= entity.state.spawnProtectedUntil) {
     for (const peer of otherPilots(entity)) {
       if (peer.abilities.field) fields.push(peer.abilities.field)
     }

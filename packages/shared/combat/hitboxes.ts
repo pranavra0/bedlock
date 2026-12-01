@@ -71,7 +71,7 @@ export function areaTargetPoint(target: CombatTarget, point: Vec3) {
 }
 
 export function canAffect(entity: Pilot, target: CombatTarget) {
-  return (target.kind !== 'pilot' || target.life.protectedUntil <= entity.world.tick)
+  return (target.kind !== 'pilot' || target.state.spawnProtectedUntil <= entity.world.tick)
     && entity.world.policy.allowsDamage(entity.id, target.id)
 }
 
