@@ -2,13 +2,13 @@ import type { Room } from '@colyseus/sdk'
 import { Vector3 } from 'three'
 import { sluiceSolids, sluiceSeats } from '../../packages/content/maps/sluice'
 import { FFA_ROOM, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
-import { easyCastPoint, type BouncePad, type GravityField } from '../../packages/shared/combat/abilities'
-import { CombatArena, type ArenaInput, type CombatEvent } from '../../packages/shared/combat/arena'
+import { easyCastPoint } from '../../packages/shared/combat/abilities'
+import type { CombatArena, ArenaInput, CombatEvent } from '../../packages/shared/combat/arena'
 import type { PilotProjectile } from '../../packages/shared/combat/pilot'
 import { clamp } from '../../packages/shared/combat/rules'
 import { length, minus, plus, scale } from '../../packages/shared/movement/math'
 import { TICK } from '../../packages/shared/movement/tuning'
-import { createStage } from '../../packages/shared/physics/stage'
+import { createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
 import {
   decodeInput, encodeInput, INTERPOLATION_TICKS, SPAWN_PITCH, SNAPSHOT_INTERVAL,
   type InputCommand, type OperatorState, type MatchCombatEvent, type MatchSnapshot, type ShopItem, type ShopReply,
@@ -57,8 +57,6 @@ export class MatchConnection {
   operators: OperatorState[] = []
   ffa?: FfaState
   credits = 0
-  private externalPads: BouncePad[] = []
-  private externalFields: GravityField[] = []
 
   private constructor(private readonly handlers: Handlers, private readonly room?: Room) {
     if (!room) return
@@ -241,8 +239,6 @@ export class MatchConnection {
     this.ffa = snapshot.ffa
     this.receivedAt = performance.now()
     this.operators = snapshot.operators
-    this.externalPads = snapshot.operators.flatMap(actor => actor.id !== this.id && actor.pad ? [actor.pad] : [])
-    this.externalFields = snapshot.operators.flatMap(actor => actor.id !== this.id && actor.gravity ? [actor.gravity] : [])
     this.frames.push({ tick: snapshot.tick, operators: snapshot.operators })
     if (this.frames.length > 12) this.frames.shift()
     const starting = !this.arena
@@ -251,15 +247,16 @@ export class MatchConnection {
       if (!local) return
       window.clearTimeout(this.startupTimer)
       const { spawn, yaw } = sluiceSeats[local.seat]
-      this.arena = new CombatArena(createStage(sluiceSolids), spawn, [], event => {
-        if (!this.replaying && predicts(event)) this.handlers.event(event, 'predicted', this.id)
-      }, false, undefined, {
-        id: this.id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, experimentalCombat: snapshot.ffa.experimentalAbilities, externalFields: () => this.externalFields, externalPads: () => this.externalPads,
-        externalAimTargets: () => this.operators
-          .filter(actor => actor.id !== this.id && actor.health > 0 && (this.ffa?.status !== 'boss' || actor.role === 'mech'))
-          .map(actor => ({ id: actor.id, point: easyCastPoint(actor.position, actor.height), availableAt: actor.knockdownAvailableAt ?? 0 })),
+      this.arena = spawnPilot(createCombatWorld(sluiceSolids), spawn, {
+        id: this.id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, experimentalCombat: snapshot.ffa.experimentalAbilities,
       })
     }
+    const world = this.arena.simulation
+    const peers = snapshot.operators.filter(actor => actor.id !== this.id)
+    world.remotePads = peers.flatMap(actor => actor.pad ? [actor.pad] : [])
+    world.remoteFields = peers.flatMap(actor => actor.gravity ? [actor.gravity] : [])
+    world.remoteTargets = peers.filter(actor => actor.health > 0 && (snapshot.ffa.status !== 'boss' || actor.role === 'mech'))
+      .map(actor => ({ id: actor.id, point: easyCastPoint(actor.position, actor.height), availableAt: actor.knockdownAvailableAt ?? 0 }))
     const before = this.arena.movement.position
     const revision = this.arena.revision
     const warps = this.arena.abilities.warps
@@ -290,7 +287,9 @@ export class MatchConnection {
 
   private predict(command: InputCommand) {
     const input = decodeInput(command)
-    if (!input.active) this.arena!.clearBufferedInput()
     this.arena!.step(input)
+    for (const { event } of this.arena!.simulation.events.splice(0)) {
+      if (!this.replaying && predicts(event)) this.handlers.event(event, 'predicted', this.id)
+    }
   }
 }

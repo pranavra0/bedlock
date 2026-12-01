@@ -2,8 +2,9 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { pilotAbilities, type Ability } from '../../content/abilities/pilot'
 import { length, minus, vec, type Vec3 } from '../movement/math'
-import { createStage, type StageBox } from '../physics/stage'
-import { CombatArena, type ArenaInput, type CombatEvent } from './arena'
+import type { StageBox } from '../physics/stage'
+import type { CombatArena, ArenaInput } from './arena'
+import { createCombatWorld, spawnPilot, stepCombat } from './world'
 import { ticks } from './rules'
 
 const arenas: CombatArena[] = []
@@ -20,36 +21,29 @@ beforeAll(async () => { await RAPIER.init() })
 afterEach(() => { for (const arena of arenas.splice(0)) arena.dispose() })
 
 function stage(solids = [floor], experimentalCombat = false) {
-  const events: CombatEvent[] = []
-  const active: CombatArena[] = []
+  const world = createCombatWorld(solids, true)
   const make = (id: string, position: Vec3, yaw = 0, mech = false) => {
     const spawn = { ...position, y: position.y + 0.018 }
-    const arena = new CombatArena(createStage(solids), spawn, [], event => events.push(event), true, 1,
-      { id, spawnYaw: yaw, experimentalCombat, opponents: () => active.filter(other => other !== arena) })
+    const arena = spawnPilot(world, spawn, { id, spawnYaw: yaw, experimentalCombat }, [], true, 1)
     if (mech) arena.setRole('mech')
-    arenas.push(arena)
-    active.push(arena)
+    if (world.pilots.size === 1) arenas.push(arena)
     return arena
   }
   const step = (controls: Record<string, Controls> = {}, count = 1) => {
     for (let index = 0; index < count; index++) {
-      for (const arena of active) arena.beginTick()
-      const ready = active.flatMap(arena => {
-        const input = controls[arena.id]
+      const turns = [...world.pilots.values()].map(pilot => {
+        const input = controls[pilot.id]
         const combat = { ...idle.combat, ...input?.combat }
-        const aim = { ...idle.aim, yaw: arena.spawnYaw, ...input?.aim }
-        return arena.advance({ aim, movement: { ...idle.movement, ...input?.movement }, combat }) ? [{ arena, combat }] : []
+        const aim = { ...idle.aim, yaw: pilot.spawnYaw, ...input?.aim }
+        return { pilot, input: { aim, movement: { ...idle.movement, ...input?.movement }, combat } }
       })
-      const melee = ready.map(({ arena }) => arena.collectMelee())
-      for (const contact of melee) contact?.()
-      for (const { arena, combat } of ready) arena.resolve(combat)
-      for (const arena of active) arena.advanceProjectiles()
+      stepCombat(world, turns, true, false)
     }
   }
   const cast = (arena: CombatArena, ability: Ability, aim?: Controls['aim'], abilityTarget?: string) => {
     step({ [arena.id]: { combat: { abilitySlot: arena.abilities.slots.indexOf(ability), abilityTarget }, aim } })
   }
-  return { make, step, cast, events }
+  return { make, step, cast, events: () => world.events.map(({ event }) => event) }
 }
 
 it('keeps Kickback cooldown across slot swaps and restore, independently of gun ammo', () => {
@@ -85,7 +79,7 @@ it('telegraphs Rail, pierces multiple targets once, and stops at terrain', () =>
   shooter.equipAbility('rail')
   step({}, 90)
   cast(shooter, 'rail')
-  expect(events).toContainEqual(expect.objectContaining({ type: 'ability', ability: 'rail', cue: 'charge' }))
+  expect(events()).toContainEqual(expect.objectContaining({ type: 'ability', ability: 'rail', cue: 'charge' }))
   step({}, ticks(pilotAbilities.rail.windup) - 1)
   expect(first.player.value).toBe(100)
   step({}, 16)
@@ -110,11 +104,11 @@ it('redirects Rail at full strength and permits another Mirror to send it back',
   const single = fight(false)
   expect(single.shooter.player.value).toBe(65)
   expect(single.reflector.player.value).toBe(100)
-  expect(single.events).toContainEqual(expect.objectContaining({ type: 'hit', target: 'shooter', amount: 35 }))
+  expect(single.events()).toContainEqual(expect.objectContaining({ type: 'hit', target: 'shooter', amount: 35 }))
   const double = fight(true)
   expect(double.shooter.player.value).toBe(100)
   expect(double.reflector.player.value).toBe(65)
-  const redirects = double.events.filter(event => event.type === 'ability' && event.cue === 'reflect')
+  const redirects = double.events().filter(event => event.type === 'ability' && event.cue === 'reflect')
   expect(redirects).toHaveLength(2)
   expect(redirects).toEqual(expect.arrayContaining([
     expect.objectContaining({ source: 'shooter' }), expect.objectContaining({ source: 'reflector' }),
@@ -280,7 +274,7 @@ it('previews a long shallow Meteor and lets pilots redirect the landing and rebo
   for (let tick = 0; tick < 100 && caster.movement.rocket.plunge > 0; tick++) {
     step({ caster: { movement: { wish: vec(1), jumpHeld: true } } })
   }
-  const impact = events.find(event => event.type === 'ability' && event.ability === 'meteor' && event.cue === 'impact')
+  const impact = events().find(event => event.type === 'ability' && event.ability === 'meteor' && event.cue === 'impact')
   if (impact?.type !== 'ability') throw new Error('Expected a Meteor impact')
   expect(impact.point.x).toBeGreaterThan(7)
   expect(impact.point.z).toBeGreaterThan(projected.to.z + 5)
@@ -297,7 +291,7 @@ it('reflects a mech volley rocket and assigns the redirected shot to the defendi
   step({}, 30)
   cast(pilot, 'mirror')
   step({}, 13)
-  expect(events).toContainEqual(expect.objectContaining({ type: 'ability', cue: 'reflect', source: 'pilot' }))
+  expect(events()).toContainEqual(expect.objectContaining({ type: 'ability', cue: 'reflect', source: 'pilot' }))
   expect(mech.mechRockets[0]?.owner).toBe('pilot')
   expect(mech.mechRockets[0]?.arc).toBeUndefined()
   step({}, 32)
@@ -348,7 +342,7 @@ it('parries simultaneous frontal air slashes once per swing and launches both at
   const expires = defender.guard.readyAt
   step({}, 14)
   expect(defender.guard.readyAt).toBe(expires)
-  expect(events.filter(event => event.type === 'parry')).toHaveLength(2)
+  expect(events().filter(event => event.type === 'parry')).toHaveLength(2)
   expect(first.recovering || second.recovering).toBe(false)
 })
 
@@ -373,7 +367,7 @@ it('stops a parried heavy from hitting on later active ticks and delays its gunf
   expect(a.snapshot().swordSwing).toBeUndefined()
   expect(a.ammo).toBe(24)
   expect(b.player.value).toBe(100)
-  expect(events).toContainEqual(expect.objectContaining({ type: 'parry', source: 'b', attacker: 'a', heavy: true }))
+  expect(events()).toContainEqual(expect.objectContaining({ type: 'parry', source: 'b', attacker: 'a', heavy: true }))
   step({ a: { combat: { melee: true, fire: true } } }, 13)
   expect(b.player.value).toBe(100)
   expect(a.ammo).toBe(24)
@@ -434,7 +428,7 @@ it('casts Bank Shot along the previewed sweep and banks once before hitting terr
   expect(preview.path?.length).toBeGreaterThan(10)
   cast(caster, 'bankShot', aim)
   step({}, 120)
-  const bank = events.filter(event => event.type === 'ability' && event.ability === 'bankShot' && event.cue === 'bounce')
+  const bank = events().filter(event => event.type === 'ability' && event.ability === 'bankShot' && event.cue === 'bounce')
   expect(bank).toHaveLength(1)
   expect(bank[0]).toMatchObject({ point: {
     x: expect.closeTo(preview.bouncePoint!.x, 2), y: expect.closeTo(preview.bouncePoint!.y, 2),
@@ -458,7 +452,7 @@ it('places a visible pad on a floor, redirects a second pilot, and expires', () 
   rider.movement.impulse(vec(0, -16))
   step({}, 7)
   expect(rider.movement.velocity.y).toBeGreaterThan(10)
-  expect(events.filter(event => event.type === 'ability' && event.ability === 'bouncePad' && event.cue === 'bounce')).toHaveLength(1)
+  expect(events().filter(event => event.type === 'ability' && event.ability === 'bouncePad' && event.cue === 'bounce')).toHaveLength(1)
   step({}, ticks(pilotAbilities.bouncePad.duration))
   expect(caster.abilities.pad).toBeUndefined()
 })
@@ -484,9 +478,9 @@ it('allows one experimental rebound during a launch and keeps the pilot steerabl
   step({}, 5)
   expect(target.movement.velocity.z).toBeGreaterThan(6)
   expect(target.recovery.canRebound).toBe(false)
-  expect(events.filter(event => event.type === 'rebound')).toHaveLength(1)
+  expect(events().filter(event => event.type === 'rebound')).toHaveLength(1)
   step({ target: { movement: { boost: true, wish: vec(1) } } }, 17)
   expect(target.recovering).toBe(false)
   expect(target.movement.velocity.x).toBeGreaterThan(2)
-  expect(events.filter(event => event.type === 'rebound')).toHaveLength(1)
+  expect(events().filter(event => event.type === 'rebound')).toHaveLength(1)
 })

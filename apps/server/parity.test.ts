@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { beforeAll, expect, it } from 'vitest'
 import { pilotRangeSpawn, pilotRangeTargets, yardBoxes } from '../../packages/content/maps/yard'
-import { CombatArena, type ArenaInput, type CombatEvent } from '../../packages/shared/combat/arena'
+import type { ArenaInput } from '../../packages/shared/combat/arena'
 import { ffaRules } from '../../packages/shared/match/ffa'
 import { encodeInput } from '../../packages/shared/match/protocol'
 import { vec } from '../../packages/shared/movement/math'
-import { createStage } from '../../packages/shared/physics/stage'
+import { createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
 import { PilotFfa } from './ffa'
 
 beforeAll(async () => { await RAPIER.init() })
@@ -41,8 +41,8 @@ function command(tick: number): ArenaInput {
 }
 
 it('matches the pre-refactor practice range trace', () => {
-  const events: CombatEvent[] = []
-  const arena = new CombatArena(createStage(yardBoxes), pilotRangeSpawn, pilotRangeTargets, event => events.push(event), true)
+  const world = createCombatWorld(yardBoxes)
+  const arena = spawnPilot(world, pilotRangeSpawn, {}, pilotRangeTargets, true)
   const run = trace()
   try {
     arena.setPracticeSecondary('launcher')
@@ -50,7 +50,7 @@ it('matches the pre-refactor practice range trace', () => {
     for (let tick = 1; tick <= 480; tick++) {
       if (tick === 301) arena.resetRange()
       arena.step(command(tick))
-      run.record(tick, [arena.snapshot(), arena.targets.map(target => [target.position, target.velocity, target.health.snapshot()]), events.splice(0)])
+      run.record(tick, [arena.snapshot(), arena.targets.map(target => [target.position, target.velocity, target.health.snapshot()]), world.events.splice(0).map(({ event }) => event)])
     }
   } finally { arena.dispose() }
   expect(run.checkpoints).toEqual([

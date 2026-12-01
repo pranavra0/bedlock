@@ -1,8 +1,9 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { vec } from '../movement/math'
-import { createStage, type StageBox } from '../physics/stage'
-import { CombatArena, type ArenaInput, type CombatEvent } from './arena'
+import type { StageBox } from '../physics/stage'
+import type { CombatArena, ArenaInput } from './arena'
+import { createCombatWorld, spawnPilot } from './world'
 import { droneMuzzle } from './pilot'
 import { ticks } from './rules'
 
@@ -18,14 +19,13 @@ beforeAll(async () => { await RAPIER.init() })
 afterEach(() => { for (const arena of arenas.splice(0)) arena.dispose() })
 
 function pilot(target = vec(0.65, 0, -8), obstacles: StageBox[] = [], start = vec(0, 0.018, 0)) {
-  const events: CombatEvent[] = []
-  const arena = new CombatArena(createStage([floor, ...obstacles]), start, [{ id: 'target', position: target }],
-    event => events.push(event), true, 42)
+  const world = createCombatWorld([floor, ...obstacles])
+  const arena = spawnPilot(world, start, {}, [{ id: 'target', position: target }], true, 42)
   arenas.push(arena)
   const step = (combat: Partial<ArenaInput['combat']> = {}, count = 1, aim = idle.aim) => {
     for (let index = 0; index < count; index++) arena.step({ ...idle, aim, combat: { ...idle.combat, ...combat } })
   }
-  return { arena, events, step }
+  return { arena, events: () => world.events.map(({ event }) => event), step }
 }
 
 it('fires from the drone anchor and checks obstruction between pilot and muzzle', () => {
@@ -33,13 +33,13 @@ it('fires from the drone anchor and checks obstruction between pilot and muzzle'
   good.step({ fire: true })
   const { movement } = good.arena
   expect(good.arena.player.max).toBe(100)
-  expect(good.events).toContainEqual(expect.objectContaining({ type: 'shot',
+  expect(good.events()).toContainEqual(expect.objectContaining({ type: 'shot',
     from: droneMuzzle(movement.position, movement.height, idle.movement.facing) }))
   expect(good.arena.targets[0].health.value).toBeLessThan(100)
 
   const blocked = pilot(vec(0.65, 0, -8), [{ center: vec(0.51, 1.5, -0.13), size: vec(0.2, 3, 0.65), tone: 'wall' }])
   blocked.step({ fire: true })
-  expect(blocked.events).toContainEqual(expect.objectContaining({ type: 'shot', surface: true }))
+  expect(blocked.events()).toContainEqual(expect.objectContaining({ type: 'shot', surface: true }))
   expect(blocked.arena.targets[0].health.value).toBe(100)
 })
 
@@ -78,7 +78,7 @@ it('sweeps the sword and hits each victim once with a tap or a charged strike', 
   heavy.step({ melee: true })
   expect(heavy.arena.movement.position.z).toBeLessThan(-0.35)
   heavy.step({ melee: true }, 68)
-  expect(heavy.events.filter(event => event.type === 'melee' && event.heavy)).toHaveLength(1)
+  expect(heavy.events().filter(event => event.type === 'melee' && event.heavy)).toHaveLength(1)
   expect(heavy.arena.targets[0].health.value).toBe(52)
 })
 
@@ -93,7 +93,7 @@ it('sweeps a finite-speed rocket and caps direct damage at 55 including splash',
   step({}, 35)
   expect(arena.arsenal?.projectiles).toHaveLength(0)
   expect(arena.targets[0].health.value).toBe(45)
-  expect(events.filter(event => event.type === 'area')).toHaveLength(1)
+  expect(events().filter(event => event.type === 'area')).toHaveLength(1)
 })
 
 it('connects after a high-speed approach enters reach and retains hit history through reconciliation', () => {
@@ -105,7 +105,7 @@ it('connects after a high-speed approach enters reach and retains hit history th
   expect(attack.arena.movement.velocity.z).toBeLessThan(-20)
   expect(attack.arena.targets[0].health.value).toBe(100)
   attack.step({}, 6)
-  expect(attack.events.filter(event => event.type === 'melee')).toHaveLength(1)
+  expect(attack.events().filter(event => event.type === 'melee')).toHaveLength(1)
   expect(attack.arena.targets[0].health.value).toBe(70)
 
   const state = attack.arena.snapshot()
@@ -122,7 +122,7 @@ it('buffers a follow-up, uses the movement collider for its lunge, and respects 
   step({}, ticks(0.42))
   step({ meleePressed: true })
   step({}, ticks(0.3))
-  expect(events.filter(event => event.type === 'melee')).toHaveLength(2)
+  expect(events().filter(event => event.type === 'melee')).toHaveLength(2)
   expect(arena.movement.position.z).toBeGreaterThan(-0.61)
   expect(arena.targets[0].health.value).toBe(100)
 })
@@ -133,6 +133,6 @@ it('charges a deliberately held lunge after slash recovery, even if the tap buff
   step({}, 2)
   step({ meleePressed: true, melee: true })
   step({ melee: true }, ticks(0.8))
-  expect(events.filter(event => event.type === 'melee' && event.heavy)).toHaveLength(1)
-  expect(events.filter(event => event.type === 'telegraph' && event.attack === 'heavy')).toHaveLength(1)
+  expect(events().filter(event => event.type === 'melee' && event.heavy)).toHaveLength(1)
+  expect(events().filter(event => event.type === 'telegraph' && event.attack === 'heavy')).toHaveLength(1)
 })

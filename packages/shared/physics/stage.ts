@@ -2,6 +2,10 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { vec, type Vec3 } from '../movement/math'
 import { roadMesh } from './road'
 
+// Pilots use Rapier for terrain queries. Combat hitboxes are swept separately.
+export const terrainQueries = 0x0001_0001
+export const characterGroups = 0x0002_0000
+
 export type StageTone = 'floor' | 'bank' | 'steel' | 'deck' | 'ramp' | 'ledge' | 'wall' | 'facade' | 'oxide'
 
 export interface StageBox {

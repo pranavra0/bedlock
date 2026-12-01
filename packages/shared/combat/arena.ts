@@ -1,3 +1,5 @@
+import { terrainQueries } from '../physics/stage'
+import { disposeCombatWorld, stepCombat, type CombatWorld } from './world'
 import { acceptLaunch, freshGuard, freshRecovery, launchTuning, parryTuning, type GuardState, type RecoveryState } from './recovery'
 import { bankStep, bounce, reflect } from './trajectory'
 import RAPIER from '@dimforge/rapier3d-compat'
@@ -73,14 +75,8 @@ export interface ArenaOptions {
   id?: string
   spawnYaw?: number
   spawnPitch?: number
-  opponents?: () => readonly CombatArena[]
-  rewind?: (opponent: CombatArena) => CombatPose | undefined
-  structures?: () => readonly StructureTarget[]
-  externalPads?: () => readonly BouncePad[]
-  externalFields?: () => readonly GravityField[]
   respawnTicks?: number
   onDeath?: (damage: Damage) => void
-  externalAimTargets?: () => readonly EasyCastTarget[]
   experimentalCombat?: boolean
   defensiveStarter?: boolean
   pilotTuning?: typeof pilotMovement
@@ -171,7 +167,6 @@ export class CombatArena {
   kills = 0
   deaths = 0
   recoil = 0
-  tick = 0
   revision = 0
   private aim: AimInput = { yaw: 0, pitch: -0.07, ads: false, shoulder: 1 }
   private fireAt = 0
@@ -196,22 +191,27 @@ export class CombatArena {
   role: 'pilot' | 'mech' = 'pilot'
 
   constructor(
-    private readonly world: RAPIER.World,
+    readonly simulation: CombatWorld,
     private readonly spawn: Vec3,
     definitions: readonly TargetDefinition[],
-    private readonly emit: (event: CombatEvent) => void = () => {},
     private readonly practice = false,
     private readonly seed = 0x4b39a221,
     private readonly options: ArenaOptions = {},
   ) {
     this.abilities = freshAbilities(options.defensiveStarter)
-    this.movement = new MovementController(world, spawn, options.pilotTuning ?? pilotMovement)
+    this.movement = new MovementController(simulation.terrain, spawn, options.pilotTuning ?? pilotMovement)
     this.targets = definitions.map(definition => new TargetDummy(definition))
     this.aim.yaw = this.spawnYaw
     this.aim.pitch = this.spawnPitch
     this.movement.step({ wish: vec(), facing: facingOf(this.spawnYaw), jump: false, crouch: false })
   }
 
+  get tick() { return this.simulation.tick }
+  private get world() { return this.simulation.terrain }
+  private emit(event: CombatEvent) {
+    this.simulation.events.push({ owner: this.id, tick: this.tick, revision: this.revision, event })
+  }
+  private peers() { return [...this.simulation.pilots.values()].filter(pilot => pilot !== this) }
   get id() { return this.options.id ?? 'player' }
   get spawnYaw() { return this.options.spawnYaw ?? 0 }
   get spawnPitch() { return this.options.spawnPitch ?? -0.07 }
@@ -320,7 +320,7 @@ export class CombatArena {
 
   restore(state: ArenaState) {
     const { tick, movement, aim, aimRig, vitals, arsenal, abilities, mechRockets, killer, role, swordSwing, meleeBufferedUntil, guard, recovery, attackLockUntil, ...combat } = state
-    this.tick = tick
+    this.simulation.tick = tick
     this.setRole(role ?? 'pilot')
     this.movement.restoreSnapshot(movement)
     this.aim = { ...aim }
@@ -352,7 +352,7 @@ export class CombatArena {
     this.aimRig.reset(this.aim.shoulder)
   }
 
-  dispose() { this.world.free() }
+  dispose() { disposeCombatWorld(this.simulation) }
 
   clearBufferedInput() {
     this.meleeSince = this.meleeBufferedUntil = this.fireBufferedUntil = 0
@@ -390,18 +390,7 @@ export class CombatArena {
     this.emit({ type: 'respawn', point: this.movement.position })
   }
 
-  step(input: ArenaInput) {
-    this.beginTick()
-    if (this.advance(input)) {
-      this.collectMelee()?.()
-      this.resolve(input.combat)
-    }
-    this.advanceProjectiles()
-  }
-
-  beginTick() {
-    this.tick++
-  }
+  step(input: ArenaInput) { stepCombat(this.simulation, [{ pilot: this, input }]) }
 
   advance(input: ArenaInput) {
     this.meteorImpact = undefined
@@ -627,7 +616,7 @@ export class CombatArena {
     for (const { sin, cos } of slashAngles) {
       const ray = vec(direction.x * cos + direction.z * sin, direction.y, direction.z * cos - direction.x * sin)
       const wall = this.world.castShape(origin, upright, ray, swordShape, 0, reach, true,
-        undefined, undefined, this.movement.collider)
+        undefined, terrainQueries, this.movement.collider)
       for (const target of targets) {
         if (contacts.has(target)) continue
         const impact = this.sweepTarget(swordShape, origin, ray, target, reach)
@@ -717,8 +706,8 @@ export class CombatArena {
   }
 
   private easyCastTargets() {
-    const peers = this.options.opponents?.() ?? []
-    return [...this.practiceEasyCastTargets(), ...(this.options.externalAimTargets?.() ?? []), ...peers
+    const peers = this.peers()
+    return [...this.practiceEasyCastTargets(), ...this.simulation.remoteTargets, ...peers
       .filter(peer => !peer.player.dead && (this.options.canDamage?.(this.id, peer.id) ?? true))
       .map(peer => ({ id: peer.id, point: easyCastPoint(peer.movement.position, peer.movement.height),
         availableAt: peer.knockdownAvailableAt }))]
@@ -807,7 +796,7 @@ export class CombatArena {
       case 'pad': {
         result.direction = this.abilityAim(definition.range, aim, from, false)
         const hit = this.world.castRayAndGetNormal(new RAPIER.Ray(from, result.direction), definition.range, true,
-          undefined, undefined, this.movement.collider)
+          undefined, terrainQueries, this.movement.collider)
         result.to = plus(from, scale(result.direction, hit?.timeOfImpact ?? definition.range))
         result.radius = definition.radius
         if (!hit) result.reason = 'No placement surface'
@@ -823,7 +812,7 @@ export class CombatArena {
       case 'field': {
         result.direction = this.abilityAim(definition.range, aim, from, false)
         const hit = this.world.castRayAndGetNormal(new RAPIER.Ray(from, result.direction), definition.range, true,
-          undefined, undefined, this.movement.collider)
+          undefined, terrainQueries, this.movement.collider)
         const distance = hit?.timeOfImpact ?? definition.range
         result.to = plus(from, scale(result.direction, distance))
         if (hit) result.to = plus(result.to, scale(hit.normal, 0.12))
@@ -905,7 +894,7 @@ export class CombatArena {
         break
       case 'easyCast': {
         const id = solution.target!.id
-        const peer = this.options.opponents?.().find(other => other.id === id)
+        const peer = this.simulation.pilots.get(id)
         const mark = { source: this.id, revision: this.revision, at: this.tick + ticks(definition.delay) }
         if (peer) peer.abilities.mark = mark
         else {
@@ -958,9 +947,9 @@ export class CombatArena {
     }
     const mark = this.abilities.mark
     if (mark) {
-      const source = this.options.opponents?.().find(peer => peer.id === mark.source)
+      const source = this.simulation.pilots.get(mark.source)
       if (!source) {
-        if (this.options.opponents || this.tick >= mark.at) this.abilities.mark = undefined
+        if (this.simulation.authoritative || this.tick >= mark.at) this.abilities.mark = undefined
       } else if (!pending(mark, source, this.chest())) {
         this.abilities.mark = undefined
         source.abilities.stats.misses++
@@ -1091,9 +1080,9 @@ export class CombatArena {
     const { bouncePad: tuning } = pilotAbilities
     const ownPad = this.abilities.pad
     if (ownPad && this.tick >= ownPad.until) this.abilities.pad = undefined
-    const pads = [...this.options.externalPads?.() ?? []]
+    const pads = [...this.simulation.remotePads]
     if (this.abilities.pad) pads.push(this.abilities.pad)
-    for (const peer of this.options.opponents?.() ?? []) {
+    for (const peer of this.peers()) {
       if (peer.abilities.pad) pads.push(peer.abilities.pad)
     }
     if (!pads.length) return
@@ -1133,10 +1122,10 @@ export class CombatArena {
     const fields: GravityField[] = []
     if (this.abilities.field) fields.push(this.abilities.field)
     if (this.tick >= this.spawnProtectedUntil) {
-      for (const peer of this.options.opponents?.() ?? []) {
+      for (const peer of this.peers()) {
         if (peer.abilities.field) fields.push(peer.abilities.field)
       }
-      fields.push(...this.options.externalFields?.() ?? [])
+      fields.push(...this.simulation.remoteFields)
     }
     if (!fields.length) return
     const center = this.chest()
@@ -1211,7 +1200,7 @@ export class CombatArena {
     const step = rocketTuning.speed * TICK
     this.arsenal.projectiles = this.arsenal.projectiles.filter(rocket => {
       const owner = this.projectileOwner(rocket.owner)
-      if (!owner) return Boolean(this.options.opponents === undefined)
+      if (!owner) return Boolean(!this.simulation.authoritative)
       const targets = owner.combatTargets().filter(target => owner.canAffect(target))
       const travel = Math.min(step, pilotWeapons.launcher.range - rocket.distance)
       if (travel <= cut) return false
@@ -1236,12 +1225,12 @@ export class CombatArena {
 
   private projectileOwner(owner?: string) {
     if (!owner || owner === this.id) return this
-    return this.options.opponents?.().find(peer => peer.id === owner)
+    return this.simulation.pilots.get(owner)
   }
 
   private projectileTerrain(projectile: Pick<PilotProjectile, 'position' | 'direction'>, shape: RAPIER.Shape, travel: number) {
     return this.world.castShape(projectile.position, upright, projectile.direction, shape, 0, travel, true,
-      undefined, undefined, this.movement.collider)
+      undefined, terrainQueries, this.movement.collider)
   }
 
   private projectileWall(projectile: Pick<PilotProjectile, 'position' | 'direction'>, shape: RAPIER.Shape, travel: number) {
@@ -1296,7 +1285,7 @@ export class CombatArena {
 
   private advanceAbilityProjectile(projectile: AbilityProjectile) {
     const owner = this.projectileOwner(projectile.owner)
-    if (!owner) return Boolean(this.options.opponents === undefined)
+    if (!owner) return Boolean(!this.simulation.authoritative)
     const { ability, position } = projectile
     const definition = pilotAbilities[ability]
     const bank = projectile.velocity && bankStep(projectile.velocity)
@@ -1483,18 +1472,18 @@ export class CombatArena {
 
   canPlace(position: Vec3, radius: number) {
     return !this.world.intersectionWithShape(position, upright, new RAPIER.Ball(radius),
-      undefined, undefined, this.movement.collider)
+      undefined, terrainQueries, this.movement.collider)
   }
 
   hasClearSweep(position: Vec3, direction: Vec3, distance: number, shape: RAPIER.Shape) {
     return !this.world.castShape(position, upright, direction, shape, 0, distance, true,
-      undefined, undefined, this.movement.collider)
+      undefined, terrainQueries, this.movement.collider)
   }
 
   groundPosition(position: Vec3, depth: number) {
     const from = plus(position, vec(0, 0.3))
     const hit = this.world.castRayAndGetNormal(new RAPIER.Ray(from, vec(0, -1)), depth, false,
-      undefined, undefined, this.movement.collider)
+      undefined, terrainQueries, this.movement.collider)
     if (!hit || hit.normal.y < 0.65) return
     return plus(from, vec(0, 0.12 - hit.timeOfImpact))
   }
@@ -1566,7 +1555,7 @@ export class CombatArena {
     let surface = trace.surface
     if (!target) {
       const wall = this.world.castShape(origin, upright, heading, mechCannonShape, 0, 48, true,
-        undefined, undefined, this.movement.collider)
+        undefined, terrainQueries, this.movement.collider)
       let closest = wall?.time_of_impact ?? 48
       for (const candidate of targets) {
         if (candidate.height === undefined || candidate.health.dead) continue
@@ -1601,7 +1590,7 @@ export class CombatArena {
 
   private advanceMechRocket(rocket: MechProjectile) {
     const owner = this.projectileOwner(rocket.owner)
-    if (!owner) return Boolean(this.options.opponents === undefined)
+    if (!owner) return Boolean(!this.simulation.authoritative)
     const { arc } = rocket
     const fraction = arc ? Math.min(1, (this.tick - arc.start) / arc.duration) : 0
     const targets = owner.combatTargets()
@@ -1668,14 +1657,14 @@ export class CombatArena {
   }
 
   private combatTargets(rewind = false): readonly CombatTarget[] {
-    const peers = (this.options.opponents?.() ?? []).map((peer): CombatTarget => {
-      const { position, height } = (rewind && this.options.rewind?.(peer)) || peer.movement
+    const peers = (this.peers()).map((peer): CombatTarget => {
+      const { position, height } = (rewind && this.simulation.rewind?.(this.id, peer)) || peer.movement
       return {
         id: peer.id, health: peer.player, position, height, mech: peer.role === 'mech', strikeOrigin: plus(position, vec(0, height * 0.74)),
         knockback: velocity => peer.movement.impulse(velocity), peer,
       }
     })
-    const structures = (this.options.structures?.() ?? []).map((structure): CombatTarget => ({
+    const structures = [...this.simulation.structures.values()].map((structure): CombatTarget => ({
       id: structure.id, health: structure.health, position: structure.position,
       strikeOrigin: plus(structure.position, structure.center), structure, knockback: () => {},
     }))
@@ -1693,7 +1682,7 @@ export class CombatArena {
 
   private trace(origin: Vec3, direction: Vec3, range: number, targets: readonly CombatTarget[], ignore?: string): Trace {
     const ray = new RAPIER.Ray(origin, direction)
-    const wall = this.world.castRay(ray, range, true, undefined, undefined, this.movement.collider)
+    const wall = this.world.castRay(ray, range, true, undefined, terrainQueries, this.movement.collider)
     let distance = wall?.timeOfImpact ?? range
     let hit: CombatTarget | undefined
     let headshot = false
@@ -1737,7 +1726,7 @@ export class CombatArena {
 
   private wallDistance(origin: Vec3, direction: Vec3, distance: number) {
     return this.world.castRay(new RAPIER.Ray(origin, direction), distance, true,
-      undefined, undefined, this.movement.collider)?.timeOfImpact ?? distance
+      undefined, terrainQueries, this.movement.collider)?.timeOfImpact ?? distance
   }
 
   private visible(from: Vec3, to: Vec3) {

@@ -3,8 +3,9 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { pilotRangeSpawn, pilotRangeTargets, yardBoxes } from '../../content/maps/yard'
 import { FixedClock } from '../movement/clock'
 import { vec } from '../movement/math'
-import { createStage, type StageBox } from '../physics/stage'
-import { CombatArena, type ArenaInput, type CombatEvent } from './arena'
+import type { StageBox } from '../physics/stage'
+import type { CombatArena, ArenaInput } from './arena'
+import { createCombatWorld, spawnPilot } from './world'
 import type { TargetDefinition } from './targets'
 
 const arenas: CombatArena[] = []
@@ -21,8 +22,8 @@ const idle: ArenaInput = {
 type Controls = { [K in keyof ArenaInput]?: Partial<ArenaInput[K]> }
 
 function yard(definitions: TargetDefinition[], stage = [floor], at = vec(0, 0.016)) {
-  const events: CombatEvent[] = []
-  const arena = new CombatArena(createStage(stage), at, definitions, event => events.push(event), true)
+  const world = createCombatWorld(stage)
+  const arena = spawnPilot(world, at, {}, definitions, true)
   arenas.push(arena)
   const step = (input: Controls = {}, count = 1) => {
     for (let i = 0; i < count; i++) arena.step({
@@ -31,7 +32,7 @@ function yard(definitions: TargetDefinition[], stage = [floor], at = vec(0, 0.01
       aim: { ...idle.aim, ...input.aim },
     })
   }
-  return { arena, events, step }
+  return { arena, events: () => world.events.map(({ event }) => event), step }
 }
 
 describe('fixed-tick combat', () => {
@@ -39,7 +40,7 @@ describe('fixed-tick combat', () => {
     const target = (z: number) => ({ id: 'post', position: vec(0.67, 0, z) })
     const close = yard([target(-8)])
     close.step({ combat: { fire: true }, aim: { pitch: -0.005 } })
-    expect(close.events).toContainEqual(expect.objectContaining({ type: 'hit', headshot: true, amount: 12.15 }))
+    expect(close.events()).toContainEqual(expect.objectContaining({ type: 'hit', headshot: true, amount: 12.15 }))
     const far = yard([target(-58)])
     far.step({ combat: { fire: true }, aim: { pitch: -0.005 } })
     expect(far.arena.targets[0].health.value).toBeGreaterThan(close.arena.targets[0].health.value)
@@ -56,13 +57,13 @@ describe('fixed-tick combat', () => {
     const open = yard([drone])
     open.step({}, 46)
     expect(open.arena.targets[0].position.x).toBeGreaterThan(1)
-    expect(open.events).toContainEqual(expect.objectContaining({ type: 'telegraph', attack: 'rifle' }))
+    expect(open.events()).toContainEqual(expect.objectContaining({ type: 'telegraph', attack: 'rifle' }))
     open.step({}, 45)
     expect(open.arena.player.value).toBe(87)
     const hidden = yard([drone], [floor, wall])
     hidden.step({}, 230)
     expect(hidden.arena.player.value).toBe(100)
-    expect(hidden.events.some(event => event.type === 'telegraph')).toBe(false)
+    expect(hidden.events().some(event => event.type === 'telegraph')).toBe(false)
   })
 
   it('replays practice combat identically at different render rates', () => {
@@ -78,7 +79,7 @@ describe('fixed-tick combat', () => {
           aim: { pitch: -0.07, ads: true },
         })
       })
-      return { state: arena.snapshot(), events, enemies: arena.targets.map(target => [target.position, target.health.value]) }
+      return { state: arena.snapshot(), events: events(), enemies: arena.targets.map(target => [target.position, target.health.value]) }
     }
     expect(replay(30)).toEqual(replay(144))
   })

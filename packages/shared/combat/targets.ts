@@ -1,3 +1,4 @@
+import { terrainQueries } from '../physics/stage'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { TICK } from '../movement/tuning'
@@ -84,14 +85,14 @@ export class TargetDummy {
     if (travel > 0) {
       const direction = unit(horizontal)
       const hit = world.castShape(plus(this.position, vec(0, 0.56)), upright, direction, bumper,
-        0.015, travel, false, undefined, undefined, player)
+        0.015, travel, false, undefined, terrainQueries, player)
       this.position = plus(this.position, scale(direction, hit ? hit.time_of_impact : travel))
       if (hit) this.velocity = vec(0, this.velocity.y, 0)
     }
     const fall = vec(0, -1)
     const cutoff = Math.max(0, -this.velocity.y * TICK) + 0.17
     const floor = world.castRay(new RAPIER.Ray(plus(this.position, vec(0, 0.16)), fall), cutoff,
-      true, undefined, undefined, player)
+      true, undefined, terrainQueries, player)
     if (this.velocity.y <= 0 && floor) {
       this.position = plus(this.position, vec(0, 0.16 - floor.timeOfImpact))
       this.velocity.y = 0
@@ -106,7 +107,7 @@ export class TargetDummy {
       const rise = Math.abs(this.velocity.y * TICK)
       if (rise > 0) {
         const hit = world.castShape(plus(this.position, vec(0, 0.38)), upright, vertical, bumper,
-          0.012, rise, false, undefined, undefined, player)
+          0.012, rise, false, undefined, terrainQueries, player)
         this.position = plus(this.position, scale(vertical, hit ? hit.time_of_impact : rise))
         if (hit) this.velocity.y = 0
       }

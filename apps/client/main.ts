@@ -4,7 +4,7 @@ import { Vector3 } from 'three'
 import { sluicePracticeStarts, sluiceRangeSpawn, sluiceRangeTargets, sluiceSolids } from '../../packages/content/maps/sluice'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
 import { abilityIds, abilitySlotCount, isAbility, pilotAbilities } from '../../packages/content/abilities/pilot'
-import { CombatArena, type CombatEvent } from '../../packages/shared/combat/arena'
+import type { CombatArena, CombatEvent } from '../../packages/shared/combat/arena'
 import { easyCastPoint, type EasyCastTarget } from '../../packages/shared/combat/abilities'
 import { facingOf } from '../../packages/shared/combat/aim'
 import { activeSlot } from '../../packages/shared/combat/pilot'
@@ -13,7 +13,7 @@ import { botDifficulties, type FfaState, type SoloOptions } from '../../packages
 import { FixedClock } from '../../packages/shared/movement/clock'
 import { length, minus, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
-import { createStage } from '../../packages/shared/physics/stage'
+import { createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
 import type { OperatorState, MatchSnapshot } from '../../packages/shared/match/protocol'
 import { loadModels } from './assets/models'
 import { GameAudio } from './audio'
@@ -52,11 +52,11 @@ async function start() {
   const stage = makeStage(canvas, (kit, tier) => buildSluice(kit, gate, tier), [0, 0, 0])
   const { scene, renderer } = stage
   if (!graybox) addSluiceModules(scene)
-  const events: CombatEvent[] = []
+  const rangeWorld = createCombatWorld(sluiceSolids)
   const rangeTuning = { ...pilotMovement, rocket: { ...pilotMovement.rocket } }
   let drill: keyof typeof sluicePracticeStarts = 'stationary'
-  const range = new CombatArena(createStage(sluiceSolids), sluiceRangeSpawn, sluiceRangeTargets, event => events.push(event),
-    true, undefined, { pilotTuning: rangeTuning, respawnSite: () => sluicePracticeStarts[drill] })
+  const range = spawnPilot(rangeWorld, sluiceRangeSpawn, { pilotTuning: rangeTuning, respawnSite: () => sluicePracticeStarts[drill] },
+    sluiceRangeTargets, true)
   let arena = range
   let connection: MatchConnection | undefined
   const runner = new Runner(scene)
@@ -310,7 +310,7 @@ async function start() {
     current.copy(previous)
     clock.reset()
     skipElapsed = true
-    events.length = 0
+    rangeWorld.events.length = 0
     runner.resetCombatPose()
     mechView.hide()
     effects.setArena(next, next === range)
@@ -488,7 +488,7 @@ async function start() {
   }
   const resetRange = () => {
     range.resetRange()
-    for (const event of events.splice(0)) handleEvent(event, performance.now())
+    for (const { event } of rangeWorld.events.splice(0)) handleEvent(event, performance.now())
     hud.update()
   }
   reset.onclick = resetRange
@@ -650,7 +650,7 @@ async function start() {
       else arena.step(command)
       current.copy(arena.movement.position)
       if (arena.abilities.warps !== warps || length(minus(current, previous)) > 2) previous.copy(current)
-      for (const event of events.splice(0)) handleEvent(event, now)
+      for (const { event } of rangeWorld.events.splice(0)) handleEvent(event, now)
     }, connection?.speed) : 1
     connection?.flushSolo()
     const remote = connection?.remoteOperators() ?? []
