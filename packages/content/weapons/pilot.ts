@@ -31,7 +31,7 @@ export type SecondaryWeapon = Exclude<PilotWeapon, 'rifle'>
 export const rocketTuning = { speed: 28, radius: 10, sweepRadius: 0.12, selfScale: 0.45, impulse: 20}
 export const swordTuning = {
   damage: 30, reach: 2.7, sweepRadius: 0.34, halfArc: 0.94, active: 0.115, buffer: 0.18,
-  lunge: 0.17, lungeTicks: 4, repeat: 0.55, lightWindup: 0.10, heavyCue: 0.065, heavyWindup: 0.45,
+  lunge: 0.17, lungeTicks: 4, repeat: 0.55, lightWindup: 0.10, heavyCue: 0.20, heavyWindup: 0.45,
   heavyDamage: 48, heavyReach: 3.2, heavyActive: 0.32, heavyLunge: 0.45, heavyLungeTicks: 18, heavyWhiff: 0.24,
   lightPush: 4, heavyPush: 14,
 }
