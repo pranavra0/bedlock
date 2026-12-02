@@ -1,4 +1,6 @@
-import { resizeVitals } from '../combat/rules'
+import { syncSalvage } from '../combat/salvage'
+import { advanceFractures } from '../combat/fracture'
+import { resizeVitals, ticks } from '../combat/rules'
 import { type Pilot, createPilot } from '../combat/combatant'
 import { BotBrain, createBot } from './bot'
 import { type InputCommand, type ShopRequest, type ShopReply, decodeInput, SPAWN_PITCH, idleInput, encodeInput } from './protocol'
@@ -13,7 +15,7 @@ import { sluiceSolids, sluiceSeats } from '../../content/maps/sluice'
 import { seededRandom } from './random'
 import { beginRound, select, chooseCandidate, checkVotes, prepareRoundTick, canPlay, finishRoundTick, respawnSite } from './round'
 import { freshMechAttacks } from '../combat/weapons'
-import { breakSupply, died, scatter } from './loot'
+import { breakSupply, died, settleFieldLoot, scatter } from './loot'
 import { beginBoss, finishBoss, recordDamage } from './boss'
 
 export interface Operator extends Pilot {
@@ -38,6 +40,8 @@ type FieldLoot = Loot & { expires: number; owner?: string; lockedUntil: number }
 interface Supply extends StructureTarget {
   ground: Vec3
   landAt: number
+  dropHeight?: number
+  dropDuration?: number
 }
 
 interface Delivery {
@@ -89,7 +93,7 @@ export interface Match extends CombatWorld {
 export function createMatch(rules = ffaRules, solo?: SoloOptions, round = 1,
   seed = solo?.seed ?? Math.floor(Math.random() * 0x100000000)): Match {
   const combat = createCombatWorld(sluiceSolids, {
-    authoritative: true,
+    authoritative: true, breakable: 'owned',
     policy: {
       allowsDamage: (source, target) => match.status !== 'boss' || (source === match.candidate) !== (target === match.candidate),
       respawn: id => respawnSite(match, id), respawnTime: rules.respawn,
@@ -141,7 +145,7 @@ export function startPracticeBattle(match: Match, id: string, side: 'pilot' | 'm
 }
 
 export function joinMatch(match: Match, id: string, assignedSeat?: number) {
-  if (match.status !== 'lobby') return false
+  if (match.status !== 'lobby' && match.status !== 'live') return false
   const seat = assignedSeat ?? sluiceSeats.findIndex((_, index) =>
     ![...match.pilots.values()].some(player => player.seat === index))
   if (!sluiceSeats[seat] || match.pilots.has(id) || [...match.pilots.values()].some(player => player.seat === seat)) return false
@@ -158,6 +162,7 @@ export function joinMatch(match: Match, id: string, assignedSeat?: number) {
   })
   pilot.state.revision = match.round * 65536
   resizeVitals(pilot.vitals, match.rules.baseHealth)
+  if (match.status === 'live') pilot.state.spawnProtectedUntil = match.tick + ticks(1.5)
   return true
 }
 
@@ -188,6 +193,11 @@ export function disposeMatch(match: Match) {
 
 export function stepMatch(match: Match) {
   const tick = match.tick + 1
+  if (canPlay(match)) {
+    const collapsed = advanceFractures(match, tick)
+    syncSalvage(match, tick, true)
+    if (collapsed) settleFieldLoot(match, tick)
+  }
   prepareRoundTick(match, tick)
   const active = canPlay(match)
   stepCombat(match, applyCommands(match, tick, active), active)

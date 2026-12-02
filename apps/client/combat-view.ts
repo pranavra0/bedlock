@@ -233,7 +233,7 @@ export class CombatView {
       case 'shot': {
         const own = event.source === 'player'
         if (phase !== 'predicted') {
-          this.pulse().line(event.from, event.to, own ? 0xffe5ad : 0xff8a61, own ? 0.018 : 0.028, own ? 0.066 : 0.13)
+          this.pulse().line(event.from, event.to, own ? 0xffe5ad : 0xff9f66, own ? 0.023 : 0.045, own ? 0.082 : 0.19)
           if (event.surface) this.pulse().flash(event.to, 0xffcd9a, 0.082, 0.14)
         }
         if (phase !== 'confirmed') this.pulse().flash(event.from, 0xffc373, own ? 0.115 : 0.15, 0.074)
@@ -241,9 +241,9 @@ export class CombatView {
       }
       case 'melee':
         if (!event.heavy) this.pulse().slash(event.from, event.to)
-        else if (event.to.y < event.from.y - 0.4) {
-          this.pulse().hitStar(plus(event.to, vec(0, 0.24)), 0xf2b878, 1.1, 0.21)
-          this.pulse().wave(event.to, 1.8, 0xffedc9, 0.24)
+        else {
+          this.pulse().line(event.from, event.to, 0xffad62, 0.15, 0.21, 0.85)
+          this.pulse().hitStar(plus(event.to, vec(0, 0.24)), 0xf2b878, 1.55, 0.24)
         }
         break
       case 'hit':
@@ -253,8 +253,9 @@ export class CombatView {
         } else this.pulse().flash(event.point, event.headshot ? 0xffbf64 : 0xc7fff6, event.killed ? 0.28 : 0.14, 0.16)
         break
       case 'parry':
-        this.pulse().hitStar(event.point, 0xb9faff, event.heavy ? 0.95 : 0.72, 0.17)
-        this.pulse().line(event.point, plus(event.point, scale(event.direction, 1.2)), 0xe8ffff, 0.06, 0.16)
+        this.pulse().hitStar(event.point, 0xb9faff, event.heavy ? 1.85 : 1.34, 0.25)
+        this.pulse().line(event.point, plus(event.point, scale(event.direction, 2.3)), 0xe8ffff, 0.08, 0.19)
+        this.pulse().wave(event.point, 2.6, 0xb9faff, 0.24)
         break
       case 'rebound':
         this.pulse().hitStar(event.point, 0xbbf5ff, 0.91, 0.18)

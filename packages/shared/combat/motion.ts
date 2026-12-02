@@ -39,7 +39,7 @@ export function movePilot(entity: Pilot, input: ArenaInput) {
   if (swing && !swing.heavy && entity.world.tick === swing.start) swordBrake(m)
   let lunge = swing && entity.world.tick >= swing.start
     && entity.world.tick - swing.start < (swing.heavy ? swordTuning.heavyLungeTicks : swordTuning.lungeTicks)
-    ? scale(unit(flat(swing.direction)), (swing.heavy ? swordTuning.heavyLunge : swordTuning.lunge)
+    ? scale(swing.heavy && !grounded ? swing.direction : unit(flat(swing.direction)), (swing.heavy ? swordTuning.heavyLunge : swordTuning.lunge)
       * (grounded || swing.heavy ? 1 : 0.72)) : undefined
   const dash = entity.abilities.dash
   if (dash) {
@@ -219,5 +219,5 @@ function gravityPull(entity: Pilot, center: Vec3, field: GravityField) {
   const distance = length(offset)
   if (entity.world.tick >= field.until || distance >= radius || !hasClearPath(entity.world.terrain, field.point, center)) return vec()
   const edge = 1 - distance / radius
-  return scale(offset, strength * edge * edge / Math.max(1.6, distance) * TICK)
+  return scale(offset, strength * edge / Math.max(1.6, distance) * TICK)
 }

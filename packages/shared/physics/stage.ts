@@ -30,25 +30,40 @@ export interface StageRoad extends StageBox {
 
 export type StageSolid = StageBox | StageHull | StageRoad
 
+const stageColliders = new WeakMap<RAPIER.World, Map<StageSolid, RAPIER.Collider>>()
+
 export function createStage(solids: readonly StageSolid[]) {
   const world = new RAPIER.World(vec())
-  for (const solid of solids) {
-    if ('vertices' in solid) {
-      const points = new Float32Array(solid.vertices.flatMap(({ x, y, z }) => [x, y, z]))
-      const collider = RAPIER.ColliderDesc.convexHull(points)
-      if (!collider) throw new Error('Invalid convex terrain panel')
-      world.createCollider(collider)
-      continue
-    }
+  stageColliders.set(world, new Map())
+  for (const solid of solids) addStageCollider(world, solid)
+  world.step()
+  return world
+}
+
+export function addStageCollider(world: RAPIER.World, solid: StageSolid) {
+  let collider: RAPIER.ColliderDesc | null
+  if ('vertices' in solid) {
+    const points = new Float32Array(solid.vertices.flatMap(({ x, y, z }) => [x, y, z]))
+    collider = RAPIER.ColliderDesc.convexHull(points)
+    if (!collider) throw new Error('Invalid convex terrain panel')
+  } else {
     const { center, size, rotation } = solid
-    const collider = 'edgeRise' in solid ? roadCollider(solid)
+    collider = 'edgeRise' in solid ? roadCollider(solid)
       : RAPIER.ColliderDesc.cuboid(size.x / 2, size.y / 2, size.z / 2)
     collider.setTranslation(center.x, center.y, center.z)
     if (rotation) collider.setRotation(rotation)
-    world.createCollider(collider)
   }
-  world.step()
-  return world
+  const created = world.createCollider(collider)
+  stageColliders.get(world)!.set(solid, created)
+  return created
+}
+
+export function removeStageCollider(world: RAPIER.World, solid: StageSolid) {
+  const colliders = stageColliders.get(world)!
+  const collider = colliders.get(solid)
+  if (!collider) return
+  world.removeCollider(collider, false)
+  colliders.delete(solid)
 }
 
 function roadCollider(road: StageRoad) {

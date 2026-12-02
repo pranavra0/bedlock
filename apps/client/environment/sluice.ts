@@ -1,3 +1,4 @@
+import { sluiceFailures } from '../../../packages/content/maps/failures'
 import { Quaternion, Vector3, type Group, type Scene } from 'three'
 import { sluiceIntakeSolids, sluiceSolids } from '../../../packages/content/maps/sluice'
 import { addStageSolid } from './architecture'
@@ -5,7 +6,7 @@ import type { EnvironmentKit } from './kit'
 import { placeModules } from './modules'
 import type { Quality } from './palette'
 import { plantSluice } from './planting'
-import { buildSluiceSetting } from './spillway'
+import { buildPressureWorks, buildSluiceSetting } from './spillway'
 
 function dressTransfer(kit: EnvironmentKit) {
   const bridge = kit.frame(0, 0, 0)
@@ -54,6 +55,7 @@ function dressRunways(kit: EnvironmentKit) {
 
 export function buildSluice(kit: EnvironmentKit, gate: Group | undefined, tier: Quality) {
   for (const solid of sluiceSolids) {
+    if (sluiceFailures.some(part => part.intact === solid)) continue
     const appearance = !gate ? 'graybox' : sluiceIntakeSolids.has(solid) ? 'plain' : 'standard'
     addStageSolid(kit, solid, appearance)
   }
@@ -61,6 +63,7 @@ export function buildSluice(kit: EnvironmentKit, gate: Group | undefined, tier: 
   dressTransfer(kit)
   dressRunways(kit)
   buildSluiceSetting(kit, gate)
+  buildPressureWorks(kit)
   plantSluice(kit, tier === 'low')
   return true
 }

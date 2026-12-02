@@ -19,14 +19,14 @@ export const pilotAbilities = {
     kind: 'projectile', speed: 88, range: 42, radius: 0.45, damage: 35, windup: 0.48, lockTime: 0.16, maxHits: 3, push: 4 },
   mirror: { name: 'Mirror', symbol: '◇', description: 'Face and reflect incoming projectiles', color: 0x8bffdb, cooldown: 5, price: 65,
     kind: 'mirror', duration: 0.6, radius: 1.15, offset: 0.74 },
-  gravity: { name: 'Gravity Well', symbol: '✺', description: 'Curve flight through a gravity field', color: 0xc59aff, cooldown: 8, price: 110,
-    kind: 'field', range: 23, radius: 7, duration: 2, strength: 36 },
+  gravity: { name: 'Skyhook', symbol: '✺', description: 'Winch nearby pilots toward a suspended point', color: 0xc59aff, cooldown: 8, price: 110,
+    kind: 'field', range: 36, radius: 10, duration: 3.2, strength: 64 },
   knockdown: { name: 'Knockdown', symbol: '⊥', description: 'Mark and force a descent', color: 0xf7e67f, cooldown: 6, price: 80,
     kind: 'easyCast', range: 18, halfAngle: Math.PI / 9, delay: 0.85, coverTime: 0.2,
     duration: 0.16, groundDuration: 0.10, strength: 14 },
-  rift: { name: 'Rift', symbol: '↯', description: 'Commit to a steerable air dash', color: 0xff8ade, cooldown: 5, price: 100,
-    kind: 'dash', range: 9, minimum: 0.65, duration: 0.28, exitSpeed: 10 },
-  bouncePad: { name: 'Bounce Pad', symbol: '⇑', description: 'Place a pad that redirects anyone', color: 0x96ef96, cooldown: 8, price: 95,
+  rift: { name: 'Wrong Way', symbol: '↯', description: 'Cut across your own wake and leave at speed', color: 0xff8ade, cooldown: 5, price: 100,
+    kind: 'dash', range: 13, minimum: 0.65, duration: 0.31, exitSpeed: 17 },
+  bouncePad: { name: 'Courtesy Launch', symbol: '⇑', description: 'Place a pad that redirects anyone', color: 0x96ef96, cooldown: 8, price: 95,
     kind: 'pad', range: 14, radius: 1.3, duration: 12, reuse: 0.8, speed: 19 },
   bankShot: { name: 'Bank Shot', symbol: '⤷', description: 'Arc a slug off one surface', color: 0xffad73, cooldown: 5, price: 85,
     kind: 'projectile', speed: 25, range: 30, radius: 0.4, damage: 20, windup: 0, lockTime: 0, maxHits: 1, push: 8,
@@ -40,7 +40,7 @@ export type AbilityOfKind<Kind extends Behavior['kind']> = {
   [Id in Ability]: typeof pilotAbilities[Id]['kind'] extends Kind ? Id : never
 }[Ability]
 export const abilityIds = Object.keys(pilotAbilities) as Ability[]
-export const coreAbilityIds: readonly Ability[] = abilityIds.filter(ability => ability !== 'bouncePad' && ability !== 'bankShot')
+export const coreAbilityIds: readonly Ability[] = abilityIds.filter(ability => ability !== 'bankShot')
 export const abilitySlotCount = 4
 export const isAbility = (value: unknown): value is Ability => typeof value === 'string' && Object.hasOwn(pilotAbilities, value)
 export const isAbilitySlot = (value: unknown): value is number => typeof value === 'number'

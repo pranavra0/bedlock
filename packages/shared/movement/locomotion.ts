@@ -126,12 +126,18 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     rocket.refuelIn = tuning.refuelDelay
     if (!motor.grounded) steerBoostInAir(motor, flat(steer), tuning.airTurnRate * thrustScale)
     const lift = hasWish ? 0.46 : 0.78
-    const direction = ridingRamp ? tangent : unit(plus(steer, vec(0, Math.max(0.36, lift + pitch * 0.62))))
+    const climb = tuning.aimedFlight
+      ? Math.max(motor.grounded ? 0.39 : -0.95, 0.31 + pitch * 1.05)
+      : Math.max(0.36, lift + pitch * 0.62)
+    const direction = ridingRamp ? tangent : unit(plus(steer, vec(0, climb)))
     const horizontal = flat(direction)
     const along = dot(flat(motor.velocity), unit(horizontal))
-    const drive = Math.max(0, Math.min(1, (tuning.softSpeed - along) / 5))
-    const thrust = scale(plus(scale(horizontal, drive), vec(0, direction.y * (ridingRamp ? drive : 1))),
-      tuning.acceleration * TICK * thrustScale)
+    const driveSpeed = ridingRamp && tuning.aimedFlight ? 24 : tuning.softSpeed
+    const drive = Math.max(0, Math.min(1, (driveSpeed - along) / 5))
+    const diveDrive = tuning.aimedFlight && direction.y < 0 ? Math.min(1.38, drive + -direction.y * 0.55) : drive
+    const ceiling = tuning.aimedFlight && direction.y > 0 ? Math.max(0, 1 - Math.max(0, motor.position.y - 49) / 24) : 1
+    const thrust = scale(plus(scale(horizontal, diveDrive), vec(0, direction.y * (ridingRamp ? diveDrive : ceiling))),
+      (ridingRamp ? tuning.rampAcceleration : tuning.acceleration) * TICK * thrustScale)
     const applied = ridingRamp ? reject(thrust, motor.surfaceNormal) : thrust
     rocket.direction = unit(applied)
     motor.velocity = plus(motor.velocity, applied)

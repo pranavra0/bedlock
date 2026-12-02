@@ -6,6 +6,8 @@ import { atmosphereGLSL, type EnvironmentMaterials } from './materials'
 import type { Quality } from './palette'
 
 const vents = [
+  { root: [-76, 57, -139], rise: 18, width: 6.7, drift: 14, density: .58, steam: 1, salt: 12.6 },
+  { root: [-31, 57, -139], rise: 15, width: 5.7, drift: 9, density: .49, steam: 1, salt: 9.4 },
   { root: [102, 39, -122], rise: 42, width: 12.0, drift: 22, density: .91, steam: 0, salt: .25 },
   { root: [113, 29, -122], rise: 25, width: 6.5, drift: 16, density: .65, steam: 0, salt: 4.3 },
   { root: [65.8, -3.9, -83.2], rise: 5.5, width: 6.7, drift: 11, density: .49, steam: 1, salt: 7.4 },

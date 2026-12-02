@@ -420,3 +420,29 @@ kbd {
 #easy-cast-prompt.invalid b { border-style: dashed; }
 #easy-cast-prompt.invalid kbd { color: #ffb3a7; border-color: #ffb3a7; }
 #death-ability-items button small { display: block; margin-top: 0.25rem; color: var(--muted); }
+
+#fracture-status {
+  position: absolute;
+  top: 13%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  padding: .46rem .75rem;
+  border: 1px solid #ed9969;
+  border-left-width: .25rem;
+  background: #24181be6;
+  color: #ffe0b4;
+  font-size: .78rem;
+  font-weight: 750;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+#game.wide-shot :is(#hurt, #respawn) {
+  visibility: hidden;
+}
+#game:has(#boss-hud:not([hidden])) #fracture-status {
+  top: 8.2rem;
+}

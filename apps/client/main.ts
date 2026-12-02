@@ -1,3 +1,9 @@
+import { SalvageView } from './environment/salvage-view'
+import type { CaptureFrame, CaptureReport } from './environment/capture'
+import { resetMovement } from '../../packages/shared/movement/motor'
+import { setAim } from '../../packages/shared/combat/combatant'
+import { WakeView } from './wake-view'
+import { FailureView } from './environment/failure-view'
 import { setSecondary } from '../../packages/shared/combat/weapons'
 import { stepPilot, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
 import { isDead, clamp } from '../../packages/shared/combat/rules'
@@ -50,13 +56,23 @@ async function start() {
     await startCharacterLookdev(canvas, search)
     return
   }
+  const capture = import.meta.env.DEV && search.has('capture')
+  const captureEvents: CombatEvent[] = []
+  let captureNow = 0
   const review = import.meta.env.DEV ? reviewView(search.get('lookdev')) : undefined
   const graybox = import.meta.env.DEV && search.has('graybox')
   const [, , gate] = await Promise.all([RAPIER.init(), loadModels(), graybox ? undefined : loadSpillgate()])
   const stage = makeStage(canvas, (kit, tier) => buildSluice(kit, gate, tier), [0, 0, 0])
   const { scene, renderer } = stage
-  if (!graybox) addSluiceModules(scene)
-  const rangeWorld = createCombatWorld(sluiceSolids, { targets: sluiceRangeTargets })
+  if (!graybox) {
+    addSluiceModules(scene)
+  }
+  const wakes = new WakeView(scene, stage.tier)
+  const salvage = new SalvageView(scene, stage.materials, graybox)
+  let salvageNoticeUntil = 0
+  let salvagePhase: 'lifting' | 'docked' | undefined
+  const fractures = new FailureView(scene, stage.materials, stage.tier, graybox)
+  const rangeWorld = createCombatWorld(sluiceSolids, { targets: sluiceRangeTargets, breakable: 'owned' })
   const rangeTuning = { ...pilotMovement, rocket: { ...pilotMovement.rocket } }
   const range = spawnPilot(rangeWorld, sluiceRangeSpawn, { pilotTuning: rangeTuning })
   let arena = range
@@ -69,6 +85,8 @@ async function start() {
   const field = new FlightView(scene)
   const audio = new GameAudio()
   const camera = new FollowCamera()
+  const playerHud = element('player-hud')
+  const fractureBanner = element('fracture-status')
   const clock = new FixedClock()
   const previous = new Vector3().copy(arena.movement.position)
   const current = previous.clone()
@@ -448,7 +466,10 @@ async function start() {
       if (connection && !connection.isSolo) ready.focus()
     },
     snapshot: receive,
-    event(event, phase, owner) { handleEvent(event, performance.now(), phase, owner) },
+    event(event, phase, owner) {
+      if (capture && (phase !== 'predicted' || event.type === 'ability' || event.type === 'melee')) captureEvents.push(event)
+      handleEvent(event, capture ? captureNow : performance.now(), phase, owner)
+    },
     closed() { exit(true) },
   }
 
@@ -537,7 +558,8 @@ async function start() {
     text(joinLabel, 'Connecting…')
     message.hidden = true
     try {
-      const endpoint = import.meta.env.VITE_BEDLOCK_ENDPOINT || `${location.protocol}//${location.hostname}:2567`
+      const endpoint = import.meta.env.VITE_BEDLOCK_ENDPOINT
+        || (import.meta.env.DEV ? `${location.protocol}//${location.hostname}:2567` : location.origin)
       let joining: MatchConnection | undefined
       joining = await MatchConnection.connect(endpoint, pilotInvite, {
         ...handlers, closed() { if (connection === joining) handlers.closed() },
@@ -642,7 +664,11 @@ async function start() {
   let last = performance.now()
   let lastHud = last
   let reviewFramed = false
-  renderer.setAnimationLoop(now => {
+  let simulationMs = 0
+  let presentationMs = 0
+  let renderMs = 0
+  function draw(now: number, shot?: CaptureFrame) {
+    if (capture) captureNow = now
     const elapsed = skipElapsed ? 0 : Math.min(0.15, Math.max(0, (now - last) / 1000))
     skipElapsed = false
     last = now
@@ -652,20 +678,30 @@ async function start() {
     const boss = state?.status === 'boss'
     const selecting = state?.status === 'transition'
     const dead = isDead(arena.vitals)
-    const simulate = connection?.isSolo ? Boolean(selecting || (live || boss) && (input.locked || dead))
+    const engaged = input.locked || capture
+    const simStart = capture ? performance.now() : 0
+    let edge = true
+    const simulate = connection?.isSolo ? Boolean(selecting || (live || boss) && (engaged || dead))
       : Boolean(connection?.arena || practice && (input.locked || dead))
     const blend = simulate && !review ? clock.advance(elapsed, () => {
       previous.copy(current)
       const warps = arena.abilities.warps
       updateCastContext()
-      const command = { movement: input.sample(), combat: input.sampleCombat(), aim: input.sampleAim() }
-      if (connection) connection.step(command, input.locked && !watching)
+      const recorded = shot?.input
+      const command = recorded ? { ...recorded,
+        combat: edge ? recorded.combat : { ...recorded.combat, abilitySlot: undefined, meleePressed: false,
+          parryPressed: false, reload: false, switchWeapon: false },
+        movement: edge ? recorded.movement : { ...recorded.movement, jump: false },
+      } : { movement: input.sample(), combat: input.sampleCombat(), aim: input.sampleAim() }
+      edge = false
+      if (connection) connection.step(command, engaged && !watching)
       else stepPilot(arena, command)
       current.copy(arena.movement.position)
       if (arena.abilities.warps !== warps || length(minus(current, previous)) > 2) previous.copy(current)
       for (const { event } of rangeWorld.events.splice(0)) handleEvent(event, now)
     }, connection?.speed) : 1
     connection?.flushSolo()
+    if (capture) simulationMs = performance.now() - simStart
     const remote = connection?.remoteOperators() ?? []
     rendered.lerpVectors(previous, current, blend)
     connection?.applyCorrection(rendered, elapsed)
@@ -675,7 +711,16 @@ async function start() {
     spectating = target && (remote.find(player => player.id === target.id && player.health > 0) ?? target)
     const weapon = activeSlot(arena.state.arsenal).weapon
     const aim = camera.update(rendered, arena, input, elapsed, weapon)
+    if (!connection && !practice) {
+      const drift = Math.sin(now * 0.00012) * 4
+      camera.view.position.set(35 + drift, 26, 57)
+      camera.view.lookAt(7, 12.5, -23)
+    }
     if (spectating) camera.spectate(spectating, arena, elapsed)
+    if (shot?.eye && shot.focus) {
+      camera.view.position.copy(shot.eye)
+      camera.view.lookAt(shot.focus.x, shot.focus.y, shot.focus.z)
+    }
     let viewElapsed = elapsed
     if (review) {
       viewElapsed = reviewFramed ? 0 : 1
@@ -683,6 +728,23 @@ async function start() {
       review.frame(camera.view)
       rendered.fromArray(review.pilot)
     }
+    const load = arena.world.salvage?.pose
+    salvage.update(load, now * 0.001)
+    if (load && load.phase !== salvagePhase && engaged) audio.salvage(load.position, camera.view.position, input.facing(), load.phase === 'docked')
+    const newDock = load?.phase === 'docked' && salvagePhase !== 'docked'
+    salvagePhase = load?.phase
+    if (newDock) salvageNoticeUntil = now + 2600
+    else if (!load) salvageNoticeUntil = 0
+    const fractureStatus = fractures.update(arena.world.fractures, arena.world.tick, now * 0.001, camera.view.quaternion, (point, fallen) => {
+      audio.fracture(point, camera.view.position, input.facing(), fallen)
+      if (fallen && length(minus(point, rendered)) < 46 && !input.aiming) camera.confirmMelee()
+    })
+    playerHud.hidden = Boolean(shot?.eye || review)
+    element('game').classList.toggle('wide-shot', Boolean(shot?.eye))
+    const status = fractureStatus || (load?.phase === 'lifting' ? 'Pressure crane · salvage in motion'
+      : now < salvageNoticeUntil ? 'Salvage docked · south route open' : '')
+    fractureBanner.hidden = !status || !engaged
+    text(fractureBanner, status)
     const local = pilotView(arena)
     local.position = rendered
     if (local.mirror) local.mirror = { ...local.mirror,
@@ -693,6 +755,7 @@ async function start() {
       yaw: input.yaw, direction: aim, aiming: input.aiming, grounded: review?.grounded, mechElapsed: elapsed,
     })
     opponents.update(remote, viewTick, camera.view.quaternion, viewElapsed, groundAt)
+    wakes.update([local, ...remote], arena.id)
     abilityView.update(arena, local, remote, now, viewTick)
     effects.update(elapsed, camera.view.quaternion, blend)
     const fieldState = connection?.ffa
@@ -704,7 +767,7 @@ async function start() {
     field.routes(debugVisible && showRoutes ? state?.bots : undefined)
     if (debugVisible) text(element('debug-match'), `Seed ${options?.seed} · ${options?.difficulty} · ${connection?.speed}×`)
 
-    const gameplay = !review && (live || boss || practice) && alive && input.locked && !spectating
+    const gameplay = !review && (live || boss || practice) && alive && engaged && !spectating && !shot?.eye
     hud.visible(Boolean(gameplay), arena.role === 'mech')
     updateCastContext()
     const pending = gameplay ? input.pending : undefined
@@ -719,8 +782,8 @@ async function start() {
     const estimate = preview?.damage === undefined ? undefined : `Estimated slam damage · ${preview.damage}`
     hud.casting(pending?.slot, preview?.reason ?? estimate)
     element('game').dataset.spectating = String(Boolean(spectating))
-    element('pilot-round').hidden = !(live || selecting) || (!input.locked && !dead && !selecting)
-    element('boss-hud').hidden = !boss || Boolean(review)
+    element('pilot-round').hidden = !(live || selecting) || (!engaged && !dead && !selecting) || Boolean(shot?.eye)
+    element('boss-hud').hidden = !boss || Boolean(review || shot?.eye)
     if (boss && state) {
       const mech = connection?.operators.find(player => player.id === state.candidate)
       const remaining = Math.ceil(state.remaining)
@@ -745,9 +808,9 @@ async function start() {
       text(element('boss-label'), mech ? `${pilotName(mech.seat, mech.id, arena.id)} · MECH` : 'MECH')
     }
     death.update(arena, Boolean(live || boss || practice), live ? connection?.credits : undefined, deathKiller, state?.experimentalAbilities)
-    pause.hidden = Boolean(review) || (input.locked || !death.panel.hidden) && priorStatus !== 'finished'
+    pause.hidden = capture || Boolean(review) || (input.locked || !death.panel.hidden) && priorStatus !== 'finished'
     hud.animate(now, camera.view.fov, canvas.clientHeight, input.aiming, weapon)
-    audio.updateBoost(Boolean(input.locked && alive && arena.movement.rocket.boosting && !spectating && (live || practice)))
+    audio.updateBoost(Boolean(engaged && alive && arena.movement.rocket.boosting && !spectating && (live || practice)), length(arena.movement.velocity), arena.movement.velocity.y)
     if (now - lastHud > 42) {
       hud.update()
       hud.abilityPickup(fieldState?.pickups ?? [])
@@ -758,8 +821,48 @@ async function start() {
       }
       lastHud = now
     }
+    const renderStart = capture ? performance.now() : 0
     stage.render(camera.view, now * .001)
-  })
+    if (capture) {
+      if (shot?.finishGpu) renderer.getContext().finish()
+      renderMs = performance.now() - renderStart
+      presentationMs = renderStart - simStart - simulationMs
+    }
+  }
+
+  if (capture) {
+    window.bedlockCapture = {
+      start(setup) {
+        if (connection) exit(false)
+        connection = MatchConnection.solo(handlers)
+        connection.restart({ seed: setup.seed, bots: setup.bots, difficulty: 'Hard' }, setup.mech ? 'mech' : undefined, match => {
+          for (const pilot of match.pilots.values()) {
+            const mark = pilot.brain ? setup.seats?.[pilot.seat - 1] : setup.spawn
+            if (mark) resetMovement(pilot.movement, mark)
+            if (pilot.brain) continue
+            setAim(pilot, { yaw: setup.yaw, pitch: 0, ads: false, shoulder: 1 })
+            setSecondary(pilot, setup.secondary)
+            setup.abilities.forEach((ability, slot) => { pilot.abilities.slots[slot] = ability })
+          }
+        })
+        clock.reset()
+        skipElapsed = false
+        captureEvents.length = 0
+      },
+      frame(shot: CaptureFrame = {}): CaptureReport {
+        if (shot.input) {
+          input.yaw = shot.input.aim.yaw
+          input.pitch = shot.input.aim.pitch
+        }
+        draw(last + 1000 / 30, shot)
+        return {
+          actors: connection?.operators ?? [], fractures: arena.world.fractures ?? [],
+          tick: arena.world.tick, events: captureEvents.splice(0),
+          simulationMs, presentationMs, renderMs, draws: renderer.info.render.calls, triangles: renderer.info.render.triangles,
+        }
+      },
+    }
+  } else renderer.setAnimationLoop(now => draw(now))
 }
 
 start().catch(error => {

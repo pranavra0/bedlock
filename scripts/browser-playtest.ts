@@ -24,7 +24,7 @@ class TestRoom extends PilotRoom {
   private placed = false
 
   protected override createMatch() {
-    testRound = createMatch({ ...ffaRules, countdown: 1, duration: 36, transition: 1.5, bossDuration: 5, supplyInterval: 7,
+    testRound = createMatch({ ...ffaRules, countdown: 1, duration: 49, transition: 1.5, bossDuration: 5, respawn: 7, supplyInterval: 7,
       supplyDescent: 1.2, supplyHealth: 25, supplyChipsMin: 4, supplyChipsMax: 4 }, undefined, 1, 47)
     return testRound
   }
@@ -70,7 +70,8 @@ const artifacts = process.env.BEDLOCK_PLAYTEST_DIR
 const video = process.env.BEDLOCK_PLAYTEST_VIDEO
 const rtt = Number(process.env.BEDLOCK_PLAYTEST_RTT ?? 120)
 const quality = process.env.BEDLOCK_PLAYTEST_QUALITY ?? 'medium'
-const size = { width: 1152, height: 720 }
+const width = Number(process.env.BEDLOCK_PLAYTEST_WIDTH ?? 1152)
+const size = { width, height: Math.round(width * 0.625) }
 const errors: string[] = []
 const capture = async (page: Page, name: string) => {
   if (artifacts) await page.screenshot({ path: join(artifacts, name + '.png') })

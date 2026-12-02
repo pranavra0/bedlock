@@ -30,6 +30,7 @@ export class PilotRoom extends Room {
     })
     this.setFixedTimestep(() => {
       this.stepMatch()
+      this.updateLock()
       if (this.session.tick % SNAPSHOT_INTERVAL) return
       const snapshots = matchSnapshots(this.session)
       for (const client of this.clients) {
@@ -55,10 +56,10 @@ export class PilotRoom extends Room {
   protected stepMatch() { stepMatch(this.session) }
 
   private updateLock() {
-    const lock = this.session.status !== 'lobby'
-    if (lock === this.roundLocked) return
+    const lock = this.session.status !== 'lobby' && this.session.status !== 'live'
+    if (lock === this.roundLocked || !lock && this.clients.length >= this.maxClients) return
     this.roundLocked = lock
     if (lock) void this.lock()
-    else if (this.clients.length < this.maxClients) void this.unlock()
+    else void this.unlock()
   }
 }

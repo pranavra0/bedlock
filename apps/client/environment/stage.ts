@@ -7,6 +7,7 @@ import { EnvironmentKit } from './kit'
 import { EnvironmentMaterials, staticShadowLayer } from './materials'
 import { makeGameRenderer } from '../game-renderer'
 import { palette, readQuality, style, type Quality } from './palette'
+import { addPressureWheels } from './valves'
 import { addSluiceSteam } from './steam'
 
 function bakeSun(renderer: WebGLRenderer, scene: Scene, materials: EnvironmentMaterials, center: Vector3, span: number, resolution: number) {
@@ -34,8 +35,9 @@ export function makeStage(canvas: HTMLCanvasElement, build: (kit: EnvironmentKit
 
   const scene = new Scene()
   scene.fog = new FogExp2(palette.skyHorizon, style.fog.actorDensity)
-  const materials = new EnvironmentMaterials(import.meta.env.DEV
-    && new URLSearchParams(location.search).get('light') === 'soft', tier)
+  const search = new URLSearchParams(location.search)
+  const classicFinish = import.meta.env.DEV && search.get('finish') === 'classic'
+  const materials = new EnvironmentMaterials(import.meta.env.DEV && search.get('light') === 'soft', tier, !classicFinish)
   const root = new Group()
   const kit = new EnvironmentKit(root, materials)
   const finished = build(kit, tier)
@@ -46,11 +48,16 @@ export function makeStage(canvas: HTMLCanvasElement, build: (kit: EnvironmentKit
     Math.min(resolution, renderer.capabilities.maxTextureSize))
   materials.setSunDepth(sunlight.depth, sunlight.matrix)
   const atmosphere = addAtmosphere(scene, materials)
-  if (finished) addSluiceSteam(root, materials, tier)
+  if (finished) {
+    addSluiceSteam(root, materials, tier)
+    if (!classicFinish) addPressureWheels(root, materials)
+  }
 
   return {
     scene,
     renderer,
+    materials,
+    tier,
     resize(width: number, height: number) {
       game.resize(width, height)
       ink?.resize(width, height)

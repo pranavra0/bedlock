@@ -1,3 +1,5 @@
+import { salvageDeck } from '../../../packages/content/maps/salvage'
+import type { SalvagePose } from '../../../packages/shared/combat/salvage'
 import {
   Color, DoubleSide, FrontSide, Matrix4, MeshToonMaterial, ShaderMaterial, Vector3, Vector4, type DepthTexture, type MeshToonMaterialParameters,
 } from 'three'
@@ -83,6 +85,9 @@ const lighting = {
   uRimWidth: { value: style.rim.threshold },
   uRimStrength: { value: style.rim.strength as number },
   uShade: { value: style.shadow.tint as number },
+  uSalvagePlane: { value: new Vector4() },
+  uSalvageSine: { value: 0 },
+  uSalvageActive: { value: 0 },
   uSunDepth: { value: null as DepthTexture | null },
   uSunMatrix: { value: new Matrix4() },
   uShadowBias: { value: style.shadow.bias },
@@ -98,6 +103,18 @@ const lightingGLSL = /* glsl */ `
   uniform float uThreshold, uRimWidth, uRimStrength, uRimScale, uShade, uShadowBias, uShadowTexel;
   uniform sampler2D uSunDepth;
   uniform mat4 uSunMatrix;
+  uniform vec4 uSalvagePlane;
+  uniform float uSalvageActive, uSalvageSine;
+
+  float salvageLight(vec3 world) {
+    if (uSalvageActive < .5 || world.y >= uSalvagePlane.y - .05) return 1.;
+    float travel = (uSalvagePlane.y - world.y) / uSun.y;
+    vec2 relative = world.xz + travel * uSun.xz - uSalvagePlane.xz;
+    float c = uSalvagePlane.w, s = uSalvageSine;
+    vec2 local = vec2(c * relative.x - s * relative.y, s * relative.x + c * relative.y);
+    vec2 edge = abs(local) - vec2(${salvageDeck.size.x / 2}, ${salvageDeck.size.z / 2});
+    return smoothstep(-.055, .095, max(edge.x, edge.y));
+  }
 
   float castLight(vec3 world, vec3 normal, float incidence) {
     vec3 coord = (uSunMatrix * vec4(world + normal * 0.065, 1.0)).xyz * 0.5 + 0.5;
@@ -127,7 +144,7 @@ const lightingGLSL = /* glsl */ `
     float incidence = dot(normal, uSun);
     float aa = clamp(fwidth(incidence), 0.012, 0.09);
     float lit = smoothstep(uThreshold - aa, uThreshold + aa, incidence);
-    if (lit > 0.0) lit *= castLight(world, normal, incidence);
+    if (lit > 0.0) lit *= castLight(world, normal, incidence) * salvageLight(world);
     vec3 shadow = mix(paint * vec3(0.24, 0.29, 0.43), uShadowTint, uShade);
     vec3 sun = paint * mix(vec3(1.04), uSunTint * 1.04, 0.29) + uSunTint * 0.009;
     float edge = abs(dot(normal, eye));
@@ -180,7 +197,7 @@ export class EnvironmentMaterials {
   readonly atmosphere: typeof atmosphere & { uSurfaceNoise: { value: ReturnType<typeof makeSurfaceNoise> } }
   private readonly cache = new Map<MaterialFinish, ShaderMaterial>()
 
-  constructor(soft = false, private readonly quality: Quality = 'high') {
+  constructor(soft = false, private readonly quality: Quality = 'high', private readonly layered = true) {
     this.atmosphere = { ...atmosphere, uSurfaceNoise: { value: makeSurfaceNoise(quality === 'low') } }
     lighting.uThreshold.value = soft ? 0.15 : style.sun.threshold
     lighting.uRimStrength.value = soft ? 0.31 : style.rim.strength
@@ -201,6 +218,7 @@ export class EnvironmentMaterials {
       defines: {
         SHADOW_TAPS: this.quality === 'low' ? 1 : this.quality === 'medium' ? 2 : 4,
         LOW_DETAIL: Number(this.quality === 'low'),
+        LAYERED: Number(this.layered),
         BATCHED: Number(finish === 'architecture'),
         SURFACE_KIND: surface.kind,
       },
@@ -216,6 +234,15 @@ export class EnvironmentMaterials {
     return material
   }
 
+  setSalvageShadow(pose?: SalvagePose) {
+    lighting.uSalvageActive.value = Number(Boolean(pose))
+    if (pose) {
+      const { x, y, z } = pose.position
+      lighting.uSalvagePlane.value.set(x, y, z, Math.cos(pose.yaw))
+      lighting.uSalvageSine.value = Math.sin(pose.yaw)
+    }
+  }
+
   setSunDepth(depth: DepthTexture, matrix: Matrix4) {
     lighting.uSunDepth.value = depth
     lighting.uShadowTexel.value = 1 / (depth.image.width ?? style.shadow.resolution)
@@ -225,6 +252,9 @@ export class EnvironmentMaterials {
 
 const vertexShader = /* glsl */ `
   varying vec3 vWorld, vNormal;
+  #if LAYERED == 1
+    varying vec3 vSurfacePoint, vSurfaceNormal;
+  #endif
   #ifdef USE_COLOR
     varying vec3 vTint;
   #endif
@@ -250,6 +280,17 @@ const vertexShader = /* glsl */ `
     #else
       vNormal = mat3(modelMatrix) * normal;
     #endif
+    #if LAYERED == 1
+      // Batches have their placement baked into the vertices. The same coordinates stay
+      // attached to a moving deck when its model matrix changes after detachment.
+      #ifdef USE_INSTANCING
+        vSurfacePoint = (instanceMatrix * vec4(position, 1.0)).xyz;
+        vSurfaceNormal = vNormal;
+      #else
+        vSurfacePoint = position;
+        vSurfaceNormal = normal;
+      #endif
+    #endif
     vWorld = (transform * vec4(position, 1.0)).xyz;
     gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
   }
@@ -265,12 +306,33 @@ const fragmentShader = /* glsl */ `
     return texture2D(uSurfaceNoise, (p + .5) / 32.0).r;
   }
   varying vec3 vWorld, vNormal;
+  #if LAYERED == 1
+    varying vec3 vSurfacePoint, vSurfaceNormal;
+  #endif
   #ifdef USE_COLOR
     varying vec3 vTint;
   #endif
 
   #if BATCHED == 1
     varying vec2 vFinishStyle;
+  #endif
+
+  #if LAYERED == 1
+    float stoneGrain(vec3 point, vec3 normal, vec2 frequency) {
+      vec3 w = normal * normal;
+      w *= w;
+      w /= max(.001, w.x + w.y + w.z);
+      #if LOW_DETAIL == 1
+        if (w.y > w.x && w.y > w.z) return surfaceNoise(point.xz * frequency);
+        return surfaceNoise((w.x > w.z ? point.zy : point.xy) * frequency);
+      #else
+        if (w.x > .97) return surfaceNoise(point.zy * frequency);
+        if (w.y > .97) return surfaceNoise(point.xz * frequency);
+        if (w.z > .97) return surfaceNoise(point.xy * frequency);
+        return surfaceNoise(point.zy * frequency) * w.x + surfaceNoise(point.xz * frequency) * w.y
+          + surfaceNoise(point.xy * frequency) * w.z;
+      #endif
+    }
   #endif
 
   float line(float p, float width) {
@@ -337,13 +399,25 @@ const fragmentShader = /* glsl */ `
       float across = abs(normal.z) > 0.71 ? vWorld.x : vWorld.z;
       vec2 p = wall ? vec2(across, vWorld.y) : vWorld.xz;
       float close = 1.0 - smoothstep(30.0, 86.0, distanceToEye);
-      float blooms = surfaceNoise(p * vec2(0.31, 0.22));
+      #if LAYERED == 1
+        float blooms = stoneGrain(vSurfacePoint, normalize(vSurfaceNormal), vec2(.31, .22));
+      #else
+        float blooms = surfaceNoise(p * vec2(.31, .22));
+      #endif
       float runoff = surfaceNoise(p * vec2(1.18, 0.10));
       #if LOW_DETAIL == 0
         runoff = runoff * .74 + surfaceNoise(p * vec2(3.6, 0.25)) * .26;
       #endif
       float broad = smoothstep(.44, .66, blooms);
       float recess = smoothstep(.51, .74, runoff) * (.17 + .83 * broad);
+      #if LAYERED == 1
+        if (close > .02) {
+          // Broad cast mottling sits behind smaller aggregate. Both fade before they turn into pursuit noise.
+          float grains = stoneGrain(vSurfacePoint + vec3(3.0, 0.0, 11.0), normalize(vSurfaceNormal), vec2(4.7, 3.4));
+          float tooth = smoothstep(.53, .70, grains) - smoothstep(.24, .43, 1.0 - grains) * .26;
+          paint *= 1.0 + (tooth - .20) * close * (kind == 3 ? .17 : .10);
+        }
+      #endif
       if (kind == 3) {
         if (wall) {
           float formwork = line(p.x / 4.8 + .043, .002) * close;

@@ -127,7 +127,7 @@ export class EnvironmentKit {
     this.strokes.push({ from, to, weight })
   }
 
-  build() {
+  build({ bakeShadow = true, drawInk = true } = {}) {
     const material = this.materials.get('architecture')
     const arena = this.arena.geometry()
     if (arena) {
@@ -142,14 +142,14 @@ export class EnvironmentKit {
       mesh.renderOrder = 3
       this.scene.add(mesh)
     }
-    if (this.shadow.length > 0) {
+    if (bakeShadow && this.shadow.length > 0) {
       const geometry = new BufferGeometry()
       geometry.setAttribute('position', new Float32BufferAttribute(this.shadow, 3))
       const caster = new Mesh(geometry, new MeshDepthMaterial())
       caster.layers.set(staticShadowLayer)
       this.scene.add(caster)
     }
-    if (this.strokes.length > 0) {
+    if (drawInk && this.strokes.length > 0) {
       const ink = makeEnvironmentInk(this.strokes)
       this.strokes.length = 0
       this.scene.add(ink.mesh)
