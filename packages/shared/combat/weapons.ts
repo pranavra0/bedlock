@@ -280,6 +280,10 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: P
     entity.state.fireAt = slot.fireAt
     entity.state.fireBufferedUntil = 0
     pilotFire(entity, arsenal)
+    if (slot.ammo === 0 && !slot.reloadAt) {
+      slot.reloadAt = now + ticks(weapon.reload)
+      emitCombat(entity, { type: 'reload', phase: 'start', point })
+    }
   }
 }
 
