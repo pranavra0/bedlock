@@ -69,7 +69,6 @@ async function start() {
   }
   const wakes = new WakeView(scene, stage.tier)
   const salvage = new SalvageView(scene, stage.materials, graybox)
-  let salvageNoticeUntil = 0
   let salvagePhase: 'lifting' | 'docked' | undefined
   const fractures = new FailureView(scene, stage.materials, stage.tier, graybox)
   const rangeWorld = createCombatWorld(sluiceSolids, { targets: sluiceRangeTargets, breakable: 'owned' })
@@ -86,7 +85,6 @@ async function start() {
   const audio = new GameAudio()
   const camera = new FollowCamera()
   const playerHud = element('player-hud')
-  const fractureBanner = element('fracture-status')
   const clock = new FixedClock()
   const previous = new Vector3().copy(arena.movement.position)
   const current = previous.clone()
@@ -731,20 +729,13 @@ async function start() {
     const load = arena.world.salvage?.pose
     salvage.update(load, now * 0.001)
     if (load && load.phase !== salvagePhase && engaged) audio.salvage(load.position, camera.view.position, input.facing(), load.phase === 'docked')
-    const newDock = load?.phase === 'docked' && salvagePhase !== 'docked'
     salvagePhase = load?.phase
-    if (newDock) salvageNoticeUntil = now + 2600
-    else if (!load) salvageNoticeUntil = 0
-    const fractureStatus = fractures.update(arena.world.fractures, arena.world.tick, now * 0.001, camera.view.quaternion, (point, fallen) => {
+    fractures.update(arena.world.fractures, arena.world.tick, now * 0.001, camera.view.quaternion, (point, fallen) => {
       audio.fracture(point, camera.view.position, input.facing(), fallen)
       if (fallen && length(minus(point, rendered)) < 46 && !input.aiming) camera.confirmMelee()
     })
     playerHud.hidden = Boolean(shot?.eye || review)
     element('game').classList.toggle('wide-shot', Boolean(shot?.eye))
-    const status = fractureStatus || (load?.phase === 'lifting' ? 'Pressure crane · salvage in motion'
-      : now < salvageNoticeUntil ? 'Salvage docked · south route open' : '')
-    fractureBanner.hidden = !status || !engaged
-    text(fractureBanner, status)
     const local = pilotView(arena)
     local.position = rendered
     if (local.mirror) local.mirror = { ...local.mirror,

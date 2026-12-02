@@ -103,11 +103,9 @@ export class FailureView {
   }
 
   update(states: readonly FractureState[] | undefined, tick: number, now: number, billboard: Quaternion,
-    cue: (point: Vec3, fallen: boolean) => void): string {
+    cue: (point: Vec3, fallen: boolean) => void): void {
     let count = 0
     let clouds = 0
-    let status = ''
-    let priority = 0
     for (const [index, draw] of this.parts.entries()) {
       const def = sluiceFailures[index]
       const state = states?.[index]
@@ -138,13 +136,6 @@ export class FailureView {
       if (draw.wave.visible) {
         draw.wave.scale.setScalar(3 + age * 22)
         draw.wave.material.opacity = (1 - age / 1.12) * 0.49
-      }
-
-      const captionPriority = unstable ? 2 : fallen && age < 3.6 ? 1 : 0
-      if (captionPriority > priority) {
-        priority = captionPriority
-        status = unstable ? def.name + ' failing  ·  ' + Math.max(0, -time).toFixed(1) + ' s'
-          : def.name + (index < 2 ? ' down  ·  channel route open' : ' down  ·  cover gone')
       }
 
       if (fallen && age > 0.24 && age < 2.28) {
@@ -190,6 +181,5 @@ export class FailureView {
     }
     this.cloud.count = clouds
     if (clouds) this.cloud.instanceMatrix.needsUpdate = true
-    return status
   }
 }
