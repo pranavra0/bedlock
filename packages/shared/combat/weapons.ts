@@ -182,7 +182,8 @@ export function setSecondary(entity: Pilot, weapon?: SecondaryWeapon) {
 
 export function prepareParry(entity: Pilot) {
   const now = entity.world.tick
-  if (now < Math.max(entity.state.guard.readyAt, entity.state.attackLockUntil) || entity.state.swordSwing || entity.abilities.dash
+  if (now < Math.max(entity.state.guard.readyAt, entity.state.attackLockUntil) || showingHeavyWindup(entity)
+    || entity.state.swordSwing || entity.abilities.dash
     || entity.movement.rocket.plunge > 0) return
   entity.state.meleeSince = entity.state.meleeBufferedUntil = entity.state.fireBufferedUntil = 0
   entity.state.guard = { until: now + ticks(parryTuning.active), readyAt: now + ticks(parryTuning.cooldown),
@@ -224,8 +225,8 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
     entity.state.meleeBufferedUntil = 0
     entity.state.meleeSince = entity.world.tick
   }
-  const heavy = input.melee
   const held = now - entity.state.meleeSince
+  const heavy = input.melee || showingHeavyWindup(entity)
   if (heavy && held === ticks(swordTuning.heavyCue)) {
     emitCombat(entity, { type: 'telegraph', from: chestPoint(entity), source: entity.id, attack: 'heavy' })
   }
@@ -233,7 +234,7 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
   const start = heavy ? now : Math.max(now, entity.state.meleeSince + ticks(swordTuning.lightWindup))
   entity.state.meleeSince = 0
   entity.state.meleeAt = now + ticks(swordTuning.repeat)
-  entity.state.meleeConsumed = heavy
+  entity.state.meleeConsumed = heavy && input.melee
   const verticalLimit = heavy ? 0.35 : m.grounded ? 0.42 : 0.92
   const { yaw, pitch } = entity.state.aim
   entity.state.swordSwing = { start, direction: directionOf(yaw, clamp(pitch, -verticalLimit, verticalLimit)), struck: [],

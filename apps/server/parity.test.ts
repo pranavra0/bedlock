@@ -62,9 +62,9 @@ it('matches the practice range trace', () => {
   } finally { disposeCombatWorld(arena.world) }
   expect(run.checkpoints).toEqual([
     '88923916e9ac602c962ffaccc880015816d0bb47361a3c9edcfa2d5f9fd7b3a2',
-    'b01f568f704e41ef61458e0b8da2666e8260bbacace313835f5124383e8b036a',
-    '6387c64dbb2f0a3ec0c754d603c08f9367e30220f6cce1ec20c5ce5614ec1b53',
-    '0c61583fab0a9f32556406d1c25f6d6f2cb0c26c4f935ad4771b6bc4d51f9725',
+    'c1771f5994278597a2a7a0ad72a6ce391faf8006e71e9d61df7504a0d1160289',
+    'dad2d628774791297d1a6d10860dcce4d45c91030cea37cef70e4c29f40c4171',
+    'cd9a43736c41b9b0dae20ae3395e7bb79ec78d2b86feadf34ef70a9ebb2020e3',
   ])
 })
 
@@ -89,7 +89,7 @@ it('matches the seeded match trace through the mech round', () => {
     '021eefb88d520557df11304e9daaa03d56445d18c7b478f0921079d2cb258857',
     '2f452e2588e96cf5c5c9382e83d61747191047c9aa9d0f20aabcc52157e4fbbf',
     '43b73de9570acd1bf6c28542ce59a4ef1153708a80d10e3aa74f692f7ee5879d',
-    'b2989d0b04c6c5da913eb502a92a996e8dd85d181aad77285a14ea1cbee0ba1b',
-    '2c8d817a765e89935e2aa26815b0f10a499fd114e55c726e62a087c0a9422d92',
+    '5ae59f2760e8dbda333115c828f9627cd67146aae0c57fa2af4c07d955a495cd',
+    '2ed687bde09acb29adb001cfe851013a766d8e27c2685c8fd37cb41ec0342578',
   ])
 })

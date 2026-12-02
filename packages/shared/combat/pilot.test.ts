@@ -174,6 +174,26 @@ it('sweeps the sword and hits each victim once with a tap or a charged strike', 
   expect(heavy.arena.world.dummies.get('target')!.vitals.value).toBe(52)
 })
 
+it('commits to the heavy strike once the charge cue plays', () => {
+  const { arena, events, step } = pilot(vec(0, 0, -2))
+  step({ meleePressed: true, melee: true })
+  step({ melee: true }, ticks(swordTuning.heavyCue))
+  expect(events()).toContainEqual(expect.objectContaining({ type: 'telegraph', attack: 'heavy' }))
+
+  step({ parryPressed: true })
+  step({}, ticks(swordTuning.heavyWindup) - ticks(swordTuning.heavyCue) - 2)
+  expect(chargingMelee(arena)).toBe(true)
+  expect(events().filter(event => event.type === 'melee')).toHaveLength(0)
+
+  step()
+  expect(chargingMelee(arena)).toBe(false)
+  step({}, ticks(swordTuning.repeat + swordTuning.heavyActive))
+  expect(events().filter(event => event.type === 'melee')).toEqual([
+    expect.objectContaining({ heavy: true }),
+  ])
+  expect(arena.world.dummies.get('target')!.vitals.value).toBe(52)
+})
+
 it('sweeps a finite-speed rocket and caps direct damage at 55 including splash', () => {
   const { arena, events, step } = pilot()
   equipSecondary(arena, 'launcher')

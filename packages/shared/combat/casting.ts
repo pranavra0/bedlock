@@ -23,7 +23,7 @@ import { traceShot, combatTargets, areaContact, areaTargetPoint, strikeOrigin, a
 import { knockdownAvailableAt, receiveImpulse } from './motion'
 import { projectileWall, abilityShapes, projectileTerrain, launchProjectile } from './projectiles'
 import { bankStep, bounce } from './trajectory'
-import { attacksBlocked } from './weapons'
+import { attacksBlocked, showingHeavyWindup } from './weapons'
 import { launchTuning, acceptLaunch } from './recovery'
 import { applyDamage } from './damage'
 
@@ -256,6 +256,8 @@ function planCast(entity: Pilot, ability: Ability, aim: AimInput, candidates?: r
   if (abilityRemaining(entity, ability)) result.reason = 'Cooldown'
   else if (attacksBlocked(entity)) result.reason = 'Attack recovery'
   else if (m.rocket.plunge > 0 || m.rocket.recovery > 0 || entity.abilities.dash) result.reason = 'Action in progress'
+  else if ((definition.kind === 'dash' || definition.kind === 'plunge')
+    && (showingHeavyWindup(entity) || entity.state.swordSwing?.heavy)) result.reason = 'Action in progress'
   return { solution: result, apply }
 }
 
