@@ -177,11 +177,26 @@ export function tryBouncePad(entity: Pilot, before: Vec3) {
     const entry = dot(from, pad.normal)
     const exit = dot(to, pad.normal)
     const depth = radius + 0.36
-    if (entry <= 0 || exit > depth || entry - exit < cut) continue
-    const progress = entry <= depth ? 1 : clamp((entry - depth) / (entry - exit), 0, 1)
-    const point = plus(from, scale(minus(to, from), progress))
-    const across = minus(point, scale(pad.normal, dot(point, pad.normal)))
-    if (length(across) > tuning.radius) continue
+    const crossesPad = entry > 0 && exit <= depth && entry - exit >= cut
+    let hitsCrossing = false
+    if (crossesPad) {
+      const progress = entry <= depth ? 1 : clamp((entry - depth) / (entry - exit), 0, 1)
+      const point = plus(from, scale(minus(to, from), progress))
+      const across = minus(point, scale(pad.normal, dot(point, pad.normal)))
+      hitsCrossing = length(across) <= tuning.radius
+    }
+    let touchesGroundPad = false
+    if (!hitsCrossing && movement.grounded && pad.normal.y > 0.6 && Math.abs(exit) <= radius + 0.08) {
+      const fromAcross = minus(from, scale(pad.normal, dot(from, pad.normal)))
+      const toAcross = minus(to, scale(pad.normal, dot(to, pad.normal)))
+      const travel = minus(toAcross, fromAcross)
+      const travelSq = dot(travel, travel)
+      const progress = travelSq > cut * cut
+        ? clamp(-dot(fromAcross, travel) / travelSq, 0, 1) : 1
+      const closest = plus(fromAcross, scale(travel, progress))
+      touchesGroundPad = length(closest) <= tuning.radius
+    }
+    if (!hitsCrossing && !touchesGroundPad) continue
     entity.abilities.padReadyAt[pad.source] = entity.world.tick + ticks(tuning.reuse)
     cancelPlunge(movement)
     movement.rocket.recovery = 0
