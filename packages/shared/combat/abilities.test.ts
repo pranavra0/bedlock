@@ -1,6 +1,8 @@
 import { disposeCombatWorld, createCombatWorld, spawnPilot, stepCombat } from './world'
 import { impulseMovement, resetMovement } from '../movement/motor'
 import { abilityRemaining, equipAbility, solveCast } from './casting'
+import { aimPose } from './aim'
+import { decodeInput, encodeInput } from '../match/protocol'
 import { ammoRemaining, currentWeapon, mechRocket } from './weapons'
 import { setRole, type Pilot } from './combatant'
 import { environmentDamage } from './damage'
@@ -11,8 +13,8 @@ import type { ArenaInput } from './combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { pilotAbilities, type Ability } from '../../content/abilities/pilot'
-import { length, minus, vec, type Vec3 } from '../movement/math'
-import type { StageBox } from '../physics/stage'
+import { flat, length, minus, plus, scale, vec, type Vec3 } from '../movement/math'
+import { stageSurface, type StageBox } from '../physics/stage'
 import { ticks } from './rules'
 import { swordTuning } from '../../content/weapons/pilot'
 import { parryTuning } from './recovery'
@@ -213,17 +215,17 @@ it('locks Knockdown to the aim and honors the prompted enemy without retargeting
   expect(abilityRemaining(a, 'knockdown')).toBe(pilotAbilities.knockdown.cooldown)
 })
 
-it('commits Rift over multiple ticks and ends it at cover', () => {
+it('commits Rift on the ground even when aiming down and ends it at cover', () => {
   const { make, step, cast } = stage([floor, wall])
   const caster = make('caster', vec())
   equipAbility(caster, 'rift')
   step({}, 90)
-  cast(caster, 'rift')
-  expect(caster.abilities.rejection?.reason).toBe('Airborne only')
-  resetMovement(caster.movement, vec(0, 3, 0))
-  const preview = solveCast(caster, 'rift', idle.aim)
+  expect(caster.movement.grounded).toBe(true)
+  const aim = { ...idle.aim, pitch: -0.9 }
+  const preview = solveCast(caster, 'rift', aim)
   expect(preview.blocked).toBe(true)
-  cast(caster, 'rift')
+  expect(preview.direction.y).toBeCloseTo(0)
+  cast(caster, 'rift', aim)
   expect(caster.movement.position.z).toBeCloseTo(0)
   expect(caster.abilities.dash).toBeDefined()
   step({}, ticks(pilotAbilities.rift.duration))
@@ -232,19 +234,32 @@ it('commits Rift over multiple ticks and ends it at cover', () => {
   expect(caster.abilities.warps).toBe(0)
 })
 
-it('charges Meteor only in the air and damages visible enemies when the dive lands', () => {
+it('slams at the pilot’s feet at base damage when Meteor is cast on the ground', () => {
+  const { make, step, cast } = stage()
+  const caster = make('caster', vec())
+  const enemy = make('enemy', vec(0, 0, -7))
+  step({}, 90)
+  expect(caster.movement.grounded).toBe(true)
+  const preview = solveCast(caster, 'meteor', idle.aim)
+  expect(preview.to).toEqual(caster.movement.position)
+  expect(preview.damage).toBe(pilotAbilities.meteor.damage)
+  cast(caster, 'meteor')
+  step()
+  expect(enemy.vitals.value).toBe(100 - pilotAbilities.meteor.damage)
+  expect(abilityRemaining(caster, 'meteor')).toBeGreaterThan(0)
+})
+
+it('damages visible enemies when a Meteor dive lands', () => {
   const { make, step, cast } = stage([floor, { ...wall, center: vec(0, 2, -2) }])
   const caster = make('caster', vec())
   const enemy = make('enemy', vec(2, 0, 0))
   const covered = make('covered', vec(0, 0, -3))
   step({}, 90)
-  cast(caster, 'meteor')
-  expect(abilityRemaining(caster, 'meteor')).toBe(0)
   resetMovement(caster.movement, vec(0, 5))
   cast(caster, 'meteor', { pitch: -1.2 })
   expect(caster.movement.rocket.plunge).toBeGreaterThan(0)
   expect(enemy.vitals.value).toBe(100)
-  step({}, 40)
+  step({ caster: { aim: { pitch: -1.2 } } }, 40)
   expect(caster.movement.grounded).toBe(true)
   expect(enemy.vitals.value).toBe(73)
   expect(covered.vitals.value).toBe(100)
@@ -255,11 +270,11 @@ it('scales Meteor damage with distance above the landing surface and caps the bo
     const surface = { ...floor, center: vec(0, floorY - 0.5) }
     const { make, step, cast } = stage([surface])
     const caster = make('caster', vec(0, drop + floorY, 0))
-    const enemy = make('enemy', vec(1, floorY, 0))
     const aim = { ...idle.aim, pitch: -1.2 }
-    const estimate = solveCast(caster, 'meteor', aim).damage
+    const { damage: estimate, to } = solveCast(caster, 'meteor', aim)
+    const enemy = make('enemy', plus(to, vec(1)))
     cast(caster, 'meteor', aim)
-    step({}, 100)
+    step({ caster: { aim } }, 100)
     expect(caster.movement.grounded).toBe(true)
     expect(100 - enemy.vitals.value).toBe(estimate)
     return 100 - enemy.vitals.value
@@ -271,24 +286,107 @@ it('scales Meteor damage with distance above the landing surface and caps the bo
   expect(slam(45)).toBe(pilotAbilities.meteor.maxDamage)
 })
 
-it('previews a long shallow Meteor and lets pilots redirect the landing and rebound', () => {
+it('matches the reticle on open ground and brakes without carrying WASD or entry momentum', () => {
   const { make, step, cast, events } = stage()
   const caster = make('caster', vec(0, 12, 0))
-  const projected = solveCast(caster, 'meteor', idle.aim)
-  expect(projected.to.z).toBeLessThan(-20)
-  const vertical = solveCast(caster, 'meteor', { ...idle.aim, pitch: -1.2 })
-  expect(vertical.to.z).toBeCloseTo(0)
-  cast(caster, 'meteor')
-  step({}, 9)
-  expect(caster.abilities.landing!.z).toBeCloseTo(projected.to.z, 0)
-  for (let tick = 0; tick < 100 && caster.movement.rocket.plunge > 0; tick++) {
-    step({ caster: { movement: { wish: vec(1), jumpHeld: true } } })
+  const aim = { ...idle.aim, pitch: -0.68 }
+  const { origin, direction } = aimPose(caster.state.aimRig, caster.movement, caster.movement.position, aim, 0)
+  const hit = stageSurface(caster.world.terrain, origin, direction, 32)!
+  const target = plus(origin, scale(direction, hit.timeOfImpact))
+  const preview = solveCast(caster, 'meteor', aim)
+  expect(length(flat(minus(preview.to, target)))).toBeLessThan(0.15)
+  expect(solveCast(caster, 'meteor', idle.aim).to.z).toBeLessThan(-20)
+
+  impulseMovement(caster.movement, vec(-40, 9, -15))
+  cast(caster, 'meteor', aim)
+  const landing = caster.abilities.landing!
+  expect(caster.movement.velocity.x).toBeGreaterThan(-8)
+  let brakeSpeed = Infinity
+  while (caster.movement.rocket.plunge > 0) {
+    step({ caster: { aim, movement: { wish: vec(-1), boost: true } } })
+    if (caster.movement.rocket.plunge > 0) {
+      expect(caster.abilities.landing).toEqual(landing)
+      if (length(flat(minus(caster.movement.position, landing.point))) < 0.5) brakeSpeed = length(flat(caster.movement.velocity))
+    }
   }
-  const impact = events().find(event => event.type === 'ability' && event.ability === 'meteor' && event.cue === 'impact')
-  if (impact?.type !== 'ability') throw new Error('Expected a Meteor impact')
-  expect(impact.point.x).toBeGreaterThan(7)
-  expect(impact.point.z).toBeGreaterThan(projected.to.z + 5)
+  expect(brakeSpeed).toBeLessThan(9)
+  expect(caster.movement.position).toEqual(landing.point)
+  expect(caster.movement.velocity).toEqual(vec())
+  expect(events()).toContainEqual(expect.objectContaining({ ability: 'meteor', cue: 'impact', point: landing.point }))
+})
+
+it('immediately corrects a Meteor dive with the camera and allows a held-jump rebound', () => {
+  const { make, step, cast, events } = stage()
+  const caster = make('caster', vec(0, 16, 0))
+  const initial = { ...idle.aim, pitch: -0.56 }
+  cast(caster, 'meteor', initial)
+  step({ caster: { aim: initial } }, 8)
+  const first = caster.abilities.landing!
+  const aim = { ...initial, yaw: -Math.PI / 2, pitch: -0.95 }
+  const previous = caster.movement.position
+  step({ caster: { aim, movement: { wish: vec(-1) } } })
+  const corrected = caster.abilities.landing!
+  expect(caster.movement.position.x - previous.x).toBeGreaterThan(0.2)
+  expect(corrected.point.x).toBeGreaterThan(first.point.x + 4)
+  expect(corrected.point.z).toBeGreaterThan(first.point.z + 5)
+  while (caster.movement.rocket.plunge > 0) {
+    step({ caster: { aim, movement: { jumpHeld: true } } })
+  }
+  expect(events()).toContainEqual(expect.objectContaining({
+    ability: 'meteor', cue: 'impact', point: corrected.point, to: plus(corrected.point, scale(corrected.direction, pilotAbilities.meteor.waveRange)),
+  }))
   expect(caster.movement.velocity.y).toBeGreaterThan(8)
+})
+
+it('hits through the circular slam and wide forward wave once each, with cover and height limits', () => {
+  const { make, step, cast, events } = stage([floor, { ...wall, center: vec(-2.4, 2, -7.2), size: vec(2.2, 4, 0.6) }])
+  const caster = make('caster', vec(0, 8, 0))
+  const aim = { ...idle.aim, pitch: -1.2 }
+  cast(caster, 'meteor', aim)
+  const point = caster.abilities.landing!.point
+  const insideBoth = make('overlap', plus(point, vec(0, 0, -2)))
+  const rear = make('rear', plus(point, vec(0, 0, 4.95)))
+  const diagonal = make('diagonal', plus(point, vec(5.5, 0, -7)))
+  const covered = make('covered', plus(point, vec(-6.3, 0, -7)))
+  const side = make('side', plus(point, vec(6.7, 0, -3)))
+  const far = make('far', plus(point, vec(0, 0, -10.2)))
+  const above = make('above', plus(point, vec(0, 8, -6)))
+  while (caster.movement.rocket.plunge > 0) step({ caster: { aim } })
+  const hit = events().filter(event => event.type === 'hit')
+  expect(hit.map(event => event.target)).toEqual(['overlap', 'rear', 'diagonal'])
+  for (const target of [insideBoth, rear, diagonal]) {
+    expect(target.vitals.value).toBe(66)
+    expect(target.movement.velocity.y).toBeGreaterThan(10)
+  }
+  for (const target of [covered, side, far, above]) expect(target.vitals.value).toBe(100)
+})
+
+it('replays the corrected landing and impact from a serialized multiplayer snapshot', () => {
+  const solids = [floor, { ...wall, center: vec(0, 2, -8) }]
+  const authoritative = stage(solids)
+  const prediction = stage(solids)
+  const server = authoritative.make('diver', vec(0, 16, 0))
+  const client = prediction.make('diver', vec(0, 16, 0))
+  const initial = { ...idle.aim, pitch: -0.67 }
+  authoritative.cast(server, 'meteor', initial)
+  authoritative.step({ diver: { aim: initial } }, 6)
+  restorePilot(client, JSON.parse(JSON.stringify(snapshotPilot(server))))
+  expect(client.abilities.landing).toEqual(server.abilities.landing)
+  let seq = 0
+  while (server.movement.rocket.plunge > 0) {
+    const encoded = encodeInput(++seq, server.world.tick, {
+      ...idle, aim: { ...initial, yaw: seq < 9 ? 0.38 : -0.22, pitch: seq < 9 ? -0.91 : -1.18 },
+    }, true, server.state.revision)
+    const input = decodeInput(JSON.parse(JSON.stringify(encoded)))
+    authoritative.step({ diver: input })
+    prediction.step({ diver: input })
+    expect(snapshotPilot(client).movement).toEqual(snapshotPilot(server).movement)
+    expect(client.abilities.landing).toEqual(server.abilities.landing)
+  }
+  const isImpact = (event: ReturnType<typeof authoritative.events>[number]) =>
+    event.type === 'ability' && event.ability === 'meteor' && event.cue === 'impact'
+  expect(authoritative.events().filter(isImpact)).toHaveLength(1)
+  expect(prediction.events().filter(isImpact)).toEqual(authoritative.events().filter(isImpact))
 })
 
 it('reflects a mech volley rocket and assigns the redirected shot to the defending pilot', () => {

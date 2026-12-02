@@ -1,11 +1,13 @@
 import { displacementDistance, type MovementMotor, impulseMovement } from '../movement/motor'
-import { plungeLanding, stepMovement, cancelPlunge, swordBrake } from '../movement/locomotion'
+import { stepMovement, swordBrake } from '../movement/locomotion'
+import { plungeLanding, cancelPlunge } from '../movement/plunge'
+import { meteorPlan } from './meteor'
 import { dummyBehavior, enemyCombat, dummyStrikeOrigin, pushDummy } from './practice'
 import { stepAim, validateAim, facingOf } from './aim'
 import { isDead, ticks, combatTuning as t, clamp } from './rules'
 import { type Pilot, respawn, emitCombat, chestPoint, otherPilots } from './combatant'
 import type { ArenaInput, CombatInput } from './combat-input'
-import { TICK } from '../movement/tuning'
+import { fallDeathY, TICK } from '../movement/tuning'
 import { prepareParry, prepareSword, resolvePilotCombat } from './weapons'
 import { swordTuning } from '../../content/weapons/pilot'
 import { scale, unit, flat, length, plus, vec, type Vec3, minus, dot } from '../movement/math'
@@ -18,7 +20,8 @@ import { advanceMark, resolveAbilities, abilityCue } from './casting'
 
 export function movePilot(entity: Pilot, input: ArenaInput) {
   entity.meteorImpact = undefined
-  entity.state.aim = validateAim(input.aim)
+  const previousAim = entity.state.aim
+  const aim = entity.state.aim = validateAim(input.aim)
   if (entity.role === 'mech') entity.state.aim.ads = false
   if (entity.world.tick > entity.state.fireAt + ticks(0.035)) entity.state.recoil = Math.max(0, entity.state.recoil - t.recoilRecovery * TICK)
   if (isDead(entity.vitals)) {
@@ -55,6 +58,16 @@ export function movePilot(entity: Pilot, input: ArenaInput) {
       if (available >= distance - cut) receiveImpulse(entity, scale(dash.direction, pilotAbilities.rift.exitSpeed))
     }
   }
+  const facing = movement.facing
+  // Hold the world-space target between aim changes so the moving camera cannot push it ahead of the dive.
+  const aimChanged = aim.yaw !== previousAim.yaw || aim.pitch !== previousAim.pitch
+    || aim.shoulder !== previousAim.shoulder || aim.ads !== previousAim.ads
+  const correction = m.rocket.plunge > 0 && !grounded && aimChanged ? meteorPlan(entity, aim) : undefined
+  if (correction) {
+    m.rocket.plungeTarget = correction.target
+    m.rocket.plungeFacing = correction.direction
+  }
+  const plungeFacing = m.rocket.plungeFacing ?? facing
   const before = m.position
   const rebound = entity.experimentalCombat && entity.state.recovery.canRebound && entity.world.tick < entity.state.recovery.resistUntil
   stepMovement(m, movement, lunge, propulsionScale(entity), recovering(entity) ? launchTuning.steering : 1, fieldForce(entity), rebound)
@@ -62,7 +75,7 @@ export function movePilot(entity: Pilot, input: ArenaInput) {
     entity.state.recovery.canRebound = false
     emitCombat(entity, { type: 'rebound', point: chestPoint(entity), direction: m.wallRebound })
   }
-  if (m.position.y < -10) {
+  if (m.position.y < fallDeathY) {
     applyDamage(entity, { source: 'fall', target: entity.id, amount: entity.vitals.max,
       delivery: 'environment' })
     return false
@@ -70,13 +83,14 @@ export function movePilot(entity: Pilot, input: ArenaInput) {
   movementEvents(entity, before, grounded, mode)
   tryBouncePad(entity, before)
   if (m.plunged && entity.role === 'pilot') {
-    entity.meteorImpact = { point: m.position, damage: meteorDamage(m.plungeDrop) }
+    entity.meteorImpact = { point: m.position, direction: plungeFacing, damage: meteorDamage(m.plungeDrop) }
     if (movement.jumpHeld || movement.jump) {
       m.rocket.recovery = 0
       receiveImpulse(entity, vec(0, 11), false, true)
     }
   }
-  entity.abilities.landing = m.rocket.plunge > 0 ? plungeLanding(m) : undefined
+  const landing = m.rocket.plunge > 0 ? (correction ? correction.landing?.point : plungeLanding(m)) : undefined
+  entity.abilities.landing = landing && { point: landing, direction: plungeFacing }
   stepAim(entity.state.aimRig, m, entity.state.aim, entity.state.recoil)
   return true
 }

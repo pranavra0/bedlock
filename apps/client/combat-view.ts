@@ -25,6 +25,8 @@ import { Runner } from './rendering'
 const box = new BoxGeometry(1, 1, 1)
 const spark = new OctahedronGeometry(1)
 const ring = new RingGeometry(0.92, 1, 32)
+const meteorArc = new RingGeometry(0.86, 1, 32, 1,
+  Math.PI / 2 - pilotAbilities.meteor.waveHalfAngle, 2 * pilotAbilities.meteor.waveHalfAngle).rotateX(-Math.PI / 2)
 const forward = new Vector3(0, 0, -1)
 
 const burst = new BufferGeometry()
@@ -94,6 +96,18 @@ class Pulse {
     this.mesh.scale.setScalar(radius / 3)
     this.mesh.rotation.set(-Math.PI / 2, 0, 0)
     this.show(color, duration, 0.85, radius)
+  }
+
+  shockwave(point: Vec3, to: Vec3, color: number, duration: number) {
+    const direction = this.direction.copy(to).sub(point)
+    const reach = direction.length()
+    if (reach < 1e-6) return
+    this.mesh.geometry = meteorArc
+    this.mesh.position.copy(point)
+    this.mesh.position.y += 0.13
+    this.mesh.scale.setScalar(reach / 3)
+    this.mesh.quaternion.setFromUnitVectors(forward, direction.normalize())
+    this.show(color, duration, 0.87, reach)
   }
 
   slash(from: Vec3, to: Vec3) {
@@ -304,6 +318,7 @@ export class CombatView {
       this.pulse().hitStar(plus(point, vec(0, 0.65)), 0xfff1b8, 1.5, 0.21)
       this.pulse().wave(point, radius, color, 0.43)
       this.pulse().wave(point, radius * 0.72, 0xffdf8e, 0.25)
+      if (ability === 'meteor' && to) this.pulse().shockwave(point, to, 0xffad69, 0.38)
     } else if (cue === 'impact') {
       const size = ability === 'rail' ? 0.9 : ability === 'kickback' ? 1.05 : 0.47
       this.pulse().hitStar(point, color, size, 0.18)
@@ -314,8 +329,7 @@ export class CombatView {
     } else if (ability === 'kickback' && to) {
       this.pulse().hitStar(point, 0xffe3a4, 1.65, 0.24)
       this.pulse().line(point, to, color, 0.22, 0.16, 0.58)
-    } else if (ability === 'meteor' && to && radius) {
-      this.pulse().wave(to, radius, color, 0.52)
+    } else if (ability === 'meteor') {
       this.pulse().hitStar(point, color, 0.9, 0.25)
     } else {
       this.pulse().flash(point, color, ability === 'rail' ? 0.43 : 0.25, 0.18)

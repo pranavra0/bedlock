@@ -1,6 +1,7 @@
 import type { AbilityProjectile } from '../../packages/shared/combat/projectiles'
 import { isDead, ticks } from '../../packages/shared/combat/rules'
-import { distanceToTerrain } from '../../packages/shared/physics/stage'
+import { distanceToTerrain, stageSurface } from '../../packages/shared/physics/stage'
+import { meteorOrigin } from '../../packages/shared/combat/meteor'
 import { railEndpoint } from '../../packages/shared/combat/casting'
 import type { Pilot } from '../../packages/shared/combat/combatant'
 import {
@@ -26,7 +27,7 @@ import {
   type Scene,
 } from 'three'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
-import type { BouncePad, CastSolution, MirrorBarrier, RailCharge } from '../../packages/shared/combat/abilities'
+import type { BouncePad, CastSolution, MeteorLanding, MirrorBarrier, RailCharge } from '../../packages/shared/combat/abilities'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import { length, minus, plus, scale, vec, type Vec3 } from '../../packages/shared/movement/math'
 
@@ -124,7 +125,7 @@ export class AbilityView {
       if (actor.mark) this.drawAnchor(actor.position, actor.height, now, actor.mark.at - tick)
       if (actor.recovering && length(actor.velocity) > 5) this.drawTrail(actor.position, actor.height, actor.velocity)
       if (actor.guarding) this.drawGuard(actor.position, actor.height)
-      if (actor.landing) this.drawLanding(actor.landing)
+      if (actor.landing?.point) this.drawLanding(arena, actor.landing)
       if (actor.plunging) this.drawMeteor(actor.position, now)
       if (actor.rail) this.drawRail(arena, actor.rail, now, tick >= actor.rail.lockAt && (actor.rail === arena.abilities.rail || actor.rail === priorityRail?.rail))
     }
@@ -286,16 +287,65 @@ export class AbilityView {
     root.children[0].scale.set(0.23, 0.23, distance)
   }
 
-  private drawLanding(point: Vec3) {
+  private drawLanding(arena: Pilot, landing: MeteorLanding) {
     const root = this.effect('landings', () => {
       const group = new Group()
-      const marker = new Mesh(ring, meteorCore)
-      marker.rotation.x = -Math.PI / 2
-      group.add(marker)
+      const geometry = new BufferGeometry()
+      geometry.setAttribute('position', new BufferAttribute(new Float32Array(192 * 3), 3))
+      const outline = new LineSegments(geometry, new LineBasicMaterial({
+        color: pilotAbilities.meteor.color, opacity: 0.9, transparent: true, depthWrite: false, toneMapped: false,
+      }))
+      outline.frustumCulled = false
+      group.add(outline)
       return group
     })
-    root.position.copy(point)
-    root.scale.setScalar(pilotAbilities.meteor.radius)
+    const outline = root.children[0] as LineSegments
+    const positions = outline.geometry.attributes.position
+    let count = 0
+    this.landingOutline(arena, landing, (a, b) => {
+      positions.setXYZ(count++, a.x, a.y, a.z)
+      positions.setXYZ(count++, b.x, b.y, b.z)
+    })
+    outline.geometry.setDrawRange(0, count)
+    positions.needsUpdate = true
+  }
+
+  private landingOutline(arena: Pilot, { point, direction }: MeteorLanding, segment: (a: Vec3, b: Vec3) => void) {
+    const { radius, hitHeight, waveRange, waveHalfAngle } = pilotAbilities.meteor
+    const { terrain } = arena.world
+    const origin = meteorOrigin(point)
+    const across = vec(-direction.z, 0, direction.x)
+    const down = vec(0, -1)
+    const onGround = (at: Vec3) => {
+      const from = vec(at.x, point.y + hitHeight, at.z)
+      const hit = stageSurface(terrain, from, down, hitHeight * 2, false)
+      if (hit && hit.normal.y >= arena.movement.physics.walkableNormal) return plus(from, vec(0, 0.075 - hit.timeOfImpact))
+    }
+    const edge = (angle: number, reach: number) => {
+      const offset = plus(scale(direction, Math.cos(angle)), scale(across, Math.sin(angle)))
+      const ground = onGround(plus(point, scale(offset, reach)))
+      if (!ground) return
+      const torso = plus(ground, vec(0, 0.7))
+      if (Math.abs(torso.y - point.y) > hitHeight) return
+      const delta = minus(torso, origin)
+      const distance = length(delta)
+      if (distance < 1e-6) return ground
+      const clear = distanceToTerrain(terrain, origin, scale(delta, 1 / distance), distance)
+      return clear >= distance - 0.04 ? ground : onGround(plus(point, scale(offset, reach * Math.max(0, clear - 0.08) / distance)))
+    }
+    const trace = (steps: number, sample: (progress: number) => Vec3 | undefined) => {
+      let a = sample(0)
+      for (let step = 1; step <= steps; step++) {
+        const b = sample(step / steps)
+        if (a && b && Math.abs(a.y - b.y) < 1.2) segment(a, b)
+        a = b
+      }
+    }
+    trace(48, progress => edge(progress * 2 * Math.PI, radius))
+    trace(24, progress => edge((progress * 2 - 1) * waveHalfAngle, waveRange))
+    for (const angle of [-waveHalfAngle, waveHalfAngle]) {
+      trace(8, progress => edge(angle, radius + (waveRange - radius) * progress))
+    }
   }
 
   private drawPad(pad: BouncePad) {
@@ -334,7 +384,7 @@ export class AbilityView {
     this.endpoint.position.copy(to)
     this.endpoint.scale.setScalar(blocked || reason ? 0.2 : 0.13)
     this.endpoint.rotation.z = blocked || reason ? Math.PI / 4 : 0
-    this.endpoint.visible = ability !== 'knockdown'
+    this.endpoint.visible = ability !== 'knockdown' && (ability !== 'meteor' || Boolean(solution.landing))
     this.guideCount = 0
 
     const axis = new Vector3().copy(direction)
@@ -394,14 +444,16 @@ export class AbilityView {
       this.circle(to, side, up, radius!)
       this.arrow(to, plus(to, direction), 0.23)
     } else if (ability === 'meteor') {
-      this.circle(to, vec(1), vec(0, 0, 1), radius!)
-      this.dotted(from, to)
-      this.arrow(to, plus(to, vec(0, 1.25)), 0.29)
+      if (solution.landing) {
+        this.landingOutline(arena, solution.landing, (a, b) => this.segment(a, b))
+        this.dotted(from, to)
+        this.arrow(to, plus(to, vec(0, 1.25)), 0.29)
+      }
     } else if (ability === 'rift') {
       this.dotted(from, to)
       this.arrow(to, plus(to, scale(direction, 0.85)), 0.28)
     }
-    if (blocked || reason && ability !== 'knockdown') {
+    if (this.endpoint.visible && (blocked || reason)) {
       this.segment(plus(to, vec(-0.24, -0.24, 0)), plus(to, vec(0.24, 0.24, 0)))
       this.segment(plus(to, vec(-0.24, 0.24, 0)), plus(to, vec(0.24, -0.24, 0)))
     }

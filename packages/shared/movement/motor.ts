@@ -20,9 +20,10 @@ interface RocketState {
   direction: Vec3
   depleted: boolean
   braked: boolean
-  plunge: number
+  plunge: 0 | 1
   plungeStartY?: number
-  plungeDescent?: number
+  plungeTarget?: Vec3
+  plungeFacing?: Vec3
   recovery: number
 }
 

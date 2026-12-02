@@ -6,7 +6,7 @@ type Behavior =
   | { kind: 'field'; range: number; radius: number; duration: number; strength: number }
   | { kind: 'impulse'; radius: number; halfAngle: number; strength: number; recoil: number }
   | { kind: 'dash'; range: number; minimum: number; duration: number; exitSpeed: number }
-  | { kind: 'plunge'; radius: number; damage: number; damagePerMeter: number; maxDamage: number; lift: number }
+  | { kind: 'plunge'; range: number; radius: number; waveRange: number; waveHalfAngle: number; hitHeight: number; damage: number; damagePerMeter: number; maxDamage: number; lift: number }
   | { kind: 'easyCast'; range: number; halfAngle: number; delay: number; coverTime: number;
       duration: number; groundDuration: number; strength: number }
 
@@ -31,8 +31,8 @@ export const pilotAbilities = {
   bankShot: { name: 'Bank Shot', symbol: '⤷', description: 'Arc a slug off one surface', color: 0xffad73, cooldown: 5, price: 85,
     kind: 'projectile', speed: 25, range: 30, radius: 0.4, damage: 20, windup: 0, lockTime: 0, maxHits: 1, push: 8,
     gravity: 17, bounceScale: 0.78 },
-  meteor: { name: 'Meteor', symbol: '✹', description: 'Steer a long dive that hits harder from height', color: 0xff7968, cooldown: 6, price: 95,
-    kind: 'plunge', radius: 5, damage: 16, damagePerMeter: 2.2, maxDamage: 60, lift: 13 },
+  meteor: { name: 'Meteor', symbol: '✹', description: 'Slam the ground and send a forward shockwave. Steer airborne dives with the camera and hit harder from height', color: 0xff7968, cooldown: 6, price: 95,
+    kind: 'plunge', range: 30, radius: 5, waveRange: 10, waveHalfAngle: Math.PI * 0.29, hitHeight: 3, damage: 16, damagePerMeter: 2.2, maxDamage: 60, lift: 13 },
 } as const satisfies Record<string, Definition>
 
 export type Ability = keyof typeof pilotAbilities

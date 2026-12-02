@@ -1,13 +1,15 @@
 import { stressTerrain } from './fracture'
 import { stageSurface, cut, hasClearPath, canPlace, groundPosition } from '../physics/stage'
 import { displacementDistance } from '../movement/motor'
-import { plungeLanding, startPlunge } from '../movement/locomotion'
+import { startPlunge } from '../movement/plunge'
+import { meteorContains, meteorOrigin, meteorPlan } from './meteor'
 import { pushDummy, practiceEasyCastTargets, type Dummy } from './practice'
-import { aimPose, directionOf, type AimInput, validateAim } from './aim'
+import { aimPose, directionOf, facingOf, type AimInput, validateAim } from './aim'
 import { isDead, seconds, ticks } from './rules'
 import { type Pilot, chestPoint, emitCombat, otherPilots } from './combatant'
 import {
   type MirrorBarrier,
+  type MeteorLanding,
   type EasyCastTarget,
   type CastRejection,
   easyCastPoint,
@@ -17,9 +19,9 @@ import {
   type ProjectileAbility,
 } from './abilities'
 import { plus, scale, type Vec3, length, minus, dot, unit, reject, vec, flat } from '../movement/math'
-import { pilotAbilities, type Ability, isAbilitySlot, type AbilityOfKind } from '../../content/abilities/pilot'
+import { pilotAbilities, type Ability, isAbilitySlot } from '../../content/abilities/pilot'
 import type { CombatEvent, CombatInput } from './combat-input'
-import { traceShot, combatTargets, areaContact, areaTargetPoint, strikeOrigin, abilityImpulse } from './hitboxes'
+import { traceShot, combatTargets, areaContact, areaTargetPoint, canAffect, strikeOrigin, abilityImpulse } from './hitboxes'
 import { knockdownAvailableAt, receiveImpulse } from './motion'
 import { projectileWall, abilityShapes, projectileTerrain, launchProjectile } from './projectiles'
 import { bankStep, bounce } from './trajectory'
@@ -178,7 +180,7 @@ function planCast(entity: Pilot, ability: Ability, aim: AimInput, candidates?: r
       result.radius = definition.radius
       apply = () => {
         receiveImpulse(entity, scale(direction, -definition.recoil), false, true)
-        abilityArea(entity, 'kickback', from, { direction })
+        kickbackArea(entity, from, direction)
       }
       break
     case 'easyCast': {
@@ -226,29 +228,32 @@ function planCast(entity: Pilot, ability: Ability, aim: AimInput, candidates?: r
       break
     }
     case 'dash': {
-      const distance = displacementDistance(m, direction, definition.range)
-      result.to = plus(from, scale(direction, distance))
+      const dashDirection = m.grounded && dot(direction, m.surfaceNormal) <= 0
+        ? unit(reject(facingOf(aim.yaw), m.surfaceNormal)) : direction
+      const distance = displacementDistance(m, dashDirection, definition.range)
+      result.direction = dashDirection
+      result.to = plus(from, scale(dashDirection, distance))
       result.blocked = distance < definition.range
-      if (m.grounded) result.reason = 'Airborne only'
-      else if (distance < definition.minimum) result.reason = 'Blocked by cover'
+      if (distance < definition.minimum) result.reason = 'Blocked by cover'
       apply = () => {
-        state.dash = { direction, distance: length(minus(result.to, from)), until: tick + ticks(definition.duration) }
-        m.velocity = scale(direction, Math.min(16, length(m.velocity) * 0.65))
+        state.dash = { direction: dashDirection, distance, until: tick + ticks(definition.duration) }
+        m.velocity = scale(dashDirection, Math.min(16, length(m.velocity) * 0.65))
         abilityCue(entity, ability, 'cast', from, { to: result.to, duration: definition.duration })
       }
       break
     }
     case 'plunge': {
-      const landing = plungeLanding(m, direction)
-      result.to = landing ?? plus(from, scale(direction, m.tuning.rocket.plungeForwardSpeed * m.tuning.rocket.plungeSeconds))
+      const { target, direction, landing } = meteorPlan(entity, aim)
       result.radius = definition.radius
-      if (landing) result.damage = meteorDamage(m.position.y - landing.y)
-      if (m.grounded) result.reason = 'Airborne only'
-      else if (!landing) result.reason = 'No landing'
+      if (landing) {
+        result.landing = landing
+        result.to = landing.point
+        result.damage = meteorDamage(m.position.y - landing.point.y)
+      }
       apply = () => {
-        startPlunge(m, direction)
-        state.landing = result.to
-        abilityCue(entity, ability, 'cast', from, { to: result.to, radius: definition.radius })
+        startPlunge(m, target, direction)
+        state.landing = landing
+        abilityCue(entity, ability, 'cast', from, { to: landing?.point, radius: definition.radius })
       }
       break
     }
@@ -264,8 +269,7 @@ function planCast(entity: Pilot, ability: Ability, aim: AimInput, candidates?: r
 export function resolveAbilities(entity: Pilot, input: CombatInput) {
   const state = entity.abilities
   if (entity.meteorImpact) {
-    const { point, damage } = entity.meteorImpact
-    abilityArea(entity, 'meteor', plus(point, vec(0, 0.18)), { damage })
+    meteorImpact(entity, entity.meteorImpact)
     entity.meteorImpact = undefined
   }
   const rail = state.rail
@@ -367,29 +371,39 @@ function launchAbility(entity: Pilot, ability: ProjectileAbility, point: Vec3, d
   abilityCue(entity, ability, 'cast', point, { to: plus(point, scale(direction, 0.7)) })
 }
 
-function abilityArea(entity: Pilot, ability: AbilityOfKind<'impulse' | 'plunge'>, point: Vec3, { direction, damage }: { direction?: Vec3; damage?: number }) {
-  const definition = pilotAbilities[ability]
-  const { kind, radius } = definition
-  if (kind === 'plunge') stressTerrain(entity.world, point, (damage ?? definition.damage) * 3.7, radius)
-  abilityCue(entity, ability, kind === 'plunge' ? 'impact' : 'cast', point, { radius, to: direction && plus(point, scale(direction, radius)) })
+function kickbackArea(entity: Pilot, point: Vec3, direction: Vec3) {
+  const { radius, halfAngle, strength } = pilotAbilities.kickback
+  abilityCue(entity, 'kickback', 'cast', point, { radius, to: plus(point, scale(direction, radius)) })
   let hits = 0
   for (const target of combatTargets(entity)) {
+    if (target.kind === 'structure') continue
     const center = areaTargetPoint(target, point)
     const contact = areaContact(entity, target, point, radius, center)
-    if (!contact) continue
-    const { offset } = contact
-    if (kind === 'impulse' && (!direction || dot(unit(offset), direction) < Math.cos(definition.halfAngle)
-      || target.kind === 'structure')) continue
+    if (!contact || dot(unit(contact.offset), direction) < Math.cos(halfAngle)) continue
     hits++
-    const away = unit(flat(offset))
-    if (kind === 'plunge') {
-      applyDamage(entity, { source: entity.id, target: target.id, point: center, amount: damage ?? definition.damage,
-        delivery: 'ability' })
-      if (!isDead(target.vitals)) abilityImpulse(target, plus(scale(away, 3), vec(0, definition.lift)), true)
-    } else {
-      abilityImpulse(target, scale(unit(plus(away, vec(0, 0.36))), definition.strength), true)
-      abilityCue(entity, ability, 'impact', center)
-    }
+    const away = unit(flat(contact.offset))
+    abilityImpulse(target, scale(unit(plus(away, vec(0, 0.36))), strength), true)
+    abilityCue(entity, 'kickback', 'impact', center)
+  }
+  entity.abilities.stats.hits += hits
+  if (!hits) entity.abilities.stats.misses++
+}
+
+function meteorImpact(entity: Pilot, landing: MeteorLanding & { damage: number }) {
+  const { point, direction, damage } = landing
+  const { radius, waveRange, lift } = pilotAbilities.meteor
+  const origin = meteorOrigin(point)
+  stressTerrain(entity.world, origin, damage * 3.7, radius)
+  abilityCue(entity, 'meteor', 'impact', point, { radius, to: plus(point, scale(direction, waveRange)) })
+  let hits = 0
+  for (const target of combatTargets(entity)) {
+    if (isDead(target.vitals) || !canAffect(entity, target)) continue
+    const center = areaTargetPoint(target, origin)
+    if (!meteorContains(landing, center) || !hasClearPath(entity.world.terrain, origin, center)) continue
+    hits++
+    applyDamage(entity, { source: entity.id, target: target.id, point: center, amount: damage, delivery: 'ability' })
+    const away = unit(flat(minus(center, point)))
+    if (!isDead(target.vitals)) abilityImpulse(target, plus(scale(away, 3), vec(0, lift)), true)
   }
   entity.abilities.stats.hits += hits
   if (!hits) entity.abilities.stats.misses++

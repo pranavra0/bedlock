@@ -1,5 +1,6 @@
 import { createMotor, resetMovement, restoreMovement, snapshotMovement, MovementMotor } from './motor'
-import { startPlunge, stepMovement, swordBrake, type MovementInput } from './locomotion'
+import { startPlunge } from './plunge'
+import { stepMovement, swordBrake, type MovementInput } from './locomotion'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { yardBoxes } from '../../content/maps/yard'
@@ -88,7 +89,7 @@ it('replays fuel, sword brake and plunge state through the same fixed ticks', ()
   expect(length(original.velocity)).toBeCloseTo(speed * pilotMovement.rocket.swordBrake)
   swordBrake(original)
   expect(length(original.velocity)).toBeCloseTo(speed * pilotMovement.rocket.swordBrake)
-  expect(startPlunge(original, vec(0, -1))).toBe(true)
+  startPlunge(original, vec(original.position.x, 0, original.position.z), forward)
   const replay = pilot()
   restoreMovement(replay, snapshotMovement(original))
   let impacts = 0

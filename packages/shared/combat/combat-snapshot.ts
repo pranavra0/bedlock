@@ -43,6 +43,7 @@ export function restorePilot(entity: Pilot, snapshot: ArenaState) {
     guard: guard ?? defense.guard, recovery: recovery ?? defense.recovery, attackLockUntil: attackLockUntil ?? 0,
   })
   const { projectiles: casts, ...abilityState } = abilities ?? { ...freshAbilities(), projectiles: [] }
+  if (abilityState.landing && !abilityState.landing.point) abilityState.landing = undefined
   entity.abilities = abilityState
   entity.projectiles = [
     ...casts.map(projectile => ({ kind: 'ability' as const, ...projectile })),

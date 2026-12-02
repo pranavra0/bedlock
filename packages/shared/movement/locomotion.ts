@@ -14,6 +14,7 @@ import {
   clearWallContact,
 } from './motor'
 import { TICK } from './tuning'
+import { advancePlunge, cancelPlunge } from './plunge'
 import RAPIER from '@dimforge/rapier3d-compat'
 
 export interface MovementInput {
@@ -31,56 +32,6 @@ export function swordBrake(motor: MovementMotor) {
   if (motor.grounded || motor.rocket.braked || motor.rocket.plunge > 0) return
   motor.rocket.braked = true
   motor.velocity = scale(motor.velocity, motor.tuning.rocket.swordBrake)
-}
-
-export function startPlunge(motor: MovementMotor, direction: Vec3) {
-  const rocket = motor.rocket
-  if (motor.grounded || rocket.plunge > 0 || rocket.recovery > 0) return false
-  motor.velocity = plungeLaunchVelocity(motor, direction)
-  rocket.plunge = motor.tuning.rocket.plungeSeconds
-  rocket.plungeStartY = motor.position.y
-  rocket.plungeDescent = -motor.velocity.y
-  rocket.braked = true
-  return true
-}
-
-export function cancelPlunge(motor: MovementMotor) {
-  motor.rocket.plunge = 0
-  motor.rocket.plungeStartY = motor.rocket.plungeDescent = undefined
-}
-
-function plungeLaunchVelocity(motor: MovementMotor, direction: Vec3) {
-  const tuning = motor.tuning.rocket
-  const steepness = Math.max(0, Math.min(1, -direction.y / 0.9))
-  const forward = scale(unit(flat(direction)), tuning.plungeForwardSpeed)
-  const carried = scale(flat(motor.velocity), 0.22)
-  const horizontal = scale(plus(forward, carried), 1 - steepness)
-  const y = -(tuning.plungeGlideDescent + steepness * (tuning.plungeDescent - tuning.plungeGlideDescent))
-  return { ...horizontal, y }
-}
-
-export function plungeLanding(motor: MovementMotor, direction?: Vec3) {
-  const tuning = motor.tuning.rocket
-  let velocity = direction ? plungeLaunchVelocity(motor, direction)
-    : { ...motor.velocity, y: -(motor.rocket.plungeDescent ?? tuning.plungeDescent) }
-  if (length(velocity) > tuning.maxSpeed) velocity = scale(unit(velocity), tuning.maxSpeed)
-  const shape = motor.height === motor.tuning.standingHeight ? motor.physics.standing : motor.physics.crouching
-  let center = motorCenter(motor)
-  let time = direction ? tuning.plungeSeconds : motor.rocket.plunge
-  for (let contact = 0; contact < 4 && time > 0; contact++) {
-    const speed = length(velocity)
-    if (speed < 0.01) return
-    const heading = scale(velocity, 1 / speed)
-    const hit = sweepTerrain(motor, center, heading, shape, speed * time)
-    if (!hit) return
-    center = plus(center, scale(heading, hit.time_of_impact))
-    if (hit.normal1.y >= motor.physics.walkableNormal) return plus(center, vec(0, 0.06 - motor.height / 2))
-    const inward = dot(velocity, hit.normal1)
-    if (inward >= 0) return
-    velocity = reject(velocity, hit.normal1)
-    center = plus(center, scale(hit.normal1, motor.tuning.collisionMargin))
-    time -= hit.time_of_impact / speed
-  }
 }
 
 export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?: Vec3, thrustScale = 1, steering = 1, externalImpulse?: Vec3, allowWallRebound = false) {
@@ -103,7 +54,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
   }
   const crouching = tuning.slide && input.crouch
   const canSlide = crouching && !diving && rocket.recovery === 0
-  updateCrouch(motor, crouching)
+  if (!diving) updateCrouch(motor, crouching)
   motor.sliding = canSlide && shouldSlide(motor)
   if (!diving && rocket.recovery === 0 && motor.jumpBuffer > 0) {
     if (motor.coyoteTime > 0) jumpWithSpeed(motor, motor.tuning.jumpHeight, 'Jump')
@@ -151,35 +102,30 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
       const rate = motor.grounded ? tuning.groundRefuel : tuning.airRefuel
       rocket.fuel = Math.min(tuning.capacity, rocket.fuel + rate * TICK)
     }
-    if (diving) {
-      if (hasWish) {
-        const horizontal = flat(motor.velocity)
-        const speed = Math.max(length(horizontal), tuning.plungeSteerSpeed)
-        const change = minus(scale(input.wish, speed), horizontal)
-        const correction = scale(unit(change), Math.min(length(change), tuning.plungeSteerAcceleration * steering * TICK))
-        motor.velocity = plus(motor.velocity, correction)
-      }
-    } else if (motor.grounded) accelerateOnGround(motor, input.wish, steering)
-    else accelerateInAir(motor, scale(input.wish, steering))
+    if (!diving) {
+      if (motor.grounded) accelerateOnGround(motor, input.wish, steering)
+      else accelerateInAir(motor, scale(input.wish, steering))
+    }
   }
 
-  if (externalImpulse) impulseMovement(motor, externalImpulse)
-  if (!motor.grounded) motor.velocity = plus(motor.velocity, vec(0, -motor.tuning.gravity * TICK))
-  if (diving) motor.velocity = { ...motor.velocity, y: -(rocket.plungeDescent ?? tuning.plungeDescent) }
-  capSpeed(motor, tuning.maxSpeed)
-  const travel = scale(motor.velocity, TICK)
-  slideAgainstTerrain(motor, lunge ? plus(travel, lunge) : travel, motor.grounded, motor.grounded || motor.velocity.y <= 0, allowWallRebound)
-  capSpeed(motor, tuning.maxSpeed)
+  if (diving) {
+    if (!motor.grounded) advancePlunge(motor)
+  } else {
+    if (externalImpulse) impulseMovement(motor, externalImpulse)
+    if (!motor.grounded) motor.velocity = plus(motor.velocity, vec(0, -motor.tuning.gravity * TICK))
+    capSpeed(motor, tuning.maxSpeed)
+    const travel = scale(motor.velocity, TICK)
+    slideAgainstTerrain(motor, lunge ? plus(travel, lunge) : travel, motor.grounded, motor.grounded || motor.velocity.y <= 0, allowWallRebound)
+    capSpeed(motor, tuning.maxSpeed)
+  }
   motor.sliding = canSlide && !rocket.boosting && shouldSlide(motor)
   if (!motor.grounded && motor.coyoteTime > 0 && motor.velocity.y > 0 && rocket.boosting) motor.airMode = 'Launch'
-  if (diving) {
-    rocket.plunge = Math.max(0, rocket.plunge - TICK)
-    if (motor.grounded || rocket.plunge === 0) {
-      motor.plunged = motor.grounded
-      if (motor.plunged) motor.plungeDrop = Math.max(0, (rocket.plungeStartY ?? motor.position.y) - motor.position.y)
-      cancelPlunge(motor)
-      rocket.recovery = motor.grounded ? tuning.recoverySeconds : 0
-    }
+  if (diving && motor.grounded) {
+    motor.plunged = true
+    motor.plungeDrop = Math.max(0, (rocket.plungeStartY ?? motor.position.y) - motor.position.y)
+    if (!input.jump && !input.jumpHeld) motor.velocity = vec()
+    cancelPlunge(motor)
+    rocket.recovery = tuning.recoverySeconds
   }
   if (motor.grounded) rocket.braked = false
   motor.acceleration = scale(minus(motor.velocity, before), 1 / TICK)

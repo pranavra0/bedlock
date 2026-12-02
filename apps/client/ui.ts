@@ -267,7 +267,7 @@ export class Hud {
       text(icon, definition ? definition.symbol : '·')
       text(label, definition?.name ?? 'Empty')
       text(cooldown, charging ? 'CHARGE' : remaining ? (Math.ceil(remaining * 10) / 10).toFixed(1) + 's'
-        : (ability === 'meteor' || ability === 'rift') && m.grounded ? 'Air only' : ability ? 'Ready' : '')
+        : ability ? 'Ready' : '')
     })
 
     if (element('telemetry').hidden) return

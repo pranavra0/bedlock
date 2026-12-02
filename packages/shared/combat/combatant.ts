@@ -1,4 +1,5 @@
-import { cancelPlunge, stepMovement } from '../movement/locomotion'
+import { stepMovement } from '../movement/locomotion'
+import { cancelPlunge } from '../movement/plunge'
 import { createMotor, resetMovement, setMovementProfile, type MovementMotor } from '../movement/motor'
 import { createAimRig, resetAim, type AimInput, type AimState, facingOf, validateAim } from './aim'
 import { createVitals, resetVitals, seconds, ticks, type Vitals } from './rules'
@@ -8,7 +9,7 @@ import type { CombatWorld } from './world'
 import type { Projectile } from './projectiles'
 import { type PilotCombatState, freshArsenal } from './pilot'
 import { type GuardState, type RecoveryState, freshGuard, freshRecovery } from './recovery'
-import { type AbilityState, freshAbilities } from './abilities'
+import { type AbilityState, type MeteorLanding, freshAbilities } from './abilities'
 import type { CombatEvent } from './combat-input'
 import { mechMovement } from '../movement/mech'
 import { cancelStrike } from './practice'
@@ -68,7 +69,7 @@ export interface Pilot {
   abilities: AbilityState
   role: 'pilot' | 'mech'
   impactAt: number
-  meteorImpact?: { point: Vec3; damage: number }
+  meteorImpact?: MeteorLanding & { damage: number }
 }
 
 export const freshDefense = () => ({ guard: freshGuard(), recovery: freshRecovery(), attackLockUntil: 0 })

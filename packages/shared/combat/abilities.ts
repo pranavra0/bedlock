@@ -4,8 +4,8 @@ import { plus, vec, type Vec3 } from '../movement/math'
 export type ProjectileAbility = AbilityOfKind<'projectile'>
 export interface EasyCastTarget { id: string; point: Vec3; availableAt: number }
 export const easyCastPoint = (position: Vec3, height: number) => plus(position, vec(0, height * 0.55))
-export type CastRejection = 'Slot changed' | 'Cooldown' | 'Attack recovery' | 'Airborne only' | 'Blocked by cover'
-  | 'Out of range' | 'Target recovering' | 'No target' | 'No landing' | 'No placement surface' | 'Action in progress'
+export type CastRejection = 'Slot changed' | 'Cooldown' | 'Attack recovery' | 'Blocked by cover'
+  | 'Out of range' | 'Target recovering' | 'No target' | 'No placement surface' | 'Action in progress'
 
 export interface CastSolution {
   ability: Ability
@@ -19,9 +19,12 @@ export interface CastSolution {
   path?: Vec3[]
   bouncePoint?: Vec3
   damage?: number
+  landing?: MeteorLanding
   exit?: Vec3
   reason?: CastRejection
 }
+
+export interface MeteorLanding { point: Vec3; direction: Vec3 }
 
 export function meteorDamage(drop: number) {
   const { damage, damagePerMeter, maxDamage } = pilotAbilities.meteor
@@ -54,7 +57,7 @@ export interface AbilityState {
   rail?: RailCharge
   dash?: RiftDash
   mark?: KnockdownMark
-  landing?: Vec3
+  landing?: MeteorLanding
   mirrorUntil: number
   knockedDownUntil: number
   warps: number

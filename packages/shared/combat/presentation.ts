@@ -1,6 +1,6 @@
 import { swordTuning, type PilotWeapon } from '../../content/weapons/pilot'
 import type { Vec3 } from '../movement/math'
-import type { BouncePad, GravityField, KnockdownMark, MirrorBarrier, RailCharge } from './abilities'
+import type { BouncePad, MeteorLanding, GravityField, KnockdownMark, MirrorBarrier, RailCharge } from './abilities'
 import type { AimInput } from './aim'
 import { mirrorBarrier } from './casting'
 import type { Pilot } from './combatant'
@@ -37,7 +37,7 @@ export interface PilotViewState {
   guarding?: boolean
   recovering?: boolean
   mark?: KnockdownMark
-  landing?: Vec3
+  landing?: MeteorLanding
   knockedDown?: boolean
   knockdownAvailableAt?: number
   warps?: number

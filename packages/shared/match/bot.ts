@@ -1,6 +1,6 @@
 import { warnedSpan } from '../combat/fracture'
-import { plungeLanding } from '../movement/locomotion'
-import { aimPose, directionOf, facingOf } from '../combat/aim'
+import { meteorContains, meteorOrigin, meteorPlan } from '../combat/meteor'
+import { aimPose, facingOf, validateAim } from '../combat/aim'
 import { isDead, ticks } from '../combat/rules'
 import { abilityRemaining } from '../combat/casting'
 import { chargingMelee, currentWeapon, showingHeavyWindup } from '../combat/weapons'
@@ -188,15 +188,12 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     : canFight ? torso(target.point, target.height) : undefined)
   const camera = aimAt ? aimPose(arena.state.aimRig, m, at, arena.state.aim, arena.state.recoil).origin : origin
   const look = aimAt ? unit(minus(aimAt, camera)) : wish
-  const diveAim = move ? move.aim : undefined
+  const diveAim = m.rocket.plunge > 0 && enemy ? meteorLook(arena, enemy.movement.position, arena.state.aim.ads)
+    : move ? move.aim : undefined
   const yaw = diveAim?.yaw ?? (length(flat(look)) > 0
     ? Math.atan2(-look.x, -look.z) + (canFight ? bot.aimError : 0) : arena.state.aim.yaw)
   const pitch = diveAim?.pitch ?? (highPursuit && !move ? Math.max(0.35, Math.asin(look.y)) : aimAt
     ? Math.asin(look.y) + bot.pitchError - arena.state.recoil : pathBoost && step.move === 'launch' ? 0.3 : 0)
-  if (m.rocket.plunge > 0 && enemy) {
-    const adjustment = flat(minus(enemy.movement.position, arena.abilities.landing ?? m.position))
-    wish = length(adjustment) > 2.5 ? unit(adjustment) : vec()
-  }
   const warning = warnedSpan(arena.world, at)
   if (warning) {
     wish = vec(0, 0, at.z < warning.bounds.z ? -1 : 1)
@@ -300,27 +297,26 @@ function chooseAbility(bot: BotBrain, arena: Pilot, rivals: readonly Pilot[], wi
   if (supply && ready('rail') && range(center, supply) < 36) return { ability: 'rail', point: supply }
 }
 
-function meteorAim(arena: Pilot, target: Vec3) {
-  const movement = arena.movement
-  const offset = minus(target, movement.position)
-  const distance = length(flat(offset))
-  const drop = -offset.y
-  const tuning = movement.tuning.rocket
-  const radius = pilotAbilities.meteor.radius
-  if (drop < 1.9 || distance > drop * tuning.plungeForwardSpeed / tuning.plungeGlideDescent + radius) return
-  const yaw = distance > 0.1 ? Math.atan2(-offset.x, -offset.z) : arena.state.aim.yaw
-  let bestPitch: number | undefined
-  let nearest = radius * 0.7
-  for (const pitch of [0, -0.14, -0.29, -0.43, -0.6, -0.79, -1.15]) {
-    const landing = plungeLanding(movement, directionOf(yaw, pitch))
-    if (!landing) continue
-    const distance = range(landing, target)
-    if (distance < nearest) {
-      nearest = distance
-      bestPitch = pitch
-    }
+function meteorLook(arena: Pilot, target: Vec3, ads: boolean) {
+  const m = arena.movement
+  let aim = { ...arena.state.aim, shoulder: 1, ads }
+  for (let index = 0; index < 3; index++) {
+    const camera = aimPose(arena.state.aimRig, m, m.position, aim, arena.state.recoil)
+    const toward = unit(minus(target, camera.origin))
+    aim = validateAim({ ...aim, yaw: Math.atan2(-toward.x, -toward.z), pitch: Math.asin(toward.y) - arena.state.recoil })
   }
-  if (bestPitch !== undefined) return { yaw, pitch: bestPitch }
+  return aim
+}
+
+function meteorAim(arena: Pilot, target: Vec3) {
+  const offset = minus(target, arena.movement.position)
+  const { range, waveRange } = pilotAbilities.meteor
+  if (offset.y > -1.9 || length(flat(offset)) > range + waveRange) return
+  const aim = meteorLook(arena, target, length(offset) > 8)
+  const landing = meteorPlan(arena, aim)?.landing
+  const center = plus(target, vec(0, 0.8))
+  if (landing && meteorContains(landing, center)
+    && hasClearPath(arena.world.terrain, meteorOrigin(landing.point), center)) return aim
 }
 
 function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pilot & { seat: number })[], pickups: readonly Loot[], supplies: readonly SupplyState[], canCollectChips: boolean) {
