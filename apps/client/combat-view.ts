@@ -248,7 +248,6 @@ export class CombatView {
         const own = event.source === 'player'
         if (phase !== 'predicted') {
           this.pulse().line(event.from, event.to, own ? 0xffe5ad : 0xff9f66, own ? 0.023 : 0.045, own ? 0.082 : 0.19)
-          if (event.surface) this.pulse().flash(event.to, 0xffcd9a, 0.082, 0.14)
         }
         if (phase !== 'confirmed') this.pulse().flash(event.from, 0xffc373, own ? 0.115 : 0.15, 0.074)
         break
@@ -279,11 +278,7 @@ export class CombatView {
         this.pulse().line(event.point, plus(event.point, scale(event.direction, 1.75)), 0xf0ba83, 0.11, 0.19)
         break
       case 'area':
-        this.pulse().wave(event.point, event.radius, 0xe5cfa9, event.authoritative ? 0.48 : 1.14)
-        if (event.authoritative) {
-          this.pulse().wave(event.point, event.radius * 0.91, 0xffc19a, 0.28)
-          this.pulse().flash(plus(event.point, vec(0, 0.23)), 0xfaad6c, 0.57, 0.28)
-        }
+        if (!event.authoritative) this.pulse().wave(event.point, event.radius, 0xe5cfa9, 1.14)
         break
       case 'ability':
         this.ability(event)
@@ -293,7 +288,7 @@ export class CombatView {
         break
       case 'death':
       case 'respawn':
-        if (phase === 'remote') this.pulse().flash(event.point, 0xffbf94, 0.36, 0.25)
+        if (phase === 'remote' && (event.type !== 'death' || !event.mech)) this.pulse().flash(event.point, 0xffbf94, 0.36, 0.25)
         else if (event.type === 'respawn') for (const pulse of this.pulses) pulse.hide()
         break
     }
@@ -314,20 +309,14 @@ export class CombatView {
       if (to) this.pulse().line(to, point, color, 0.043, 0.16, 0.64)
       this.pulse().hitStar(point, color, 1.15, 0.32)
     } else if (cue === 'impact' && radius) {
-      this.pulse().hitStar(plus(point, vec(0, 0.45)), color, 2.8, 0.36)
-      this.pulse().hitStar(plus(point, vec(0, 0.65)), 0xfff1b8, 1.5, 0.21)
-      this.pulse().wave(point, radius, color, 0.43)
-      this.pulse().wave(point, radius * 0.72, 0xffdf8e, 0.25)
       if (ability === 'meteor' && to) this.pulse().shockwave(point, to, 0xffad69, 0.38)
     } else if (cue === 'impact') {
-      const size = ability === 'rail' ? 0.9 : ability === 'kickback' ? 1.05 : 0.47
-      this.pulse().hitStar(point, color, size, 0.18)
+      if (ability !== 'rail' && ability !== 'bankShot') this.pulse().hitStar(point, color, ability === 'kickback' ? 1.05 : 0.47, 0.18)
     } else if (ability === 'rift' && to) {
       this.pulse().line(point, to, color, 0.2, 0.18, 0.56)
       this.pulse().hitStar(point, color, 1.7, 0.32)
       this.pulse().hitStar(to, 0xffdbfb, 1.4, 0.23)
     } else if (ability === 'kickback' && to) {
-      this.pulse().hitStar(point, 0xffe3a4, 1.65, 0.24)
       this.pulse().line(point, to, color, 0.22, 0.16, 0.58)
     } else if (ability === 'meteor') {
       this.pulse().hitStar(point, color, 0.9, 0.25)

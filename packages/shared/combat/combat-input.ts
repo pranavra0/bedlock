@@ -26,7 +26,7 @@ export interface ArenaInput {
 }
 
 export type CombatEvent =
-  | { type: 'shot'; from: Vec3; to: Vec3; source: string; surface: boolean; weapon: PilotWeapon }
+  | { type: 'shot'; from: Vec3; to: Vec3; source: string; surface: boolean; weapon: PilotWeapon; cannonHit?: true }
   | { type: 'melee'; from: Vec3; to: Vec3; source: string; heavy: boolean }
   | { type: 'hit'; point: Vec3; headshot: boolean; killed: boolean; amount: number; target: string; melee?: boolean; heavy?: boolean }
   | { type: 'parry'; point: Vec3; source: string; attacker: string; heavy: boolean; direction: Vec3 }
@@ -34,10 +34,12 @@ export type CombatEvent =
   | { type: 'launch'; point: Vec3; target: string; direction: Vec3 }
   | { type: 'hurt'; from: Vec3; amount: number }
   | { type: 'telegraph'; from: Vec3; source: string; attack: 'rifle' | 'melee' | 'heavy' }
-  | { type: 'impact' | 'death' | 'respawn' | 'boost' | 'land'; point: Vec3 }
+  | { type: 'impact' | 'respawn' | 'boost' | 'land'; point: Vec3 }
+  | { type: 'death'; point: Vec3; mech?: true }
   | { type: 'footstep'; point: Vec3; heavy?: boolean }
   | { type: 'reload'; phase: 'start' | 'finish'; point: Vec3 }
-  | { type: 'area'; point: Vec3; radius: number; authoritative?: boolean }
+  | { type: 'area'; point: Vec3; radius: number; authoritative?: boolean;
+      blast?: 'launcher' | 'mechVolley' | 'mechSlam'; normal?: Vec3 }
   | { type: 'ability'; ability: Ability; cue: 'cast' | 'charge' | 'impact' | 'reflect' | 'marked' | 'knockdown' | 'bounce';
       source: string; point: Vec3; to?: Vec3; radius?: number; duration?: number }
 

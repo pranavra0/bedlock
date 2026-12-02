@@ -1,10 +1,9 @@
 import {
-  BoxGeometry, CanvasTexture, Color, Group, InstancedMesh, MathUtils, Mesh, MeshBasicMaterial,
-  Object3D, PlaneGeometry, RingGeometry, Vector3, type Quaternion, type Scene,
+  BoxGeometry, Color, Group, InstancedMesh, MathUtils, MeshBasicMaterial,
+  Object3D, Vector3, type Scene,
 } from 'three'
-import { sluiceFailures } from '../../../packages/content/maps/failures'
+import { sluiceFailures, type Breakable } from '../../../packages/content/maps/failures'
 import type { FractureState } from '../../../packages/shared/combat/fracture'
-import type { Vec3 } from '../../../packages/shared/movement/math'
 import { TICK } from '../../../packages/shared/movement/tuning'
 import { addStageSolid } from './architecture'
 import { EnvironmentKit } from './kit'
@@ -15,8 +14,6 @@ const amber = new Color(0xffaa51)
 const steel = new Color(0x535966)
 const dust = new Color(0x9f8272)
 const box = new BoxGeometry()
-const ring = new RingGeometry(0.86, 1, 56)
-ring.rotateX(-Math.PI / 2)
 const gritMaterial = new MeshBasicMaterial({ color: 0xffffff })
 const shake = new Vector3()
 const chipsPerPart = { low: 18, medium: 32, high: 54 }
@@ -24,7 +21,6 @@ const chipsPerPart = { low: 18, medium: 32, high: 54 }
 export class FailureView {
   private readonly parts
   private readonly chips: InstancedMesh
-  private readonly cloud: InstancedMesh
   private readonly dummy = new Object3D()
   private readonly color = new Color()
   private readonly chipCount: number
@@ -34,22 +30,7 @@ export class FailureView {
     this.chips = new InstancedMesh(box, gritMaterial, this.chipCount * sluiceFailures.length)
     this.chips.count = 0
     this.chips.frustumCulled = false
-    const mist = document.createElement('canvas')
-    mist.width = mist.height = 64
-    const context = mist.getContext('2d')!
-    const gradient = context.createRadialGradient(32, 32, 2, 32, 32, 32)
-    gradient.addColorStop(0, '#fff')
-    gradient.addColorStop(0.45, '#fffd')
-    gradient.addColorStop(0.76, '#fff5')
-    gradient.addColorStop(1, '#fff0')
-    context.fillStyle = gradient
-    context.fillRect(0, 0, 64, 64)
-    this.cloud = new InstancedMesh(new PlaneGeometry(), new MeshBasicMaterial({
-      map: new CanvasTexture(mist), color: 0xb39c89, transparent: true, opacity: 0.28, depthWrite: false,
-    }), 24)
-    this.cloud.count = 0
-    this.cloud.frustumCulled = false
-    scene.add(this.chips, this.cloud)
+    scene.add(this.chips)
     this.parts = sluiceFailures.map((part, index) => {
       const deck = new Group()
       const center = new Vector3().copy(part.bounds)
@@ -93,19 +74,21 @@ export class FailureView {
       marker.add(lamps)
       marker.visible = !graybox
       hinge.add(marker)
-      const wave = new Mesh(ring, new MeshBasicMaterial({ color: 0xffcb8b, transparent: true, depthWrite: false }))
-      wave.visible = false
-      wave.position.copy(center)
-      wave.position.y = -4.91
-      scene.add(hinge, wreck, wave)
-      return { hinge, wreck, lamps, wave, center, previous: undefined as FractureState | undefined, chipAt: -Infinity, seed: 0 }
+      scene.add(hinge, wreck)
+      return { hinge, wreck, lamps, center, previous: undefined as FractureState | undefined, chipAt: -Infinity, seed: 0 }
     })
   }
 
-  update(states: readonly FractureState[] | undefined, tick: number, now: number, billboard: Quaternion,
-    cue: (point: Vec3, fallen: boolean) => void): void {
+  clearCues() {
+    for (const part of this.parts) {
+      part.previous = undefined
+      part.chipAt = -Infinity
+    }
+  }
+
+  update(states: readonly FractureState[] | undefined, tick: number, now: number,
+    cue: (part: Breakable, index: number, state: FractureState) => void): void {
     let count = 0
-    let clouds = 0
     for (const [index, draw] of this.parts.entries()) {
       const def = sluiceFailures[index]
       const state = states?.[index]
@@ -113,8 +96,7 @@ export class FailureView {
       const time = state?.collapseAt ? (tick - state.collapseAt) * TICK : 0
       const unstable = Boolean(state?.collapseAt && !state.fallen)
       const fallen = Boolean(state?.fallen)
-      if (prev && state && !prev.collapseAt && unstable) cue(def.bounds, false)
-      if (prev && !prev.fallen && fallen) cue(def.bounds, true)
+      if (prev && state && (!prev.collapseAt && unstable || !prev.fallen && fallen)) cue(def, index, state)
       if (prev && state && state.health < prev.health) {
         draw.chipAt = now
         draw.seed = state.health
@@ -132,25 +114,6 @@ export class FailureView {
       draw.hinge.rotation.set(fallen ? age * 0.74 : 0, 0,
         fallen ? age * (index === 0 ? 0.62 : -0.57) : Math.sin(now * 55) * warning * 0.009)
 
-      draw.wave.visible = index < 2 && fallen && age < 1.12
-      if (draw.wave.visible) {
-        draw.wave.scale.setScalar(3 + age * 22)
-        draw.wave.material.opacity = (1 - age / 1.12) * 0.49
-      }
-
-      if (fallen && age > 0.24 && age < 2.28) {
-        for (let i = 0; i < 8; i++) {
-          const phi = (i + 0.7) * 2.39996
-          const size = (3 + age * 5) * MathUtils.smoothstep(age, 0.24, 0.95) * (1 - MathUtils.smoothstep(age, 1.35, 2.28))
-          const width = Math.min(12.8, def.reach.x)
-          this.dummy.position.set(draw.center.x + Math.cos(phi) * (width * 0.7 + age * 3),
-            -4.2 + i % 3 * 0.62 + age * 1.38, draw.center.z + Math.sin(phi) * (2 + age * 3.5))
-          this.dummy.quaternion.copy(billboard)
-          this.dummy.scale.set(size * 1.6, size, 1)
-          this.dummy.updateMatrix()
-          this.cloud.setMatrixAt(clouds++, this.dummy.matrix)
-        }
-      }
       const crumble = now - draw.chipAt
       const collapsing = fallen && age < 2.15
       if (!collapsing && !unstable && crumble >= 0.42) continue
@@ -179,7 +142,5 @@ export class FailureView {
       this.chips.instanceMatrix.needsUpdate = true
       if (this.chips.instanceColor) this.chips.instanceColor.needsUpdate = true
     }
-    this.cloud.count = clouds
-    if (clouds) this.cloud.instanceMatrix.needsUpdate = true
   }
 }

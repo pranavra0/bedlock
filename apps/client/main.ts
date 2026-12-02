@@ -9,12 +9,12 @@ import { stepPilot, createCombatWorld, spawnPilot } from '../../packages/shared/
 import { isDead, clamp } from '../../packages/shared/combat/rules'
 import { pilotView } from '../../packages/shared/combat/presentation'
 import { clearBufferedInput, type Pilot } from '../../packages/shared/combat/combatant'
-import { groundPosition } from '../../packages/shared/physics/stage'
+import { groundPosition, stageSurface } from '../../packages/shared/physics/stage'
 import { practiceEasyCastTargets, resetRange as resetPractice, setPracticeAbility } from '../../packages/shared/combat/practice'
 import { solveCast } from '../../packages/shared/combat/casting'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { Vector3 } from 'three'
+import { Quaternion, Vector3 } from 'three'
 import { sluicePracticeStarts, sluiceRangeSpawn, sluiceRangeTargets, sluiceSolids } from '../../packages/content/maps/sluice'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
 import { abilityIds, isAbility, pilotAbilities } from '../../packages/content/abilities/pilot'
@@ -22,7 +22,7 @@ import { facingOf } from '../../packages/shared/combat/aim'
 import { activeSlot } from '../../packages/shared/combat/pilot'
 import { botDifficulties, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
 import { FixedClock } from '../../packages/shared/movement/clock'
-import { length, minus, plus, vec, type Vec3 } from '../../packages/shared/movement/math'
+import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
 import type { OperatorState, MatchSnapshot } from '../../packages/shared/match/protocol'
 import { loadModels } from './assets/models'
@@ -30,6 +30,8 @@ import { GameAudio } from './audio'
 import { AbilityView } from './ability-view'
 import { FollowCamera } from './camera'
 import { CombatView } from './combat-view'
+import { combatExplosion, type ExplosionCue } from './explosion-presets'
+import { ExplosionView } from './explosion-view'
 import { buildSluice, addSluiceModules } from './environment/sluice'
 import { reviewView } from './environment/lookdev'
 import { makeStage } from './environment/stage'
@@ -84,6 +86,12 @@ async function start() {
   const field = new FlightView(scene)
   const audio = new GameAudio()
   const camera = new FollowCamera()
+  const explosions = new ExplosionView(scene, stage.tier, ({ kind, point, seed }) => {
+    audio.explosion(kind, point, spectating?.position ?? arena.movement.position,
+      spectating ? facingOf(spectating.aim.yaw) : input.facing(), seed)
+  })
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+  const unshaken = new Quaternion()
   const playerHud = element('player-hud')
   const clock = new FixedClock()
   const previous = new Vector3().copy(arena.movement.position)
@@ -300,9 +308,24 @@ async function start() {
     return actor ? pilotName(actor.seat, id, arena.id) : undefined
   }
 
-  function handleEvent(event: CombatEvent, now: number, phase?: EventPhase, owner?: string) {
+  function presentExplosion(cue: ExplosionCue, key: string) {
+    if (cue.surfaceShot) {
+      const direction = unit(minus(cue.point, cue.surfaceShot.from))
+      const reverse = scale(direction, -1)
+      const hit = length(direction) > 0.1
+        && stageSurface(arena.world.terrain, plus(cue.point, scale(reverse, 0.42)), direction, 0.57, false)
+      cue = { ...cue, normal: hit && dot(hit.normal, direction) < -0.1 ? hit.normal : reverse }
+    }
+    explosions.emit(cue, spectating?.position ?? arena.movement.position, key)
+  }
+
+  function handleEvent(event: CombatEvent, now: number, phase?: EventPhase, owner?: string, tick = arena.world.tick) {
     const own = phase !== 'remote'
     const sourceIsSelf = 'source' in event && (event.source === owner || event.source === 'player')
+    if (phase !== 'predicted' || event.type === 'ability') {
+      const cue = combatExplosion(event)
+      if (cue) presentExplosion(cue, `${tick}/${owner ?? arena.id}`)
+    }
     if (own && sourceIsSelf && 'source' in event) event = { ...event, source: 'player' }
     if (own && (event.type === 'death' || event.type === 'respawn')) updateCastContext()
     if (own && event.type === 'respawn') {
@@ -355,6 +378,8 @@ async function start() {
     ownView.hideMech()
     effects.setArena(next, next === range)
     abilityView.clear()
+    explosions.clear()
+    fractures.clearCues()
     hud.setArena(next, Boolean(connection))
     death.update(arena, false)
     element('game').dataset.mode = connection ? 'ffa' : practice ? 'practice' : 'menu'
@@ -430,6 +455,8 @@ async function start() {
       input.yaw = arena.state.aim.yaw
       input.pitch = arena.state.aim.pitch
       ownView.resetPose()
+      explosions.clear()
+      fractures.clearCues()
       field.update([], [], [], 0, 0, camera.view.quaternion)
       field.deliveries([], 0, 0, 0)
     }
@@ -439,7 +466,11 @@ async function start() {
     deathKiller = arena.state.killer === 'fall' ? 'Fall' : arena.state.killer === arena.id ? 'Self damage'
       : arena.state.killer ? playerLabel(arena.state.killer) ?? 'Opponent' : undefined
     for (const event of snapshot.progression) {
-      field.event(event)
+      if (event.type === 'supplyArrival' || event.type === 'supplyBreak') {
+        const landed = event.type === 'supplyArrival'
+        presentExplosion({ kind: landed ? 'capsuleLand' : 'capsuleBreak',
+          point: landed ? event.position : plus(event.position, vec(0, 0.56)) }, `${snapshot.tick}/supply`)
+      }
       audio.progression(event, spectating?.position ?? arena.movement.position, input.facing())
       if (event.type === 'pickup') {
         hud.showNotice(event.kind === 'chip' ? 'Upgrade chip collected' : event.kind === 'credits' ? 'Credits collected'
@@ -464,9 +495,9 @@ async function start() {
       if (connection && !connection.isSolo) ready.focus()
     },
     snapshot: receive,
-    event(event, phase, owner) {
+    event(event, phase, owner, tick) {
       if (capture && (phase !== 'predicted' || event.type === 'ability' || event.type === 'melee')) captureEvents.push(event)
-      handleEvent(event, capture ? captureNow : performance.now(), phase, owner)
+      handleEvent(event, capture ? captureNow : performance.now(), phase, owner, tick)
     },
     closed() { exit(true) },
   }
@@ -528,7 +559,8 @@ async function start() {
   }
   const resetRange = () => {
     resetPractice(range)
-    for (const { event } of rangeWorld.events.splice(0)) handleEvent(event, performance.now())
+    explosions.clear()
+    for (const { event, tick } of rangeWorld.events.splice(0)) handleEvent(event, performance.now(), undefined, undefined, tick)
     hud.update()
   }
   reset.onclick = resetRange
@@ -696,7 +728,7 @@ async function start() {
       else stepPilot(arena, command)
       current.copy(arena.movement.position)
       if (arena.abilities.warps !== warps || length(minus(current, previous)) > 2) previous.copy(current)
-      for (const { event } of rangeWorld.events.splice(0)) handleEvent(event, now)
+      for (const { event, tick } of rangeWorld.events.splice(0)) handleEvent(event, now, undefined, undefined, tick)
     }, connection?.speed) : 1
     connection?.flushSolo()
     if (capture) simulationMs = performance.now() - simStart
@@ -730,9 +762,12 @@ async function start() {
     salvage.update(load, now * 0.001)
     if (load && load.phase !== salvagePhase && engaged) audio.salvage(load.position, camera.view.position, input.facing(), load.phase === 'docked')
     salvagePhase = load?.phase
-    fractures.update(arena.world.fractures, arena.world.tick, now * 0.001, camera.view.quaternion, (point, fallen) => {
-      audio.fracture(point, camera.view.position, input.facing(), fallen)
-      if (fallen && length(minus(point, rendered)) < 46 && !input.aiming) camera.confirmMelee()
+    fractures.update(arena.world.fractures, arena.world.tick, now * 0.001, (part, index, state) => {
+      audio.fracture(part.bounds, camera.view.position, input.facing(), state.fallen)
+      if (state.fallen) {
+        presentExplosion({ kind: part.reach.y < 1.2 ? 'collapse' : 'baffle', point: part.bounds },
+          `${state.collapseAt}/fracture/${index}`)
+      }
     })
     playerHud.hidden = Boolean(shot?.eye || review)
     element('game').classList.toggle('wide-shot', Boolean(shot?.eye))
@@ -749,6 +784,7 @@ async function start() {
     wakes.update([local, ...remote], arena.id)
     abilityView.update(arena, local, remote, now, viewTick)
     effects.update(elapsed, camera.view.quaternion, blend)
+    explosions.update(elapsed, camera.view)
     const fieldState = connection?.ffa
     field.deliveries(fieldState?.deliveries ?? [], now,
       review || connection?.isSolo && !simulate ? 0 : elapsed * (connection?.speed ?? 1), elapsed)
@@ -813,7 +849,12 @@ async function start() {
       lastHud = now
     }
     const renderStart = capture ? performance.now() : 0
+    unshaken.copy(camera.view.quaternion)
+    if ((connection || practice) && !shot?.eye && !review && !reducedMotion.matches) {
+      explosions.shake(camera.view, input.aiming ? 0.28 : 1)
+    }
     stage.render(camera.view, now * .001)
+    camera.view.quaternion.copy(unshaken)
     if (capture) {
       if (shot?.finishGpu) renderer.getContext().finish()
       renderMs = performance.now() - renderStart

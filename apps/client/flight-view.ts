@@ -19,7 +19,7 @@ import {
 } from 'three'
 import { pilotAbilities, type Ability } from '../../packages/content/abilities/pilot'
 import type { ProjectileFlight } from '../../packages/shared/combat/projectiles'
-import type { BotReport, Loot, ProgressEvent, SupplyDelivery, SupplyState } from '../../packages/shared/match/ffa'
+import type { BotReport, Loot, SupplyDelivery, SupplyState } from '../../packages/shared/match/ffa'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import { fitModel, model, weaponModel } from './assets/models'
 import { DropshipView, supplyCapsuleModel } from './dropship-view'
@@ -73,19 +73,13 @@ export class FlightView {
   private readonly capsules = new Map<string, { root: Group; shell: Group; marker: Group; health: Mesh }>()
   private readonly ships = new Map<string, DropshipView>()
   private readonly rockets: Group[] = []
-  private readonly bursts = Array.from({ length: 5 }, () => {
-    const ringMesh = new Mesh(ring, new MeshBasicMaterial({ color: 0xe7b877, transparent: true, depthWrite: false }))
-    ringMesh.visible = false
-    return { mesh: ringMesh, remaining: 0 }
-  })
   private readonly up = new Vector3(0, 1, 0)
   private readonly direction = new Vector3()
   private readonly route = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0xe5c58b }))
   private lastRoutes?: readonly BotReport[]
-  private nextBurst = 0
 
   constructor(private readonly scene: Scene) {
-    scene.add(this.route, ...this.bursts.map(({ mesh }) => mesh))
+    scene.add(this.route)
     this.route.visible = false
   }
 
@@ -106,14 +100,6 @@ export class FlightView {
       this.route.geometry = new BufferGeometry().setFromPoints(points)
     } else this.route.geometry.setFromPoints(points)
     if (points.length) this.route.geometry.computeBoundingSphere()
-  }
-
-  event(event: ProgressEvent) {
-    if (event.type !== 'supplyArrival' && event.type !== 'supplyBreak') return
-    const burst = this.bursts[this.nextBurst++ % this.bursts.length]
-    burst.remaining = 0.48
-    burst.mesh.position.copy(event.position)
-    burst.mesh.position.y += 0.05
   }
 
   deliveries(deliveries: readonly SupplyDelivery[], now: number, advance: number, elapsed: number) {
@@ -201,15 +187,6 @@ export class FlightView {
       const fraction = supply.health / supply.maxHealth
       item.health.scale.x = fraction
       item.health.position.x = -0.44 * (1 - fraction)
-    }
-
-    for (const burst of this.bursts) {
-      burst.remaining = Math.max(0, burst.remaining - elapsed)
-      burst.mesh.visible = burst.remaining > 0
-      if (burst.mesh.visible) {
-        burst.mesh.scale.setScalar(1 + (1 - burst.remaining / 0.48) * 5)
-        burst.mesh.material.opacity = burst.remaining * 1.7
-      }
     }
 
     let count = 0

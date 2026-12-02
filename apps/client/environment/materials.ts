@@ -4,6 +4,7 @@ import {
   Color, DoubleSide, FrontSide, Matrix4, MeshToonMaterial, ShaderMaterial, Vector3, Vector4, type DepthTexture, type MeshToonMaterialParameters,
 } from 'three'
 import { characterLightingGLSL, characterUniforms, type CharacterFinish } from '../character/lighting'
+import { explosionLightingGLSL, explosionLightUniforms } from '../explosion-lighting'
 import { palette, style, type Quality } from './palette'
 import { makeSurfaceNoise, paintNoiseGLSL } from './noise'
 
@@ -78,6 +79,7 @@ const atmosphere = {
 
 const lighting = {
   ...atmosphere,
+  ...explosionLightUniforms,
   uShadowTint: { value: new Color(palette.shadow) },
   uSunTint: { value: new Color(palette.sun) },
   uRimTint: { value: new Color(palette.rim) },
@@ -99,6 +101,7 @@ const lightingGLSL = /* glsl */ `
     #define SHADOW_TAPS 4
   #endif
   ${atmosphereGLSL}
+  ${explosionLightingGLSL}
   uniform vec3 uShadowTint, uSunTint, uRimTint;
   uniform float uThreshold, uRimWidth, uRimStrength, uRimScale, uShade, uShadowBias, uShadowTexel;
   uniform sampler2D uSunDepth;
@@ -166,11 +169,11 @@ export class CelMaterial extends MeshToonMaterial {
 
   override onBeforeCompile(shader: Parameters<MeshToonMaterial['onBeforeCompile']>[0]) {
     const actor = typeof this.finish !== 'number'
-    Object.assign(shader.uniforms, actor ? { ...atmosphere, ...characterUniforms(this.finish as CharacterFinish) }
+    Object.assign(shader.uniforms, actor ? { ...atmosphere, ...explosionLightUniforms, ...characterUniforms(this.finish as CharacterFinish) }
       : { ...lighting, uRimScale: { value: this.finish } })
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <lights_toon_pars_fragment>',
-        (actor ? atmosphereGLSL + characterLightingGLSL : lightingGLSL) + '\nvarying vec3 vViewPosition;')
+        (actor ? atmosphereGLSL + characterLightingGLSL + explosionLightingGLSL : lightingGLSL) + '\nvarying vec3 vViewPosition;')
       .replace(/#include <lights_toon_fragment>[\s\S]*?(?=#include <opaque_fragment>)/, /* glsl */ `
         mat3 toWorld = transpose(mat3(viewMatrix));
         vec3 fromEye = toWorld * -vViewPosition;
@@ -178,12 +181,13 @@ export class CelMaterial extends MeshToonMaterial {
         vec3 world = cameraPosition + fromEye;
         vec3 ray = fromEye / max(distanceToEye, 0.001);
         vec3 worldNormal = normalize(toWorld * normal);
+        vec3 blast = explosionLight(world, worldNormal, diffuseColor.rgb);
         ${actor ? /* glsl */ `
-          vec3 outgoingLight = mix(shadeActor(diffuseColor.rgb, worldNormal, -ray) + totalEmissiveRadiance,
+          vec3 outgoingLight = mix(shadeActor(diffuseColor.rgb, worldNormal, -ray) + totalEmissiveRadiance + blast,
             horizonColor(ray), 0.16 * veil(cameraPosition, world, distanceToEye));
         ` : /* glsl */ `
           vec3 outgoingLight = aerial(cel(diffuseColor.rgb, world, worldNormal, -ray, uRimScale)
-            + totalEmissiveRadiance, world, ray, distanceToEye);
+            + totalEmissiveRadiance + blast, world, ray, distanceToEye);
         `}
       `)
   }
@@ -482,7 +486,8 @@ const fragmentShader = /* glsl */ `
       paint += vec3(.14, .19, .16) * strokes * (1.0 - smoothstep(42.0, 139.0, distanceToEye));
       gl_FragColor = vec4(aerial(paint, vWorld, -eye, distanceToEye), 1.0);
     #else
-      gl_FragColor = vec4(aerial(cel(paint, vWorld, normal, eye, rimScale), vWorld, -eye, distanceToEye), 1.0);
+      vec3 lit = cel(paint, vWorld, normal, eye, rimScale) + explosionLight(vWorld, normal, paint);
+      gl_FragColor = vec4(aerial(lit, vWorld, -eye, distanceToEye), 1.0);
     #endif
     #include <colorspace_fragment>
   }

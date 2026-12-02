@@ -42,7 +42,8 @@ function mechFire(entity: Pilot) {
       surface = true
     }
   }
-  emitCombat(entity, { type: 'shot', from: origin, to: point, source: entity.id, surface, weapon: 'launcher' })
+  emitCombat(entity, { type: 'shot', from: origin, to: point, source: entity.id, surface, weapon: 'launcher',
+    ...(target?.kind === 'pilot' && { cannonHit: true }) })
   if (surface) stressTerrain(entity.world, point, 24)
   if (target && target.kind === 'pilot') {
     applyDamage(entity, { source: entity.id, target: target.id, point, amount: 18, delivery: 'weapon' })
@@ -63,9 +64,10 @@ function mechSwing(entity: Pilot, direction: Vec3) {
   emitCombat(entity, { type: 'melee', from, to: plus(from, scale(unit(direction), 9)), source: entity.id, heavy: true })
 }
 
-export function mechImpact(entity: Pilot, point: Vec3, radius: number, amount: number, shockwave = false) {
+export function mechImpact(entity: Pilot, point: Vec3, radius: number, amount: number, shockwave = false, normal?: Vec3) {
   stressTerrain(entity.world, point, amount * 2, radius)
-  emitCombat(entity, { type: 'area', point, radius, authoritative: true })
+  emitCombat(entity, { type: 'area', point, radius, authoritative: true,
+    blast: shockwave ? 'mechSlam' : 'mechVolley', ...(normal && { normal }) })
   for (const target of combatTargets(entity)) {
     if (target.kind !== 'pilot') continue
     const chest = strikeOrigin(target)

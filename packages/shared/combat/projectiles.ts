@@ -193,8 +193,9 @@ function advanceProjectile(entity: Pilot, projectile: Projectile) {
   }
   moveProjectile(projectile, hits[0]?.time ?? limit)
   if (!terrain && !hits.length && travel === step && !arcFinished) return true
-  if (projectile.kind === 'mech') mechImpact(owner, projectile.position, projectile.radius, projectile.damage)
-  else rocketBlast(owner, projectile.position, targets, hits[0]?.target)
+  const normal = hits.length ? undefined : terrain?.normal1
+  if (projectile.kind === 'mech') mechImpact(owner, projectile.position, projectile.radius, projectile.damage, false, normal)
+  else rocketBlast(owner, projectile.position, targets, hits[0]?.target, normal)
   return false
 }
 
@@ -262,10 +263,10 @@ function resolveAbilityFlight(entity: Pilot, owner: Pilot, projectile: AbilityPr
   return false
 }
 
-function rocketBlast(entity: Pilot, point: Vec3, targets: readonly CombatTarget[], direct?: CombatTarget) {
+function rocketBlast(entity: Pilot, point: Vec3, targets: readonly CombatTarget[], direct?: CombatTarget, normal?: Vec3) {
   const { radius, selfScale, impulse } = rocketTuning
   stressTerrain(entity.world, point, 75, radius)
-  emitCombat(entity, { type: 'area', point, radius, authoritative: true })
+  emitCombat(entity, { type: 'area', point, radius, authoritative: true, blast: 'launcher', ...(normal && { normal }) })
   for (const target of [...targets, entity]) {
     const center = strikeOrigin(target)
     const contact = areaContact(entity, target, point, radius, center, target === direct)

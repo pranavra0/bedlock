@@ -34,7 +34,7 @@ export type EventPhase = 'predicted' | 'confirmed' | 'remote'
 interface Handlers {
   ready(arena: Pilot): void
   snapshot(snapshot: MatchSnapshot, snapped: boolean): void
-  event(event: CombatEvent, phase: EventPhase, owner: string): void
+  event(event: CombatEvent, phase: EventPhase, owner: string, tick: number): void
   closed(): void
 }
 
@@ -199,8 +199,12 @@ export class MatchConnection {
     this.viewTick = clamp(Math.max(this.viewTick, estimated), this.frames[0].tick, latest.tick)
     const currentIds = new Map(this.operators.map(operator => [operator.id, operator.revision]))
     while (this.remoteEvents.length && this.remoteEvents[0].tick <= this.viewTick) {
-      const { owner, revision, event } = this.remoteEvents.shift()!
-      if (currentIds.get(owner) === revision && !(this.isSolo && this.speed > 4)) this.handlers.event(event, 'remote', owner)
+      const { owner, revision, event, tick } = this.remoteEvents.shift()!
+      // An impact already in the world can outlive its owner's pose revision.
+      const worldImpact = event.type === 'area' && event.authoritative || event.type === 'death' && event.mech
+      if ((currentIds.get(owner) === revision || worldImpact && currentIds.has(owner)) && !(this.isSolo && this.speed > 4)) {
+        this.handlers.event(event, 'remote', owner, tick)
+      }
     }
     if (now - this.lastPingAt >= 2000) {
       this.lastPingAt = now
@@ -290,7 +294,7 @@ export class MatchConnection {
     for (const entry of snapshot.events) {
       if (entry.owner !== this.id) this.remoteEvents.push(entry)
       else if (entry.event.type === 'shot' || !predicts(entry.event) || this.arena.role === 'mech' && entry.event.type === 'melee') {
-        this.handlers.event(entry.event, 'confirmed', entry.owner)
+        this.handlers.event(entry.event, 'confirmed', entry.owner, entry.tick)
       }
     }
     while (this.remoteEvents.length && this.remoteEvents[0].tick < snapshot.tick - 30) this.remoteEvents.shift()
@@ -299,8 +303,8 @@ export class MatchConnection {
   private predict(command: InputCommand, notify = true) {
     const input = decodeInput(command)
     stepPilot(this.arena!, input)
-    for (const { event } of this.arena!.world.events.splice(0)) {
-      if (notify && predicts(event)) this.handlers.event(event, 'predicted', this.id)
+    for (const { event, tick } of this.arena!.world.events.splice(0)) {
+      if (notify && predicts(event)) this.handlers.event(event, 'predicted', this.id, tick)
     }
   }
 }

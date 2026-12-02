@@ -2,8 +2,10 @@ import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import type { Ability } from '../../packages/content/abilities/pilot'
 import { swordTuning } from '../../packages/content/weapons/pilot'
 import type { ProgressEvent } from '../../packages/shared/match/ffa'
+import { seededRandom } from '../../packages/shared/match/random'
 import { dot, length, minus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import type { EventPhase } from './connection'
+import { explosionPresets, type ExplosionKind } from './explosion-presets'
 
 const cues = ['rifle', 'smg', 'shotgun', 'precision', 'launcher', 'reload', 'footstep', 'land', 'boost', 'boost-loop',
   'sword', 'impact', 'pickup', 'supply', 'bounty', 'selection'] as const
@@ -25,6 +27,25 @@ const abilityTones: Record<Ability, readonly Tone[]> = {
   meteor: [['sine', 1100, 98, 0.58], ['triangle', 200, 50, 0.47]],
 }
 
+function explosionSample(context: AudioContext) {
+  const buffer = context.createBuffer(1, Math.ceil(context.sampleRate * 1.3), context.sampleRate)
+  const samples = buffer.getChannelData(0)
+  const random = seededRandom(0x426c6173)
+  let bass = 0, body = 0, angle = 0
+  for (let i = 0; i < samples.length; i++) {
+    const t = i / buffer.sampleRate
+    const noise = random() * 2 - 1
+    bass += (noise - bass) * (1 - Math.exp(-620 / buffer.sampleRate))
+    body += (noise - body) * (1 - Math.exp(-5200 / buffer.sampleRate))
+    angle += 2 * Math.PI * (31 + 116 * Math.exp(-t * 21)) / buffer.sampleRate
+    const thump = (Math.sin(angle) * 0.32 + bass * 1.36) * Math.exp(-t * 5.5)
+    const crack = (body - bass) * 1.29 * Math.exp(-t * 26)
+    const tail = body * Math.pow(0.52 + 0.48 * Math.sin(t * 83 + 2.0 * Math.sin(t * 43)), 5) * Math.exp(-t * 4.8)
+    samples[i] = Math.tanh((thump + crack + 0.44 * tail) * Math.min(1, t * 480))
+  }
+  return buffer
+}
+
 export class GameAudio {
   private context?: AudioContext
   private master?: GainNode
@@ -33,6 +54,8 @@ export class GameAudio {
   private boost?: AudioBufferSourceNode
   private boostGain?: GainNode
   private lastShot?: { source: string; at: number }
+  private blastSample?: AudioBuffer
+  private blastVoices = 0
 
   resume() {
     if (!this.context) {
@@ -106,8 +129,12 @@ export class GameAudio {
       case 'footstep': this.play('footstep', point, listener, facing, event.heavy ? 0.34 : 0.13, event.heavy ? 0.58 : 1); break
       case 'land': this.play('land', point, listener, facing, 0.24); break
       case 'boost': this.play('boost', point, listener, facing, 0.27); break
-      case 'area': this.play('impact', point, listener, facing, 0.51); break
-      case 'death': this.play('impact', point, listener, facing, 0.28, 1.3); break
+      case 'area':
+        if (!event.authoritative) this.play('impact', point, listener, facing, 0.32)
+        break
+      case 'death':
+        if (!event.mech) this.play('impact', point, listener, facing, 0.28, 1.3)
+        break
       case 'telegraph':
         if (event.attack === 'heavy') this.playTones(heavyMeleeTones, point, listener, facing, 0.34)
         else this.play('sword', point, listener, facing, 0.17, 0.68)
@@ -128,7 +155,6 @@ export class GameAudio {
     } else if (cue === 'impact') {
       if (ability === 'meteor') {
         tones = [['triangle', 130, 38, 0.44], ['square', 190, 62, 0.17]]
-        this.play('impact', event.point, listener, facing, 0.65, 0.63)
       } else {
         tones = [['triangle', ability === 'rail' ? 620 : 420, 90, 0.1]]
         volume = 0.09
@@ -169,7 +195,6 @@ export class GameAudio {
   }
 
   fracture(point: Vec3, listener: Vec3, facing: Vec3, fallen: boolean) {
-    if (fallen) this.play('impact', point, listener, facing, 1.15, 0.48)
     const tones: readonly Tone[] = fallen
       ? [['triangle', 90, 24, 1.3], ['sine', 111, 30, 1.65, 0.22], ['triangle', 175, 65, 0.46, 0.29]]
       : [['triangle', 226, 355, 0.39], ['triangle', 355, 226, 0.39, 0.40], ['sine', 284, 291, 0.65, 0.80]]
@@ -185,7 +210,6 @@ export class GameAudio {
   progression(event: ProgressEvent, listener: Vec3, facing: Vec3) {
     switch (event.type) {
       case 'supplyArrival': this.play('supply', event.position, listener, facing, 0.5); break
-      case 'supplyBreak': this.play('impact', event.position, listener, facing, 0.55); break
       case 'pickup': this.play('pickup', listener, listener, facing, 0.3, event.kind === 'chip' ? 1.24 : 1); break
       case 'bounty': this.play('bounty', event.position, listener, facing, 0.4); break
       case 'selection':
@@ -194,6 +218,32 @@ export class GameAudio {
           ['triangle', 192, 192, 0.93, 0.29], ['sine', 288, 288, 0.88, 0.5]], listener, listener, facing, 0.41)
         break
     }
+  }
+
+  explosion(kind: ExplosionKind, point: Vec3, listener: Vec3, facing: Vec3, seed: number) {
+    const context = this.context
+    if (!context || context.state !== 'running') return
+    const { sound, pitch, priority } = explosionPresets[kind]
+    const offset = minus(point, listener)
+    const distance = length(offset)
+    const range = priority >= 5 ? 140 : 38 + sound * 54
+    if (distance >= range || this.blastVoices >= 8 + priority * 2) return
+    const source = context.createBufferSource()
+    const gain = context.createGain()
+    const pan = context.createStereoPanner()
+    source.buffer = this.blastSample ??= explosionSample(context)
+    source.playbackRate.value = pitch * (0.93 + (seed % 257) / 256 * 0.14)
+    gain.gain.value = sound * (1 - distance / range) / (1 + distance * (priority >= 5 ? 0.05 : 0.12))
+    pan.pan.value = dot(unit(offset), vec(-facing.z, 0, facing.x)) * Math.min(0.95, distance * 0.15)
+    source.connect(gain).connect(pan).connect(this.master!)
+    this.blastVoices++
+    source.onended = () => {
+      this.blastVoices--
+      source.disconnect()
+      gain.disconnect()
+      pan.disconnect()
+    }
+    source.start()
   }
 
   private play(cue: Cue, point: Vec3, listener: Vec3, facing: Vec3, volume: number, rate = 1) {

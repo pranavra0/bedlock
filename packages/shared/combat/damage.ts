@@ -36,7 +36,7 @@ export function applyDamage(entity: Pilot, damage: Damage) {
     target.vitals.respawnAt = tick + ticks(policy.respawnTime)
     target.state.deaths++
     policy.killed(target, damage)
-    emitCombat(target, { type: 'death', point: target.movement.position })
+    emitCombat(target, { type: 'death', point: target.movement.position, ...(target.role === 'mech' && { mech: true }) })
   } else if (tick >= target.impactAt) {
     target.impactAt = tick + ticks(0.22)
     emitCombat(target, { type: 'impact', point })
