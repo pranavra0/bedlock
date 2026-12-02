@@ -18,10 +18,12 @@ const worlds: RAPIER.World[] = []
 beforeAll(async () => { await RAPIER.init() })
 afterEach(() => { worlds.splice(0).forEach(world => world.free()) })
 
-function setup(boxes = [floor], start = vec(0, 0.035, 0)) {
+const mantleMovement = { ...pilotMovement, rocket: { ...pilotMovement.rocket, mantle: true } }
+
+function setup(boxes = [floor], start = vec(0, 0.035, 0), tuning = pilotMovement) {
   const world = createStage(boxes)
   worlds.push(world)
-  const controller = createMotor(world, start, { ...pilotMovement, rocket: { ...pilotMovement.rocket, slide: true, mantle: true, wallJump: true } })
+  const controller = createMotor(world, start, tuning)
   advance(controller, 3)
   return controller
 }
@@ -77,15 +79,16 @@ describe('movement playground', () => {
     expect(player.mode).toBe('Wall jump')
     expect(player.velocity.z).toBeGreaterThan(5)
     expect(player.lastWallNormal?.z).toBeGreaterThan(0.9)
+    const lift = player.velocity.y
     advance(player, 1, { ...go, jump: true })
-    expect(player.velocity.y).toBeLessThan(Math.sqrt(2 * player.tuning.gravity * player.tuning.wallJumpHeight))
+    expect(player.velocity.y).toBeLessThan(lift)
   })
 
   it('mantles a clear ledge but cannot mantle through a low ceiling', () => {
     const ledge: StageBox = { center: vec(0, 0.85, -2), size: vec(4, 1.7, 2.4), tone: 'ledge' }
     const ceiling: StageBox = { center: vec(0, 3, -2), size: vec(4, 0.2, 2.4), tone: 'steel' }
     for (const blocked of [false, true]) {
-      const player = setup(blocked ? [floor, ledge, ceiling] : [floor, ledge])
+      const player = setup(blocked ? [floor, ledge, ceiling] : [floor, ledge], undefined, mantleMovement)
       advance(player, 1, { ...go, jump: true })
       advance(player, 10, go)
       advance(player, 1, { ...go, jump: true })
@@ -102,7 +105,7 @@ describe('movement playground', () => {
 
   it('exits a crouch-held mantle without granting slide momentum', () => {
     const ledge: StageBox = { center: vec(0, 0.85, -2), size: vec(4, 1.7, 2.4), tone: 'ledge' }
-    const player = setup([floor, ledge])
+    const player = setup([floor, ledge], undefined, mantleMovement)
     advance(player, 1, { ...go, jump: true })
     advance(player, 10, go)
     advance(player, 1, { ...go, jump: true, crouch: true })
@@ -119,7 +122,7 @@ describe('movement playground', () => {
 
   it('restores a mid-mantle snapshot and replays the same movement', () => {
     const ledge: StageBox = { center: vec(0, 0.85, -2), size: vec(4, 1.7, 2.4), tone: 'ledge' }
-    const player = setup([floor, ledge])
+    const player = setup([floor, ledge], undefined, mantleMovement)
     advance(player, 1, { ...go, jump: true })
     advance(player, 10, go)
     advance(player, 1, { ...go, jump: true })
