@@ -21,6 +21,7 @@ import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import type { EventPhase } from './connection'
 import { plus, unit, minus, scale, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { Runner } from './rendering'
+import type { RagdollWorld } from './character/ragdoll-world'
 
 const box = new BoxGeometry(1, 1, 1)
 const spark = new OctahedronGeometry(1)
@@ -169,8 +170,8 @@ class DummyView {
   private readonly position = new Vector3()
   private readonly material = new MeshBasicMaterial()
 
-  constructor(scene: Scene, private readonly target: Dummy) {
-    this.runner = new Runner(scene, dummyBehavior(target) === 'drone')
+  constructor(scene: Scene, private readonly target: Dummy, ragdollWorld: RagdollWorld) {
+    this.runner = new Runner(scene, ragdollWorld, dummyBehavior(target) === 'drone')
     const rail = new Mesh(box, barMaterial)
     rail.scale.set(0.64, 0.065, 0.02)
     this.fill = new Mesh(box, this.material)
@@ -214,6 +215,7 @@ class DummyView {
   }
 
   hide() {
+    this.runner.resetCombatPose()
     this.runner.visible(false)
     this.label.visible = false
     this.threat.hide()
@@ -229,8 +231,8 @@ export class CombatView {
 
   private training = true
 
-  constructor(scene: Scene, private arena: Pilot) {
-    this.targets = [...arena.world.dummies.values()].map(target => new DummyView(scene, target))
+  constructor(scene: Scene, private arena: Pilot, ragdollWorld: RagdollWorld) {
+    this.targets = [...arena.world.dummies.values()].map(target => new DummyView(scene, target, ragdollWorld))
     this.pulses = Array.from({ length: 36 }, () => new Pulse(scene))
   }
 

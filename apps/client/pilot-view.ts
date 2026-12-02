@@ -7,6 +7,7 @@ import { seconds } from '../../packages/shared/combat/rules'
 import type { Vec3 } from '../../packages/shared/movement/math'
 import { MechView } from './mech-view'
 import { Runner } from './rendering'
+import type { RagdollWorld } from './character/ragdoll-world'
 
 interface LocalPose {
   yaw: number
@@ -19,13 +20,22 @@ interface LocalPose {
 export class PilotView {
   private readonly runner: Runner
   private mech?: MechView
+  private revision?: number
+  private role?: PilotViewState['role']
 
-  constructor(private readonly scene: Scene, private readonly persistentMech = false) {
-    this.runner = new Runner(scene)
+  constructor(private readonly scene: Scene, ragdollWorld: RagdollWorld, private readonly persistentMech = false) {
+    this.runner = new Runner(scene, ragdollWorld)
     if (persistentMech) this.mech = new MechView(scene)
   }
 
+  get ragdollPosition() { return this.runner.ragdollPosition }
+
   update(state: PilotViewState, tick: number, elapsed: number, groundAt: (position: Vec3) => Vec3 | undefined, local?: LocalPose) {
+    if (this.revision !== undefined && (this.revision !== state.revision || this.role !== state.role)) {
+      this.runner.resetCombatPose()
+    }
+    this.revision = state.revision
+    this.role = state.role
     if (state.role === 'mech') {
       this.runner.visible(false)
       this.mech ??= new MechView(this.scene)
@@ -45,7 +55,7 @@ export class PilotView {
     const windup = meleeWindup && age !== undefined && age < (meleeWindup.heavy ? swordTuning.heavyWindup : swordTuning.lightWindup)
       ? { age, heavy: meleeWindup.heavy } : undefined
     this.runner.visible(true)
-    this.runner.setWeapon(state.weapon)
+    if (state.health > 0) this.runner.setWeapon(state.weapon)
     this.runner.update(position, local?.grounded === undefined ? state : { ...state, grounded: local.grounded },
       local?.yaw ?? aim.yaw, local?.direction ?? directionOf(aim.yaw, aim.pitch), elapsed, state.health > 0,
       state.reloading, windup, state.grounded ? position : groundAt(position), local?.aiming, local && groundAt)
@@ -58,7 +68,10 @@ export class PilotView {
     else this.runner.melee(event.heavy)
   }
 
-  resetPose() { this.runner.resetCombatPose() }
+  resetPose() {
+    this.revision = undefined
+    this.runner.resetCombatPose()
+  }
   confirmMelee() { this.runner.confirmMelee() }
   parried() { this.runner.parried() }
   hurt() { this.runner.hurt() }

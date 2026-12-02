@@ -70,6 +70,7 @@ const artifacts = process.env.BEDLOCK_PLAYTEST_DIR
 const video = process.env.BEDLOCK_PLAYTEST_VIDEO
 const rtt = Number(process.env.BEDLOCK_PLAYTEST_RTT ?? 120)
 const quality = process.env.BEDLOCK_PLAYTEST_QUALITY ?? 'medium'
+const networkOnly = process.env.BEDLOCK_PLAYTEST_NETWORK_ONLY === '1'
 const width = Number(process.env.BEDLOCK_PLAYTEST_WIDTH ?? 1152)
 const size = { width, height: Math.round(width * 0.625) }
 const errors: string[] = []
@@ -165,6 +166,7 @@ try {
   await page.evaluate(() => localStorage.setItem('bedlock-solo', JSON.stringify({ seed: 44, bots: 7, difficulty: 'Normal', speed: 1 })))
   await page.reload()
   await page.locator('#play:enabled').waitFor()
+  if (!networkOnly) {
   await capture(page, 'menu')
   await page.locator('#play').click()
   await locked(page)
@@ -309,6 +311,7 @@ try {
   assert.deepEqual(gameRequests, [])
   page.off('request', record)
   console.log('Chromium solo FFA-to-mech results, bot spectating, both mech practice roles, range abilities and a confirmed sword hit passed offline.')
+  }
 
   await page.locator('#join-match').click()
   await waitText(page, '#lobby-status', '1 / 8')
@@ -412,7 +415,11 @@ try {
     await until(() => !testRound.pilots.get(browserId)!.state.arsenal.secondary)
     placeAt(browserId, plus(chip.position, vec(0, 0.018, 6)))
   }
-  environmentDamage(testRound.pilots.get(browserId)!, 'fall', 250)
+  const airborneTarget = testRound.pilots.get(browserId)!
+  airborneTarget.movement.position = vec(chip.position.x, 9, chip.position.z)
+  airborneTarget.movement.velocity = vec(0, 13, -25)
+  airborneTarget.movement.grounded = false
+  environmentDamage(airborneTarget, 'fall', 250)
   await page.locator('#death-weapons button:enabled').first().waitFor()
   await waitText(page, '#respawn-time', 'Fall')
   await capture(page, 'death-shop')
@@ -425,6 +432,14 @@ try {
   await page.keyboard.press('e')
   await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent?.startsWith('SMG'))
   await capture(page, 'purchased-smg')
+  const groundedTarget = testRound.pilots.get(browserId)!
+  resetMovement(groundedTarget.movement, vec(0, 0.018, 29))
+  environmentDamage(groundedTarget, 'fall', 250)
+  const repeatedDeath = await until(() => supplier.snapshot?.ffa.ranking.find(row => row.id === browserId && row.deaths === 2)
+    && supplier.snapshot)
+  assert.equal(repeatedDeath.ffa.ranking.find(row => row.id === browserId)?.deaths, 2)
+  await page.locator('#respawn').waitFor({ state: 'hidden' })
+  await capture(page, 'repeated-respawn')
   await page.locator('#selection').waitFor({ timeout: 50000 })
   await waitText(page, '#selection-name', 'earned the mech')
   await page.locator('#boss-hud').waitFor({ timeout: 10000 })

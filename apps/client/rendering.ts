@@ -1,4 +1,6 @@
 import { FootPlant } from './character/foot-plant'
+import { Ragdoll } from './character/ragdoll'
+import type { RagdollWorld } from './character/ragdoll-world'
 import {
   AnimationClip, AnimationMixer, Box3, BufferAttribute, BufferGeometry, CircleGeometry, Color, ConeGeometry, DataTexture, DoubleSide, Group,
   DynamicDrawUsage, IcosahedronGeometry, InstancedMesh, LoopOnce, MathUtils, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Vector3,
@@ -15,11 +17,11 @@ const names = {
   idle: 'Idle_Loop', run: 'Jog_Fwd_Loop', jump: 'Jump_Start', air: 'Jump_Loop', land: 'Jump_Land',
   crouch: 'Jump_Land', tuck: 'NinjaJump_Idle_Loop', slide: 'Jump_Land',
   slash: 'Sword_Regular_A', slashAlt: 'Sword_Attack', heavy: 'Sword_Attack', plunge: 'Sword_Dash',
-  impact: 'Hit_Chest', death: 'Death01',
+  impact: 'Hit_Chest',
 }
 type Motion = keyof typeof names
 
-const oneShots = new Set<Motion>(['jump', 'land', 'slash', 'slashAlt', 'heavy', 'plunge', 'impact', 'death'])
+const oneShots = new Set<Motion>(['jump', 'land', 'slash', 'slashAlt', 'heavy', 'plunge', 'impact'])
 // Clip sample times for the loaded pose, contact, follow-through and recovery.
 const swordPoses = {
   slash: { load: 0.20, contact: 0.24, follow: 0.30, end: 0.43, followTime: 0.085, duration: 0.25 },
@@ -326,7 +328,7 @@ export class Runner {
   private droneBounce = 0
   private droneBounceVelocity = 0
   private grounded?: boolean
-  private alive = true
+  private ragdoll?: Ragdoll
   private side = false
   private yawOffset = 0
   private hipYaw = 0
@@ -337,7 +339,8 @@ export class Runner {
   private readonly jetMaterial = new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.88,
     depthWrite: false })
 
-  constructor(scene: Scene, private readonly companion = true, showBoostClouds = true) {
+  constructor(scene: Scene, private readonly ragdollWorld: RagdollWorld,
+    private readonly companion = true, showBoostClouds = true) {
     this.jetMaterial.onBeforeCompile = shader => {
       shader.uniforms.jetTime = this.jetClock
       shader.vertexShader = 'varying float vJetDistance;\n' + shader.vertexShader.replace('#include <begin_vertex>',
@@ -438,11 +441,13 @@ export class Runner {
   }
 
   fire() {
+    if (this.ragdoll) return
     this.recoil = 0.13
     this.impactRecoil = this.weapon === 'launcher' || this.weapon === 'precision' ? 0.12 : 0.046
   }
 
   melee(heavy: boolean, alternate = this.side) {
+    if (this.ragdoll) return
     this.gesture = heavy ? 'heavy' : alternate ? 'slashAlt' : 'slash'
     if (!heavy) this.side = !this.side
     this.gestureFor = swordPoses[this.gesture].duration
@@ -451,32 +456,39 @@ export class Runner {
   }
 
   parried() {
+    if (this.ragdoll) return
     this.hitHold = this.trailFor = 0
     this.gesture = 'impact'
     this.gestureFor = 0.23
   }
 
   confirmMelee() {
+    if (this.ragdoll) return
     if ((this.gestureFor > 0 && this.gesture !== 'impact') || this.motion === 'plunge') this.hitHold = 0.095
   }
 
   hurt() {
-    if (!this.alive || this.gestureFor > 0 || this.motion === 'plunge' || this.blendFor > 0) return
+    if (this.ragdoll || this.gestureFor > 0 || this.motion === 'plunge' || this.blendFor > 0) return
     this.gesture = 'impact'
     this.gestureFor = 0.21
   }
 
   resetCombatPose() {
+    this.ragdoll?.dispose()
+    this.ragdoll = undefined
+    this.footPlant.restore()
+    if (this.posed) {
+      this.head.quaternion.copy(this.headPose)
+      this.spine.quaternion.copy(this.spinePose)
+    }
     this.mixer.stopAllAction()
     this.motion = this.gesture = undefined
     this.grounded = undefined
     this.hitHold = this.gestureFor = this.blendFor = this.trailFor = this.recoil = this.reloadPose = this.yawOffset = this.hipYaw = 0
     this.posed = false
-    this.alive = true
     this.droneOrbit = 0
     this.dronePlaced = false
     this.droneBounce = this.droneBounceVelocity = 0
-    this.footPlant.restore()
     this.compression = this.verticalSpeed = this.impactRecoil = 0
     this.lean.position.y = 0
     this.lean.rotation.set(0, 0, 0, 'YXZ')
@@ -485,11 +497,33 @@ export class Runner {
     this.boostTrail?.clear()
   }
 
+  get ragdollPosition() { return this.ragdoll?.position }
+
+  private startRagdoll(velocity: Vec3) {
+    // Leaving the mixer untouched preserves all sampled bones, including the
+    // ones the ragdoll does not drive. The dead update path never advances it.
+    this.ragdoll = new Ragdoll(this.pilot, this.ragdollWorld, velocity)
+    this.drone.visible = this.shadow.visible = this.blade.visible = this.sheath.visible = false
+    this.bladeCharge.root.visible = false
+    this.nozzles.forEach(nozzle => { nozzle.visible = false })
+    this.trail.idle()
+    this.boostTrail?.clear()
+  }
+
   update(position: Vec3, pose: Pose, yaw: number, direction: Vec3, elapsed: number, alive: boolean,
     reloading: boolean, windup?: { age: number; heavy: boolean }, ground?: Vec3, aiming = false,
     groundAt?: (position: Vec3) => Vec3 | undefined) {
+    if (alive && this.ragdoll) this.resetCombatPose()
+    if (this.ragdoll) {
+      this.ragdoll.update()
+      return
+    }
     const { grounded, sliding, velocity, boost, plunging, height } = pose
-    if (!alive) this.boostTrail?.clear()
+    if (!alive && this.posed) {
+      this.body.position.copy(position)
+      this.startRagdoll(velocity)
+      return
+    }
     const crouching = height === pilotMovement.crouchingHeight
     const landed = grounded && this.grounded === false
     this.time += elapsed
@@ -516,7 +550,7 @@ export class Runner {
     this.compression = MathUtils.damp(this.compression, 0, 13, elapsed)
     this.impactRecoil = MathUtils.damp(this.impactRecoil, 0, 18, elapsed)
     this.lean.position.y = grounded ? -this.compression : 0
-    const motion: Motion = !alive ? 'death' : plunging ? 'plunge'
+    const motion: Motion = plunging ? 'plunge'
       : this.gestureFor && this.gesture ? this.gesture
         : preparing ? heavyCharge ? 'heavy' : this.side ? 'slashAlt' : 'slash'
           : grounded ? sliding ? 'slide' : crouching ? 'crouch'
@@ -528,7 +562,6 @@ export class Runner {
     this.strideRate = MathUtils.damp(this.strideRate, targetRate, 15, elapsed)
     this.play(motion)
     this.grounded = grounded
-    this.alive = alive
     this.yawOffset = MathUtils.damp(this.yawOffset, motion === 'run' ? travelTurn : 0, 12, elapsed)
     this.hipYaw = MathUtils.damp(this.hipYaw, motion === 'run' ? -travelTurn * 0.55 : 0, 12, elapsed)
     this.body.position.copy(position)
@@ -574,16 +607,20 @@ export class Runner {
     if (alive && groundAt && grounded && speed < 2.5 && !sword) {
       this.footPlant.apply(groundAt, position.y, 0.32, this.compression, 1 - MathUtils.smoothstep(speed, 0.9, 2.5))
     }
-    this.blade.visible = alive && (Boolean(sword) || motion === 'plunge')
+    if (!alive) {
+      this.startRagdoll(velocity)
+      return
+    }
+    this.blade.visible = Boolean(sword) || motion === 'plunge'
     if (heavyCharge) this.bladeCharge.update(this.time, chargeProgress)
     else this.bladeCharge.root.visible = false
     this.sheath.visible = !this.blade.visible
     this.body.updateMatrixWorld(true)
-    if (alive && this.trailFor > 0) {
+    if (this.trailFor > 0) {
       if (poseElapsed > 0) this.trail.sample(this.blade, 0.93, this.trailFor)
     } else this.trail.idle()
     for (const [index, nozzle] of this.nozzles.entries()) {
-      nozzle.visible = alive && boosting
+      nozzle.visible = boosting
       if (!nozzle.visible) continue
       this.feet[index].localToWorld(nozzle.position.set(0, 0.075, 0))
       this.exhaust.copy(boost).normalize()
@@ -591,15 +628,15 @@ export class Runner {
       const length = 0.45 + 0.14 * Math.sin(this.time * 70 + index * 2.5)
       nozzle.scale.set(0.043, length, 0.043)
     }
-    this.boostTrail?.update(this.body.position, boost, alive && boosting, elapsed, ground, groundAt)
+    this.boostTrail?.update(this.body.position, boost, boosting, elapsed, ground, groundAt)
 
-    this.shadow.visible = alive && Boolean(ground && position.y - ground.y < 3)
+    this.shadow.visible = Boolean(ground && position.y - ground.y < 3)
     if (ground && this.shadow.visible) {
       this.shadow.position.set(position.x, ground.y + 0.036, position.z)
       this.shadow.material.opacity = Math.max(0.025, 0.40 - Math.max(0, position.y - ground.y) * 0.11)
     }
 
-    this.drone.visible = alive && this.companion
+    this.drone.visible = this.companion
     if (!this.drone.visible) return
     this.droneMixer.update(elapsed)
     this.droneOrbit += elapsed * (1.15 + Math.min(speed * 0.2, 1.15) + (boosting ? 0.7 : 0))
@@ -650,7 +687,7 @@ export class Runner {
     const action = this.actions.get(motion)!
     if (motion !== this.motion) {
       const previous = this.motion && this.actions.get(this.motion)
-      const fade = motion === 'death' || motion === 'impact' || swordPose(motion) ? 0.055 : 0.12
+      const fade = motion === 'impact' || swordPose(motion) ? 0.055 : 0.12
       // Cancel stale fades before starting the next transition. Keep the
       // explicit fade pair here: crossFadeFrom uses a warp curve that can
       // leave this rig's heavily keyed pelvis/spine tracks underweighted.
@@ -669,7 +706,6 @@ export class Runner {
       } else {
         action.setEffectiveWeight(1)
       }
-      if (motion === 'death') this.hitHold = 0
       if (motion === 'jump' || motion === 'land') this.blendFor = motion === 'jump' ? 0.22 : 0.21
       this.motion = motion
     }
@@ -690,6 +726,8 @@ export class Runner {
   }
 
   dispose() {
+    this.ragdoll?.dispose()
+    this.ragdoll = undefined
     this.mixer.uncacheRoot(this.pilot)
     this.droneMixer.uncacheRoot(this.droneModel)
     this.trail.dispose()

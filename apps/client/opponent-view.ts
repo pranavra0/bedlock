@@ -4,6 +4,7 @@ import type { Vec3 } from '../../packages/shared/movement/math'
 import type { OperatorState } from '../../packages/shared/match/protocol'
 import { pilots } from './pilots'
 import { PilotView } from './pilot-view'
+import type { RagdollWorld } from './character/ragdoll-world'
 
 const glyph = new CircleGeometry(0.105, 4)
 const rail = new PlaneGeometry(0.48, 0.046)
@@ -14,10 +15,8 @@ class OpponentView {
   private role: OperatorState['role'] = 'pilot'
   private readonly marker = new Group()
   private readonly health: Mesh<PlaneGeometry, MeshBasicMaterial>
-  private revision?: number
-
-  constructor(scene: Scene, color: number) {
-    this.pilot = new PilotView(scene)
+  constructor(scene: Scene, color: number, ragdollWorld: RagdollWorld) {
+    this.pilot = new PilotView(scene, ragdollWorld)
     const signal = new MeshBasicMaterial({ color })
     const border = new Mesh(glyph, backing)
     border.scale.setScalar(1.23)
@@ -37,11 +36,7 @@ class OpponentView {
   parried() { this.pilot.parried() }
 
   update(operator: OperatorState, tick: number, rotation: Quaternion, elapsed: number, groundAt: (position: Vec3) => Vec3 | undefined) {
-    const { position, height, health, maxHealth, revision, role } = operator
-    if (this.revision !== revision) {
-      this.revision = revision
-      this.pilot.resetPose()
-    }
+    const { position, height, health, maxHealth, role } = operator
     this.role = role
     this.pilot.update(operator, tick, elapsed, groundAt)
     this.marker.visible = health > 0
@@ -62,7 +57,7 @@ class OpponentView {
 export class OpponentViews {
   private readonly players = new Map<string, OpponentView>()
 
-  constructor(private readonly scene: Scene) {}
+  constructor(private readonly scene: Scene, private readonly ragdollWorld: RagdollWorld) {}
 
   event(id: string, event: CombatEvent) {
     this.players.get(id)?.event(event)
@@ -80,7 +75,7 @@ export class OpponentViews {
     for (const operator of operators) {
       let view = this.players.get(operator.id)
       if (!view) {
-        view = new OpponentView(this.scene, pilots[operator.seat].color)
+        view = new OpponentView(this.scene, pilots[operator.seat].color, this.ragdollWorld)
         this.players.set(operator.id, view)
       }
       view.update(operator, tick, rotation, elapsed, groundAt)

@@ -1,9 +1,12 @@
 import './lookdev.css'
+import RAPIER from '@dimforge/rapier3d-compat'
 import { Color, Scene, Vector3 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { swordTuning } from '../../../packages/content/weapons/pilot'
 import { pilotMovement } from '../../../packages/shared/movement/pilot'
+import { vec } from '../../../packages/shared/movement/math'
 import { loadModels } from '../assets/models'
+import { RagdollWorld } from './ragdoll-world'
 import { FollowCamera } from '../camera'
 import { makeGameRenderer } from '../game-renderer'
 import { Runner } from '../rendering'
@@ -55,6 +58,8 @@ function selected<T extends object>(options: T, value: string | null, fallback: 
 }
 
 export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: URLSearchParams) {
+  await RAPIER.init()
+  const ragdollWorld = new RagdollWorld([{ center: vec(0, -0.1, 0), size: vec(200, 0.2, 200), tone: 'floor' }])
   const game = canvas.parentElement!
   game.classList.add('character-lookdev')
   game.querySelectorAll<HTMLElement>(':scope > :not(canvas)').forEach(element => { element.hidden = true })
@@ -98,6 +103,7 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
   const pose = { height: pilotMovement.standingHeight, velocity, grounded: true, boost, plunging: false }
 
   function step(elapsed: number) {
+    ragdollWorld.step(elapsed)
     if (age === 0) {
       const animation: PreviewMotion = motions[motion]
       pose.grounded = !animation.air
@@ -171,7 +177,7 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
   resize()
 
   await loadModels(['pilot', 'hair', 'drone', 'katana', 'rifle'])
-  runner = new Runner(scene, showCompanion, false)
+  runner = new Runner(scene, ragdollWorld, showCompanion, false)
   restart()
   setView(view)
   setCharacterLook(look)
@@ -208,7 +214,7 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
     companion.onchange = () => {
       showCompanion = companion.checked
       runner.dispose()
-      runner = new Runner(scene, showCompanion, false)
+      runner = new Runner(scene, ragdollWorld, showCompanion, false)
       restart()
     }
     const companionLabel = document.createElement('label')

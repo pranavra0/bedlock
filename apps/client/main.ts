@@ -15,6 +15,7 @@ import { solveCast } from '../../packages/shared/combat/casting'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { Quaternion, Vector3 } from 'three'
+import { sluiceFailures } from '../../packages/content/maps/failures'
 import { sluicePracticeStarts, sluiceRangeSpawn, sluiceRangeTargets, sluiceSolids } from '../../packages/content/maps/sluice'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
 import { abilityIds, isAbility, pilotAbilities } from '../../packages/content/abilities/pilot'
@@ -40,6 +41,7 @@ import { FlightView } from './flight-view'
 import { Input, castModes } from './input'
 import { pilotName } from './pilots'
 import { PilotView } from './pilot-view'
+import { RagdollWorld } from './character/ragdoll-world'
 import { OpponentViews } from './opponent-view'
 import { knockdownCandidate, MatchConnection, type EventPhase } from './connection'
 import { botTable, DeathShop, element, Hud, slotChoices, text } from './ui'
@@ -65,6 +67,7 @@ async function start() {
   const graybox = import.meta.env.DEV && search.has('graybox')
   const [, , gate] = await Promise.all([RAPIER.init(), loadModels(), graybox ? undefined : loadSpillgate()])
   const stage = makeStage(canvas, (kit, tier) => buildSluice(kit, gate, tier), [0, 0, 0])
+  const ragdollWorld = new RagdollWorld(sluiceSolids, sluiceFailures)
   const { scene, renderer } = stage
   if (!graybox) {
     addSluiceModules(scene)
@@ -78,9 +81,9 @@ async function start() {
   const range = spawnPilot(rangeWorld, sluiceRangeSpawn, { pilotTuning: rangeTuning })
   let arena = range
   let connection: MatchConnection | undefined
-  const ownView = new PilotView(scene, true)
-  const opponents = new OpponentViews(scene)
-  const effects = new CombatView(scene, arena)
+  const ownView = new PilotView(scene, ragdollWorld, true)
+  const opponents = new OpponentViews(scene, ragdollWorld)
+  const effects = new CombatView(scene, arena, ragdollWorld)
   const abilityView = new AbilityView(scene)
   const hud = new Hud(arena)
   const field = new FlightView(scene)
@@ -732,6 +735,8 @@ async function start() {
     }, connection?.speed) : 1
     connection?.flushSolo()
     if (capture) simulationMs = performance.now() - simStart
+    const load = arena.world.salvage?.pose
+    ragdollWorld.step(elapsed, arena.world.fractures, load)
     const remote = connection?.remoteOperators() ?? []
     rendered.lerpVectors(previous, current, blend)
     connection?.applyCorrection(rendered, elapsed)
@@ -758,17 +763,6 @@ async function start() {
       review.frame(camera.view)
       rendered.fromArray(review.pilot)
     }
-    const load = arena.world.salvage?.pose
-    salvage.update(load, now * 0.001)
-    if (load && load.phase !== salvagePhase && engaged) audio.salvage(load.position, camera.view.position, input.facing(), load.phase === 'docked')
-    salvagePhase = load?.phase
-    fractures.update(arena.world.fractures, arena.world.tick, now * 0.001, (part, index, state) => {
-      audio.fracture(part.bounds, camera.view.position, input.facing(), state.fallen)
-      if (state.fallen) {
-        presentExplosion({ kind: part.reach.y < 1.2 ? 'collapse' : 'baffle', point: part.bounds },
-          `${state.collapseAt}/fracture/${index}`)
-      }
-    })
     playerHud.hidden = Boolean(shot?.eye || review)
     element('game').classList.toggle('wide-shot', Boolean(shot?.eye))
     const local = pilotView(arena)
@@ -779,6 +773,18 @@ async function start() {
     const viewTick = connection?.presentationTick ?? arena.world.tick
     ownView.update(local, arena.world.tick, viewElapsed, groundAt, {
       yaw: input.yaw, direction: aim, aiming: input.aiming, grounded: review?.grounded, mechElapsed: elapsed,
+    })
+    const ragdollPosition = ownView.ragdollPosition
+    if (ragdollPosition && !spectating && !review && !shot?.eye) camera.spectate(local, arena, elapsed, ragdollPosition)
+    salvage.update(load, now * 0.001)
+    if (load && load.phase !== salvagePhase && engaged) audio.salvage(load.position, camera.view.position, input.facing(), load.phase === 'docked')
+    salvagePhase = load?.phase
+    fractures.update(arena.world.fractures, arena.world.tick, now * 0.001, (part, index, state) => {
+      audio.fracture(part.bounds, camera.view.position, input.facing(), state.fallen)
+      if (state.fallen) {
+        presentExplosion({ kind: part.reach.y < 1.2 ? 'collapse' : 'baffle', point: part.bounds },
+          `${state.collapseAt}/fracture/${index}`)
+      }
     })
     opponents.update(remote, viewTick, camera.view.quaternion, viewElapsed, groundAt)
     wakes.update([local, ...remote], arena.id)

@@ -18,14 +18,16 @@ export class FollowCamera {
 
   confirmMelee() { this.meleeKick = 4 }
 
-  spectate(operator: OperatorState, arena: Pilot, elapsed: number) {
+  spectate(operator: Pick<OperatorState, 'position' | 'height' | 'aim'>, arena: Pilot, elapsed: number, ragdoll?: Vec3) {
     const { position, height, aim } = operator
     const facing = facingOf(aim.yaw)
-    const anchor = plus(position, vec(0, height * 0.86))
+    const anchor = ragdoll ? plus(ragdoll, vec(0, 0.2)) : plus(position, vec(0, height * 0.86))
     const direction = unit(vec(-facing.x + Math.cos(aim.yaw) * 0.13, 0.32, -facing.z - Math.sin(aim.yaw) * 0.13))
     const available = cameraDistance(arena.movement, anchor, direction, 5.2)
     this.view.position.copy(plus(anchor, scale(direction, available)))
-    this.view.lookAt(this.lookAt.copy(anchor).addScaledVector(new Vector3(facing.x, aim.pitch * 0.62, facing.z), 4))
+    this.lookAt.copy(anchor)
+    if (!ragdoll) this.lookAt.addScaledVector(new Vector3(facing.x, aim.pitch * 0.62, facing.z), 4)
+    this.view.lookAt(this.lookAt)
     this.fovToward(this.fov, elapsed)
   }
 
