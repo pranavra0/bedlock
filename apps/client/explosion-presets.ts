@@ -34,10 +34,10 @@ export interface ExplosionPreset {
 }
 
 const rocket: ExplosionPreset = {
-  priority: 3, size: 1, referenceRadius: 3, surface: false, lift: 1, spread: 1,
+  priority: 3, size: 1.35, referenceRadius: 5, surface: false, lift: 1, spread: 1,
   smoke: 13, smokeTime: 1.55, fire: 8, fireTime: 0.34, heat: 1, dust: 0,
   trails: 8, trailLength: 1, debris: 11, sparks: 19,
-  waves: 2, waveRadius: 3.7, waveTime: 0.4,
+  waves: 2, waveRadius: 6.2, waveTime: 0.4,
   light: 0.55, lightRange: 8.5, shake: 0.52, sound: 0.62, pitch: 1,
 }
 
