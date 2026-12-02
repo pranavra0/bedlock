@@ -142,6 +142,15 @@ export function currentWeapon(entity: Pilot) { return pilotWeapons[activeSlot(en
 
 export function ammoRemaining(entity: Pilot) { return activeSlot(entity.state.arsenal).ammo }
 
+function inGroundedSlide(entity: Pilot) {
+  return entity.movement.grounded && entity.movement.sliding
+}
+
+export function hasSlideAmmo(entity: Pilot) {
+  const slot = activeSlot(entity.state.arsenal)
+  return inGroundedSlide(entity) && slot.ammo > 0 && !slot.reloadAt
+}
+
 export function reloadRemaining(entity: Pilot) { return seconds(activeSlot(entity.state.arsenal).reloadAt - entity.world.tick) }
 
 export function chargingMelee(entity: Pilot) { return entity.state.meleeSince > 0 }
@@ -231,9 +240,10 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
 export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: PilotCombatState) {
   const point = chestPoint(entity)
   const now = entity.world.tick
-  const sliding = entity.movement.sliding
+  const sliding = inGroundedSlide(entity)
   let slot = activeSlot(arsenal)
-  if (sliding) slot.reloadAt = 0
+  // A slide can interrupt a tactical reload while the weapon still has a round.
+  if (sliding && slot.ammo > 0) slot.reloadAt = 0
   else if (slot.reloadAt && now >= slot.reloadAt) {
     slot.ammo = pilotWeapons[slot.weapon].magazine
     slot.reloadAt = 0
@@ -253,11 +263,12 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: P
   if (input.fire) entity.state.fireBufferedUntil = now + ticks(0.08)
   const firing = !attacksBlocked(entity) && entity.state.fireBufferedUntil >= now
   const weapon = pilotWeapons[slot.weapon]
-  if (!sliding && (input.reload || firing && !slot.ammo && now >= slot.fireAt) && slot.ammo < weapon.magazine && !slot.reloadAt) {
+  const wantsReload = input.reload || firing && slot.ammo === 0 && now >= slot.fireAt
+  if (wantsReload && (!sliding || slot.ammo === 0) && slot.ammo < weapon.magazine && !slot.reloadAt) {
     slot.reloadAt = now + ticks(weapon.reload)
     emitCombat(entity, { type: 'reload', phase: 'start', point })
   }
-  if (firing && (sliding || slot.ammo > 0 && !slot.reloadAt) && now >= slot.fireAt && now >= arsenal.switchUntil) {
+  if (firing && slot.ammo > 0 && !slot.reloadAt && now >= slot.fireAt && now >= arsenal.switchUntil) {
     if (!sliding) slot.ammo--
     slot.fireAt = now + ticks(1 / weapon.rate)
     entity.state.fireAt = slot.fireAt

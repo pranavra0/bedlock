@@ -1,6 +1,6 @@
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from './world'
 import { impulseMovement } from '../movement/motor'
-import { ammoRemaining, chargingMelee, equipSecondary, reloadRemaining } from './weapons'
+import { ammoRemaining, chargingMelee, equipSecondary, hasSlideAmmo, reloadRemaining } from './weapons'
 import type { Pilot } from './combatant'
 import { restorePilot, snapshotPilot } from './combat-snapshot'
 import type { ArenaInput } from './combat-input'
@@ -10,7 +10,7 @@ import { vec } from '../movement/math'
 import type { StageBox } from '../physics/stage'
 import { droneMuzzle } from './pilot'
 import { ticks } from './rules'
-import { swordTuning } from '../../content/weapons/pilot'
+import { pilotWeapons, swordTuning } from '../../content/weapons/pilot'
 
 const arenas: Pilot[] = []
 const floor: StageBox = { center: vec(0, -0.5), size: vec(150, 1, 150), tone: 'floor' }
@@ -67,6 +67,86 @@ it('tracks independent ammunition, cancels reload when switching, and clears a d
   step({ dropWeapon: true })
   expect(arena.state.arsenal?.secondary).toBeUndefined()
   expect(ammoRemaining(arena)).toBe(23)
+})
+
+it('preserves loaded ammunition and fire cadence during a slide', () => {
+  const { arena, events, step } = pilot()
+  const slide = { ...idle.movement, crouch: true }
+  const slot = arena.state.arsenal.primary
+  const shots = () => events().filter(event => event.type === 'shot')
+  const fire = () => stepPilot(arena, { ...idle, movement: slide, combat: { ...idle.combat, fire: true } })
+  slot.ammo = 1
+  step({ reload: true })
+  expect(reloadRemaining(arena)).toBeGreaterThan(0)
+  impulseMovement(arena.movement, vec(0, 0, -12))
+
+  fire()
+  expect(arena.movement.sliding).toBe(true)
+  expect(hasSlideAmmo(arena)).toBe(true)
+  expect(reloadRemaining(arena)).toBe(0)
+  expect(ammoRemaining(arena)).toBe(1)
+  expect(shots()).toHaveLength(1)
+
+  const interval = ticks(1 / pilotWeapons.rifle.rate)
+  for (let tick = 1; tick < interval; tick++) fire()
+  expect(shots()).toHaveLength(1)
+  fire()
+  expect(shots()).toHaveLength(2)
+  expect(ammoRemaining(arena)).toBe(1)
+  step({ fire: true }, interval)
+  expect(hasSlideAmmo(arena)).toBe(false)
+  expect(ammoRemaining(arena)).toBe(0)
+})
+
+it.each([false, true])('requires an empty magazine to finish reloading during a slide (already reloading: %s)', alreadyReloading => {
+  const { arena, events, step } = pilot()
+  const slot = arena.state.arsenal.primary
+  const fire = () => stepPilot(arena, { ...idle, movement: { ...idle.movement, crouch: true }, combat: { ...idle.combat, fire: true } })
+  slot.ammo = 0
+  if (alreadyReloading) step({ reload: true })
+  const previousReload = slot.reloadAt
+  impulseMovement(arena.movement, vec(0, 0, -22))
+
+  fire()
+  expect(arena.movement.sliding).toBe(true)
+  expect(hasSlideAmmo(arena)).toBe(false)
+  expect(slot.reloadAt).toBe(alreadyReloading ? previousReload : arena.world.tick + ticks(pilotWeapons.rifle.reload))
+  const finish = slot.reloadAt
+  while (arena.world.tick < finish - 1) fire()
+  expect(ammoRemaining(arena)).toBe(0)
+  expect(events().filter(event => event.type === 'shot')).toHaveLength(0)
+  expect(events().filter(event => event.type === 'reload')).toHaveLength(1)
+
+  fire()
+  expect(arena.movement.sliding).toBe(true)
+  expect(hasSlideAmmo(arena)).toBe(true)
+  expect(reloadRemaining(arena)).toBe(0)
+  expect(ammoRemaining(arena)).toBe(pilotWeapons.rifle.magazine)
+  expect(events().filter(event => event.type === 'shot')).toHaveLength(1)
+  expect(events().filter(event => event.type === 'reload')).toHaveLength(2)
+})
+
+it('uses the active magazine and respects weapon switching during a slide', () => {
+  const { arena, events } = pilot()
+  equipSecondary(arena, 'smg')
+  const { arsenal } = arena.state
+  arsenal.primary.ammo = 1
+  arsenal.secondary!.ammo = 1
+  const fire = (switchWeapon = false) => stepPilot(arena, {
+    ...idle, movement: { ...idle.movement, crouch: true }, combat: { ...idle.combat, fire: true, switchWeapon },
+  })
+  impulseMovement(arena.movement, vec(0, 0, -15))
+
+  fire(true)
+  expect(arena.movement.sliding).toBe(true)
+  expect(arsenal.active).toBe('secondary')
+  expect(events().filter(event => event.type === 'shot')).toHaveLength(0)
+  arsenal.secondary!.ammo = 0
+  expect(hasSlideAmmo(arena)).toBe(false)
+  while (arena.world.tick < arsenal.switchUntil) fire()
+  expect(events().filter(event => event.type === 'shot')).toHaveLength(0)
+  expect(reloadRemaining(arena)).toBeGreaterThan(0)
+  expect(arsenal.primary.ammo).toBe(1)
 })
 
 it('sweeps the sword and hits each victim once with a tap or a charged strike', () => {

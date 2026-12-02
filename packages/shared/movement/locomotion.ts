@@ -104,7 +104,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
   const crouching = tuning.slide && input.crouch
   const canSlide = crouching && !diving && rocket.recovery === 0
   updateCrouch(motor, crouching)
-  motor.sliding = canSlide && shouldSlide(motor, input.wish)
+  motor.sliding = canSlide && shouldSlide(motor)
   if (!diving && rocket.recovery === 0 && motor.jumpBuffer > 0) {
     if (motor.coyoteTime > 0) jumpWithSpeed(motor, motor.tuning.jumpHeight, 'Jump')
     else if (tuning.wallJump) tryWallJump(motor, input)
@@ -164,7 +164,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
   const travel = scale(motor.velocity, TICK)
   slideAgainstTerrain(motor, lunge ? plus(travel, lunge) : travel, motor.grounded, motor.grounded || motor.velocity.y <= 0, allowWallRebound)
   capSpeed(motor, tuning.maxSpeed)
-  motor.sliding = canSlide && !rocket.boosting && shouldSlide(motor, input.wish)
+  motor.sliding = canSlide && !rocket.boosting && shouldSlide(motor)
   if (!motor.grounded && motor.coyoteTime > 0 && motor.velocity.y > 0 && rocket.boosting) motor.airMode = 'Launch'
   if (diving) {
     rocket.plunge = Math.max(0, rocket.plunge - TICK)
@@ -228,16 +228,16 @@ function updateCrouch(motor: MovementMotor, held: boolean) {
   }
 }
 
-function shouldSlide(motor: MovementMotor, wish: Vec3) {
+function shouldSlide(motor: MovementMotor) {
   if (!motor.grounded) return false
   const t = motor.tuning
   const carried = reject(motor.velocity, motor.surfaceNormal)
   const speed = length(carried)
-  if (speed >= (motor.sliding ? t.slideEndSpeed : t.slideStartSpeed)) return true
+  if (motor.sliding) return speed >= t.slideEndSpeed
 
-  const downhill = reject(down, motor.surfaceNormal)
-  const heading = speed > 0.2 ? carried : length(wish) > 0 ? reject(wish, motor.surfaceNormal) : downhill
-  return dot(unit(heading), downhill) * t.gravity > t.slideFriction
+  // Qualify on the descent of the carried velocity along the ground.
+  const movingDownhill = carried.y < -0.08 * speed
+  return speed >= (movingDownhill ? t.slideDownhillStartSpeed : t.slideStartSpeed)
 }
 
 function accelerateOnGround(motor: MovementMotor, wish: Vec3, steering = 1) {
@@ -326,12 +326,12 @@ function tryMantle(motor: MovementMotor, input: MovementInput) {
   // from scraping the wall while still easing through both phases.
   const midpoint = raised
   const carriedSpeed = Math.max(0, dot(flat(motor.velocity), direction))
-  const exitSpeed = Math.max(carriedSpeed, input.crouch ? t.slideStartSpeed + t.mantleSlideBoost : t.runSpeed * 0.82)
+  const exitSpeed = Math.max(carriedSpeed, t.runSpeed * 0.82)
   const exitVelocity = scale(direction, exitSpeed)
   motor.mantle = {
     start, midpoint, end, elapsed: 0,
     duration: Math.max(t.mantleMinDuration, Math.min(t.mantleMaxDuration, t.mantleBaseDuration + rise * t.mantleHeightTime)),
-    exitVelocity, slideOnExit: input.crouch,
+    exitVelocity,
   }
   setHeight(motor, t.standingHeight)
   motor.jumpBuffer = 0
@@ -343,11 +343,6 @@ function tryMantle(motor: MovementMotor, input: MovementInput) {
 function advanceMantle(motor: MovementMotor, previousVelocity: Vec3, input: MovementInput) {
   const mantle = motor.mantle
   if (!mantle) return
-  mantle.slideOnExit = input.crouch
-  const exitDirection = unit(flat(mantle.exitVelocity))
-  const exitSpeed = Math.max(dot(flat(mantle.exitVelocity), exitDirection),
-    mantle.slideOnExit ? motor.tuning.slideStartSpeed + motor.tuning.mantleSlideBoost : motor.tuning.runSpeed * 0.82)
-  mantle.exitVelocity = scale(exitDirection, exitSpeed)
   mantle.elapsed = Math.min(mantle.duration, mantle.elapsed + TICK)
   const progress = mantle.elapsed / mantle.duration
   const phase = progress < 0.58 ? progress / 0.58 : (progress - 0.58) / 0.42
@@ -368,9 +363,8 @@ function advanceMantle(motor: MovementMotor, previousVelocity: Vec3, input: Move
     motor.velocity = { ...mantle.exitVelocity }
     motor.grounded = true
     motor.surfaceNormal = up
-    setHeight(motor, mantle.slideOnExit ? motor.tuning.crouchingHeight : motor.tuning.standingHeight)
-    motor.sliding = mantle.slideOnExit
-    motor.mode = mantle.slideOnExit ? 'Slide' : 'Run'
+    updateCrouch(motor, input.crouch)
+    motor.mode = groundMode(motor)
     clearWallContact(motor)
   } else if (length(minus(delta, minus(motor.position, before))) > motor.tuning.collisionMargin * 2) {
     motor.mantle = null
