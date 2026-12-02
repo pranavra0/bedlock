@@ -55,7 +55,7 @@ export class GameAudio {
     if (this.master && this.context) this.master.gain.setTargetAtTime(value, this.context.currentTime, 0.05)
   }
 
-  updateBoost(active: boolean) {
+  updateBoost(active: boolean, speed = 0, vertical = 0) {
     const context = this.context
     const buffer = this.sounds.get('boost-loop')
     if (!context || !buffer) return
@@ -70,6 +70,8 @@ export class GameAudio {
       source.start()
       this.boost = source
       this.boostGain = gain
+    } else if (active && this.boost) {
+      this.boost.playbackRate.setTargetAtTime(0.72 + Math.min(0.87, speed / 70 + Math.abs(vertical) / 140), context.currentTime, 0.11)
     } else if (!active && this.boost) {
       this.boostGain!.gain.setTargetAtTime(0, context.currentTime, 0.04)
       this.boost.stop(context.currentTime + 0.17)
@@ -135,12 +137,12 @@ export class GameAudio {
     this.playTones(tones, event.point, listener, facing, volume)
   }
 
-  private playTones(tones: readonly Tone[], point: Vec3, listener: Vec3, facing: Vec3, volume: number) {
+  private playTones(tones: readonly Tone[], point: Vec3, listener: Vec3, facing: Vec3, volume: number, range = 65) {
     const context = this.context
     if (!context || context.state !== 'running') return
     const offset = minus(point, listener)
     const distance = length(offset)
-    if (distance > 65) return
+    if (distance > range) return
     const pan = context.createStereoPanner()
     pan.pan.value = dot(unit(offset), vec(-facing.z, 0, facing.x)) * Math.min(0.95, distance * 0.15)
     pan.connect(this.master!)
@@ -153,7 +155,7 @@ export class GameAudio {
       oscillator.frequency.setValueAtTime(from, at)
       oscillator.frequency.exponentialRampToValueAtTime(to, at + duration)
       gain.gain.setValueAtTime(0.0001, at)
-      gain.gain.exponentialRampToValueAtTime(volume / (tones.length * (1 + distance * 0.16)), at + 0.02)
+      gain.gain.exponentialRampToValueAtTime(volume / (tones.length * (1 + distance * (range > 100 ? 0.035 : 0.16))), at + 0.02)
       gain.gain.exponentialRampToValueAtTime(0.0001, at + duration)
       oscillator.connect(gain).connect(pan)
       oscillator.start(at)
@@ -166,13 +168,31 @@ export class GameAudio {
     }
   }
 
+  fracture(point: Vec3, listener: Vec3, facing: Vec3, fallen: boolean) {
+    if (fallen) this.play('impact', point, listener, facing, 1.15, 0.48)
+    const tones: readonly Tone[] = fallen
+      ? [['triangle', 90, 24, 1.3], ['sine', 111, 30, 1.65, 0.22], ['triangle', 175, 65, 0.46, 0.29]]
+      : [['triangle', 226, 355, 0.39], ['triangle', 355, 226, 0.39, 0.40], ['sine', 284, 291, 0.65, 0.80]]
+    this.playTones(tones, point, listener, facing, fallen ? 0.67 : 0.42, 145)
+  }
+
+  salvage(point: Vec3, listener: Vec3, facing: Vec3, docked: boolean) {
+    if (docked) this.play('impact', point, listener, facing, 0.47, 0.6)
+    this.playTones(docked ? [['triangle', 156, 75, 0.62], ['sine', 79, 36, 0.83]]
+      : [['triangle', 132, 207, 1.3], ['sine', 228, 348, 0.52, 0.24]], point, listener, facing, 0.37, 120)
+  }
+
   progression(event: ProgressEvent, listener: Vec3, facing: Vec3) {
     switch (event.type) {
       case 'supplyArrival': this.play('supply', event.position, listener, facing, 0.5); break
       case 'supplyBreak': this.play('impact', event.position, listener, facing, 0.55); break
       case 'pickup': this.play('pickup', listener, listener, facing, 0.3, event.kind === 'chip' ? 1.24 : 1); break
       case 'bounty': this.play('bounty', event.position, listener, facing, 0.4); break
-      case 'selection': this.play('selection', listener, listener, facing, 0.34); break
+      case 'selection':
+        this.play('selection', listener, listener, facing, 0.34)
+        this.playTones([['triangle', 96, 96, 0.85], ['triangle', 144, 144, 0.73, 0.14],
+          ['triangle', 192, 192, 0.93, 0.29], ['sine', 288, 288, 0.88, 0.5]], listener, listener, facing, 0.41)
+        break
     }
   }
 

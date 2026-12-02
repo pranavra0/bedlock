@@ -1,3 +1,4 @@
+import { warnedSpan } from '../combat/fracture'
 import { plungeLanding } from '../movement/locomotion'
 import { aimPose, directionOf, facingOf } from '../combat/aim'
 import { isDead, ticks } from '../combat/rules'
@@ -17,7 +18,7 @@ import type { BotDifficulty, BotMeleeStyle, BotReport, Loot, SupplyState } from 
 import type { ShopItem } from './protocol'
 import { dot, flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { seededRandom } from './random'
-import { findRoute, type RouteStep } from './navigation'
+import { findRoute, routeTopology, type RouteStep } from './navigation'
 
 const profiles = {
   Easy: { error: 0.052, reaction: 27, burst: 21, dodge: 0.25, fuel: 24 },
@@ -49,6 +50,7 @@ export interface BotBrain {
   aimError: number
   pitchError: number
   boostUntil: number
+  topology?: number
   plannedAt: number
   revision: number
   lastPosition?: Vec3
@@ -112,6 +114,13 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     bot.seenWindup = undefined
     bot.revision = arena.state.revision
   }
+  const topology = routeTopology(arena)
+  if (bot.topology !== topology) {
+    bot.topology = topology
+    bot.goal = bot.patrol = undefined
+    bot.route = []
+    bot.plannedAt = 0
+  }
   if (tick >= bot.plannedAt && !isDead(arena.vitals)) {
     bot.plannedAt = tick + 9
     planBot(bot, arena, tick, rivals, pickups, supplies, canCollectChips)
@@ -152,7 +161,8 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     const landing = safeLanding(arena, wish)
     if (landing) wish = landing
   }
-  const boosting = m.rocket.fuel > bot.skill.fuel && (pathBoost || tick < bot.boostUntil || Boolean(arena.abilities.mark))
+  const highPursuit = Boolean(canFight && target.point.y > at.y + 3.6 && distance < 49 && bot.intent === 'Pursue')
+  let boosting = m.rocket.fuel > bot.skill.fuel && (pathBoost || highPursuit || tick < bot.boostUntil || Boolean(arena.abilities.mark))
   const nearbyLoot = pickups.find(loot => loot.id === bot.objective && loot.kind === 'ability'
     && arena.abilities.slots.every(Boolean) && range(at, loot.position) < 1.25)
   const replace = nearbyLoot?.kind === 'ability' ? equipSlot(bot, arena, nearbyLoot.ability) : undefined
@@ -181,11 +191,16 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   const diveAim = move ? move.aim : undefined
   const yaw = diveAim?.yaw ?? (length(flat(look)) > 0
     ? Math.atan2(-look.x, -look.z) + (canFight ? bot.aimError : 0) : arena.state.aim.yaw)
-  const pitch = diveAim?.pitch ?? (aimAt
+  const pitch = diveAim?.pitch ?? (highPursuit && !move ? Math.max(0.35, Math.asin(look.y)) : aimAt
     ? Math.asin(look.y) + bot.pitchError - arena.state.recoil : pathBoost && step.move === 'launch' ? 0.3 : 0)
   if (m.rocket.plunge > 0 && enemy) {
     const adjustment = flat(minus(enemy.movement.position, arena.abilities.landing ?? m.position))
     wish = length(adjustment) > 2.5 ? unit(adjustment) : vec()
+  }
+  const warning = warnedSpan(arena.world, at)
+  if (warning) {
+    wish = vec(0, 0, at.z < warning.bounds.z ? -1 : 1)
+    boosting = m.rocket.fuel > 2
   }
   const parry = shouldParry(bot, arena, enemy || undefined, tick, distance)
   const melee = bot.meleeStyle !== 'off' && Boolean(reactionReady && distance < 2.1 && !chargingMelee(arena) && !parry)
@@ -351,7 +366,7 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
   for (const supply of supplies) {
     const point = minus(supply.position, vec(0, supply.height))
     const dist = range(at, point)
-    if (dist > 61) continue
+    if (dist > 75) continue
     goals.push({ point, score: (canCollectChips ? 46 : 28) - dist * 0.48,
       intent: 'Contest capsule', id: supply.id, supply })
   }

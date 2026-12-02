@@ -32,7 +32,7 @@ npx playwright install --with-deps chromium
 npm run test:browser
 ```
 
-Browser-test options: `BEDLOCK_PLAYTEST_DIR` (screenshots), `BEDLOCK_PLAYTEST_VIDEO` (recording), `BEDLOCK_PLAYTEST_RTT` (latency), `BEDLOCK_PLAYTEST_QUALITY` (render tier), and `BEDLOCK_CHROMIUM` (browser executable).
+Browser-test options: `BEDLOCK_PLAYTEST_DIR` (screenshots), `BEDLOCK_PLAYTEST_VIDEO` (recording), `BEDLOCK_PLAYTEST_RTT` (latency), `BEDLOCK_PLAYTEST_QUALITY` (render tier), `BEDLOCK_PLAYTEST_WIDTH` (viewport width), and `BEDLOCK_CHROMIUM` (browser executable).
 
 ## Simulation
 
@@ -42,4 +42,4 @@ The shared combat world owns the clock, terrain, entity tables and event stream.
 
 The Colyseus room and local matches use the same snapshot format. The client restores its pilot from the latest authoritative snapshot and replays unacknowledged commands through the shared combat tick. Local and remote views consume the same pilot presentation state.
 
-`apps/server/parity.test.ts` compares practice and seeded match snapshots and ordered events against traces captured before the ECS refactor.
+`apps/server/parity.test.ts` compares practice and seeded match snapshots and ordered events against checked-in deterministic traces. See [Sluice Grand Failure](docs/sluice-grand-failure.md) for controls, capture workflows and breakable authoring.

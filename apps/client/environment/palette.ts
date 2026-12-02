@@ -15,9 +15,9 @@ export const palette = {
   hazard: 0x9b5b49,
   lane: 0xd4c4a4,
   rim: 0xddecf2,
-  sun: 0xffdfb5,
-  skyZenith: 0x415cb1,
-  skyHorizon: 0x97a8c4,
+  sun: 0xffd3a1,
+  skyZenith: 0x334b88,
+  skyHorizon: 0x9bacc9,
   skyWarm: 0xf5d6bd,
   skyBelow: 0x839cae,
   cloud: 0x667bb5,
@@ -25,7 +25,7 @@ export const palette = {
 } as const
 
 const azimuth = -40
-const elevation = 28
+const elevation = 23
 const az = azimuth * Math.PI / 180
 const el = elevation * Math.PI / 180
 

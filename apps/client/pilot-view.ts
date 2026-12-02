@@ -29,7 +29,7 @@ export class PilotView {
     if (state.role === 'mech') {
       this.runner.visible(false)
       this.mech ??= new MechView(this.scene)
-      this.mech.update(state, local?.mechElapsed ?? elapsed)
+      this.mech.update(state, local?.mechElapsed ?? elapsed, groundAt)
       return
     }
     if (this.mech) {

@@ -103,7 +103,7 @@
             <legend>Solo match</legend>
             <label>Seed <span class="seed-controls"><input id="solo-seed" type="number" min="0" max="4294967295" step="1" /><button id="new-seed" type="button" class="subtle">New seed</button></span></label>
             <label>Starter loadout <select id="solo-starter"><option value="meteor">Kickback + Meteor</option><option value="mirror">Kickback + Mirror</option></select></label>
-            <label class="check"><input id="solo-experimental" type="checkbox" /> Bounce Pad, Bank Shot, and wall rebound prototypes</label>
+            <label class="check"><input id="solo-experimental" type="checkbox" /> Bank Shot and wall rebound prototypes</label>
             <label>Bot melee <select id="solo-bot-melee"><option value="mixed">Slash, lunge, and parry</option>
               <option value="light">Light slashes</option><option value="off">Off</option></select></label>
             <label>Bots <input id="solo-count" type="number" min="1" max="7" value="7" step="1" /></label>
@@ -116,8 +116,8 @@
             <legend>Pilot range tuning</legend>
             <label for="pilot-gravity">Gravity <output id="pilot-gravity-value" for="pilot-gravity">12 m/s²</output></label>
             <input id="pilot-gravity" type="range" min="8" max="20" step="1" value="12" />
-            <label for="pilot-thrust">Boost acceleration <output id="pilot-thrust-value" for="pilot-thrust">34 m/s²</output></label>
-            <input id="pilot-thrust" type="range" min="26" max="46" step="1" value="34" />
+            <label for="pilot-thrust">Boost acceleration <output id="pilot-thrust-value" for="pilot-thrust">42 m/s²</output></label>
+            <input id="pilot-thrust" type="range" min="26" max="46" step="1" value="42" />
           </fieldset>
           <fieldset id="cast-settings"><legend>Ability casting</legend></fieldset>
           <label>Parry <button id="bind-parry" type="button" class="subtle">Q</button></label>
@@ -133,7 +133,7 @@
         <details>
           <summary>Controls</summary>
           <div class="controls">
-            <span><kbd>WASD</kbd> Move</span><span><kbd>Space</kbd> Jump</span><span><kbd>Shift</kbd> Boost</span>
+            <span><kbd>WASD</kbd> Move</span><span><kbd>Space</kbd> Jump</span><span><kbd>Shift</kbd> Boost · look up to climb or down to dive</span>
             <span><kbd>Ctrl</kbd> Hold to crouch · slide at speed</span>
             <span><kbd>LMB</kbd> Fire</span><span><kbd>RMB</kbd> Aim</span><span><kbd>R</kbd> Reload</span>
             <span><kbd>F</kbd> Slash / hold for heavy lunge</span><span><kbd>E</kbd> Switch weapon</span><span><kbd>G</kbd> Drop weapon</span>
@@ -145,6 +145,7 @@
         </details>
       </section>
 
+      <div id="fracture-status" role="status" hidden></div>
       <section id="pilot-round" class="panel" aria-label="Round status" hidden>
         <span id="pilot-phase">Free-for-all</span><time id="pilot-time"></time><span id="pilot-rank"></span><span id="pilot-bounty"></span>
       </section>

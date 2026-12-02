@@ -1,3 +1,4 @@
+import { freshFractures, syncFractures } from './fracture'
 import { clamp, isDead, combatTuning as t, ticks, createVitals, resetVitals, type Vitals } from './rules'
 import type { CombatWorld } from './world'
 import { type Pilot, clearAbilityEffects, respawn, chestPoint, emitCombat } from './combatant'
@@ -21,6 +22,7 @@ export function setPracticeAbility(entity: Pilot, slot: number, ability: Ability
 }
 
 export function resetRange(entity: Pilot) {
+  syncFractures(entity.world, freshFractures())
   entity.state.kills = entity.state.deaths = entity.state.shots = 0
   for (const target of entity.world.dummies.values()) resetDummy(target, entity.world.tick)
   entity.projectiles.length = 0

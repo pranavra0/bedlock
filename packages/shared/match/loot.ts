@@ -137,7 +137,8 @@ export function supplyStates(match: Match) {
 export function advanceSupplies(match: Match, tick: number) {
   for (const supply of match.structures.values()) {
     if (tick > supply.landAt) continue
-    const height = match.rules.supplyHeight * (supply.landAt - tick) / ticks(match.rules.supplyDescent)
+    const height = (supply.dropHeight ?? match.rules.supplyHeight) * (supply.landAt - tick)
+      / (supply.dropDuration ?? ticks(match.rules.supplyDescent))
     supply.position = plus(supply.ground, vec(0, height))
     if (tick === supply.landAt) match.notices.push({ event: { type: 'supplyArrival', position: supply.ground } })
   }
@@ -154,12 +155,34 @@ export function advanceSupplies(match: Match, tick: number) {
 
   for (const delivery of match.deliveries) {
     if (delivery.releaseAt !== tick || supplyOverlapsPilot(match, delivery.release, 1.35, 2.2, 1.35)) continue
-    const { id, ground, release } = delivery
+    const { id, release } = delivery
+    const ground = delivery.ground
     match.structures.set(id, {
       kind: 'structure', id, shape: capsuleShape, center: capsuleCenter, position: release, vitals: createVitals(match.rules.supplyHealth),
-      ground, landAt: tick + ticks(match.rules.supplyDescent),
+      ground, ...(Math.abs(release.y - ground.y - match.rules.supplyHeight) > 0.01 && { dropHeight: release.y - ground.y }),
+      landAt: tick + ticks(match.rules.supplyDescent),
     })
     delivery.released = true
+  }
+}
+
+export function settleFieldLoot(match: Match, tick: number) {
+  for (const supply of match.structures.values()) {
+    const floor = groundPosition(match.terrain, supply.ground, 17)
+    if (!floor || floor.y >= supply.ground.y - 0.5) continue
+    supply.ground = floor
+    supply.dropHeight = supply.position.y - floor.y
+    supply.dropDuration = Math.max(30, supply.landAt - tick)
+    supply.landAt = tick + supply.dropDuration
+  }
+  for (const delivery of match.deliveries) {
+    if (delivery.released) continue
+    const floor = groundPosition(match.terrain, delivery.ground, 17)
+    if (floor && floor.y < delivery.ground.y - 0.5) delivery.ground = floor
+  }
+  for (const loot of match.loot.values()) {
+    const floor = groundPosition(match.terrain, loot.position, 17)
+    if (floor && floor.y < loot.position.y - 0.5) loot.position = floor
   }
 }
 

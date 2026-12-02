@@ -1,3 +1,4 @@
+import { stressTerrain } from './fracture'
 import { sweepStage, cut, hasClearPath, distanceToTerrain, groundPosition } from '../physics/stage'
 import { aimPose, directionOf } from './aim'
 import { isDead, ticks, seconds, clamp, combatTuning as t } from './rules'
@@ -42,6 +43,7 @@ function mechFire(entity: Pilot) {
     }
   }
   emitCombat(entity, { type: 'shot', from: origin, to: point, source: entity.id, surface, weapon: 'launcher' })
+  if (surface) stressTerrain(entity.world, point, 24)
   if (target && target.kind === 'pilot') {
     applyDamage(entity, { source: entity.id, target: target.id, point, amount: 18, delivery: 'weapon' })
   }
@@ -62,6 +64,7 @@ function mechSwing(entity: Pilot, direction: Vec3) {
 }
 
 export function mechImpact(entity: Pilot, point: Vec3, radius: number, amount: number, shockwave = false) {
+  stressTerrain(entity.world, point, amount * 2, radius)
   emitCombat(entity, { type: 'area', point, radius, authoritative: true })
   for (const target of combatTargets(entity)) {
     if (target.kind !== 'pilot') continue
@@ -305,8 +308,11 @@ export function collectMelee(entity: Pilot) {
   }
   if (!targets.length) return
   const contacts = new Map<CombatTarget, Vec3>()
+  const verticalTangent = unit(vec(-direction.x * direction.y, dot(flat(direction), flat(direction)), -direction.z * direction.y))
   for (const { sin, cos } of slashAngles) {
-    const ray = vec(direction.x * cos + direction.z * sin, direction.y, direction.z * cos - direction.x * sin)
+    const ray = swing.heavy
+      ? plus(scale(direction, cos), scale(verticalTangent, sin))
+      : vec(direction.x * cos + direction.z * sin, direction.y, direction.z * cos - direction.x * sin)
     const wall = sweepStage(entity.world.terrain, origin, ray, swordShape, reach)
     for (const target of targets) {
       if (contacts.has(target)) continue
@@ -337,7 +343,7 @@ export function resolveMelee({ entity, swing, origin, contacts }: NonNullable<Re
       delivery: 'melee', heavy: swing.heavy })
     if (isDead(target.vitals)) continue
     const away = swing.heavy ? swing.direction : unit(flat(minus(strikeOrigin(target), origin)))
-    const launch = unit(plus(away, vec(0, swing.heavy ? 0.42 : 0.17)))
+    const launch = unit(plus(away, vec(0, swing.heavy ? 0.66 : 0.17)))
     abilityImpulse(target, scale(launch, swing.heavy ? swordTuning.heavyPush : swordTuning.lightPush), Boolean(swing.heavy))
   }
 }
@@ -370,6 +376,7 @@ function pilotFire(entity: Pilot, arsenal: PilotCombatState) {
   for (let pellet = 0; pellet < weapon.pellets; pellet++) {
     const trace = blocked ? clearance : traceShot(entity, from, spreadDirection(entity, direction, spread), weapon.range, targets, options)
     if (pellet < 3) emitCombat(entity, { type: 'shot', from, to: trace.point, source: entity.id, surface: trace.surface, weapon: weaponId })
+    if (trace.surface) stressTerrain(entity.world, trace.point, weapon.damage * 0.46)
     if (!trace.target) continue
     const distance = length(minus(trace.point, from))
     const falloff = clamp((distance - weapon.falloff) / (weapon.range - weapon.falloff), 0, 1)

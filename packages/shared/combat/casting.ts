@@ -1,3 +1,4 @@
+import { stressTerrain } from './fracture'
 import { stageSurface, cut, hasClearPath, canPlace, groundPosition } from '../physics/stage'
 import { displacementDistance } from '../movement/motor'
 import { plungeLanding, startPlunge } from '../movement/locomotion'
@@ -202,7 +203,11 @@ function planCast(entity: Pilot, ability: Ability, aim: AimInput, candidates?: r
       result.to = plus(from, scale(result.direction, distance))
       result.radius = definition.radius
       if (definition.kind === 'field') {
-        if (hit) result.to = plus(result.to, scale(hit.normal, 0.12))
+        if (hit) {
+          const base = plus(result.to, scale(hit.normal, 0.12))
+          const headroom = stageSurface(terrain, base, vec(0, 1), 4.5)?.timeOfImpact ?? 4.5
+          result.to = plus(base, vec(0, Math.max(0, headroom - 0.3)))
+        }
         if (distance < 0.45 || !canPlace(terrain, result.to, 0.06)) result.reason = 'Blocked by cover'
       } else if (!hit) result.reason = 'No placement surface'
       else if (distance < 0.38) result.reason = 'Blocked by cover'
@@ -228,7 +233,7 @@ function planCast(entity: Pilot, ability: Ability, aim: AimInput, candidates?: r
       else if (distance < definition.minimum) result.reason = 'Blocked by cover'
       apply = () => {
         state.dash = { direction, distance: length(minus(result.to, from)), until: tick + ticks(definition.duration) }
-        m.velocity = scale(m.velocity, 0.25)
+        m.velocity = scale(direction, Math.min(16, length(m.velocity) * 0.65))
         abilityCue(entity, ability, 'cast', from, { to: result.to, duration: definition.duration })
       }
       break
@@ -363,6 +368,7 @@ function launchAbility(entity: Pilot, ability: ProjectileAbility, point: Vec3, d
 function abilityArea(entity: Pilot, ability: AbilityOfKind<'impulse' | 'plunge'>, point: Vec3, { direction, damage }: { direction?: Vec3; damage?: number }) {
   const definition = pilotAbilities[ability]
   const { kind, radius } = definition
+  if (kind === 'plunge') stressTerrain(entity.world, point, (damage ?? definition.damage) * 3.7, radius)
   abilityCue(entity, ability, kind === 'plunge' ? 'impact' : 'cast', point, { radius, to: direction && plus(point, scale(direction, radius)) })
   let hits = 0
   for (const target of combatTargets(entity)) {

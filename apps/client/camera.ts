@@ -13,8 +13,10 @@ export class FollowCamera {
   private readonly lookAt = new Vector3()
   private readonly cameraForward = new Vector3()
   private meleeKick = 0
+  private bank = 0
+  private boom = 0
 
-  confirmMelee() { this.meleeKick = 2.1 }
+  confirmMelee() { this.meleeKick = 4 }
 
   spectate(operator: OperatorState, arena: Pilot, elapsed: number) {
     const { position, height, aim } = operator
@@ -55,11 +57,18 @@ export class FollowCamera {
     const aim = aimPose(arena.state.aimRig, m, position, input.sampleAim(), arena.state.recoil)
     this.cameraForward.set(aim.direction.x, aim.direction.y, aim.direction.z)
     const closer = cameraDistance(arena.movement, aim.origin, this.cameraForward, 0.55 * (1 - arena.state.aimRig.ads))
-    this.view.position.copy(aim.origin).addScaledVector(this.cameraForward, closer)
-    this.view.lookAt(this.lookAt.copy(aim.origin).add(this.cameraForward))
-
     const ads = arena.state.aimRig.ads
-    const boost = MathUtils.clamp((length(flat(m.velocity)) - 7) * 0.58, 0, 7)
+    const speed = length(m.velocity)
+    const rush = MathUtils.smoothstep(speed, 9, 44) * (1 - ads)
+    this.boom = MathUtils.damp(this.boom, rush * 1.55, 6, elapsed)
+    const behind = unit(scale(aim.direction, -1))
+    const setback = this.boom > 0.01 ? cameraDistance(m, aim.origin, behind, this.boom) : 0
+    this.view.position.copy(aim.origin).addScaledVector(this.cameraForward, closer - setback)
+    this.view.lookAt(this.lookAt.copy(aim.origin).add(this.cameraForward))
+    const lateral = m.velocity.x * Math.cos(input.yaw) - m.velocity.z * Math.sin(input.yaw)
+    this.bank = MathUtils.damp(this.bank, MathUtils.clamp(lateral * 0.004, -0.07, 0.07) * rush, 6, elapsed)
+    this.view.rotateZ(this.bank)
+    const boost = rush * 13
     const aimedFov = weapon === 'precision' ? 22 : 52
     this.fovToward(this.fov + (boost + this.meleeKick) * (1 - ads) + (aimedFov - this.fov) * ads, elapsed)
     return aim.direction

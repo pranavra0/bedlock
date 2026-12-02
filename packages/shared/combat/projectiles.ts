@@ -1,3 +1,4 @@
+import { stressTerrain } from './fracture'
 import { sweepStage, cut, hasClearPath } from '../physics/stage'
 import { isDead } from './rules'
 import RAPIER from '@dimforge/rapier3d-compat'
@@ -250,6 +251,7 @@ function resolveAbilityFlight(entity: Pilot, owner: Pilot, projectile: AbilityPr
       projectile.distance += 0.025
       return true
     }
+    stressTerrain(owner.world, projectile.position, ability === 'rail' ? 95 : 24, 0.8)
     abilityCue(owner, ability, 'impact', projectile.position)
   } else if (projectile.distance < definition.range - cut) return true
   else stats.expired++
@@ -262,6 +264,7 @@ function resolveAbilityFlight(entity: Pilot, owner: Pilot, projectile: AbilityPr
 
 function rocketBlast(entity: Pilot, point: Vec3, targets: readonly CombatTarget[], direct?: CombatTarget) {
   const { radius, selfScale, impulse } = rocketTuning
+  stressTerrain(entity.world, point, 75, radius)
   emitCombat(entity, { type: 'area', point, radius, authoritative: true })
   for (const target of [...targets, entity]) {
     const center = strikeOrigin(target)

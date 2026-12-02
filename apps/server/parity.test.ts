@@ -16,6 +16,7 @@ import { vec } from '../../packages/shared/movement/math'
 
 beforeAll(async () => { await RAPIER.init() })
 
+// Commit the Sluice Grand Failure balance and topology as deterministic traces.
 // Hash every tick's observable state, including ordered events. Checkpoints localize
 // divergence while keeping the trace independent of fixture size and snapshot sorting.
 function trace() {
@@ -60,10 +61,10 @@ it('matches the practice range trace', () => {
     }
   } finally { disposeCombatWorld(arena.world) }
   expect(run.checkpoints).toEqual([
-    'e63b87b783fe70a1dce8ab08b1c04bd4847a71f632b0a30720ee7e9b6e95ec55',
-    'be4fe6328c00b44dbf42d0d42af8fc9c504b13830780471c9790929745efa7b9',
-    '74dee82265e3b801126db7aedf195f08ca6aca9d0d95f26f6313f60acacf5e1f',
-    '3cdf076bf669fea95fbe8455c03d5c46b8aedbd86dca8b50996a1dbee3c1bb5d',
+    '88923916e9ac602c962ffaccc880015816d0bb47361a3c9edcfa2d5f9fd7b3a2',
+    'b01f568f704e41ef61458e0b8da2666e8260bbacace313835f5124383e8b036a',
+    '6387c64dbb2f0a3ec0c754d603c08f9367e30220f6cce1ec20c5ce5614ec1b53',
+    '0c61583fab0a9f32556406d1c25f6d6f2cb0c26c4f935ad4771b6bc4d51f9725',
   ])
 })
 
@@ -84,11 +85,11 @@ it('matches the seeded match trace through the mech round', () => {
     expect(frame.ffa.status).toBe('finished')
   } finally { disposeMatch(match) }
   expect(run.checkpoints).toEqual([
-    '1606759b01acab254aa85662ad858960dfb5c4a06730b82330d6f8c80716604a',
-    '3dfdc1a008977bf0b3041c6151cdf7811710b32af6e1b4af65cc5f7e3effdb6e',
-    '6ec62f1f94f9cce0f536aaeaf4cfb8e981b1c22d7e94afee56868dc559d50f28',
-    'a2b4fc22165c5df89adf319fe52c585411094d13f7a3e1d11f7a1ac39c292727',
-    'd92a53dae0e30f8741a12ef10e2108f154a03b7a92f22b7dd741862aeafe058a',
-    '7354ed8dba8ee13e99af9ed9a08650b77976a48375d529ba43961186aff7f949',
+    '24acb9f91e5c7f551490c7c932c63b0ef3385a2585b4a0f2a70a49be8859dd7a',
+    '021eefb88d520557df11304e9daaa03d56445d18c7b478f0921079d2cb258857',
+    '2f452e2588e96cf5c5c9382e83d61747191047c9aa9d0f20aabcc52157e4fbbf',
+    '43b73de9570acd1bf6c28542ce59a4ef1153708a80d10e3aa74f692f7ee5879d',
+    'b2989d0b04c6c5da913eb502a92a996e8dd85d181aad77285a14ea1cbee0ba1b',
+    '2c8d817a765e89935e2aa26815b0f10a499fd114e55c726e62a087c0a9422d92',
   ])
 })

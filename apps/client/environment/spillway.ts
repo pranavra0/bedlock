@@ -1,4 +1,4 @@
-import type { Group } from 'three'
+import { CanvasTexture, Mesh, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace, type Group, type Scene } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { EnvironmentKit } from './kit'
 
@@ -140,4 +140,31 @@ export function buildSluiceSetting(kit: EnvironmentKit, gate: Group) {
       [x + w * .50, h - 1], [x + w * .50, h], [x - w * .50, h], [x - w * .50, h - 1],
       [x - w * .39, h - 1]], w * .47 - 6, -w * .47 - 6)
   }
+}
+
+
+// The outfall once had a backup for the backup. Both share a horizon silhouette.
+export function buildPressureWorks(kit: EnvironmentKit) {
+  const frame = kit.frame(-53, -10, -139)
+  const pillars = [-23, 22]
+  for (const x of pillars) {
+    frame.profile('plainFacade', [[x - 8, 0], [x + 8, 0], [x + 5.4, 51], [x + 3.7, 63],
+      [x - 4.4, 63], [x - 6.6, 47]], 7, -7)
+    frame.part('steel', [x, 48, 7.2], [4.7, 2.6, 1.3])
+    frame.part('plainOxide', [x, 64, 0], [9.7, 2.9, 15.8])
+    frame.part('pavement', [x, 61, 0], [5.4, 1.9, 15.5])
+    frame.part('recess', [x, 34, 7.07], [1.25, 29, 0.2])
+    for (const y of [13.5, 26.3, 39.1, 51.9]) frame.part('steel', [x, y, 7.55], [13.6, 0.48, 1.2])
+  }
+  frame.part('plainSteel', [-0.5, 53, 0], [44, 2.4, 7])
+  for (let i = -4; i <= 4; i++) {
+    const x = i * 4.3
+    frame.profile('plainSteel', [[x - 2, 51.8], [x + 2, 51.8], [x + .5, 47], [x - .5, 47]], 3.1, -3.1)
+  }
+  const conduit = kit.frame(87, -10, -142)
+  for (const [x, y, z] of [[0, 40, 0], [14, 51, -7], [31, 39, -15], [43, 59, -23]]) {
+    conduit.part('plainSteel', [x, y / 2, z], [6.8, y, 8.7])
+    conduit.part('plainOxide', [x, y, z], [8.3, 1.8, 10.1])
+  }
+  conduit.part('plainFacade', [17, 5.5, -8], [58, 13, 27])
 }

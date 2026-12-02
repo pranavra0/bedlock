@@ -8,10 +8,13 @@ import {
   BufferAttribute,
   BufferGeometry,
   CircleGeometry,
+  Color,
   CylinderGeometry,
   DoubleSide,
   Group,
   IcosahedronGeometry,
+  InstancedMesh,
+  Object3D,
   LineBasicMaterial,
   LineSegments,
   Mesh,
@@ -62,7 +65,28 @@ const guardRim = new ShaderMaterial({
 const mirrorFill = paint(pilotAbilities.mirror.color, 0.13)
 const mirrorEdge = paint(pilotAbilities.mirror.color, 0.87)
 const fieldEdge = paint(pilotAbilities.gravity.color, 0.46)
-const fieldFloor = paint(pilotAbilities.gravity.color, 0.77)
+const fieldSweep = new ShaderMaterial({
+  transparent: true, depthWrite: false, side: DoubleSide, forceSinglePass: true, toneMapped: false,
+  uniforms: { clock: { value: 0 }, tint: { value: new Color(pilotAbilities.gravity.color) } },
+  vertexShader: /* glsl */ `
+    varying vec2 spoke;
+    void main() {
+      spoke = position.xy;
+      gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform float clock;
+    uniform vec3 tint;
+    varying vec2 spoke;
+    void main() {
+      float azimuth = atan(spoke.y, spoke.x);
+      float crest = smoothstep(.32, .93, sin(azimuth * 5. + clock * 6.));
+      gl_FragColor = vec4(mix(tint, vec3(.92, .88, 1.), crest * .68), .32 + .47 * crest);
+      #include <colorspace_fragment>
+    }
+  `,
+})
 const fieldGem = paint(pilotAbilities.gravity.color, 0.75)
 const anchorEdge = paint(pilotAbilities.knockdown.color, 0.92)
 const projectileCore = paint(0xfffbe8)
@@ -78,6 +102,7 @@ export class AbilityView {
   private readonly endpoint = new Mesh(gem, paint(0xffffff, 0.65))
   private guideCount = 0
   private readonly direction = new Vector3()
+  private readonly wellTransform = new Object3D()
 
   constructor(private readonly scene: Scene) {
     this.guide.geometry.setAttribute('position', new BufferAttribute(new Float32Array(1024 * 3), 3))
@@ -88,6 +113,7 @@ export class AbilityView {
   }
 
   update(arena: Pilot, local: PilotViewState, peers: readonly PilotViewState[], now: number, viewTick: number) {
+    fieldSweep.uniforms.clock.value = now * 0.001
     const priorityRail = peers.filter(actor => actor.rail).reduce<PilotViewState | undefined>((closest, actor) =>
       !closest || length(minus(actor.position, local.position)) < length(minus(closest.position, local.position)) ? actor : closest, undefined)
     const draw = (actor: PilotViewState, tick: number) => {
@@ -138,27 +164,26 @@ export class AbilityView {
   private drawWell(position: Vec3, now: number) {
     const root = this.effect('wells', () => {
       const group = new Group()
-      const floor = new Mesh(ring, fieldFloor)
-      floor.rotation.x = -Math.PI / 2
-      group.add(floor, new Mesh(ring, fieldEdge), new Mesh(ring, fieldEdge), new Mesh(gem, fieldGem))
-      for (let particle = 0; particle < 7; particle++) group.add(new Mesh(gem, fieldGem))
+      const rings = new InstancedMesh(ring, fieldSweep, 4)
+      rings.frustumCulled = false
+      group.add(rings, new Mesh(gem, fieldGem))
       return group
     })
     root.position.copy(position)
     root.scale.setScalar(pilotAbilities.gravity.radius)
     root.rotation.y = now * 0.00042
-    root.children[1].rotation.set(0, 0, 0.1)
-    root.children[2].rotation.set(0, 1.6, -0.12)
-    root.children[3].scale.setScalar(0.07 + Math.sin(now * 0.009) * 0.016)
-    for (let index = 4; index < root.children.length; index++) {
-      const particle = root.children[index]
-      const phase = (now * 0.00095 + index * 0.31) % 1
-      const turn = now * 0.0013 + index * 1.9
-      const radial = (1 - phase) * 0.9
-      particle.position.set(Math.sin(turn) * radial, (0.19 + Math.sin(index) * 0.26) * radial, Math.cos(turn) * radial)
-      particle.scale.set(0.02, 0.026, 0.05)
-      particle.rotation.y = turn
+    root.children[1].scale.setScalar(0.07 + Math.sin(now * 0.009) * 0.016)
+    const rings = root.children[0] as InstancedMesh
+    const pose = this.wellTransform
+    for (let index = 0; index < 4; index++) {
+      const y = index === 3 ? -0.84 + (now * 0.0014 % 1) * 1.65 : 0
+      pose.position.y = y
+      pose.rotation.set(index === 0 || index === 3 ? -Math.PI / 2 : 0, index === 2 ? 1.6 : 0, index === 1 ? 0.1 : 0)
+      pose.scale.setScalar(Math.sqrt(Math.max(0.05, 1 - y * y)))
+      pose.updateMatrix()
+      rings.setMatrixAt(index, pose.matrix)
     }
+    rings.instanceMatrix.needsUpdate = true
   }
 
   private drawMirror(mirror: MirrorBarrier, now: number) {

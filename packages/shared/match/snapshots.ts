@@ -39,6 +39,7 @@ function buildSnapshots(match: Match, ffa: FfaState): Map<string, MatchSnapshot>
     const { id, ...view } = pilotView(pilot)
     return { id, seat: pilot.seat, ...view }
   })
+  const fractures = match.fractures?.map(part => ({ ...part }))
   const events = match.events.splice(0)
   const snapshots = new Map<string, MatchSnapshot>()
   for (const [id, player] of match.pilots) {
@@ -46,7 +47,7 @@ function buildSnapshots(match: Match, ffa: FfaState): Map<string, MatchSnapshot>
     if (player.brain) continue
     snapshots.set(id, {
       tick: match.tick, ack: player.ack, self: snapshotPilot(player), operators,
-      events: events.filter(({ owner, event }) => owner === id || event.type !== 'hurt' && event.type !== 'hit'), shop,
+      fractures, events: events.filter(({ owner, event }) => owner === id || event.type !== 'hurt' && event.type !== 'hit'), shop,
       ffa, credits: player.progress.credits,
       progression: match.notices.filter(notice => !notice.owner || notice.owner === id).map(notice => notice.event),
     })

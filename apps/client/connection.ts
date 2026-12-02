@@ -1,3 +1,5 @@
+import { syncSalvage } from '../../packages/shared/combat/salvage'
+import { freshFractures, syncFractures } from '../../packages/shared/combat/fracture'
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
 import { isDead, clamp } from '../../packages/shared/combat/rules'
 import { createMatch, disposeMatch, startPracticeBattle, startSolo, stepMatch, type Match } from '../../packages/shared/match/world'
@@ -109,7 +111,7 @@ export class MatchConnection {
   get id() { return this.room?.sessionId ?? 'local' }
   get code() { return this.room?.roomId ?? '' }
 
-  restart(options: SoloOptions, practiceSide?: 'pilot' | 'mech') {
+  restart(options: SoloOptions, practiceSide?: 'pilot' | 'mech', configure?: (match: Match) => void) {
     if (!this.isSolo) return
     this.cancelShops()
     if (this.local) disposeMatch(this.local)
@@ -117,6 +119,7 @@ export class MatchConnection {
     this.local.debugBots = this.debug
     if (practiceSide) startPracticeBattle(this.local, this.id, practiceSide)
     else startSolo(this.local, this.id)
+    configure?.(this.local)
     this.receive(matchSnapshots(this.local).get(this.id)!)
   }
 
@@ -255,7 +258,7 @@ export class MatchConnection {
       if (!local) return
       window.clearTimeout(this.startupTimer)
       const { spawn, yaw } = sluiceSeats[local.seat]
-      this.arena = spawnPilot(createCombatWorld(sluiceSolids), spawn, {
+      this.arena = spawnPilot(createCombatWorld(sluiceSolids, { breakable: 'replicated' }), spawn, {
         id: this.id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, experimentalCombat: snapshot.ffa.experimentalAbilities,
       })
     }
@@ -266,7 +269,9 @@ export class MatchConnection {
     const before = this.arena.movement.position
     const revision = this.arena.state.revision
     const warps = this.arena.abilities.warps
+    syncFractures(this.arena.world, snapshot.fractures ?? freshFractures())
     restorePilot(this.arena, snapshot.self)
+    syncSalvage(this.arena.world, snapshot.tick, false)
     while (this.pending.length && this.pending[0].sequence <= snapshot.ack) this.pending.shift()
     const round = snapshot.ffa
     if ((round.status === 'live' || round.status === 'boss') && !isDead(this.arena.vitals)) {

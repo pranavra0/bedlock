@@ -1,3 +1,4 @@
+import { freshFractures, syncFractures } from '../combat/fracture'
 import { isDead, ticks } from '../combat/rules'
 import { removePilot } from '../combat/world'
 import { type Match, joinMatch } from './world'
@@ -95,6 +96,7 @@ export function checkVotes(match: Match) {
 }
 
 export function beginRound(match: Match, tick = match.tick) {
+  syncFractures(match, freshFractures())
   match.votes.clear()
   match.loot.clear()
   match.structures.clear()

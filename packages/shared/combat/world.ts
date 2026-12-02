@@ -11,6 +11,8 @@ import { createStage, type StageSolid } from '../physics/stage'
 import type { BouncePad, EasyCastTarget, GravityField } from './abilities'
 import type { Vec3 } from '../movement/math'
 import type { SecondaryWeapon } from '../../content/weapons/pilot'
+import { advanceFractures, freshFractures, type FractureState } from './fracture'
+import { syncSalvage, type SalvageRuntime } from './salvage'
 import { combatTuning, type Damage } from './rules'
 
 export interface CombatPolicy {
@@ -36,20 +38,25 @@ export interface CombatWorld {
   readonly structures: Map<string, StructureTarget>
   readonly events: CombatEventRecord[]
   readonly authoritative: boolean
+  readonly mutableTerrain: boolean
+  readonly fractures?: FractureState[]
   tick: number
+  salvage?: SalvageRuntime
   observed: readonly { pad?: BouncePad; field?: GravityField; aimTarget?: EasyCastTarget }[]
 }
 
 export function createCombatWorld(solids: readonly StageSolid[], options: {
   policy?: CombatPolicy
   authoritative?: boolean
+  breakable?: 'owned' | 'replicated'
   targets?: readonly TargetDefinition[]
 } = {}): CombatWorld {
   return {
     policy: options.policy ?? practicePolicy, terrain: createStage(solids), authoritative: options.authoritative ?? false, tick: 0,
     pilots: new Map(), structures: new Map(), events: [],
     dummies: new Map(options.targets?.map(target => [target.id, createDummy(target)])),
-    observed: [],
+    observed: [], mutableTerrain: options.breakable === 'owned',
+    fractures: options.breakable ? freshFractures() : undefined,
   }
 }
 
@@ -79,6 +86,8 @@ export interface CombatTurn { pilot: Pilot; input: ArenaInput & { active?: boole
 export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], active = true, rotate = world.authoritative) {
   world.tick++
   if (!active) return
+  if (world.mutableTerrain && !world.authoritative) advanceFractures(world, world.tick)
+  if (!world.authoritative) syncSalvage(world, world.tick, true)
   stepPracticeTargets(world)
   const ready = turns.filter(({ pilot, input }) => {
     if (input.active === false) clearBufferedInput(pilot)

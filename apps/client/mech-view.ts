@@ -1,4 +1,6 @@
-import { AnimationMixer, Box3, Group, LoopOnce, Vector3, type Scene, type SkinnedMesh } from 'three'
+import { FootPlant } from './character/foot-plant'
+import type { Vec3 } from '../../packages/shared/movement/math'
+import { AnimationMixer, Box3, Group, LoopOnce, MathUtils, Vector3, type Scene, type SkinnedMesh } from 'three'
 import { model, animationClips, fitModel, weaponModel } from './assets/models'
 import type { OperatorState } from '../../packages/shared/match/protocol'
 import { length, flat } from '../../packages/shared/movement/math'
@@ -21,11 +23,22 @@ export class MechView {
   private yaw = 0
   private time = 0
   private reveal = 0
-  private attackUntil = 0
+  private attackFor = 0
+  private readonly feet: FootPlant
+  private readonly baseHeight: number
+  private bank = 0
+  private pitch = 0
+  private grounded = false
+  private fallSpeed = 0
+  private impact = 0
   private gunRecoil = 0
 
   constructor(private readonly scene: Scene) {
     this.body = fitModel(model('mech-george', true), 6.4)
+    this.baseHeight = this.body.position.y
+    this.feet = new FootPlant(this.body, [
+      ['MidLeg.L', 'LowerLeg.L', 'FootBack.L'], ['MidLeg.R', 'LowerLeg.R', 'FootBack.R'],
+    ])
     const katana = model('katana')
     const bounds = new Box3().setFromObject(katana, true)
     const bladeHeight = bounds.max.y - bounds.min.y
@@ -58,7 +71,8 @@ export class MechView {
     this.hide()
   }
 
-  update(operator: Pick<OperatorState, 'position' | 'velocity' | 'aim' | 'health' | 'maxHealth'>, elapsed: number) {
+  update(operator: Pick<OperatorState, 'position' | 'velocity' | 'aim' | 'health' | 'maxHealth' | 'grounded'>,
+    elapsed: number, groundAt?: (position: Vec3) => Vec3 | undefined) {
     this.time += elapsed
     this.root.position.set(operator.position.x, operator.position.y, operator.position.z)
     this.drone.visible = this.root.visible = true
@@ -67,12 +81,25 @@ export class MechView {
     const speed = length(flat(operator.velocity))
     const desired = operator.aim.yaw + Math.PI
     this.yaw += Math.atan2(Math.sin(desired - this.yaw), Math.cos(desired - this.yaw)) * (1 - Math.exp(-elapsed * 7))
-    this.root.rotation.y = this.yaw
-    if (performance.now() >= this.attackUntil) {
+    this.attackFor = Math.max(0, this.attackFor - elapsed)
+    const { velocity, grounded } = operator
+    if (grounded && !this.grounded && this.fallSpeed < -2.5) this.impact = Math.min(0.55, -this.fallSpeed * 0.036)
+    this.fallSpeed = velocity.y
+    this.grounded = grounded
+    this.impact = MathUtils.damp(this.impact, 0, 7, elapsed)
+    const strafe = Math.cos(desired) * velocity.x - Math.sin(desired) * velocity.z
+    this.bank = MathUtils.damp(this.bank, MathUtils.clamp(strafe * 0.012, -0.19, 0.19), 5, elapsed)
+    this.pitch = MathUtils.damp(this.pitch, MathUtils.clamp(velocity.y * 0.013 - this.gunRecoil * 0.28, -0.16, 0.16), 7, elapsed)
+    this.root.rotation.set(this.pitch, this.yaw, this.bank, 'YXZ')
+    if (!this.attackFor) {
       this.play(operator.health <= 0 ? 'Death' : speed > 3.6 ? 'Run' : speed > 0.7 ? 'Walk' : 'Idle')
     }
+    this.feet.restore()
     this.mixer.update(elapsed)
-    this.body.position.y = Math.sin(this.time * 2.2) * (speed < 0.35 ? 0.015 : 0.045)
+    this.body.position.y = this.baseHeight + Math.sin(this.time * 2.2) * (speed < 0.35 ? 0.015 : 0.045) - this.impact
+    if (operator.health > 0 && grounded && groundAt && speed < 2.8 && this.reveal > 0.7) {
+      this.feet.apply(groundAt, operator.position.y, 0.72, this.impact, 1 - MathUtils.smoothstep(speed, 1.1, 2.8))
+    }
     this.droneMixer.update(elapsed)
     const faceX = -Math.sin(operator.aim.yaw)
     const faceZ = -Math.cos(operator.aim.yaw)
@@ -89,14 +116,17 @@ export class MechView {
   event(type: 'shot' | 'melee') {
     if (type === 'shot') this.gunRecoil = 0.2
     else {
-      this.attackUntil = performance.now() + 700
+      this.attackFor = 0.7
       this.play('Punch')
     }
   }
 
   hide() {
     this.drone.visible = this.root.visible = false
-    this.time = this.reveal = this.attackUntil = this.gunRecoil = 0
+    this.feet.restore()
+    this.time = this.reveal = this.attackFor = this.gunRecoil = 0
+    this.bank = this.pitch = this.impact = this.fallSpeed = 0
+    this.grounded = false
   }
 
   dispose() {

@@ -1,3 +1,4 @@
+import { FootPlant } from './character/foot-plant'
 import {
   AnimationClip, AnimationMixer, Box3, BufferAttribute, BufferGeometry, CircleGeometry, Color, ConeGeometry, DataTexture, DoubleSide, Group,
   DynamicDrawUsage, IcosahedronGeometry, InstancedMesh, LoopOnce, MathUtils, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Vector3,
@@ -290,7 +291,11 @@ export class Runner {
   private readonly blade = new Group()
   private readonly bladeCharge = new BladeCharge(this.blade)
   private readonly sheath = new Group()
+  private readonly footPlant = new FootPlant(this.pilot, [['thigh_l', 'calf_l', 'foot_l'], ['thigh_r', 'calf_r', 'foot_r']])
   private readonly feet: Object3D[]
+  private compression = 0
+  private verticalSpeed = 0
+  private impactRecoil = 0
   private readonly head: Object3D
   private readonly spine: Object3D
   private readonly nozzles: Mesh<ConeGeometry, MeshBasicMaterial>[]
@@ -328,10 +333,23 @@ export class Runner {
   private blendFor = 0
   private strideRate = 1
   private weapon?: PilotWeapon
+  private readonly jetClock = { value: 0 }
   private readonly jetMaterial = new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.88,
     depthWrite: false })
 
   constructor(scene: Scene, private readonly companion = true, showBoostClouds = true) {
+    this.jetMaterial.onBeforeCompile = shader => {
+      shader.uniforms.jetTime = this.jetClock
+      shader.vertexShader = 'varying float vJetDistance;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\nvJetDistance = -position.y;')
+      shader.fragmentShader = 'varying float vJetDistance; uniform float jetTime;\n' + shader.fragmentShader.replace(
+        '#include <opaque_fragment>', /* glsl */ `
+          float knot = smoothstep(.38, .82, sin(vJetDistance * 27. - jetTime * 43.));
+          outgoingLight = mix(outgoingLight, vec3(1., .79, .43), knot * (1. - vJetDistance) * .5);
+          diffuseColor.a *= (1. - smoothstep(.58, 1.03, vJetDistance)) * (.79 + knot * .21);
+          #include <opaque_fragment>
+        `)
+    }
     this.head = this.pilot.getObjectByName('Head')!
     this.spine = this.pilot.getObjectByName('spine_01')!
     this.feet = ['foot_l', 'foot_r'].map(name => this.pilot.getObjectByName(name)!)
@@ -419,7 +437,10 @@ export class Runner {
     this.tool.add(weaponModel(id))
   }
 
-  fire() { this.recoil = 0.13 }
+  fire() {
+    this.recoil = 0.13
+    this.impactRecoil = this.weapon === 'launcher' || this.weapon === 'precision' ? 0.12 : 0.046
+  }
 
   melee(heavy: boolean, alternate = this.side) {
     this.gesture = heavy ? 'heavy' : alternate ? 'slashAlt' : 'slash'
@@ -455,6 +476,9 @@ export class Runner {
     this.droneOrbit = 0
     this.dronePlaced = false
     this.droneBounce = this.droneBounceVelocity = 0
+    this.footPlant.restore()
+    this.compression = this.verticalSpeed = this.impactRecoil = 0
+    this.lean.position.y = 0
     this.lean.rotation.set(0, 0, 0, 'YXZ')
     this.bladeCharge.root.visible = false
     this.trail.idle()
@@ -469,6 +493,7 @@ export class Runner {
     const crouching = height === pilotMovement.crouchingHeight
     const landed = grounded && this.grounded === false
     this.time += elapsed
+    this.jetClock.value = this.time
     const strike = swordPose(this.gesture)
     const hold = alive && this.gestureFor > 0 && strike ? Math.min(elapsed, this.hitHold) : 0
     this.hitHold -= hold
@@ -486,12 +511,17 @@ export class Runner {
     const travelTurn = running ? strafe * (reverse ? 0.57 : -0.68) : 0
     const preparing = alive && !plunging && this.gestureFor === 0 ? windup : undefined
     const heavyCharge = preparing?.heavy && preparing.age >= swordTuning.heavyCue
+    if (landed && this.verticalSpeed < -2.8) this.compression = Math.min(0.22, -this.verticalSpeed * 0.0075)
+    this.verticalSpeed = velocity.y
+    this.compression = MathUtils.damp(this.compression, 0, 13, elapsed)
+    this.impactRecoil = MathUtils.damp(this.impactRecoil, 0, 18, elapsed)
+    this.lean.position.y = grounded ? -this.compression : 0
     const motion: Motion = !alive ? 'death' : plunging ? 'plunge'
       : this.gestureFor && this.gesture ? this.gesture
         : preparing ? heavyCharge ? 'heavy' : this.side ? 'slashAlt' : 'slash'
           : grounded ? sliding ? 'slide' : crouching ? 'crouch'
             : landed || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
-            : crouching ? 'tuck' : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air'
+            : crouching || boosting && speed > 23 ? 'tuck' : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air'
     const sword = swordPose(motion)
     if (plunging && this.motion !== 'plunge') this.trailFor = 0.22
     const targetRate = MathUtils.clamp(speed / 4.9, 0.42, 1.65) * (reverse ? -1 : 1)
@@ -504,13 +534,13 @@ export class Runner {
     this.body.position.copy(position)
     this.body.rotation.y = yaw + this.yawOffset
     const localThrustZ = -boost.x * Math.sin(yaw) - boost.z * Math.cos(yaw)
-    const airPitch = !grounded ? MathUtils.clamp(-velocity.y * 0.012 - localThrustZ * 0.08, -0.18, 0.18) : 0
+    const airPitch = !grounded ? MathUtils.clamp(-velocity.y * 0.014 - localThrustZ * 0.14, -0.24, 0.27) : 0
     this.lean.rotation.x = MathUtils.damp(this.lean.rotation.x, alive
       ? plunging ? -0.31 : !grounded ? airPitch + MathUtils.clamp(this.localVelocity.z * 0.006, -0.055, 0.055)
         : MathUtils.clamp(this.localVelocity.z * 0.014, -0.13, 0.13) : 0, 9, elapsed)
     this.lean.rotation.z = MathUtils.damp(this.lean.rotation.z,
-      alive ? MathUtils.clamp(-this.localVelocity.x * (boosting ? 0.026 : 0.013), boosting ? -0.28 : -0.20,
-        boosting ? 0.28 : 0.20) : 0, 10, elapsed)
+      alive ? MathUtils.clamp(-this.localVelocity.x * (boosting ? 0.035 : 0.013), boosting ? -0.42 : -0.20,
+        boosting ? 0.42 : 0.20) : 0, 10, elapsed)
 
     // Procedural aim is applied after mixer sampling and removed before it samples again.
     const aimPitch = alive && !plunging && !sword ? Math.asin(direction.y) : 0
@@ -533,12 +563,17 @@ export class Runner {
           : MathUtils.lerp(sword.follow, sword.end, MathUtils.smoothstep(age, sword.followTime, sword.duration))
       }
     }
+    this.footPlant.restore()
     this.mixer.update(poseElapsed)
     this.headPose.copy(this.head.quaternion)
     this.spinePose.copy(this.spine.quaternion)
     this.posed = true
     this.head.rotateX(MathUtils.clamp(aimPitch * 0.35, -0.28, 0.25))
     this.spine.rotateY(this.hipYaw)
+    if (!sword) this.spine.rotateX(this.impactRecoil)
+    if (alive && groundAt && grounded && speed < 2.5 && !sword) {
+      this.footPlant.apply(groundAt, position.y, 0.32, this.compression, 1 - MathUtils.smoothstep(speed, 0.9, 2.5))
+    }
     this.blade.visible = alive && (Boolean(sword) || motion === 'plunge')
     if (heavyCharge) this.bladeCharge.update(this.time, chargeProgress)
     else this.bladeCharge.root.visible = false

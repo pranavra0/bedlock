@@ -1,3 +1,4 @@
+import type { FractureState } from '../combat/fracture'
 import type { PilotViewState } from '../combat/presentation'
 import type { ArenaInput, CombatEventRecord } from '../combat/combat-input'
 import type { ArenaState } from '../combat/combat-snapshot'
@@ -131,6 +132,7 @@ export interface MatchSnapshot {
   ack: number
   self: ArenaState
   operators: OperatorState[]
+  fractures?: FractureState[]
   events: CombatEventRecord[]
   shop: ShopReply[]
   credits: number

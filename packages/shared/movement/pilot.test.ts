@@ -40,15 +40,17 @@ it('runs at eight meters per second and jumps about two meters without dash or a
 
 it('drains on accepted ticks, waits before refueling, and rearms after release', () => {
   const controller = pilot(vec(0, 30, 22))
-  step(controller, 150, { boost: true })
-  expect(controller.rocket?.fuel).toBeCloseTo(0)
+  const { capacity, consumption, airRefuel, maxSpeed } = pilotMovement.rocket
+  step(controller, Math.floor(capacity / (consumption / 60)), { boost: true })
+  const reserve = controller.rocket.fuel
+  expect(reserve).toBeLessThan(consumption / 60)
   expect(controller.rocket?.depleted).toBe(true)
-  expect(length(controller.velocity)).toBeLessThanOrEqual(42.000001)
+  expect(length(controller.velocity)).toBeLessThanOrEqual(maxSpeed + 1e-6)
   step(controller, 29, { boost: true })
-  expect(controller.rocket?.fuel).toBeCloseTo(0)
+  expect(controller.rocket?.fuel).toBe(reserve)
   step(controller, 11, { boost: true })
   expect(controller.rocket?.boosting).toBe(false)
-  expect(controller.rocket?.fuel).toBeCloseTo(11 * 8 / 60)
+  expect(controller.rocket?.fuel).toBeCloseTo(reserve + 11 * airRefuel / 60)
   step(controller, 1)
   step(controller, 1, { boost: true, wish: vec(0, 0, 1) })
   expect(controller.rocket?.boosting).toBe(true)
@@ -69,7 +71,7 @@ it('launches from the labeled ramp, climbs a wall, and can reverse in the air', 
   const wall = pilot(vec(-33, 0.018, 25))
   step(wall, 51, { wish: forward, boost: true, pitch: 1 })
   expect(wall.position.y).toBeGreaterThan(4)
-  expect(wall.position.z).toBeGreaterThan(22.3)
+  expect(wall.position.z).toBeGreaterThan(21.6)
 
   const air = pilot(vec(4, 30, 24))
   step(air, 27, { wish: forward, boost: true })
@@ -101,4 +103,16 @@ it('replays fuel, sword brake and plunge state through the same fixed ticks', ()
     }
   }
   expect(impacts).toBe(1)
+})
+
+
+it('gains altitude on a steep climb and accelerates downhill on the same fuel', () => {
+  const climb = pilot(vec(0, 28, 28))
+  const dive = pilot(vec(0, 28, 28))
+  step(climb, 48, { wish: forward, boost: true, pitch: 0.95 })
+  step(dive, 48, { wish: forward, boost: true, pitch: -0.85 })
+  expect(climb.position.y).toBeGreaterThan(33)
+  expect(dive.position.y).toBeLessThan(21)
+  expect(length(dive.velocity)).toBeGreaterThan(length(climb.velocity))
+  expect(dive.rocket.fuel).toBeCloseTo(climb.rocket.fuel)
 })

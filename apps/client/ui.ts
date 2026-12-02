@@ -265,7 +265,7 @@ export class Hud {
         ? `${definition.description} · ${a.abilities.stats.acquired[ability] ?? 0} acquired · ${a.abilities.stats.casts[ability] ?? 0} casts`
         : 'Empty ability slot'
       text(icon, definition ? definition.symbol : '·')
-      text(label, definition ? definition.name : 'Empty')
+      text(label, definition?.name ?? 'Empty')
       text(cooldown, charging ? 'CHARGE' : remaining ? (Math.ceil(remaining * 10) / 10).toFixed(1) + 's'
         : (ability === 'meteor' || ability === 'rift') && m.grounded ? 'Air only' : ability ? 'Ready' : '')
     })

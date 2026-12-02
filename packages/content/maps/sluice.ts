@@ -4,6 +4,9 @@ import type { StageSolid } from '../../shared/physics/stage'
 import { block, deck, ramp, road, terrainGrid, viaduct } from './architecture'
 import { routeGraph } from './navigation'
 
+import { sluiceFailures } from './failures'
+import { salvageDock, salvageGantry } from './salvage'
+
 const edgeX = 62
 const edgeZ = 60
 const crest = [0, 0, 0, 0, 0, 0]
@@ -39,7 +42,12 @@ export const sluiceSolids: readonly StageSolid[] = [
     [crest, crest, channel, channel, crest, crest], -9),
 
   // Main transfer span. Piers frame the side banks and leave the channel open.
-  ...viaduct(-0.5, 8.5, -12, 81, 10, [-30.5, 34.5], -5),
+  ...viaduct(-0.5, 8.5, -12, 81, 10, [-30.5, 34.5], -5).slice(1),
+  road(vec(-41, 8.5, -12), vec(-29, 8.5, -12), 10, 1.25),
+  road(vec(-4, 8.5, -12), vec(2, 8.5, -12), 10, 1.25),
+  road(vec(31, 8.5, -12), vec(40, 8.5, -12), 10, 1.25),
+  ...sluiceFailures.map(part => part.intact),
+  ...salvageGantry,
   deck(-48, 8.5, -13, 14, 20),
   deck(48, 8.5, -10.5, 16, 21),
   road(west.south, west.mouth, 12),
@@ -63,7 +71,6 @@ export const sluiceSolids: readonly StageSolid[] = [
   ...intakeGantry,
 
   // Intermittent baffles interrupt fire across the waterline and shield perimeter seats.
-  block(-10, -3.55, -1, 10, 2.9, 1.8, 'wall'),
   block(12, -3.8, -23, 2.4, 2.4, 7, 'ledge'),
   block(-34, 1.7, 33, 11, 3.4, 2.6, 'facade'),
   block(33, 1.3, 41, 2.1, 2.6, 10, 'ledge'),
@@ -118,6 +125,9 @@ const points = {
   eastFlank: vec(41, 0, -32), eastNorth: vec(38, 0, -51), northEast: vec(24, 0, -49),
   westFoot: west.south, westDeck: west.mouth, westRear: west.rear, westNorthFoot: west.north,
   westSpan: vec(-45, 8.5, -12), span: vec(0, 8.5, -12), eastSpan: vec(47, 8.5, -12),
+  westWreckFoot: vec(-5.5, -5, -9), westWreckCrest: vec(-11.5, -0.3, -9),
+  eastWreckApproach: vec(7.5, -5, -5), eastWreckFoot: vec(7.5, -5, -11), eastWreckCrest: vec(21.5, -0.3, -11),
+  salvageDock, salvageNose: vec(0, 0, 5.2), salvageFlank: vec(4.8, -5, 5.2),
   spillEdge: vec(0, 8.5, -7.3),
   eastFoot: east.south, eastDeck: east.mouth, eastRear: east.rear,
   upper: east.upper, gate: vec(46, 15, -40),
@@ -127,33 +137,52 @@ const points = {
   launchFoot: kicker.entry, launchKnee: kicker.knee, launchLip: kicker.lip,
   catchLip: catchDeck.lip, catchSpan: catchDeck.span,
 }
-const { nodes, link } = routeGraph(points)
-export const sluiceNavigation = nodes
 export const sluicePatrol = [points.south, points.channel, points.northBowl, points.westRim,
   points.eastRim, points.northRim, points.span, points.eastSpan, points.filterLip, points.gate]
 
-link('south', 'southRim'); link('southRim', 'southBowl', 'ramp')
-link('southBowl', 'drain'); link('drain', 'channel'); link('channel', 'northBowl'); link('northBowl', 'northRim', 'ramp')
-link('southRim', 'westSouth'); link('southRim', 'toeCrossing'); link('toeCrossing', 'eastSouth')
-link('westSouth', 'westRim'); link('westRim', 'westFlank'); link('westFlank', 'westNorth')
-link('eastSouth', 'eastRim'); link('eastRim', 'eastFlank'); link('eastFlank', 'eastNorth')
-link('westRim', 'westBowl', 'ramp'); link('westBowl', 'channel')
-link('eastRim', 'eastBowl', 'ramp'); link('eastBowl', 'southBowl')
-link('westNorth', 'northTurn'); link('northTurn', 'filterTurn'); link('filterTurn', 'filterFoot')
-link('filterTurn', 'northRim')
-link('northRim', 'northEast'); link('northEast', 'eastNorth')
-link('westSouth', 'westFoot'); link('westNorth', 'westBack'); link('westBack', 'westTurn'); link('westTurn', 'westNorthFoot')
-link('westFoot', 'westDeck', 'ramp'); link('westNorthFoot', 'westRear', 'ramp')
-link('westDeck', 'westSpan'); link('westRear', 'westSpan'); link('westSpan', 'span')
-link('span', 'eastSpan'); link('eastSpan', 'eastDeck'); link('eastSpan', 'eastRear')
-link('eastSouth', 'eastFoot'); link('eastFoot', 'eastDeck', 'ramp')
-link('eastRear', 'upper', 'ramp'); link('upper', 'gate'); link('gate', 'eastNorth', 'drop')
-link('filterFoot', 'filterEntry', 'ramp'); link('filterEntry', 'filterLip')
-link('filterLip', 'filterSpan', 'ramp'); link('filterSpan', 'span')
-link('filterLip', 'northBowl', 'drop'); link('span', 'spillEdge'); link('spillEdge', 'drain', 'drop')
-link('south', 'launchTurn'); link('launchTurn', 'launchQueue'); link('launchQueue', 'launchFoot')
-link('launchFoot', 'launchKnee', 'ramp'); link('launchKnee', 'launchLip', 'ramp')
-link('launchLip', 'catchLip', 'launch'); link('catchLip', 'catchSpan', 'ramp')
-link('catchSpan', 'span'); link('catchSpan', 'eastSpan')
+function navigationFor(mask: number) {
+  const { nodes, link } = routeGraph(points)
+  link('south', 'southRim'); link('southRim', 'southBowl', 'ramp')
+  link('southBowl', 'drain'); link('drain', 'channel'); link('channel', 'northBowl'); link('northBowl', 'northRim', 'ramp')
+  link('southRim', 'westSouth'); link('southRim', 'toeCrossing'); link('toeCrossing', 'eastSouth')
+  link('westSouth', 'westRim'); link('westRim', 'westFlank'); link('westFlank', 'westNorth')
+  link('eastSouth', 'eastRim'); link('eastRim', 'eastFlank'); link('eastFlank', 'eastNorth')
+  link('westRim', 'westBowl', 'ramp'); link('westBowl', 'channel')
+  link('eastRim', 'eastBowl', 'ramp'); link('eastBowl', 'southBowl')
+  link('westNorth', 'northTurn'); link('northTurn', 'filterTurn'); link('filterTurn', 'filterFoot')
+  link('filterTurn', 'northRim')
+  link('northRim', 'northEast'); link('northEast', 'eastNorth')
+  link('westSouth', 'westFoot'); link('westNorth', 'westBack'); link('westBack', 'westTurn'); link('westTurn', 'westNorthFoot')
+  link('westFoot', 'westDeck', 'ramp'); link('westNorthFoot', 'westRear', 'ramp')
+  link('westDeck', 'westSpan'); link('westRear', 'westSpan')
+  link('eastSpan', 'eastDeck'); link('eastSpan', 'eastRear')
+  link('eastSouth', 'eastFoot'); link('eastFoot', 'eastDeck', 'ramp')
+  link('eastRear', 'upper', 'ramp'); link('upper', 'gate'); link('gate', 'eastNorth', 'drop')
+  link('filterFoot', 'filterEntry', 'ramp'); link('filterEntry', 'filterLip')
+  link('filterLip', 'filterSpan', 'ramp'); link('filterSpan', 'span')
+  link('filterLip', 'northBowl', 'drop'); link('span', 'spillEdge'); link('spillEdge', 'drain', 'drop')
+  link('south', 'launchTurn'); link('launchTurn', 'launchQueue'); link('launchQueue', 'launchFoot')
+  link('launchFoot', 'launchKnee', 'ramp'); link('launchKnee', 'launchLip', 'ramp')
+  link('launchLip', 'catchLip', 'launch'); link('catchLip', 'catchSpan', 'ramp')
+
+  if (mask & 1) {
+    link('channel', 'westWreckFoot'); link('westWreckFoot', 'westWreckCrest', 'ramp')
+    link('westWreckFoot', 'northBowl')
+  } else link('westSpan', 'span')
+  if (mask & 2) {
+    link('channel', 'eastWreckFoot'); link('eastWreckFoot', 'eastWreckCrest', 'ramp')
+    link('eastBowl', 'eastWreckApproach'); link('eastWreckApproach', 'eastWreckFoot')
+  } else {
+    link('span', 'eastSpan'); link('catchSpan', 'span'); link('catchSpan', 'eastSpan')
+  }
+  if (mask & 4) {
+    link('southRim', 'salvageDock'); link('salvageDock', 'salvageNose')
+    link('salvageNose', 'salvageFlank', 'drop'); link('salvageFlank', 'southBowl')
+  }
+  return nodes
+}
+
+export const sluiceRouteVariants = Array.from({ length: 8 }, (_, mask) => navigationFor(mask))
+export const sluiceNavigation = sluiceRouteVariants[0]
 
 export const sluiceContains = ({ x, z }: Vec3) => Math.abs(x) < edgeX && Math.abs(z) < edgeZ

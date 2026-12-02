@@ -1,6 +1,7 @@
+import { fractureMask } from '../combat/fracture'
 import { hasClearPath } from '../physics/stage'
 import type { Pilot } from '../combat/combatant'
-import { sluiceNavigation } from '../../content/maps/sluice'
+import { sluiceRouteVariants } from '../../content/maps/sluice'
 import type { Move, NavigationNode } from '../../content/maps/navigation'
 import { flat, length, minus, plus, vec, type Vec3 } from '../movement/math'
 
@@ -35,17 +36,22 @@ export function clearWalk(arena: Pilot, from: Vec3, to: Vec3) {
 function anchors(arena: Pilot, position: Vec3, navigation: readonly NavigationNode[]) {
   return navigation.map((node, index) => ({ index,
     cost: length(flat(minus(node.position, position))) + Math.abs(node.position.y - position.y) * 5 }))
+    .filter(({ index }) => navigation[index].edges.length > 0)
     .sort((a, b) => a.cost - b.cost).slice(0, 12)
     .filter(({ index }) => clearWalk(arena, position, navigation[index].position)).slice(0, 3)
 }
 
+export function routeTopology(arena: Pilot) {
+  return (fractureMask(arena.world) & 3) | (arena.world.salvage?.pose.phase === 'docked' ? 4 : 0)
+}
+
 export function findRoute(arena: Pilot, from: Vec3, to: Vec3): RouteStep[] {
-  const navigation = sluiceNavigation
+  const navigation = sluiceRouteVariants[routeTopology(arena)]
   if (distance(from, to) < 15 && clearWalk(arena, from, to)) return [{ position: to, move: 'run' }]
   const sources = anchors(arena, from, navigation)
   const destinations = anchors(arena, to, navigation)
   const closest = (point: Vec3) => navigation.reduce((best, node, i) =>
-    distance(node.position, point) < distance(navigation[best].position, point) ? i : best, 0)
+    node.edges.length && distance(node.position, point) < distance(navigation[best].position, point) ? i : best, 0)
   if (!sources.length) sources.push({ index: closest(from), cost: 0 })
   const precise = destinations.length > 0
   if (!precise) destinations.push({ index: closest(to), cost: 0 })
