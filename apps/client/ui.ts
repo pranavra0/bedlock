@@ -1,6 +1,6 @@
 import { isDead, seconds } from '../../packages/shared/combat/rules'
 import { abilityRemaining } from '../../packages/shared/combat/casting'
-import { ammoRemaining, currentWeapon, reloadRemaining, showingHeavyWindup, weaponSpread } from '../../packages/shared/combat/weapons'
+import { ammoRemaining, currentWeapon, hasSlideAmmo, reloadRemaining, showingHeavyWindup, weaponSpread } from '../../packages/shared/combat/weapons'
 import { guarding, recovering } from '../../packages/shared/combat/motion'
 import { hasClearPath } from '../../packages/shared/physics/stage'
 import { respawnRemaining, type Pilot } from '../../packages/shared/combat/combatant'
@@ -230,22 +230,23 @@ export class Hud {
     const { movement: m, state: { arsenal } } = a
     const rocket = m.rocket
     const ammo = ammoRemaining(a)
-    const reload = m.sliding ? 0 : reloadRemaining(a)
+    const slideAmmo = hasSlideAmmo(a)
+    const reload = reloadRemaining(a)
     element<HTMLMeterElement>('fuel-fill').value = rocket.fuel
     text(element('pilot-weapon'), pilotWeapons[activeSlot(arsenal).weapon].name + (arsenal.secondary
       ? arsenal.active === 'secondary' ? ' · E Rifle' : ' · E ' + pilotWeapons[arsenal.secondary.weapon].name : ''))
-    text(element('ammo-capacity'), m.sliding ? '' : ' / ' + currentWeapon(a).magazine)
+    text(element('ammo-capacity'), slideAmmo ? '' : ' / ' + currentWeapon(a).magazine)
     this.health.style.scale = (a.vitals.value / a.vitals.max) + ' 1'
     text(this.healthText, `${Math.ceil(a.vitals.value)} / ${a.vitals.max}`)
-    text(this.ammo, m.sliding ? '∞' : String(ammo).padStart(2, '0'))
-    this.ammo.classList.toggle('low', !m.sliding && ammo <= 5)
+    text(this.ammo, slideAmmo ? '∞' : String(ammo).padStart(2, '0'))
+    this.ammo.classList.toggle('low', !slideAmmo && ammo <= 5)
     const mark = a.abilities.mark
     const parry = a.state.guard.readyAt - a.world.tick
     text(this.state, mark ? `KNOCKDOWN · ${(seconds(mark.at - a.world.tick)).toFixed(1)}s · Break line of sight`
       : guarding(a) ? 'Parrying' : a.world.tick < a.state.guard.attackAt ? 'Parry recovery'
       : recovering(a) ? 'Recovering' : a.world.tick < a.state.attackLockUntil ? 'Attack recovery'
       : reload ? 'Reloading · ' + reload.toFixed(1) + ' s'
-      : showingHeavyWindup(a) ? 'Heavy melee charge' : !m.sliding && ammo === 0 ? 'R  Reload'
+      : showingHeavyWindup(a) ? 'Heavy melee charge' : ammo === 0 ? 'R  Reload'
         : rocket.fuel < 10 ? 'Low fuel' : parry > 0 ? `${this.parryKey} Parry · ${seconds(parry).toFixed(1)}s` : '')
     this.reload.hidden = !reload
     this.reload.style.scale = (1 - reload / currentWeapon(a).reload) + ' 1'

@@ -48,7 +48,6 @@ export interface MovementState {
     elapsed: number
     duration: number
     exitVelocity: Vec3
-    slideOnExit: boolean
   }
 }
 

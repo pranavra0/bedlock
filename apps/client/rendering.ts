@@ -5,12 +5,14 @@ import {
 } from 'three'
 import { swordTuning, type PilotWeapon } from '../../packages/content/weapons/pilot'
 import type { Vec3 } from '../../packages/shared/movement/math'
+import { pilotMovement } from '../../packages/shared/movement/pilot'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { CelMaterial } from './environment/materials'
 import { animationClips, model, weaponModel } from './assets/models'
 
 const names = {
-  idle: 'Idle_Loop', run: 'Jog_Fwd_Loop', jump: 'Jump_Start', air: 'Jump_Loop', land: 'Jump_Land', slide: 'Jump_Land',
+  idle: 'Idle_Loop', run: 'Jog_Fwd_Loop', jump: 'Jump_Start', air: 'Jump_Loop', land: 'Jump_Land',
+  crouch: 'Jump_Land', tuck: 'NinjaJump_Idle_Loop', slide: 'Jump_Land',
   slash: 'Sword_Regular_A', slashAlt: 'Sword_Attack', heavy: 'Sword_Attack', plunge: 'Sword_Dash',
   impact: 'Hit_Chest', death: 'Death01',
 }
@@ -24,7 +26,8 @@ const swordPoses = {
   heavy: { load: 0.33, contact: 0.40, follow: 0.56, end: 1.27, followTime: 0.13, duration: 0.48 },
 }
 const swordPose = (motion?: Motion) => motion === 'slash' || motion === 'slashAlt' || motion === 'heavy' ? swordPoses[motion] : undefined
-const pilotRestHeight = 1.77
+const groundedPoseTime = { crouch: 0.27, slide: 0.20 }
+const crouchArm = /^(clavicle|upperarm|lowerarm|hand)_[lr]\.quaternion$/
 const up = new Vector3(0, 1, 0)
 const forward = new Vector3(0, 0, -1)
 const contactShape = new CircleGeometry(0.49, 20)
@@ -355,6 +358,7 @@ export class Runner {
     this.blade.visible = false
 
     const clips = animationClips('pilot')
+    const idleTracks = clips.find(clip => clip.name === names.idle)!.tracks
     // The source character faces +Z. Simulation yaw zero faces -Z.
     this.pilot.rotation.y = Math.PI
     for (const name of Object.keys(names) as Motion[]) {
@@ -363,10 +367,23 @@ export class Runner {
       // with physics positioning. Both aerial clips rotate the pelvis into a
       // horizontal dive; preserve the authored spine and limb pose and let
       // continuous velocity/thrust lean orient the body instead.
-      const clipTracks = ['jump', 'air'].includes(name)
+      let clipTracks = ['jump', 'air'].includes(name)
         ? source.tracks.filter(track => !/pelvis\.position$/i.test(track.name)
           && !/pelvis\.quaternion$/i.test(track.name))
         : source.tracks
+      if (name === 'crouch' || name === 'tuck' || name === 'slide') {
+        clipTracks = clipTracks.map(track => {
+          // Bring the pose into the crouched capsule along the rig's vertical axis.
+          if (track.name === 'pelvis.position') {
+            const lowered = track.clone()
+            for (let z = 2; z < lowered.values.length; z += 3) lowered.values[z] -= name === 'tuck' ? 0.54 : 0.04
+            return lowered
+          }
+          // Keep the resting arm pose for crouch and the landing clip's braced arms for slide.
+          if (name === 'crouch' && crouchArm.test(track.name)) return idleTracks.find(idle => idle.name === track.name) ?? track
+          return track
+        })
+      }
       const clip = new AnimationClip(`${source.name}:${name}`, source.duration, clipTracks)
       const action = this.mixer.clipAction(clip)
       if (oneShots.has(name)) {
@@ -449,6 +466,7 @@ export class Runner {
     groundAt?: (position: Vec3) => Vec3 | undefined) {
     const { grounded, sliding, velocity, boost, plunging, height } = pose
     if (!alive) this.boostTrail?.clear()
+    const crouching = height === pilotMovement.crouchingHeight
     const landed = grounded && this.grounded === false
     this.time += elapsed
     const strike = swordPose(this.gesture)
@@ -471,9 +489,9 @@ export class Runner {
     const motion: Motion = !alive ? 'death' : plunging ? 'plunge'
       : this.gestureFor && this.gesture ? this.gesture
         : preparing ? heavyCharge ? 'heavy' : this.side ? 'slashAlt' : 'slash'
-          : grounded ? sliding ? 'slide'
-            : this.grounded === false || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
-            : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air'
+          : grounded ? sliding ? 'slide' : crouching ? 'crouch'
+            : landed || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
+            : crouching ? 'tuck' : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air'
     const sword = swordPose(motion)
     if (plunging && this.motion !== 'plunge') this.trailFor = 0.22
     const targetRate = MathUtils.clamp(speed / 4.9, 0.42, 1.65) * (reverse ? -1 : 1)
@@ -493,7 +511,6 @@ export class Runner {
     this.lean.rotation.z = MathUtils.damp(this.lean.rotation.z,
       alive ? MathUtils.clamp(-this.localVelocity.x * (boosting ? 0.026 : 0.013), boosting ? -0.28 : -0.20,
         boosting ? 0.28 : 0.20) : 0, 10, elapsed)
-    this.pilot.scale.setScalar(motion === 'slide' ? 1 : height / pilotRestHeight)
 
     // Procedural aim is applied after mixer sampling and removed before it samples again.
     const aimPitch = alive && !plunging && !sword ? Math.asin(direction.y) : 0
@@ -607,8 +624,8 @@ export class Runner {
         if (candidate !== previous && candidate !== action) candidate.stop()
       }
       action.reset().setEffectiveWeight(1).play()
-      if (motion === 'slide') {
-        action.time = 0.13
+      if (motion === 'crouch' || motion === 'slide') {
+        action.time = groundedPoseTime[motion]
         action.paused = true
       }
       if (previous && previous !== action) {

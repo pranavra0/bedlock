@@ -3,6 +3,7 @@ import { stepMovement, type MovementInput } from './locomotion'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { yardBoxes, pilotRangeSpawn } from '../../content/maps/yard'
+import { ramp } from '../../content/maps/architecture'
 import { pilotMovement } from './pilot'
 import { createStage, type StageBox } from '../physics/stage'
 import { FixedClock } from './clock'
@@ -99,7 +100,7 @@ describe('movement playground', () => {
     }
   })
 
-  it('exits a crouch-held mantle into a momentum carrying slide', () => {
+  it('exits a crouch-held mantle without granting slide momentum', () => {
     const ledge: StageBox = { center: vec(0, 0.85, -2), size: vec(4, 1.7, 2.4), tone: 'ledge' }
     const player = setup([floor, ledge])
     advance(player, 1, { ...go, jump: true })
@@ -109,9 +110,11 @@ describe('movement playground', () => {
     for (let tick = 0; player.mode === 'Mantle' && tick < 40; tick++) {
       advance(player, 1, { ...go, crouch: true })
     }
-    expect(player.mode).toBe('Slide')
+    expect(player.mode).toBe('Crouch')
     expect(player.grounded).toBe(true)
-    expect(length(flat(player.velocity))).toBeGreaterThan(player.tuning.slideStartSpeed)
+    expect(length(flat(player.velocity))).toBeLessThan(player.tuning.slideStartSpeed)
+    advance(player, 1, { ...go, crouch: true })
+    expect(player.sliding).toBe(false)
   })
 
   it('restores a mid-mantle snapshot and replays the same movement', () => {
@@ -131,6 +134,88 @@ describe('movement playground', () => {
       stepMovement(replay, { ...idle, ...go, crouch: tick > 5 })
     }
     expect(snapshotMovement(replay)).toEqual(snapshotMovement(player))
+  })
+
+  it('needs existing running momentum for a flat slide and loses it to friction', () => {
+    const player = setup()
+    advance(player, 1, { crouch: true })
+    expect(player.mode).toBe('Crouch')
+    advance(player, 20, { ...go, crouch: true })
+    expect(player.mode).toBe('Crouch')
+    advance(player, 20, go)
+    advance(player, 1, { ...go, crouch: true })
+    expect(player.mode).toBe('Slide')
+
+    let slideTicks = 1
+    while (player.sliding && slideTicks < 60) {
+      const speed = length(player.velocity)
+      advance(player, 1, { wish: vec(1), crouch: true })
+      expect(length(player.velocity)).toBeLessThan(speed)
+      slideTicks++
+    }
+    expect(player.mode).toBe('Crouch')
+    expect(slideTicks).toBeGreaterThan(25)
+    expect(slideTicks).toBeLessThan(55)
+  })
+
+  it('uses the lower entry speed only when carrying momentum downhill', () => {
+    const slope = ramp(vec(0, 10, 15), vec(0, 0, -15), 10)
+    const start = vec(0, 5.03, 0)
+    const downhill = setup([slope], start)
+    expect(downhill.grounded).toBe(true)
+    advance(downhill, 1, { crouch: true })
+    expect(downhill.mode).toBe('Crouch')
+    advance(downhill, 10, { ...go, crouch: true })
+    expect(downhill.mode).toBe('Crouch')
+
+    const uphill = setup([slope], start)
+    for (const [player, direction] of [[downhill, -1], [uphill, 1]] as const) {
+      player.velocity = vec(0, direction * 1.9, direction * 5.7)
+      advance(player, 1, { crouch: true })
+    }
+    expect(downhill.mode).toBe('Slide')
+    expect(uphill.mode).toBe('Crouch')
+    downhill.velocity = vec(0, -1, -3)
+    advance(downhill, 1, { crouch: true })
+    expect(downhill.mode).toBe('Crouch')
+  })
+
+  it('keeps crouch airborne and enters a slide only when landing with momentum', () => {
+    const player = setup()
+    advance(player, 30, { ...go, boost: true })
+    expect(player.grounded).toBe(false)
+    let framesInAir = 0
+    while (!player.grounded && framesInAir < 100) {
+      advance(player, 1, { ...go, crouch: true })
+      expect(player.height).toBe(player.tuning.crouchingHeight)
+      if (!player.grounded) expect(player.sliding).toBe(false)
+      framesInAir++
+    }
+    expect(player.mode).toBe('Slide')
+    expect(length(flat(player.velocity))).toBeGreaterThan(player.tuning.runSpeed)
+    advance(player, 45, { crouch: true })
+    expect(player.sliding).toBe(true)
+    advance(player, 1)
+    expect(player.sliding).toBe(false)
+
+    const falling = setup([floor], vec(0, 0.35, 0))
+    advance(falling, 25, { crouch: true })
+    expect(falling.mode).toBe('Crouch')
+  })
+
+  it('ends a slide after leaving a ledge or jumping', () => {
+    const platform: StageBox = { center: vec(0, -0.5, 0), size: vec(10, 1, 6), tone: 'floor' }
+    for (const jump of [false, true]) {
+      const player = setup([platform])
+      advance(player, 20, go)
+      advance(player, 1, { ...go, crouch: true })
+      expect(player.sliding).toBe(true)
+      advance(player, 1, { ...go, crouch: true, jump })
+      for (let tick = 0; player.grounded && tick < 30; tick++) advance(player, 1, { ...go, crouch: true })
+      expect(player.grounded).toBe(false)
+      expect(player.sliding).toBe(false)
+      expect(player.height).toBe(player.tuning.crouchingHeight)
+    }
   })
 
   it('stays crouched under a low ceiling, then stands after clearing it', () => {
