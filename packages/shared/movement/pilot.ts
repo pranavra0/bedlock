@@ -55,7 +55,7 @@ export const pilotMovement = {
     plungeSteerAcceleration: 100,
     plungeSeconds: 1.9,
     recoverySeconds: 0.18,
-    slide: false,
+    slide: true,
     mantle: false,
     wallJump: false,
   },

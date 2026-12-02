@@ -129,6 +129,7 @@ export function impulseMovement(motor: MovementMotor, velocity: Vec3) {
   motor.velocity = plus(motor.velocity, velocity)
   if (velocity.y > 0) {
     motor.grounded = false
+    motor.sliding = false
     motor.coyoteTime = 0
   }
 }

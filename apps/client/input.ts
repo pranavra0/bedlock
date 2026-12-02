@@ -12,7 +12,7 @@ const abilityKeys = ['Digit1', 'Digit2', 'Digit3', 'Digit4']
 const shortcutKeys = new Set(['Tab', 'KeyE', 'KeyM', 'KeyV', ...abilityKeys, 'BracketLeft', 'BracketRight', 'F2', 'F3', 'F4'])
 
 const movementKeys = new Set([
-  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight',
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight',
 ])
 
 export class Input {
@@ -177,7 +177,7 @@ export class Input {
       jump: this.jump,
       jumpHeld: this.keys.has('Space'),
       boost: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
-      crouch: false,
+      crouch: this.keys.has('ControlLeft') || this.keys.has('ControlRight'),
     }
     this.jump = false
     return input

@@ -32,10 +32,11 @@ const button = {
   active: 1 << 0, jump: 1 << 1, jumpHeld: 1 << 2, ads: 1 << 3, fire: 1 << 4,
   reload: 1 << 5, melee: 1 << 6, meleePressed: 1 << 7, boost: 1 << 8,
   switchWeapon: 1 << 9, dropWeapon: 1 << 10, parryPressed: 1 << 11,
-  replaceAbility: 1 << 12, abilitySlot: 1 << 13,
+  replaceAbility: 1 << 12, abilitySlot: 1 << 13, crouch: 1 << 16,
 }
 const abilitySlotShift = 14
-const maxButtons = (1 << 16) - 1
+const abilitySlotMask = 0b11
+const maxButtons = (1 << 17) - 1
 
 export function encodeInput(sequence: number, viewTick: number, input: ArenaInput, active: boolean, revision: number): InputCommand {
   const { movement, combat, aim } = input
@@ -44,7 +45,7 @@ export function encodeInput(sequence: number, viewTick: number, input: ArenaInpu
     buttons = button.active
     const flags = { ...movement, ...combat, ads: aim.ads }
     for (const key of ['jump', 'jumpHeld', 'ads', 'fire', 'reload', 'melee', 'meleePressed',
-      'boost', 'switchWeapon', 'dropWeapon', 'parryPressed', 'replaceAbility'] as const) {
+      'boost', 'crouch', 'switchWeapon', 'dropWeapon', 'parryPressed', 'replaceAbility'] as const) {
       if (flags[key]) buttons |= button[key]
     }
     if (isAbilitySlot(combat.abilitySlot)) buttons |= button.abilitySlot | (combat.abilitySlot << abilitySlotShift)
@@ -89,13 +90,13 @@ export function decodeInput(command: InputCommand, hold = false): ArenaInput & {
     movement: {
       wish: active ? vec(command.moveX, 0, command.moveZ) : vec(),
       facing: facingOf(command.yaw), jump: edge(button.jump), jumpHeld: pressed(button.jumpHeld),
-      crouch: false, boost: pressed(button.boost),
+      crouch: pressed(button.crouch), boost: pressed(button.boost),
     },
     combat: {
       fire: edge(button.fire), reload: edge(button.reload), melee: pressed(button.melee),
       meleePressed: edge(button.meleePressed), switchWeapon: edge(button.switchWeapon), dropWeapon: edge(button.dropWeapon),
       parryPressed: edge(button.parryPressed), replaceAbility: edge(button.replaceAbility),
-      abilitySlot: edge(button.abilitySlot) ? command.buttons >> abilitySlotShift : undefined,
+      abilitySlot: edge(button.abilitySlot) ? (command.buttons >> abilitySlotShift) & abilitySlotMask : undefined,
       abilityTarget: edge(button.abilitySlot) ? command.abilityTarget : undefined,
       abilityAim: edge(button.abilitySlot) ? command.abilityAim : undefined,
       expectedAbility: edge(button.abilitySlot) ? command.expectedAbility : undefined,

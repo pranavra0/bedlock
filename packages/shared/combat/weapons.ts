@@ -231,8 +231,10 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
 export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: PilotCombatState) {
   const point = chestPoint(entity)
   const now = entity.world.tick
+  const sliding = entity.movement.sliding
   let slot = activeSlot(arsenal)
-  if (slot.reloadAt && now >= slot.reloadAt) {
+  if (sliding) slot.reloadAt = 0
+  else if (slot.reloadAt && now >= slot.reloadAt) {
     slot.ammo = pilotWeapons[slot.weapon].magazine
     slot.reloadAt = 0
     emitCombat(entity, { type: 'reload', phase: 'finish', point })
@@ -251,12 +253,12 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: P
   if (input.fire) entity.state.fireBufferedUntil = now + ticks(0.08)
   const firing = !attacksBlocked(entity) && entity.state.fireBufferedUntil >= now
   const weapon = pilotWeapons[slot.weapon]
-  if ((input.reload || firing && !slot.ammo && now >= slot.fireAt) && slot.ammo < weapon.magazine && !slot.reloadAt) {
+  if (!sliding && (input.reload || firing && !slot.ammo && now >= slot.fireAt) && slot.ammo < weapon.magazine && !slot.reloadAt) {
     slot.reloadAt = now + ticks(weapon.reload)
     emitCombat(entity, { type: 'reload', phase: 'start', point })
   }
-  if (firing && slot.ammo > 0 && !slot.reloadAt && now >= slot.fireAt && now >= arsenal.switchUntil) {
-    slot.ammo--
+  if (firing && (sliding || slot.ammo > 0 && !slot.reloadAt) && now >= slot.fireAt && now >= arsenal.switchUntil) {
+    if (!sliding) slot.ammo--
     slot.fireAt = now + ticks(1 / weapon.rate)
     entity.state.fireAt = slot.fireAt
     entity.state.fireBufferedUntil = 0

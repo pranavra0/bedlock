@@ -10,7 +10,7 @@ import { CelMaterial } from './environment/materials'
 import { animationClips, model, weaponModel } from './assets/models'
 
 const names = {
-  idle: 'Idle_Loop', run: 'Jog_Fwd_Loop', jump: 'Jump_Start', air: 'Jump_Loop', land: 'Jump_Land',
+  idle: 'Idle_Loop', run: 'Jog_Fwd_Loop', jump: 'Jump_Start', air: 'Jump_Loop', land: 'Jump_Land', slide: 'Jump_Land',
   slash: 'Sword_Regular_A', slashAlt: 'Sword_Attack', heavy: 'Sword_Attack', plunge: 'Sword_Dash',
   impact: 'Hit_Chest', death: 'Death01',
 }
@@ -114,6 +114,7 @@ interface Pose {
   height: number
   velocity: Vec3
   grounded: boolean
+  sliding?: boolean
   boost: Vec3
   plunging: boolean
 }
@@ -324,7 +325,6 @@ export class Runner {
   private blendFor = 0
   private strideRate = 1
   private weapon?: PilotWeapon
-  private lastHeight = 0
   private readonly jetMaterial = new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.88,
     depthWrite: false })
 
@@ -432,7 +432,7 @@ export class Runner {
     this.mixer.stopAllAction()
     this.motion = this.gesture = undefined
     this.grounded = undefined
-    this.hitHold = this.gestureFor = this.blendFor = this.trailFor = this.recoil = this.reloadPose = this.yawOffset = this.hipYaw = this.lastHeight = 0
+    this.hitHold = this.gestureFor = this.blendFor = this.trailFor = this.recoil = this.reloadPose = this.yawOffset = this.hipYaw = 0
     this.posed = false
     this.alive = true
     this.droneOrbit = 0
@@ -447,7 +447,7 @@ export class Runner {
   update(position: Vec3, pose: Pose, yaw: number, direction: Vec3, elapsed: number, alive: boolean,
     reloading: boolean, windup?: { age: number; heavy: boolean }, ground?: Vec3, aiming = false,
     groundAt?: (position: Vec3) => Vec3 | undefined) {
-    const { grounded, velocity, boost, plunging, height } = pose
+    const { grounded, sliding, velocity, boost, plunging, height } = pose
     if (!alive) this.boostTrail?.clear()
     const landed = grounded && this.grounded === false
     this.time += elapsed
@@ -471,7 +471,8 @@ export class Runner {
     const motion: Motion = !alive ? 'death' : plunging ? 'plunge'
       : this.gestureFor && this.gesture ? this.gesture
         : preparing ? heavyCharge ? 'heavy' : this.side ? 'slashAlt' : 'slash'
-          : grounded ? this.grounded === false || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
+          : grounded ? sliding ? 'slide'
+            : this.grounded === false || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
             : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air'
     const sword = swordPose(motion)
     if (plunging && this.motion !== 'plunge') this.trailFor = 0.22
@@ -492,10 +493,7 @@ export class Runner {
     this.lean.rotation.z = MathUtils.damp(this.lean.rotation.z,
       alive ? MathUtils.clamp(-this.localVelocity.x * (boosting ? 0.026 : 0.013), boosting ? -0.28 : -0.20,
         boosting ? 0.28 : 0.20) : 0, 10, elapsed)
-    if (height !== this.lastHeight) {
-      this.pilot.scale.setScalar(height / pilotRestHeight)
-      this.lastHeight = height
-    }
+    this.pilot.scale.setScalar(motion === 'slide' ? 1 : height / pilotRestHeight)
 
     // Procedural aim is applied after mixer sampling and removed before it samples again.
     const aimPitch = alive && !plunging && !sword ? Math.asin(direction.y) : 0
@@ -609,6 +607,10 @@ export class Runner {
         if (candidate !== previous && candidate !== action) candidate.stop()
       }
       action.reset().setEffectiveWeight(1).play()
+      if (motion === 'slide') {
+        action.time = 0.13
+        action.paused = true
+      }
       if (previous && previous !== action) {
         previous.fadeOut(fade)
         action.fadeIn(fade)

@@ -229,24 +229,26 @@ export class Hud {
     const a = this.arena
     const { movement: m, state: { arsenal } } = a
     const rocket = m.rocket
+    const ammo = ammoRemaining(a)
+    const reload = m.sliding ? 0 : reloadRemaining(a)
     element<HTMLMeterElement>('fuel-fill').value = rocket.fuel
     text(element('pilot-weapon'), pilotWeapons[activeSlot(arsenal).weapon].name + (arsenal.secondary
       ? arsenal.active === 'secondary' ? ' · E Rifle' : ' · E ' + pilotWeapons[arsenal.secondary.weapon].name : ''))
-    text(element('ammo-capacity'), ' / ' + currentWeapon(a).magazine)
+    text(element('ammo-capacity'), m.sliding ? '' : ' / ' + currentWeapon(a).magazine)
     this.health.style.scale = (a.vitals.value / a.vitals.max) + ' 1'
     text(this.healthText, `${Math.ceil(a.vitals.value)} / ${a.vitals.max}`)
-    text(this.ammo, String(ammoRemaining(a)).padStart(2, '0'))
-    this.ammo.classList.toggle('low', ammoRemaining(a) <= 5)
+    text(this.ammo, m.sliding ? '∞' : String(ammo).padStart(2, '0'))
+    this.ammo.classList.toggle('low', !m.sliding && ammo <= 5)
     const mark = a.abilities.mark
     const parry = a.state.guard.readyAt - a.world.tick
     text(this.state, mark ? `KNOCKDOWN · ${(seconds(mark.at - a.world.tick)).toFixed(1)}s · Break line of sight`
       : guarding(a) ? 'Parrying' : a.world.tick < a.state.guard.attackAt ? 'Parry recovery'
       : recovering(a) ? 'Recovering' : a.world.tick < a.state.attackLockUntil ? 'Attack recovery'
-      : reloadRemaining(a) ? 'Reloading · ' + reloadRemaining(a).toFixed(1) + ' s'
-      : showingHeavyWindup(a) ? 'Heavy melee charge' : ammoRemaining(a) === 0 ? 'R  Reload'
+      : reload ? 'Reloading · ' + reload.toFixed(1) + ' s'
+      : showingHeavyWindup(a) ? 'Heavy melee charge' : !m.sliding && ammo === 0 ? 'R  Reload'
         : rocket.fuel < 10 ? 'Low fuel' : parry > 0 ? `${this.parryKey} Parry · ${seconds(parry).toFixed(1)}s` : '')
-    this.reload.hidden = !reloadRemaining(a)
-    this.reload.style.scale = (1 - reloadRemaining(a) / currentWeapon(a).reload) + ' 1'
+    this.reload.hidden = !reload
+    this.reload.style.scale = (1 - reload / currentWeapon(a).reload) + ' 1'
     text(element('stats-kills'), String(a.state.kills))
     text(element('stats-deaths'), String(a.state.deaths))
     this.slots.forEach(({ card, icon, label, cooldown }, index) => {

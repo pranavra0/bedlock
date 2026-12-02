@@ -16,6 +16,7 @@ export interface PilotViewState {
   velocity: Vec3
   height: number
   grounded: boolean
+  sliding?: boolean
   aim: AimInput
   meleeWindup?: { from: number; heavy: boolean }
   reloading: boolean
@@ -52,6 +53,7 @@ export function pilotView(arena: Pilot): PilotViewState {
   return {
     id: arena.id, position: arena.movement.position, velocity: arena.movement.velocity,
     height: arena.movement.height, grounded: arena.movement.grounded,
+    ...(arena.movement.sliding && { sliding: true }),
     aim: arena.state.aim, meleeWindup, reloading: reloadRemaining(arena) > 0,
     boost: arena.movement.rocket.direction, plunging: arena.movement.rocket.plunge > 0,
     health: arena.vitals.value, maxHealth: arena.vitals.max, revision: arena.state.revision,

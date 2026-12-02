@@ -35,10 +35,11 @@ function trace() {
 
 function command(tick: number): ArenaInput {
   const cycle = tick % 180
+  // These traces capture gameplay before crouch input was enabled.
   return {
     aim: { yaw: Math.sin(tick / 85) * 0.6, pitch: -0.1, ads: cycle < 90, shoulder: cycle < 100 ? 1 : -1 },
     movement: { wish: vec(0, 0, cycle < 140 ? -1 : 1), facing: vec(0, 0, -1),
-      jump: cycle === 22, jumpHeld: cycle >= 22 && cycle < 32, boost: cycle >= 32 && cycle < 64, crouch: cycle > 140 },
+      jump: cycle === 22, jumpHeld: cycle >= 22 && cycle < 32, boost: cycle >= 32 && cycle < 64, crouch: false },
     combat: { fire: cycle < 105, reload: cycle === 121, melee: cycle >= 104 && cycle < 133,
       meleePressed: cycle === 104, parryPressed: cycle === 146, switchWeapon: cycle === 72,
       abilitySlot: cycle === 35 ? 0 : cycle === 92 ? 1 : cycle === 156 ? 2 : undefined },

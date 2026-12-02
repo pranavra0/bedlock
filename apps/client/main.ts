@@ -162,18 +162,44 @@ async function start() {
   const availableSpectators = () => connection?.operators.filter(player => player.id !== arena.id && player.health > 0)
     .sort((a, b) => a.seat - b.seat) ?? []
 
+  const keyboard = window.top === window ? (navigator as Navigator & {
+    keyboard?: { lock(keys: string[]): Promise<void>; unlock(): void }
+  }).keyboard : undefined
+  let capturePending = false
+  let ownsFullscreen = false
+  let forwardKeyLocked = false
+
+  function confirmLeave(event: BeforeUnloadEvent) {
+    if (document.pointerLockElement !== canvas) return
+    event.preventDefault()
+    event.returnValue = 'Gameplay in progress'
+  }
+
+  function releaseFullscreen() {
+    if (!ownsFullscreen) return
+    ownsFullscreen = false
+    if (document.fullscreenElement === document.documentElement) void document.exitFullscreen().catch(() => {})
+  }
+
   const input = new Input(canvas, locked => {
     clock.reset()
     previous.copy(current)
     skipElapsed = true
     if (!connection || connection.isSolo) clearBufferedInput(arena)
     if (locked) {
+      if (!forwardKeyLocked) window.addEventListener('beforeunload', confirmLeave)
       entered = true
       play.blur()
       message.hidden = true
-    } else if (entered && !isDead(arena.vitals) && priorStatus !== 'finished') {
-      text(playLabel, 'Resume')
-      if (!play.hidden) play.focus()
+    } else {
+      window.removeEventListener('beforeunload', confirmLeave)
+      if (forwardKeyLocked) keyboard?.unlock()
+      forwardKeyLocked = false
+      releaseFullscreen()
+      if (entered && !isDead(arena.vitals) && priorStatus !== 'finished') {
+        text(playLabel, 'Resume')
+        if (!play.hidden) play.focus()
+      }
     }
     hud.showScore(false)
   }, code => {
@@ -209,15 +235,35 @@ async function start() {
     clearBufferedInput(arena)
     if (input.locked) document.exitPointerLock()
   })
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && document.pointerLockElement === canvas) document.exitPointerLock()
+  })
 
   async function lock() {
-    if (input.locked) return
+    if (input.locked || capturePending) return
     audio.resume()
+    capturePending = true
     try {
-      await canvas.requestPointerLock()
+      // Fullscreen consumes the click activation, so request pointer lock first.
+      const pointer = canvas.requestPointerLock()
+      const fullscreen = keyboard?.lock && document.fullscreenEnabled && !document.fullscreenElement
+        ? document.documentElement.requestFullscreen().then(() => { ownsFullscreen = true }, () => {})
+        : undefined
+      const [pointerResult] = await Promise.allSettled([pointer, fullscreen])
+      if (pointerResult.status === 'rejected') throw pointerResult.reason
+      if (keyboard?.lock && document.fullscreenElement && document.pointerLockElement === canvas) {
+        const captured = await keyboard.lock(['KeyW']).then(() => true, () => false)
+        if (captured && document.pointerLockElement === canvas && document.fullscreenElement) {
+          forwardKeyLocked = true
+          window.removeEventListener('beforeunload', confirmLeave)
+        } else if (captured) keyboard.unlock()
+      }
     } catch {
       message.hidden = false
       message.textContent = 'Pointer lock unavailable. Click to retry.'
+    } finally {
+      capturePending = false
+      if (document.pointerLockElement !== canvas) releaseFullscreen()
     }
   }
 

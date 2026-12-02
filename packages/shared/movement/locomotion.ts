@@ -101,7 +101,10 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     advanceMantle(motor, before, input)
     return
   }
-  updateCrouch(motor, tuning.slide && input.crouch)
+  const crouching = tuning.slide && input.crouch
+  const canSlide = crouching && !diving && rocket.recovery === 0
+  updateCrouch(motor, crouching)
+  motor.sliding = canSlide && shouldSlide(motor, input.wish)
   if (!diving && rocket.recovery === 0 && motor.jumpBuffer > 0) {
     if (motor.coyoteTime > 0) jumpWithSpeed(motor, motor.tuning.jumpHeight, 'Jump')
     else if (tuning.wallJump) tryWallJump(motor, input)
@@ -109,7 +112,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
 
   if (!input.boost) rocket.depleted = false
   const fuelPerTick = tuning.consumption * TICK
-  rocket.boosting = Boolean(input.boost && thrustScale > 0 && !rocket.depleted && !diving && rocket.recovery === 0
+  rocket.boosting = Boolean(input.boost && thrustScale > 0 && !motor.sliding && !rocket.depleted && !diving && rocket.recovery === 0
     && rocket.fuel + 1e-8 >= fuelPerTick)
   rocket.direction = vec()
   const hasWish = length(input.wish) > 0
@@ -161,6 +164,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
   const travel = scale(motor.velocity, TICK)
   slideAgainstTerrain(motor, lunge ? plus(travel, lunge) : travel, motor.grounded, motor.grounded || motor.velocity.y <= 0, allowWallRebound)
   capSpeed(motor, tuning.maxSpeed)
+  motor.sliding = canSlide && !rocket.boosting && shouldSlide(motor, input.wish)
   if (!motor.grounded && motor.coyoteTime > 0 && motor.velocity.y > 0 && rocket.boosting) motor.airMode = 'Launch'
   if (diving) {
     rocket.plunge = Math.max(0, rocket.plunge - TICK)
@@ -215,8 +219,6 @@ function validatedInput(input: MovementInput): MovementInput {
 
 function updateCrouch(motor: MovementMotor, held: boolean) {
   const t = motor.tuning
-  const speed = length(flat(motor.velocity))
-  motor.sliding = held && motor.grounded && speed >= (motor.sliding ? t.slideEndSpeed : t.slideStartSpeed)
   if (held) {
     setHeight(motor, t.crouchingHeight)
   } else if (motor.height !== t.standingHeight) {
@@ -224,6 +226,18 @@ function updateCrouch(motor: MovementMotor, held: boolean) {
     const hit = sweepTerrain(motor, motorCenter(motor), up, motor.physics.crouching, 2 * rise, t.collisionMargin)
     if (!hit) setHeight(motor, t.standingHeight)
   }
+}
+
+function shouldSlide(motor: MovementMotor, wish: Vec3) {
+  if (!motor.grounded) return false
+  const t = motor.tuning
+  const carried = reject(motor.velocity, motor.surfaceNormal)
+  const speed = length(carried)
+  if (speed >= (motor.sliding ? t.slideEndSpeed : t.slideStartSpeed)) return true
+
+  const downhill = reject(down, motor.surfaceNormal)
+  const heading = speed > 0.2 ? carried : length(wish) > 0 ? reject(wish, motor.surfaceNormal) : downhill
+  return dot(unit(heading), downhill) * t.gravity > t.slideFriction
 }
 
 function accelerateOnGround(motor: MovementMotor, wish: Vec3, steering = 1) {
@@ -234,7 +248,7 @@ function accelerateOnGround(motor: MovementMotor, wish: Vec3, steering = 1) {
     const downhill = scale(reject(down, motor.surfaceNormal), t.gravity * TICK)
     const speed = Math.max(0, length(carried) - t.slideFriction * TICK)
     // Steering rotates the carried velocity and cannot add speed on flat ground.
-    const steered = unit(plus(scale(unit(carried), speed), scale(tangent, t.slideSteer * TICK)))
+    const steered = unit(plus(scale(unit(carried), speed), scale(tangent, t.slideSteer * steering * TICK)))
     motor.velocity = plus(scale(steered, speed), downhill)
     return
   }
