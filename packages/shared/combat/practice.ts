@@ -1,13 +1,12 @@
 import { clamp, isDead, combatTuning as t, ticks, createVitals, resetVitals, type Vitals } from './rules'
 import type { CombatWorld } from './world'
 import { type Pilot, clearAbilityEffects, respawn, chestPoint, emitCombat } from './combatant'
-import { canParry, parrySuccess } from './weapons'
+import { canParry, deflectMelee } from './weapons'
 import { swordTuning } from '../../content/weapons/pilot'
 import { type Ability, isAbilitySlot } from '../../content/abilities/pilot'
 import { freshCastStats, type EasyCastTarget, type KnockdownMark } from './abilities'
 import { dot, minus, length, plus, scale, unit, flat, vec, type Vec3 } from '../movement/math'
 import { distanceToTerrain, hasClearPath, cut, terrainQueries, upright } from '../physics/stage'
-import { parryTuning } from './recovery'
 import { receiveImpulse } from './motion'
 import { applyDamage } from './damage'
 import RAPIER from '@dimforge/rapier3d-compat'
@@ -110,11 +109,7 @@ function sparringLunge(entity: Pilot, target: Dummy, chest: Vec3, delta: Vec3) {
     || dot(direction, unit(offset)) < Math.cos(swordTuning.halfArc) || !hasClearPath(terrain, origin, chest)) return
   finish()
   if (canParry(entity)) {
-    parrySuccess(entity)
-    target.readyAt = tick + ticks(parryTuning.attackerLockout)
-    const away = unit(plus(unit(flat(minus(origin, chest))), vec(0, 0.23)))
-    pushDummy(target, scale(away, parryTuning.heavyShove))
-    emitCombat(entity, { type: 'parry', point: chest, source: entity.id, attacker: target.id, heavy: true, direction: away })
+    deflectMelee(target, entity, origin, chest, true)
     return
   }
   applyDamage(entity, { source: target.id, target: entity.id, amount: swordTuning.heavyDamage,

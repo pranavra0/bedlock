@@ -10,15 +10,16 @@ import type { MatchSnapshot, OperatorState } from './protocol'
 import { snapshotPilot } from '../combat/combat-snapshot'
 
 export function matchSnapshots(match: Match) {
+  const { heat, volleyAt, boostAt, closeAt } = match.mechAttacks
   const ffa: FfaState = {
     round: match.round, status: match.status,
     remaining: match.status === 'lobby' ? 0 : seconds(match.endAt - match.tick),
     ready: [...match.votes], candidate: match.candidate, ranking: ranking(match),
     bossHealth: match.bossHealth, bossMaxHealth: match.bossMaxHealth, bossDamage: { ...match.bossDamage },
-    mechHeat: match.mechHeat,
-    mechVolleyReady: Math.max(0, (match.volleyAt - match.tick) / 60),
-    mechBoostReady: Math.max(0, (match.boostAt - match.tick) / 60),
-    mechCloseReady: Math.max(0, (match.closeAt - match.tick) / 60),
+    mechHeat: heat,
+    mechVolleyReady: Math.max(0, (volleyAt - match.tick) / 60),
+    mechBoostReady: Math.max(0, (boostAt - match.tick) / 60),
+    mechCloseReady: Math.max(0, (closeAt - match.tick) / 60),
     ...(match.bossResult && { result: match.bossResult }),
     experimentalAbilities: match.solo?.experimentalAbilities,
     pickups: [...match.loot.values()].map(({ expires: _expires, owner: _owner, lockedUntil: _lock, ...pickup }) => pickup),

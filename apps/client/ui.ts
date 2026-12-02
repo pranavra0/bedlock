@@ -22,6 +22,20 @@ export const text = (node: HTMLElement, value: string) => {
   if (node.textContent !== value) node.textContent = value
 }
 
+export function slotChoices(id: string, choices: readonly (readonly [string, string])[], change: (slot: number, value: string) => void) {
+  const container = element(id)
+  return Array.from({ length: abilitySlotCount }, (_, slot) => {
+    const label = document.createElement('label')
+    label.textContent = `Slot ${slot + 1}`
+    const select = document.createElement('select')
+    for (const [name, value] of choices) select.add(new Option(name, value))
+    select.onchange = () => change(slot, select.value)
+    label.append(select)
+    container.append(label)
+    return select
+  })
+}
+
 export class Hud {
   private readonly reticle = element('reticle')
   private readonly scope = element('sniper-scope')

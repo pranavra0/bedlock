@@ -11,7 +11,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { Vector3 } from 'three'
 import { sluicePracticeStarts, sluiceRangeSpawn, sluiceRangeTargets, sluiceSolids } from '../../packages/content/maps/sluice'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
-import { abilityIds, abilitySlotCount, isAbility, pilotAbilities } from '../../packages/content/abilities/pilot'
+import { abilityIds, isAbility, pilotAbilities } from '../../packages/content/abilities/pilot'
 import { facingOf } from '../../packages/shared/combat/aim'
 import { activeSlot } from '../../packages/shared/combat/pilot'
 import { botDifficulties, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
@@ -34,7 +34,7 @@ import { pilotName } from './pilots'
 import { PilotView } from './pilot-view'
 import { OpponentViews } from './opponent-view'
 import { knockdownCandidate, MatchConnection, type EventPhase } from './connection'
-import { botTable, DeathShop, element, Hud, text } from './ui'
+import { botTable, DeathShop, element, Hud, slotChoices, text } from './ui'
 import './style.css'
 
 const canvas = element<HTMLCanvasElement>('view')
@@ -83,22 +83,16 @@ async function start() {
   const practiceSide = element<HTMLSelectElement>('practice-side')
   const practiceWeapon = element<HTMLSelectElement>('practice-secondary')
   for (const id of secondaryWeapons) practiceWeapon.add(new Option(pilotWeapons[id].name, id))
-  const practiceAbilities = Array.from({ length: abilitySlotCount }, (_, slot) => {
-    const label = document.createElement('label')
-    label.textContent = `Slot ${slot + 1}`
-    const select = document.createElement('select')
-    select.add(new Option('Empty', ''))
-    for (const ability of abilityIds) select.add(new Option(pilotAbilities[ability].name, ability))
-    select.onchange = () => {
+  const practiceAbilities = slotChoices('practice-abilities',
+    [['Empty', ''], ...abilityIds.map(id => [pilotAbilities[id].name, id] as const)], (slot, value) => {
       if (!practice) return
-      setPracticeAbility(range, slot, isAbility(select.value) ? select.value : null)
-      practiceAbilities.forEach((control, index) => { control.value = range.abilities.slots[index] ?? '' })
+      setPracticeAbility(range, slot, isAbility(value) ? value : null)
+      syncPracticeAbilities()
       hud.update()
-    }
-    label.append(select)
-    element('practice-abilities').append(label)
-    return select
-  })
+    })
+  function syncPracticeAbilities() {
+    practiceAbilities.forEach((control, slot) => { control.value = arena.abilities.slots[slot] ?? '' })
+  }
   const restart = element<HTMLButtonElement>('restart-solo')
   const seed = element<HTMLInputElement>('solo-seed')
   const experimental = element<HTMLInputElement>('solo-experimental')
@@ -311,7 +305,7 @@ async function start() {
     element('practice-side-label').hidden = Boolean(connection) || practice
     reset.hidden = element('practice-drill-control').hidden = element('practice-sparring-control').hidden = element('practice-weapon').hidden = element('practice-abilities').hidden = element('pilot-tuning').hidden = !practice
     practiceWeapon.value = next.state.arsenal.secondary?.weapon ?? ''
-    practiceAbilities.forEach((select, index) => { select.value = next.abilities.slots[index] ?? '' })
+    syncPracticeAbilities()
     restart.hidden = !connection?.isSolo
     leave.hidden = !connection && !practice
     netStatus.hidden = !online
@@ -401,19 +395,15 @@ async function start() {
     priorStatus = state.status
   }
 
-  function handlers(): Parameters<typeof MatchConnection.solo>[0] {
-    return {
-      ready(next) {
-        switchArena(next)
-        text(element('room-code'), 'Room ' + (connection?.code ?? ''))
-        if (connection && !connection.isSolo) ready.focus()
-      },
-      snapshot: receive,
-      event(event, phase, owner) {
-        handleEvent(event, performance.now(), phase, owner)
-      },
-      closed() { exit(true) },
-    }
+  const handlers: Parameters<typeof MatchConnection.solo>[0] = {
+    ready(next) {
+      switchArena(next)
+      text(element('room-code'), 'Room ' + (connection?.code ?? ''))
+      if (connection && !connection.isSolo) ready.focus()
+    },
+    snapshot: receive,
+    event(event, phase, owner) { handleEvent(event, performance.now(), phase, owner) },
+    closed() { exit(true) },
   }
 
   function restartSolo() {
@@ -448,7 +438,7 @@ async function start() {
       void lock()
       return
     }
-    connection = MatchConnection.solo(handlers())
+    connection = MatchConnection.solo(handlers)
     restartSolo()
   }
   practiceButton.onclick = () => {
@@ -456,11 +446,14 @@ async function start() {
     switchArena(range)
     void lock()
   }
-  practiceBattle.onclick = () => {
+  function enterPracticeBattle(side: 'pilot' | 'mech') {
     practice = false
-    connection = MatchConnection.practiceBattle(handlers(), practiceSide.value as 'pilot' | 'mech')
     options = undefined
-    if (connection.arena) switchArena(connection.arena)
+    connection = MatchConnection.solo(handlers)
+    connection.restart({ seed: 17, bots: 1, difficulty: 'Normal' }, side)
+  }
+  practiceBattle.onclick = () => {
+    enterPracticeBattle(practiceSide.value === 'mech' ? 'mech' : 'pilot')
     void lock()
   }
   practiceWeapon.onchange = () => {
@@ -499,10 +492,9 @@ async function start() {
     message.hidden = true
     try {
       const endpoint = import.meta.env.VITE_BEDLOCK_ENDPOINT || `${location.protocol}//${location.hostname}:2567`
-      const callbacks = handlers()
       let joining: MatchConnection | undefined
       joining = await MatchConnection.connect(endpoint, pilotInvite, {
-        ...callbacks, closed() { if (connection === joining) callbacks.closed() },
+        ...handlers, closed() { if (connection === joining) handlers.closed() },
       })
       connection = joining
     } catch {
@@ -566,24 +558,16 @@ async function start() {
       input.bind(action, code => { update(code); saveCasting() })
     }
   }
-  input.castModes.forEach((mode, slot) => {
-    const label = document.createElement('label')
-    label.textContent = `Slot ${slot + 1}`
-    const select = document.createElement('select')
-    castModes.forEach((value, index) => {
-      select.add(new Option(['Hold and release', 'Instant cast', 'Press twice'][index], value))
-    })
-    select.value = mode
-    select.onchange = () => {
-      const value = castModes.find(value => value === select.value)
-      if (!value) return
-      input.clearAim()
-      input.castModes[slot] = value
-      saveCasting()
-    }
-    label.append(select)
-    element('cast-settings').append(label)
+  const castControls = slotChoices('cast-settings', [
+    ['Hold and release', 'release'], ['Instant cast', 'instant'], ['Press twice', 'toggle'],
+  ], (slot, selected) => {
+    const mode = castModes.find(value => value === selected)
+    if (!mode) return
+    input.clearAim()
+    input.castModes[slot] = mode
+    saveCasting()
   })
+  castControls.forEach((control, slot) => { control.value = input.castModes[slot] })
   slider('pilot-gravity', value => {
     rangeTuning.gravity = value
     rangeTuning.jumpHeight = 49 / (2 * value)
@@ -604,8 +588,7 @@ async function start() {
   switchArena(range)
   resetJoin()
   if (review) {
-    connection = MatchConnection.practiceBattle(handlers(), 'pilot')
-    if (connection.arena) switchArena(connection.arena)
+    enterPracticeBattle('pilot')
     input.yaw = review.yaw
     element('player-hud').hidden = true
   }

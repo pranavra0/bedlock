@@ -133,35 +133,64 @@ function bankPath(entity: Pilot, from: Vec3, direction: Vec3) {
   return { to: position, path, bouncePoint, blocked }
 }
 
-export function solveCast(entity: Pilot, ability: Ability, aim: AimInput = entity.state.aim, candidates?: readonly EasyCastTarget[], requestedId?: string): CastSolution {
+export function solveCast(entity: Pilot, ability: Ability, aim = entity.state.aim, candidates?: readonly EasyCastTarget[], requestedId?: string) {
+  return planCast(entity, ability, aim, candidates, requestedId).solution
+}
+
+function planCast(entity: Pilot, ability: Ability, aim: AimInput, candidates?: readonly EasyCastTarget[], requestedId?: string) {
   aim = validateAim(aim)
   const m = entity.movement
   const from = chestPoint(entity)
   const direction = directionOf(aim.yaw, aim.pitch)
   const result: CastSolution = { ability, from, direction, to: from }
   const definition = pilotAbilities[ability]
+  const { tick } = entity.world
+  const state = entity.abilities
+  let apply: () => void
   switch (definition.kind) {
     case 'projectile': {
       if (ability === 'rail') {
         const lane = railLane(entity, aim)
         Object.assign(result, lane, railEndpoint(entity, lane.from, lane.direction))
+        apply = () => {
+          state.rail = { ...lane, at: tick + ticks(definition.windup), lockAt: tick + ticks(definition.windup - definition.lockTime) }
+          abilityCue(entity, ability, 'charge', lane.from, { duration: definition.windup })
+        }
       } else {
         result.direction = abilityAim(entity, definition.range, aim, from, false)
         Object.assign(result, bankPath(entity, from, result.direction))
+        apply = () => launchAbility(entity, 'bankShot', from, result.direction)
       }
       result.radius = definition.radius
       break
     }
     case 'mirror':
-    case 'impulse':
-      result.to = plus(from, scale(direction, definition.kind === 'mirror' ? definition.offset : definition.radius))
+      result.to = plus(from, scale(direction, definition.offset))
       result.radius = definition.radius
+      apply = () => {
+        state.mirrorUntil = tick + ticks(definition.duration)
+        abilityCue(entity, ability, 'cast', result.to)
+      }
+      break
+    case 'impulse':
+      result.to = plus(from, scale(direction, definition.radius))
+      result.radius = definition.radius
+      apply = () => {
+        receiveImpulse(entity, scale(direction, -definition.recoil), false, true)
+        abilityArea(entity, 'kickback', from, { direction })
+      }
       break
     case 'easyCast': {
       const target = targetSolution(entity, candidates ?? easyCastTargets(entity), aim, requestedId)
       result.target = target?.target
       result.to = target?.target.point ?? plus(from, scale(direction, definition.range))
       result.reason = target?.reason ?? (!result.target ? 'No target' : undefined)
+      apply = () => {
+        const id = result.target!.id
+        const target = entity.world.pilots.get(id) ?? entity.world.dummies.get(id)
+        if (target) markedState(target).mark = { source: entity.id, revision: entity.state.revision, at: tick + ticks(definition.delay) }
+        abilityCue(entity, ability, 'marked', result.to, { duration: definition.delay })
+      }
       break
     }
     case 'pad':
@@ -183,6 +212,12 @@ export function solveCast(entity: Pilot, ability: Ability, aim: AimInput = entit
         result.exit = unit(plus(plus(hit.normal, scale(tangent, 0.48)), vec(0, 0.58)))
         result.to = plus(result.to, scale(hit.normal, 0.045))
       }
+      apply = () => {
+        const until = tick + ticks(definition.duration)
+        if (definition.kind === 'field') state.field = { point: result.to, until }
+        else state.pad = { source: entity.id, point: result.to, direction: result.exit!, normal: result.normal!, until }
+        abilityCue(entity, ability, 'cast', result.to, { radius: definition.radius })
+      }
       break
     }
     case 'dash': {
@@ -191,6 +226,11 @@ export function solveCast(entity: Pilot, ability: Ability, aim: AimInput = entit
       result.blocked = distance < definition.range
       if (m.grounded) result.reason = 'Airborne only'
       else if (distance < definition.minimum) result.reason = 'Blocked by cover'
+      apply = () => {
+        state.dash = { direction, distance: length(minus(result.to, from)), until: tick + ticks(definition.duration) }
+        m.velocity = scale(m.velocity, 0.25)
+        abilityCue(entity, ability, 'cast', from, { to: result.to, duration: definition.duration })
+      }
       break
     }
     case 'plunge': {
@@ -200,13 +240,18 @@ export function solveCast(entity: Pilot, ability: Ability, aim: AimInput = entit
       if (landing) result.damage = meteorDamage(m.position.y - landing.y)
       if (m.grounded) result.reason = 'Airborne only'
       else if (!landing) result.reason = 'No landing'
+      apply = () => {
+        startPlunge(m, direction)
+        state.landing = result.to
+        abilityCue(entity, ability, 'cast', from, { to: result.to, radius: definition.radius })
+      }
       break
     }
   }
   if (abilityRemaining(entity, ability)) result.reason = 'Cooldown'
   else if (attacksBlocked(entity)) result.reason = 'Attack recovery'
   else if (m.rocket.plunge > 0 || m.rocket.recovery > 0 || entity.abilities.dash) result.reason = 'Action in progress'
-  return result
+  return { solution: result, apply }
 }
 
 export function resolveAbilities(entity: Pilot, input: CombatInput) {
@@ -232,63 +277,17 @@ export function resolveAbilities(entity: Pilot, input: CombatInput) {
   if (!isAbilitySlot(input.abilitySlot) || input.replaceAbility) return
   state.stats.attempts++
   const ability = state.slots[input.abilitySlot]
-  const solution = ability && solveCast(entity, ability, input.abilityAim ?? entity.state.aim, undefined, input.abilityTarget)
-  const reason = !solution || !ability || input.expectedAbility && ability !== input.expectedAbility
-    ? 'Slot changed' : solution.reason
-  if (!solution || !ability || reason) {
+  const plan = ability && planCast(entity, ability, input.abilityAim ?? entity.state.aim, undefined, input.abilityTarget)
+  const reason = !plan || !ability || input.expectedAbility && ability !== input.expectedAbility
+    ? 'Slot changed' : plan.solution.reason
+  if (!plan || !ability || reason) {
     state.stats.rejected++
     state.rejection = { slot: input.abilitySlot, reason: reason ?? 'Slot changed', at: entity.world.tick }
     return
   }
   state.rejection = undefined
-  const definition = pilotAbilities[ability]
-  const { from, to, direction } = solution
-  switch (definition.kind) {
-    case 'projectile':
-      if (ability !== 'rail') {
-        launchAbility(entity, 'bankShot', from, direction)
-        break
-      }
-      state.rail = { from, direction, at: entity.world.tick + ticks(definition.windup),
-        lockAt: entity.world.tick + ticks(definition.windup - definition.lockTime) }
-      abilityCue(entity, ability, 'charge', from, { duration: definition.windup })
-      break
-    case 'mirror':
-      state.mirrorUntil = entity.world.tick + ticks(definition.duration)
-      abilityCue(entity, ability, 'cast', to)
-      break
-    case 'easyCast': {
-      const id = solution.target!.id
-      const target = entity.world.pilots.get(id) ?? entity.world.dummies.get(id)
-      if (target) markedState(target).mark = { source: entity.id, revision: entity.state.revision, at: entity.world.tick + ticks(definition.delay) }
-      abilityCue(entity, ability, 'marked', to, { duration: definition.delay })
-      break
-    }
-    case 'impulse':
-      receiveImpulse(entity, scale(direction, -definition.recoil), false, true)
-      abilityArea(entity, 'kickback', from, { direction })
-      break
-    case 'pad':
-      state.pad = { source: entity.id, point: to, direction: solution.exit!, normal: solution.normal!,
-        until: entity.world.tick + ticks(definition.duration) }
-      abilityCue(entity, ability, 'cast', to, { radius: definition.radius })
-      break
-    case 'field':
-      state.field = { point: to, until: entity.world.tick + ticks(definition.duration) }
-      abilityCue(entity, ability, 'cast', to, { radius: definition.radius })
-      break
-    case 'dash':
-      state.dash = { direction, distance: length(minus(to, from)), until: entity.world.tick + ticks(definition.duration) }
-      entity.movement.velocity = scale(entity.movement.velocity, 0.25)
-      abilityCue(entity, ability, 'cast', from, { to, duration: definition.duration })
-      break
-    case 'plunge':
-      startPlunge(entity.movement, direction)
-      state.landing = to
-      abilityCue(entity, ability, 'cast', from, { to, radius: definition.radius })
-      break
-  }
-  state.readyAt[ability] = entity.world.tick + ticks(definition.cooldown)
+  plan.apply()
+  state.readyAt[ability] = entity.world.tick + ticks(pilotAbilities[ability].cooldown)
   state.stats.casts[ability] = (state.stats.casts[ability] ?? 0) + 1
 }
 

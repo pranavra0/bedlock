@@ -105,25 +105,18 @@ export class MatchConnection {
 
   static solo(handlers: Handlers) { return new MatchConnection(handlers) }
 
-  static practiceBattle(handlers: Handlers, side: 'pilot' | 'mech') {
-    const connection = new MatchConnection(handlers)
-    connection.local = createMatch(undefined, { seed: 17, bots: 1, difficulty: 'Normal' })
-    startPracticeBattle(connection.local, connection.id, side)
-    connection.receive(matchSnapshots(connection.local).get(connection.id)!)
-    return connection
-  }
-
   get isSolo() { return !this.room }
   get id() { return this.room?.sessionId ?? 'local' }
   get code() { return this.room?.roomId ?? '' }
 
-  restart(options: SoloOptions) {
+  restart(options: SoloOptions, practiceSide?: 'pilot' | 'mech') {
     if (!this.isSolo) return
     this.cancelShops()
     if (this.local) disposeMatch(this.local)
     this.local = createMatch(undefined, options, (this.ffa?.round ?? 0) + 1)
     this.local.debugBots = this.debug
-    startSolo(this.local, this.id)
+    if (practiceSide) startPracticeBattle(this.local, this.id, practiceSide)
+    else startSolo(this.local, this.id)
     this.receive(matchSnapshots(this.local).get(this.id)!)
   }
 

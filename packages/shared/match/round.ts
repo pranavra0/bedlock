@@ -9,6 +9,7 @@ import { encodeInput } from './protocol'
 import { sluiceContains, sluiceSeats } from '../../content/maps/sluice'
 import type { Rank } from './ffa'
 import { seededRandom } from './random'
+import { freshMechAttacks } from '../combat/weapons'
 import { resetForPhase } from '../combat/combatant'
 import { plus, vec } from '../movement/math'
 import { hasClearPath } from '../physics/stage'
@@ -104,8 +105,7 @@ export function beginRound(match: Match, tick = match.tick) {
   match.bossResult = undefined
   match.bossDamage = {}
   match.bossHealth = match.bossMaxHealth = match.mechKills = 0
-  match.mechHeat = match.bossFireAt = match.ventUntil = match.volleyAt = match.boostAt = match.closeAt = 0
-  match.bossBlasts = []
+  match.mechAttacks = freshMechAttacks()
   match.random = seededRandom(match.seed ^ Math.imul(match.round, 0x9e3779b9))
   match.abilityRandom = seededRandom(match.seed ^ Math.imul(match.round, 0x27d4eb2d))
   match.abilityPool.length = match.weaponPool.length = 0

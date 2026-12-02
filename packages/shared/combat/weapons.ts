@@ -1,5 +1,5 @@
-import { sweepStage, cut, hasClearPath, distanceToTerrain } from '../physics/stage'
-import { aimPose, facingOf } from './aim'
+import { sweepStage, cut, hasClearPath, distanceToTerrain, groundPosition } from '../physics/stage'
+import { aimPose, directionOf } from './aim'
 import { isDead, ticks, seconds, clamp, combatTuning as t } from './rules'
 import { launchProjectile } from './projectiles'
 import RAPIER from '@dimforge/rapier3d-compat'
@@ -10,13 +10,14 @@ import { applyDamage } from './damage'
 import { swordTuning, pilotWeapons, type SecondaryWeapon } from '../../content/weapons/pilot'
 import { activeSlot, loadedSlot, type PilotCombatState, switchSlot, droneMuzzle } from './pilot'
 import { parryTuning } from './recovery'
-import { guarding, receiveImpulse } from './motion'
-import type { CombatInput } from './combat-input'
+import { guarding, propulsionScale } from './motion'
+import type { ArenaInput, CombatInput } from './combat-input'
+import { impulseMovement } from '../movement/motor'
+import type { Dummy } from './practice'
 
 const mechCannonShape = new RAPIER.Ball(0.28)
 
-export function mechFire(entity: Pilot, amount: number) {
-  if (entity.role !== 'mech' || isDead(entity.vitals)) return
+function mechFire(entity: Pilot) {
   const { from: origin, direction: heading, clearance, blocked, targets } = weaponLane(entity, 48, true)
   const trace = blocked ? clearance : traceShot(entity, origin, heading, 48, targets)
   let target = trace.target
@@ -42,8 +43,7 @@ export function mechFire(entity: Pilot, amount: number) {
   }
   emitCombat(entity, { type: 'shot', from: origin, to: point, source: entity.id, surface, weapon: 'launcher' })
   if (target && target.kind === 'pilot') {
-    applyDamage(entity, { source: entity.id, target: target.id, point, amount,
-      delivery: 'weapon' })
+    applyDamage(entity, { source: entity.id, target: target.id, point, amount: 18, delivery: 'weapon' })
   }
 }
 
@@ -56,14 +56,9 @@ export function mechRocket(entity: Pilot, from: Vec3, to: Vec3, duration: number
     arc: { from, to, start: entity.world.tick, duration: ticks(duration) } })
 }
 
-export function mechSwing(entity: Pilot, direction: Vec3, range: number) {
-  if (entity.role !== 'mech' || isDead(entity.vitals)) return
+function mechSwing(entity: Pilot, direction: Vec3) {
   const from = plus(entity.movement.position, vec(0, entity.movement.height * 0.72))
-  emitCombat(entity, { type: 'melee', from, to: plus(from, scale(unit(direction), range)), source: entity.id, heavy: true })
-}
-
-export function mechShockwave(entity: Pilot, point: Vec3, radius: number, amount: number) {
-  if (entity.role === 'mech' && !isDead(entity.vitals)) mechImpact(entity, point, radius, amount, true)
+  emitCombat(entity, { type: 'melee', from, to: plus(from, scale(unit(direction), 9)), source: entity.id, heavy: true })
 }
 
 export function mechImpact(entity: Pilot, point: Vec3, radius: number, amount: number, shockwave = false) {
@@ -84,9 +79,58 @@ export function mechImpact(entity: Pilot, point: Vec3, radius: number, amount: n
   }
 }
 
-export function mechTelegraph(entity: Pilot, point: Vec3, radius: number) {
+function mechTelegraph(entity: Pilot, point: Vec3, radius: number) {
   emitCombat(entity, { type: 'telegraph', source: entity.id, from: point, attack: 'heavy' })
   emitCombat(entity, { type: 'area', point, radius })
+}
+
+export function freshMechAttacks(fireAt = 0) {
+  return { fireAt, heat: 0, ventUntil: 0, volleyAt: 0, boostAt: 0, closeAt: 0,
+    shockwaves: [] as { at: number; point: Vec3 }[] }
+}
+
+export function resolveMechCombat(entity: Pilot, input: ArenaInput, attacks: ReturnType<typeof freshMechAttacks>) {
+  const { tick, terrain } = entity.world
+  const { aimRig, aim, recoil } = entity.state
+  const { position } = entity.movement
+  const armed = entity.role === 'mech' && !isDead(entity.vitals)
+  attacks.heat = Math.max(0, attacks.heat - 0.4)
+  if (attacks.heat >= 100) attacks.ventUntil = Math.max(attacks.ventUntil, tick + ticks(1.4))
+  if (input.combat.fire && tick >= Math.max(attacks.fireAt, attacks.ventUntil)) {
+    attacks.fireAt = tick + ticks(0.18)
+    if (armed) mechFire(entity)
+    attacks.heat = Math.min(100, attacks.heat + 8)
+  }
+  if (input.aim.ads && tick >= attacks.volleyAt) {
+    attacks.volleyAt = tick + ticks(8)
+    const { origin, direction } = aimPose(aimRig, entity.movement, position, aim, recoil)
+    const target = plus(origin, scale(direction, 24))
+    const side = unit(vec(-direction.z, 0, direction.x))
+    const from = plus(chestPoint(entity), scale(side, 2.5))
+    for (const index of [-1, 0, 1]) {
+      const point = plus(target, scale(side, index * 2.6))
+      mechRocket(entity, from, point, 0.72 + (index + 1) * 0.16, 4.8, 55)
+      mechTelegraph(entity, point, 4.8)
+    }
+  }
+  attacks.shockwaves = attacks.shockwaves.filter(({ at, point }) => {
+    if (at > tick) return true
+    if (armed) mechImpact(entity, point, 9, 78, true)
+    return false
+  })
+  if (input.combat.meleePressed && tick >= attacks.closeAt) {
+    attacks.closeAt = tick + ticks(10)
+    const { direction } = aimPose(aimRig, entity.movement, position, aim, recoil)
+    const offset = plus(position, scale(unit(flat(direction)), 5))
+    const point = groundPosition(terrain, offset, 8) ?? offset
+    if (armed) mechSwing(entity, direction)
+    mechTelegraph(entity, point, 9)
+    attacks.shockwaves.push({ at: tick + ticks(0.72), point })
+  }
+  if (input.movement.boost && tick >= attacks.boostAt) {
+    attacks.boostAt = tick + ticks(6)
+    impulseMovement(entity.movement, scale(unit(plus(input.movement.wish, vec(0, 0.25))), 9 * propulsionScale(entity)))
+  }
 }
 
 const swordShape = new RAPIER.Ball(swordTuning.sweepRadius)
@@ -168,27 +212,20 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
     entity.state.meleeBufferedUntil = 0
     entity.state.meleeSince = entity.world.tick
   }
-  if (input.melee) {
-    const held = now - entity.state.meleeSince
-    if (held === ticks(swordTuning.heavyCue)) {
-      emitCombat(entity, { type: 'telegraph', from: chestPoint(entity), source: entity.id, attack: 'heavy' })
-    }
-    if (held < ticks(swordTuning.heavyWindup)) return
-    entity.state.meleeSince = 0
-    entity.state.meleeAt = entity.world.tick + ticks(swordTuning.repeat)
-    entity.state.meleeConsumed = true
-    const pitch = clamp(entity.state.aim.pitch, -0.35, 0.35)
-    const direction = plus(scale(facingOf(entity.state.aim.yaw), Math.cos(pitch)), vec(0, Math.sin(pitch)))
-    entity.state.swordSwing = { start: entity.world.tick, direction, struck: [], heavy: true }
-    return
+  const heavy = input.melee
+  const held = now - entity.state.meleeSince
+  if (heavy && held === ticks(swordTuning.heavyCue)) {
+    emitCombat(entity, { type: 'telegraph', from: chestPoint(entity), source: entity.id, attack: 'heavy' })
   }
-  const start = Math.max(now, entity.state.meleeSince + ticks(swordTuning.lightWindup))
+  if (heavy && held < ticks(swordTuning.heavyWindup)) return
+  const start = heavy ? now : Math.max(now, entity.state.meleeSince + ticks(swordTuning.lightWindup))
   entity.state.meleeSince = 0
   entity.state.meleeAt = now + ticks(swordTuning.repeat)
-  const verticalLimit = m.grounded ? 0.42 : 0.92
-  const pitch = clamp(entity.state.aim.pitch, -verticalLimit, verticalLimit)
-  const direction = plus(scale(facingOf(entity.state.aim.yaw), Math.cos(pitch)), vec(0, Math.sin(pitch)))
-  entity.state.swordSwing = { start, direction, struck: [] }
+  entity.state.meleeConsumed = heavy
+  const verticalLimit = heavy ? 0.35 : m.grounded ? 0.42 : 0.92
+  const { yaw, pitch } = entity.state.aim
+  entity.state.swordSwing = { start, direction: directionOf(yaw, clamp(pitch, -verticalLimit, verticalLimit)), struck: [],
+    ...(heavy && { heavy }) }
 }
 
 export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: PilotCombatState) {
@@ -276,14 +313,7 @@ export function resolveMelee({ entity, swing, origin, contacts }: NonNullable<Re
   let countered = false
   for (const { point, guarding } of contacts) {
     if (!guarding || countered) continue
-    const defender = guarding
-    parrySuccess(defender)
-    entity.state.swordSwing = undefined
-    const away = unit(flat(minus(origin, chestPoint(defender))))
-    const launch = unit(plus(away, vec(0, swing.heavy ? 0.23 : 0.63)))
-    entity.state.attackLockUntil = Math.max(entity.state.attackLockUntil, entity.world.tick + ticks(parryTuning.attackerLockout))
-    receiveImpulse(entity, scale(launch, swing.heavy ? parryTuning.heavyShove : parryTuning.lightLaunch), true)
-    emitCombat(defender, { type: 'parry', point, source: defender.id, attacker: entity.id, heavy: Boolean(swing.heavy), direction: launch })
+    deflectMelee(entity, guarding, origin, point, Boolean(swing.heavy))
     countered = true
   }
   for (const { target, point, guarding } of contacts) {
@@ -297,6 +327,19 @@ export function resolveMelee({ entity, swing, origin, contacts }: NonNullable<Re
     const launch = unit(plus(away, vec(0, swing.heavy ? 0.42 : 0.17)))
     abilityImpulse(target, scale(launch, swing.heavy ? swordTuning.heavyPush : swordTuning.lightPush), Boolean(swing.heavy))
   }
+}
+
+export function deflectMelee(attacker: Pilot | Dummy, defender: Pilot, origin: Vec3, point: Vec3, heavy: boolean) {
+  parrySuccess(defender)
+  const away = unit(flat(minus(origin, chestPoint(defender))))
+  const direction = unit(plus(away, vec(0, heavy ? 0.23 : 0.63)))
+  const lockUntil = defender.world.tick + ticks(parryTuning.attackerLockout)
+  if (attacker.kind === 'pilot') {
+    attacker.state.swordSwing = undefined
+    attacker.state.attackLockUntil = Math.max(attacker.state.attackLockUntil, lockUntil)
+  } else attacker.readyAt = lockUntil
+  abilityImpulse(attacker, scale(direction, heavy ? parryTuning.heavyShove : parryTuning.lightLaunch), true)
+  emitCombat(defender, { type: 'parry', point, source: defender.id, attacker: attacker.id, heavy, direction })
 }
 
 function pilotFire(entity: Pilot, arsenal: PilotCombatState) {

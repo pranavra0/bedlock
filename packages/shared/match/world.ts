@@ -12,6 +12,7 @@ import type { SecondaryWeapon } from '../../content/weapons/pilot'
 import { sluiceSolids, sluiceSeats } from '../../content/maps/sluice'
 import { seededRandom } from './random'
 import { beginRound, select, chooseCandidate, checkVotes, prepareRoundTick, canPlay, finishRoundTick, respawnSite } from './round'
+import { freshMechAttacks } from '../combat/weapons'
 import { breakSupply, died, scatter } from './loot'
 import { beginBoss, finishBoss, recordDamage } from './boss'
 
@@ -81,13 +82,7 @@ export interface Match extends CombatWorld {
   bossMaxHealth: number
   bossDamage: Record<string, number>
   bossResult?: FfaState['result']
-  bossFireAt: number
-  mechHeat: number
-  ventUntil: number
-  volleyAt: number
-  bossBlasts: { at: number; radius: number; damage: number; point: Vec3 }[]
-  boostAt: number
-  closeAt: number
+  mechAttacks: ReturnType<typeof freshMechAttacks>
   mechKills: number
 }
 
@@ -116,8 +111,7 @@ export function createMatch(rules = ffaRules, solo?: SoloOptions, round = 1,
     abilityPool: [], weaponPool: [], random, abilityRandom: seededRandom(seed ^ 0x27d4eb2d),
     tieOrder: sluiceSeats.map((_, index) => index).sort((a, b) => ties[a] - ties[b] || a - b),
     nextId: 0, supplyAt: 0, endAt: 0, candidate: null,
-    bossHealth: 0, bossMaxHealth: 0, bossDamage: {}, mechKills: 0, bossFireAt: 0, mechHeat: 0,
-    ventUntil: 0, volleyAt: 0, boostAt: 0, closeAt: 0, bossBlasts: [],
+    bossHealth: 0, bossMaxHealth: 0, bossDamage: {}, mechKills: 0, mechAttacks: freshMechAttacks(),
   }
   return match
 }

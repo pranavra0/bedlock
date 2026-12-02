@@ -1,5 +1,5 @@
-import { impulseMovement, resetMovement, setMovementProfile } from '../movement/motor'
-import { aimPose } from '../combat/aim'
+import { resetMovement, setMovementProfile } from '../movement/motor'
+import { facingOf } from '../combat/aim'
 import { isDead, resetVitals, resizeVitals, type Damage, ticks } from '../combat/rules'
 import type { Match, Operator } from './world'
 import { chooseCandidate } from './round'
@@ -10,11 +10,10 @@ import { pilotMovement } from '../movement/pilot'
 import { encodeInput } from './protocol'
 import { idleFor, queueInput } from './commands'
 import { groundPosition } from '../physics/stage'
-import { minus, unit, plus, vec, scale } from '../movement/math'
+import { minus, unit, plus, vec } from '../movement/math'
 import { distance } from './loot'
-import { chargingMelee, mechFire, mechRocket, mechTelegraph, mechShockwave, mechSwing } from '../combat/weapons'
+import { chargingMelee, freshMechAttacks, resolveMechCombat } from '../combat/weapons'
 import { botCommand } from './bot'
-import { propulsionScale } from '../combat/motion'
 
 export function recordDamage(match: Match, damage: Damage, amount: number) {
   if (damage.target === match.candidate && match.status === 'boss' && damage.source !== match.candidate) {
@@ -66,10 +65,7 @@ export function beginBoss(match: Match, tick = match.tick) {
     arena.history.clear()
   }
   match.bossHealth = match.bossMaxHealth
-  match.volleyAt = match.boostAt = match.closeAt = 0
-  match.bossBlasts = []
-  match.mechHeat = 0
-  match.ventUntil = 0
+  match.mechAttacks = freshMechAttacks(match.mechAttacks.fireAt)
 }
 
 export function assaultSpawn(match: Match, id: string) {
@@ -108,9 +104,14 @@ export function driveBossBots(match: Match, tick: number) {
       const aim = unit(minus(plus(target.movement.position, vec(0, 0.9)), plus(arena.movement.position, vec(0, 4.8))))
       const yaw = Math.atan2(-aim.x, -aim.z)
       const pitch = Math.asin(Math.max(-1, Math.min(1, aim.y)))
-      command = { movement: { wish: unit(minus(target.movement.position, arena.movement.position)), facing: vec(-Math.sin(yaw), 0, -Math.cos(yaw)), boost: distance(arena.movement.position, target.movement.position) > 17 && tick >= match.boostAt, jump: false, crouch: false },
-        aim: { yaw, pitch, ads: distance(arena.movement.position, target.movement.position) < 18, shoulder: 1 },
-        combat: { fire: tick % 14 < 11, reload: distance(arena.movement.position, target.movement.position) < 6 && !chargingMelee(arena), melee: false, meleePressed: distance(arena.movement.position, target.movement.position) < 6 } }
+      const offset = minus(target.movement.position, arena.movement.position)
+      const separation = distance(arena.movement.position, target.movement.position)
+      const close = separation < 6
+      command = {
+        movement: { wish: unit(offset), facing: facingOf(yaw), boost: separation > 17 && tick >= match.mechAttacks.boostAt, jump: false, crouch: false },
+        aim: { yaw, pitch, ads: separation < 18, shoulder: 1 },
+        combat: { fire: tick % 14 < 11, reload: close && !chargingMelee(arena), melee: false, meleePressed: close },
+      }
     } else {
       command = botCommand(bot, arena, tick, [mech], [], [], false)
     }
@@ -121,45 +122,6 @@ export function driveBossBots(match: Match, tick: number) {
 export function resolveBossAttacks(match: Match) {
   const mech = match.candidate && match.pilots.get(match.candidate)
   if (!mech) return
-  const arena = mech
-  const action = mech.currentInput
-  match.mechHeat = Math.max(0, match.mechHeat - 0.4)
-  if (match.mechHeat >= 100) match.ventUntil = Math.max(match.ventUntil, match.tick + ticks(1.4))
-  if (action.combat.fire && match.tick >= match.bossFireAt && match.tick >= match.ventUntil) {
-    match.bossFireAt = match.tick + ticks(0.18)
-    mechFire(arena, 18)
-    match.mechHeat = Math.min(100, match.mechHeat + 8)
-  }
-  if (action.aim.ads && match.tick >= match.volleyAt) {
-    match.volleyAt = match.tick + ticks(8)
-    const pose = aimPose(arena.state.aimRig, arena.movement, arena.movement.position, arena.state.aim, arena.state.recoil)
-    const volleyPoint = plus(pose.origin, scale(pose.direction, 24))
-    const side = unit(vec(-pose.direction.z, 0, pose.direction.x))
-    for (const index of [-1, 0, 1]) {
-      const point = plus(volleyPoint, scale(side, index * 2.6))
-      const duration = 0.72 + (index + 1) * 0.16
-      const from = plus(plus(arena.movement.position, vec(0, arena.movement.height * 0.74)), scale(side, 2.5))
-      mechRocket(arena, from, point, duration, 4.8, 55)
-      mechTelegraph(arena, point, 4.8)
-    }
-  }
-  for (const blast of match.bossBlasts.filter(item => item.at <= match.tick)) {
-    mechShockwave(arena, blast.point, blast.radius, blast.damage)
-    match.bossBlasts.splice(match.bossBlasts.indexOf(blast), 1)
-  }
-  if (action.combat.meleePressed && match.tick >= match.closeAt) {
-    match.closeAt = match.tick + ticks(10)
-    const direction = aimPose(arena.state.aimRig, arena.movement, arena.movement.position, arena.state.aim, arena.state.recoil).direction
-    const offset = plus(arena.movement.position, scale(unit(vec(direction.x, 0, direction.z)), 5))
-    const point = groundPosition(arena.world.terrain, offset, 8) ?? offset
-    mechSwing(arena, direction, 9)
-    mechTelegraph(arena, point, 9)
-    match.bossBlasts.push({ at: match.tick + ticks(0.72), radius: 9, damage: 78, point })
-  }
-  if (action.movement.boost && match.tick >= match.boostAt) {
-    match.boostAt = match.tick + ticks(6)
-    const direction = unit(plus(action.movement.wish, vec(0, 0.25)))
-    impulseMovement(arena.movement, scale(direction, 9 * propulsionScale(arena)))
-  }
-  if (isDead(arena.vitals)) finishBoss(match, 'pilots')
+  resolveMechCombat(mech, mech.currentInput, match.mechAttacks)
+  if (isDead(mech.vitals)) finishBoss(match, 'pilots')
 }
