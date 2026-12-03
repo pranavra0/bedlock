@@ -12,6 +12,8 @@ export interface Flight {
   direction: Vec3
   distance: number
   reflections?: number
+  report?: true
+  discontinuity?: { index: number; point: Vec3; distance: number }
 }
 export interface Arc { from: Vec3; to: Vec3; start: number; duration: number }
 export type Collider = Pick<FlightDefinition, 'radius' | 'arenaBounded' | 'reflectable'>
@@ -25,6 +27,18 @@ export const piercing = component<NonNullable<FlightDefinition['pierce']>>('pier
 export const contactLaunch = component<NonNullable<FlightDefinition['launch']>>('contact launch')
 export const explosion = component<NonNullable<FlightDefinition['blast']>>('explosion')
 export const flightContacts = component<Contacts>('flight contacts')
+
+export type GuidanceConfig = NonNullable<FlightDefinition['terminalGuidance']>
+export interface TerminalGuidance {
+  config: GuidanceConfig
+  launchTick: number
+  deadline?: number
+  acquisitionAvailable: boolean
+  target?: Entity
+  turnSpent: number
+  stopped?: true
+}
+export const terminalGuidance = component<TerminalGuidance>('terminal guidance')
 
 export function clearFlights(world: CombatWorld, source: Entity, kind?: FlightStyle['kind']) {
   for (const [id, state, owner] of world.entities.query(flight, ownership)) {

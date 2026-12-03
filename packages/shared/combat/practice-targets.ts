@@ -3,6 +3,7 @@ import { length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/ma
 import { TICK } from '../movement/tuning'
 import { terrainQueries, upright } from '../physics/stage'
 import { contactGeometry, health, hurtbox, motionController, practiceMotor } from './components'
+import { addGuidanceTarget } from './guidance'
 import { descentMark, downUntil, forcedDescent } from './effects'
 import { createVitals, isDead, resetVitals, type Vitals } from './rules'
 import { addBody, takeForce } from './spatial'
@@ -57,6 +58,7 @@ export function spawnDummy(world: CombatWorld, definition: TargetDefinition): Du
   world.entities.set(id, motionController, 'practice')
   world.entities.set(id, health, dummy.vitals)
   world.entities.set(id, hurtbox, { target: dummy, parts: () => targetHitboxes })
+  addGuidanceTarget(world, id, () => dummyStrikeOrigin(dummy))
   world.entities.set(id, contactGeometry, () => targetHitboxes)
   addBody(world, id, dummy, dummy, {
     center: () => dummyStrikeOrigin(dummy),

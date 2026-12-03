@@ -31,6 +31,7 @@ import type { OperatorState, MatchSnapshot } from '../../packages/shared/match/p
 import { loadModels } from './assets/models'
 import { GameAudio } from './audio'
 import { AbilityView } from './ability-view'
+import { ArcShotView } from './arc-shot-view'
 import { loadDodgeball } from './dodgeball-view'
 import { FollowCamera } from './camera'
 import { CombatView } from './combat-view'
@@ -58,6 +59,11 @@ const message = element('pause-message')
 const search = new URL(location.href).searchParams
 
 async function start() {
+  if (search.get('lookdev') === 'arc-shot') {
+    const { startArcShotLookdev } = await import('./arc-shot-lookdev')
+    await startArcShotLookdev(canvas, search)
+    return
+  }
   if (search.get('lookdev') === 'character') {
     const { startCharacterLookdev } = await import('./character/lookdev')
     await startCharacterLookdev(canvas, search)
@@ -90,6 +96,7 @@ async function start() {
   const hud = new Hud(arena)
   const field = new FlightView(scene)
   const audio = new GameAudio()
+  const arcShots = new ArcShotView(scene, stage.tier)
   const camera = new FollowCamera()
   const explosions = new ExplosionView(scene, stage.tier, ({ kind, point, seed }) => {
     audio.explosion(kind, point, spectating?.position ?? arena.movement.position,
@@ -333,6 +340,7 @@ async function start() {
   }
 
   function handleEvent(event: CombatEvent, now: number, phase?: EventPhase, owner?: string, tick = arena.world.tick) {
+    if (!arcShots.event(event, `${tick}/${owner ?? arena.id}/${event.type}`, now * 0.001, reducedMotion.matches, camera.view.position)) return false
     const own = phase !== 'remote'
     const sourceIsSelf = 'source' in event && (event.source === owner || event.source === 'player')
     if (phase !== 'predicted' || event.type === 'ability') {
@@ -365,6 +373,12 @@ async function start() {
     if (own) hud.event(event, input.facing(), now)
     audio.event(event, spectating?.position ?? arena.movement.position,
       spectating ? facingOf(spectating.aim.yaw) : input.facing(), phase)
+    return true
+  }
+
+  function clearArcShots() {
+    arcShots.clear()
+    audio.clearArcFlights()
   }
 
   const groundAt = (position: Vec3) => groundPosition(arena.world.terrain, position, 3.4)
@@ -392,6 +406,7 @@ async function start() {
     ownView.hideMech()
     effects.setArena(next, next === range)
     abilityView.clear()
+    clearArcShots()
     explosions.clear()
     fractures.clearCues()
     hud.setArena(next, Boolean(connection))
@@ -458,7 +473,8 @@ async function start() {
     }))
   }
 
-  function receive(snapshot: MatchSnapshot, snapped: boolean) {
+  function receive(snapshot: MatchSnapshot, snapped: boolean, correctedFlights: readonly string[]) {
+    arcShots.reconcile(correctedFlights)
     if (snapped) previous.copy(arena.movement.position)
     else previous.add(arena.movement.position).sub(current)
     current.copy(arena.movement.position)
@@ -470,6 +486,7 @@ async function start() {
       input.pitch = arena.look.aim.pitch
       ownView.resetPose()
       abilityView.clear()
+      clearArcShots()
       explosions.clear()
       fractures.clearCues()
       field.update([], [], [], 0, 0, camera.view.quaternion)
@@ -511,8 +528,8 @@ async function start() {
     },
     snapshot: receive,
     event(event, phase, owner, tick) {
-      if (capture && (phase !== 'predicted' || event.type === 'ability' || event.type === 'melee')) captureEvents.push(event)
-      handleEvent(event, capture ? captureNow : performance.now(), phase, owner, tick)
+      const played = handleEvent(event, capture ? captureNow : performance.now(), phase, owner, tick)
+      if (played && capture && (phase !== 'predicted' || event.type === 'ability' || event.type === 'melee' || event.type === 'flight')) captureEvents.push(event)
     },
     closed() { exit(true) },
   }
@@ -575,6 +592,7 @@ async function start() {
   const resetRange = () => {
     resetPractice(range)
     abilityView.clear()
+    clearArcShots()
     explosions.clear()
     for (const { event, tick } of rangeWorld.events.splice(0)) handleEvent(event, performance.now(), undefined, undefined, tick)
     hud.update()
@@ -753,6 +771,7 @@ async function start() {
         movement: edge ? recorded.movement : { ...recorded.movement, jump: false },
       } : { movement: input.sample(), combat: input.sampleCombat(), aim: input.sampleAim() }
       edge = false
+      arcShots.samplePreviousTick(arena.world, arena.id)
       if (connection) connection.step(command, engaged && !watching)
       else stepPilot(arena, command)
       current.copy(arena.movement.position)
@@ -815,6 +834,9 @@ async function start() {
     opponents.update(remote, viewTick, camera.view.quaternion, viewElapsed, groundAt)
     wakes.update([local, ...remote], arena.id)
     abilityView.update(arena, local, remote, elapsed, viewTick)
+    const arcFlights = arcShots.update(now * 0.001, camera.view, canvas.clientHeight, reducedMotion.matches, local, remote, blend)
+    audio.updateArcFlights(arcFlights, spectating?.position ?? arena.movement.position,
+      spectating ? facingOf(spectating.aim.yaw) : input.facing())
     effects.update(elapsed, camera.view.quaternion, blend)
     explosions.update(elapsed, camera.view)
     const fieldState = connection?.ffa
@@ -934,11 +956,11 @@ async function start() {
 
 start().catch(error => {
   console.error(error)
-  if (search.get('lookdev') === 'character') {
+  if (['character', 'arc-shot'].includes(search.get('lookdev') ?? '')) {
     const status = document.createElement('p')
     status.className = 'character-controls'
     status.setAttribute('role', 'alert')
-    status.textContent = 'Could not initialize character look development. Check WebGL 2 support and reload.'
+    status.textContent = 'Could not initialize look development. Check WebGL 2 support and reload.'
     canvas.parentElement!.append(status)
     return
   }

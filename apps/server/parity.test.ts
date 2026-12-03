@@ -90,8 +90,8 @@ it('matches the seeded match trace through the mech round', () => {
     '21588d03a7f49fadecdf7d62be6c5759e70f0461bae80f7a512956991e8f3e70',
     'f33bcf14aa1d231d5d5850ef60b624d3d69e88267457474b83c0be34038daa6d',
     '70be7d6728d12a94e9a8a3e3cacbfeddb9389866d4f2805a236e8e5c998a3106',
-    '7ca9d47ac66f28e7f4f2bcb31d9d77cc0c82f255068b4aa18febfdd45f2a368f',
-    '288ef8a985549a8fe30dfa1fd40a27f0ace3c0df3b5d246b850a0da82dcaa80b',
-    'd4c6aa9d6caecd041fe79d012ba7e93968cac4d886aa26eacc1e8706f9a71a86',
+    '69777db3599bdfc8707eecaa905f6d6f5bd6954ff4164bcfeff43a0ee6e46f9a',
+    'bcb294ed58cb4f3d2c177cf6b5f471833c9eed985c6b21ceadff91ced44c3519',
+    'bde33739a9a99824341fb596c68a04fee357a82428550159edb5b422cfaae4a3',
   ])
 }, 15_000)

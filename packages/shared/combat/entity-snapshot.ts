@@ -1,6 +1,6 @@
 import { component, type Component, type Entities, type Entity } from '../ecs/world'
 import { body, contactSphere, lifetime, motion, motionController, operatorMotor, ownership, sphere, transform } from './components'
-import { arcPath, contactLaunch, explosion, flight, flightContacts, piercing, restitution, trajectory } from './flight-components'
+import { arcPath, contactLaunch, explosion, flight, flightContacts, piercing, restitution, terminalGuidance, trajectory } from './flight-components'
 import { addBody, effectSlot, radialForce, redirectSurface, reflectSurface, replica, surfaceContacts } from './spatial'
 import type { CombatWorld } from './world'
 import { mirrorBarrier } from './effects'
@@ -9,7 +9,7 @@ const attachment = component<Entity>('replicated attachment')
 
 const columns = {
   transform, motion, lifetime, ownership, flight, sphere, trajectory, arcPath, restitution,
-  piercing, contactLaunch, explosion, flightContacts, radialForce, redirectSurface, reflectSurface, contactSphere, effectSlot,
+  piercing, contactLaunch, explosion, flightContacts, terminalGuidance, radialForce, redirectSurface, reflectSurface, contactSphere, effectSlot,
 }
 
 type Payload = { [Key in keyof typeof columns]?: typeof columns[Key] extends Component<infer Value> ? Value : never }

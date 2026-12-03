@@ -6,6 +6,7 @@ import { seededRandom } from '../../packages/shared/match/random'
 import { dot, length, minus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import type { EventPhase } from './connection'
 import { explosionPresets, type ExplosionKind } from './explosion-presets'
+import type { TrailPose } from './trail-view'
 
 const cues = ['rifle', 'smg', 'shotgun', 'precision', 'launcher', 'reload', 'footstep', 'land', 'boost', 'boost-loop',
   'sword', 'impact', 'pickup', 'supply', 'bounty', 'selection'] as const
@@ -23,7 +24,7 @@ const abilityTones: Record<Ability, readonly Tone[]> = {
   knockdown: [['triangle', 960, 300, 0.15], ['square', 380, 180, 0.1, 0.11]],
   rift: [['sine', 450, 1400, 0.13], ['triangle', 950, 136, 0.20, 0.11]],
   bouncePad: [['triangle', 200, 980, 0.2]],
-  bankShot: [['sine', 490, 140, 0.15], ['triangle', 360, 740, 0.13, 0.04]],
+  arcShot: [['triangle', 2320, 1690, 0.039], ['sine', 3140, 2990, 0.031]],
   meteor: [['sine', 1100, 98, 0.58], ['triangle', 200, 50, 0.47]],
   dodgeball: [['triangle', 190, 315, 0.17, 0, 0.23], ['sine', 355, 174, 0.24, 0.06, 0.24]],
   grapple: [['triangle', 920, 265, 0.13, 0, 0.1], ['sine', 1410, 780, 0.11, 0.06]],
@@ -34,6 +35,16 @@ const dodgeballBoing: readonly Tone[] = [
   ['sine', 544, 194, 0.34, 0.024, 0.48],
   ['sine', 95, 42, 0.12],
 ]
+const arcDirect: readonly Tone[] = [['triangle', 1490, 1470, 0.089], ['sine', 2220, 2200, 0.106, 0.009], ['sine', 3770, 3250, 0.032]]
+const arcTerrain: readonly Tone[] = [['triangle', 1230, 640, 0.054]]
+const hissRange = 22
+
+interface HissVoice {
+  source: AudioBufferSourceNode
+  filter: BiquadFilterNode
+  gain: GainNode
+  pan: StereoPannerNode
+}
 
 function explosionSample(context: AudioContext) {
   const buffer = context.createBuffer(1, Math.ceil(context.sampleRate * 1.3), context.sampleRate)
@@ -64,6 +75,8 @@ export class GameAudio {
   private lastShot?: { source: string; at: number }
   private blastSample?: AudioBuffer
   private blastVoices = 0
+  private flightNoise?: AudioBuffer
+  private readonly hiss = new Map<string, HissVoice>()
 
   resume() {
     if (!this.context) {
@@ -110,6 +123,67 @@ export class GameAudio {
     }
   }
 
+  updateArcFlights(flights: readonly TrailPose[], listener: Vec3, facing: Vec3) {
+    const context = this.context
+    if (!context || context.state !== 'running') return
+    for (const id of this.hiss.keys()) {
+      const flight = flights.find(row => row.id === id)
+      if (!flight || length(minus(flight.position, listener)) >= hissRange) this.stopHiss(id)
+    }
+    const right = vec(-facing.z, 0, facing.x)
+    for (const flight of flights) {
+      const offset = minus(flight.position, listener)
+      const distance = length(offset)
+      if (distance >= hissRange) continue
+      let voice = this.hiss.get(flight.id)
+      if (!voice) {
+        if (this.hiss.size >= 8) continue
+        if (!this.flightNoise) {
+          this.flightNoise = context.createBuffer(1, Math.floor(context.sampleRate * 0.5), context.sampleRate)
+          const frames = this.flightNoise.getChannelData(0)
+          const random = seededRandom(0x417263)
+          for (let i = 0; i < frames.length; i++) frames[i] = random() * 2 - 1
+        }
+        const source = context.createBufferSource()
+        const filter = context.createBiquadFilter()
+        const gain = context.createGain()
+        const pan = context.createStereoPanner()
+        source.buffer = this.flightNoise
+        source.loop = true
+        filter.type = 'bandpass'
+        filter.Q.value = 0.85
+        gain.gain.value = 0
+        source.connect(filter).connect(gain).connect(pan).connect(this.master!)
+        source.start()
+        voice = { source, filter, gain, pan }
+        this.hiss.set(flight.id, voice)
+      }
+      const toward = unit(offset)
+      voice.gain.gain.setTargetAtTime(0.12 * (1 - distance / hissRange) ** 2, context.currentTime, 0.024)
+      voice.pan.pan.setTargetAtTime(dot(toward, right) * Math.min(0.9, distance * 0.21), context.currentTime, 0.024)
+      voice.filter.frequency.setTargetAtTime(2900 - dot(flight.direction, toward) * 800, context.currentTime, 0.038)
+    }
+  }
+
+  private stopHiss(id: string) {
+    const voice = this.hiss.get(id)
+    if (!voice || !this.context) return
+    this.hiss.delete(id)
+    const at = this.context.currentTime
+    voice.gain.gain.setTargetAtTime(0, at, 0.012)
+    voice.source.onended = () => {
+      voice.source.disconnect()
+      voice.filter.disconnect()
+      voice.gain.disconnect()
+      voice.pan.disconnect()
+    }
+    voice.source.stop(at + 0.06)
+  }
+
+  clearArcFlights() {
+    for (const id of this.hiss.keys()) this.stopHiss(id)
+  }
+
   event(event: CombatEvent, listener: Vec3, facing: Vec3, phase?: EventPhase) {
     if (phase === 'confirmed' && event.type === 'shot') return
     const point = 'point' in event ? event.point : 'from' in event ? event.from : listener
@@ -148,6 +222,13 @@ export class GameAudio {
         else this.play('sword', point, listener, facing, 0.17, 0.68)
         break
       case 'ability': this.playAbility(event, listener, facing); break
+      case 'flight':
+        if (event.style.kind !== 'ability' || event.style.ability !== 'arcShot') break
+        if (event.beat === 'launch') this.playTones(abilityTones.arcShot, point, listener, facing, 0.23, 65, 0.005)
+        if (event.beat === 'direct') this.playTones(arcDirect, point, listener, facing, 0.26, 65, 0.004)
+        if (event.beat === 'terrain') this.playTones(arcTerrain, point, listener, facing, 0.12, 65, 0.006)
+        if (event.beat !== 'launch' && event.beat !== 'turn') this.stopHiss(event.flightId)
+        break
     }
   }
 
@@ -178,7 +259,7 @@ export class GameAudio {
     this.playTones(tones, event.point, listener, facing, volume)
   }
 
-  private playTones(tones: readonly Tone[], point: Vec3, listener: Vec3, facing: Vec3, volume: number, range = 65) {
+  private playTones(tones: readonly Tone[], point: Vec3, listener: Vec3, facing: Vec3, volume: number, range = 65, attack = 0.02) {
     const context = this.context
     if (!context || context.state !== 'running') return
     const offset = minus(point, listener)
@@ -205,7 +286,7 @@ export class GameAudio {
         oscillator.frequency.exponentialRampToValueAtTime(to, at + duration)
       }
       gain.gain.setValueAtTime(0.0001, at)
-      gain.gain.exponentialRampToValueAtTime(volume / (tones.length * (1 + distance * (range > 100 ? 0.035 : 0.16))), at + 0.02)
+      gain.gain.exponentialRampToValueAtTime(volume / (tones.length * (1 + distance * (range > 100 ? 0.035 : 0.16))), at + attack)
       gain.gain.exponentialRampToValueAtTime(0.0001, at + duration)
       oscillator.connect(gain).connect(pan)
       oscillator.start(at)

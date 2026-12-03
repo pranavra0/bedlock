@@ -3,7 +3,7 @@ import { minus, type Vec3 } from '../../packages/shared/movement/math'
 import type { Quality } from './environment/palette'
 
 export type ExplosionKind = 'ballistic' | 'cannon' | 'launcher' | 'mechVolley' | 'mechSlam' | 'mechDeath'
-  | 'meteor' | 'kickback' | 'rail' | 'bankShot' | 'capsuleLand' | 'capsuleBreak' | 'collapseGround' | 'collapse' | 'baffle'
+  | 'meteor' | 'kickback' | 'rail' | 'capsuleLand' | 'capsuleBreak' | 'collapseGround' | 'collapse' | 'baffle'
 
 export interface ExplosionPreset {
   priority: number
@@ -68,8 +68,6 @@ export const explosionPresets = {
     light: 0.22, lightRange: 4, shake: 0.14, sound: 0.22, pitch: 1.31 },
   rail: { ...rocket, priority: 2, size: 0.31, smoke: 3, smokeTime: 0.48, fire: 2, fireTime: 0.22,
     debris: 4, trails: 2, sparks: 9, waves: 0, light: 0.13, lightRange: 3.2, shake: 0, sound: 0.17, pitch: 1.8 },
-  bankShot: { ...rocket, priority: 2, size: 0.29, smoke: 3, smokeTime: 0.52, fire: 2, fireTime: 0.19,
-    debris: 3, trails: 2, sparks: 6, waves: 0, light: 0.15, lightRange: 3, shake: 0, sound: 0.16, pitch: 1.7 },
   capsuleLand: { ...rocket, priority: 2, size: 0.75, surface: true, lift: 0.35, smoke: 8, smokeTime: 1.1,
     fire: 0, heat: 0, dust: 0.8, trails: 0, debris: 7, sparks: 9, waves: 1, waveRadius: 2.4,
     light: 0, shake: 0.24, sound: 0.39, pitch: 0.96 },
@@ -132,7 +130,7 @@ export function combatExplosion(event: CombatEvent): ExplosionCue | undefined {
       if (ability === 'meteor' && cue === 'impact' && radius || ability === 'kickback' && cue === 'cast') {
         return { kind: ability, point, radius: ability === 'meteor' ? radius : undefined, direction: to && minus(to, point) }
       }
-      if (cue === 'impact' && (ability === 'rail' || ability === 'bankShot')) return { kind: ability, point }
+      if (cue === 'impact' && (ability === 'rail')) return { kind: ability, point }
       break
     }
   }

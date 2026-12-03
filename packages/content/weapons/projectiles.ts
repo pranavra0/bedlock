@@ -24,10 +24,19 @@ export interface FlightDefinition {
   duration?: number
   arenaBounded?: boolean
   bounce?: { restitution: number; remaining?: number; minimumLift?: number; tangentialLoss?: boolean }
-  pierce?: { damage: number; push: number; hits: number; terrainStress: number; nearMargin: number }
+  pierce?: { damage: number; push: number; hits: number; terrainStress: number; nearMargin: number; confirmedOnly?: true }
   launch?: { strength: number; lift: number }
   blast?: ExplosionDefinition
   /** Scripted paths and shots that should retain their authored trajectory can opt out. */
   fixedTrajectory?: boolean
   reflectable?: boolean
+  reportFlight?: true
+  terminalGuidance?: {
+    minimumAge: number
+    lookahead: number
+    corridorLength: number
+    corridorRadius: number
+    turnPerTick: number
+    turnBudget: number
+  }
 }

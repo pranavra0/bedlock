@@ -1,15 +1,17 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { pilotAbilities } from '../../content/abilities/pilot'
+import type { FlightDefinition } from '../../content/weapons/projectiles'
 import { launcherFlight } from '../../content/weapons/pilot'
-import { vec, type Vec3 } from '../movement/math'
+import { unit, vec, type Vec3 } from '../movement/math'
 import { TICK } from '../movement/tuning'
 import { type StageBox } from '../physics/stage'
 import { contactSphere, health, lifetime, motion, ownership, transform } from './components'
 import { createCombatWorld, disposeCombatWorld, removePilot, spawnPilot, stepCombat, stepPilot, type CombatWorld } from './world'
 import { addBody, impulseBody, reflectSurface, spawnForceField } from './spatial'
-import { flight } from './flight-components'
-import { launchFlight, spawnFlight } from './projectiles'
+import { flight, terminalGuidance } from './flight-components'
+import { advanceFlights, launchFlight, spawnFlight } from './projectiles'
+import { addGuidanceTarget } from './guidance'
 import { restoreCombatEntities, snapshotCombatEntities } from './entity-snapshot'
 import { restorePilot, snapshotPilot } from './combat-snapshot'
 import type { ArenaInput } from './combat-input'
@@ -48,6 +50,47 @@ function cast(pilot: ReturnType<typeof spawnPilot>, ability: keyof typeof pilotA
   stepPilot(pilot, { ...idle, aim: { ...idle.aim, pitch }, combat: { ...idle.combat, abilitySlot: pilot.abilities.slots.indexOf(ability), grappleHeld: ability === 'grapple' } })
   expect(pilot.abilities.rejection).toBeUndefined()
 }
+
+it('guides a component-authored flight past an early decoy and replays one confirmed hit', () => {
+  const live = arena()
+  const replay = arena()
+  const { terminalGuidance: tuning, pierce } = pilotAbilities.arcShot
+  const definition: FlightDefinition = {
+    speed: 50, gravity: 20, radius: 0.32, range: 64, duration: 1.35, pierce,
+    terminalGuidance: tuning, reportFlight: true,
+  }
+  for (const world of [live, replay]) {
+    for (const [id, point] of [['early', vec(0.82, 4.6, -25)], ['late', vec(0.82, 0.82, -59)]] as const) {
+      world.entities.create(id)
+      world.entities.set(id, transform, { position: point })
+      addPropHurtbox(world, id, [{ center: vec(), shape: sphereShape(0.38) }], createVitals())
+      addGuidanceTarget(world, id, () => point)
+    }
+  }
+  const id = spawnFlight(live, 'test flight', vec(0, 1.15), unit(vec(0, Math.sin(0.24), -Math.cos(0.24))),
+    definition, { kind: 'launcher' }, { credit: 'shooter' })
+  const step = (world: CombatWorld) => { advanceFlights(world); world.tick++ }
+  while (live.tick < 55) step(live)
+  expect(live.entities.get(id, motion)?.velocity.x).toBe(0)
+  while (live.tick < 68 && !live.entities.get(id, terminalGuidance)?.target) step(live)
+  expect(live.entities.get(id, terminalGuidance)?.target).toBe('late')
+  expect(live.entities.get(id, terminalGuidance)!.turnSpent).toBeGreaterThan(0)
+  const turns = live.events.flatMap(({ event }) => event.type === 'flight' && event.beat === 'turn' ? [event] : [])
+  expect(turns).toHaveLength(1)
+  expect(turns[0].correction?.x).toBeGreaterThan(0)
+  replay.tick = live.tick
+  restoreCombatEntities(replay, snapshotCombatEntities(live))
+  live.events.length = 0
+  while (live.tick < 90) {
+    step(live)
+    step(replay)
+    expect(snapshotCombatEntities(live)).toEqual(snapshotCombatEntities(replay))
+  }
+  expect(live.events).toEqual(replay.events)
+  expect(live.events.map(({ event }) => event)).toEqual([expect.objectContaining({ type: 'flight', beat: 'direct', flightId: id })])
+  expect(live.entities.get('late', health)?.value).toBe(74)
+  expect(live.entities.get('early', health)?.value).toBe(100)
+})
 
 it('adds cross-owner fields against one pose, scales by mass, and restores and expires a test body', () => {
   const world = arena()

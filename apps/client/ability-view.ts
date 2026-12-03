@@ -1,7 +1,7 @@
 import { markOf } from '../../packages/shared/combat/effects'
 import { practiceMotor } from '../../packages/shared/combat/components'
 import {
-  BufferAttribute, BufferGeometry, DynamicDrawUsage, IcosahedronGeometry, LineBasicMaterial, LineSegments, MathUtils,
+  BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, IcosahedronGeometry, LineBasicMaterial, LineSegments, MathUtils,
   Mesh, MeshBasicMaterial, Vector3, type Camera, type Scene, type WebGLRenderer,
 } from 'three'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
@@ -31,11 +31,14 @@ const color = {
 }
 const inkBudget = { low: 72, medium: 112, high: 160 }
 const landingVertices = 192 * 8
+const arcPreview = new Color(0x8988cd)
+const arcAssist = new Color(0xe3d2ff)
 type Cue = Extract<CombatEvent, { type: 'ability' }>
 
 export class AbilityView {
   private readonly guide = new LineSegments(new BufferGeometry(),
-    new LineBasicMaterial({ color: 0xffffff, opacity: 0.75, transparent: true, depthWrite: false, toneMapped: false }))
+    new LineBasicMaterial({ vertexColors: true, opacity: 0.82, transparent: true, depthWrite: false, toneMapped: false }))
+  private readonly guideColor = new Color()
   private readonly endpoint = new Mesh(gem, new MeshBasicMaterial({
     color: 0xffffff, opacity: 0.65, transparent: true, depthWrite: false, toneMapped: false,
   }))
@@ -67,6 +70,7 @@ export class AbilityView {
     this.rings = new AbilityBatch(56, material, tier === 'low' ? 24 : 40)
     this.pulses = new AbilityBatch(inkBudget[tier], material)
     this.guide.geometry.setAttribute('position', new BufferAttribute(new Float32Array(1024 * 3), 3).setUsage(DynamicDrawUsage))
+    this.guide.geometry.setAttribute('color', new BufferAttribute(new Float32Array(1024 * 3), 3).setUsage(DynamicDrawUsage))
     this.guide.frustumCulled = this.footprint.frustumCulled = false
     this.footprint.geometry.setAttribute('position', this.footprintPositions)
     this.clear()
@@ -134,6 +138,7 @@ export class AbilityView {
 
   private drawProjectile(projectile: Omit<AbilityProjectile, 'struck'>) {
     const { ability, position, direction, distance } = projectile
+    if (ability === 'arcShot') return
     const tint = pilotAbilities[ability].color
     if (ability === 'dodgeball') {
       let ball = this.balls[this.ballCount]
@@ -311,7 +316,6 @@ export class AbilityView {
         } else if (cue === 'impact') this.flash(point, tint, .74)
         break
       case 'rail':
-      case 'bankShot':
         if (cue === 'cast' || cue === 'bounce') {
           this.flash(point, tint, cue === 'bounce' ? .78 : .52)
           this.streak(point, direction, tint, cue === 'bounce' ? 1.6 : .87, .23)
@@ -511,7 +515,7 @@ export class AbilityView {
     }
     const { from, to, direction, ability, radius, blocked, reason } = solution
     const color = reason ? 0xffa197 : pilotAbilities[ability].color
-    this.guide.material.color.setHex(color)
+    this.guideColor.setHex(color)
     this.endpoint.material.color.setHex(color)
     this.endpoint.position.copy(to)
     this.endpoint.scale.setScalar(blocked || reason ? 0.2 : 0.13)
@@ -555,18 +559,20 @@ export class AbilityView {
         this.circle(to, vec(0, 0, 1), vec(0, 1), radius!)
         this.arrow(to, plus(to, scale(direction, radius! + 2.2)), 0.65)
       }
-    } else if (ability === 'bankShot') {
+    } else if (ability === 'arcShot') {
       const path = solution.path ?? []
+      let distance = 0
       for (let index = 1; index < path.length; index++) {
         const start = path[index - 1]
-        const end = path[index]
-        this.segment(start, plus(start, scale(minus(end, start), 0.7)))
+        const segment = minus(path[index], start)
+        distance += length(segment)
+        const assist = distance > (solution.assistFrom ?? Infinity)
+        this.segment(start, plus(start, scale(segment, assist ? 0.8 : 0.44)),
+          reason ? this.guideColor : assist ? arcAssist : arcPreview)
       }
-      if (solution.bouncePoint) {
-        const point = solution.bouncePoint
-        this.circle(point, vec(1), vec(0, 0, 1), radius!)
-        this.circle(point, vec(1), vec(0, 1), radius!)
-      }
+      this.endpoint.visible = Boolean(solution.normal)
+      if (solution.normal) this.endpoint.position.addScaledVector(solution.normal, 0.08)
+      this.endpoint.scale.setScalar(0.12)
     } else if (ability === 'grapple' && solution.normal) {
       const normal = new Vector3().copy(solution.normal)
       const tangent = Math.abs(normal.y) > 0.8 ? new Vector3(1, 0, 0) : new Vector3(-normal.z, 0, normal.x).normalize()
@@ -602,21 +608,27 @@ export class AbilityView {
       this.dotted(from, to)
       this.arrow(to, plus(to, scale(direction, 0.85)), 0.28)
     }
-    if (this.endpoint.visible && (blocked || reason)) {
+    if (ability !== 'arcShot' && this.endpoint.visible && (blocked || reason)) {
       this.segment(plus(to, vec(-0.24, -0.24, 0)), plus(to, vec(0.24, 0.24, 0)))
       this.segment(plus(to, vec(-0.24, 0.24, 0)), plus(to, vec(0.24, -0.24, 0)))
     }
     this.guide.geometry.setDrawRange(0, this.guideCount)
     if (this.guideCount) {
-      const positions = this.guide.geometry.attributes.position as BufferAttribute
-      positions.addUpdateRange(0, this.guideCount * 3)
-      positions.needsUpdate = true
+      for (const name of ['position', 'color']) {
+        const attribute = this.guide.geometry.attributes[name] as BufferAttribute
+        attribute.clearUpdateRanges()
+        attribute.addUpdateRange(0, this.guideCount * 3)
+        attribute.needsUpdate = true
+      }
     }
   }
 
-  private segment(from: Vec3, to: Vec3) {
-    this.guide.geometry.attributes.position.setXYZ(this.guideCount++, from.x, from.y, from.z)
-    this.guide.geometry.attributes.position.setXYZ(this.guideCount++, to.x, to.y, to.z)
+  private segment(from: Vec3, to: Vec3, tint = this.guideColor) {
+    const { position, color } = this.guide.geometry.attributes
+    position.setXYZ(this.guideCount, from.x, from.y, from.z)
+    color.setXYZ(this.guideCount++, tint.r, tint.g, tint.b)
+    position.setXYZ(this.guideCount, to.x, to.y, to.z)
+    color.setXYZ(this.guideCount++, tint.r, tint.g, tint.b)
   }
 
   private circle(center: Vec3, a: Vec3, b: Vec3, radius: number) {

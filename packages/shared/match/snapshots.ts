@@ -41,7 +41,8 @@ export function matchSnapshots(match: Match) {
 function buildSnapshots(match: Match, ffa: FfaState): Map<string, MatchSnapshot> {
   const actors: OperatorState[] = structuredClone(operators(match).map(pilot => {
     const { id, ...view } = pilotPoseView(pilot)
-    return { id, seat: pilot.seat, ...view }
+    return { id, seat: pilot.seat, ...view,
+      ...(pilot.life.spawnProtectedUntil > match.tick && { spawnProtectedUntil: pilot.life.spawnProtectedUntil }) }
   }))
   const entities = snapshotCombatEntities(match)
   const fractures = match.fractures?.map(part => ({ ...part }))

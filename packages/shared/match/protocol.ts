@@ -127,7 +127,10 @@ export function validateShop(value: unknown): ShopRequest | undefined {
   }
 }
 
-export type OperatorState = Omit<PilotViewState, 'rockets' | 'abilities' | 'mechRockets' | 'pads' | 'fields' | 'mirror'> & { seat: number }
+export type OperatorState = Omit<PilotViewState, 'rockets' | 'abilities' | 'mechRockets' | 'pads' | 'fields' | 'mirror'> & {
+  seat: number
+  spawnProtectedUntil?: number
+}
 
 export interface MatchSnapshot {
   tick: number

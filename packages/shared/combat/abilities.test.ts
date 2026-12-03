@@ -683,25 +683,24 @@ it('shares Rail terrain sweep with preview and locks the lane before firing', ()
   expect(a.abilities.stats.misses).toBe(1)
 })
 
-it('casts Bank Shot along the previewed sweep and banks once before hitting terrain', () => {
-  const cover = { ...wall, center: vec(0, 2, -9) }
+it('casts Arc Shot along a terrain-clipped preview and confirms one world impact', () => {
+  const cover = { ...wall, center: vec(0, 2, -18) }
   const { make, step, cast, events } = stage([floor, cover])
   const caster = make('caster', vec())
-  equipAbility(caster, 'bankShot')
+  equipAbility(caster, 'arcShot')
   step({}, 60)
-  const aim = { ...idle.aim, pitch: -0.22 }
-  const preview = solveCast(caster, 'bankShot', aim)
-  expect(preview.bouncePoint).toBeDefined()
+  const aim = { ...idle.aim, pitch: -0.19 }
+  step({ caster: { aim } }, 15)
+  const preview = solveCast(caster, 'arcShot', aim)
+  expect(preview.normal).toBeDefined()
   expect(preview.path?.length).toBeGreaterThan(10)
-  cast(caster, 'bankShot', aim)
-  step({}, 120)
-  const bank = events().filter(event => event.type === 'ability' && event.ability === 'bankShot' && event.cue === 'bounce')
-  expect(bank).toHaveLength(1)
-  expect(bank[0]).toMatchObject({ point: {
-    x: expect.closeTo(preview.bouncePoint!.x, 2), y: expect.closeTo(preview.bouncePoint!.y, 2),
-    z: expect.closeTo(preview.bouncePoint!.z, 2),
-  } })
-  expect(flightViews(caster.world, caster.id).filter(projectile => projectile.kind === 'ability')).toHaveLength(0)
+  cast(caster, 'arcShot', aim)
+  step({}, 90)
+  const beats = events().filter(event => event.type === 'flight')
+  expect(beats.map(event => event.beat)).toEqual(['launch', 'terrain'])
+  expect(beats[1].flightId).toBe(beats[0].flightId)
+  expect(length(minus(beats[1].point, preview.to))).toBeLessThan(0.04)
+  expect(flightViews(caster.world, caster.id)).toHaveLength(0)
 })
 
 it('places a visible pad on a floor, redirects a second pilot, and expires', () => {

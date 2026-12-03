@@ -1,7 +1,7 @@
 import type { FlightDefinition } from '../weapons/projectiles'
 
 type Behavior =
-  | ({ kind: 'projectile'; placement?: 'clearance'; windup: number; lockTime: number } & FlightDefinition)
+  | ({ kind: 'projectile'; placement?: 'clearance'; loft?: number; windup: number; lockTime: number } & FlightDefinition)
   | { kind: 'pad'; range: number; radius: number; duration: number; reuse: number; speed: number }
   | { kind: 'mirror'; duration: number; offset: number; radius: number }
   | { kind: 'field'; range: number; radius: number; duration: number; strength: number }
@@ -32,10 +32,13 @@ export const pilotAbilities = {
     kind: 'dash', range: 13, minimum: 0.65, duration: 0.31, exitSpeed: 17 },
   bouncePad: { name: 'Courtesy Launch', symbol: '⇑', description: 'Place a pad that redirects anyone', color: 0x96ef96, cooldown: 8, price: 95,
     kind: 'pad', range: 14, radius: 1.3, duration: 12, reuse: 0.8, speed: 19 },
-  bankShot: { name: 'Bank Shot', symbol: '⤷', description: 'Arc a slug off one surface', color: 0xffad73, cooldown: 5, price: 85,
-    kind: 'projectile', speed: 25, range: 30, radius: 0.4, windup: 0, lockTime: 0, gravity: 17,
-    pierce: { damage: 20, hits: 1, push: 8, terrainStress: 24, nearMargin: 0.65 },
-    bounce: { restitution: 0.78, remaining: 1, tangentialLoss: true } },
+  arcShot: { name: 'Arc Shot', symbol: '✦', description: 'Lob a long-range shot that nudges toward enemies near the end of its arc.',
+    color: 0x9ea5ff, cooldown: 6, price: 85,
+    kind: 'projectile', speed: 50, range: 64, radius: 0.32, windup: 0, lockTime: 0, gravity: 20, duration: 1.35,
+    loft: 5 * Math.PI / 180, reportFlight: true,
+    pierce: { damage: 26, hits: 1, push: 4, terrainStress: 24, nearMargin: 0.65, confirmedOnly: true },
+    terminalGuidance: { minimumAge: 21, lookahead: 14, corridorLength: 5, corridorRadius: 1.5,
+      turnPerTick: 11 * Math.PI / 180, turnBudget: 10 * Math.PI / 180 } },
   meteor: { name: 'Meteor', symbol: '✹', description: 'Slam the ground and send a forward shockwave. Steer airborne dives with the camera and hit harder from height', color: 0xff7968, cooldown: 6, price: 95,
     kind: 'plunge', range: 30, radius: 5, waveRange: 10, waveHalfAngle: Math.PI * 0.29, hitHeight: 3, damage: 16, damagePerMeter: 2.2, maxDamage: 60, lift: 13 },
   dodgeball: { name: 'Dodgeball', symbol: '◉', description: 'Throw a 10-meter rubber dodgeball that ricochets around the arena and launches enemies', color: 0xff5446, cooldown: 14, price: 105,
@@ -50,7 +53,7 @@ export type AbilityOfKind<Kind extends Behavior['kind']> = {
   [Id in Ability]: typeof pilotAbilities[Id]['kind'] extends Kind ? Id : never
 }[Ability]
 export const abilityIds = Object.keys(pilotAbilities) as Ability[]
-export const coreAbilityIds: readonly Ability[] = abilityIds.filter(ability => ability !== 'bankShot')
+export const coreAbilityIds: readonly Ability[] = abilityIds.filter(ability => ability !== 'arcShot')
 export const abilitySlotCount = 4
 export const isAbility = (value: unknown): value is Ability => typeof value === 'string' && Object.hasOwn(pilotAbilities, value)
 export const isAbilitySlot = (value: unknown): value is number => typeof value === 'number'

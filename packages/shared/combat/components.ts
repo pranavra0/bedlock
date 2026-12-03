@@ -16,6 +16,7 @@ export const defense = component<Defense>('defense')
 export const loadout = component<AbilityState>('ability loadout')
 export const practiceMotor = component<Dummy>('practice motor')
 export const aimTarget = component<EasyCastTarget>('observed aim target')
+export const guidanceTarget = component<{ point: () => Vec3; eligible: (tick: number) => boolean }>('guidance aim point')
 export const health = component<Vitals>('health')
 
 export interface Transform { position: Vec3 }

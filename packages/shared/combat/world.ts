@@ -1,4 +1,5 @@
 import { chestPoint } from './aim'
+import { addGuidanceTarget } from './guidance'
 import { disposeMotor } from '../movement/motor'
 import { spawnDummy, stepPracticeTargets, type TargetDefinition } from './practice-targets'
 import { advanceFlights } from './projectiles'
@@ -10,7 +11,7 @@ import type { ArenaInput, CombatEventRecord } from './combat-input'
 import { motorHitboxes, type CombatPose, type CombatTarget } from './hitboxes'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import { createStage, type StageSolid } from '../physics/stage'
-import { vec, type Vec3 } from '../movement/math'
+import { plus, vec, type Vec3 } from '../movement/math'
 import type { SecondaryWeapon } from '../../content/weapons/pilot'
 import { advanceFractures, freshFractures, type FractureState } from './fracture'
 import { syncSalvage, type SalvageRuntime } from './salvage'
@@ -89,6 +90,8 @@ export function spawnPilot(world: CombatWorld, spawn: Vec3, options?: PilotOptio
   world.entities.set(id, health, pilot.vitals)
   world.entities.set(id, hurtbox, { target: pilot, parts: pose => motorHitboxes(pilot, pose),
     protectedUntil: () => pilot.life.spawnProtectedUntil })
+  addGuidanceTarget(world, id, () => pilot.role === 'mech'
+    ? plus(pilot.movement.position, vec(0, pilot.movement.height / 2)) : chestPoint(pilot.movement))
   world.entities.set(id, contactGeometry, () => motorHitboxes(pilot))
   addBody(world, id, pilot.movement, pilot.movement, {
     get mass() { return pilot.movement.tuning.mass },

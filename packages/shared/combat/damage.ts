@@ -25,7 +25,8 @@ export function applyDamage(world: CombatWorld, damage: Damage) {
   const killed = isDead(vitals)
   if (source && source !== victim) {
     emitCombat(source, { type: 'hit', point, headshot: Boolean(damage.headshot),
-      killed, amount, target: target.id, ...(damage.delivery === 'melee' && { melee: true, heavy: damage.heavy }) })
+      killed, amount, target: target.id, ...(damage.delivery === 'melee' && { melee: true, heavy: damage.heavy }),
+      ...(damage.flightId && { flightId: damage.flightId }) })
     if (killed && hit.scoresKill !== false) source.life.kills++
   }
   if (killed && !victim) {

@@ -117,6 +117,10 @@ export function sphereShape(radius: number) {
 }
 
 export function sweepTarget(shape: RAPIER.Shape, origin: Vec3, direction: Vec3, target: CombatTarget, distance: number) {
+  return sweepTargetContact(shape, origin, direction, target, distance)?.time_of_impact
+}
+
+export function sweepTargetContact(shape: RAPIER.Shape, origin: Vec3, direction: Vec3, target: CombatTarget, distance: number) {
   const parts = target.world.entities.get(target.id, hurtbox)?.parts() ?? []
   return sweepHitboxes(shape, origin, direction, targetPosition(target), parts, distance)
 }
@@ -131,14 +135,14 @@ export function bodyContacts(world: CombatWorld, source: Entity, shape: RAPIER.S
     const parts = entities.get(id, contactGeometry)?.() ?? (ball ? [{ shape: sphereShape(ball.radius), center: ball.center ?? still }] : undefined)
     if (!parts) continue
     const touching = struck.includes(id)
-    const time = sweepHitboxes(shape, origin, direction, pose.position, parts, touching ? 0 : limit)
+    const time = sweepHitboxes(shape, origin, direction, pose.position, parts, touching ? 0 : limit)?.time_of_impact
     if (time !== undefined && (time < limit || touching)) hits.push({ id, time })
   }
   return hits
 }
 
 function sweepHitboxes(shape: RAPIER.Shape, origin: Vec3, direction: Vec3, position: Vec3, parts: readonly Hitbox[], distance: number) {
-  let nearest = Infinity
+  let nearest: RAPIER.ShapeCastHit | undefined
   const end = plus(origin, scale(direction, distance))
   const padding = shape instanceof RAPIER.Ball ? shape.radius + cut : undefined
   for (const hitbox of parts) {
@@ -146,9 +150,9 @@ function sweepHitboxes(shape: RAPIER.Shape, origin: Vec3, direction: Vec3, posit
     if (padding !== undefined && hitbox.shape instanceof RAPIER.Cuboid
       && !overlapsBallSweep(origin, end, padding, center, hitbox.shape.halfExtents)) continue
     const hit = shape.castShape(origin, upright, direction, hitbox.shape, center, upright, still, 0, distance, true)
-    if (hit && hit.time_of_impact < nearest) nearest = hit.time_of_impact
+    if (hit && hit.time_of_impact < (nearest?.time_of_impact ?? Infinity)) nearest = hit
   }
-  if (nearest <= distance) return nearest
+  if (nearest && nearest.time_of_impact <= distance) return nearest
 }
 
 function overlapsBallSweep(start: Vec3, end: Vec3, radius: number, center: Vec3, half: Vec3) {

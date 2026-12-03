@@ -26,6 +26,7 @@ export interface Damage {
   headshot?: boolean
   heavy?: boolean
   point?: Vec3
+  flightId?: string
 }
 
 export interface Vitals {

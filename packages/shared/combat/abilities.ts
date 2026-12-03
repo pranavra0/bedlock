@@ -17,7 +17,7 @@ export interface CastSolution {
   blocked?: boolean
   normal?: Vec3
   path?: Vec3[]
-  bouncePoint?: Vec3
+  assistFrom?: number
   damage?: number
   exit?: Vec3
   landing?: MeteorLanding

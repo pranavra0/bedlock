@@ -2,7 +2,7 @@ import { chargeOf, markOf } from '../combat/effects'
 import { flightViews } from '../combat/projectiles'
 import { warnedSpan } from '../combat/fracture'
 import { meteorContains, meteorOrigin, meteorPlan } from '../combat/meteor'
-import { aimPose, facingOf, validateAim } from '../combat/aim'
+import { aimPose, chestPoint, directionOf, facingOf, validateAim } from '../combat/aim'
 import { isDead, ticks } from '../combat/rules'
 import { abilityRemaining, solveCast } from '../combat/casting'
 import { chargingMelee, currentWeapon, showingHeavyWindup } from '../combat/weapons'
@@ -294,11 +294,11 @@ function chooseAbility(bot: BotBrain, arena: Pilot, rivals: readonly Pilot[], wi
     if (ready('gravity') && distance < 21 && distance > 5) {
       return { ability: 'gravity', point: plus(target.position, scale(flat(target.velocity), 0.23)) }
     }
+    if (ready('arcShot') && distance >= 24 && distance <= 60) {
+      const aim = arcShotAim(arena, targetPoint, target.velocity)
+      if (aim) return { ability: 'arcShot', aim }
+    }
     if (ready('rail') && distance > 9) return { ability: 'rail', point: plus(targetPoint, scale(target.velocity, distance / pilotAbilities.rail.speed + pilotAbilities.rail.lockTime)) }
-  }
-  if (targetPoint && ready('bankShot') && range(center, targetPoint) < 18) {
-    const lead = plus(scale(target!.velocity, 0.35), vec(0, range(center, targetPoint) * 0.14))
-    return { ability: 'bankShot', point: plus(targetPoint, lead) }
   }
   if (!m.grounded && m.velocity.y < -3 && m.rocket.fuel < bot.skill.fuel && ready('bouncePad')) {
     const ground = groundPosition(arena.world.terrain, m.position, 9)
@@ -307,13 +307,34 @@ function chooseAbility(bot: BotBrain, arena: Pilot, rivals: readonly Pilot[], wi
   if (supply && ready('rail') && range(center, supply) < 36) return { ability: 'rail', point: supply }
 }
 
-function meteorLook(arena: Pilot, target: Vec3, ads: boolean) {
+function arcShotAim(arena: Pilot, point: Vec3, velocity: Vec3) {
+  const from = chestPoint(arena.movement)
+  const { speed, gravity, loft, range, duration } = pilotAbilities.arcShot
+  const speedSquared = speed * speed
+  let time = length(minus(point, from)) / speed
+  let yaw = 0, pitch = 0
+  for (let i = 0; i < 3; i++) {
+    const offset = minus(plus(point, scale(velocity, time)), from)
+    const horizontal = length(flat(offset))
+    const discriminant = speedSquared ** 2 - gravity * (gravity * horizontal ** 2 + 2 * offset.y * speedSquared)
+    if (horizontal < 1 || discriminant < 0) return
+    pitch = Math.atan((speedSquared - Math.sqrt(discriminant)) / (gravity * horizontal))
+    yaw = Math.atan2(-offset.x, -offset.z)
+    time = horizontal / (speed * Math.cos(pitch))
+  }
+  if (time > duration || time * speed > range + 1) return
+  const aim = meteorLook(arena, plus(from, scale(directionOf(yaw, pitch - loft), range)), false, 0)
+  const preview = solveCast(arena, 'arcShot', aim)
+  if (!preview.reason && length(minus(preview.to, from)) + 1.5 >= length(minus(point, from))) return aim
+}
+
+function meteorLook(arena: Pilot, target: Vec3, ads: boolean, recoil = arena.look.recoil) {
   const m = arena.movement
   let aim = { ...arena.look.aim, shoulder: 1, ads }
   for (let index = 0; index < 3; index++) {
-    const camera = aimPose(arena.look.aimRig, m, m.position, aim, arena.look.recoil)
+    const camera = aimPose(arena.look.aimRig, m, m.position, aim, recoil)
     const toward = unit(minus(target, camera.origin))
-    aim = validateAim({ ...aim, yaw: Math.atan2(-toward.x, -toward.z), pitch: Math.asin(toward.y) - arena.look.recoil })
+    aim = validateAim({ ...aim, yaw: Math.atan2(-toward.x, -toward.z), pitch: Math.asin(toward.y) - recoil })
   }
   return aim
 }

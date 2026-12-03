@@ -24,8 +24,8 @@ import { pilotAbilities, type Ability, isAbilitySlot } from '../../content/abili
 import type { CombatInput } from './combat-input'
 import { traceShot, combatTargets, areaTargetPoint, canAffect, strikeOrigin, sphereShape } from './hitboxes'
 import { knockdownAvailableAt, receiveImpulse } from './reaction'
-import { projectileWall, projectileTerrain, launchFlight } from './projectiles'
-import { ballisticStep, bounce } from './trajectory'
+import { projectileWall, launchFlight } from './projectiles'
+import { forecastBallistic } from './trajectory'
 import { attacksBlocked, showingHeavyWindup } from './weapons'
 import { launchTuning, acceptLaunch } from './recovery'
 import { applyDamage } from './damage'
@@ -35,6 +35,7 @@ import { attachedReflector, chargeOf, chargedShot, dashMotion, dashOf, descentMa
 import type { CombatWorld } from './world'
 import { spawnForceField, spawnRedirectSurface, spatialImpulse } from './spatial'
 import type { FlightDefinition } from '../../content/weapons/projectiles'
+import { TICK } from '../movement/tuning'
 
 export function abilityRemaining(entity: Pilot, ability: Ability) { return seconds((entity.abilities.readyAt[ability] ?? 0) - entity.world.tick) }
 
@@ -89,9 +90,13 @@ function easyCastTargets(entity: Pilot) {
       availableAt: knockdownAvailableAt(peer) }))]
 }
 
-function projectileLane(entity: Pilot, aim: AimInput, definition: FlightDefinition, aimAtTarget: boolean) {
+function projectileLane(entity: Pilot, aim: AimInput, definition: FlightDefinition & { loft?: number }, aimAtTarget: boolean) {
   const from = chestPoint(entity.movement)
-  return { from, direction: abilityAim(entity, definition.range!, aim, from, aimAtTarget) }
+  const corrected = abilityAim(entity, definition.range!, aim, from, aimAtTarget)
+  if (!definition.loft) return { from, direction: corrected }
+  const yaw = Math.atan2(-corrected.x, -corrected.z)
+  const pitch = Math.min(Math.PI / 2, Math.asin(clamp(corrected.y, -1, 1)) + definition.loft)
+  return { from, direction: directionOf(yaw, pitch) }
 }
 
 export function chargeEndpoint(entity: Pilot, { ability, from, direction }: import('./abilities').RailCharge) {
@@ -105,37 +110,18 @@ function flightEndpoint(entity: Pilot, from: Vec3, direction: Vec3, definition: 
 }
 
 function ballisticPath(entity: Pilot, from: Vec3, direction: Vec3, definition: FlightDefinition) {
-  const shape = sphereShape(definition.radius)
-  const path = [from]
-  let position = from
-  let velocity = scale(direction, definition.speed)
-  let remaining = definition.range!
-  let bouncePoint: Vec3 | undefined
-  let blocked = false
-  let bounces = definition.bounce?.remaining ?? 0
-  while (remaining > cut) {
-    const segment = ballisticStep(velocity, definition.gravity ?? 0)
-    const distance = Math.min(remaining, segment.distance)
-    if (distance <= cut) break
-    const hit = projectileTerrain(entity, { position, direction: segment.direction }, shape, distance)
-    position = plus(position, scale(segment.direction, hit?.time_of_impact ?? distance))
-    path.push(position)
-    remaining -= hit?.time_of_impact ?? distance
-    if (!hit) {
-      velocity = segment.velocity
-      continue
-    }
-    if (!definition.bounce || !bounces) {
-      blocked = true
-      break
-    }
-    bounces--
-    bouncePoint ??= position
-    velocity = bounce(segment.velocity, hit.normal1, definition.bounce)
-    position = plus(position, scale(hit.normal1, 0.025))
-    remaining -= 0.025
-  }
-  return { to: position, path, bouncePoint, blocked }
+  const velocity = scale(direction, definition.speed)
+  const gravity = definition.gravity ?? 0
+  const life = definition.duration === undefined ? Infinity : ticks(definition.duration)
+  const { path, distances, distance, normal } = forecastBallistic(entity.world, definition, from, velocity, gravity,
+    definition.range ?? Infinity, life, life)
+  const config = definition.terminalGuidance
+  const last = path.length - 1
+  const descending = gravity > 0 ? Math.floor(velocity.y / (gravity * TICK)) + 1 : Infinity
+  const first = config ? Math.max(config.minimumAge, descending, last - config.lookahead) : last
+  const assistFrom = config && first < last ? Math.max(distances[first], distance - config.corridorLength) : undefined
+  const end = path[last]
+  return { to: normal ? minus(end, scale(normal, definition.radius)) : end, path, assistFrom, normal, blocked: Boolean(normal) }
 }
 
 function throwablePlacement(entity: Pilot, aim: AimInput, result: CastSolution, radius: number) {
@@ -160,7 +146,7 @@ function throwablePlacement(entity: Pilot, aim: AimInput, result: CastSolution, 
 type Definition = (typeof pilotAbilities)[Ability]
 type AbilityDefinition<Kind extends Definition['kind']> = Extract<Definition, { kind: Kind }>
 
-function planProjectile(entity: Pilot, aim: AimInput, result: CastSolution, definition: AbilityDefinition<'projectile'>) {
+function planProjectile(entity: Pilot, aim: AimInput, result: CastSolution, definition: AbilityDefinition<'projectile'>, preview: boolean) {
   const ability = result.ability as ProjectileAbility
   const { tick } = entity.world
   result.radius = definition.radius
@@ -169,7 +155,8 @@ function planProjectile(entity: Pilot, aim: AimInput, result: CastSolution, defi
     return () => launchAbility(entity, ability, result.to, result.direction, true)
   }
   const lane = projectileLane(entity, aim, definition, definition.windup > 0)
-  Object.assign(result, lane, 'gravity' in definition
+  Object.assign(result, lane)
+  if (preview) Object.assign(result, 'gravity' in definition
     ? ballisticPath(entity, lane.from, lane.direction, definition)
     : flightEndpoint(entity, lane.from, lane.direction, definition))
   return () => {
@@ -220,10 +207,10 @@ function planPlacement(entity: Pilot, aim: AimInput, result: CastSolution, defin
 }
 
 export function solveCast(entity: Pilot, ability: Ability, aim = entity.look.aim, candidates?: readonly EasyCastTarget[], requestedId?: string) {
-  return planCast(entity, ability, aim, candidates, requestedId).solution
+  return planCast(entity, ability, aim, candidates, requestedId, true).solution
 }
 
-function planCast(entity: Pilot, ability: Ability, aim: AimInput, candidates?: readonly EasyCastTarget[], requestedId?: string) {
+function planCast(entity: Pilot, ability: Ability, aim: AimInput, candidates?: readonly EasyCastTarget[], requestedId?: string, preview = false) {
   aim = validateAim(aim)
   const m = entity.movement
   const from = chestPoint(entity.movement)
@@ -234,7 +221,7 @@ function planCast(entity: Pilot, ability: Ability, aim: AimInput, candidates?: r
   let apply: () => void
   switch (definition.kind) {
     case 'projectile':
-      apply = planProjectile(entity, aim, result, definition)
+      apply = planProjectile(entity, aim, result, definition, preview)
       break
     case 'mirror':
       result.to = plus(from, scale(direction, definition.offset))
@@ -413,8 +400,9 @@ function applyKnockdown(entity: Pilot) {
 }
 
 function launchAbility(entity: Pilot, ability: ProjectileAbility, point: Vec3, direction: Vec3, placement = false) {
-  launchFlight(entity, point, direction, pilotAbilities[ability], { kind: 'ability', ability })
-  abilityCue(entity, ability, 'cast', point, placement ? undefined : { to: plus(point, scale(direction, 0.7)) })
+  const definition: FlightDefinition = pilotAbilities[ability]
+  launchFlight(entity, point, direction, definition, { kind: 'ability', ability })
+  if (!definition.reportFlight) abilityCue(entity, ability, 'cast', point, placement ? undefined : { to: plus(point, scale(direction, 0.7)) })
 }
 
 function kickbackArea(entity: Pilot, ability: Ability, definition: { radius: number; halfAngle: number; strength: number },
