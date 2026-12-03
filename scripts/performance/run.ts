@@ -9,7 +9,7 @@ import { gzipSync } from 'node:zlib'
 import { Server } from '@colyseus/core'
 import { WebSocketTransport } from '@colyseus/ws-transport'
 import RAPIER from '@dimforge/rapier3d-compat'
-import express from 'express'
+import { staticAssets } from '../../apps/server/static-assets'
 import { chromium, type CDPSession, type Page } from 'playwright'
 import { build } from 'vite'
 import { browserLaunch } from '../browser-launch'
@@ -56,7 +56,7 @@ await build({ mode: 'benchmark', build: { outDir: dist, emptyOutDir: true } })
 await RAPIER.init()
 const transport = new WebSocketTransport({ maxPayload: 4096 })
 const server = new Server({ transport, greet: false, gracefullyShutdown: false,
-  express: app => { app.use(express.static(dist, { etag: true, maxAge: 3600000 })) } })
+  express: app => { app.use(staticAssets(dist, { etag: true, maxAge: 3600000 })) } })
 server.define(FFA_ROOM, BenchmarkRoom)
 await server.listen(0, '127.0.0.1')
 const origin = 'http://127.0.0.1:' + (transport.server!.address() as AddressInfo).port
