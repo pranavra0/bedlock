@@ -84,7 +84,8 @@ export class MatchConnection {
   get ffa() { return this.snapshot?.ffa }
   get credits() { return this.snapshot?.credits ?? 0 }
 
-  private constructor(private readonly handlers: Handlers, private readonly room?: Room) {
+  private constructor(private readonly handlers: Handlers, private readonly room?: Room,
+    private readonly now = () => performance.now()) {
     if (!room) return
     room.reconnection.enabled = false
     this.startupTimer = window.setTimeout(() => { void this.leave() }, 6000)
@@ -112,7 +113,7 @@ export class MatchConnection {
     return new MatchConnection(handlers, room)
   }
 
-  static solo(handlers: Handlers) { return new MatchConnection(handlers) }
+  static solo(handlers: Handlers, now?: () => number) { return new MatchConnection(handlers, undefined, now) }
 
   get isSolo() { return !this.room }
   get id() { return this.room?.sessionId ?? 'local' }
@@ -253,7 +254,7 @@ export class MatchConnection {
       this.viewTick = 0
     }
     this.snapshot = snapshot
-    this.receivedAt = performance.now()
+    this.receivedAt = this.now()
     this.frames.push({ tick: snapshot.tick, operators: snapshot.operators, entities: snapshot.entities })
     if (this.frames.length > 12) this.frames.shift()
     const starting = !this.arena

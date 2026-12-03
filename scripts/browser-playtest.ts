@@ -13,6 +13,7 @@ import { Client, type Room } from '@colyseus/sdk'
 import { WebSocketTransport } from '@colyseus/ws-transport'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { chromium, type Page } from 'playwright'
+import { browserLaunch } from './browser-launch'
 import { createServer as createVite } from 'vite'
 import { PilotRoom } from '../apps/server/room'
 import { FFA_ROOM, ffaRules } from '../packages/shared/match/ffa'
@@ -123,11 +124,8 @@ const vite = await createVite({ server: { host: '127.0.0.1', port: 0, strictPort
 await vite.listen()
 const origin = 'http://127.0.0.1:' + (vite.httpServer!.address() as AddressInfo).port
 
-const browser = await chromium.launch({
-  channel: process.env.BEDLOCK_CHROMIUM ? undefined : 'chromium',
-  executablePath: process.env.BEDLOCK_CHROMIUM,
-  args: ['--enable-webgl', '--ignore-gpu-blocklist', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
-})
+const hardware = process.env.BEDLOCK_PLAYTEST_GPU === 'hardware'
+const browser = await chromium.launch({ ...browserLaunch(!hardware), headless: !hardware })
 const context = await browser.newContext({ viewport: size, recordVideo: video ? { dir: video, size } : undefined })
 const peers: Peer[] = []
 let drive: ReturnType<typeof setInterval> | undefined

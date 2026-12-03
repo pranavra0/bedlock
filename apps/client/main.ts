@@ -1,5 +1,9 @@
 import { practiceMotor } from '../../packages/shared/combat/components'
 import { operators } from '../../packages/shared/match/world'
+import { BrowserBenchmark } from './environment/benchmark'
+import { environmentDamage } from '../../packages/shared/combat/damage'
+import { stressTerrain } from '../../packages/shared/combat/fracture'
+import type { Match } from '../../packages/shared/match/world'
 import { SalvageView } from './environment/salvage-view'
 import type { CaptureFrame, CaptureReport } from './environment/capture'
 import { resetMovement } from '../../packages/shared/movement/motor'
@@ -69,7 +73,8 @@ async function start() {
     await startCharacterLookdev(canvas, search)
     return
   }
-  const capture = import.meta.env.DEV && search.has('capture')
+  const benchmarkBuild = import.meta.env.MODE === 'benchmark'
+  const capture = (import.meta.env.DEV || benchmarkBuild) && search.has('capture')
   const captureEvents: CombatEvent[] = []
   let captureNow = 0
   const review = import.meta.env.DEV ? reviewView(search.get('lookdev')) : undefined
@@ -78,6 +83,7 @@ async function start() {
   const stage = makeStage(canvas, (kit, tier) => buildSluice(kit, gate, tier), [0, 0, 0])
   const ragdollWorld = new RagdollWorld(sluiceSolids, sluiceFailures)
   const { scene, renderer } = stage
+  const benchmark = benchmarkBuild ? new BrowserBenchmark(renderer, scene, MatchConnection) : undefined
   if (!graybox) {
     addSluiceModules(scene)
   }
@@ -750,7 +756,10 @@ async function start() {
   let simulationMs = 0
   let presentationMs = 0
   let renderMs = 0
+  let capturedMatch: Match | undefined
   function draw(now: number, shot?: CaptureFrame) {
+    const drawStart = benchmark ? performance.now() : 0
+    benchmark?.beginFrame()
     if (capture) captureNow = now
     const elapsed = skipElapsed ? 0 : Math.min(0.15, Math.max(0, (now - last) / 1000))
     skipElapsed = false
@@ -762,11 +771,12 @@ async function start() {
     const selecting = state?.status === 'transition'
     const dead = isDead(arena.vitals)
     const engaged = input.locked || capture
-    const simStart = capture ? performance.now() : 0
+    const simStart = capture || benchmark ? performance.now() : 0
     let edge = true
     const simulate = connection?.isSolo ? Boolean(selecting || (live || boss) && (engaged || dead))
-      : Boolean(connection?.arena || practice && (input.locked || dead))
+      : Boolean(connection?.arena || practice && (input.locked || dead || Boolean(benchmark && capture)))
     const blend = simulate && !review ? clock.advance(elapsed, () => {
+      const tickStart = benchmark?.beginTick() ?? 0
       previous.copy(current)
       const warps = arena.abilities.warps
       updateCastContext()
@@ -783,9 +793,10 @@ async function start() {
       current.copy(arena.movement.position)
       if (arena.abilities.warps !== warps || length(minus(current, previous)) > 2) previous.copy(current)
       for (const { event, tick } of rangeWorld.events.splice(0)) handleEvent(event, now, undefined, undefined, tick)
+      benchmark?.endTick(tickStart)
     }, connection?.speed) : 1
     connection?.flushSolo()
-    if (capture) simulationMs = performance.now() - simStart
+    if (capture || benchmark) simulationMs = performance.now() - simStart
     const load = arena.world.salvage?.pose
     ragdollWorld.step(elapsed, arena.world.fractures, load)
     const remote = connection?.remoteOperators() ?? []
@@ -911,26 +922,41 @@ async function start() {
       }
       lastHud = now
     }
-    const renderStart = capture ? performance.now() : 0
+    const renderStart = capture || benchmark ? performance.now() : 0
     unshaken.copy(camera.view.quaternion)
     if ((connection || practice) && !shot?.eye && !review && !reducedMotion.matches) {
       explosions.shake(camera.view, input.aiming ? 0.28 : 1)
     }
+    benchmark?.beginRender()
     stage.render(camera.view, now * .001)
     camera.view.quaternion.copy(unshaken)
-    if (capture) {
+    if (capture || benchmark) {
       if (shot?.finishGpu) renderer.getContext().finish()
       renderMs = performance.now() - renderStart
-      presentationMs = renderStart - simStart - simulationMs
+      presentationMs = renderStart - (benchmark ? drawStart : simStart) - simulationMs
+      benchmark?.endFrame(simulationMs, presentationMs, renderMs)
     }
   }
 
+  if (benchmark) window.bedlockBenchmark = benchmark
   if (capture) {
     window.bedlockCapture = {
       start(setup) {
-        if (connection) exit(false)
-        connection = MatchConnection.solo(handlers)
+        if (connection || practice) exit(false)
+        if (benchmark) lastHud = last = captureNow = 0
+        capturedMatch = undefined
+        if (benchmark && setup.mode === 'menu') return
+        if (benchmark && setup.mode === 'practice') {
+          practice = true
+          switchArena(range)
+          resetMovement(range.movement, setup.spawn)
+          previous.copy(range.movement.position)
+          current.copy(previous)
+          return
+        }
+        connection = MatchConnection.solo(handlers, benchmark ? () => captureNow : undefined)
         connection.restart({ seed: setup.seed, bots: setup.bots, difficulty: 'Hard' }, setup.mech ? 'mech' : undefined, match => {
+          if (benchmark) capturedMatch = match
           for (const pilot of operators(match)) {
             const mark = pilot.brain ? setup.seats?.[pilot.seat - 1] : setup.spawn
             if (mark) resetMovement(pilot.movement, mark)
@@ -949,7 +975,15 @@ async function start() {
           input.yaw = shot.input.aim.yaw
           input.pitch = shot.input.aim.pitch
         }
-        draw(last + 1000 / 30, shot)
+        if (benchmark && capturedMatch && shot.fixture === 'collapse') {
+          for (const part of sluiceFailures) stressTerrain(capturedMatch, part.bounds, part.health)
+        }
+        if (benchmark && capturedMatch && shot.fixture === 'deaths') {
+          for (const pilot of operators(capturedMatch)) {
+            if (pilot.brain) environmentDamage(pilot, 'benchmark', pilot.vitals.max)
+          }
+        }
+        draw(last + (benchmark ? shot.elapsedMs ?? 1000 / 60 : 1000 / 30), shot)
         return {
           actors: connection?.operators ?? [], fractures: arena.world.fractures ?? [],
           tick: arena.world.tick, events: captureEvents.splice(0),
