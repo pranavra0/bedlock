@@ -11,7 +11,7 @@ import { pilotView } from '../../packages/shared/combat/presentation'
 import { clearBufferedInput, type Pilot } from '../../packages/shared/combat/combatant'
 import { groundPosition, stageSurface } from '../../packages/shared/physics/stage'
 import { practiceEasyCastTargets, resetRange as resetPractice, setPracticeAbility } from '../../packages/shared/combat/practice'
-import { solveCast } from '../../packages/shared/combat/casting'
+import { abilityRemaining, solveCast } from '../../packages/shared/combat/casting'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { Quaternion, Vector3 } from 'three'
@@ -94,7 +94,8 @@ async function start() {
       spectating ? facingOf(spectating.aim.yaw) : input.facing(), seed)
   })
   const abilityView = new AbilityView(scene, dodgeball.mesh, stage.tier,
-    (point, tint, energy, radius) => explosions.flash(point, tint, energy, radius))
+    (point, tint, energy, radius) => explosions.flash(point, tint, energy, radius),
+    (id, target) => id === arena.id ? ownView.grappleOrigin(target) : opponents.grappleOrigin(id, target))
   renderer.initTexture(dodgeball.texture)
   await Promise.all([
     renderer.compileAsync(dodgeball.mesh, camera.view, scene),
@@ -679,7 +680,21 @@ async function start() {
     input.castModes[slot] = mode
     saveCasting()
   })
-  castControls.forEach((control, slot) => { control.value = input.castModes[slot] })
+  const sustainedChoices = castControls.map(control => {
+    const option = new Option('Hold to sustain', 'sustain')
+    control.add(option)
+    return option
+  })
+  function syncCastControls() {
+    castControls.forEach((control, slot) => {
+      const mode = input.castModeFor(slot, arena.abilities.slots[slot])
+      const sustained = mode === 'sustain'
+      sustainedChoices[slot].hidden = !sustained
+      control.disabled = sustained
+      if (control.value !== mode) control.value = mode
+    })
+  }
+  syncCastControls()
   slider('pilot-gravity', value => {
     rangeTuning.gravity = value
     rangeTuning.jumpHeight = 49 / (2 * value)
@@ -734,7 +749,7 @@ async function start() {
       const recorded = shot?.input
       const command = recorded ? { ...recorded,
         combat: edge ? recorded.combat : { ...recorded.combat, abilitySlot: undefined, meleePressed: false,
-          parryPressed: false, reload: false, switchWeapon: false },
+          parryPressed: false, reload: false, switchWeapon: false, grappleReleased: false },
         movement: edge ? recorded.movement : { ...recorded.movement, jump: false },
       } : { movement: input.sample(), combat: input.sampleCombat(), aim: input.sampleAim() }
       edge = false
@@ -778,6 +793,7 @@ async function start() {
     element('game').classList.toggle('wide-shot', Boolean(shot?.eye))
     const local = pilotView(arena)
     local.position = rendered
+    if (!capture && !input.grappleHeld) local.grapple = undefined
     if (local.mirror) local.mirror = { ...local.mirror,
       point: plus(local.mirror.point, minus(rendered, arena.movement.position)) }
     const alive = local.health > 0
@@ -822,7 +838,9 @@ async function start() {
     if (pinned && !preview?.target) preview = pending && solveCast(arena, pending.ability, previewAim, targetsInView)
     const shownTarget = hud.abilityTarget(pending?.slot ?? -1, preview?.target, camera.view, preview?.reason)
     input.targetHint = shownTarget?.id
-    abilityView.preview(arena, preview)
+    const anchor = gameplay && !pending && !local.grapple && !input.grappleHeld && arena.abilities.slots.includes('grapple')
+      && !abilityRemaining(arena, 'grapple') ? solveCast(arena, 'grapple', previewAim) : undefined
+    abilityView.preview(arena, preview ?? (anchor?.reason ? undefined : anchor))
     const estimate = preview?.damage === undefined ? undefined : `Estimated slam damage · ${preview.damage}`
     hud.casting(pending?.slot, preview?.reason ?? estimate)
     element('game').dataset.spectating = String(Boolean(spectating))
@@ -856,7 +874,8 @@ async function start() {
     hud.animate(now, camera.view.fov, canvas.clientHeight, input.aiming, weapon)
     audio.updateBoost(Boolean(engaged && alive && arena.movement.rocket.boosting && !spectating && (live || practice)), length(arena.movement.velocity), arena.movement.velocity.y)
     if (now - lastHud > 42) {
-      hud.update()
+      hud.update(Boolean(local.grapple))
+      syncCastControls()
       hud.abilityPickup(fieldState?.pickups ?? [])
       if (connection && !connection.isSolo) {
         text(element('network-population'), live ? 'Match in progress' : `${connection.operators.length} / 8 · Round ${state?.round ?? 1}`)

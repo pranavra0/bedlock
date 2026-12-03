@@ -28,6 +28,7 @@ import { bankStep, bounce } from './trajectory'
 import { attacksBlocked, showingHeavyWindup } from './weapons'
 import { launchTuning, acceptLaunch } from './recovery'
 import { applyDamage } from './damage'
+import { aimGrapple, attachGrapple, releaseGrapple } from './grapple'
 
 export function mirrorBarrier(entity: Pilot): MirrorBarrier | undefined {
   const until = entity.abilities.mirrorUntil
@@ -43,6 +44,7 @@ export function equipAbility(entity: Pilot, ability: Ability, replace?: number) 
   const empty = entity.abilities.slots.indexOf(null)
   const slot = empty >= 0 ? empty : replace
   if (!isAbilitySlot(slot)) return false
+  if (entity.abilities.slots[slot] === 'grapple') releaseGrapple(entity)
   entity.abilities.slots[slot] = ability
   const { acquired } = entity.abilities.stats
   acquired[ability] = (acquired[ability] ?? 0) + 1
@@ -254,6 +256,11 @@ function planCast(entity: Pilot, ability: Ability, aim: AimInput, candidates?: r
       }
       break
     }
+    case 'grapple':
+      if (state.grapple) result.reason = 'Action in progress'
+      else aimGrapple(entity, aim, result)
+      apply = () => attachGrapple(entity, result)
+      break
     case 'dash': {
       const dashDirection = m.grounded && dot(direction, m.surfaceNormal) <= 0
         ? unit(reject(facingOf(aim.yaw), m.surfaceNormal)) : direction
@@ -313,11 +320,12 @@ export function resolveAbilities(entity: Pilot, input: CombatInput) {
     }
   }
   if (!isAbilitySlot(input.abilitySlot) || input.replaceAbility) return
-  state.stats.attempts++
   const ability = state.slots[input.abilitySlot]
-  const plan = ability && planCast(entity, ability, input.abilityAim ?? entity.state.aim, undefined, input.abilityTarget)
-  const reason = !plan || !ability || input.expectedAbility && ability !== input.expectedAbility
-    ? 'Slot changed' : plan.solution.reason
+  if (ability === 'grapple' && !input.grappleHeld) return
+  state.stats.attempts++
+  const plan = ability && (!input.expectedAbility || ability === input.expectedAbility)
+    && planCast(entity, ability, input.abilityAim ?? entity.state.aim, undefined, input.abilityTarget)
+  const reason = !plan ? 'Slot changed' : plan.solution.reason
   if (!plan || !ability || reason) {
     state.stats.rejected++
     state.rejection = { slot: input.abilitySlot, reason: reason ?? 'Slot changed', at: entity.world.tick }
@@ -376,6 +384,7 @@ function applyKnockdown(entity: Pilot) {
   const duration = grounded ? knockdown.groundDuration : knockdown.duration
   const accepted = acceptLaunch(entity.state.recovery, entity.world.tick, duration, launchTuning.resistance + resistance * 1.7)
   if (accepted) {
+    releaseGrapple(entity)
     entity.state.recovery.canRebound = false
     entity.abilities.knockedDownUntil = entity.state.recovery.until
     const velocity = entity.movement.velocity

@@ -156,9 +156,8 @@ it('breaks a descending capsule with pilot weapons and awards contested chips on
 it('drops labeled abilities alongside guns and requires a swap command for a full loadout', () => {
   const session = match({ supplyInterval: 0.15, supplyDescent: 0.1, supplyLimit: 1, supplyHealth: 20, supplyWeaponChance: 1 })
   const a = session.arena('a')
-  expect(a.abilities.slots).toEqual(['kickback', 'meteor', null, null])
+  expect(a.abilities.slots).toEqual(['kickback', 'meteor', null, 'grapple'])
   equipAbility(a, 'mirror')
-  equipAbility(a, 'knockdown')
   setSecondary(a, 'precision')
   const opened = openSupply(session)
   const pickup = opened.ffa.pickups.find(item => item.kind === 'ability')
@@ -191,12 +190,33 @@ it('buys abilities into empty slots during respawn and respects cooldowns, dupli
   const state = session.self()
   expect(state.shop).toEqual([{ id: 1, ok: true }, { id: 2, ok: false }])
   expect(state.credits).toBe(525 - pilotAbilities.rift.price)
-  expect(a.abilities.slots).toEqual(['kickback', 'meteor', 'rift', null])
+  expect(a.abilities.slots).toEqual(['kickback', 'meteor', 'rift', 'grapple'])
   expect(a.state.arsenal.secondary?.weapon).toBe('launcher')
   session.advance(14)
   expect(isDead(a.vitals)).toBe(false)
   expect(a.abilities.slots[2]).toBe('rift')
   expect(abilityRemaining(a, 'rift')).toBeGreaterThan(0)
+})
+
+it('replicates the Grapple anchor while held and releases once when the key goes up', () => {
+  const session = match({ supplyInterval: 1000 })
+  const pilot = session.arena('a')
+  resetMovement(pilot.movement, vec(4, 0.018, 38))
+  const aim = unit(vec(0, -0.14, -1))
+  expect(session.act('a', { abilitySlot: 3, expectedAbility: 'grapple', grappleHeld: true }, aim)).toBe(true)
+  session.advance(2)
+  const active = matchSnapshots(session)
+  const tether = active.get('a')!.self.abilities?.grapple
+  expect(tether).toBeDefined()
+  expect(active.get('b')!.operators.find(operator => operator.id === 'a')?.grapple).toEqual(tether)
+  expect(active.get('b')!.events).toContainEqual(expect.objectContaining({ owner: 'a',
+    event: expect.objectContaining({ ability: 'grapple', cue: 'cast', to: tether?.point }) }))
+
+  expect(session.act('a', { grappleHeld: false, grappleReleased: true })).toBe(true)
+  session.advance(2)
+  const released = session.self('b')
+  expect(released.operators.find(operator => operator.id === 'a')?.grapple).toBeUndefined()
+  expect(released.events.filter(({ event }) => event.type === 'ability' && event.ability === 'grapple' && event.cue === 'release')).toHaveLength(1)
 })
 
 it('uses death stipends, capped streak and bounty rewards, and validates shop requests by life', () => {

@@ -1,7 +1,7 @@
 import type { MovementInput } from '../../packages/shared/movement/locomotion'
 import type { CombatInput } from '../../packages/shared/combat/combat-input'
 import { plus, scale, unit, vec } from '../../packages/shared/movement/math'
-import type { Ability } from '../../packages/content/abilities/pilot'
+import { pilotAbilities, type Ability } from '../../packages/content/abilities/pilot'
 import { facingOf, type AimInput } from '../../packages/shared/combat/aim'
 
 export const castModes = ['release', 'instant', 'toggle'] as const
@@ -33,6 +33,8 @@ export class Input {
   private binding?: 'parryCode' | 'cancelCode'
   private onBinding?: (code: string) => void
   private castContext?: string
+  private grappleSlot?: number
+  private grappleReleased = false
   pending?: { slot: number; ability: Ability; mode: CastMode }
   targetHint?: string
   abilityAt: (slot: number) => Ability | null = () => null
@@ -102,6 +104,12 @@ export class Input {
     window.addEventListener('keyup', (event) => {
       this.keys.delete(event.code)
       if (abilityKeys.includes(event.code)) this.beforeAbility()
+      if (this.grappleSlot !== undefined && abilityKeys[this.grappleSlot] === event.code) {
+        this.grappleSlot = undefined
+        this.grappleReleased = true
+        const queued = this.abilityEdges.findIndex(edge => edge.expectedAbility === 'grapple')
+        if (queued >= 0) this.abilityEdges.splice(queued, 1)
+      }
       const pending = this.pending
       if (this.locked && pending?.mode === 'release' && abilityKeys[pending.slot] === event.code) this.commit(pending)
     })
@@ -114,24 +122,36 @@ export class Input {
       this.abilityEdges.push({ abilitySlot: slot, replaceAbility: true })
       return
     }
+    const ability = this.abilityAt(slot)
     if (this.pending?.slot === slot && this.pending.mode === 'toggle') {
       this.commit(this.pending)
       return
     }
     this.clearAim()
-    const ability = this.abilityAt(slot)
     if (!ability) return
-    const mode = this.castModes[slot]
+    const mode = this.castModeFor(slot, ability)
+    if (mode === 'sustain') {
+      this.grappleSlot = slot
+      this.commit({ slot, ability })
+      return
+    }
     this.pending = { slot, ability, mode }
     if (mode === 'instant') this.commit(this.pending)
   }
 
-  private commit({ slot, ability }: NonNullable<Input['pending']>) {
+  private commit({ slot, ability }: { slot: number; ability: Ability }) {
     const aim = this.sampleAim()
     this.abilityEdges.push({ abilitySlot: slot, expectedAbility: ability, abilityAim: aim,
       abilityTarget: ability === 'knockdown' ? this.targetHint ?? this.targetAt(aim) : undefined })
     this.clearAim()
   }
+
+  castModeFor(slot: number, ability: Ability | null) {
+    const definition = ability && pilotAbilities[ability]
+    return definition && 'castMode' in definition ? definition.castMode : this.castModes[slot]
+  }
+
+  get grappleHeld() { return this.grappleSlot !== undefined }
 
   bind(action: 'parryCode' | 'cancelCode', done: (code: string) => void) {
     this.binding = action
@@ -143,6 +163,7 @@ export class Input {
     this.castContext = context
     this.clearAim()
     this.abilityEdges.length = 0
+    this.grappleSlot = undefined
   }
 
   clearAim() { this.pending = undefined; this.targetHint = undefined }
@@ -156,9 +177,12 @@ export class Input {
       switchWeapon: this.edges.has('KeyE'),
       dropWeapon: this.edges.has('KeyG') || this.edges.has('Backquote'),
       parryPressed: this.edges.has(this.parryCode),
+      grappleHeld: this.grappleHeld,
+      grappleReleased: this.grappleReleased,
       ...this.abilityEdges.shift(),
     }
     this.edges.clear()
+    this.grappleReleased = false
     return input
   }
 
@@ -191,6 +215,8 @@ export class Input {
     this.fireHeld = this.aiming = false
     this.edges.clear()
     this.abilityEdges.length = 0
+    this.grappleSlot = undefined
+    this.grappleReleased = false
     this.clearAim()
   }
 }

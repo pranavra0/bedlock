@@ -42,7 +42,7 @@ class TestRoom extends PilotRoom {
       resetMovement(arena.movement, marks[arena.seat])
       if (arena.seat === 0) {
         equipAbility(arena, 'knockdown')
-        equipAbility(arena, 'mirror')
+        equipAbility(arena, 'mirror', 3)
       }
     }
     super.stepMatch()

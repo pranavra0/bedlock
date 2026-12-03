@@ -225,7 +225,7 @@ export class Hud {
     this.notice.hidden = this.noticeUntil <= now
   }
 
-  update() {
+  update(grappleAttached = Boolean(this.arena.abilities.grapple)) {
     const a = this.arena
     const { movement: m, state: { arsenal } } = a
     const rocket = m.rocket
@@ -257,17 +257,20 @@ export class Hud {
       const definition = ability && pilotAbilities[ability]
       const remaining = ability ? abilityRemaining(a, ability) : 0
       const charging = ability === 'rail' && a.abilities.rail
+      const tether = ability === 'grapple' && grappleAttached
       card.classList.toggle('empty', !ability)
-      card.classList.toggle('cooling', Boolean(remaining))
+      card.classList.toggle('attached', Boolean(tether))
+      card.classList.toggle('cooling', Boolean(remaining) && !tether)
       card.style.setProperty('--ability-color', definition ? '#' + definition.color.toString(16) : '#718182')
-      card.style.setProperty('--cooldown', String(definition ? remaining / definition.cooldown : 0))
+      card.style.setProperty('--cooldown', String(tether ? 1
+        : definition ? remaining / definition.cooldown : 0))
       card.title = definition && ability
         ? `${definition.description} · ${a.abilities.stats.acquired[ability] ?? 0} acquired · ${a.abilities.stats.casts[ability] ?? 0} casts`
         : 'Empty ability slot'
       text(icon, definition ? definition.symbol : '·')
       text(label, definition?.name ?? 'Empty')
-      text(cooldown, charging ? 'CHARGE' : remaining ? (Math.ceil(remaining * 10) / 10).toFixed(1) + 's'
-        : ability ? 'Ready' : '')
+      text(cooldown, tether ? 'Attached' : charging ? 'CHARGE' : remaining ? (Math.ceil(remaining * 10) / 10).toFixed(1) + 's'
+        : ability === 'grapple' ? 'Hold to latch' : ability ? 'Ready' : '')
     })
 
     if (element('telemetry').hidden) return

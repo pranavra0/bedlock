@@ -14,6 +14,7 @@ import { isDead, ticks } from '../../packages/shared/combat/rules'
 import { distanceToTerrain, hasClearPath, stageSurface } from '../../packages/shared/physics/stage'
 import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { AbilityBatch, abilityInk, effectPlane, makeAbilityMaterial, type AbilityInk } from './ability-material'
+import { GrappleView, type GrappleOrigin } from './grapple-view'
 import type { Quality } from './environment/palette'
 
 const up = vec(0, 1)
@@ -44,6 +45,7 @@ export class AbilityView {
   private readonly panels
   private readonly rings
   private readonly pulses
+  private readonly grapple
   private readonly ends: number[] = []
   private readonly direction = new Vector3()
   private readonly point = new Vector3()
@@ -56,8 +58,9 @@ export class AbilityView {
   private guideCount = 0
 
   constructor(private readonly scene: Scene, private readonly dodgeball: Mesh, private readonly tier: Quality,
-    private readonly light: (point: Vec3, tint: number, energy: number, range: number) => void) {
+    private readonly light: (point: Vec3, tint: number, energy: number, range: number) => void, grappleOrigin: GrappleOrigin) {
     const material = makeAbilityMaterial(tier)
+    this.grapple = new GrappleView(scene, grappleOrigin)
     this.panels = new AbilityBatch(160, material)
     this.rings = new AbilityBatch(56, material, tier === 'low' ? 24 : 40)
     this.pulses = new AbilityBatch(inkBudget[tier], material)
@@ -69,7 +72,8 @@ export class AbilityView {
   }
 
   prepare(renderer: WebGLRenderer, camera: Camera) {
-    return renderer.compileAsync(this.panels.mesh, camera, this.scene)
+    return Promise.all([renderer.compileAsync(this.panels.mesh, camera, this.scene),
+      renderer.compileAsync(this.grapple.mesh, camera, this.scene)])
   }
 
   update(arena: Pilot, local: PilotViewState, peers: readonly PilotViewState[], elapsed: number, viewTick: number) {
@@ -91,6 +95,7 @@ export class AbilityView {
       if (!isDead(target.vitals) && target.mark) this.drawAnchor(target.position, 1.72, target.mark.at - arena.world.tick)
     }
     this.finishFrame()
+    this.grapple.finishFrame()
     for (let i = this.ends.length - 1; i >= 0; i--) {
       if (this.ends[i] > this.clock) continue
       const last = this.ends.pop()!
@@ -106,10 +111,12 @@ export class AbilityView {
     this.ends.length = 0
     this.pulses.show(0)
     this.finishFrame()
+    this.grapple.finishFrame()
     this.guide.visible = this.endpoint.visible = false
   }
 
   private drawActor(arena: Pilot, actor: PilotViewState, tick: number, priorityRail?: RailCharge) {
+    this.grapple.draw(actor, tick)
     for (const projectile of actor.abilities ?? []) this.drawProjectile(projectile)
     if (actor.pad) this.drawPad(actor.pad, tick)
     if (actor.gravity) this.drawWell(actor.gravity.point, actor.gravity.until - tick)
@@ -354,6 +361,16 @@ export class AbilityView {
         if (cue === 'bounce') this.shockContact(arena, point, tint)
         if (cue === 'impact') this.flash(point, tint, 1.11)
         break
+      case 'grapple':
+        if (cue === 'cast' && to) {
+          this.flash(point, tint, .31)
+          this.pulse({ shape: abilityInk.ripple, point: to, axis: scale(direction, -1), width: .39, height: .39,
+            color: tint, opacity: .85, life: .33, growth: 2.7 })
+          this.light(to, tint, .16, 3.5)
+        } else if (cue === 'release') {
+          this.streak(point, direction, tint, .92, .18)
+        }
+        break
       case 'meteor':
         if (cue === 'impact' && event.radius && to) this.meteorScars(arena, point, direction)
         break
@@ -496,6 +513,7 @@ export class AbilityView {
     this.endpoint.scale.setScalar(blocked || reason ? 0.2 : 0.13)
     this.endpoint.rotation.z = blocked || reason ? Math.PI / 4 : 0
     this.endpoint.visible = ability !== 'knockdown' && (ability !== 'meteor' || Boolean(solution.landing))
+      && (ability !== 'grapple' || Boolean(solution.normal))
     this.guideCount = 0
 
     const axis = new Vector3().copy(direction)
@@ -544,6 +562,15 @@ export class AbilityView {
         const point = solution.bouncePoint
         this.circle(point, vec(1), vec(0, 0, 1), radius!)
         this.circle(point, vec(1), vec(0, 1), radius!)
+      }
+    } else if (ability === 'grapple' && solution.normal) {
+      const normal = new Vector3().copy(solution.normal)
+      const tangent = Math.abs(normal.y) > 0.8 ? new Vector3(1, 0, 0) : new Vector3(-normal.z, 0, normal.x).normalize()
+      const binormal = new Vector3().crossVectors(normal, tangent)
+      const reach = Math.min(.64, .26 + length(minus(to, from)) * .008)
+      this.circle(to, tangent, binormal, reach)
+      for (const arm of [tangent, binormal, scale(tangent, -1), scale(binormal, -1)]) {
+        this.segment(plus(to, scale(arm, reach)), plus(to, scale(arm, reach * 1.36)))
       }
     } else if (ability === 'bouncePad') {
       this.dotted(from, to)

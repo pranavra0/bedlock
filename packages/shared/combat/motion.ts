@@ -17,6 +17,7 @@ import { launchTuning, acceptLaunch } from './recovery'
 import { applyDamage } from './damage'
 import { meteorDamage, type GravityField } from './abilities'
 import { advanceMark, resolveAbilities, abilityCue } from './casting'
+import { grappleImpulse, releaseGrapple } from './grapple'
 
 export function movePilot(entity: Pilot, input: ArenaInput) {
   entity.meteorImpact = undefined
@@ -30,6 +31,7 @@ export function movePilot(entity: Pilot, input: ArenaInput) {
   }
 
   const { combat } = input
+  if (!combat.grappleHeld || combat.grappleReleased) releaseGrapple(entity)
   const m = entity.movement
   const grounded = m.grounded
   const mode = m.mode
@@ -70,7 +72,10 @@ export function movePilot(entity: Pilot, input: ArenaInput) {
   const plungeFacing = m.rocket.plungeFacing ?? facing
   const before = m.position
   const rebound = entity.experimentalCombat && entity.state.recovery.canRebound && entity.world.tick < entity.state.recovery.resistUntil
-  stepMovement(m, movement, lunge, propulsionScale(entity), recovering(entity) ? launchTuning.steering : 1, fieldForce(entity), rebound)
+  const tether = grappleImpulse(entity)
+  const field = fieldForce(entity)
+  const impulse = tether && field ? plus(tether, field) : tether ?? field
+  stepMovement(m, movement, lunge, propulsionScale(entity), recovering(entity) ? launchTuning.steering : 1, impulse, rebound)
   if (m.wallRebound) {
     entity.state.recovery.canRebound = false
     emitCombat(entity, { type: 'rebound', point: chestPoint(entity), direction: m.wallRebound })
@@ -147,6 +152,7 @@ export function receiveImpulse(entity: Pilot, push: Vec3, strong = false, self =
   state.impulseUsed += magnitude
   impulseMovement(entity.movement, scale(unit(push), magnitude))
   if (accepted && !self) {
+    releaseGrapple(entity)
     entity.abilities.dash = undefined
     cancelPlunge(entity.movement)
     entity.abilities.landing = undefined

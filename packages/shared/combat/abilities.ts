@@ -5,7 +5,7 @@ export type ProjectileAbility = AbilityOfKind<'projectile'>
 export interface EasyCastTarget { id: string; point: Vec3; availableAt: number }
 export const easyCastPoint = (position: Vec3, height: number) => plus(position, vec(0, height * 0.55))
 export type CastRejection = 'Slot changed' | 'Cooldown' | 'Attack recovery' | 'Blocked by cover'
-  | 'Out of range' | 'Target recovering' | 'No target' | 'No placement surface' | 'Action in progress'
+  | 'Out of range' | 'Target recovering' | 'No target' | 'No placement surface' | 'Action in progress' | 'No anchor in range' | 'Anchor too close'
 
 export interface CastSolution {
   ability: Ability
@@ -37,6 +37,7 @@ export interface RailCharge { from: Vec3; direction: Vec3; at: number; lockAt: n
 export interface MirrorBarrier { point: Vec3; direction: Vec3; until: number }
 export interface KnockdownMark { source: string; revision: number; at: number; hiddenSince?: number }
 export interface RiftDash { direction: Vec3; until: number; distance: number }
+export interface Grapple { point: Vec3; normal: Vec3; restLength: number; startedAt: number }
 export interface CastStats {
   attempts: number; rejected: number; hits: number; misses: number; terrain: number; expired: number
   reflected: number; nearMisses: number; travel: number
@@ -56,6 +57,7 @@ export interface AbilityState {
   padReadyAt: Record<string, number>
   rail?: RailCharge
   dash?: RiftDash
+  grapple?: Grapple
   mark?: KnockdownMark
   landing?: MeteorLanding
   mirrorUntil: number
@@ -66,6 +68,6 @@ export interface AbilityState {
 }
 
 export function freshAbilities(defensiveStarter = false): AbilityState {
-  return { slots: ['kickback', defensiveStarter ? 'mirror' : 'meteor', null, null], readyAt: {},
+  return { slots: ['kickback', defensiveStarter ? 'mirror' : 'meteor', null, 'grapple'], readyAt: {},
     projectileSequence: 0, padReadyAt: {}, mirrorUntil: 0, knockedDownUntil: 0, warps: 0, stats: freshCastStats() }
 }

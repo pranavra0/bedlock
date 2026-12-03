@@ -3,8 +3,8 @@ import { impulseMovement, resetMovement } from '../movement/motor'
 import { abilityRemaining, equipAbility, solveCast } from './casting'
 import { aimPose } from './aim'
 import { decodeInput, encodeInput } from '../match/protocol'
-import { ammoRemaining, currentWeapon, mechRocket } from './weapons'
-import { setRole, type Pilot } from './combatant'
+import { ammoRemaining, currentWeapon, mechRocket, setSecondary } from './weapons'
+import { chestPoint, setRole, type Pilot } from './combatant'
 import { environmentDamage } from './damage'
 import { knockedDown, propulsionScale, recovering } from './motion'
 import { restorePilot, snapshotPilot } from './combat-snapshot'
@@ -13,9 +13,10 @@ import type { ArenaInput } from './combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { pilotAbilities, type Ability } from '../../content/abilities/pilot'
-import { flat, length, minus, plus, scale, vec, type Vec3 } from '../movement/math'
-import { stageSurface, type StageBox } from '../physics/stage'
+import { dot, flat, length, minus, plus, reject, scale, unit, vec, type Vec3 } from '../movement/math'
+import { addStageCollider, removeStageCollider, stageSurface, type StageBox } from '../physics/stage'
 import { ticks } from './rules'
+import { TICK } from '../movement/tuning'
 import { swordTuning } from '../../content/weapons/pilot'
 import { parryTuning } from './recovery'
 
@@ -53,7 +54,8 @@ function stage(solids = [floor], experimentalCombat = false, arenaBounds?: { x: 
     }
   }
   const cast = (arena: Pilot, ability: Ability, aim?: Controls['aim'], abilityTarget?: string) => {
-    step({ [arena.id]: { combat: { abilitySlot: arena.abilities.slots.indexOf(ability), abilityTarget }, aim } })
+    step({ [arena.id]: { combat: { abilitySlot: arena.abilities.slots.indexOf(ability), abilityTarget,
+      grappleHeld: ability === 'grapple' }, aim } })
   }
   return { make, step, cast, events: () => world.events.map(({ event }) => event) }
 }
@@ -71,7 +73,7 @@ it('keeps Kickback cooldown across slot swaps and restore, independently of gun 
   expect(b.vitals.value).toBe(100)
   expect(equipAbility(a, 'meteor')).toBe(false)
   expect(equipAbility(a, 'knockdown', 0)).toBe(true)
-  expect(equipAbility(a, 'rail', 0)).toBe(true)
+  expect(equipAbility(a, 'rail', 3)).toBe(true)
   expect(a.abilities.slots).toEqual(['kickback', 'meteor', 'knockdown', 'rail'])
   expect(equipAbility(a, 'rift', 0)).toBe(true)
   expect(equipAbility(a, 'kickback', 3)).toBe(true)
@@ -79,6 +81,108 @@ it('keeps Kickback cooldown across slot swaps and restore, independently of gun 
   cast(a, 'kickback')
   expect(a.abilities.rejection?.reason).toBe('Cooldown')
   expect(a.abilities.slots[3]).toBe('kickback')
+})
+
+it('laces a rocket jump into a spring swing, replays the tether, and releases at speed', () => {
+  const anchorWall: StageBox = { center: vec(0, 13, -20), size: vec(30, 14, 1), tone: 'wall' }
+  const server = stage([floor, anchorWall])
+  const replay = stage([floor, anchorWall])
+  const pilot = server.make('pilot', vec())
+  const predicted = replay.make('pilot', vec())
+  setSecondary(pilot, 'launcher')
+  expect(pilot.abilities.slots[3]).toBe('grapple')
+  const down = { aim: { pitch: -1.22 } }
+  server.step({ pilot: { ...down, combat: { switchWeapon: true } } })
+  server.step({ pilot: down }, 15)
+  server.step({ pilot: { ...down, combat: { fire: true } } })
+  server.step({ pilot: down }, 8)
+  expect(server.events()).toContainEqual(expect.objectContaining({ type: 'area', blast: 'launcher' }))
+  expect(pilot.movement.velocity.y).toBeGreaterThan(5)
+
+  const aim = { ...idle.aim, pitch: 0.42 }
+  const approach = pilot.movement.velocity
+  const preview = solveCast(pilot, 'grapple', aim)
+  expect(preview.reason).toBeUndefined()
+  server.cast(pilot, 'grapple', aim)
+  expect(pilot.abilities.grapple?.point.z).toBeCloseTo(preview.to.z)
+  expect(pilot.movement.velocity.y).toBeCloseTo(approach.y - pilot.movement.tuning.gravity * TICK)
+
+  restorePilot(predicted, JSON.parse(JSON.stringify(snapshotPilot(pilot))))
+  for (let sequence = 1; sequence <= 24; sequence++) {
+    const input = decodeInput(encodeInput(sequence, pilot.world.tick, { ...idle, aim,
+      combat: { ...idle.combat, grappleHeld: sequence < 24, grappleReleased: sequence === 24 },
+    }, true, pilot.state.revision))
+    const velocity = pilot.movement.velocity
+    server.step({ pilot: input })
+    replay.step({ pilot: input })
+    expect(JSON.stringify(snapshotPilot(predicted))).toBe(JSON.stringify(snapshotPilot(pilot)))
+    if (sequence === 24) {
+      const coast = plus(velocity, vec(0, -pilot.movement.tuning.gravity * TICK))
+      expect(length(minus(pilot.movement.velocity, coast))).toBeLessThan(0.0001)
+    }
+  }
+  expect(pilot.abilities.grapple).toBeUndefined()
+  expect(pilot.abilities.stats.casts.grapple).toBe(1)
+  expect(pilot.movement.velocity.z).toBeLessThan(-10)
+  expect(server.events()).toContainEqual(expect.objectContaining({ ability: 'grapple', cue: 'release' }))
+  expect(abilityRemaining(pilot, 'grapple')).toBeGreaterThan(0)
+})
+
+it('pulls radially, leaves the cable slack inside its rest length, and drops a removed anchor', () => {
+  const anchorWall: StageBox = { center: vec(0, 10, -16), size: vec(20, 8, 1), tone: 'wall' }
+  const { make, step, cast, events } = stage([floor, anchorWall])
+  const pilot = make('pilot', vec(0, 9, 0))
+  const aim = { ...idle.aim, pitch: 0 }
+  expect(solveCast(pilot, 'grapple', { ...aim, pitch: 1.15 }).reason).toBe('No anchor in range')
+  cast(pilot, 'grapple', aim)
+  const grapple = pilot.abilities.grapple!
+  const axis = unit(minus(grapple.point, chestPoint(pilot)))
+  const gravity = vec(0, -pilot.movement.tuning.gravity * TICK)
+  const held = { pilot: { aim, combat: { grappleHeld: true } } }
+  const before = pilot.movement.velocity = vec(14, 2, 0)
+  step(held)
+  const spring = minus(minus(pilot.movement.velocity, before), gravity)
+  expect(dot(spring, axis)).toBeGreaterThan(0.8)
+  expect(length(reject(spring, axis))).toBeLessThan(0.01)
+
+  grapple.restLength = 30
+  const coasting = pilot.movement.velocity
+  step(held)
+  expect(length(minus(pilot.movement.velocity, plus(coasting, gravity)))).toBeLessThan(0.0001)
+
+  const { terrain } = pilot.world
+  removeStageCollider(terrain, anchorWall)
+  terrain.step()
+  step(held)
+  expect(pilot.abilities.grapple).toBeUndefined()
+  expect(events().filter(event => event.type === 'ability' && event.ability === 'grapple' && event.cue === 'release')).toHaveLength(1)
+})
+
+it('cuts the grapple when a wall comes between the pilot and the anchor', () => {
+  const anchorWall: StageBox = { ...wall, center: vec(0, 10, -18) }
+  const { make, step, cast } = stage([floor, anchorWall])
+  const pilot = make('pilot', vec(0, 9, 0))
+  cast(pilot, 'grapple')
+  expect(pilot.abilities.grapple).toBeDefined()
+  addStageCollider(pilot.world.terrain, { ...wall, center: vec(0, 10, -9) })
+  pilot.world.terrain.step()
+  step({ pilot: { combat: { grappleHeld: true } } })
+  expect(pilot.abilities.grapple).toBeUndefined()
+})
+
+it('sustains Grapple while held, then drops it before the next movement step', () => {
+  const { make, step, cast, events } = stage()
+  const pilot = make('pilot', vec())
+  const aim = { ...idle.aim, pitch: -0.12 }
+  cast(pilot, 'grapple', aim)
+  const point = pilot.abilities.grapple?.point
+  expect(point).toBeDefined()
+  step({ pilot: { aim, combat: { grappleHeld: true } } }, ticks(5))
+  expect(pilot.abilities.grapple?.point).toEqual(point)
+  step({ pilot: { aim } })
+  expect(pilot.abilities.grapple).toBeUndefined()
+  expect(events().flatMap(event => event.type === 'ability' && event.ability === 'grapple' ? [event.cue] : []))
+    .toEqual(['cast', 'release'])
 })
 
 it('telegraphs Rail, pierces multiple targets once, and stops at terrain', () => {

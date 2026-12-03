@@ -295,6 +295,7 @@ export class Runner {
   private readonly sheath = new Group()
   private readonly footPlant = new FootPlant(this.pilot, [['thigh_l', 'calf_l', 'foot_l'], ['thigh_r', 'calf_r', 'foot_r']])
   private readonly feet: Object3D[]
+  private readonly leftHand: Object3D
   private compression = 0
   private verticalSpeed = 0
   private impactRecoil = 0
@@ -355,6 +356,7 @@ export class Runner {
     }
     this.head = this.pilot.getObjectByName('Head')!
     this.spine = this.pilot.getObjectByName('spine_01')!
+    this.leftHand = this.pilot.getObjectByName('hand_l')!
     this.feet = ['foot_l', 'foot_r'].map(name => this.pilot.getObjectByName(name)!)
     this.body.add(this.lean)
     this.lean.add(this.pilot)
@@ -498,6 +500,8 @@ export class Runner {
   }
 
   get ragdollPosition() { return this.ragdoll?.position }
+
+  grappleOrigin(target: Vector3) { return this.leftHand.getWorldPosition(target) }
 
   private startRagdoll(velocity: Vec3) {
     // Leaving the mixer untouched preserves all sampled bones, including the

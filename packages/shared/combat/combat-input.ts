@@ -12,6 +12,8 @@ export interface CombatInput {
   parryPressed?: boolean
   switchWeapon?: boolean
   dropWeapon?: boolean
+  grappleHeld?: boolean
+  grappleReleased?: boolean
   abilitySlot?: number
   abilityTarget?: string
   abilityAim?: AimInput
@@ -40,7 +42,7 @@ export type CombatEvent =
   | { type: 'reload'; phase: 'start' | 'finish'; point: Vec3 }
   | { type: 'area'; point: Vec3; radius: number; authoritative?: boolean;
       blast?: 'launcher' | 'mechVolley' | 'mechSlam'; normal?: Vec3 }
-  | { type: 'ability'; ability: Ability; cue: 'cast' | 'charge' | 'impact' | 'reflect' | 'marked' | 'knockdown' | 'bounce';
+  | { type: 'ability'; ability: Ability; cue: 'cast' | 'charge' | 'impact' | 'reflect' | 'marked' | 'knockdown' | 'bounce' | 'release';
       source: string; point: Vec3; to?: Vec3; radius?: number; duration?: number }
 
 export interface CombatEventRecord { owner: string; tick: number; revision: number; event: CombatEvent }

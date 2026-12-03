@@ -105,6 +105,7 @@ export function clearAbilityEffects(entity: Pilot) {
   entity.abilities.padReadyAt = {}
   for (const target of entity.world.dummies.values()) target.mark = undefined
   entity.abilities.mark = entity.abilities.dash = entity.abilities.landing = entity.abilities.rejection = undefined
+  entity.abilities.grapple = undefined
   entity.abilities.mirrorUntil = entity.abilities.knockedDownUntil = 0
   entity.meteorImpact = undefined
   cancelPlunge(entity.movement)
@@ -129,7 +130,10 @@ function resetActionTimers(entity: Pilot) {
 export function setRole(entity: Pilot, role: 'pilot' | 'mech') {
   if (entity.role === role) return
   entity.role = role
-  if (role === 'mech') entity.state.aim.ads = false
+  if (role === 'mech') {
+    entity.state.aim.ads = false
+    entity.abilities.grapple = undefined
+  }
   setMovementProfile(entity.movement, role === 'mech' ? mechMovement : pilotMovement)
 }
 

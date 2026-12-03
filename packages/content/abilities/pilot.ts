@@ -8,6 +8,8 @@ type Behavior =
   | { kind: 'field'; range: number; radius: number; duration: number; strength: number }
   | { kind: 'impulse'; radius: number; halfAngle: number; strength: number; recoil: number }
   | { kind: 'dash'; range: number; minimum: number; duration: number; exitSpeed: number }
+  | { kind: 'grapple'; castMode: 'sustain'; range: number; minimum: number; preload: number; reelSpeed: number;
+      stiffness: number; damping: number; maxPull: number }
   | { kind: 'plunge'; range: number; radius: number; waveRange: number; waveHalfAngle: number; hitHeight: number; damage: number; damagePerMeter: number; maxDamage: number; lift: number }
   | { kind: 'easyCast'; range: number; halfAngle: number; delay: number; coverTime: number;
       duration: number; groundDuration: number; strength: number }
@@ -37,6 +39,8 @@ export const pilotAbilities = {
     kind: 'plunge', range: 30, radius: 5, waveRange: 10, waveHalfAngle: Math.PI * 0.29, hitHeight: 3, damage: 16, damagePerMeter: 2.2, maxDamage: 60, lift: 13 },
   dodgeball: { name: 'Dodgeball', symbol: '◉', description: 'Throw a 10-meter rubber dodgeball that ricochets around the arena and launches enemies', color: 0xff5446, cooldown: 14, price: 105,
     kind: 'dodgeball', radius: 5, speed: 29, gravity: 25, duration: 9, push: 29, restitution: 0.94, floorBounce: 9.5 },
+  grapple: { name: 'Grapple', symbol: '⚓', description: 'Hold to latch onto terrain and swing. Let go to carry your speed into flight', color: 0x65ddff, cooldown: 1.45, price: 90,
+    kind: 'grapple', castMode: 'sustain', range: 48, minimum: 2.5, preload: 4.5, reelSpeed: 5.5, stiffness: 19, damping: 3.2, maxPull: 100 },
 } as const satisfies Record<string, Definition>
 
 export type Ability = keyof typeof pilotAbilities

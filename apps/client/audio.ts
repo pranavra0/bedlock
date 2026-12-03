@@ -26,6 +26,7 @@ const abilityTones: Record<Ability, readonly Tone[]> = {
   bankShot: [['sine', 490, 140, 0.15], ['triangle', 360, 740, 0.13, 0.04]],
   meteor: [['sine', 1100, 98, 0.58], ['triangle', 200, 50, 0.47]],
   dodgeball: [['triangle', 190, 315, 0.17, 0, 0.23], ['sine', 355, 174, 0.24, 0.06, 0.24]],
+  grapple: [['triangle', 920, 265, 0.13, 0, 0.1], ['sine', 1410, 780, 0.11, 0.06]],
 }
 
 const dodgeballBoing: readonly Tone[] = [
@@ -159,7 +160,10 @@ export class GameAudio {
     if (ability === 'kickback' && cue === 'impact') return
     let tones = abilityTones[ability]
     let volume = 0.19
-    if (cue === 'charge') {
+    if (cue === 'release') {
+      tones = [['triangle', 590, 180, 0.12, 0, 0.2]]
+      volume = 0.14
+    } else if (cue === 'charge') {
       tones = [['triangle', 100, 890, event.duration ?? 0.65], ['sine', 146, 1120, 0.48, 0.12]]
     } else if (cue === 'reflect') {
       tones = [['triangle', 820, 1660, 0.17], ['sine', 1440, 1220, 0.22, 0.05]]

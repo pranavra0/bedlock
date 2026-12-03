@@ -33,11 +33,11 @@ const button = {
   active: 1 << 0, jump: 1 << 1, jumpHeld: 1 << 2, ads: 1 << 3, fire: 1 << 4,
   reload: 1 << 5, melee: 1 << 6, meleePressed: 1 << 7, boost: 1 << 8,
   switchWeapon: 1 << 9, dropWeapon: 1 << 10, parryPressed: 1 << 11,
-  replaceAbility: 1 << 12, abilitySlot: 1 << 13, crouch: 1 << 16,
+  replaceAbility: 1 << 12, abilitySlot: 1 << 13, crouch: 1 << 16, grappleHeld: 1 << 17, grappleReleased: 1 << 18,
 }
 const abilitySlotShift = 14
 const abilitySlotMask = 0b11
-const maxButtons = (1 << 17) - 1
+const maxButtons = (1 << 19) - 1
 
 export function encodeInput(sequence: number, viewTick: number, input: ArenaInput, active: boolean, revision: number): InputCommand {
   const { movement, combat, aim } = input
@@ -46,7 +46,7 @@ export function encodeInput(sequence: number, viewTick: number, input: ArenaInpu
     buttons = button.active
     const flags = { ...movement, ...combat, ads: aim.ads }
     for (const key of ['jump', 'jumpHeld', 'ads', 'fire', 'reload', 'melee', 'meleePressed',
-      'boost', 'crouch', 'switchWeapon', 'dropWeapon', 'parryPressed', 'replaceAbility'] as const) {
+      'boost', 'crouch', 'switchWeapon', 'dropWeapon', 'parryPressed', 'replaceAbility', 'grappleHeld', 'grappleReleased'] as const) {
       if (flags[key]) buttons |= button[key]
     }
     if (isAbilitySlot(combat.abilitySlot)) buttons |= button.abilitySlot | (combat.abilitySlot << abilitySlotShift)
@@ -97,6 +97,7 @@ export function decodeInput(command: InputCommand, hold = false): ArenaInput & {
       fire: edge(button.fire), reload: edge(button.reload), melee: pressed(button.melee),
       meleePressed: edge(button.meleePressed), switchWeapon: edge(button.switchWeapon), dropWeapon: edge(button.dropWeapon),
       parryPressed: edge(button.parryPressed), replaceAbility: edge(button.replaceAbility),
+      grappleHeld: pressed(button.grappleHeld), grappleReleased: edge(button.grappleReleased),
       abilitySlot: edge(button.abilitySlot) ? (command.buttons >> abilitySlotShift) & abilitySlotMask : undefined,
       abilityTarget: edge(button.abilitySlot) ? command.abilityTarget : undefined,
       abilityAim: edge(button.abilitySlot) ? command.abilityAim : undefined,

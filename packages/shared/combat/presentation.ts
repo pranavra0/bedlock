@@ -1,6 +1,6 @@
 import { swordTuning, type PilotWeapon } from '../../content/weapons/pilot'
 import type { Vec3 } from '../movement/math'
-import type { BouncePad, MeteorLanding, GravityField, KnockdownMark, MirrorBarrier, RailCharge } from './abilities'
+import type { BouncePad, Grapple, MeteorLanding, GravityField, KnockdownMark, MirrorBarrier, RailCharge } from './abilities'
 import type { AimInput } from './aim'
 import { mirrorBarrier } from './casting'
 import type { Pilot } from './combatant'
@@ -33,6 +33,7 @@ export interface PilotViewState {
   gravity?: GravityField
   pad?: BouncePad
   rail?: RailCharge
+  grapple?: Grapple
   mirror?: MirrorBarrier
   guarding?: boolean
   recovering?: boolean
@@ -62,6 +63,7 @@ export function pilotView(arena: Pilot): PilotViewState {
     abilities: ability.map(({ struck: _struck, ...projectile }) => projectile),
     mechRockets: mech.map(({ id, position, direction, distance, owner }) => ({ id, position, direction, distance, owner })),
     pad: arena.abilities.pad, gravity: arena.abilities.field, rail: isDead(arena.vitals) ? undefined : arena.abilities.rail,
+    ...(arena.abilities.grapple && !isDead(arena.vitals) && { grapple: arena.abilities.grapple }),
     mirror: mirrorBarrier(arena), guarding: guarding(arena), recovering: recovering(arena), mark: arena.abilities.mark,
     landing: arena.abilities.landing, knockedDown: knockedDown(arena) && !isDead(arena.vitals), warps: arena.abilities.warps,
     knockdownAvailableAt: knockdownAvailableAt(arena),

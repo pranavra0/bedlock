@@ -238,6 +238,7 @@ kbd {
   overflow: hidden;
 }
 #ability-slots > div.target-ready { border-color: var(--ability-color); box-shadow: 0 0 0 1px var(--ability-color); }
+#ability-slots > div.attached { border-color: var(--ability-color); background: #18333de6; }
 #ability-slots > div.empty { color: #a7b0af; }
 #ability-slots > div::after {
   content: '';

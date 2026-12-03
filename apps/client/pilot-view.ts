@@ -1,4 +1,4 @@
-import type { Scene } from 'three'
+import type { Scene, Vector3 } from 'three'
 import { swordTuning } from '../../packages/content/weapons/pilot'
 import { directionOf } from '../../packages/shared/combat/aim'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
@@ -29,6 +29,8 @@ export class PilotView {
   }
 
   get ragdollPosition() { return this.runner.ragdollPosition }
+
+  grappleOrigin(target: Vector3) { return this.runner.grappleOrigin(target) }
 
   update(state: PilotViewState, tick: number, elapsed: number, groundAt: (position: Vec3) => Vec3 | undefined, local?: LocalPose) {
     if (this.revision !== undefined && (this.revision !== state.revision || this.role !== state.role)) {

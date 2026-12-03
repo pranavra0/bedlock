@@ -97,3 +97,26 @@ it('keeps movement and ADS available while aiming, and sends parry as a press ed
   expect(input.sampleCombat().parryPressed).toBe(false)
   expect(input.pending?.slot).toBe(0)
 })
+
+it('casts Grapple on key down, sustains it across held commands, and releases on key up', () => {
+  input.abilityAt = () => 'grapple'
+  input.castModes[3] = 'toggle'
+  expect(input.castModeFor(3, 'grapple')).toBe('sustain')
+  key('Digit4')
+  expect(input.pending).toBeUndefined()
+  const sample = () => validateInput(encodeInput(1, 0, {
+    movement: input.sample(), aim: input.sampleAim(), combat: input.sampleCombat(),
+  }, true, 4))!
+  const launch = sample()
+  expect(decodeInput(launch).combat).toMatchObject({ grappleHeld: true, abilitySlot: 3, expectedAbility: 'grapple' })
+  expect(decodeInput(launch, true).combat).toMatchObject({ grappleHeld: true, abilitySlot: undefined })
+  expect(decodeInput(sample()).combat).toMatchObject({ grappleHeld: true, abilitySlot: undefined })
+  key('Digit4', false)
+  expect(decodeInput(sample()).combat).toMatchObject({ grappleHeld: false, grappleReleased: true, abilitySlot: undefined })
+  key('Digit4')
+  key('Digit4', false)
+  expect(decodeInput(sample()).combat).toMatchObject({ grappleHeld: false, abilitySlot: undefined })
+  key('Digit4')
+  windowEvents.dispatchEvent(new Event('blur'))
+  expect(decodeInput(sample()).combat).toMatchObject({ grappleHeld: false, abilitySlot: undefined })
+})

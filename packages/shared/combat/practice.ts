@@ -13,12 +13,14 @@ import { applyDamage } from './damage'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { traceShot, castPlayer } from './hitboxes'
 import { TICK } from '../movement/tuning'
+import { releaseGrapple } from './grapple'
 
 export function setPracticeAbility(entity: Pilot, slot: number, ability: Ability | null) {
   if (!isAbilitySlot(slot)) return
   const previous = ability && entity.abilities.slots.indexOf(ability)
   if (typeof previous === 'number' && previous >= 0) entity.abilities.slots[previous] = entity.abilities.slots[slot]
   entity.abilities.slots[slot] = ability
+  if (!entity.abilities.slots.includes('grapple')) releaseGrapple(entity)
 }
 
 export function resetRange(entity: Pilot) {
