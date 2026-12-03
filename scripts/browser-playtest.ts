@@ -409,7 +409,7 @@ try {
   assert.equal(progressed.id, browserId)
   await capture(page, 'loot-and-health')
   const balance = Number((await page.locator('#pilot-rank').innerText()).match(/(\d+) cr/)![1])
-  if ((await page.locator('#pilot-weapon').innerText()).includes(' · E ')) {
+  if ((await page.locator('#stowed-weapon').textContent())?.startsWith('E · ')) {
     await page.keyboard.press('g')
     await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent === 'Rifle')
     await until(() => !testRound.pilots.get(browserId)!.state.arsenal.secondary)

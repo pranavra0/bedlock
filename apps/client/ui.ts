@@ -7,7 +7,6 @@ import { respawnRemaining, type Pilot } from '../../packages/shared/combat/comba
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import type { EasyCastTarget } from '../../packages/shared/combat/abilities'
 import { Vector3, type PerspectiveCamera } from 'three'
-import { activeSlot } from '../../packages/shared/combat/pilot'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
 import { abilityIds, coreAbilityIds, abilitySlotCount, pilotAbilities } from '../../packages/content/abilities/pilot'
 import { ffaRules, type BotReport, type FfaState, type Loot, type Rank } from '../../packages/shared/match/ffa'
@@ -40,8 +39,15 @@ export class Hud {
   private readonly reticle = element('reticle')
   private readonly scope = element('sniper-scope')
   private readonly aimHud = element('aim-hud')
+  private readonly cues = element('combat-cues')
+  private readonly warning = element('pilot-warning')
+  private readonly fuel = element('fuel')
+  private readonly fuelLabel = element('fuel-label')
+  private readonly fuelMeter = element<HTMLMeterElement>('fuel-fill')
+  private readonly playerHud = element('player-hud')
   private readonly health = element('health-fill')
-  private readonly healthText = element('health-number')
+  private readonly healthCurrent = element('health-current')
+  private readonly healthMax = element('health-max')
   private readonly ammo = element('ammo')
   private readonly state = element('weapon-state')
   private readonly reload = element('reload-progress')
@@ -57,16 +63,16 @@ export class Hud {
   private readonly easyCastKey = element('easy-cast-key')
   private readonly screenPoint = new Vector3()
   private readonly slots = Array.from({ length: abilitySlotCount }, (_, index) => {
-    const card = document.createElement('div')
+    const slot = document.createElement('div')
     const key = document.createElement('kbd')
     const icon = document.createElement('b')
     const label = document.createElement('span')
     const cooldown = document.createElement('small')
     text(key, String(index + 1))
     icon.setAttribute('aria-hidden', 'true')
-    card.append(key, icon, label, cooldown)
-    element('ability-slots').append(card)
-    return { card, icon, label, cooldown }
+    slot.append(key, icon, label, cooldown)
+    element('ability-slots').append(slot)
+    return { slot, icon, label, cooldown }
   })
   private readonly rows = element<HTMLTableElement>('match-score').tBodies[0]
   private noticeUntil = 0
@@ -87,6 +93,9 @@ export class Hud {
     this.reticle.hidden = !active
     this.scope.hidden = !active
     this.aimHud.hidden = !active
+    this.cues.hidden = !active
+    this.fuel.hidden = !active
+    this.playerHud.hidden = !active
     this.abilityHud.hidden = !active || mech
     element('pilot-combat-hud').hidden = mech
     element('mech-combat-hud').hidden = !mech
@@ -96,15 +105,15 @@ export class Hud {
 
   parryKey = 'Q'
 
-  casting(slot?: number, reason?: string) {
+  casting(aimingSlot?: number, reason?: string) {
     const rejection = this.arena.abilities.rejection
     const rejected = rejection && this.arena.world.tick - rejection.at < 90 ? rejection : undefined
-    this.slots.forEach(({ card }, index) => {
-      card.classList.toggle('aiming', index === slot)
-      card.classList.toggle('rejected', index === rejected?.slot)
+    this.slots.forEach(({ slot }, index) => {
+      slot.classList.toggle('aiming', index === aimingSlot)
+      slot.classList.toggle('rejected', index === rejected?.slot)
     })
     const message = element('ability-message')
-    const hint = slot === undefined ? rejected?.reason : reason
+    const hint = aimingSlot === undefined ? rejected?.reason : reason
     message.hidden = !hint
     if (hint) text(message, hint)
   }
@@ -118,7 +127,7 @@ export class Hud {
     const visible = Boolean(target && z >= -1 && z <= 1 && Math.abs(x) <= 0.97 && Math.abs(y) <= 0.97)
     this.easyCast.hidden = !visible
     this.easyCast.classList.toggle('invalid', Boolean(reason))
-    this.slots.forEach(({ card }, index) => card.classList.toggle('target-ready', visible && index === slot))
+    this.slots.forEach(({ slot: indicator }, index) => indicator.classList.toggle('target-ready', visible && index === slot))
     if (!visible || !target) return
     text(this.easyCastKey, String(slot + 1))
     this.easyCast.style.left = (50 + x * 50) + '%'
@@ -230,47 +239,55 @@ export class Hud {
     const { movement: m, state: { arsenal } } = a
     const rocket = m.rocket
     const ammo = ammoRemaining(a)
+    const weapon = currentWeapon(a)
     const slideAmmo = hasSlideAmmo(a)
     const reload = reloadRemaining(a)
-    element<HTMLMeterElement>('fuel-fill').value = rocket.fuel
-    text(element('pilot-weapon'), pilotWeapons[activeSlot(arsenal).weapon].name + (arsenal.secondary
-      ? arsenal.active === 'secondary' ? ' · E Rifle' : ' · E ' + pilotWeapons[arsenal.secondary.weapon].name : ''))
-    text(element('ammo-capacity'), slideAmmo ? '' : ' / ' + currentWeapon(a).magazine)
-    this.health.style.scale = (a.vitals.value / a.vitals.max) + ' 1'
-    text(this.healthText, `${Math.ceil(a.vitals.value)} / ${a.vitals.max}`)
+    const lowFuel = rocket.fuel < this.fuelMeter.low
+    const health = a.vitals.value / a.vitals.max
+    this.fuelMeter.value = rocket.fuel
+    this.fuel.classList.toggle('low', lowFuel)
+    this.fuel.classList.toggle('boosting', rocket.boosting)
+    text(this.fuelLabel, lowFuel ? 'Low fuel' : 'Fuel')
+    text(element('pilot-weapon'), weapon.name)
+    const stowed = arsenal.active === 'secondary' ? arsenal.primary : arsenal.secondary
+    text(element('stowed-weapon'), stowed ? 'E · ' + pilotWeapons[stowed.weapon].name : '')
+    text(element('ammo-capacity'), slideAmmo ? '' : ' / ' + weapon.magazine)
+    this.health.style.scale = health + ' 1'
+    this.playerHud.classList.toggle('critical', health <= 0.25)
+    text(this.healthCurrent, String(Math.ceil(a.vitals.value)))
+    text(this.healthMax, ' / ' + a.vitals.max)
     text(this.ammo, slideAmmo ? '∞' : String(ammo).padStart(2, '0'))
-    this.ammo.classList.toggle('low', !slideAmmo && ammo <= 5)
+    this.ammo.classList.toggle('low', !slideAmmo && ammo <= Math.max(1, Math.min(5, Math.floor(weapon.magazine / 4))))
     const mark = a.abilities.mark
     const parry = a.state.guard.readyAt - a.world.tick
-    text(this.state, mark ? `KNOCKDOWN · ${(seconds(mark.at - a.world.tick)).toFixed(1)}s · Break line of sight`
-      : guarding(a) ? 'Parrying' : a.world.tick < a.state.guard.attackAt ? 'Parry recovery'
+    text(this.warning, mark ? `Knockdown · ${seconds(mark.at - a.world.tick).toFixed(1)}s · Break line of sight` : '')
+    text(this.state, guarding(a) ? 'Parrying' : a.world.tick < a.state.guard.attackAt ? 'Parry recovery'
       : recovering(a) ? 'Recovering' : a.world.tick < a.state.attackLockUntil ? 'Attack recovery'
       : reload ? 'Reloading · ' + reload.toFixed(1) + ' s'
-      : showingHeavyWindup(a) ? 'Heavy melee charge' : ammo === 0 ? 'R  Reload'
-        : rocket.fuel < 10 ? 'Low fuel' : parry > 0 ? `${this.parryKey} Parry · ${seconds(parry).toFixed(1)}s` : '')
+      : showingHeavyWindup(a) ? 'Heavy melee charge' : !slideAmmo && ammo === 0 ? 'R · Reload'
+        : parry > 0 ? `${this.parryKey} Parry · ${seconds(parry).toFixed(1)}s` : '')
     this.reload.hidden = !reload
-    this.reload.style.scale = (1 - reload / currentWeapon(a).reload) + ' 1'
+    this.reload.style.scale = (1 - reload / weapon.reload) + ' 1'
     text(element('stats-kills'), String(a.state.kills))
     text(element('stats-deaths'), String(a.state.deaths))
-    this.slots.forEach(({ card, icon, label, cooldown }, index) => {
+    this.slots.forEach(({ slot, icon, label, cooldown }, index) => {
       const ability = a.abilities.slots[index]
       const definition = ability && pilotAbilities[ability]
       const remaining = ability ? abilityRemaining(a, ability) : 0
-      const charging = ability === 'rail' && a.abilities.rail
+      const charging = ability === 'rail' && Boolean(a.abilities.rail)
       const tether = ability === 'grapple' && grappleAttached
-      card.classList.toggle('empty', !ability)
-      card.classList.toggle('attached', Boolean(tether))
-      card.classList.toggle('cooling', Boolean(remaining) && !tether)
-      card.style.setProperty('--ability-color', definition ? '#' + definition.color.toString(16) : '#718182')
-      card.style.setProperty('--cooldown', String(tether ? 1
-        : definition ? remaining / definition.cooldown : 0))
-      card.title = definition && ability
-        ? `${definition.description} · ${a.abilities.stats.acquired[ability] ?? 0} acquired · ${a.abilities.stats.casts[ability] ?? 0} casts`
-        : 'Empty ability slot'
+      const cooling = Boolean(remaining) && !tether && !charging
+      slot.classList.toggle('empty', !ability)
+      slot.classList.toggle('attached', tether)
+      slot.classList.toggle('charging', charging)
+      slot.classList.toggle('cooling', cooling)
+      if (definition) slot.style.setProperty('--ability-color', '#' + definition.color.toString(16))
+      slot.style.setProperty('--cooldown', String(cooling && definition ? 1 - remaining / definition.cooldown : 0))
       text(icon, definition ? definition.symbol : '·')
       text(label, definition?.name ?? 'Empty')
-      text(cooldown, tether ? 'Attached' : charging ? 'CHARGE' : remaining ? (Math.ceil(remaining * 10) / 10).toFixed(1) + 's'
-        : ability === 'grapple' ? 'Hold to latch' : ability ? 'Ready' : '')
+      const state = tether ? 'Latched' : charging ? 'Charging' : cooling ? (Math.ceil(remaining * 10) / 10).toFixed(1) + 's' : ''
+      cooldown.hidden = !state
+      text(cooldown, state)
     })
 
     if (element('telemetry').hidden) return

@@ -9,11 +9,6 @@
     <title>Bedlock</title>
   </head>
   <body>
-    <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <symbol id="icon-health" viewBox="0 0 32 32">
-        <path d="M16 2 29 8v15l-13 7-13-7V8Z M13 9h6v4h4v6h-4v4h-6v-4H9v-6h4Z"/>
-      </symbol>
-    </svg>
     <main id="game" aria-label="Bedlock">
       <canvas id="view" aria-label="3D combat arena"></canvas>
       <div id="hurt" aria-hidden="true"><i id="hurt-dir"></i></div>
@@ -146,8 +141,9 @@
         </details>
       </section>
 
-      <section id="pilot-round" class="panel" aria-label="Round status" hidden>
-        <span id="pilot-phase">Free-for-all</span><time id="pilot-time"></time><span id="pilot-rank"></span><span id="pilot-bounty"></span>
+      <section id="pilot-round" aria-label="Round status" hidden>
+        <span id="pilot-phase" class="hud-label">Free-for-all</span>
+        <time id="pilot-time"></time><span id="pilot-rank"></span><span id="pilot-bounty"></span>
       </section>
       <section id="boss-hud" class="panel boss-hud" aria-label="Mech battle status" hidden>
         <strong id="boss-label">Mech</strong><span id="boss-time"></span>
@@ -176,35 +172,46 @@
         </table>
       </section>
 
-      <section id="player-hud" class="player-hud" aria-label="Player status">
-        <div class="vitals-head">
-          <svg class="icon" aria-hidden="true"><use href="#icon-health"></use></svg>
-          <h2 class="sr-only">Health</h2><strong id="health-number">100 / 100</strong>
-        </div>
-        <div class="vitals-track"><i id="health-fill"></i></div>
-      </section>
-      <section id="aim-hud" class="aim-hud" aria-label="Fuel and weapon" hidden>
-        <div id="fuel"><label for="fuel-fill"></label><meter id="fuel-fill" max="100" low="20" optimum="100" value="100"></meter></div>
-        <div id="mech-combat-hud" hidden aria-label="Mech weapons">
-          <div class="mech-readout heat-readout"><span>HEAT</span><strong id="mech-heat">0%</strong><div class="heat-track"><i id="mech-heat-fill"></i></div></div>
-          <div class="mech-readout"><span>VOLLEY</span><strong id="mech-volley">READY</strong></div>
-          <div class="mech-readout"><span>MELEE</span><strong id="mech-melee">READY</strong></div>
-        </div>
-        <div id="pilot-combat-hud">
-          <div class="ammo-rail" aria-label="Ammo">
-            <strong id="ammo">24</strong><span id="ammo-capacity"> / 24</span>
-            <i id="reload-progress" aria-hidden="true" hidden></i>
+      <div class="combat-hud">
+        <div class="combat-readouts">
+          <section id="player-hud" aria-labelledby="health-label" hidden>
+            <h2 id="health-label" class="hud-label">Health</h2>
+            <div id="health-number"><strong id="health-current" class="hud-number">100</strong><span id="health-max"> / 100</span></div>
+            <div class="vitals-track" aria-hidden="true"><i id="health-fill"></i></div>
+          </section>
+          <div id="fuel" hidden>
+            <label id="fuel-label" for="fuel-fill" class="hud-label">Fuel</label>
+            <meter id="fuel-fill" max="100" low="10" optimum="100" value="100"></meter>
           </div>
-          <div id="pilot-weapon"></div>
-          <div id="weapon-state"></div>
-          <div id="combat-notice" hidden></div>
+          <section id="aim-hud" aria-label="Weapon status" hidden>
+            <div id="mech-combat-hud" hidden>
+              <div class="mech-readout"><span class="hud-label">Heat</span><strong id="mech-heat">0%</strong><div class="heat-track"><i id="mech-heat-fill"></i></div></div>
+              <div class="mech-readout"><span class="hud-label">Volley</span><strong id="mech-volley">Ready</strong></div>
+              <div class="mech-readout"><span class="hud-label">Melee</span><strong id="mech-melee">Ready</strong></div>
+            </div>
+            <div id="pilot-combat-hud">
+              <div id="pilot-weapon" class="hud-label"></div>
+              <div class="ammo-rail" aria-label="Ammo">
+                <strong id="ammo" class="hud-number">24</strong><span id="ammo-capacity"> / 24</span>
+                <i id="reload-progress" aria-hidden="true" hidden></i>
+              </div>
+              <div id="weapon-state"></div>
+              <div id="stowed-weapon"></div>
+            </div>
+          </section>
         </div>
-      </section>
-      <section id="ability-hud" aria-label="Ability loadout" hidden>
-        <div id="ability-pickup" hidden></div>
-        <div id="ability-slots"></div>
-        <div id="ability-message" role="status" hidden></div>
-      </section>
+        <section id="ability-hud" aria-label="Ability loadout" hidden>
+          <div class="ability-prompts">
+            <div id="ability-pickup" hidden></div>
+            <div id="ability-message" role="status" hidden></div>
+          </div>
+          <div id="ability-slots"></div>
+        </section>
+      </div>
+      <div id="combat-cues" hidden>
+        <div id="pilot-warning"></div>
+        <div id="combat-notice" hidden></div>
+      </div>
       <div id="easy-cast-prompt" aria-label="Knockdown target" hidden>
         <b id="easy-cast-icon" aria-hidden="true"></b><kbd id="easy-cast-key"></kbd>
       </div>

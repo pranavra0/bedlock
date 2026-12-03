@@ -104,7 +104,6 @@ async function start() {
   ])
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   const unshaken = new Quaternion()
-  const playerHud = element('player-hud')
   const clock = new FixedClock()
   const previous = new Vector3().copy(arena.movement.position)
   const current = previous.clone()
@@ -717,7 +716,6 @@ async function start() {
   if (review) {
     enterPracticeBattle('pilot')
     input.yaw = review.yaw
-    element('player-hud').hidden = true
   }
 
   let last = performance.now()
@@ -789,7 +787,6 @@ async function start() {
       review.frame(camera.view)
       rendered.fromArray(review.pilot)
     }
-    playerHud.hidden = Boolean(shot?.eye || review)
     element('game').classList.toggle('wide-shot', Boolean(shot?.eye))
     const local = pilotView(arena)
     local.position = rendered
