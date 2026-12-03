@@ -6,6 +6,8 @@ The reference gameplay revision is `3173ace`. The benchmark build uses Vite prod
 
 ```sh
 npm run bench:perf -- --trials=3 --frames=180 --warmup=30 --artifacts=/tmp/bedlock-profile --profile --out=/tmp/bedlock-results.json
+npx tsx scripts/performance/compare.ts PERF_BASELINE.json /tmp/bedlock-results.json
+npx tsx scripts/performance/cloud-startup.ts
 BEDLOCK_PLAYTEST_GPU=hardware npm run test:browser
 ```
 
@@ -14,6 +16,7 @@ BEDLOCK_PLAYTEST_GPU=hardware npm run test:browser
 - Each trial opens a fresh browser context and measures page readiness and resource requests. A reload measures the warm browser resource path. OS file caches can persist across trials.
 - The replay suite drives fixed input frames at 60 simulated frames per second with seeded matches and presentation randomness. Chromium schedules one draw per animation callback. Simulation trajectories stay reproducible when the display misses frames. The reported FPS describes replay wall time. Live eight-player multiplayer uses the normal game loop with seven real protocol clients and a seeded downlink schedule of 60 ms plus variation from −12 to +17 ms. The TCP stream preserves order.
 - `--scenes=dense-combat,visibility` limits runs to named replays. Keep the full scenario order for comparisons of screenshot references because the client retains shared renderer resources during each trial. `--frames=5400 --scenes=rematches --no-network` repeats local match setup over a longer session.
+- The short reference samples up to the first rematch. Use a longer replay to measure repeated rematches and memory stability.
 - `--artifacts` saves final-frame screenshots for visual comparisons outside the timed interval. `--profile` makes a separate first-trial replay pass per scenario and stores Chromium CPU, sampled heap allocation, and V8 GC trace data. The main timing samples use asynchronous GPU timers and avoid synchronous GPU readbacks.
 - Replay fixtures trigger destruction and simultaneous deaths through the existing damage APIs. Results contain whole-replay hashes of actor snapshots, fracture state, and ordered captured events. The server parity tests cover full deterministic tick state and combat events independently of renderer instrumentation.
 
@@ -25,6 +28,23 @@ BEDLOCK_PLAYTEST_GPU=hardware npm run test:browser
 - Physics query and tick metrics cover instrumented Rapier world, shape, and character-controller calls within client ticks. Snapshot handling includes reconciliation and is also broken out into normal prediction and replay command timings. Network bandwidth counts WebSocket payload bytes in the live window.
 - Input latency is the time from the browser key event to completion of the next draw submission. Measuring the physical input and display pipeline calls for external instrumentation. Server tick duration covers the actual room callback and includes snapshot generation and sending on snapshot ticks. The saturated server fixture runs eight seats with input decoding and snapshot construction. Its CPU throughput excludes transport traffic.
 - Treat P99.9 for fewer than 1,000 samples as the observed maximum. Obtain longer trials for tail-latency acceptance. A single consistent short run can establish coverage and catch major regressions.
+
+## Reference results
+
+`PERF_BASELINE.json` contains three trials for thirteen deterministic replays and three live multiplayer trials. The intervals below span the three trial results.
+
+| Scenario | Average FPS | P95 frame interval | Mean CPU frame | Mean GPU frame |
+| --- | ---: | ---: | ---: | ---: |
+| Menu | 59.4–60.3 | 18.3–19.9 ms | 6.25–8.73 ms | 5.65–5.75 ms |
+| Practice | 58.1–58.7 | 19.2–23.5 ms | 7.48–7.79 ms | 5.02–6.61 ms |
+| Dense combat | 53.8–58.1 | 22.0–29.2 ms | 13.17–14.85 ms | 6.31–7.25 ms |
+| Destruction | 59.0–60.0 | 17.9–20.2 ms | 11.98–12.40 ms | 6.50–7.47 ms |
+| Simultaneous deaths | 59.0–60.0 | 17.7–20.2 ms | 11.28–11.55 ms | 6.22–7.23 ms |
+| Wide visibility | 59.7–60.0 | 18.1–18.7 ms | 6.61–7.06 ms | 4.81–5.13 ms |
+
+Cold readiness took 1.85–2.39 seconds for the uncached 11.0 MB transfer. The live client averaged 53.0–59.6 FPS and received 109.8–111.6 kB/s of payload. The eight-seat server maintained approximately 60 ticks/s with a 3.26–4.57 ms average room callback. Its saturated fixture achieved 1,083–1,739 CPU ticks/s across the three in-process trials.
+
+The reference output was already present from benchmark setup when the final reference run started. The dirty marker reflects that generated output. Benchmark code is recorded at `04a8f31`.
 
 ## Practical lower bounds
 
