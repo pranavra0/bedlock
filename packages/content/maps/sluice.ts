@@ -1,6 +1,6 @@
 import type { TargetDefinition } from '../../shared/combat/practice-targets'
 import { vec, type Vec3 } from '../../shared/movement/math'
-import type { StageSolid } from '../../shared/physics/stage'
+import { stageTemplate, type StageSolid } from '../../shared/physics/stage'
 import { block, deck, ramp, road, terrainGrid, viaduct } from './architecture'
 import { routeGraph } from './navigation'
 
@@ -80,6 +80,8 @@ export const sluiceSolids: readonly StageSolid[] = [
   block(57, 1.35, 9, 2.5, 2.7, 6.5, 'wall'),
   block(-57, 1.6, -2, 2.5, 3.2, 8, 'facade'),
 ]
+
+export const createSluiceStage = stageTemplate(sluiceSolids)
 
 const seat = (x: number, y: number, z: number) => vec(x, y + 0.018, z)
 export const sluiceSeats = [

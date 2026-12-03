@@ -10,7 +10,7 @@ import { collectMelee, mechArmament, resolveMelee, resolveMechCombat } from './w
 import type { ArenaInput, CombatEventRecord } from './combat-input'
 import { motorHitboxes, type CombatPose, type CombatTarget } from './hitboxes'
 import type RAPIER from '@dimforge/rapier3d-compat'
-import { createStage, type StageSolid } from '../physics/stage'
+import { createStage, type StageSource } from '../physics/stage'
 import { plus, vec, type Vec3 } from '../movement/math'
 import type { SecondaryWeapon } from '../../content/weapons/pilot'
 import { advanceFractures, freshFractures, type FractureState } from './fracture'
@@ -53,7 +53,7 @@ export interface CombatWorld {
   salvage?: SalvageRuntime
 }
 
-export function createCombatWorld(solids: readonly StageSolid[], options: {
+export function createCombatWorld(solids: StageSource, options: {
   policy?: CombatPolicy
   allowsDamage?: CombatPolicy['allowsDamage']
   authoritative?: boolean

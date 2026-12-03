@@ -22,7 +22,7 @@ import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { Quaternion, Vector3 } from 'three'
 import { sluiceFailures } from '../../packages/content/maps/failures'
-import { sluiceBounds, sluicePracticeStarts, sluiceRangeSpawn, sluiceRangeTargets, sluiceSolids } from '../../packages/content/maps/sluice'
+import { sluiceBounds, sluicePracticeStarts, sluiceRangeSpawn, sluiceRangeTargets, createSluiceStage } from '../../packages/content/maps/sluice'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
 import { abilityIds, isAbility, pilotAbilities } from '../../packages/content/abilities/pilot'
 import { facingOf } from '../../packages/shared/combat/aim'
@@ -81,7 +81,7 @@ async function start() {
   const graybox = import.meta.env.DEV && search.has('graybox')
   const [, , gate, dodgeball] = await Promise.all([RAPIER.init(), loadModels(), graybox ? undefined : loadSpillgate(), loadDodgeball()])
   const stage = makeStage(canvas, (kit, tier) => buildSluice(kit, gate, tier), [0, 0, 0])
-  const ragdollWorld = new RagdollWorld(sluiceSolids, sluiceFailures)
+  const ragdollWorld = new RagdollWorld(createSluiceStage, sluiceFailures)
   const { scene, renderer } = stage
   const benchmark = benchmarkBuild ? new BrowserBenchmark(renderer, scene, MatchConnection) : undefined
   if (!graybox) {
@@ -91,7 +91,7 @@ async function start() {
   const salvage = new SalvageView(scene, stage.materials, graybox)
   let salvagePhase: 'lifting' | 'docked' | undefined
   const fractures = new FailureView(scene, stage.materials, stage.tier, graybox)
-  const rangeWorld = createCombatWorld(sluiceSolids, { targets: sluiceRangeTargets, breakable: 'owned', arenaBounds: sluiceBounds })
+  const rangeWorld = createCombatWorld(createSluiceStage, { targets: sluiceRangeTargets, breakable: 'owned', arenaBounds: sluiceBounds })
   const rangeTuning = { ...pilotMovement, rocket: { ...pilotMovement.rocket } }
   const range = spawnPilot(rangeWorld, sluiceRangeSpawn, { pilotTuning: rangeTuning })
   let arena = range

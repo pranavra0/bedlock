@@ -32,12 +32,35 @@ export type StageSolid = StageBox | StageHull | StageRoad
 
 const stageColliders = new WeakMap<RAPIER.World, Map<StageSolid, RAPIER.Collider>>()
 
-export function createStage(solids: readonly StageSolid[]) {
+export type StageSource = readonly StageSolid[] | (() => RAPIER.World)
+
+export function createStage(solids: StageSource): RAPIER.World {
+  if (typeof solids === 'function') return solids()
   const world = new RAPIER.World(vec())
   stageColliders.set(world, new Map())
   for (const solid of solids) addStageCollider(world, solid)
   world.step()
   return world
+}
+
+/** Reuse the initialized broad phase and terrain shapes for an authored map. */
+export function stageTemplate(solids: readonly StageSolid[]): () => RAPIER.World {
+  let template: { bytes: Uint8Array; handles: [StageSolid, number][] } | undefined
+  return () => {
+    if (!template) {
+      const world = createStage(solids)
+      template = {
+        bytes: world.takeSnapshot(),
+        handles: Array.from(stageColliders.get(world)!, ([solid, collider]) => [solid, collider.handle]),
+      }
+      return world
+    }
+
+    // Each restored world owns its colliders, including later fractures and salvage.
+    const world = RAPIER.World.restoreSnapshot(template.bytes)
+    stageColliders.set(world, new Map(template.handles.map(([solid, handle]) => [solid, world.getCollider(handle)])))
+    return world
+  }
 }
 
 export function addStageCollider(world: RAPIER.World, solid: StageSolid) {

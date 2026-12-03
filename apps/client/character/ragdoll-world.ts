@@ -3,7 +3,7 @@ import type { Breakable } from '../../../packages/content/maps/failures'
 import { salvageDeck } from '../../../packages/content/maps/salvage'
 import type { FractureState } from '../../../packages/shared/combat/fracture'
 import type { SalvagePose } from '../../../packages/shared/combat/salvage'
-import { addStageCollider, createStage, removeStageCollider, type StageSolid } from '../../../packages/shared/physics/stage'
+import { addStageCollider, createStage, removeStageCollider, type StageSource } from '../../../packages/shared/physics/stage'
 
 const stepSize = 1 / 60
 
@@ -14,7 +14,7 @@ export class RagdollWorld {
   private readonly fallen = new Set<Breakable>()
   private salvage?: RAPIER.Collider
 
-  constructor(solids: readonly StageSolid[], private readonly breakables: readonly Breakable[] = []) {
+  constructor(solids: StageSource, private readonly breakables: readonly Breakable[] = []) {
     this.world = createStage(solids)
     this.world.gravity = { x: 0, y: -9.81, z: 0 }
     this.world.timestep = stepSize

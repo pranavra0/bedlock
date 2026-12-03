@@ -16,7 +16,7 @@ import { restorePilot } from '../../packages/shared/combat/combat-snapshot'
 import type { ArenaInput, CombatEvent, CombatEventRecord } from '../../packages/shared/combat/combat-input'
 import type { Room } from '@colyseus/sdk'
 import { Vector3 } from 'three'
-import { sluiceBounds, sluiceSolids, sluiceSeats } from '../../packages/content/maps/sluice'
+import { sluiceBounds, createSluiceStage, sluiceSeats } from '../../packages/content/maps/sluice'
 import { FFA_ROOM, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
 import { easyCastPoint, type EasyCastTarget } from '../../packages/shared/combat/abilities'
 import { length, minus, plus, scale, vec } from '../../packages/shared/movement/math'
@@ -263,7 +263,7 @@ export class MatchConnection {
       if (!local) return
       window.clearTimeout(this.startupTimer)
       const { spawn, yaw } = sluiceSeats[local.seat]
-      this.arena = spawnPilot(createCombatWorld(sluiceSolids, { prediction: true, breakable: 'replicated', arenaBounds: sluiceBounds,
+      this.arena = spawnPilot(createCombatWorld(createSluiceStage, { prediction: true, breakable: 'replicated', arenaBounds: sluiceBounds,
         allowsDamage: (source, target) => this.ffa?.status !== 'boss' ||
           (source === this.ffa.candidate) !== (target === this.ffa.candidate),
       }), spawn, {

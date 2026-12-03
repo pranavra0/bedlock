@@ -4,7 +4,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { vec, type Vec3 } from '../../shared/movement/math'
 import { mechMovement } from '../../shared/movement/mech'
-import { createStage } from '../../shared/physics/stage'
+import { createStage, removeStageCollider, stageTemplate } from '../../shared/physics/stage'
 import { sluiceSolids } from './sluice'
 
 const worlds: RAPIER.World[] = []
@@ -74,4 +74,24 @@ it.each([
   expect(pilot.position.z).toBeLessThan(5)
   expect(pilot.position.y).toBeGreaterThan(minHeight)
   expect(pilot.position.y).toBeLessThan(maxHeight)
+})
+
+it('keeps the initialized stage and collider handles independent after cloning', () => {
+  const floor = { center: vec(0, -0.5, 0), size: vec(10, 1, 10), tone: 'floor' } as const
+  const create = stageTemplate([floor])
+  const original = create()
+  const restored = create()
+  worlds.push(original, restored)
+  const ray = new RAPIER.Ray(vec(0, 1), vec(0, -1))
+  expect(original.castRay(ray, 2, true)?.timeOfImpact).toBe(1)
+  expect(restored.castRay(ray, 2, true)?.timeOfImpact).toBe(1)
+
+  removeStageCollider(restored, floor)
+  restored.step()
+  expect(restored.castRay(ray, 2, true)).toBeNull()
+  expect(original.castRay(ray, 2, true)?.timeOfImpact).toBe(1)
+
+  const next = create()
+  worlds.push(next)
+  expect(next.castRay(ray, 2, true)?.timeOfImpact).toBe(1)
 })
