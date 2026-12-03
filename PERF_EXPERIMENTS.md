@@ -26,11 +26,27 @@ The same four base silhouettes are sampled for 26 banks. Their grid shape is inv
 
 **Accepted.** The final 30-trial interleaved comparison on the i5-6300U under Node 24.0.1 measured median 101.5 → 66.8 ms and P95 119.3 → 84.1 ms, with sample standard deviation 7.6 → 6.4 ms. The indices and every vertex attribute matched all 56,544 original triangles. In three headed Intel HD 520 Chromium 159 trials, cold readiness was 1.72–1.75 seconds and warm readiness was 1.07–1.09 seconds. Reference ranges were 1.85–2.39 and 1.13–1.26 seconds respectively. Menu, dense combat, and visibility gameplay traces matched.
 
-## PERF-003 · Cloud submission by camera visibility
+## PERF-003A · Multiple draws for visible cloud banks
 
 Every frame submitted all 56,544 cloud triangles. The candidate conservatively tests each bank against the four screen planes. It combines consecutive visible banks into draws on the original index buffer and retains the authored order for alpha blending. Padding covers the shader's full drift. The authored near and far depth behavior is unchanged. Associated commit `3c47590`.
 
 - Three headed Intel HD 520 Chromium 159 trials at 960 × 540 medium, compared against PERF-002B. Wide visibility fell from 152,841 to 117,935 submitted triangles per frame (−22.8%) and rose from 35.8 to 38.8 draw calls. Dense combat fell from 241,395 to 204,835 triangles (−15.1%) and rose from 81.9 to 84.9 draws.
 - Dense-combat P95 frame intervals improved from 24.8–30.1 ms to 21.7–25.5 ms. Mean GPU time ranged from 6.41–6.60 ms before and 6.26–6.52 ms after. Wide-camera GPU time remained within trial variance at 4.71–5.27 ms before and 4.85–4.94 ms after.
 - The targeted replays retained identical state and event traces. The dense-combat screenshots matched pixel for pixel. Menu and wide-view final-frame mean absolute RGB differences stayed below 0.00003 out of 255 on the first two paired trials.
-- The path exchanges a few submissions for substantially less geometry work. The results support the change on the test iGPU. Broader device coverage and a GPU-limited high-quality run remain open.
+- The full comparison exposed a max-speed regression. Median P95 interval rose from 18.0 to 22.9 ms over three trials, even though the scenario submitted fewer triangles. The multiple-draw path was superseded by PERF-003B. A sibling snapshot of the measured output was kept with the experiment artifacts.
+
+## PERF-004 · Static shadow caster lifetime
+
+The sunlight bake uses a duplicate positions-only mesh. Its geometry remained live after the depth texture had been generated. Commit `3be3071` releases the caster mesh, its geometry, and its material after the bake. The depth texture remains available to the same shaders.
+
+- Intel HD 520, Chromium 159, medium. The menu retained exactly one fewer uploaded geometry across trials and 273,888 fewer bytes of scene vertex data. The scene geometry estimate decreased from 11,844,398 to 11,570,510 bytes. The released CPU-side attribute contains 22,824 positions. The uploaded GPU buffer used the same attribute size.
+- The shadow map continues to use the same inputs, resolution, and sampling. The destruction, ragdoll, traversal, and dense-combat screenshots from the first combined run match the original reference pixel for pixel. Their state and event traces also match.
+- The retained buffer reduction is exact, independent of frame-time variance. The rig and terrain visual paths are unchanged.
+
+## PERF-005 · Entity registry row lookups
+
+The registry tested every participating column for membership, then looked up and copied each component again to build typed query rows. Commit `1fbbc26` uses one value lookup per present component, checks membership explicitly for undefined values, and retains ordered snapshot rows.
+
+- Twelve interleaved 600-tick trials per variant on the i5-6300U under Node 24.0.1 used the same eight-seat saturated match, input decode, and snapshot construction path. Median CPU throughput was 2,056 → 2,160 ticks/s (+5.1%). Sample ranges were 1,439–2,256 and 1,557–2,384 ticks/s. The candidate was faster in eleven of twelve adjacent comparisons.
+- Ordered membership and absent versus explicitly undefined values were compared on sparse columns. A unit regression covers explicit undefined members and checks that replacing a component preserves previously captured rows.
+- The tight loop also reduces temporary row arrays for matching queries. A failed match can allocate a partially assembled row. Compare sparse populations if future gameplay adds many small intersections. Reproduce the throughput comparison with `npx tsx scripts/performance/registry-query.ts`.
