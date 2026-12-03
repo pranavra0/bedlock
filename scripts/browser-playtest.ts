@@ -156,6 +156,20 @@ try {
       requestAnimationFrame(sample)
     })
   ` })
+  if (!networkOnly) {
+    // Give the browser's local match a short test round, like the network TestRoom.
+    await page.route(url => url.pathname.endsWith('/packages/shared/match/ffa.ts') && !url.searchParams.has('playtest-original'),
+      async route => {
+        const original = new URL(route.request().url())
+        original.searchParams.set('playtest-original', '1')
+        const source = JSON.stringify(original.pathname + original.search)
+        await route.fulfill({ contentType: 'text/javascript', body: [
+          `export * from ${source}`,
+          `import { ffaRules as rules } from ${source}`,
+          'export const ffaRules = { ...rules, duration: 35, bossDuration: 30 }',
+        ].join('\n') })
+      })
+  }
   const gameRequests: string[] = []
   const record = (request: { url(): string }) => {
     if (request.url().startsWith(endpoint)) gameRequests.push(request.url())
@@ -171,7 +185,7 @@ try {
   await page.locator('#play').click()
   await locked(page)
   await waitText(page, '#pilot-rank', '/ 8 · 0 chips · 100 cr')
-  await waitText(page, '#pilot-time', '4:0')
+  await waitText(page, '#pilot-time', '0:3')
   await page.keyboard.down('Tab')
   try {
     await page.getByRole('columnheader', { name: 'Bounty' }).waitFor()
