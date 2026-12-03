@@ -5,6 +5,7 @@ import { cpus, platform, release, tmpdir, totalmem } from 'node:os'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { gzipSync } from 'node:zlib'
 import { Server } from '@colyseus/core'
 import { WebSocketTransport } from '@colyseus/ws-transport'
 import RAPIER from '@dimforge/rapier3d-compat'
@@ -30,6 +31,8 @@ const { values: flags } = parseArgs({ options: {
   cpu: { type: 'string', default: '1' },
   artifacts: { type: 'string' },
   profile: { type: 'boolean' },
+  'trace-state': { type: 'boolean' },
+  'retained-heap': { type: 'boolean' },
 }, allowNegative: true })
 const trials = Number(flags.trials)
 const count = Number(flags.frames)
@@ -43,7 +46,9 @@ if (![trials, count, width, throttle].every(value => Number.isInteger(value) && 
   throw new Error('Invalid trial count, frame count, warmup, width, throttle, or quality.')
 }
 if (flags.scenes && selected.length !== new Set(flags.scenes.split(',')).size) throw new Error('Unknown benchmark scenario.')
-if (flags.profile && !flags.artifacts) throw new Error('--profile requires --artifacts.')
+if ((flags.profile || flags['trace-state']) && !flags.artifacts) {
+  throw new Error('--profile and --trace-state require --artifacts.')
+}
 
 const output = resolve(flags.out!)
 const dist = await mkdtemp(join(tmpdir(), 'bedlock-perf-'))
@@ -88,6 +93,12 @@ function summarize(reading: Reading) {
 async function metrics(cdp: CDPSession) {
   const response = await cdp.send('Performance.getMetrics')
   return Object.fromEntries(response.metrics.map(({ name, value }) => [name, value]))
+}
+
+async function retainedHeap(cdp: CDPSession) {
+  if (!flags['retained-heap']) return undefined
+  await cdp.send('HeapProfiler.collectGarbage')
+  return (await cdp.send('Runtime.getHeapUsage')).usedSize
 }
 
 function usage(before: Record<string, number>, after: Record<string, number>) {
@@ -196,9 +207,11 @@ try {
       await page.waitForFunction(() => Boolean(window.bedlockBenchmark))
       Object.assign(startup, { warmReloadReadyMs: performance.now() - reloadStart })
       for (const scene of selected) {
+        const retainedBeforeBytes = await retainedHeap(cdp)
         const before = await metrics(cdp)
         const { reports, reading } = await replay(page, scene, true)
         const after = await metrics(cdp)
+        const retainedAfterBytes = await retainedHeap(cdp)
         if (!reading?.frames.length) throw new Error('No benchmark frames for ' + scene.name)
         if (!flags.software && /swiftshader|llvmpipe|software/i.test(reading.device.renderer)) {
           throw new Error('Hardware acceleration unavailable. Use --software for software-rendered runs.')
@@ -220,11 +233,16 @@ try {
         const measured = summarize(reading)
         const profilePrefix = profileDir && join(profileDir, scene.name + '-' + trial)
         if (profilePrefix) await page.screenshot({ path: profilePrefix + '.png' })
+        if (profilePrefix && flags['trace-state']) {
+          await writeFile(profilePrefix + '.states.json.gz', gzipSync(JSON.stringify(reports)))
+        }
         const profile = profilePrefix && trial === 0
           ? await optionalProfile(cdp, async () => { await replay(page, scene, false) }, profilePrefix) : null
         ;(variance[scene.name] ??= []).push(measured)
         ;(results.scenarios[scene.name] ??= []).push({ ...measured, ...usage(before, after),
           trace: digest.digest('hex'), events, fallen, simultaneousDeaths,
+          retainedBeforeBytes, retainedAfterBytes,
+          rematches: scene.rematchEvery ? Math.floor((count - 1) / scene.rematchEvery) : undefined,
           profile: profile && { ...profile, sampledAllocationBytesPerFrame: profile.sampledAllocationBytes / (count + warmup) },
         })
         results.variance[scene.name] = {
