@@ -1,324 +1,448 @@
-import type { AbilityProjectile } from '../../packages/shared/combat/projectiles'
-import { isDead, ticks } from '../../packages/shared/combat/rules'
-import { distanceToTerrain, stageSurface } from '../../packages/shared/physics/stage'
-import { meteorOrigin } from '../../packages/shared/combat/meteor'
-import { railEndpoint } from '../../packages/shared/combat/casting'
-import type { Pilot } from '../../packages/shared/combat/combatant'
 import {
-  BoxGeometry,
-  BufferAttribute,
-  BufferGeometry,
-  CircleGeometry,
-  Color,
-  CylinderGeometry,
-  DoubleSide,
-  Group,
-  IcosahedronGeometry,
-  InstancedMesh,
-  Object3D,
-  LineBasicMaterial,
-  LineSegments,
-  Mesh,
-  MeshBasicMaterial,
-  RingGeometry,
-  ShaderMaterial,
-  SphereGeometry,
-  Vector3,
-  type Scene,
+  BufferAttribute, BufferGeometry, DynamicDrawUsage, IcosahedronGeometry, LineBasicMaterial, LineSegments, MathUtils,
+  Mesh, MeshBasicMaterial, Vector3, type Camera, type Scene, type WebGLRenderer,
 } from 'three'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import type { BouncePad, CastSolution, MeteorLanding, MirrorBarrier, RailCharge } from '../../packages/shared/combat/abilities'
+import type { CombatEvent } from '../../packages/shared/combat/combat-input'
+import type { Pilot } from '../../packages/shared/combat/combatant'
+import { railEndpoint } from '../../packages/shared/combat/casting'
+import { meteorOrigin } from '../../packages/shared/combat/meteor'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
-import { length, minus, plus, scale, vec, type Vec3 } from '../../packages/shared/movement/math'
+import type { AbilityProjectile } from '../../packages/shared/combat/projectiles'
+import { isDead, ticks } from '../../packages/shared/combat/rules'
+import { distanceToTerrain, hasClearPath, stageSurface } from '../../packages/shared/physics/stage'
+import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
+import { AbilityBatch, abilityInk, effectPlane, makeAbilityMaterial, type AbilityInk } from './ability-material'
+import type { Quality } from './environment/palette'
 
-const unitZ = new Vector3(0, 0, 1)
+const up = vec(0, 1)
+const down = vec(0, -1)
+const forward = vec(0, 0, 1)
+const contactAxes = [up, down, vec(1), vec(-1), forward, vec(0, 0, -1)]
 const ballSpinAxis = new Vector3(0.92, 0.3, -0.25).normalize()
-const ring = new RingGeometry(0.977, 1, 72)
-const disk = new CircleGeometry(1, 32)
 const gem = new IcosahedronGeometry(1)
-const box = new BoxGeometry(1, 1, 1)
-const tube = new CylinderGeometry(1, 1, 1, 14, 1, true).rotateX(Math.PI / 2)
-const guardShell = new SphereGeometry(1, 32, 20)
-const guardBand = new RingGeometry(0.93, 1, 48).rotateX(-Math.PI / 2)
-const paint = (color: number, opacity = 1) => new MeshBasicMaterial({ color, opacity, transparent: opacity < 1,
-  depthWrite: opacity === 1, side: DoubleSide, toneMapped: false })
-const guardPaint = paint(0x9deaff, 0.85)
-const guardRim = new ShaderMaterial({
-  transparent: true, depthWrite: false,
-  vertexShader: `
-    varying vec3 normalAt;
-    varying vec3 viewAt;
-    void main() {
-      vec4 point = modelViewMatrix * vec4(position, 1.0);
-      normalAt = normalMatrix * normal;
-      viewAt = -point.xyz;
-      gl_Position = projectionMatrix * point;
-    }
-  `,
-  fragmentShader: `
-    varying vec3 normalAt;
-    varying vec3 viewAt;
-    void main() {
-      float facing = clamp(dot(normalize(normalAt), normalize(viewAt)), 0.0, 1.0);
-      gl_FragColor = vec4(0.49, 0.87, 1.0, 0.045 + 0.54 * pow(1.0 - facing, 3.0));
-    }
-  `,
-})
-const mirrorFill = paint(pilotAbilities.mirror.color, 0.13)
-const mirrorEdge = paint(pilotAbilities.mirror.color, 0.87)
-const fieldEdge = paint(pilotAbilities.gravity.color, 0.46)
-const fieldSweep = new ShaderMaterial({
-  transparent: true, depthWrite: false, side: DoubleSide, forceSinglePass: true, toneMapped: false,
-  uniforms: { clock: { value: 0 }, tint: { value: new Color(pilotAbilities.gravity.color) } },
-  vertexShader: /* glsl */ `
-    varying vec2 spoke;
-    void main() {
-      spoke = position.xy;
-      gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.);
-    }
-  `,
-  fragmentShader: /* glsl */ `
-    uniform float clock;
-    uniform vec3 tint;
-    varying vec2 spoke;
-    void main() {
-      float azimuth = atan(spoke.y, spoke.x);
-      float crest = smoothstep(.32, .93, sin(azimuth * 5. + clock * 6.));
-      gl_FragColor = vec4(mix(tint, vec3(.92, .88, 1.), crest * .68), .32 + .47 * crest);
-      #include <colorspace_fragment>
-    }
-  `,
-})
-const fieldGem = paint(pilotAbilities.gravity.color, 0.75)
-const anchorEdge = paint(pilotAbilities.knockdown.color, 0.92)
-const projectileCore = paint(0xfffbe8)
-const meteorCore = paint(pilotAbilities.meteor.color, 0.75)
-const mirrorGlint = paint(0xeafff7, 0.95)
-const railPaint = paint(pilotAbilities.rail.color, 0.63)
+const color = {
+  guard: 0xa7dbec, recovery: 0xf6c7a1,
+  dust: 0xd7b394, ink: 0x60453e, hot: 0xffe5b5,
+}
+const inkBudget = { low: 72, medium: 112, high: 160 }
+const landingVertices = 192 * 8
+type Cue = Extract<CombatEvent, { type: 'ability' }>
 
 export class AbilityView {
-  private readonly pools = new Map<string, { groups: Group[]; used: number }>()
-  private readonly previewRoot = new Group()
   private readonly guide = new LineSegments(new BufferGeometry(),
     new LineBasicMaterial({ color: 0xffffff, opacity: 0.75, transparent: true, depthWrite: false, toneMapped: false }))
-  private readonly endpoint = new Mesh(gem, paint(0xffffff, 0.65))
-  private guideCount = 0
+  private readonly endpoint = new Mesh(gem, new MeshBasicMaterial({
+    color: 0xffffff, opacity: 0.65, transparent: true, depthWrite: false, toneMapped: false,
+  }))
+  private readonly balls: Mesh[] = []
+  private readonly footprint = new LineSegments(new BufferGeometry(), new LineBasicMaterial({
+    color: pilotAbilities.meteor.color, opacity: 0.9, transparent: true, depthWrite: false, toneMapped: false,
+  }))
+  private readonly footprintPositions = new BufferAttribute(new Float32Array(landingVertices * 3), 3).setUsage(DynamicDrawUsage)
+  private readonly panels
+  private readonly rings
+  private readonly pulses
+  private readonly ends: number[] = []
   private readonly direction = new Vector3()
-  private readonly wellTransform = new Object3D()
+  private readonly point = new Vector3()
+  private readonly axis = new Vector3()
+  private clock = 0
+  private inkCount = 0
+  private ringCount = 0
+  private ballCount = 0
+  private landingCount = 0
+  private guideCount = 0
 
-  constructor(private readonly scene: Scene, private readonly dodgeball: Mesh) {
-    this.guide.geometry.setAttribute('position', new BufferAttribute(new Float32Array(1024 * 3), 3))
-    this.guide.frustumCulled = false
-    this.previewRoot.add(this.guide, this.endpoint)
-    this.previewRoot.visible = false
-    scene.add(this.previewRoot)
+  constructor(private readonly scene: Scene, private readonly dodgeball: Mesh, private readonly tier: Quality,
+    private readonly light: (point: Vec3, tint: number, energy: number, range: number) => void) {
+    const material = makeAbilityMaterial(tier)
+    this.panels = new AbilityBatch(160, material)
+    this.rings = new AbilityBatch(56, material, tier === 'low' ? 24 : 40)
+    this.pulses = new AbilityBatch(inkBudget[tier], material)
+    this.guide.geometry.setAttribute('position', new BufferAttribute(new Float32Array(1024 * 3), 3).setUsage(DynamicDrawUsage))
+    this.guide.frustumCulled = this.footprint.frustumCulled = false
+    this.footprint.geometry.setAttribute('position', this.footprintPositions)
+    this.clear()
+    scene.add(this.pulses.mesh, this.rings.mesh, this.panels.mesh, this.guide, this.endpoint, this.footprint)
   }
 
-  update(arena: Pilot, local: PilotViewState, peers: readonly PilotViewState[], now: number, viewTick: number) {
-    fieldSweep.uniforms.clock.value = now * 0.001
-    const priorityRail = peers.filter(actor => actor.rail).reduce<PilotViewState | undefined>((closest, actor) =>
-      !closest || length(minus(actor.position, local.position)) < length(minus(closest.position, local.position)) ? actor : closest, undefined)
-    const draw = (actor: PilotViewState, tick: number) => {
-      for (const projectile of actor.abilities ?? []) this.drawProjectile(projectile)
-      if (actor.pad) this.drawPad(actor.pad)
-      if (actor.gravity) this.drawWell(actor.gravity.point, now)
-      if (actor.mirror) this.drawMirror(actor.mirror, now)
-      if (actor.mark) this.drawAnchor(actor.position, actor.height, now, actor.mark.at - tick)
-      if (actor.recovering && length(actor.velocity) > 5) this.drawTrail(actor.position, actor.height, actor.velocity)
-      if (actor.guarding) this.drawGuard(actor.position, actor.height)
-      if (actor.landing?.point) this.drawLanding(arena, actor.landing)
-      if (actor.plunging) this.drawMeteor(actor.position, now)
-      if (actor.rail) this.drawRail(arena, actor.rail, now, tick >= actor.rail.lockAt && (actor.rail === arena.abilities.rail || actor.rail === priorityRail?.rail))
+  prepare(renderer: WebGLRenderer, camera: Camera) {
+    return renderer.compileAsync(this.panels.mesh, camera, this.scene)
+  }
+
+  update(arena: Pilot, local: PilotViewState, peers: readonly PilotViewState[], elapsed: number, viewTick: number) {
+    this.clock += elapsed
+    this.panels.mesh.material.uniforms.clock.value = this.clock
+    let priorityRail: RailCharge | undefined
+    let shortest = Infinity
+    for (const actor of peers) {
+      if (!actor.rail || viewTick < actor.rail.lockAt) continue
+      const distance = this.point.copy(actor.position).distanceToSquared(local.position)
+      if (distance < shortest) {
+        priorityRail = actor.rail
+        shortest = distance
+      }
     }
-    draw({ ...local, plunging: local.health > 0 && local.plunging }, arena.world.tick)
-    for (const actor of peers) draw(actor, viewTick)
+    this.drawActor(arena, local, arena.world.tick, local.rail)
+    for (const actor of peers) this.drawActor(arena, actor, viewTick, priorityRail)
     for (const target of arena.world.dummies.values()) {
-      if (!isDead(target.vitals) && target.mark) this.drawAnchor(target.position, 1.72, now, target.mark.at - arena.world.tick)
+      if (!isDead(target.vitals) && target.mark) this.drawAnchor(target.position, 1.72, target.mark.at - arena.world.tick)
     }
     this.finishFrame()
+    for (let i = this.ends.length - 1; i >= 0; i--) {
+      if (this.ends[i] > this.clock) continue
+      const last = this.ends.pop()!
+      if (i < this.ends.length) {
+        this.ends[i] = last
+        this.pulses.move(this.ends.length, i)
+      }
+    }
+    this.pulses.show(this.ends.length)
   }
 
   clear() {
+    this.ends.length = 0
+    this.pulses.show(0)
     this.finishFrame()
-    this.previewRoot.visible = false
+    this.guide.visible = this.endpoint.visible = false
+  }
+
+  private drawActor(arena: Pilot, actor: PilotViewState, tick: number, priorityRail?: RailCharge) {
+    for (const projectile of actor.abilities ?? []) this.drawProjectile(projectile)
+    if (actor.pad) this.drawPad(actor.pad, tick)
+    if (actor.gravity) this.drawWell(actor.gravity.point, actor.gravity.until - tick)
+    if (actor.mirror) this.drawMirror(actor.mirror, tick)
+    if (actor.mark) this.drawAnchor(actor.position, actor.height, actor.mark.at - tick)
+    if (actor.recovering && length(actor.velocity) > 5) this.drawTrail(actor)
+    if (actor.guarding) this.drawGuard(actor)
+    if (actor.landing?.point) this.drawLanding(arena, actor.landing)
+    if (actor.plunging && actor.health > 0) this.drawMeteor(actor)
+    if (actor.rail) this.drawRail(arena, actor.rail, tick, actor.rail === priorityRail)
   }
 
   private drawProjectile(projectile: Omit<AbilityProjectile, 'struck'>) {
-    if (projectile.ability === 'dodgeball') {
-      const root = this.effect('dodgeballs', () => {
-        const group = new Group()
-        group.add(this.dodgeball.clone())
-        return group
-      })
-      root.position.copy(projectile.position)
-      root.quaternion.setFromAxisAngle(ballSpinAxis, projectile.distance / pilotAbilities.dodgeball.radius)
+    const { ability, position, direction, distance } = projectile
+    const tint = pilotAbilities[ability].color
+    if (ability === 'dodgeball') {
+      let ball = this.balls[this.ballCount]
+      if (!ball) {
+        ball = this.dodgeball.clone()
+        this.balls.push(ball)
+        this.scene.add(ball)
+      }
+      this.ballCount++
+      ball.visible = true
+      ball.position.copy(position)
+      ball.quaternion.setFromAxisAngle(ballSpinAxis, distance / pilotAbilities.dodgeball.radius)
+      if (projectile.velocity && length(projectile.velocity) > 17) {
+        const tangent = this.axis.set(direction.z, 0, -direction.x).normalize()
+        if (tangent.lengthSq() < .001) tangent.set(1, 0, 0)
+        for (const side of [-1, 1]) {
+          const center = this.point.copy(position).addScaledVector(tangent, side * 3.75).addScaledVector(direction, -3.2)
+          this.add({ shape: abilityInk.ribbon, point: center, axis: direction, width: .28, height: 2.75,
+            color: tint, opacity: .38, plane: effectPlane.ribbon, phase: side * 2 })
+        }
+      }
       return
     }
-    const root = this.effect('projectiles', () => {
-      const group = new Group()
-      const trail = new Mesh(gem, paint(0xffffff, 0.72))
-      group.add(trail, new Mesh(gem, projectileCore))
-      return group
-    })
-    root.position.copy(projectile.position)
-    root.quaternion.setFromUnitVectors(unitZ, this.direction.copy(projectile.direction))
-    const { ability } = projectile
-    const { color, radius } = pilotAbilities[ability]
-    const length = ability === 'rail' ? 2.4 : 0.66
-    const [trail, core] = root.children as Mesh<IcosahedronGeometry, MeshBasicMaterial>[]
-    trail.material.color.setHex(color)
-    trail.scale.set(radius * 1.3, radius * 1.3, length)
-    trail.position.z = -length * 0.66
-    core.scale.setScalar(radius)
-    core.rotation.z = projectile.distance * 2.8
+    const rail = ability === 'rail'
+    const tail = Math.min(distance, rail ? 5.2 : 1.7)
+    if (tail > .08) this.add({ shape: abilityInk.ribbon, point: plus(position, scale(direction, -tail * .48)), axis: direction,
+      width: rail ? .27 : .21, height: tail * .55, color: tint, opacity: .96, plane: effectPlane.ribbon, phase: distance })
+    this.add({ shape: abilityInk.flare, point: position, axis: up, width: rail ? .52 : .44, height: rail ? .45 : .41,
+      color: tint, opacity: 1, plane: effectPlane.billboard })
   }
 
-  private drawWell(position: Vec3, now: number) {
-    const root = this.effect('wells', () => {
-      const group = new Group()
-      const rings = new InstancedMesh(ring, fieldSweep, 4)
-      rings.frustumCulled = false
-      group.add(rings, new Mesh(gem, fieldGem))
-      return group
-    })
-    root.position.copy(position)
-    root.scale.setScalar(pilotAbilities.gravity.radius)
-    root.rotation.y = now * 0.00042
-    root.children[1].scale.setScalar(0.07 + Math.sin(now * 0.009) * 0.016)
-    const rings = root.children[0] as InstancedMesh
-    const pose = this.wellTransform
-    for (let index = 0; index < 4; index++) {
-      const y = index === 3 ? -0.84 + (now * 0.0014 % 1) * 1.65 : 0
-      pose.position.y = y
-      pose.rotation.set(index === 0 || index === 3 ? -Math.PI / 2 : 0, index === 2 ? 1.6 : 0, index === 1 ? 0.1 : 0)
-      pose.scale.setScalar(Math.sqrt(Math.max(0.05, 1 - y * y)))
-      pose.updateMatrix()
-      rings.setMatrixAt(index, pose.matrix)
+  private drawWell(point: Vec3, left: number) {
+    const { color, radius } = pilotAbilities.gravity
+    const time = this.clock
+    const fade = MathUtils.clamp(left / ticks(.34), 0, 1)
+    const direction = this.direction.set(Math.cos(time * .8), .24, Math.sin(time * .8)).normalize()
+    const boundary = .52 + fade * .48
+    this.add({ shape: abilityInk.orbit, point, axis: up, width: radius, height: radius, color, opacity: .72 * boundary }, true)
+    this.add({ shape: abilityInk.orbit, point, axis: direction, width: radius, height: radius,
+      color, opacity: .67 * boundary, phase: 2 }, true)
+    const detail = this.tier === 'low' ? 3 : 6
+    for (let i = 0; i < detail; i++) {
+      const pull = (time * .78 + i / detail) % 1
+      const a = i * 2.4 + time * 2.9 + pull * 1.4
+      const reach = (.86 - .80 * pull) * radius
+      this.point.set(Math.cos(a) * reach, Math.sin(a * 1.7 + i) * reach * .54, Math.sin(a) * reach).add(point)
+      this.axis.copy(point).sub(this.point).normalize()
+      const opacity = Math.sin(pull * Math.PI) * fade
+      this.add({ shape: abilityInk.ribbon, point: this.point, axis: this.axis, width: .13 + pull * .12,
+        height: .54 + pull * .57, color, opacity, phase: i, plane: effectPlane.ribbon })
     }
-    rings.instanceMatrix.needsUpdate = true
+    this.add({ shape: abilityInk.flare, point, axis: up, width: .61 + Math.sin(time * 11) * .12, height: .77,
+      color, opacity: .96 * fade, plane: effectPlane.billboard })
   }
 
-  private drawMirror(mirror: MirrorBarrier, now: number) {
-    const root = this.effect('mirrors', () => {
-      const group = new Group()
-      const glint = new Mesh(gem, mirrorGlint)
-      glint.scale.set(0.20, 0.06, 0.04)
-      group.add(new Mesh(disk, mirrorFill), new Mesh(ring, mirrorEdge), glint)
-      return group
-    })
-    root.position.copy(mirror.point)
-    root.quaternion.setFromUnitVectors(unitZ, this.direction.copy(mirror.direction))
-    root.scale.setScalar(pilotAbilities.mirror.radius)
-    const glint = root.children[2]
-    glint.rotation.z = 0.65
-    glint.position.set(-0.3 + Math.sin(now * 0.009) * 0.39, 0.39, 0.02)
+  private drawMirror(mirror: MirrorBarrier, tick: number) {
+    const { color, radius, duration } = pilotAbilities.mirror
+    const left = (mirror.until - tick) / ticks(duration)
+    this.add({ shape: abilityInk.mirror, point: mirror.point, axis: mirror.direction, width: radius, height: radius,
+      color, opacity: .54 + .46 * MathUtils.smoothstep(left, 0, .24), phase: mirror.until * .1 })
   }
 
-  private drawAnchor(position: Vec3, height: number, now: number, remaining: number) {
-    const root = this.effect('anchors', () => {
-      const group = new Group()
-      const ringMesh = new Mesh(ring, anchorEdge)
-      ringMesh.rotation.x = -Math.PI / 2
-      group.add(ringMesh, new Mesh(gem, anchorEdge), new Mesh(gem, anchorEdge))
-      return group
-    })
-    root.position.copy(position)
-    root.position.y += height * 0.22
-    const progress = Math.max(0, remaining) / ticks(pilotAbilities.knockdown.delay)
-    root.scale.setScalar(height * (0.27 + progress * 0.28))
-    root.rotation.y = now * (0.007 - progress * 0.004)
-    for (const [index, jewel] of root.children.slice(1).entries()) {
-      jewel.position.set(index ? 0.86 : -0.86, Math.sin(now * 0.018 + index * 3) * 0.15, 0)
-      jewel.scale.set(0.13, 0.26, 0.13)
+  private drawAnchor(position: Vec3, height: number, remaining: number) {
+    const { color, delay } = pilotAbilities.knockdown
+    const progress = 1 - MathUtils.clamp(remaining / ticks(delay), 0, 1)
+    const radius = height * (.62 - progress * .28)
+    this.add({ shape: abilityInk.orbit, point: plus(position, vec(0, height * (.46 - progress * .22))),
+      axis: up, width: radius, height: radius, color, opacity: .87, phase: progress * 7 }, true)
+    this.add({ shape: abilityInk.mark, point: plus(position, vec(0, height + .58 - progress * .37)), axis: up,
+      width: .48, height: .40, color, opacity: .78 + progress * .22, plane: effectPlane.billboard })
+  }
+
+  private drawMeteor(actor: PilotViewState) {
+    const direction = this.direction.copy(actor.velocity).normalize()
+    if (direction.lengthSq() < .01) direction.copy(down)
+    const strength = MathUtils.clamp(length(actor.velocity) / 37, .3, 1)
+    const point = this.point.copy(actor.position)
+    point.y += actor.height * .63
+    point.addScaledVector(direction, -1.2 * strength)
+    this.add({ shape: abilityInk.ribbon, point, axis: direction, width: .65, height: .88 + 2.1 * strength,
+      color: pilotAbilities.meteor.color, opacity: .90, plane: effectPlane.ribbon })
+    this.add({ shape: abilityInk.ribbon, point: point.addScaledVector(direction, -.68), axis: direction,
+      width: 1.02, height: 1.12 + strength, color: color.dust, opacity: .36, phase: 3.2, plane: effectPlane.ribbon })
+  }
+
+  private drawRail(arena: Pilot, charge: RailCharge, tick: number, priority: boolean) {
+    const { color, radius, windup } = pilotAbilities.rail
+    const locked = tick >= charge.lockAt
+    const progress = MathUtils.clamp(1 - (charge.at - tick) / ticks(windup), 0, 1)
+    const distance = length(minus(railEndpoint(arena, charge.from, charge.direction).to, charge.from))
+    if (distance < .001) return
+    const center = plus(charge.from, scale(charge.direction, distance * .5))
+    this.add({ shape: abilityInk.lane, point: center, axis: charge.direction, width: locked && priority ? radius : .078,
+      height: distance * .5, color, opacity: locked ? .96 : .67, phase: locked && priority ? 1 : -1,
+      plane: effectPlane.ribbon })
+    this.add({ shape: abilityInk.flare, point: plus(charge.from, scale(charge.direction, .25)), axis: charge.direction,
+      width: .29 + progress * .33, height: .29 + progress * .33, color, opacity: .96, plane: effectPlane.billboard })
+    if (locked && priority) this.add({ shape: abilityInk.orbit, point: plus(charge.from, scale(charge.direction, distance)),
+      axis: charge.direction, width: radius, height: radius, color, opacity: .9 }, true)
+  }
+
+  private drawGuard(actor: PilotViewState) {
+    const point = plus(actor.position, vec(0, actor.height * .49))
+    this.add({ shape: abilityInk.orbit, point, axis: up, width: .83, height: .83, color: color.guard, opacity: .75 }, true)
+    this.add({ shape: abilityInk.mirror, point, axis: up, width: .77, height: actor.height * .64,
+      color: color.guard, opacity: .56, plane: effectPlane.billboard, phase: 2.4 })
+  }
+
+  private drawTrail(actor: PilotViewState) {
+    const distance = Math.min(2.1, length(actor.velocity) * .12)
+    const axis = this.direction.copy(actor.velocity).normalize()
+    const point = this.point.copy(actor.position).addScaledVector(axis, -distance * .68)
+    point.y += actor.height * .65
+    this.add({ shape: abilityInk.ribbon, point, axis, width: .34, height: distance, color: color.recovery,
+      opacity: .65, plane: effectPlane.ribbon })
+  }
+
+  private drawPad(pad: BouncePad, tick: number) {
+    const { color, radius } = pilotAbilities.bouncePad
+    const opacity = .55 + .45 * MathUtils.clamp((pad.until - tick) / ticks(.9), 0, 1)
+    this.add({ shape: abilityInk.pad, point: pad.point, axis: pad.normal, width: radius, height: radius,
+      color, opacity, phase: pad.until * .14 })
+    this.point.copy(pad.point).addScaledVector(pad.direction, .62)
+    this.add({ shape: abilityInk.mark, point: this.point, axis: pad.direction, width: .38, height: .58,
+      color, opacity: opacity * .79, phase: -1, plane: effectPlane.ribbon })
+  }
+
+  private add(ink: AbilityInk, ring = false) {
+    if (ring) {
+      if (this.ringCount < this.rings.capacity) this.rings.write(this.ringCount++, ink)
+    } else if (this.inkCount < this.panels.capacity) this.panels.write(this.inkCount++, ink)
+  }
+
+  private pulse(ink: AbilityInk & { life: number }) {
+    if (this.ends.length === this.pulses.capacity) return
+    const index = this.ends.length
+    this.ends.push(this.clock + ink.life)
+    this.pulses.write(index, ink, this.clock)
+    this.pulses.upload(1, index)
+  }
+
+  private finishFrame() {
+    this.panels.upload(this.inkCount)
+    this.panels.show(this.inkCount)
+    this.rings.upload(this.ringCount)
+    this.rings.show(this.ringCount)
+    for (let i = this.ballCount; i < this.balls.length; i++) this.balls[i].visible = false
+    this.footprint.visible = this.landingCount > 0
+    this.footprint.geometry.setDrawRange(0, this.landingCount)
+    if (this.landingCount) {
+      this.footprintPositions.addUpdateRange(0, this.landingCount * 3)
+      this.footprintPositions.needsUpdate = true
+    }
+    this.inkCount = this.ringCount = this.ballCount = this.landingCount = 0
+  }
+
+  event(arena: Pilot, event: Cue) {
+    const { ability, cue, point, to } = event
+    const tint = pilotAbilities[ability].color
+    const direction = to ? unit(minus(to, point)) : up
+    switch (ability) {
+      case 'kickback':
+        if (cue === 'cast') {
+          for (let i = 0; i < 3; i++) {
+            const reach = .7 + i * 1.1
+            const open = distanceToTerrain(arena.world.terrain, point, direction, reach)
+            if (open < reach - .06) break
+            const radius = .52 + reach * .41
+            this.pulse({ shape: abilityInk.pressure, point: plus(point, scale(direction, reach)), axis: direction,
+              width: radius, height: radius, color: i === 2 ? color.dust : tint, opacity: .88 - i * .18,
+              life: .22 + i * .07, growth: 1.48, phase: i * 1.6, drift: scale(direction, .62) })
+          }
+          this.flash(point, tint, .74)
+        } else if (cue === 'impact') this.flash(point, tint, .74)
+        break
+      case 'rail':
+      case 'bankShot':
+        if (cue === 'cast' || cue === 'bounce') {
+          this.flash(point, tint, cue === 'bounce' ? .78 : .52)
+          this.streak(point, direction, tint, cue === 'bounce' ? 1.6 : .87, .23)
+        }
+        break
+      case 'mirror':
+        if (cue === 'reflect') {
+          this.light(point, tint, .28, 4.4)
+          this.flash(point, tint, 1.04)
+          this.streak(point, direction, tint, 2.1, .27)
+          this.pulse({ shape: abilityInk.ripple, point, axis: direction, width: .42, height: .42,
+            color: tint, opacity: .91, life: .32, growth: 2.8 })
+        }
+        break
+      case 'gravity':
+        if (cue === 'cast') {
+          this.light(point, tint, .31, 8.6)
+          this.pulse({ shape: abilityInk.ripple, point, axis: up, width: 1.52, height: 1.52,
+            color: tint, opacity: .85, life: .56, growth: 5.7 })
+        }
+        break
+      case 'knockdown':
+        if (cue === 'knockdown') {
+          this.flash(point, tint, .68)
+          this.streak(plus(point, up), down, tint, 1.55, .3)
+          this.pulse({ shape: abilityInk.ripple, point, axis: up, width: .42, height: .42, color: tint,
+            opacity: .92, life: .35, growth: 2.9, drift: scale(down, .85) })
+        }
+        break
+      case 'rift':
+        if (cue === 'cast' && to) {
+          const distance = length(minus(to, point))
+          this.pulse({ shape: abilityInk.rift, point: plus(point, scale(direction, distance * .5)), axis: direction,
+            width: .57, height: distance * .5, color: tint, opacity: .91, plane: effectPlane.ribbon,
+            life: .43, growth: .92, phase: 3.8 })
+          this.pulse({ shape: abilityInk.ribbon, point: plus(point, scale(direction, distance * .34)), axis: direction,
+            width: .94, height: distance * .34, color: color.recovery, opacity: .41, plane: effectPlane.ribbon,
+            life: .61, growth: .93, phase: 7.2 })
+          this.flash(point, tint, .76)
+        }
+        break
+      case 'bouncePad':
+        if (cue === 'bounce') {
+          this.light(plus(point, scale(direction, .57)), tint, .30, 5.3)
+          this.streak(point, direction, tint, 2.95, .46)
+          this.pulse({ shape: abilityInk.pressure, point, axis: direction, width: .71, height: .71, color: tint,
+            opacity: .88, life: .44, growth: 1.84, drift: scale(direction, 1.65) })
+        }
+        break
+      case 'dodgeball':
+        if (cue === 'bounce') this.shockContact(arena, point, tint)
+        if (cue === 'impact') this.flash(point, tint, 1.11)
+        break
+      case 'meteor':
+        if (cue === 'impact' && event.radius && to) this.meteorScars(arena, point, direction)
+        break
     }
   }
 
-  private drawMeteor(position: Vec3, now: number) {
-    const root = this.effect('meteors', () => {
-      const group = new Group()
-      for (let puff = 0; puff < 3; puff++) group.add(new Mesh(gem, meteorCore))
-      return group
-    })
-    root.position.copy(position)
-    for (const [i, puff] of root.children.entries()) {
-      const phase = (now * 0.016 + i / 3) % 1
-      puff.position.set(Math.sin(phase * 9) * 0.22, 1.3 + phase * 2, Math.cos(phase * 9) * 0.22)
-      puff.scale.setScalar((1 - phase * 0.8) * 0.38)
+  private streak(point: Vec3, axis: Vec3, tint: number, reach: number, life: number) {
+    this.pulse({ shape: abilityInk.ribbon, point: plus(point, scale(axis, reach * .31)), axis,
+      width: .36, height: reach * .62, color: tint, opacity: .94, life, growth: 1.17,
+      plane: effectPlane.ribbon, drift: scale(axis, reach * .37) })
+  }
+
+  private flash(point: Vec3, tint: number, size: number) {
+    this.pulse({ shape: abilityInk.flare, point, axis: up, width: size, height: size, color: tint, opacity: 1,
+      life: .23, growth: 1.23, plane: effectPlane.billboard })
+  }
+
+  private shockContact(arena: Pilot, point: Vec3, tint: number) {
+    let surface: { normal: Vec3; point: Vec3; gap: number } | undefined
+    for (const axis of contactAxes) {
+      const origin = plus(point, scale(axis, .22))
+      const hit = stageSurface(arena.world.terrain, origin, scale(axis, -1), .44, false)
+      if (!hit || dot(hit.normal, axis) < .25) continue
+      const gap = Math.abs(hit.timeOfImpact - .22)
+      if (!surface || gap < surface.gap) {
+        surface = { gap, normal: hit.normal, point: plus(origin, scale(axis, -hit.timeOfImpact)) }
+      }
     }
+    if (!surface) {
+      this.flash(point, tint, 1.37)
+      return
+    }
+    const normal = surface.normal
+    const position = plus(surface.point, scale(normal, .075))
+    this.pulse({ shape: abilityInk.pressure, point: position, axis: normal, width: .86, height: .86,
+      color: color.dust, opacity: .86, life: .58, growth: 3.5 })
+    this.pulse({ shape: abilityInk.ripple, point: position, axis: normal, width: .68, height: .68,
+      color: tint, opacity: .92, life: .29, growth: 2.2, phase: 4.2 })
+    this.flash(position, color.hot, 1.12)
+    this.light(plus(position, scale(normal, .36)), tint, .27, 6.7)
   }
 
-  private drawRail(arena: Pilot, charge: RailCharge, now: number, locked: boolean) {
-    const position = charge.from
-    const root = this.effect('rails', () => {
-      const group = new Group()
-      group.add(new Mesh(tube, paint(pilotAbilities.rail.color, 0.15)), new Mesh(box, railPaint), new Mesh(gem, railPaint))
-      return group
-    })
-    const distance = length(minus(railEndpoint(arena, position, charge.direction).to, position))
-    root.position.copy(position)
-    root.quaternion.setFromUnitVectors(unitZ, this.direction.copy(charge.direction))
-    const [corridor, beam, core] = root.children
-    const radius = pilotAbilities.rail.radius
-    corridor.scale.set(radius, radius, distance)
-    corridor.position.z = distance * 0.5
-    corridor.visible = locked
-    const width = 0.02 + 0.01 * Math.sin(now * 0.026)
-    beam.scale.set(width, width, distance)
-    beam.position.z = distance * 0.5
-    core.position.z = 0.28
-    core.scale.setScalar(0.19 + 0.045 * Math.sin(now * 0.029))
-    core.rotation.z = now * 0.012
-  }
-
-  private drawGuard(position: Vec3, height: number) {
-    const root = this.effect('guards', () => {
-      const group = new Group()
-      const shell = new Mesh(guardShell, guardRim)
-      const band = new Mesh(guardBand, guardPaint)
-      band.position.y = 0.20
-      band.scale.setScalar(0.97)
-      group.add(shell, band)
-      return group
-    })
-    root.position.copy(position)
-    root.position.y += height * 0.53
-    root.scale.set(0.76, height * 0.56, 0.76)
-  }
-
-  private drawTrail(position: Vec3, height: number, velocity: Vec3) {
-    const root = this.effect('trails', () => {
-      const group = new Group()
-      group.add(new Mesh(gem, paint(0xffc387, 0.32)))
-      return group
-    })
-    const distance = Math.min(2.1, length(velocity) * 0.12)
-    const heading = this.direction.copy(velocity).normalize()
-    root.quaternion.setFromUnitVectors(unitZ, heading)
-    root.position.copy(plus(plus(position, vec(0, height * 0.65)), scale(heading, -distance * 0.68)))
-    root.children[0].scale.set(0.23, 0.23, distance)
+  private meteorScars(arena: Pilot, point: Vec3, direction: Vec3) {
+    const { radius, waveRange, waveHalfAngle, hitHeight } = pilotAbilities.meteor
+    const across = vec(-direction.z, 0, direction.x)
+    const origin = meteorOrigin(point)
+    const terrain = arena.world.terrain
+    const surfaceAt = (at: Vec3) => {
+      const start = vec(at.x, point.y + hitHeight, at.z)
+      const hit = stageSurface(terrain, start, down, hitHeight * 2, false)
+      if (hit && hit.normal.y >= arena.movement.physics.walkableNormal) {
+        return { point: plus(start, scale(down, hit.timeOfImpact)), normal: hit.normal }
+      }
+    }
+    const count = this.tier === 'low' ? 6 : 10
+    for (let i = 0; i < count; i++) {
+      const angle = (i % 2 ? -1 : 1) * (.12 + (Math.floor(i / 2) + .4) * waveHalfAngle / (count * .5))
+      const heading = plus(scale(direction, Math.cos(angle)), scale(across, Math.sin(angle)))
+      const distance = (i < 4 ? radius : waveRange) * (.44 + (i * .37 % .36))
+      const center = plus(point, scale(heading, distance))
+      const ground = surfaceAt(center)
+      if (!ground || !hasClearPath(terrain, origin, plus(ground.point, scale(ground.normal, .41)))) continue
+      const half = Math.min(1.48, distance * .38)
+      const front = surfaceAt(plus(center, scale(heading, half)))
+      const back = surfaceAt(plus(center, scale(heading, -half)))
+      const align = (end: typeof ground | undefined) =>
+        end && Math.abs(dot(minus(end.point, ground.point), ground.normal)) < .15 && dot(end.normal, ground.normal) > .89
+      const extent = align(front) && align(back) ? half : .28
+      const horizontal = unit(vec(ground.normal.z, 0, -ground.normal.x))
+      const cross = Math.abs(ground.normal.y) > .98 ? unit(vec(ground.normal.y, -ground.normal.x)) : horizontal
+      const vertical = new Vector3().crossVectors(ground.normal, cross)
+      const phase = Math.atan2(-dot(heading, cross), dot(heading, vertical))
+      const at = plus(ground.point, scale(ground.normal, .061))
+      this.pulse({ shape: abilityInk.scar, point: at, axis: ground.normal, width: .28 + i % 3 * .105, height: extent,
+        color: color.ink, opacity: .79, life: 1.46 - i * .045, phase })
+      if (i < 4) this.pulse({ shape: abilityInk.ribbon, point: plus(at, scale(ground.normal, .17)), axis: heading,
+        width: .20, height: extent, color: color.dust, opacity: .57, life: .56, phase: i * 3.8,
+        plane: effectPlane.ribbon, drift: plus(scale(heading, .7), scale(ground.normal, .21)) })
+    }
   }
 
   private drawLanding(arena: Pilot, landing: MeteorLanding) {
-    const root = this.effect('landings', () => {
-      const group = new Group()
-      const geometry = new BufferGeometry()
-      geometry.setAttribute('position', new BufferAttribute(new Float32Array(192 * 3), 3))
-      const outline = new LineSegments(geometry, new LineBasicMaterial({
-        color: pilotAbilities.meteor.color, opacity: 0.9, transparent: true, depthWrite: false, toneMapped: false,
-      }))
-      outline.frustumCulled = false
-      group.add(outline)
-      return group
-    })
-    const outline = root.children[0] as LineSegments
-    const positions = outline.geometry.attributes.position
-    let count = 0
+    const positions = this.footprintPositions
+    if (this.landingCount >= landingVertices) return
     this.landingOutline(arena, landing, (a, b) => {
-      positions.setXYZ(count++, a.x, a.y, a.z)
-      positions.setXYZ(count++, b.x, b.y, b.z)
+      if (this.landingCount + 2 > landingVertices) return
+      positions.setXYZ(this.landingCount++, a.x, a.y, a.z)
+      positions.setXYZ(this.landingCount++, b.x, b.y, b.z)
     })
-    outline.geometry.setDrawRange(0, count)
-    positions.needsUpdate = true
   }
 
   private landingOutline(arena: Pilot, { point, direction }: MeteorLanding, segment: (a: Vec3, b: Vec3) => void) {
@@ -326,7 +450,6 @@ export class AbilityView {
     const { terrain } = arena.world
     const origin = meteorOrigin(point)
     const across = vec(-direction.z, 0, direction.x)
-    const down = vec(0, -1)
     const onGround = (at: Vec3) => {
       const from = vec(at.x, point.y + hitHeight, at.z)
       const hit = stageSurface(terrain, from, down, hitHeight * 2, false)
@@ -359,35 +482,12 @@ export class AbilityView {
     }
   }
 
-  private drawPad(pad: BouncePad) {
-    const root = this.effect('pads', () => {
-      const group = new Group()
-      const { color, radius } = pilotAbilities.bouncePad
-      const face = new Group()
-      const outer = new Mesh(ring, paint(color, 0.84))
-      const fill = new Mesh(disk, paint(color, 0.15))
-      outer.scale.setScalar(radius)
-      fill.scale.setScalar(radius)
-      face.add(outer, fill)
-      const arrow = new Group()
-      const stem = new Mesh(box, paint(color, 0.74))
-      stem.scale.set(0.09, 0.09, 0.85)
-      stem.position.z = 0.46
-      const head = new Mesh(gem, paint(color, 0.91))
-      head.scale.set(0.17, 0.17, 0.26)
-      head.position.z = 0.94
-      arrow.add(stem, head)
-      group.add(face, arrow)
-      return group
-    })
-    root.position.copy(pad.point)
-    root.children[0].quaternion.setFromUnitVectors(unitZ, this.direction.copy(pad.normal))
-    root.children[1].quaternion.setFromUnitVectors(unitZ, this.direction.copy(pad.direction))
-  }
-
   preview(arena: Pilot, solution?: CastSolution) {
-    this.previewRoot.visible = Boolean(solution)
-    if (!solution) return
+    this.guide.visible = Boolean(solution)
+    if (!solution) {
+      this.endpoint.visible = false
+      return
+    }
     const { from, to, direction, ability, radius, blocked, reason } = solution
     const color = reason ? 0xffa197 : pilotAbilities[ability].color
     this.guide.material.color.setHex(color)
@@ -476,7 +576,11 @@ export class AbilityView {
       this.segment(plus(to, vec(-0.24, 0.24, 0)), plus(to, vec(0.24, -0.24, 0)))
     }
     this.guide.geometry.setDrawRange(0, this.guideCount)
-    this.guide.geometry.attributes.position.needsUpdate = true
+    if (this.guideCount) {
+      const positions = this.guide.geometry.attributes.position as BufferAttribute
+      positions.addUpdateRange(0, this.guideCount * 3)
+      positions.needsUpdate = true
+    }
   }
 
   private segment(from: Vec3, to: Vec3) {
@@ -505,23 +609,4 @@ export class AbilityView {
     this.segment(to, plus(base, scale(side, -size * 0.5)))
   }
 
-  private effect(key: string, make: () => Group) {
-    let pool = this.pools.get(key)
-    if (!pool) this.pools.set(key, pool = { groups: [], used: 0 })
-    let group = pool.groups[pool.used++]
-    if (!group) {
-      group = make()
-      pool.groups.push(group)
-      this.scene.add(group)
-    }
-    group.visible = true
-    return group
-  }
-
-  private finishFrame() {
-    for (const pool of this.pools.values()) {
-      for (let index = pool.used; index < pool.groups.length; index++) pool.groups[index].visible = false
-      pool.used = 0
-    }
-  }
 }

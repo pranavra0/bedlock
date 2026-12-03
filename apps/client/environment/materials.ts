@@ -322,10 +322,17 @@ const fragmentShader = /* glsl */ `
   #endif
 
   #if LAYERED == 1
-    float stoneGrain(vec3 point, vec3 normal, vec2 frequency) {
+    vec3 stoneWeights(vec3 normal) {
       vec3 w = normal * normal;
-      w *= w;
-      w /= max(.001, w.x + w.y + w.z);
+      #if LOW_DETAIL == 1
+        return w;
+      #else
+        w *= w;
+        return w / max(.001, w.x + w.y + w.z);
+      #endif
+    }
+
+    float stoneGrain(vec3 point, vec3 w, vec2 frequency) {
       #if LOW_DETAIL == 1
         if (w.y > w.x && w.y > w.z) return surfaceNoise(point.xz * frequency);
         return surfaceNoise((w.x > w.z ? point.zy : point.xy) * frequency);
@@ -404,20 +411,22 @@ const fragmentShader = /* glsl */ `
       vec2 p = wall ? vec2(across, vWorld.y) : vWorld.xz;
       float close = 1.0 - smoothstep(30.0, 86.0, distanceToEye);
       #if LAYERED == 1
-        float blooms = stoneGrain(vSurfacePoint, normalize(vSurfaceNormal), vec2(.31, .22));
+        vec3 weights = stoneWeights(normalize(vSurfaceNormal));
+        float blooms = stoneGrain(vSurfacePoint, weights, vec2(.31, .22));
       #else
         float blooms = surfaceNoise(p * vec2(.31, .22));
       #endif
       float runoff = surfaceNoise(p * vec2(1.18, 0.10));
       #if LOW_DETAIL == 0
-        runoff = runoff * .74 + surfaceNoise(p * vec2(3.6, 0.25)) * .26;
+        float fineRunoff = smoothstep(0.0, .35, close) * .26;
+        if (fineRunoff > 0.0) runoff = mix(runoff, surfaceNoise(p * vec2(3.6, 0.25)), fineRunoff);
       #endif
       float broad = smoothstep(.44, .66, blooms);
       float recess = smoothstep(.51, .74, runoff) * (.17 + .83 * broad);
       #if LAYERED == 1
         if (close > .02) {
           // Broad cast mottling sits behind smaller aggregate. Both fade before they turn into pursuit noise.
-          float grains = stoneGrain(vSurfacePoint + vec3(3.0, 0.0, 11.0), normalize(vSurfaceNormal), vec2(4.7, 3.4));
+          float grains = stoneGrain(vSurfacePoint + vec3(3.0, 0.0, 11.0), weights, vec2(4.7, 3.4));
           float tooth = smoothstep(.53, .70, grains) - smoothstep(.24, .43, 1.0 - grains) * .26;
           paint *= 1.0 + (tooth - .20) * close * (kind == 3 ? .17 : .10);
         }

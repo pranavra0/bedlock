@@ -85,20 +85,22 @@ async function start() {
   const ownView = new PilotView(scene, ragdollWorld, true)
   const opponents = new OpponentViews(scene, ragdollWorld)
   const effects = new CombatView(scene, arena, ragdollWorld)
-  const abilityView = new AbilityView(scene, dodgeball.mesh)
   const hud = new Hud(arena)
   const field = new FlightView(scene)
   const audio = new GameAudio()
   const camera = new FollowCamera()
-  renderer.initTexture(dodgeball.texture)
-  await Promise.all([
-    renderer.compileAsync(dodgeball.mesh, camera.view, scene),
-    effects.prepareEffects(renderer, camera.view, scene),
-  ])
   const explosions = new ExplosionView(scene, stage.tier, ({ kind, point, seed }) => {
     audio.explosion(kind, point, spectating?.position ?? arena.movement.position,
       spectating ? facingOf(spectating.aim.yaw) : input.facing(), seed)
   })
+  const abilityView = new AbilityView(scene, dodgeball.mesh, stage.tier,
+    (point, tint, energy, radius) => explosions.flash(point, tint, energy, radius))
+  renderer.initTexture(dodgeball.texture)
+  await Promise.all([
+    renderer.compileAsync(dodgeball.mesh, camera.view, scene),
+    effects.prepareEffects(renderer, camera.view, scene),
+    abilityView.prepare(renderer, camera.view),
+  ])
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   const unshaken = new Quaternion()
   const playerHud = element('player-hud')
@@ -335,6 +337,7 @@ async function start() {
       const cue = combatExplosion(event)
       if (cue) presentExplosion(cue, `${tick}/${owner ?? arena.id}`)
     }
+    if (event.type === 'ability') abilityView.event(arena, event)
     if (own && sourceIsSelf && 'source' in event) event = { ...event, source: 'player' }
     if (own && (event.type === 'death' || event.type === 'respawn')) updateCastContext()
     if (own && event.type === 'respawn') {
@@ -464,6 +467,7 @@ async function start() {
       input.yaw = arena.state.aim.yaw
       input.pitch = arena.state.aim.pitch
       ownView.resetPose()
+      abilityView.clear()
       explosions.clear()
       fractures.clearCues()
       field.update([], [], [], 0, 0, camera.view.quaternion)
@@ -568,6 +572,7 @@ async function start() {
   }
   const resetRange = () => {
     resetPractice(range)
+    abilityView.clear()
     explosions.clear()
     for (const { event, tick } of rangeWorld.events.splice(0)) handleEvent(event, performance.now(), undefined, undefined, tick)
     hud.update()
@@ -794,7 +799,7 @@ async function start() {
     })
     opponents.update(remote, viewTick, camera.view.quaternion, viewElapsed, groundAt)
     wakes.update([local, ...remote], arena.id)
-    abilityView.update(arena, local, remote, now, viewTick)
+    abilityView.update(arena, local, remote, elapsed, viewTick)
     effects.update(elapsed, camera.view.quaternion, blend)
     explosions.update(elapsed, camera.view)
     const fieldState = connection?.ffa

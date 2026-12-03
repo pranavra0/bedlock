@@ -1,5 +1,5 @@
 import {
-  DynamicDrawUsage, Euler, InstancedBufferAttribute, InstancedMesh, MathUtils, Matrix4, Quaternion, Vector3,
+  Color, DynamicDrawUsage, Euler, InstancedBufferAttribute, InstancedMesh, MathUtils, Matrix4, Quaternion, Vector3,
   type BufferGeometry, type Camera, type Scene,
 } from 'three'
 import type { Vec3 } from '../../packages/shared/movement/math'
@@ -81,9 +81,10 @@ export class ExplosionView {
   private readonly trails
   private readonly feedback = new Pool(32, () => ({
     starts: 0, ends: 0, priority: 0, origin: new Vector3(), seed: 0, nextEcho: 0,
-    preset: explosionPresets.launcher as ExplosionPreset, light: 0, shake: 0,
+    preset: explosionPresets.launcher as ExplosionPreset, light: 0, lightRange: 0, tint: undefined as number | undefined, shake: 0,
   }))
-  private readonly lights: { position: Vector3; level: number; range: number; heat: number; score: number }[]
+  private readonly lights: { position: Vector3; level: number; range: number; heat: number; tint?: number; score: number }[]
+  private readonly lightColor = new Color()
   private readonly normal = new Vector3()
   private readonly direction = new Vector3()
   private readonly emission = new Vector3()
@@ -116,6 +117,21 @@ export class ExplosionView {
 
   emit(cue: ExplosionCue, view: Vec3, eventKey: string) {
     this.spawn(cue, view, seedAt(cue.point, eventKey + '/' + cue.kind), this.time)
+  }
+
+  flash(point: Vec3, tint: number, energy: number, range: number) {
+    const feedback = this.feedback.take(this.time, 1)
+    if (!feedback) return
+    feedback.starts = this.time
+    feedback.ends = this.time + .38
+    feedback.origin.copy(point)
+    feedback.seed = 0
+    feedback.preset = explosionPresets.ballistic
+    feedback.nextEcho = 0
+    feedback.light = energy
+    feedback.lightRange = range
+    feedback.tint = tint
+    feedback.shake = 0
   }
 
   private spawn(cue: ExplosionCue, view: Vec3, seed: number, time: number) {
@@ -217,6 +233,8 @@ export class ExplosionView {
       feedback.preset = preset
       feedback.nextEcho = 0
       feedback.light = preset.light * Math.sqrt(scale)
+      feedback.lightRange = preset.lightRange
+      feedback.tint = undefined
       feedback.shake = preset.shake * Math.sqrt(scale)
     }
   }
@@ -288,7 +306,11 @@ export class ExplosionView {
         effect.setXYZW(count++, alpha, heat, p.dust, p.phase)
       }
       mesh.count = count
-      if (count > 0) mesh.instanceMatrix.needsUpdate = effect.needsUpdate = true
+      if (count > 0) {
+        mesh.instanceMatrix.addUpdateRange(0, count * 16)
+        effect.addUpdateRange(0, count * 4)
+        mesh.instanceMatrix.needsUpdate = effect.needsUpdate = true
+      }
     }
     const { mesh, head, velocity, curve, shape } = this.trails
     let count = 0
@@ -301,7 +323,12 @@ export class ExplosionView {
     }
     mesh.geometry.instanceCount = count
     mesh.visible = count > 0
-    if (count) head.needsUpdate = velocity.needsUpdate = curve.needsUpdate = shape.needsUpdate = true
+    if (count) {
+      for (const attribute of [head, velocity, curve, shape]) {
+        attribute.addUpdateRange(0, count * attribute.itemSize)
+        attribute.needsUpdate = true
+      }
+    }
   }
 
   private updateFeedback(view: Vec3) {
@@ -328,13 +355,14 @@ export class ExplosionView {
       if (score <= weakest.score) continue
       weakest.position.copy(item.origin)
       weakest.level = level
-      weakest.range = item.preset.lightRange * (0.8 + MathUtils.smoothstep(age, 0, 0.2) * 0.2)
+      weakest.range = item.lightRange * (0.8 + MathUtils.smoothstep(age, 0, 0.2) * 0.2)
       weakest.heat = 1 - MathUtils.smoothstep(age, 0, 0.25)
+      weakest.tint = item.tint
       weakest.score = score
     }
     let count = 0
-    for (const { position, level, range, heat, score } of this.lights) {
-      if (score) setExplosionLight(count++, position, range, level, heat)
+    for (const { position, level, range, heat, tint, score } of this.lights) {
+      if (score) setExplosionLight(count++, position, range, level, heat, tint === undefined ? undefined : this.lightColor.setHex(tint))
     }
     explosionLightUniforms.uExplosionCount.value = count
   }
