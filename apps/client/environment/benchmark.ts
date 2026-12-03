@@ -90,10 +90,14 @@ export class BrowserBenchmark {
     this.pollGpu()
     for (const query of this.queries) this.gl.deleteQuery(query)
     this.queries.length = 0
+    const samples = { frames: this.frames, work: this.work, gpu: this.gpu }
+    this.frames = []
+    this.work = this.emptyWork()
+    this.gpu = []
     const gl = this.gl
     const debug = gl.getExtension('WEBGL_debug_renderer_info')
     return {
-      frames: this.frames, work: this.work, gpu: this.gpu,
+      ...samples,
       device: {
         renderer: gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER) as string,
         vendor: gl.getParameter(debug?.UNMASKED_VENDOR_WEBGL ?? gl.VENDOR) as string,

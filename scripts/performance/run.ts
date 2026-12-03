@@ -168,7 +168,7 @@ async function optionalProfile(cdp: CDPSession, action: () => Promise<void>, pat
     gcCount: gc.length, gcMs: distribution(gc.map(event => (event.dur ?? 0) / 1000)) }
 }
 
-async function replay(page: Page, scene: typeof scenarios[number], measured: boolean) {
+async function replay(page: Page, scene: typeof scenarios[number], measured: boolean, frameCount = count) {
   return page.evaluate(async ({ frames, setup, warmup, rematchEvery, measured }) => {
     const capture = window.bedlockCapture!
     capture.start(setup)
@@ -181,7 +181,7 @@ async function replay(page: Page, scene: typeof scenarios[number], measured: boo
       if (index >= 0 && measured) reports.push([report.tick, report.actors, report.fractures, report.events])
     }
     return { reports, reading: measured ? window.bedlockBenchmark!.stop() : undefined }
-  }, { frames: Array.from({ length: count }, (_, index) => scene.frame(index)), setup: scene.setup,
+  }, { frames: Array.from({ length: frameCount }, (_, index) => scene.frame(index)), setup: scene.setup,
     warmup, rematchEvery: scene.rematchEvery, measured })
 }
 
@@ -207,6 +207,7 @@ try {
       await page.waitForFunction(() => Boolean(window.bedlockBenchmark))
       Object.assign(startup, { warmReloadReadyMs: performance.now() - reloadStart })
       for (const scene of selected) {
+        if (flags['retained-heap'] && scene.rematchEvery) await replay(page, scene, false, scene.rematchEvery + 1)
         const retainedBeforeBytes = await retainedHeap(cdp)
         const before = await metrics(cdp)
         const { reports, reading } = await replay(page, scene, true)
