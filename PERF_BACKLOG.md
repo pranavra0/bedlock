@@ -1,0 +1,10 @@
+# Performance research backlog
+
+1. Quantify matrix propagation and animation cost in dense combat. Compare one presentation hierarchy pass with the existing eager pass and renderer pass. Capture the sword, boost nozzles, grapple origin, mech transitions, and first ragdoll frame.
+2. Separate CPU time spent preparing static procedural assets from loading and shader compilation. Compare shared cloud silhouette samples with the original geometry byte for byte. Record cold and warm startup variance.
+3. Measure registry query allocation and speed under the component distributions of an eight-seat match. Preserve the ordered snapshot and explicit membership semantics, including stored undefined values. Discover whether gains remain material at the room tick level.
+4. Measure empty ragdoll world steps and broadphase update costs. Test destruction and salvage motion followed by the first death, then an active ragdoll soak.
+5. Measure the cost of broad static batches and sky vertex submission by camera position. Prototype conservative culling while keeping triangle contents, depth behavior and transparency order. Compare alternative partition sizes against GPU time and CPU draw cost.
+6. Attribute live snapshot reception time to deserialize, restore, restore of observed operators, prediction replay, and presentation handlers. Compare reusing stable entity records against the current destroy and recreate path, including round changes, disconnects, and ownership changes.
+7. Use longer rematch and multiplayer windows to compare retained heap, GPU resources, audio nodes, worst-case latency, and p99.9. Add captured audio and animation timestamps, and hash the full authoritative network trace. Use physical display instrumentation for input-to-photon latency.
+8. Repeat representative trials on modern discrete GPUs and additional supported browsers. Include a low-memory device and run all quality tiers. Use this matrix for shipping acceptance and to distinguish engine costs from hardware and browser limits.
