@@ -86,7 +86,7 @@ export function addAtmosphere(scene: Scene, materials: EnvironmentMaterials) {
   // distance fields as their interior shading. Only covered pixels run this shader.
   const ranges: CloudBankRange[] = []
   const cloudGeometry = makeCloudBanks(ranges)
-  const clouds = new Mesh(cloudGeometry, [new ShaderMaterial({
+  const clouds = new Mesh(cloudGeometry, new ShaderMaterial({
     depthWrite: false, transparent: true, toneMapped: false,
     uniforms,
     vertexShader: /* glsl */ `
@@ -132,7 +132,7 @@ export function addAtmosphere(scene: Scene, materials: EnvironmentMaterials) {
         #include <colorspace_fragment>
       }
     `,
-  })])
+  }))
   sky.scale.setScalar(150)
   sky.renderOrder = 100
   sky.frustumCulled = false
@@ -142,7 +142,6 @@ export function addAtmosphere(scene: Scene, materials: EnvironmentMaterials) {
   scene.add(sky)
   const viewClip = new Matrix4()
   const frustum = new Frustum()
-  const groups = ranges.map(() => ({ start: 0, count: 0, materialIndex: 0 }))
   return {
     update(camera: Camera) {
       sky.position.copy(camera.position)
@@ -150,26 +149,20 @@ export function addAtmosphere(scene: Scene, materials: EnvironmentMaterials) {
       sky.updateWorldMatrix(true, false)
       viewClip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(sky.matrixWorld)
       frustum.setFromProjectionMatrix(viewClip)
-      // The shader pins the banks to the far plane. Only test the screen
-      // planes, and keep the original triangle order for translucent layers.
-      let groupCount = 0
-      let lastEnd = -1
+      // The shader pins the banks to the far plane. Use the screen planes
+      // and submit one contiguous span in the original blending order.
+      let first: number | undefined
+      let end = 0
       for (const { start, count, bounds } of ranges) {
         if (frustum.planes[0].distanceToPoint(bounds.center) < -bounds.radius
           || frustum.planes[1].distanceToPoint(bounds.center) < -bounds.radius
           || frustum.planes[2].distanceToPoint(bounds.center) < -bounds.radius
           || frustum.planes[3].distanceToPoint(bounds.center) < -bounds.radius) continue
-        if (start === lastEnd) {
-          groups[groupCount - 1].count += count
-        } else {
-          const group = groups[groupCount]
-          group.start = start
-          group.count = count
-          cloudGeometry.groups[groupCount++] = group
-        }
-        lastEnd = start + count
+        first ??= start
+        end = start + count
       }
-      cloudGeometry.groups.length = groupCount
+      clouds.visible = first !== undefined
+      if (first !== undefined) cloudGeometry.setDrawRange(first, end - first)
     },
   }
 }
