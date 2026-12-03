@@ -32,8 +32,8 @@ type Controls = { [K in keyof ArenaInput]?: Partial<ArenaInput[K]> }
 beforeAll(async () => { await RAPIER.init() })
 afterEach(() => { for (const arena of arenas.splice(0)) disposeCombatWorld(arena.world) })
 
-function stage(solids = [floor], experimentalCombat = false) {
-  const world = createCombatWorld(solids, { authoritative: true })
+function stage(solids = [floor], experimentalCombat = false, arenaBounds?: { x: number; z: number }) {
+  const world = createCombatWorld(solids, { authoritative: true, arenaBounds })
   const make = (id: string, position: Vec3, yaw = 0, mech = false) => {
     const spawn = { ...position, y: position.y + 0.018 }
     const arena = spawnPilot(world, spawn, { id, spawnYaw: yaw, experimentalCombat, seed: 1 })
@@ -142,6 +142,46 @@ it('clips Kickback against cover, leaves the rear clear, and scales launches by 
   expect(length(mech.movement.velocity)).toBeLessThan(length(pilot.movement.velocity) * 0.2)
   expect(length(hidden.movement.velocity)).toBe(0)
   expect(length(rear.movement.velocity)).toBe(0)
+})
+
+it('launches enemies with a giant dodgeball that survives repeated bounces and snapshot restore', () => {
+  const reboundWall: StageBox = { center: vec(0, 5, 14.25), size: vec(24, 10, 0.5), tone: 'wall' }
+  const { make, step, cast, events } = stage([floor, reboundWall], false, { x: 18, z: 22 })
+  const caster = make('caster', vec())
+  const enemy = make('enemy', vec(0, 0, -10))
+  equipAbility(caster, 'dodgeball')
+  step({}, 90)
+  cast(caster, 'dodgeball', { pitch: -0.12 })
+  const first = snapshotPilot(caster)
+  expect(first.abilities?.projectiles[0]).toMatchObject({ ability: 'dodgeball' })
+  caster.projectiles.length = 0
+  restorePilot(caster, first)
+  expect(snapshotPilot(caster)).toEqual(first)
+  step({}, 5)
+  expect(enemy.movement.velocity.z).toBeLessThan(-10)
+  expect(enemy.vitals.value).toBe(100)
+  expect(length(caster.movement.velocity)).toBe(0)
+  const cues = () => events().flatMap(event => event.type === 'ability' && event.ability === 'dodgeball' ? [event] : [])
+  expect(cues().filter(event => event.cue === 'impact')).toHaveLength(1)
+  step({}, 105)
+  const bounces = cues().filter(event => event.cue === 'bounce')
+  expect(bounces.filter(event => event.point.y < 0.2).length).toBeGreaterThan(1)
+  expect(bounces.some(event => Math.abs(event.point.z + 22) < 0.1)).toBe(true)
+  expect(bounces.some(event => Math.abs(event.point.z - 14) < 0.1)).toBe(true)
+  expect(caster.projectiles).toHaveLength(1)
+  step({}, ticks(pilotAbilities.dodgeball.duration))
+  expect(caster.projectiles).toHaveLength(0)
+})
+
+it('rejects Giant Dodgeball when nearby cover leaves no space for the sphere', () => {
+  const ceiling: StageBox = { center: vec(0, 3.5, 0), size: vec(28, 1, 28), tone: 'deck' }
+  const { make, cast } = stage([floor, ceiling])
+  const caster = make('caster', vec())
+  equipAbility(caster, 'dodgeball')
+  cast(caster, 'dodgeball')
+  expect(caster.abilities.rejection?.reason).toBe('Blocked by cover')
+  expect(caster.projectiles).toHaveLength(0)
+  expect(abilityRemaining(caster, 'dodgeball')).toBe(0)
 })
 
 it('pulls its caster and a grounded pilot toward the well for two seconds', () => {

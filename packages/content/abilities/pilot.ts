@@ -1,6 +1,8 @@
 type Behavior =
   | { kind: 'projectile'; speed: number; range: number; radius: number; damage: number; windup: number;
       lockTime: number; maxHits: number; push: number; gravity?: number; bounceScale?: number }
+  | { kind: 'dodgeball'; radius: number; speed: number; gravity: number; duration: number; push: number;
+      restitution: number; floorBounce: number }
   | { kind: 'pad'; range: number; radius: number; duration: number; reuse: number; speed: number }
   | { kind: 'mirror'; duration: number; offset: number; radius: number }
   | { kind: 'field'; range: number; radius: number; duration: number; strength: number }
@@ -33,6 +35,8 @@ export const pilotAbilities = {
     gravity: 17, bounceScale: 0.78 },
   meteor: { name: 'Meteor', symbol: '✹', description: 'Slam the ground and send a forward shockwave. Steer airborne dives with the camera and hit harder from height', color: 0xff7968, cooldown: 6, price: 95,
     kind: 'plunge', range: 30, radius: 5, waveRange: 10, waveHalfAngle: Math.PI * 0.29, hitHeight: 3, damage: 16, damagePerMeter: 2.2, maxDamage: 60, lift: 13 },
+  dodgeball: { name: 'Dodgeball', symbol: '◉', description: 'Throw a 10-meter rubber dodgeball that ricochets around the arena and launches enemies', color: 0xff5446, cooldown: 14, price: 105,
+    kind: 'dodgeball', radius: 5, speed: 29, gravity: 25, duration: 9, push: 29, restitution: 0.94, floorBounce: 9.5 },
 } as const satisfies Record<string, Definition>
 
 export type Ability = keyof typeof pilotAbilities

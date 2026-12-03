@@ -32,6 +32,7 @@ import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import { length, minus, plus, scale, vec, type Vec3 } from '../../packages/shared/movement/math'
 
 const unitZ = new Vector3(0, 0, 1)
+const ballSpinAxis = new Vector3(0.92, 0.3, -0.25).normalize()
 const ring = new RingGeometry(0.977, 1, 72)
 const disk = new CircleGeometry(1, 32)
 const gem = new IcosahedronGeometry(1)
@@ -105,7 +106,7 @@ export class AbilityView {
   private readonly direction = new Vector3()
   private readonly wellTransform = new Object3D()
 
-  constructor(private readonly scene: Scene) {
+  constructor(private readonly scene: Scene, private readonly dodgeball: Mesh) {
     this.guide.geometry.setAttribute('position', new BufferAttribute(new Float32Array(1024 * 3), 3))
     this.guide.frustumCulled = false
     this.previewRoot.add(this.guide, this.endpoint)
@@ -143,6 +144,16 @@ export class AbilityView {
   }
 
   private drawProjectile(projectile: Omit<AbilityProjectile, 'struck'>) {
+    if (projectile.ability === 'dodgeball') {
+      const root = this.effect('dodgeballs', () => {
+        const group = new Group()
+        group.add(this.dodgeball.clone())
+        return group
+      })
+      root.position.copy(projectile.position)
+      root.quaternion.setFromAxisAngle(ballSpinAxis, projectile.distance / pilotAbilities.dodgeball.radius)
+      return
+    }
     const root = this.effect('projectiles', () => {
       const group = new Group()
       const trail = new Mesh(gem, paint(0xffffff, 0.72))
@@ -414,6 +425,13 @@ export class AbilityView {
       this.dotted(from, to)
       for (const offset of [scale(side, radius!), scale(up, radius!), scale(side, -radius!), scale(up, -radius!)]) {
         this.segment(plus(from, offset), plus(to, offset))
+      }
+    } else if (ability === 'dodgeball') {
+      if (to !== from) {
+        this.circle(to, vec(1), vec(0, 0, 1), radius!)
+        this.circle(to, vec(1), vec(0, 1), radius!)
+        this.circle(to, vec(0, 0, 1), vec(0, 1), radius!)
+        this.arrow(to, plus(to, scale(direction, radius! + 2.2)), 0.65)
       }
     } else if (ability === 'bankShot') {
       const path = solution.path ?? []

@@ -16,7 +16,7 @@ import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { Quaternion, Vector3 } from 'three'
 import { sluiceFailures } from '../../packages/content/maps/failures'
-import { sluicePracticeStarts, sluiceRangeSpawn, sluiceRangeTargets, sluiceSolids } from '../../packages/content/maps/sluice'
+import { sluiceBounds, sluicePracticeStarts, sluiceRangeSpawn, sluiceRangeTargets, sluiceSolids } from '../../packages/content/maps/sluice'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
 import { abilityIds, isAbility, pilotAbilities } from '../../packages/content/abilities/pilot'
 import { facingOf } from '../../packages/shared/combat/aim'
@@ -29,6 +29,7 @@ import type { OperatorState, MatchSnapshot } from '../../packages/shared/match/p
 import { loadModels } from './assets/models'
 import { GameAudio } from './audio'
 import { AbilityView } from './ability-view'
+import { loadDodgeball } from './dodgeball-view'
 import { FollowCamera } from './camera'
 import { CombatView } from './combat-view'
 import { combatExplosion, type ExplosionCue } from './explosion-presets'
@@ -65,7 +66,7 @@ async function start() {
   let captureNow = 0
   const review = import.meta.env.DEV ? reviewView(search.get('lookdev')) : undefined
   const graybox = import.meta.env.DEV && search.has('graybox')
-  const [, , gate] = await Promise.all([RAPIER.init(), loadModels(), graybox ? undefined : loadSpillgate()])
+  const [, , gate, dodgeball] = await Promise.all([RAPIER.init(), loadModels(), graybox ? undefined : loadSpillgate(), loadDodgeball()])
   const stage = makeStage(canvas, (kit, tier) => buildSluice(kit, gate, tier), [0, 0, 0])
   const ragdollWorld = new RagdollWorld(sluiceSolids, sluiceFailures)
   const { scene, renderer } = stage
@@ -76,7 +77,7 @@ async function start() {
   const salvage = new SalvageView(scene, stage.materials, graybox)
   let salvagePhase: 'lifting' | 'docked' | undefined
   const fractures = new FailureView(scene, stage.materials, stage.tier, graybox)
-  const rangeWorld = createCombatWorld(sluiceSolids, { targets: sluiceRangeTargets, breakable: 'owned' })
+  const rangeWorld = createCombatWorld(sluiceSolids, { targets: sluiceRangeTargets, breakable: 'owned', arenaBounds: sluiceBounds })
   const rangeTuning = { ...pilotMovement, rocket: { ...pilotMovement.rocket } }
   const range = spawnPilot(rangeWorld, sluiceRangeSpawn, { pilotTuning: rangeTuning })
   let arena = range
@@ -84,11 +85,16 @@ async function start() {
   const ownView = new PilotView(scene, ragdollWorld, true)
   const opponents = new OpponentViews(scene, ragdollWorld)
   const effects = new CombatView(scene, arena, ragdollWorld)
-  const abilityView = new AbilityView(scene)
+  const abilityView = new AbilityView(scene, dodgeball.mesh)
   const hud = new Hud(arena)
   const field = new FlightView(scene)
   const audio = new GameAudio()
   const camera = new FollowCamera()
+  renderer.initTexture(dodgeball.texture)
+  await Promise.all([
+    renderer.compileAsync(dodgeball.mesh, camera.view, scene),
+    effects.prepareEffects(renderer, camera.view, scene),
+  ])
   const explosions = new ExplosionView(scene, stage.tier, ({ kind, point, seed }) => {
     audio.explosion(kind, point, spectating?.position ?? arena.movement.position,
       spectating ? facingOf(spectating.aim.yaw) : input.facing(), seed)

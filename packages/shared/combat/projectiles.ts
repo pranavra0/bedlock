@@ -6,8 +6,8 @@ import { rocketTuning, pilotWeapons } from '../../content/weapons/pilot'
 import { abilityIds, pilotAbilities } from '../../content/abilities/pilot'
 import { type Pilot, chestPoint, emitCombat } from './combatant'
 import { TICK } from '../movement/tuning'
-import { combatTargets, canAffect, type CombatTarget, sweepTarget, strikeOrigin, areaContact, abilityImpulse } from './hitboxes'
-import { plus, scale, type Vec3, dot, minus, length, unit, vec } from '../movement/math'
+import { combatTargets, canAffect, type CombatTarget, sweepTarget, strikeOrigin, areaContact, areaTargetPoint, abilityImpulse } from './hitboxes'
+import { plus, scale, type Vec3, dot, flat, minus, length, unit, vec } from '../movement/math'
 import { mirrorBarrier, abilityCue } from './casting'
 import { reflect, bankStep, bounce } from './trajectory'
 import type { ProjectileAbility } from './abilities'
@@ -23,15 +23,27 @@ export interface ProjectileFlight {
   reflections?: number
 }
 
-export interface AbilityProjectile extends ProjectileFlight {
-  ability: ProjectileAbility
+interface AbilityFlight extends ProjectileFlight {
   owner: string
   struck: string[]
+}
+
+interface AttackProjectile extends AbilityFlight {
+  ability: ProjectileAbility
   near?: boolean
   hit?: boolean
   velocity?: Vec3
   bounced?: boolean
 }
+
+interface DodgeballProjectile extends AbilityFlight {
+  ability: 'dodgeball'
+  velocity: Vec3
+  until: number
+  hit?: boolean
+}
+
+export type AbilityProjectile = AttackProjectile | DodgeballProjectile
 
 export interface MechProjectile extends ProjectileFlight {
   arc?: { from: Vec3; to: Vec3; start: number; duration: number }
@@ -86,7 +98,7 @@ const mechRocketShape = new RAPIER.Ball(0.16)
 
 export const abilityShapes = new Map(abilityIds.flatMap(ability => {
   const definition = pilotAbilities[ability]
-  return definition.kind === 'projectile' ? [[ability, new RAPIER.Ball(definition.radius)] as const] : []
+  return definition.kind === 'projectile' || definition.kind === 'dodgeball' ? [[ability, new RAPIER.Ball(definition.radius)] as const] : []
 }))
 
 const bankNearShape = new RAPIER.Ball(pilotAbilities.bankShot.radius + 0.65)
@@ -154,6 +166,7 @@ function reflectProjectile(projectile: ProjectileFlight, { time, normal, peer }:
 }
 
 function advanceProjectile(entity: Pilot, projectile: Projectile) {
+  if (projectile.kind === 'ability' && projectile.ability === 'dodgeball') return advanceDodgeball(entity, projectile)
   const owner = projectile.owner && projectile.owner !== entity.id ? entity.world.pilots.get(projectile.owner) : entity
   if (!owner) return !entity.world.authoritative
   const cast = projectile.kind === 'ability' ? pilotAbilities[projectile.ability] : undefined
@@ -204,7 +217,7 @@ function moveProjectile(projectile: ProjectileFlight, distance: number) {
   projectile.distance += distance
 }
 
-function resolveAbilityFlight(entity: Pilot, owner: Pilot, projectile: AbilityProjectile, targets: CombatTarget[],
+function resolveAbilityFlight(entity: Pilot, owner: Pilot, projectile: AttackProjectile, targets: CombatTarget[],
   hits: ReturnType<typeof projectileTargets>, reflection: ReturnType<typeof projectileMirror>,
   terrain: ReturnType<typeof projectileTerrain>, limit: number) {
   const { ability, position, direction } = projectile
@@ -261,6 +274,75 @@ function resolveAbilityFlight(entity: Pilot, owner: Pilot, projectile: AbilityPr
     if (projectile.near) stats.nearMisses++
   }
   return false
+}
+
+function dodgeballSurface(entity: Pilot, ball: DodgeballProjectile, distance: number, shape: RAPIER.Ball) {
+  const terrain = projectileTerrain(entity, ball, shape, distance)
+  let contact = terrain && { time: terrain.time_of_impact, normal: terrain.normal1 }
+  const { arenaBounds } = entity.world
+  if (arenaBounds) {
+    for (const axis of ['x', 'z'] as const) {
+      const speed = ball.direction[axis]
+      if (Math.abs(speed) < 1e-6) continue
+      const side = Math.sign(speed)
+      const edge = side * (arenaBounds[axis] - shape.radius)
+      const time = Math.max(0, (edge - ball.position[axis]) / speed)
+      if (time > (contact?.time ?? distance)) continue
+      const normal = vec()
+      normal[axis] = -side
+      contact = { time, normal }
+    }
+  }
+  return contact
+}
+
+function advanceDodgeball(entity: Pilot, ball: DodgeballProjectile) {
+  const { stats } = entity.abilities
+  if (entity.world.tick >= ball.until) {
+    stats.expired++
+    if (!ball.hit) stats.misses++
+    return false
+  }
+  const { gravity, push, restitution, floorBounce } = pilotAbilities.dodgeball
+  const shape = abilityShapes.get('dodgeball')!
+  const next = plus(ball.velocity, vec(0, -gravity * TICK))
+  const travel = scale(plus(ball.velocity, next), TICK / 2)
+  ball.velocity = next
+  ball.direction = unit(travel)
+  const distance = length(travel)
+  const surface = dodgeballSurface(entity, ball, distance, shape)
+  const limit = surface?.time ?? distance
+  const targets = combatTargets(entity).filter(target => target.kind !== 'structure' && canAffect(entity, target))
+  // A target can be launched again only after it leaves the ball.
+  ball.struck = ball.struck.filter(id => targets.some(target => target.id === id
+    && sweepTarget(entity, shape, ball.position, ball.direction, target, 0) !== undefined))
+  for (const { target, time } of projectileTargets(entity, ball, shape, targets, limit, ball.struck)) {
+    const center = plus(ball.position, scale(ball.direction, time))
+    const point = areaTargetPoint(target, center)
+    if (!hasClearPath(entity.world.terrain, center, point)) continue
+    const offset = flat(minus(point, center))
+    const away = length(offset) > cut ? unit(offset) : unit(flat(ball.direction))
+    abilityImpulse(target, scale(unit(plus(away, vec(0, 0.26))), push), true)
+    abilityCue(entity, 'dodgeball', 'impact', point)
+    ball.struck.push(target.id)
+    ball.hit = true
+    stats.hits++
+  }
+  moveProjectile(ball, limit)
+  stats.travel += limit
+  if (surface) {
+    const { normal } = surface
+    const incoming = dot(ball.velocity, normal)
+    ball.position = plus(ball.position, scale(normal, 0.04))
+    if (incoming < 0) {
+      const outgoing = Math.max(-incoming * restitution, normal.y > 0.55 ? floorBounce : 0)
+      ball.velocity = plus(ball.velocity, scale(normal, outgoing - incoming))
+      ball.direction = unit(ball.velocity)
+      stats.terrain++
+      abilityCue(entity, 'dodgeball', 'bounce', minus(ball.position, scale(normal, shape.radius)))
+    }
+  }
+  return true
 }
 
 function rocketBlast(entity: Pilot, point: Vec3, targets: readonly CombatTarget[], direct?: CombatTarget, normal?: Vec3) {

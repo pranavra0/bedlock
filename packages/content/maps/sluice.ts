@@ -9,6 +9,7 @@ import { salvageDock, salvageGantry } from './salvage'
 
 const edgeX = 62
 const edgeZ = 60
+export const sluiceBounds = { x: edgeX, z: edgeZ }
 const crest = [0, 0, 0, 0, 0, 0]
 const channel = [0, 0, -5, -5, 0, 0]
 const west = { south: vec(-47, 0, 27), mouth: vec(-47, 8.5, -3),

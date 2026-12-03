@@ -10,7 +10,7 @@ import { explosionPresets, type ExplosionKind } from './explosion-presets'
 const cues = ['rifle', 'smg', 'shotgun', 'precision', 'launcher', 'reload', 'footstep', 'land', 'boost', 'boost-loop',
   'sword', 'impact', 'pickup', 'supply', 'bounty', 'selection'] as const
 type Cue = typeof cues[number]
-type Tone = readonly [wave: OscillatorType, from: number, to: number, length: number, delay?: number]
+type Tone = readonly [wave: OscillatorType, from: number, to: number, length: number, delay?: number, wobble?: number]
 const heavyMeleeTones: readonly Tone[] = [
   ['triangle', 268, 720, swordTuning.heavyWindup - swordTuning.heavyCue],
   ['sine', 920, 1410, 0.15],
@@ -25,7 +25,14 @@ const abilityTones: Record<Ability, readonly Tone[]> = {
   bouncePad: [['triangle', 200, 980, 0.2]],
   bankShot: [['sine', 490, 140, 0.15], ['triangle', 360, 740, 0.13, 0.04]],
   meteor: [['sine', 1100, 98, 0.58], ['triangle', 200, 50, 0.47]],
+  dodgeball: [['triangle', 190, 315, 0.17, 0, 0.23], ['sine', 355, 174, 0.24, 0.06, 0.24]],
 }
+
+const dodgeballBoing: readonly Tone[] = [
+  ['triangle', 330, 116, 0.43, 0, 0.62],
+  ['sine', 544, 194, 0.34, 0.024, 0.48],
+  ['sine', 95, 42, 0.12],
+]
 
 function explosionSample(context: AudioContext) {
   const buffer = context.createBuffer(1, Math.ceil(context.sampleRate * 1.3), context.sampleRate)
@@ -145,6 +152,10 @@ export class GameAudio {
 
   private playAbility(event: Extract<CombatEvent, { type: 'ability' }>, listener: Vec3, facing: Vec3) {
     const { ability, cue } = event
+    if (ability === 'dodgeball' && (cue === 'bounce' || cue === 'impact')) {
+      this.playTones(dodgeballBoing, event.point, listener, facing, cue === 'bounce' ? 0.47 : 0.40, 76)
+      return
+    }
     if (ability === 'kickback' && cue === 'impact') return
     let tones = abilityTones[ability]
     let volume = 0.19
@@ -173,13 +184,22 @@ export class GameAudio {
     pan.pan.value = dot(unit(offset), vec(-facing.z, 0, facing.x)) * Math.min(0.95, distance * 0.15)
     pan.connect(this.master!)
     let remaining = tones.length
-    for (const [wave, from, to, duration, delay = 0] of tones) {
+    for (const [wave, from, to, duration, delay = 0, wobble = 0] of tones) {
       const at = context.currentTime + delay
       const oscillator = context.createOscillator()
       const gain = context.createGain()
       oscillator.type = wave
-      oscillator.frequency.setValueAtTime(from, at)
-      oscillator.frequency.exponentialRampToValueAtTime(to, at + duration)
+      if (wobble) {
+        const pitch = Float32Array.from({ length: 64 }, (_, i) => {
+          const progress = i / 63
+          const spring = Math.sin(progress * Math.PI * 8) * Math.exp(-progress * 3)
+          return from * Math.pow(to / from, progress) * (1 + wobble * spring)
+        })
+        oscillator.frequency.setValueCurveAtTime(pitch, at, duration)
+      } else {
+        oscillator.frequency.setValueAtTime(from, at)
+        oscillator.frequency.exponentialRampToValueAtTime(to, at + duration)
+      }
       gain.gain.setValueAtTime(0.0001, at)
       gain.gain.exponentialRampToValueAtTime(volume / (tones.length * (1 + distance * (range > 100 ? 0.035 : 0.16))), at + 0.02)
       gain.gain.exponentialRampToValueAtTime(0.0001, at + duration)

@@ -34,12 +34,11 @@ interface Joint {
   child: string
   anchor?: string
   flexion?: number
-  stiffness?: number
 }
 
 const joints: readonly Joint[] = [
-  { parent: 'pelvis', child: 'spine_01', stiffness: 7 },
-  { parent: 'spine_01', child: 'Head', anchor: 'neck_01', stiffness: 5 },
+  { parent: 'pelvis', child: 'spine_01' },
+  { parent: 'spine_01', child: 'Head', anchor: 'neck_01' },
   { parent: 'spine_01', child: 'upperarm_l' },
   { parent: 'upperarm_l', child: 'lowerarm_l', flexion: 2.55 },
   { parent: 'spine_01', child: 'upperarm_r' },
@@ -126,7 +125,7 @@ export class Ragdoll {
           .setFriction(0.75).setRestitution(0.02), body)
       }
 
-      for (const { parent, child, anchor, flexion, stiffness } of joints) {
+      for (const { parent, child, anchor, flexion } of joints) {
         const a = this.bindings.get(parent)!
         const b = this.bindings.get(child)!
         const point = bones.get(anchor ?? child)!.getWorldPosition(new Vector3())
@@ -143,15 +142,8 @@ export class Ragdoll {
           hinge.setLimits(Math.min(0, -0.12 - signedBend), Math.max(0, flexion - signedBend))
           hinge.setContactsEnabled(false)
         } else {
-          const joint = physics.world.createImpulseJoint(
-            RAPIER.JointData.spherical(fromA, fromB), a.body, b.body, true,
-          ) as RAPIER.SphericalImpulseJoint
+          const joint = physics.world.createImpulseJoint(RAPIER.JointData.spherical(fromA, fromB), a.body, b.body, true)
           joint.setContactsEnabled(false)
-          if (stiffness !== undefined) {
-            for (const axis of [RAPIER.JointAxis.AngX, RAPIER.JointAxis.AngY, RAPIER.JointAxis.AngZ]) {
-              joint.configureMotorPosition(axis, 0, stiffness, 1)
-            }
-          }
         }
       }
     } catch (error) {

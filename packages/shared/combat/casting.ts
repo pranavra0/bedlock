@@ -5,7 +5,7 @@ import { startPlunge } from '../movement/plunge'
 import { meteorContains, meteorOrigin, meteorPlan } from './meteor'
 import { pushDummy, practiceEasyCastTargets, type Dummy } from './practice'
 import { aimPose, directionOf, facingOf, type AimInput, validateAim } from './aim'
-import { isDead, seconds, ticks } from './rules'
+import { clamp, isDead, seconds, ticks } from './rules'
 import { type Pilot, chestPoint, emitCombat, otherPilots } from './combatant'
 import {
   type MirrorBarrier,
@@ -165,6 +165,33 @@ function planCast(entity: Pilot, ability: Ability, aim: AimInput, candidates?: r
         apply = () => launchAbility(entity, 'bankShot', from, result.direction)
       }
       result.radius = definition.radius
+      break
+    }
+    case 'dodgeball': {
+      const { radius, speed, duration } = definition
+      const { terrain, arenaBounds } = entity.world
+      const heading = facingOf(aim.yaw)
+      const vertical = clamp(direction.y, -0.35, 0.78)
+      result.direction = plus(scale(heading, Math.sqrt(1 - vertical * vertical)), vec(0, vertical))
+      result.radius = radius
+      const position = [0.16, 1.5].flatMap(lift => [radius + 1.2, radius * 0.6, 0].map(distance => {
+        const point = plus(plus(m.position, vec(0, radius + lift)), scale(heading, distance))
+        if (arenaBounds) {
+          const x = arenaBounds.x - radius - 0.08
+          const z = arenaBounds.z - radius - 0.08
+          point.x = clamp(point.x, -x, x)
+          point.z = clamp(point.z, -z, z)
+        }
+        return point
+      })).find(point => hasClearPath(terrain, from, point) && canPlace(terrain, point, radius))
+      if (position) result.to = position
+      else result.reason = 'Blocked by cover'
+      apply = () => {
+        launchProjectile(entity, { kind: 'ability', ability: 'dodgeball', id: ++state.projectileSequence,
+          owner: entity.id, position: result.to, direction: result.direction, distance: 0, struck: [],
+          velocity: scale(result.direction, speed), until: tick + ticks(duration) })
+        abilityCue(entity, 'dodgeball', 'cast', result.to)
+      }
       break
     }
     case 'mirror':

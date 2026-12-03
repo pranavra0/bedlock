@@ -33,6 +33,7 @@ const practicePolicy: CombatPolicy = {
 export interface CombatWorld {
   readonly policy: CombatPolicy
   readonly terrain: RAPIER.World
+  readonly arenaBounds?: { x: number; z: number }
   readonly pilots: Map<string, Pilot>
   readonly dummies: Map<string, Dummy>
   readonly structures: Map<string, StructureTarget>
@@ -50,9 +51,11 @@ export function createCombatWorld(solids: readonly StageSolid[], options: {
   authoritative?: boolean
   breakable?: 'owned' | 'replicated'
   targets?: readonly TargetDefinition[]
+  arenaBounds?: CombatWorld['arenaBounds']
 } = {}): CombatWorld {
   return {
     policy: options.policy ?? practicePolicy, terrain: createStage(solids), authoritative: options.authoritative ?? false, tick: 0,
+    arenaBounds: options.arenaBounds,
     pilots: new Map(), structures: new Map(), events: [],
     dummies: new Map(options.targets?.map(target => [target.id, createDummy(target)])),
     observed: [], mutableTerrain: options.breakable === 'owned',

@@ -2,7 +2,7 @@ import { warnedSpan } from '../combat/fracture'
 import { meteorContains, meteorOrigin, meteorPlan } from '../combat/meteor'
 import { aimPose, facingOf, validateAim } from '../combat/aim'
 import { isDead, ticks } from '../combat/rules'
-import { abilityRemaining } from '../combat/casting'
+import { abilityRemaining, solveCast } from '../combat/casting'
 import { chargingMelee, currentWeapon, showingHeavyWindup } from '../combat/weapons'
 import { parryTuning } from '../combat/recovery'
 import { groundPosition, hasClearPath } from '../physics/stage'
@@ -188,11 +188,11 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     : canFight ? torso(target.point, target.height) : undefined)
   const camera = aimAt ? aimPose(arena.state.aimRig, m, at, arena.state.aim, arena.state.recoil).origin : origin
   const look = aimAt ? unit(minus(aimAt, camera)) : wish
-  const diveAim = m.rocket.plunge > 0 && enemy ? meteorLook(arena, enemy.movement.position, arena.state.aim.ads)
+  const castAim = m.rocket.plunge > 0 && enemy ? meteorLook(arena, enemy.movement.position, arena.state.aim.ads)
     : move ? move.aim : undefined
-  const yaw = diveAim?.yaw ?? (length(flat(look)) > 0
+  const yaw = castAim?.yaw ?? (length(flat(look)) > 0
     ? Math.atan2(-look.x, -look.z) + (canFight ? bot.aimError : 0) : arena.state.aim.yaw)
-  const pitch = diveAim?.pitch ?? (highPursuit && !move ? Math.max(0.35, Math.asin(look.y)) : aimAt
+  const pitch = castAim?.pitch ?? (highPursuit && !move ? Math.max(0.35, Math.asin(look.y)) : aimAt
     ? Math.asin(look.y) + bot.pitchError - arena.state.recoil : pathBoost && step.move === 'launch' ? 0.3 : 0)
   const warning = warnedSpan(arena.world, at)
   if (warning) {
@@ -255,6 +255,7 @@ function chooseAbility(bot: BotBrain, arena: Pilot, rivals: readonly Pilot[], wi
       if (arena === rival) continue
       for (const kind of ['ability', 'launcher', 'mech'] as const) for (const projectile of rival.projectiles) {
         if (projectile.kind !== kind) continue
+        if (projectile.kind === 'ability' && projectile.ability === 'dodgeball') continue
         if (projectile.owner === arena.id) continue
         const offset = minus(center, projectile.position)
         const distance = length(offset)
@@ -272,6 +273,13 @@ function chooseAbility(bot: BotBrain, arena: Pilot, rivals: readonly Pilot[], wi
       if (aim) return { ability: 'meteor', aim }
     }
     if (ready('kickback') && distance < 4.8) return { ability: 'kickback', point: targetPoint }
+    if (ready('dodgeball') && distance > 6 && distance < 25
+      && hasClearPath(arena.world.terrain, center, targetPoint)) {
+      const lead = minus(plus(targetPoint, scale(target.velocity, distance / pilotAbilities.dodgeball.speed)), center)
+      const aim = { ...arena.state.aim, yaw: Math.atan2(-lead.x, -lead.z) + bot.aimError,
+        pitch: Math.atan2(lead.y, length(flat(lead))) + bot.pitchError }
+      if (!solveCast(arena, 'dodgeball', aim).reason) return { ability: 'dodgeball', aim }
+    }
     if (ready('rift') && !m.grounded && distance < 15 && arena.vitals.value < arena.vitals.max * 0.34 && length(wish)
       && sluiceContains(plus(m.position, scale(wish, 10))) && hasClearPath(arena.world.terrain, center, plus(center, scale(wish, 4)))) {
       return { ability: 'rift', point: plus(center, scale(wish, 28)) }

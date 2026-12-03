@@ -16,6 +16,8 @@ import {
   RingGeometry,
   Scene,
   Vector3,
+  type Camera,
+  type WebGLRenderer,
 } from 'three'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import type { EventPhase } from './connection'
@@ -62,7 +64,7 @@ class Pulse {
   private growth = 0
   private billboard = false
   private justShown = false
-  private readonly mesh = new Mesh<BufferGeometry, MeshBasicMaterial>(box, new MeshBasicMaterial({
+  readonly mesh = new Mesh<BufferGeometry, MeshBasicMaterial>(box, new MeshBasicMaterial({
     transparent: true, depthWrite: false, fog: false, side: DoubleSide,
   }))
   private readonly direction = new Vector3()
@@ -236,6 +238,12 @@ export class CombatView {
     this.pulses = Array.from({ length: 36 }, () => new Pulse(scene))
   }
 
+  prepareEffects(renderer: WebGLRenderer, camera: Camera, scene: Scene) {
+    const star = this.pulses[0].mesh.clone()
+    star.geometry = burst
+    return renderer.compileAsync(star, camera, scene)
+  }
+
   setArena(arena: Pilot, training: boolean) {
     this.arena = arena
     this.training = training
@@ -299,6 +307,10 @@ export class CombatView {
   private ability(event: Extract<CombatEvent, { type: 'ability' }>) {
     const { ability, cue, point, to, radius } = event
     const { color } = pilotAbilities[ability]
+    if (ability === 'dodgeball') {
+      if (cue === 'bounce' || cue === 'impact') this.pulse().hitStar(point, color, cue === 'bounce' ? 1.5 : 1.15, 0.24)
+      return
+    }
     if (cue === 'charge') {
       this.pulse().hitStar(point, color, 0.87, 0.25)
     } else if (cue === 'reflect' && to) {

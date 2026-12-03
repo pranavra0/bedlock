@@ -11,7 +11,7 @@ import type { Vec3 } from '../movement/math'
 import { type CombatWorld, createCombatWorld, removePilot, disposeCombatWorld, stepCombat } from '../combat/world'
 import type { Ability } from '../../content/abilities/pilot'
 import type { SecondaryWeapon } from '../../content/weapons/pilot'
-import { sluiceSolids, sluiceSeats } from '../../content/maps/sluice'
+import { sluiceBounds, sluiceSolids, sluiceSeats } from '../../content/maps/sluice'
 import { seededRandom } from './random'
 import { beginRound, select, chooseCandidate, checkVotes, prepareRoundTick, canPlay, finishRoundTick, respawnSite } from './round'
 import { freshMechAttacks } from '../combat/weapons'
@@ -93,7 +93,7 @@ export interface Match extends CombatWorld {
 export function createMatch(rules = ffaRules, solo?: SoloOptions, round = 1,
   seed = solo?.seed ?? Math.floor(Math.random() * 0x100000000)): Match {
   const combat = createCombatWorld(sluiceSolids, {
-    authoritative: true, breakable: 'owned',
+    authoritative: true, breakable: 'owned', arenaBounds: sluiceBounds,
     policy: {
       allowsDamage: (source, target) => match.status !== 'boss' || (source === match.candidate) !== (target === match.candidate),
       respawn: id => respawnSite(match, id), respawnTime: rules.respawn,

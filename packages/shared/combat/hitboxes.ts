@@ -1,6 +1,6 @@
-import { stageRay, upright, hasClearPath } from '../physics/stage'
+import { cut, stageRay, upright, hasClearPath } from '../physics/stage'
 import { isDead, type Vitals, clamp } from './rules'
-import { type Vec3, vec, plus, minus, length } from '../movement/math'
+import { type Vec3, vec, plus, minus, scale, length } from '../movement/math'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { type Pilot, chestPoint } from './combatant'
 import { receiveImpulse } from './motion'
@@ -92,12 +92,22 @@ export function abilityImpulse(target: CombatTarget, push: Vec3, strong = false)
 export function sweepTarget(entity: Pilot, shape: RAPIER.Shape, origin: Vec3, direction: Vec3, target: CombatTarget, distance: number) {
   let nearest = Infinity
   const position = targetPosition(target)
+  const end = plus(origin, scale(direction, distance))
+  const padding = shape instanceof RAPIER.Ball ? shape.radius + cut : undefined
   for (const hitbox of hitboxes(entity, target)) {
-    const hit = shape.castShape(origin, upright, direction, hitbox.shape, plus(position, hitbox.center),
-      upright, still, 0, distance, true)
+    const center = plus(position, hitbox.center)
+    if (padding !== undefined && hitbox.shape instanceof RAPIER.Cuboid
+      && !overlapsBallSweep(origin, end, padding, center, hitbox.shape.halfExtents)) continue
+    const hit = shape.castShape(origin, upright, direction, hitbox.shape, center, upright, still, 0, distance, true)
     if (hit && hit.time_of_impact < nearest) nearest = hit.time_of_impact
   }
   if (nearest <= distance) return nearest
+}
+
+function overlapsBallSweep(start: Vec3, end: Vec3, radius: number, center: Vec3, half: Vec3) {
+  return Math.min(start.x, end.x) <= center.x + half.x + radius && Math.max(start.x, end.x) >= center.x - half.x - radius
+    && Math.min(start.y, end.y) <= center.y + half.y + radius && Math.max(start.y, end.y) >= center.y - half.y - radius
+    && Math.min(start.z, end.z) <= center.z + half.z + radius && Math.max(start.z, end.z) >= center.z - half.z - radius
 }
 
 export function combatTargets(entity: Pilot): CombatTarget[] {

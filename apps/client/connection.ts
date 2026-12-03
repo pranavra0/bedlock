@@ -10,7 +10,7 @@ import { restorePilot } from '../../packages/shared/combat/combat-snapshot'
 import type { ArenaInput, CombatEvent, CombatEventRecord } from '../../packages/shared/combat/combat-input'
 import type { Room } from '@colyseus/sdk'
 import { Vector3 } from 'three'
-import { sluiceSolids, sluiceSeats } from '../../packages/content/maps/sluice'
+import { sluiceBounds, sluiceSolids, sluiceSeats } from '../../packages/content/maps/sluice'
 import { FFA_ROOM, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
 import { easyCastPoint, type EasyCastTarget } from '../../packages/shared/combat/abilities'
 import type { ProjectileFlight } from '../../packages/shared/combat/projectiles'
@@ -227,7 +227,8 @@ export class MatchConnection {
         projectiles?.map(projectile => {
           const moved = next?.find(candidate => candidate.id === projectile.id)
           return moved && moved.owner === projectile.owner
-            ? { ...projectile, position: plus(projectile.position, scale(minus(moved.position, projectile.position), fraction)) }
+            ? { ...projectile, position: plus(projectile.position, scale(minus(moved.position, projectile.position), fraction)),
+                distance: projectile.distance + (moved.distance - projectile.distance) * fraction }
             : projectile
         })
       const yaw = a.aim.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * fraction
@@ -262,7 +263,7 @@ export class MatchConnection {
       if (!local) return
       window.clearTimeout(this.startupTimer)
       const { spawn, yaw } = sluiceSeats[local.seat]
-      this.arena = spawnPilot(createCombatWorld(sluiceSolids, { breakable: 'replicated' }), spawn, {
+      this.arena = spawnPilot(createCombatWorld(sluiceSolids, { breakable: 'replicated', arenaBounds: sluiceBounds }), spawn, {
         id: this.id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, experimentalCombat: snapshot.ffa.experimentalAbilities,
       })
     }
