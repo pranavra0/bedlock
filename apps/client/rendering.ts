@@ -155,9 +155,8 @@ class BladeTrail {
 
   sample(grip: Object3D, length: number, remaining: number) {
     const pair = this.points.pop()!
-    grip.updateWorldMatrix(true, false)
-    pair[0].set(0, 0.17, 0).applyMatrix4(grip.matrixWorld)
-    pair[1].set(0, length, 0).applyMatrix4(grip.matrixWorld)
+    grip.localToWorld(pair[0].set(0, 0.17, 0))
+    grip.localToWorld(pair[1].set(0, length, 0))
     this.points.unshift(pair)
     this.size = Math.min(this.size + 1, this.count)
     for (let index = 0; index < this.size; index++) {
@@ -620,8 +619,7 @@ export class Runner {
     if (heavyCharge) this.bladeCharge.update(this.time, chargeProgress)
     else this.bladeCharge.root.visible = false
     this.sheath.visible = !this.blade.visible
-    // Trails and nozzles update the attachment paths they read. The renderer
-    // updates the entire pilot hierarchy once after presentation.
+    this.body.updateMatrixWorld(true)
     if (this.trailFor > 0) {
       if (poseElapsed > 0) this.trail.sample(this.blade, 0.93, this.trailFor)
     } else this.trail.idle()
