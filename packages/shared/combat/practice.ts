@@ -15,8 +15,9 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { traceShot, castPlayer } from './hitboxes'
 import { downUntil, markOf, tetherOf } from './effects'
 import { releaseGrapple } from './grapple'
-import { destroyOwned, practiceMotor } from './components'
+import { destroyOwned, loadout, practiceMotor } from './components'
 import { cancelStrike, dummyBehavior, dummyStrikeOrigin, resetDummy, slideDummy, type Dummy } from './practice-targets'
+import type { CombatWorld } from './world'
 
 export function setPracticeAbility(entity: Pilot, slot: number, ability: Ability | null) {
   if (!isAbilitySlot(slot)) return
@@ -25,6 +26,15 @@ export function setPracticeAbility(entity: Pilot, slot: number, ability: Ability
   entity.abilities.slots[slot] = ability
   const activeTether = tetherOf(entity)
   if (activeTether && !entity.abilities.slots.includes(activeTether.cue)) releaseGrapple(entity)
+}
+
+export function setPracticeAbilityCooldowns(world: CombatWorld, enabled: boolean) {
+  world.abilityCooldowns = enabled
+  if (enabled) return
+  for (const abilities of world.entities.values(loadout)) {
+    abilities.readyAt = {}
+    if (abilities.rejection?.reason === 'Cooldown') abilities.rejection = undefined
+  }
 }
 
 export function resetRange(entity: Pilot) {

@@ -12,7 +12,7 @@ import { isDead, clamp } from '../../packages/shared/combat/rules'
 import { pilotView } from '../../packages/shared/combat/presentation'
 import { clearBufferedInput, type Pilot } from '../../packages/shared/combat/combatant'
 import { groundPosition, stageSurface } from '../../packages/shared/physics/stage'
-import { practiceEasyCastTargets, resetRange as resetPractice, setPracticeAbility } from '../../packages/shared/combat/practice'
+import { practiceEasyCastTargets, resetRange as resetPractice, setPracticeAbility, setPracticeAbilityCooldowns } from '../../packages/shared/combat/practice'
 import { abilityRemaining, solveCast } from '../../packages/shared/combat/casting'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
@@ -42,7 +42,7 @@ import { reviewView } from './environment/lookdev'
 import { makeStage } from './environment/stage'
 import { loadSpillgate } from './environment/spillway'
 import { FlightView } from './flight-view'
-import { Input, castModes } from './input'
+import { Input, castModes, meleeCode } from './input'
 import { pilotName } from './pilots'
 import { PilotView } from './pilot-view'
 import { RagdollWorld } from './character/ragdoll-world'
@@ -126,6 +126,7 @@ async function start() {
   const practiceBattle = element<HTMLButtonElement>('practice-battle')
   const practiceSide = element<HTMLSelectElement>('practice-side')
   const practiceWeapon = element<HTMLSelectElement>('practice-secondary')
+  const practiceCooldowns = element<HTMLInputElement>('practice-ability-cooldowns')
   for (const id of secondaryWeapons) practiceWeapon.add(new Option(pilotWeapons[id].name, id))
   const practiceAbilities = slotChoices('practice-abilities',
     [['Empty', ''], ...abilityIds.map(id => [pilotAbilities[id].name, id] as const)], (slot, value) => {
@@ -421,6 +422,7 @@ async function start() {
     element('practice-side-label').hidden = Boolean(connection) || practice
     reset.hidden = element('practice-drill-control').hidden = element('practice-sparring-control').hidden = element('practice-weapon').hidden = element('practice-abilities').hidden = element('pilot-tuning').hidden = !practice
     practiceWeapon.value = next.weaponControl.arsenal.secondary?.weapon ?? ''
+    practiceCooldowns.checked = rangeWorld.abilityCooldowns
     syncPracticeAbilities()
     restart.hidden = !connection?.isSolo
     leave.hidden = !connection && !practice
@@ -589,6 +591,11 @@ async function start() {
     setSecondary(range, practiceWeapon.value ? practiceWeapon.value as SecondaryWeapon : undefined)
     hud.update()
   }
+  practiceCooldowns.onchange = () => {
+    if (!practice) return
+    setPracticeAbilityCooldowns(rangeWorld, practiceCooldowns.checked)
+    hud.update()
+  }
   const resetRange = () => {
     resetPractice(range)
     abilityView.clear()
@@ -662,8 +669,7 @@ async function start() {
   const castSettingsKey = 'bedlock-casting'
   try {
     const saved = JSON.parse(localStorage.getItem(castSettingsKey) ?? '{}')
-    if (typeof saved.parry === 'string' && /^Key[A-Z]$/.test(saved.parry)) input.parryCode = saved.parry
-    if (typeof saved.cancel === 'string' && /^Key[A-Z]$/.test(saved.cancel)) input.cancelCode = saved.cancel
+    input.restoreBindings(saved.parry, saved.cancel)
     input.castModes.forEach((_, index) => {
       if (castModes.includes(saved.modes?.[index])) input.castModes[index] = saved.modes[index]
     })
@@ -880,7 +886,7 @@ async function start() {
       text(element('mech-volley'), cooldown(state.mechVolleyReady).toUpperCase())
       text(element('mech-melee'), cooldown(state.mechCloseReady).toUpperCase())
       text(element('boss-role'), arena.id === state.candidate
-        ? 'LMB cannon · RMB volley · F melee · Shift boost'
+        ? `LMB cannon · RMB volley · ${meleeCode.slice(3)} melee · Shift boost`
         : (() => {
           const target = mech && vec(mech.position.x - rendered.x, 0, mech.position.z - rendered.z)
           const degrees = target ? (Math.atan2(-target.x, -target.z) - input.yaw) * 180 / Math.PI : 0

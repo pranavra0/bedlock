@@ -48,6 +48,7 @@ export interface CombatWorld {
   readonly prediction: boolean
   readonly mutableTerrain: boolean
   readonly fractures?: FractureState[]
+  abilityCooldowns: boolean
   tick: number
   salvage?: SalvageRuntime
 }
@@ -64,7 +65,7 @@ export function createCombatWorld(solids: readonly StageSolid[], options: {
   const world: CombatWorld = {
     policy: options.policy ?? { ...practicePolicy, allowsDamage: options.allowsDamage ?? practicePolicy.allowsDamage,
       allowsInfluence: options.allowsDamage }, terrain: createStage(solids), authoritative: options.authoritative ?? false, tick: 0,
-    arenaBounds: options.arenaBounds, entities: new Entities(), events: [],
+    arenaBounds: options.arenaBounds, entities: new Entities(), events: [], abilityCooldowns: true,
     prediction: options.prediction ?? false, mutableTerrain: options.breakable === 'owned', fractures: options.breakable ? freshFractures() : undefined,
   }
   for (const definition of options.targets ?? []) spawnDummy(world, definition)

@@ -104,7 +104,7 @@ export class Hud {
 
   showScore(active: boolean) { this.scoreboard.hidden = !active }
 
-  parryKey = 'Q'
+  parryKey = 'F'
 
   casting(aimingSlot?: number, reason?: string) {
     const rejection = this.arena.abilities.rejection

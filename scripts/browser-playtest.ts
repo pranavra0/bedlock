@@ -231,10 +231,11 @@ try {
   await page.locator('#boss-hud').waitFor({ timeout: 10000 })
   await page.keyboard.press('F2')
   await page.waitForTimeout(250)
+  await waitText(page, '#boss-role', 'Q melee')
   await page.mouse.down()
   await page.waitForTimeout(500)
   await page.mouse.up()
-  await page.keyboard.press('f')
+  await page.keyboard.press('q')
   await capture(page, 'practice-mech-control')
   await unlocked(page)
   await page.locator('#leave-match').click()
@@ -249,8 +250,27 @@ try {
   await page.locator('#ability-slots > :nth-child(2).cooling').waitFor()
   assert.equal(await page.locator('#ammo').textContent(), '24')
   await capture(page, 'practice-ground')
-  // Give the sword drill its own stationary target. The previous shockwave can move it.
+
   await unlocked(page)
+  const cooldowns = page.getByRole('checkbox', { name: 'Ability cooldowns' })
+  assert.equal(await cooldowns.isChecked(), true)
+  await cooldowns.uncheck()
+  assert.equal(await page.locator('#ability-slots > :nth-child(2).cooling').count(), 0)
+  await page.locator('#reset-range').click()
+  assert.equal(await cooldowns.isChecked(), false)
+  await page.locator('#play').click()
+  await locked(page)
+  await page.keyboard.press('h')
+  await page.keyboard.press('1')
+  await waitText(page, '#debug-casts', '1 / 0')
+  await page.keyboard.press('1')
+  await waitText(page, '#debug-casts', '2 / 0')
+  assert.equal(await page.locator('#ability-slots > :nth-child(1).cooling').count(), 0)
+  await page.keyboard.press('h')
+  await unlocked(page)
+  await cooldowns.check()
+
+  // Give the sword drill its own stationary target. The previous shockwave can move it.
   await page.locator('#reset-range').click()
   await page.locator('#play').click()
   await locked(page)
@@ -262,7 +282,7 @@ try {
       return z !== undefined && Number(z) < 32.3
     })
   } finally { await page.keyboard.up('w') }
-  await page.keyboard.press('f')
+  await page.keyboard.press('q')
   await waitText(page, '#hit-damage', '30')
   await capture(page, 'melee-contact')
   await unlocked(page)
@@ -275,7 +295,7 @@ try {
   await page.mouse.down()
   try { await page.waitForFunction(() => Number(document.querySelector('#ammo')?.textContent) < 24) }
   finally { await page.mouse.up() }
-  await page.keyboard.press('f')
+  await page.keyboard.press('q')
   await page.keyboard.press('Space')
   await page.keyboard.down('Shift')
   try {
@@ -285,12 +305,12 @@ try {
     await page.mouse.move(580, 520)
     await capture(page, 'boost-downward')
   } finally { await page.keyboard.up('Shift') }
-  await page.keyboard.down('f')
+  await page.keyboard.down('q')
   try {
     await waitText(page, '#weapon-state', 'Heavy melee charge')
     await page.waitForFunction(() => document.querySelector('#weapon-state')?.textContent === '')
     await capture(page, 'heavy-melee')
-  } finally { await page.keyboard.up('f') }
+  } finally { await page.keyboard.up('q') }
   await unlocked(page)
   await page.locator('#practice-secondary').selectOption('launcher')
   await page.locator('#practice-abilities select').nth(2).selectOption('rail')
@@ -327,6 +347,7 @@ try {
   await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent === 'Rifle')
   await unlocked(page)
   await page.locator('#leave-match').click()
+  assert.equal(await cooldowns.isVisible(), false)
   assert.deepEqual(gameRequests, [])
   page.off('request', record)
   console.log('Chromium solo FFA-to-mech results, bot spectating, both mech practice roles, range abilities and a confirmed sword hit passed offline.')
@@ -370,7 +391,7 @@ try {
   const guardPosition = vec(0, 0.018, 29)
   placeAt(browserId, guardPosition)
   placeAt(attacker.room.sessionId, plus(guardPosition, vec(facing.x * -2.15, 0, facing.z * -2.15)))
-  await page.keyboard.press('q')
+  await page.keyboard.press('f')
   await until(() => attacker.snapshot?.operators.some(actor => actor.id === browserId && actor.guarding))
   send(attacker, parryTarget.aim.yaw, 0, vec(), false, false, true)
   await until(() => [...attacker.received.values()].some(snapshot => snapshot.events.some(({ event }) =>

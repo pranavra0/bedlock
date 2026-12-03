@@ -92,10 +92,31 @@ it('keeps movement and ADS available while aiming, and sends parry as a press ed
   documentEvents.dispatchEvent(Object.assign(new Event('mousedown'), { button: 2 }))
   expect(input.sample()).toMatchObject({ boost: true, wish: { z: -1 } })
   expect(input.sampleAim().ads).toBe(true)
-  key('KeyQ')
-  expect(input.sampleCombat().parryPressed).toBe(true)
+  key('KeyF')
+  expect(input.sampleCombat()).toMatchObject({ parryPressed: true, melee: false, meleePressed: false })
   expect(input.sampleCombat().parryPressed).toBe(false)
   expect(input.pending?.slot).toBe(0)
+})
+
+it('samples Q as both a melee press and a hold', () => {
+  key('KeyQ')
+  expect(input.sampleCombat()).toMatchObject({ melee: true, meleePressed: true, parryPressed: false })
+  expect(input.sampleCombat()).toMatchObject({ melee: true, meleePressed: false })
+  key('KeyQ', false)
+  expect(input.sampleCombat().melee).toBe(false)
+  key('KeyQ')
+  key('KeyQ', false)
+  expect(input.sampleCombat()).toMatchObject({ melee: false, meleePressed: true })
+})
+
+it.each([
+  ['KeyQ', 'KeyX', 'KeyF', 'KeyX'],
+  ['KeyP', 'KeyZ', 'KeyP', 'KeyZ'],
+  ['KeyX', 'KeyQ', 'KeyX', 'KeyF'],
+])('restores saved bindings %s and %s without conflicts', (parry, cancel, expectedParry, expectedCancel) => {
+  input.restoreBindings(parry, cancel)
+  expect(input.parryCode).toBe(expectedParry)
+  expect(input.cancelCode).toBe(expectedCancel)
 })
 
 it('casts Grapple on key down, sustains it across held commands, and releases on key up', () => {

@@ -14,7 +14,7 @@ import { setRole, type Pilot } from './combatant'
 import { environmentDamage } from './damage'
 import { knockedDown, propulsionScale, recovering } from './reaction'
 import { restorePilot, snapshotPilot } from './combat-snapshot'
-import { setPracticeAbility } from './practice'
+import { resetRange, setPracticeAbility, setPracticeAbilityCooldowns } from './practice'
 import type { ArenaInput } from './combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
@@ -87,6 +87,48 @@ it('keeps Kickback cooldown across slot swaps and restore, independently of gun 
   cast(a, 'kickback')
   expect(a.abilities.rejection?.reason).toBe('Cooldown')
   expect(a.abilities.slots[3]).toBe('kickback')
+})
+
+it('clears existing practice cooldowns and allows repeated casts until re-enabled', () => {
+  const { make, cast } = stage()
+  const pilot = make('player', vec())
+  cast(pilot, 'kickback')
+  cast(pilot, 'kickback')
+  expect(pilot.abilities.rejection?.reason).toBe('Cooldown')
+
+  setPracticeAbilityCooldowns(pilot.world, false)
+  expect(abilityRemaining(pilot, 'kickback')).toBe(0)
+  expect(pilot.abilities.rejection).toBeUndefined()
+  expect(solveCast(pilot, 'kickback').reason).toBeUndefined()
+  resetRange(pilot)
+  cast(pilot, 'kickback')
+  cast(pilot, 'kickback')
+  expect(pilot.abilities.stats.casts.kickback).toBe(2)
+  expect(abilityRemaining(pilot, 'kickback')).toBe(0)
+
+  setPracticeAbilityCooldowns(pilot.world, true)
+  expect(abilityRemaining(pilot, 'kickback')).toBe(0)
+  cast(pilot, 'kickback')
+  expect(abilityRemaining(pilot, 'kickback')).toBe(pilotAbilities.kickback.cooldown)
+  cast(pilot, 'kickback')
+  expect(pilot.abilities.rejection?.reason).toBe('Cooldown')
+})
+
+it('completes a Rail charge when the cast is retried with practice cooldowns disabled', () => {
+  const { make, step, cast } = stage()
+  const pilot = make('player', vec())
+  setPracticeAbility(pilot, 2, 'rail')
+  setPracticeAbilityCooldowns(pilot.world, false)
+  cast(pilot, 'rail')
+  const charge = chargeOf(pilot)
+  expect(charge).toBeDefined()
+  cast(pilot, 'rail')
+  expect(pilot.abilities.rejection?.reason).toBe('Action in progress')
+  expect(chargeOf(pilot)?.at).toBe(charge?.at)
+  step({}, ticks(pilotAbilities.rail.windup))
+  expect(flightViews(pilot.world)).toHaveLength(1)
+  cast(pilot, 'rail')
+  expect(pilot.abilities.stats.casts.rail).toBe(2)
 })
 
 it('laces a rocket jump into a spring swing, replays the tether, and releases at speed', () => {

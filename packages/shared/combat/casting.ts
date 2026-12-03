@@ -37,7 +37,9 @@ import { spawnForceField, spawnRedirectSurface, spatialImpulse } from './spatial
 import type { FlightDefinition } from '../../content/weapons/projectiles'
 import { TICK } from '../movement/tuning'
 
-export function abilityRemaining(entity: Pilot, ability: Ability) { return seconds((entity.abilities.readyAt[ability] ?? 0) - entity.world.tick) }
+export function abilityRemaining(entity: Pilot, ability: Ability) {
+  return entity.world.abilityCooldowns ? seconds((entity.abilities.readyAt[ability] ?? 0) - entity.world.tick) : 0
+}
 
 export function equipAbility(entity: Pilot, ability: Ability, replace?: number) {
   if (!entity.world.entities.get(entity.id, loadout) || entity.abilities.slots.includes(ability)) return false
@@ -156,6 +158,7 @@ function planProjectile(entity: Pilot, aim: AimInput, result: CastSolution, defi
   }
   const lane = projectileLane(entity, aim, definition, definition.windup > 0)
   Object.assign(result, lane)
+  if (definition.windup && chargeOf(entity)) result.reason = 'Action in progress'
   if (preview) Object.assign(result, 'gravity' in definition
     ? ballisticPath(entity, lane.from, lane.direction, definition)
     : flightEndpoint(entity, lane.from, lane.direction, definition))
@@ -336,7 +339,7 @@ export function resolveAbilities(entity: Pilot, input: CombatInput) {
   }
   state.rejection = undefined
   plan.apply()
-  state.readyAt[ability] = entity.world.tick + ticks(pilotAbilities[ability].cooldown)
+  if (entity.world.abilityCooldowns) state.readyAt[ability] = entity.world.tick + ticks(pilotAbilities[ability].cooldown)
   state.stats.casts[ability] = (state.stats.casts[ability] ?? 0) + 1
 }
 

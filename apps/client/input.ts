@@ -14,6 +14,14 @@ const shortcutKeys = new Set(['Tab', 'KeyE', 'KeyM', 'KeyV', ...abilityKeys, 'Br
 const movementKeys = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight',
 ])
+export const meleeCode = 'KeyQ'
+const defaultParryCode = 'KeyF'
+const defaultCancelCode = 'KeyX'
+const fixedKeys = new Set([...movementKeys, ...shortcutKeys, 'KeyR', meleeCode, 'KeyG', 'KeyC', 'KeyH', 'Backquote'])
+
+function isBindableLetter(code: unknown): code is string {
+  return typeof code === 'string' && /^Key[A-Z]$/.test(code) && !fixedKeys.has(code)
+}
 
 export class Input {
   yaw = 0
@@ -26,8 +34,8 @@ export class Input {
   private readonly edges = new Set<string>()
   private jump = false
   private fireHeld = false
-  parryCode = 'KeyQ'
-  cancelCode = 'KeyX'
+  parryCode = defaultParryCode
+  cancelCode = defaultCancelCode
   readonly castModes: CastMode[] = abilityKeys.map(() => 'release')
   private readonly abilityEdges: AbilityEdge[] = []
   private binding?: 'parryCode' | 'cancelCode'
@@ -80,9 +88,8 @@ export class Input {
         const binding = this.binding
         if (event.code === 'Escape') this.onBinding?.(this[binding])
         else {
-          const blocked = new Set([...movementKeys, ...shortcutKeys, 'KeyR', 'KeyF', 'KeyG', 'KeyC', 'KeyH', 'Backquote',
-            this[binding === 'parryCode' ? 'cancelCode' : 'parryCode']])
-          if (blocked.has(event.code) || !/^Key[A-Z]$/.test(event.code)) return
+          const otherCode = this[binding === 'parryCode' ? 'cancelCode' : 'parryCode']
+          if (!isBindableLetter(event.code) || event.code === otherCode) return
           this[binding] = event.code
           this.onBinding?.(event.code)
         }
@@ -153,6 +160,12 @@ export class Input {
 
   get grappleHeld() { return this.grappleSlot !== undefined }
 
+  restoreBindings(parry: unknown, cancel: unknown) {
+    this.parryCode = isBindableLetter(parry) ? parry : defaultParryCode
+    this.cancelCode = this.parryCode === defaultCancelCode ? defaultParryCode : defaultCancelCode
+    if (isBindableLetter(cancel) && cancel !== this.parryCode) this.cancelCode = cancel
+  }
+
   bind(action: 'parryCode' | 'cancelCode', done: (code: string) => void) {
     this.binding = action
     this.onBinding = done
@@ -172,8 +185,8 @@ export class Input {
     const input = {
       fire: this.fireHeld || this.edges.has('Mouse0'),
       reload: this.edges.has('KeyR'),
-      melee: this.keys.has('KeyF'),
-      meleePressed: this.edges.has('KeyF'),
+      melee: this.keys.has(meleeCode),
+      meleePressed: this.edges.has(meleeCode),
       switchWeapon: this.edges.has('KeyE'),
       dropWeapon: this.edges.has('KeyG') || this.edges.has('Backquote'),
       parryPressed: this.edges.has(this.parryCode),
