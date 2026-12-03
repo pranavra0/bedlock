@@ -41,12 +41,17 @@ export function makeStage(canvas: HTMLCanvasElement, build: (kit: EnvironmentKit
   const root = new Group()
   const kit = new EnvironmentKit(root, materials)
   const finished = build(kit, tier)
-  const ink = kit.build()
+  const { ink, shadowCaster } = kit.build()
   scene.add(root)
   const resolution = tier === 'low' ? 1024 : style.shadow.resolution
   const sunlight = bakeSun(renderer, scene, materials, new Vector3(...shadowCenter), style.shadow.span,
     Math.min(resolution, renderer.capabilities.maxTextureSize))
   materials.setSunDepth(sunlight.depth, sunlight.matrix)
+  if (shadowCaster) {
+    shadowCaster.removeFromParent()
+    shadowCaster.geometry.dispose()
+    shadowCaster.material.dispose()
+  }
   const atmosphere = addAtmosphere(scene, materials)
   if (finished) {
     addSluiceSteam(root, materials, tier)

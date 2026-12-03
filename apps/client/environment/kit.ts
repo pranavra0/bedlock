@@ -142,19 +142,20 @@ export class EnvironmentKit {
       mesh.renderOrder = 3
       this.scene.add(mesh)
     }
+    let shadowCaster: Mesh<BufferGeometry, MeshDepthMaterial> | undefined
     if (bakeShadow && this.shadow.length > 0) {
       const geometry = new BufferGeometry()
       geometry.setAttribute('position', new Float32BufferAttribute(this.shadow, 3))
-      const caster = new Mesh(geometry, new MeshDepthMaterial())
-      caster.layers.set(staticShadowLayer)
-      this.scene.add(caster)
+      shadowCaster = new Mesh(geometry, new MeshDepthMaterial())
+      shadowCaster.layers.set(staticShadowLayer)
+      this.scene.add(shadowCaster)
     }
-    if (drawInk && this.strokes.length > 0) {
-      const ink = makeEnvironmentInk(this.strokes)
+    const ink = drawInk && this.strokes.length > 0 ? makeEnvironmentInk(this.strokes) : undefined
+    if (ink) {
       this.strokes.length = 0
       this.scene.add(ink.mesh)
-      return ink
     }
+    return { ink, shadowCaster }
   }
 }
 
