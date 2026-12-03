@@ -1,3 +1,4 @@
+import { operatorMotor } from './components'
 import type { Collider } from '@dimforge/rapier3d-compat'
 import { salvageDeck, salvageDelay, salvageDock, salvageDuration } from '../../content/maps/salvage'
 import { length, minus, plus, scale, vec, type Vec3 } from '../movement/math'
@@ -80,7 +81,7 @@ export function syncSalvage(world: CombatWorld, tick: number, carry: boolean) {
   world.salvage = { collider, pose, tick }
   if (!carry) return
 
-  for (const actor of world.pilots.values()) {
+  for (const actor of world.entities.values(operatorMotor)) {
     if (isDead(actor.vitals)) continue
     const m = actor.movement
     if (current && onDeck(m, current.pose)) {

@@ -1,8 +1,9 @@
+import { getOperator, operators, pickups, clearPickupsAndSupplies } from './world'
 import { freshFractures, syncFractures } from '../combat/fracture'
 import { isDead, ticks } from '../combat/rules'
 import { removePilot } from '../combat/world'
 import { type Match, joinMatch } from './world'
-import { deployMech, beginBoss, finishBoss, driveBossBots, resolveBossAttacks, assaultSpawn } from './boss'
+import { deployMech, beginBoss, finishBoss, driveBossBots, assaultSpawn } from './boss'
 import { advanceSupplies, supplyStates, collectLoot, streakPayout, distance } from './loot'
 import { choosePurchase, botCommand } from './bot'
 import { queuePurchase, queueInput } from './commands'
@@ -10,13 +11,13 @@ import { encodeInput } from './protocol'
 import { sluiceContains, sluiceSeats } from '../../content/maps/sluice'
 import type { Rank } from './ffa'
 import { seededRandom } from './random'
-import { freshMechAttacks } from '../combat/weapons'
+import { flightViews } from '../combat/projectiles'
 import { resetForPhase } from '../combat/combatant'
 import { plus, vec } from '../movement/math'
 import { hasClearPath } from '../physics/stage'
 
 export function setReady(match: Match, id: string, ready: boolean) {
-  if (match.solo || !match.pilots.has(id) || match.status !== 'lobby' && match.status !== 'finished') return
+  if (match.solo || !getOperator(match, id) || match.status !== 'lobby' && match.status !== 'finished') return
   if (ready) match.votes.add(id)
   else match.votes.delete(id)
   checkVotes(match)
@@ -34,29 +35,28 @@ export function prepareRoundTick(match: Match, tick: number) {
     return
   }
   advanceSupplies(match, tick)
-  const rivals = [...match.pilots.values()]
-  const pickups = [...match.loot.values()]
+  const rivals = operators(match)
+  const fieldLoot = pickups(match)
   const supplies = supplyStates(match)
   for (const arena of rivals) {
     const { id, brain: bot, lastSequence, lastShop } = arena
     if (!bot) continue
     if (isDead(arena.vitals)) {
       const item = choosePurchase(bot, arena, arena.progress.credits)
-      if (item) queuePurchase(match, id, { id: lastShop + 1, ...item, revision: arena.state.revision })
+      if (item) queuePurchase(match, id, { id: lastShop + 1, ...item, revision: arena.life.revision })
       continue
     }
-    queueInput(match, id, encodeInput(lastSequence + 1, 0, botCommand(bot, arena, tick, rivals, pickups, supplies, arena.progress.chips < match.rules.chipCap), true, arena.state.revision))
+    queueInput(match, id, encodeInput(lastSequence + 1, 0, botCommand(bot, arena, tick, rivals, fieldLoot, supplies, arena.progress.chips < match.rules.chipCap), true, arena.life.revision))
   }
 }
 
 export function finishRoundTick(match: Match) {
   if (match.status === 'boss') {
-    resolveBossAttacks(match)
     if (match.status === 'boss' && match.bossHealth <= 0) finishBoss(match, 'pilots')
     return
   }
   if (match.status !== 'live') return
-  for (const arena of match.pilots.values()) {
+  for (const arena of operators(match)) {
     if (!isDead(arena.vitals) && arena.movement.grounded && sluiceContains(arena.movement.position)) {
       arena.progress.lastGround = arena.movement.position
     }
@@ -66,19 +66,19 @@ export function finishRoundTick(match: Match) {
 }
 
 export function ranking(match: Match): Rank[] {
-  return [...match.pilots.values()].sort((a, b) => {
+  return operators(match).sort((a, b) => {
     const left = a.progress
     const right = b.progress
-    return right.chips - left.chips || b.state.kills - a.state.kills || a.state.deaths - b.state.deaths
+    return right.chips - left.chips || b.life.kills - a.life.kills || a.life.deaths - b.life.deaths
       || match.tieOrder.indexOf(a.seat) - match.tieOrder.indexOf(b.seat)
   }).map(arena => {
     const { chips, streak } = arena.progress
-    return { id: arena.id, chips, kills: arena.state.kills, deaths: arena.state.deaths, streak, bounty: streak >= match.rules.bountyThreshold ? streakPayout(match, streak) : 0 }
+    return { id: arena.id, chips, kills: arena.life.kills, deaths: arena.life.deaths, streak, bounty: streak >= match.rules.bountyThreshold ? streakPayout(match, streak) : 0 }
   })
 }
 
 export function checkVotes(match: Match) {
-  const connected = [...match.pilots.values()].filter(pilot => pilot.connected)
+  const connected = operators(match).filter(pilot => pilot.connected)
   if (match.status !== 'lobby' && match.status !== 'finished' || connected.length < 2
     || match.votes.size !== connected.length) return
   if (match.status === 'finished') {
@@ -86,7 +86,7 @@ export function checkVotes(match: Match) {
     match.round++
     match.candidate = null
     match.status = 'lobby'
-    for (const id of [...match.pilots.keys()]) removePilot(match, id)
+    for (const id of operators(match).map(player => player.id)) removePilot(match, id)
     for (const { id, seat } of players) {
       joinMatch(match, id, seat)
     }
@@ -98,16 +98,13 @@ export function checkVotes(match: Match) {
 export function beginRound(match: Match, tick = match.tick) {
   syncFractures(match, freshFractures())
   match.votes.clear()
-  match.loot.clear()
-  match.structures.clear()
-  match.deliveries.length = 0
+  clearPickupsAndSupplies(match)
   match.notices.length = 0
   match.nextId = 0
   match.candidate = null
   match.bossResult = undefined
   match.bossDamage = {}
   match.bossHealth = match.bossMaxHealth = match.mechKills = 0
-  match.mechAttacks = freshMechAttacks()
   match.random = seededRandom(match.seed ^ Math.imul(match.round, 0x9e3779b9))
   match.abilityRandom = seededRandom(match.seed ^ Math.imul(match.round, 0x27d4eb2d))
   match.abilityPool.length = match.weaponPool.length = 0
@@ -119,14 +116,12 @@ export function beginRound(match: Match, tick = match.tick) {
 export function select(match: Match) {
   match.status = 'transition'
   match.endAt = match.tick + ticks(match.rules.transition)
-  match.loot.clear()
-  match.structures.clear()
-  match.deliveries.length = 0
-  for (const arena of match.pilots.values()) resetForPhase(arena)
+  clearPickupsAndSupplies(match)
+  for (const arena of operators(match)) resetForPhase(arena)
   chooseCandidate(match)
-  const candidate = match.candidate && match.pilots.get(match.candidate)
+  const candidate = match.candidate && getOperator(match, match.candidate)
   if (!candidate) return
-  if (candidate.role !== 'mech') candidate.state.revision++
+  if (candidate.role !== 'mech') candidate.life.revision++
   deployMech(match, candidate)
 }
 
@@ -137,8 +132,8 @@ export function chooseCandidate(match: Match) {
 
 export function respawnSite(match: Match, id: string) {
   if (match.status === 'boss') return assaultSpawn(match, id)
-  const self = match.pilots.get(id)!
-  const rivals = [...match.pilots.values()].filter(player => player !== self && !isDead(player.vitals))
+  const self = getOperator(match, id)!
+  const rivals = operators(match).filter(player => player !== self && !isDead(player.vitals))
   let best = sluiceSeats[self.seat]
   let bestScore = -Infinity
   for (let offset = 0; offset < sluiceSeats.length; offset++) {
@@ -148,7 +143,7 @@ export function respawnSite(match: Match, id: string) {
       const point = plus(arena.movement.position, vec(0, 1.25))
       const aimDistance = distance(point, eye)
       const concealed = !hasClearPath(self.world.terrain, point, eye)
-      const rocket = arena.projectiles.some(projectile => projectile.kind === 'launcher' && distance(projectile.position, eye) < 5)
+      const rocket = flightViews(match, arena.id).some(projectile => projectile.kind === 'launcher' && distance(projectile.position, eye) < 5)
       return Math.min(min, aimDistance + (concealed && aimDistance > 5 ? 45 : 0) - (rocket ? 120 : 0))
     }, 200)
     if (score <= bestScore) continue

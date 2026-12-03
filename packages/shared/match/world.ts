@@ -1,24 +1,24 @@
 import { syncSalvage } from '../combat/salvage'
 import { advanceFractures } from '../combat/fracture'
 import { resizeVitals, ticks } from '../combat/rules'
-import { type Pilot, createPilot } from '../combat/combatant'
+import { type Pilot } from '../combat/combatant'
 import { BotBrain, createBot } from './bot'
 import { type InputCommand, type ShopRequest, type ShopReply, decodeInput, SPAWN_PITCH, idleInput, encodeInput } from './protocol'
 import { type HistoryPose, idleFor, applyCommands, recordHistory, rewindPose } from './commands'
 import { type Loot, type ProgressEvent, ffaRules, type SoloOptions, type RoundStatus, type FfaState } from './ffa'
 import type { StructureTarget } from '../combat/hitboxes'
 import type { Vec3 } from '../movement/math'
-import { type CombatWorld, createCombatWorld, removePilot, disposeCombatWorld, stepCombat } from '../combat/world'
+import { type CombatWorld, createCombatWorld, spawnPilot, removePilot, disposeCombatWorld, stepCombat } from '../combat/world'
 import type { Ability } from '../../content/abilities/pilot'
 import type { SecondaryWeapon } from '../../content/weapons/pilot'
 import { sluiceBounds, sluiceSolids, sluiceSeats } from '../../content/maps/sluice'
 import { seededRandom } from './random'
 import { beginRound, select, chooseCandidate, checkVotes, prepareRoundTick, canPlay, finishRoundTick, respawnSite } from './round'
-import { freshMechAttacks } from '../combat/weapons'
 import { breakSupply, died, settleFieldLoot, scatter } from './loot'
 import { beginBoss, finishBoss, recordDamage } from './boss'
+import { component } from '../ecs/world'
 
-export interface Operator extends Pilot {
+export type Operator = Pilot & {
   readonly seat: number
   readonly progress: Progress
   connected: boolean
@@ -35,16 +35,16 @@ export interface Operator extends Pilot {
   currentInput: ReturnType<typeof decodeInput>
 }
 
-type FieldLoot = Loot & { expires: number; owner?: string; lockedUntil: number }
+export type FieldLoot = Loot & { owner?: string; lockedUntil: number }
 
-interface Supply extends StructureTarget {
+export type Supply = StructureTarget & {
   ground: Vec3
   landAt: number
   dropHeight?: number
   dropDuration?: number
 }
 
-interface Delivery {
+export interface Delivery {
   id: string
   ground: Vec3
   release: Vec3
@@ -61,11 +61,7 @@ interface Progress {
 }
 
 export interface Match extends CombatWorld {
-  readonly pilots: Map<string, Operator>
   readonly votes: Set<string>
-  readonly loot: Map<number, FieldLoot>
-  readonly structures: Map<string, Supply>
-  readonly deliveries: Delivery[]
   readonly notices: { owner?: string; event: ProgressEvent }[]
   readonly tieOrder: number[]
   readonly abilityPool: Ability[]
@@ -86,8 +82,34 @@ export interface Match extends CombatWorld {
   bossMaxHealth: number
   bossDamage: Record<string, number>
   bossResult?: FfaState['result']
-  mechAttacks: ReturnType<typeof freshMechAttacks>
   mechKills: number
+}
+
+export const operator = component<Operator>('match operator')
+export const pickup = component<FieldLoot>('pickup trigger')
+export const supply = component<Supply>('supply capsule')
+export const delivery = component<Delivery>('supply delivery')
+
+export function operators(match: Match) {
+  return match.entities.values(operator).sort((a, b) => a.seat - b.seat)
+}
+
+export function getOperator(match: Match, id: string) {
+  return match.entities.get(id, operator)
+}
+
+export function pickups(match: Match) {
+  return match.entities.values(pickup).sort((a, b) => a.id - b.id)
+}
+
+export function deliveries(match: Match) {
+  return match.entities.values(delivery).sort((a, b) => a.releaseAt - b.releaseAt)
+}
+
+export function clearPickupsAndSupplies(match: Match) {
+  for (const type of [pickup, supply, delivery]) {
+    for (const [id] of match.entities.query(type)) match.entities.destroy(id)
+  }
 }
 
 export function createMatch(rules = ffaRules, solo?: SoloOptions, round = 1,
@@ -95,29 +117,32 @@ export function createMatch(rules = ffaRules, solo?: SoloOptions, round = 1,
   const combat = createCombatWorld(sluiceSolids, {
     authoritative: true, breakable: 'owned', arenaBounds: sluiceBounds,
     policy: {
-      allowsDamage: (source, target) => match.status !== 'boss' || (source === match.candidate) !== (target === match.candidate),
+      allowsDamage: isOpponent, allowsInfluence: isOpponent,
       respawn: id => respawnSite(match, id), respawnTime: rules.respawn,
       rewind: (source, target) => rewindPose(match, source, target),
       damaged: (damage, amount) => recordDamage(match, damage, amount),
       killed(target, damage) {
-        if (target.kind === 'structure') breakSupply(match, target.id, damage.source)
-        else died(match, target.id, damage)
+        if (match.entities.get(target.id, supply)) breakSupply(match, target.id, damage.source)
+        else if (getOperator(match, target.id)) died(match, target.id, damage)
       },
-      dropWeapon: (pilot, weapon) => scatter(match, match.pilots.get(pilot.id)!, pilot.movement.position, { kind: 'weapon', weapon }, pilot.id),
+      dropWeapon: (pilot, weapon) => scatter(match, getOperator(match, pilot.id)!, pilot.movement.position, { kind: 'weapon', weapon }, pilot.id),
     },
   })
   const random = seededRandom(seed)
   const ties = sluiceSeats.map(() => random())
   const match: Match = {
     ...combat, rules, solo, seed, round, status: 'lobby', debugBots: false,
-    pilots: new Map(), votes: new Set(),
-    loot: new Map(), structures: new Map(), deliveries: [], notices: [],
+    votes: new Set(), notices: [],
     abilityPool: [], weaponPool: [], random, abilityRandom: seededRandom(seed ^ 0x27d4eb2d),
     tieOrder: sluiceSeats.map((_, index) => index).sort((a, b) => ties[a] - ties[b] || a - b),
     nextId: 0, supplyAt: 0, endAt: 0, candidate: null,
-    bossHealth: 0, bossMaxHealth: 0, bossDamage: {}, mechKills: 0, mechAttacks: freshMechAttacks(),
+    bossHealth: 0, bossMaxHealth: 0, bossDamage: {}, mechKills: 0,
   }
   return match
+
+  function isOpponent(source: string, target: string) {
+    return match.status !== 'boss' || (source === match.candidate) !== (target === match.candidate)
+  }
 }
 
 export function startSolo(match: Match, id: string) {
@@ -127,7 +152,7 @@ export function startSolo(match: Match, id: string) {
     const seat = Math.round((index + 1) * sluiceSeats.length / (bots + 1))
     const id = 'bot-' + seat
     joinMatch(match, id, seat)
-    const pilot = match.pilots.get(id)
+    const pilot = getOperator(match, id)
     if (pilot) pilot.brain = createBot(seat, seed, difficulty, match.solo.botMelee, match.solo.experimentalAbilities)
   }
   beginRound(match)
@@ -137,7 +162,7 @@ export function startPracticeBattle(match: Match, id: string, side: 'pilot' | 'm
   if (!match.solo || !joinMatch(match, id, 0)) throw new Error('Practice battle could not start.')
   const botId = 'bot-7'
   joinMatch(match, botId, 7)
-  match.pilots.get(botId)!.brain = createBot(7, match.seed, 'Normal')
+  getOperator(match, botId)!.brain = createBot(7, match.seed, 'Normal')
   match.status = 'transition'
   match.candidate = side === 'mech' ? id : botId
   match.bossResult = undefined
@@ -147,48 +172,45 @@ export function startPracticeBattle(match: Match, id: string, side: 'pilot' | 'm
 export function joinMatch(match: Match, id: string, assignedSeat?: number) {
   if (match.status !== 'lobby' && match.status !== 'live') return false
   const seat = assignedSeat ?? sluiceSeats.findIndex((_, index) =>
-    ![...match.pilots.values()].some(player => player.seat === index))
-  if (!sluiceSeats[seat] || match.pilots.has(id) || [...match.pilots.values()].some(player => player.seat === seat)) return false
+    !operators(match).some(player => player.seat === index))
+  if (!sluiceSeats[seat] || Boolean(getOperator(match, id)) || operators(match).some(player => player.seat === seat)) return false
   const { spawn, yaw } = sluiceSeats[seat]
-  const pilot = createPilot(match, spawn, {
+  const pilot = spawnPilot(match, spawn, {
     seed: match.seed ^ Math.imul(seat + 1, 0x4e5b361d),
     id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, experimentalCombat: match.solo?.experimentalAbilities, defensiveStarter: match.solo?.defensiveStarter,
   })
-  const initial = idleInput(pilot.state.aim, pilot.state.revision)
-  match.pilots.set(id, {
-    ...pilot, seat, connected: true, progress: { credits: match.rules.startingCredits, chips: 0, streak: 0 },
+  const initial = idleInput(pilot.look.aim, pilot.life.revision)
+  match.entities.set(id, operator, Object.assign(pilot, {
+    seat, connected: true, progress: { credits: match.rules.startingCredits, chips: 0, streak: 0 },
     queue: [], lastInput: initial, lastInputAt: match.tick, lastSequence: 0,
     ack: 0, shops: [], lastShop: 0, replies: [], history: new Map(), currentInput: decodeInput(initial),
-  })
-  pilot.state.revision = match.round * 65536
+  }))
+  pilot.life.revision = match.round * 65536
   resizeVitals(pilot.vitals, match.rules.baseHealth)
-  if (match.status === 'live') pilot.state.spawnProtectedUntil = match.tick + ticks(1.5)
+  if (match.status === 'live') pilot.life.spawnProtectedUntil = match.tick + ticks(1.5)
   return true
 }
 
 export function leaveMatch(match: Match, id: string) {
   if (match.status === 'boss' && match.candidate === id) {
-    const pilot = match.pilots.get(id)!
+    const pilot = getOperator(match, id)!
     pilot.connected = false
     pilot.brain = createBot(pilot.seat, match.seed ^ match.round, 'Normal')
     pilot.queue.length = 0
-    pilot.lastInput = encodeInput(1, 0, idleFor(pilot), true, pilot.state.revision)
+    pilot.lastInput = encodeInput(1, 0, idleFor(pilot), true, pilot.life.revision)
     return
   }
   match.votes.delete(id)
   removePilot(match, id)
-  if (match.status === 'countdown' && match.pilots.size < 2) match.status = 'lobby'
-  if (match.status === 'live' && match.pilots.size < 2) select(match)
+  if (match.status === 'countdown' && operators(match).length < 2) match.status = 'lobby'
+  if (match.status === 'live' && operators(match).length < 2) select(match)
   if (match.status === 'transition' && match.candidate === id) chooseCandidate(match)
-  if (match.status === 'boss' && match.pilots.size <= 1) finishBoss(match, 'mech')
+  if (match.status === 'boss' && operators(match).length <= 1) finishBoss(match, 'mech')
   checkVotes(match)
 }
 
 export function disposeMatch(match: Match) {
   disposeCombatWorld(match)
-  match.loot.clear()
-  match.structures.clear()
-  match.deliveries.length = 0
 }
 
 export function stepMatch(match: Match) {

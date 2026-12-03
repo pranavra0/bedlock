@@ -1,44 +1,51 @@
+import { emitCombat } from './events'
 import { damageVitals, isDead, type Damage, ticks } from './rules'
-import { type Pilot, emitCombat, clearBufferedInput, clearAbilityEffects } from './combatant'
-import { findCombatTarget, strikeOrigin } from './hitboxes'
-import { cancelStrike } from './practice'
+import { type Pilot, clearBufferedInput, clearAbilityEffects } from './combatant'
+import { canDamage, strikeOrigin } from './hitboxes'
+import { cancelStrike } from './practice-targets'
+import { health, hurtbox, operatorMotor, practiceMotor } from './components'
+import type { CombatWorld } from './world'
 
 export function environmentDamage(entity: Pilot, source: string, amount: number) {
-  applyDamage(entity, { source, target: entity.id, amount, delivery: 'environment' })
+  applyDamage(entity.world, { source, target: entity.id, amount, delivery: 'environment' })
 }
 
-export function applyDamage(entity: Pilot, damage: Damage) {
-  const { policy, tick } = entity.world
-  const self = damage.target === entity.id
-  const target = self ? entity : findCombatTarget(entity, damage.target)
-  if (!target || isDead(target.vitals) || !self && !policy.allowsDamage(damage.source, damage.target)) return
-  if (target.kind === 'pilot' && damage.delivery !== 'environment' && target.state.spawnProtectedUntil > tick) return
-  const credited = !self && damage.source === entity.id
+export function applyDamage(world: CombatWorld, damage: Damage) {
+  const { entities, policy, tick } = world
+  const vitals = entities.get(damage.target, health)
+  const hit = entities.get(damage.target, hurtbox)
+  const target = hit?.target
+  if (!vitals || !hit || !target || isDead(vitals) || !canDamage(world, damage.source, target, damage.delivery === 'environment')) return
+  const source = entities.get(damage.source, operatorMotor)
+  const victim = entities.get(damage.target, operatorMotor)
   const point = damage.point ?? strikeOrigin(target)
-  const amount = damageVitals(target.vitals, damage.amount, tick)
+  const amount = damageVitals(vitals, damage.amount, tick)
   if (!amount) return
   policy.damaged(damage, amount)
-  const killed = isDead(target.vitals)
-  if (target.kind === 'structure' && killed) policy.killed(target, damage)
-  if (credited || target.kind === 'structure') {
-    emitCombat(entity, { type: 'hit', point, headshot: target.kind !== 'structure' && Boolean(damage.headshot),
+  const killed = isDead(vitals)
+  if (source && source !== victim) {
+    emitCombat(source, { type: 'hit', point, headshot: Boolean(damage.headshot),
       killed, amount, target: target.id, ...(damage.delivery === 'melee' && { melee: true, heavy: damage.heavy }) })
-    if (killed && target.kind !== 'structure') entity.state.kills++
+    if (killed && hit.scoresKill !== false) source.life.kills++
   }
-  if (target.kind === 'dummy' && killed) cancelStrike(target)
-  if (target.kind !== 'pilot') return
-  const attacker = credited ? entity : findCombatTarget(entity, damage.source)
-  emitCombat(target, { type: 'hurt', from: attacker ? strikeOrigin(attacker) : point, amount })
-  if (killed) {
-    clearBufferedInput(target)
-    clearAbilityEffects(target)
-    target.state.killer = damage.source
-    target.vitals.respawnAt = tick + ticks(policy.respawnTime)
-    target.state.deaths++
+  if (killed && !victim) {
+    const dummy = entities.get(damage.target, practiceMotor)
+    if (dummy) cancelStrike(dummy)
     policy.killed(target, damage)
-    emitCombat(target, { type: 'death', point: target.movement.position, ...(target.role === 'mech' && { mech: true }) })
-  } else if (tick >= target.impactAt) {
-    target.impactAt = tick + ticks(0.22)
-    emitCombat(target, { type: 'impact', point })
+  }
+  if (!victim) return
+  const attacker = entities.get(damage.source, hurtbox)?.target
+  emitCombat(victim, { type: 'hurt', from: attacker && attacker !== victim ? strikeOrigin(attacker) : point, amount })
+  if (killed) {
+    clearBufferedInput(victim)
+    clearAbilityEffects(victim)
+    victim.life.killer = damage.source
+    victim.vitals.respawnAt = tick + ticks(policy.respawnTime)
+    victim.life.deaths++
+    policy.killed(target, damage)
+    emitCombat(victim, { type: 'death', point: victim.movement.position, ...(victim.role === 'mech' && { mech: true }) })
+  } else if (tick >= victim.life.impactAt) {
+    victim.life.impactAt = tick + ticks(0.22)
+    emitCombat(victim, { type: 'impact', point })
   }
 }

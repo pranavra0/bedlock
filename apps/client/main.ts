@@ -1,3 +1,5 @@
+import { practiceMotor } from '../../packages/shared/combat/components'
+import { operators } from '../../packages/shared/match/world'
 import { SalvageView } from './environment/salvage-view'
 import type { CaptureFrame, CaptureReport } from './environment/capture'
 import { resetMovement } from '../../packages/shared/movement/motor'
@@ -305,7 +307,7 @@ async function start() {
   const readyCast = () => !isDead(arena.vitals) && arena.role === 'pilot'
     && (practice || connection?.ffa?.status === 'live' || connection?.ffa?.status === 'boss')
   const updateCastContext = () => input.updateCastContext(
-    `${arena.state.revision}/${arena.role}/${readyCast()}/${connection?.ffa?.status}/${arena.abilities.slots.join('/')}`)
+    `${arena.life.revision}/${arena.role}/${readyCast()}/${connection?.ffa?.status}/${arena.abilities.slots.join('/')}`)
   const lockCandidates = (actors: readonly OperatorState[]) => [
     ...practiceEasyCastTargets(arena),
     ...actors.flatMap(actor => knockdownCandidate(actor, connection?.ffa?.status) ?? []),
@@ -342,7 +344,7 @@ async function start() {
     if (own && (event.type === 'death' || event.type === 'respawn')) updateCastContext()
     if (own && event.type === 'respawn') {
       deathKiller = undefined
-      input.yaw = arena.state.aim.yaw
+      input.yaw = arena.look.aim.yaw
       input.pitch = arena.spawn.pitch
       previous.copy(arena.movement.position)
       current.copy(previous)
@@ -371,8 +373,8 @@ async function start() {
     arena = next
     const online = Boolean(connection && !connection.isSolo)
     input.clear()
-    input.yaw = next.state.aim.yaw
-    input.pitch = next.state.aim.pitch
+    input.yaw = next.look.aim.yaw
+    input.pitch = next.look.aim.pitch
     opponents.update([], next.world.tick, camera.view.quaternion, 0, groundAt)
     field.update([], [], [], 0, 0, camera.view.quaternion)
     showRoutes = watching = entered = false
@@ -403,7 +405,7 @@ async function start() {
     join.hidden = practiceButton.hidden = practiceBattle.hidden = Boolean(connection) || practice
     element('practice-side-label').hidden = Boolean(connection) || practice
     reset.hidden = element('practice-drill-control').hidden = element('practice-sparring-control').hidden = element('practice-weapon').hidden = element('practice-abilities').hidden = element('pilot-tuning').hidden = !practice
-    practiceWeapon.value = next.state.arsenal.secondary?.weapon ?? ''
+    practiceWeapon.value = next.weaponControl.arsenal.secondary?.weapon ?? ''
     syncPracticeAbilities()
     restart.hidden = !connection?.isSolo
     leave.hidden = !connection && !practice
@@ -464,8 +466,8 @@ async function start() {
     if (round !== state.round) {
       round = state.round
       followed = undefined
-      input.yaw = arena.state.aim.yaw
-      input.pitch = arena.state.aim.pitch
+      input.yaw = arena.look.aim.yaw
+      input.pitch = arena.look.aim.pitch
       ownView.resetPose()
       abilityView.clear()
       explosions.clear()
@@ -476,8 +478,8 @@ async function start() {
     hud.score(state.ranking, snapshot.operators, arena.id, state.result?.damage)
     hud.match(state, snapshot.credits)
     if (debug.checked && state.bots) botTable(state.bots)
-    deathKiller = arena.state.killer === 'fall' ? 'Fall' : arena.state.killer === arena.id ? 'Self damage'
-      : arena.state.killer ? playerLabel(arena.state.killer) ?? 'Opponent' : undefined
+    deathKiller = arena.life.killer === 'fall' ? 'Fall' : arena.life.killer === arena.id ? 'Self damage'
+      : arena.life.killer ? playerLabel(arena.life.killer) ?? 'Opponent' : undefined
     for (const event of snapshot.progression) {
       if (event.type === 'supplyArrival' || event.type === 'supplyBreak') {
         const landed = event.type === 'supplyArrival'
@@ -588,7 +590,7 @@ async function start() {
   }
   const practiceSparring = element<HTMLSelectElement>('practice-sparring')
   practiceSparring.onchange = () => {
-    range.world.dummies.get('range')!.practiceBehavior = practiceSparring.value === 'sparring' ? 'sparring' : 'static'
+    range.world.entities.get('range', practiceMotor)!.practiceBehavior = practiceSparring.value === 'sparring' ? 'sparring' : 'static'
     resetRange()
   }
   restart.onclick = restartSolo
@@ -768,7 +770,7 @@ async function start() {
     const target = candidates.find(player => player.id === followed) ?? candidates[0]
     followed = target?.id
     spectating = target && (remote.find(player => player.id === target.id && player.health > 0) ?? target)
-    const weapon = activeSlot(arena.state.arsenal).weapon
+    const weapon = activeSlot(arena.weaponControl.arsenal).weapon
     const aim = camera.update(rendered, arena, input, elapsed, weapon)
     if (!connection && !practice) {
       const drift = Math.sin(now * 0.00012) * 4
@@ -901,7 +903,7 @@ async function start() {
         if (connection) exit(false)
         connection = MatchConnection.solo(handlers)
         connection.restart({ seed: setup.seed, bots: setup.bots, difficulty: 'Hard' }, setup.mech ? 'mech' : undefined, match => {
-          for (const pilot of match.pilots.values()) {
+          for (const pilot of operators(match)) {
             const mark = pilot.brain ? setup.seats?.[pilot.seat - 1] : setup.spawn
             if (mark) resetMovement(pilot.movement, mark)
             if (pilot.brain) continue

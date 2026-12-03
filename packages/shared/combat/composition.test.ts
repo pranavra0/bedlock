@@ -1,0 +1,231 @@
+import RAPIER from '@dimforge/rapier3d-compat'
+import { afterEach, beforeAll, expect, it } from 'vitest'
+import { pilotAbilities } from '../../content/abilities/pilot'
+import { launcherFlight } from '../../content/weapons/pilot'
+import { vec, type Vec3 } from '../movement/math'
+import { TICK } from '../movement/tuning'
+import { type StageBox } from '../physics/stage'
+import { contactSphere, health, lifetime, motion, ownership, transform } from './components'
+import { createCombatWorld, disposeCombatWorld, removePilot, spawnPilot, stepCombat, stepPilot, type CombatWorld } from './world'
+import { addBody, impulseBody, reflectSurface, spawnForceField } from './spatial'
+import { flight } from './flight-components'
+import { launchFlight, spawnFlight } from './projectiles'
+import { restoreCombatEntities, snapshotCombatEntities } from './entity-snapshot'
+import { restorePilot, snapshotPilot } from './combat-snapshot'
+import type { ArenaInput } from './combat-input'
+import { equipAbility } from './casting'
+import { pilotView } from './presentation'
+import { createVitals, isDead } from './rules'
+import { addPropHurtbox, sphereShape } from './hitboxes'
+import { tetherOf } from './effects'
+
+const floor: StageBox = { center: vec(0, -0.5, 0), size: vec(120, 1, 120), tone: 'floor' }
+const forward = vec(0, 0, -1)
+const idle: ArenaInput = {
+  movement: { wish: vec(), facing: forward, jump: false, crouch: false },
+  aim: { yaw: 0, pitch: 0, shoulder: 1, ads: false },
+  combat: { fire: false, reload: false, melee: false, meleePressed: false },
+}
+
+const worlds: CombatWorld[] = []
+beforeAll(async () => { await RAPIER.init() })
+afterEach(() => { for (const world of worlds.splice(0)) disposeCombatWorld(world) })
+
+function arena(options?: Parameters<typeof createCombatWorld>[1], solids: readonly StageBox[] = []) {
+  const world = createCombatWorld([floor, ...solids], options)
+  worlds.push(world)
+  return world
+}
+
+function testBody(world: CombatWorld, id: string, position: Vec3, mass = 1) {
+  world.entities.create(id)
+  addBody(world, id, { position }, { velocity: vec() }, { mass })
+  return world.entities.get(id, motion)!
+}
+
+function cast(pilot: ReturnType<typeof spawnPilot>, ability: keyof typeof pilotAbilities, pitch = 0) {
+  if (!pilot.abilities.slots.includes(ability)) expect(equipAbility(pilot, ability)).toBe(true)
+  stepPilot(pilot, { ...idle, aim: { ...idle.aim, pitch }, combat: { ...idle.combat, abilitySlot: pilot.abilities.slots.indexOf(ability), grappleHeld: ability === 'grapple' } })
+  expect(pilot.abilities.rejection).toBeUndefined()
+}
+
+it('adds cross-owner fields against one pose, scales by mass, and restores and expires a test body', () => {
+  const world = arena()
+  const light = testBody(world, 'light', vec(0, 4), 1)
+  const heavy = testBody(world, 'heavy', vec(0, 4), 2)
+  const rocket = spawnFlight(world, 'rocket', vec(0, 4), forward, launcherFlight, { kind: 'launcher' })
+  const ball = spawnFlight(world, 'ball', vec(0, 12), forward, pilotAbilities.dodgeball, { kind: 'ability', ability: 'dodgeball' })
+  const { strength, radius } = pilotAbilities.gravity
+  const pull = { strength, radius }
+  spawnForceField(world, 'b', vec(3, 4, -4), 5, pull)
+  spawnForceField(world, 'a', vec(-3, 4, -4), 5, pull)
+  spawnForceField(world, 'c', vec(3, 12, -4), 5, { strength, radius: 6 })
+  world.entities.set('light', lifetime, { until: 4 })
+
+  stepCombat(world, [])
+  const singleZ = -4 * strength * 0.5 / 5 * TICK
+  expect(light.velocity.z).toBeCloseTo(2 * singleZ)
+  expect(light.velocity.x).toBe(0)
+  expect(heavy.velocity.z).toBeCloseTo(singleZ)
+  expect(world.entities.get('light', health)).toBeUndefined()
+  expect(world.entities.get(rocket, motion)!.velocity.z).toBeLessThan(-launcherFlight.speed)
+  expect(world.entities.get(ball, motion)!.velocity.x).toBeGreaterThan(0)
+
+  const replay = arena()
+  replay.tick = world.tick
+  restoreCombatEntities(replay, JSON.parse(JSON.stringify(snapshotCombatEntities(world))))
+  for (let tick = 0; tick < 5; tick++) {
+    stepCombat(world, [])
+    stepCombat(replay, [])
+    expect(snapshotCombatEntities(replay)).toEqual(snapshotCombatEntities(world))
+  }
+  expect(replay.entities.has('light')).toBe(false)
+  expect(replay.entities.has('heavy')).toBe(true)
+})
+
+it('redirects Dodgeball with the Kickback impulse and launches a prop that has no health', () => {
+  const world = arena()
+  const pilot = spawnPilot(world, vec(0, 0.018))
+  const ball = launchFlight(pilot, vec(0, 5.3, -4), vec(0, 0, 1), { ...pilotAbilities.dodgeball, speed: 6 },
+    { kind: 'ability', ability: 'dodgeball' })
+  const prop = testBody(world, 'prop', vec(0, 0.9, -7))
+  world.entities.set('prop', contactSphere, { radius: 0.4 })
+  cast(pilot, 'kickback')
+  expect(world.entities.get(ball, motion)!.velocity.z).toBeLessThan(0)
+  expect(world.entities.get('prop', health)).toBeUndefined()
+  expect(prop.velocity.z).toBeLessThan(-1)
+})
+
+it('reflects a bouncing ball, preserving its network identity and lifecycle owner', () => {
+  const world = arena()
+  const opponent = spawnPilot(world, vec(15, 0.018), { id: 'thrower' })
+  const defender = spawnPilot(world, vec(0, 0.018), { id: 'defender' })
+  const ball = launchFlight(opponent, vec(0, 5.35, -7), vec(0, 0, 1), pilotAbilities.dodgeball,
+    { kind: 'ability', ability: 'dodgeball' })
+  cast(defender, 'mirror')
+  for (let tick = 0; tick < 10; tick++) stepPilot(defender, idle)
+  expect(world.entities.get(ball, flight)?.reflections).toBe(1)
+  expect(world.entities.get(ball, motion)!.velocity.z).toBeLessThan(0)
+  expect(world.entities.get(ball, ownership)).toEqual({ origin: 'thrower', lifecycle: 'thrower', credit: 'defender' })
+
+  testBody(world, 'owned-prop', vec(25, 6))
+  world.entities.set('owned-prop', ownership, { lifecycle: opponent.id })
+  removePilot(world, defender.id)
+  expect(world.entities.has(ball)).toBe(true)
+  expect(world.entities.has('owned-prop')).toBe(true)
+  removePilot(world, opponent.id)
+  expect(world.entities.has(ball)).toBe(false)
+  expect(world.entities.has('owned-prop')).toBe(false)
+})
+
+it('redirects a falling Dodgeball with Courtesy Launch before it reaches terrain', () => {
+  const world = arena()
+  const padder = spawnPilot(world, vec(0, 0.018))
+  cast(padder, 'bouncePad', -1.1)
+  const pad = pilotView(padder).pads[0]
+  const ball = spawnFlight(world, 'ball', { ...pad.point, y: 6.2 }, vec(0, -1),
+    pilotAbilities.dodgeball, { kind: 'ability', ability: 'dodgeball' })
+  for (let tick = 0; tick < 3; tick++) stepCombat(world, [])
+  expect(world.entities.get(ball, motion)!.velocity.y).toBeGreaterThan(pilotAbilities.dodgeball.bounce.minimumLift)
+  expect(world.entities.get(ball, transform)!.position.y).toBeGreaterThan(5.3)
+})
+
+it('launches a body without a hurtbox when Meteor lands', () => {
+  const world = arena()
+  const caster = spawnPilot(world, vec(0, 0.018))
+  const prop = testBody(world, 'prop', vec(0, 1, -6))
+  const ball = spawnFlight(world, 'ball', vec(0, 5.5, -7), forward, pilotAbilities.dodgeball,
+    { kind: 'ability', ability: 'dodgeball' })
+  cast(caster, 'meteor')
+  stepPilot(caster, idle)
+  expect(prop.velocity.y).toBeGreaterThan(10)
+  expect(world.entities.get(ball, motion)!.velocity.y).toBeGreaterThan(10)
+})
+
+it('gives simultaneous reflectors a stable tie break independent of insertion order', () => {
+  function run(ids: string[]) {
+    const world = arena()
+    for (const id of ids) {
+      world.entities.create(id)
+      world.entities.set(id, transform, { position: vec(0, 3, -0.3) })
+      world.entities.set(id, reflectSurface, { direction: vec(0, 0, 1), radius: 2, cue: 'mirror' })
+      world.entities.set(id, lifetime, { until: 6 })
+      world.entities.set(id, ownership, { credit: id })
+    }
+    spawnFlight(world, 'shot', vec(0, 3), forward, launcherFlight, { kind: 'launcher' })
+    stepCombat(world, [])
+    return snapshotCombatEntities(world)
+  }
+  const first = run(['z', 'a'])
+  expect(first.find(row => row.id === 'shot')?.ownership?.credit).toBe('a')
+  expect(run(['a', 'z'])).toEqual(first)
+})
+
+it('replays a remote field against the local motor, while a remote rocket cannot deal predicted damage', () => {
+  const server = arena({ authoritative: true })
+  const client = arena()
+  const local = spawnPilot(server, vec(0, 0.018), { id: 'local' })
+  const predicted = spawnPilot(client, vec(0, 0.018), { id: 'local' })
+  const remote = spawnPilot(server, vec(20, 0.018), { id: 'remote' })
+  spawnForceField(server, remote.id, vec(0, 2, -4), 60, pilotAbilities.gravity)
+  const before = JSON.parse(JSON.stringify(snapshotPilot(local)))
+  const physical = JSON.parse(JSON.stringify(snapshotCombatEntities(server)))
+  for (let replay = 0; replay < 2; replay++) {
+    restorePilot(predicted, before)
+    restoreCombatEntities(client, physical, predicted.id)
+    stepPilot(predicted, idle)
+    if (!replay) stepPilot(local, idle)
+    expect(snapshotPilot(predicted)).toEqual(snapshotPilot(local))
+  }
+  expect(predicted.movement.velocity.z).toBeLessThan(0)
+
+  const rocket = launchFlight(remote, vec(0, 1, 1), forward, launcherFlight, { kind: 'launcher' })
+  restoreCombatEntities(client, snapshotCombatEntities(server), predicted.id)
+  for (let tick = 0; tick < 8; tick++) {
+    stepPilot(local, idle)
+    stepPilot(predicted, idle)
+  }
+  expect(local.vitals.value).toBeLessThan(local.vitals.max)
+  expect(predicted.vitals.value).toBe(predicted.vitals.max)
+  expect(isDead(predicted.vitals)).toBe(false)
+  expect(client.entities.has(rocket)).toBe(true)
+})
+
+
+it('combines an active tether, steering, a remote field, and an external impulse', () => {
+  const wall: StageBox = { center: vec(0, 10, -16), size: vec(20, 8, 1), tone: 'wall' }
+  const world = arena(undefined, [wall])
+  const pilot = spawnPilot(world, vec(0, 9))
+  cast(pilot, 'grapple')
+  expect(tetherOf(pilot)).toBeDefined()
+
+  const control = arena(undefined, [wall])
+  const reference = spawnPilot(control, vec(0, 9))
+  restorePilot(reference, snapshotPilot(pilot))
+  const input = { ...idle, movement: { ...idle.movement, wish: vec(1) },
+    combat: { ...idle.combat, grappleHeld: true } }
+  spawnForceField(world, 'remote', vec(4, 10, 0), 30, pilotAbilities.gravity)
+  impulseBody(world, pilot.id, vec(0, 2, 0))
+  stepPilot(pilot, input)
+  stepPilot(reference, input)
+
+  expect(tetherOf(pilot)).toBeDefined()
+  expect(pilot.movement.velocity.x).toBeGreaterThan(reference.movement.velocity.x)
+  expect(pilot.movement.velocity.z).toBeLessThan(-0.8)
+  expect(pilot.movement.velocity.y).toBeGreaterThan(reference.movement.velocity.y + 1.8)
+})
+
+it('applies damage and momentum from an unowned explosive flight to independent capabilities', () => {
+  const world = arena()
+  const prop = testBody(world, 'loose-prop', vec(1, 2, -4))
+  const wall = world.entities.create('damageable-prop')
+  world.entities.set(wall, transform, { position: vec(0, 2, -2) })
+  const vitals = createVitals()
+  addPropHurtbox(world, wall, [{ shape: sphereShape(0.5), center: vec() }], vitals)
+  spawnFlight(world, 'trap', vec(0, 2), forward, launcherFlight, { kind: 'launcher' })
+  for (let tick = 0; tick < 8; tick++) stepCombat(world, [])
+  expect(vitals.value).toBe(100 - launcherFlight.blast.damage)
+  expect(world.entities.get(wall, motion)).toBeUndefined()
+  expect(prop.velocity.z).toBeLessThan(0)
+  expect(world.entities.get('loose-prop', health)).toBeUndefined()
+})

@@ -1,4 +1,5 @@
-import { dummyBehavior, type Dummy } from '../../packages/shared/combat/practice'
+import { practiceMotor } from '../../packages/shared/combat/components'
+import { dummyBehavior, type Dummy } from '../../packages/shared/combat/practice-targets'
 import { isDead, seconds } from '../../packages/shared/combat/rules'
 import { swordTuning } from '../../packages/content/weapons/pilot'
 import type { Pilot } from '../../packages/shared/combat/combatant'
@@ -234,7 +235,7 @@ export class CombatView {
   private training = true
 
   constructor(scene: Scene, private arena: Pilot, ragdollWorld: RagdollWorld) {
-    this.targets = [...arena.world.dummies.values()].map(target => new DummyView(scene, target, ragdollWorld))
+    this.targets = [...arena.world.entities.values(practiceMotor)].map(target => new DummyView(scene, target, ragdollWorld))
     this.pulses = Array.from({ length: 36 }, () => new Pulse(scene))
   }
 

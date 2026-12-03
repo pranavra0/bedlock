@@ -1,3 +1,4 @@
+import { getOperator, operators } from '../../packages/shared/match/world'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { beforeAll, expect, it } from 'vitest'
 import { sluiceFailures } from '../../packages/content/maps/failures'
@@ -65,8 +66,8 @@ it('reopens air lanes, creates a bot ramp and frees a mech inside the wreck foot
     joinMatch(match, 'a')
     joinMatch(match, 'b')
     beginRound(match)
-    const pilot = match.pilots.get('a')!
-    const mech = match.pilots.get('b')!
+    const pilot = getOperator(match, 'a')!
+    const mech = getOperator(match, 'b')!
     const west = vec(-45, 8.62, -12)
     const east = vec(47, 8.62, -12)
     expect(findRoute(pilot, west, east).some(step => step.position.x === 0 && step.position.y === 8.5)).toBe(true)
@@ -98,7 +99,7 @@ it.each([0, 1])('carries a pilot and a mech on a first-failure load from leaf %i
     stressTerrain(match, sluiceFailures[first].bounds, 250)
     while (!match.salvage) stepMatch(match)
     const start = match.salvage.pose
-    const actors = [...match.pilots.values()]
+    const actors = operators(match)
     const rider = actors[0]
     setMovementProfile(actors[1].movement, mechMovement)
     for (const [index, actor] of actors.entries()) {

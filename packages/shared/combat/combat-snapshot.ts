@@ -1,54 +1,47 @@
 import { restoreMovement, snapshotMovement, type MovementState } from '../movement/motor'
-import { projectileGroups, type AbilityProjectile, type MechProjectile, type ProjectileFlight } from './projectiles'
-import { type Pilot, type PilotState, setRole, freshDefense } from './combatant'
-import { type AbilityState, freshAbilities } from './abilities'
+import { type Pilot, setRole } from './combatant'
+import { attachedEffects, restoreEffects } from './effects'
+import { mechArmament, type freshMechAttacks } from './weapons'
+import { surfaceContacts } from './spatial'
+import type { Entity } from '../ecs/world'
 
-type OptionalState = 'guard' | 'recovery' | 'attackLockUntil'
-export type ArenaState = Omit<PilotState, OptionalState | 'arsenal'> & Partial<Pick<PilotState, OptionalState>> & {
+export type ArenaState = Pick<Pilot, 'look' | 'life' | 'weaponControl' | 'swordControl' | 'defense' | 'abilities' | 'role' | 'vitals'> & {
   tick: number
   movement: MovementState
-  vitals: Pilot['vitals']
-  arsenal: PilotState['arsenal'] & { projectiles: ProjectileFlight[] }
-  abilities?: AbilityState & { projectiles: AbilityProjectile[] }
-  mechRockets?: MechProjectile[]
-  role: Pilot['role']
+  effects: ReturnType<typeof attachedEffects>
+  armament?: ReturnType<typeof freshMechAttacks>
+  surfaceContacts: [Entity, number][]
 }
 
 export function snapshotPilot(entity: Pilot): ArenaState {
-  const { aim, aimRig, arsenal: { projectileSequence, ...arsenal }, spawnProtectedUntil, killer, ...state } = entity.state
-  const { launcher, ability, mech } = projectileGroups(entity)
-  const { slots, readyAt, ...effects } = entity.abilities
+  const { look, life, weaponControl, swordControl, defense, abilities, role, vitals } = entity
   return {
-    tick: entity.world.tick, movement: snapshotMovement(entity.movement),
+    tick: entity.world.tick,
+    movement: snapshotMovement(entity.movement),
     ...structuredClone({
-      aim, aimRig, vitals: entity.vitals, ...state,
-      arsenal: { ...arsenal, projectiles: launcher, projectileSequence },
-      abilities: { slots, readyAt, projectiles: ability, ...effects },
-      mechRockets: mech, spawnProtectedUntil, killer, role: entity.role,
+      look, life, weaponControl, swordControl, defense, abilities, role, vitals,
+      effects: attachedEffects(entity),
+      armament: entity.world.entities.get(entity.id, mechArmament),
+      surfaceContacts: [...entity.world.entities.get(entity.id, surfaceContacts) ?? []],
     }),
   }
 }
 
 export function restorePilot(entity: Pilot, snapshot: ArenaState) {
-  const { tick, movement, ...combat } = snapshot
-  const { vitals, role, arsenal: { projectiles: launcher, ...arsenal }, abilities, mechRockets,
-    guard, recovery, attackLockUntil, meleeBufferedUntil, ...state } = structuredClone(combat)
+  const { tick, movement, look, life, weaponControl, swordControl, defense, abilities, role, vitals,
+    effects, armament, surfaceContacts: contacts } = structuredClone(snapshot)
   entity.world.tick = tick
-  setRole(entity, role ?? 'pilot')
+  setRole(entity, role)
   restoreMovement(entity.movement, movement)
+  Object.assign(entity.look, look)
+  Object.assign(entity.life, life, { killer: life.killer })
+  Object.assign(entity.weaponControl, weaponControl)
+  Object.assign(entity.swordControl, swordControl, { swordSwing: swordControl.swordSwing })
+  Object.assign(entity.defense, defense)
   Object.assign(entity.vitals, vitals)
-  const defense = freshDefense()
-  Object.assign(entity.state, state, {
-    arsenal, meleeBufferedUntil: meleeBufferedUntil ?? 0, swordSwing: state.swordSwing, killer: state.killer,
-    guard: guard ?? defense.guard, recovery: recovery ?? defense.recovery, attackLockUntil: attackLockUntil ?? 0,
-  })
-  const { projectiles: casts, ...abilityState } = abilities ?? { ...freshAbilities(), projectiles: [] }
-  if (abilityState.landing && !abilityState.landing.point) abilityState.landing = undefined
-  entity.abilities = abilityState
-  entity.projectiles = [
-    ...casts.map(projectile => ({ kind: 'ability' as const, ...projectile })),
-    ...(mechRockets ?? []).map(rocket => ({ kind: 'mech' as const, ...rocket })),
-    ...launcher.map(projectile => ({ kind: 'launcher' as const, ...projectile })),
-  ]
-  entity.meteorImpact = undefined
+  Object.assign(entity.abilities, abilities, { rejection: abilities.rejection })
+  entity.world.entities.set(entity.id, surfaceContacts, new Map(contacts))
+  restoreEffects(entity, effects)
+  if (armament) entity.world.entities.set(entity.id, mechArmament, armament)
+  else entity.world.entities.remove(entity.id, mechArmament)
 }

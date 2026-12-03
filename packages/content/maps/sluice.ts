@@ -1,4 +1,4 @@
-import type { TargetDefinition } from '../../shared/combat/practice'
+import type { TargetDefinition } from '../../shared/combat/practice-targets'
 import { vec, type Vec3 } from '../../shared/movement/math'
 import type { StageSolid } from '../../shared/physics/stage'
 import { block, deck, ramp, road, terrainGrid, viaduct } from './architecture'

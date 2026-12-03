@@ -60,3 +60,7 @@ function cameraBoom(rig: AimState, position: Vec3, { yaw, pitch }: AimInput, rec
   const desired = 5.2
   return { anchor, axis: unit(boom), desired, direction }
 }
+
+export function chestPoint(movement: Pick<MovementMotor, 'position' | 'height'>) {
+  return plus(movement.position, vec(0, movement.height * 0.74))
+}

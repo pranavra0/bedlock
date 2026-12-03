@@ -1,6 +1,6 @@
 import { resetMovement } from '../packages/shared/movement/motor'
 import { aimPose, facingOf } from '../packages/shared/combat/aim'
-import { createMatch, type Match } from '../packages/shared/match/world'
+import { createMatch, getOperator, operators, type Match } from '../packages/shared/match/world'
 import { environmentDamage } from '../packages/shared/combat/damage'
 import { equipAbility } from '../packages/shared/combat/casting'
 import assert from 'node:assert/strict'
@@ -38,7 +38,7 @@ class TestRoom extends PilotRoom {
     // Place the browser and seven peers on the south apron for the visual profile.
     const marks = [vec(0, 0.018, 29), vec(-5.8, 0.018, 21), vec(-3.5, 0.018, 22.5), vec(-1.7, 0.018, 24),
       vec(0.9, 0.018, 22.4), vec(2.9, 0.018, 23.6), vec(5.1, 0.018, 22.5), vec(7.1, 0.018, 21)]
-    for (const arena of this.session.pilots.values()) {
+    for (const arena of operators(this.session)) {
       resetMovement(arena.movement, marks[arena.seat])
       if (arena.seat === 0) {
         equipAbility(arena, 'knockdown')
@@ -50,12 +50,12 @@ class TestRoom extends PilotRoom {
 }
 
 function placeAt(id: string, position: ReturnType<typeof vec>) {
-  resetMovement(testRound.pilots.get(id)!.movement, position)
+  resetMovement(getOperator(testRound, id)!.movement, position)
 }
 
 function directionFor(id: string, point: ReturnType<typeof vec>) {
-  const arena = testRound.pilots.get(id)!
-  const { origin } = aimPose(arena.state.aimRig, arena.movement, arena.movement.position, arena.state.aim, arena.state.recoil)
+  const arena = getOperator(testRound, id)!
+  const { origin } = aimPose(arena.look.aimRig, arena.movement, arena.movement.position, arena.look.aim, arena.look.recoil)
   return unit(minus(point, origin))
 }
 
@@ -105,7 +105,7 @@ function send(peer: Peer, yaw: number, pitch: number, movement = vec(), fire = f
     aim: { yaw, pitch, shoulder: 1, ads: fire },
     movement: { facing: facingOf(yaw), wish: movement, boost, jump: false, crouch: false },
     combat: { fire, melee: false, meleePressed: slash, reload: false },
-  }, true, peer.snapshot.self.revision))
+  }, true, peer.snapshot.self.life.revision))
 }
 
 await RAPIER.init()
@@ -235,6 +235,11 @@ try {
   await page.locator('#ability-slots > :nth-child(2).cooling').waitFor()
   assert.equal(await page.locator('#ammo').textContent(), '24')
   await capture(page, 'practice-ground')
+  // Give the sword drill its own stationary target. The previous shockwave can move it.
+  await unlocked(page)
+  await page.locator('#reset-range').click()
+  await page.locator('#play').click()
+  await locked(page)
   await page.keyboard.press('h')
   await page.keyboard.down('w')
   try {
@@ -242,10 +247,10 @@ try {
       const z = document.querySelector('#debug-position')?.textContent?.split(' / ').at(2)
       return z !== undefined && Number(z) < 32.3
     })
-    await page.keyboard.press('f')
-    await waitText(page, '#hit-damage', '30', 4000)
-    await capture(page, 'melee-contact')
   } finally { await page.keyboard.up('w') }
+  await page.keyboard.press('f')
+  await waitText(page, '#hit-damage', '30')
+  await capture(page, 'melee-contact')
   await unlocked(page)
   await page.locator('#reset-range').click()
   await page.locator('#play').click()
@@ -356,7 +361,7 @@ try {
   send(attacker, parryTarget.aim.yaw, 0, vec(), false, false, true)
   await until(() => [...attacker.received.values()].some(snapshot => snapshot.events.some(({ event }) =>
     event.type === 'parry' && event.source === browserId && event.attacker === attacker.room.sessionId)))
-  await until(() => attacker.snapshot?.self.recovery?.resistUntil && attacker.snapshot.self.recovery.resistUntil > attacker.snapshot.tick)
+  await until(() => attacker.snapshot?.self.defense.recovery?.resistUntil && attacker.snapshot.self.defense.recovery.resistUntil > attacker.snapshot.tick)
 
   drive = setInterval(() => {
     for (const [index, peer] of peers.entries()) {
@@ -412,10 +417,10 @@ try {
   if ((await page.locator('#stowed-weapon').textContent())?.startsWith('E · ')) {
     await page.keyboard.press('g')
     await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent === 'Rifle')
-    await until(() => !testRound.pilots.get(browserId)!.state.arsenal.secondary)
+    await until(() => !getOperator(testRound, browserId)!.weaponControl.arsenal.secondary)
     placeAt(browserId, plus(chip.position, vec(0, 0.018, 6)))
   }
-  const airborneTarget = testRound.pilots.get(browserId)!
+  const airborneTarget = getOperator(testRound, browserId)!
   airborneTarget.movement.position = vec(chip.position.x, 9, chip.position.z)
   airborneTarget.movement.velocity = vec(0, 13, -25)
   airborneTarget.movement.grounded = false
@@ -432,7 +437,7 @@ try {
   await page.keyboard.press('e')
   await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent?.startsWith('SMG'))
   await capture(page, 'purchased-smg')
-  const groundedTarget = testRound.pilots.get(browserId)!
+  const groundedTarget = getOperator(testRound, browserId)!
   resetMovement(groundedTarget.movement, vec(0, 0.018, 29))
   environmentDamage(groundedTarget, 'fall', 250)
   const repeatedDeath = await until(() => supplier.snapshot?.ffa.ranking.find(row => row.id === browserId && row.deaths === 2)

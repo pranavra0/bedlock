@@ -1,293 +1,148 @@
+import { abilityCue } from './events'
+import RAPIER from '@dimforge/rapier3d-compat'
+import type { FlightDefinition } from '../../content/weapons/projectiles'
+import { compareEntities, type Entity } from '../ecs/world'
 import { stressTerrain } from './fracture'
 import { sweepStage, cut, hasClearPath } from '../physics/stage'
-import { isDead } from './rules'
-import RAPIER from '@dimforge/rapier3d-compat'
-import { rocketTuning, pilotWeapons } from '../../content/weapons/pilot'
-import { abilityIds, pilotAbilities } from '../../content/abilities/pilot'
-import { type Pilot, chestPoint, emitCombat } from './combatant'
+import { isDead, ticks } from './rules'
+import { type Pilot } from './combatant'
 import { TICK } from '../movement/tuning'
-import { combatTargets, canAffect, type CombatTarget, sweepTarget, strikeOrigin, areaContact, areaTargetPoint, abilityImpulse } from './hitboxes'
+import { targetsIn, canDamage, type CombatTarget, sweepTarget, strikeOrigin, abilityImpulse, bodyContacts, sphereShape } from './hitboxes'
 import { plus, scale, type Vec3, dot, flat, minus, length, unit, vec } from '../movement/math'
-import { mirrorBarrier, abilityCue } from './casting'
-import { reflect, bankStep, bounce } from './trajectory'
+import { mirrorBarrier } from './effects'
+import { reflect, ballisticStep, bounce } from './trajectory'
 import type { ProjectileAbility } from './abilities'
 import { applyDamage } from './damage'
-import { mechImpact } from './weapons'
+import { detonate } from './impacts'
+import { body, hurtbox, lifetime, motion, motionController, operatorMotor, ownership, sphere, transform, type Motion, type Ownership, type Transform } from './components'
+import { addBody, bodyContactPoint, impulseBody, redirectContact, redirectedVelocity, reflectSurface, replica, takeForce, useRedirect } from './spatial'
+import {
+  arcPath, contactLaunch, explosion, flight, flightContacts, piercing, restitution, trajectory,
+  type Arc, type Collider, type Flight, type FlightStyle, type Trajectory,
+} from './flight-components'
+import type { CombatWorld } from './world'
 
 export interface ProjectileFlight {
-  id: number
+  id: Entity
   position: Vec3
   direction: Vec3
   distance: number
-  owner?: string
+  owner?: Entity
   reflections?: number
-}
-
-interface AbilityFlight extends ProjectileFlight {
-  owner: string
-  struck: string[]
-}
-
-interface AttackProjectile extends AbilityFlight {
-  ability: ProjectileAbility
-  near?: boolean
-  hit?: boolean
   velocity?: Vec3
-  bounced?: boolean
 }
 
-interface DodgeballProjectile extends AbilityFlight {
-  ability: 'dodgeball'
-  velocity: Vec3
-  until: number
-  hit?: boolean
+export type AbilityProjectile = ProjectileFlight & { ability: ProjectileAbility }
+
+export function spawnFlight(world: CombatWorld, id: Entity, position: Vec3, direction: Vec3, definition: FlightDefinition,
+  style: FlightStyle, owner: Ownership = {}, arc?: Arc) {
+  const { radius, arenaBounded, reflectable, gravity, range, speed, fixedTrajectory, mass, duration, bounce, pierce, launch, blast } = definition
+  const entities = world.entities
+  entities.create(id)
+  const pose = { position }
+  const velocity = { velocity: scale(direction, speed) }
+  if (!fixedTrajectory) addBody(world, id, pose, velocity, { mass })
+  else {
+    entities.set(id, transform, pose)
+    entities.set(id, motion, velocity)
+  }
+  entities.set(id, ownership, owner)
+  entities.set(id, motionController, 'flight')
+  entities.set(id, flight, { style, direction, distance: 0 })
+  entities.set(id, sphere, { radius, arenaBounded, reflectable })
+  entities.set(id, trajectory, { gravity, range, speed, fixedTrajectory })
+  if (duration !== undefined) entities.set(id, lifetime, { until: world.tick + ticks(duration) })
+  if (bounce) entities.set(id, restitution, { ...bounce })
+  if (pierce) entities.set(id, piercing, pierce)
+  if (launch) entities.set(id, contactLaunch, launch)
+  if (blast) entities.set(id, explosion, blast)
+  if (arc) entities.set(id, arcPath, arc)
+  if (pierce || launch) entities.set(id, flightContacts, { struck: [] })
+  return id
 }
 
-export type AbilityProjectile = AttackProjectile | DodgeballProjectile
-
-export interface MechProjectile extends ProjectileFlight {
-  arc?: { from: Vec3; to: Vec3; start: number; duration: number }
-  speed: number
-  range: number
-  radius: number
-  damage: number
+export function launchFlight(pilot: Pilot, position: Vec3, direction: Vec3, definition: FlightDefinition, style: FlightStyle, arc?: Arc) {
+  const sequence = style.kind === 'ability' ? ++pilot.abilities.projectileSequence : ++pilot.weaponControl.arsenal.projectileSequence
+  const id = JSON.stringify(['flight', pilot.id, pilot.life.revision, style.kind, sequence])
+  return spawnFlight(pilot.world, id, position, direction, definition, style,
+    { origin: pilot.id, credit: pilot.id, lifecycle: pilot.id }, arc)
 }
 
-export type Projectile = ProjectileFlight & { kind: 'launcher' }
-  | AbilityProjectile & { kind: 'ability' }
-  | MechProjectile & { kind: 'mech' }
-
-const flightOrder = { ability: 0, mech: 1, launcher: 2 } satisfies Record<Projectile['kind'], number>
-
-// Use launch ownership for identity and tick order. Reflection changes only damage ownership.
-export function launchProjectile(entity: Pilot, projectile: Projectile) {
-  const index = entity.projectiles.findIndex(other => flightOrder[other.kind] > flightOrder[projectile.kind])
-  if (index < 0) entity.projectiles.push(projectile)
-  else entity.projectiles.splice(index, 0, projectile)
+export function flightViews(world: CombatWorld, origin?: Entity) {
+  return world.entities.query(flight, ownership, transform).flatMap(([id, state, owner, pose]) => {
+    if (origin !== undefined && owner.origin !== origin) return []
+    return [{ ...state.style, id, position: pose.position, direction: state.direction, distance: state.distance, origin: owner.origin,
+      owner: owner.credit, reflections: state.reflections, velocity: world.entities.get(id, motion)?.velocity }]
+  })
 }
 
 export function projectileGroups(entity: Pilot) {
-  const launcher: ProjectileFlight[] = []
-  const ability: AbilityProjectile[] = []
-  const mech: MechProjectile[] = []
-  for (const projectile of entity.projectiles) {
-    switch (projectile.kind) {
-      case 'ability': {
-        const { kind, ...flight } = projectile
-        ability.push(flight)
-        break
-      }
-      case 'mech': {
-        const { kind, ...flight } = projectile
-        mech.push(flight)
-        break
-      }
-      case 'launcher': {
-        const { kind, ...flight } = projectile
-        launcher.push(flight)
-        break
-      }
-    }
-  }
-  return { launcher, ability, mech }
-}
-
-const rocketShape = new RAPIER.Ball(rocketTuning.sweepRadius)
-
-const mechRocketShape = new RAPIER.Ball(0.16)
-
-export const abilityShapes = new Map(abilityIds.flatMap(ability => {
-  const definition = pilotAbilities[ability]
-  return definition.kind === 'projectile' || definition.kind === 'dodgeball' ? [[ability, new RAPIER.Ball(definition.radius)] as const] : []
-}))
-
-const bankNearShape = new RAPIER.Ball(pilotAbilities.bankShot.radius + 0.65)
-
-const railNearShape = new RAPIER.Ball(pilotAbilities.rail.radius + 0.65)
-
-export function advanceProjectiles(entity: Pilot) {
-  if (entity.projectiles.length) {
-    entity.projectiles = entity.projectiles.filter(projectile => advanceProjectile(entity, projectile))
+  const views = flightViews(entity.world, entity.id)
+  return {
+    launcher: views.filter(view => view.kind === 'launcher').map(({ kind: _kind, ...view }) => view),
+    ability: views.filter(view => view.kind === 'ability').map(({ kind: _kind, ...view }) => view),
+    mech: views.filter(view => view.kind === 'mech').map(({ kind: _kind, ...view }) => view),
   }
 }
 
-export function projectileTerrain(entity: Pilot, projectile: Pick<ProjectileFlight, 'position' | 'direction'>, shape: RAPIER.Shape, travel: number) {
-  return sweepStage(entity.world.terrain, projectile.position, projectile.direction, shape, travel)
+interface Sweep { position: Vec3; direction: Vec3 }
+export function projectileTerrain(entity: Pilot, path: Sweep, shape: RAPIER.Shape, travel: number) {
+  return sweepStage(entity.world.terrain, path.position, path.direction, shape, travel)
 }
 
-export function projectileWall(entity: Pilot, projectile: Pick<ProjectileFlight, 'position' | 'direction'>, shape: RAPIER.Shape, travel: number) {
-  return projectileTerrain(entity, projectile, shape, travel)?.time_of_impact
+export function projectileWall(entity: Pilot, path: Sweep, shape: RAPIER.Shape, travel: number) {
+  return projectileTerrain(entity, path, shape, travel)?.time_of_impact
 }
 
-function projectileTargets(entity: Pilot, projectile: ProjectileFlight, shape: RAPIER.Shape, targets: readonly CombatTarget[], limit: number, struck: readonly string[] = []) {
+function targetContacts(path: Sweep, shape: RAPIER.Shape, targets: readonly CombatTarget[], limit: number, struck: readonly string[]) {
   const hits: { target: CombatTarget; time: number }[] = []
   for (const target of targets) {
     if (isDead(target.vitals) || struck.includes(target.id)) continue
-    const time = sweepTarget(entity, shape, projectile.position, projectile.direction, target, limit)
+    const time = sweepTarget(shape, path.position, path.direction, target, limit)
     if (time !== undefined && time < limit) hits.push({ target, time })
   }
-  return hits.sort((a, b) => a.time - b.time || a.target.id.localeCompare(b.target.id))
+  return hits.sort((a, b) => a.time - b.time || compareEntities(a.target.id, b.target.id))
 }
 
-function projectileMirror(entity: Pilot, projectile: ProjectileFlight, radius: number, targets: readonly CombatTarget[], limit: number) {
-  if ((projectile.reflections ?? 0) >= 2) return
-  const { direction, position } = projectile
-  let contact: { time: number; normal: Vec3; peer: Pilot } | undefined
-  for (const target of targets) {
-    if (target.kind !== 'pilot' || !canAffect(entity, target)) continue
-    const peer = target
-    const mirror = mirrorBarrier(peer)
-    if (!mirror) continue
-    const alignment = dot(direction, mirror.direction)
+function reflectionContact(world: CombatWorld, path: Sweep, radius: number, limit: number, owner: Ownership) {
+  const surfaces = world.entities.query(reflectSurface, transform, lifetime, ownership).flatMap(([id, surface, pose, life, relation]) =>
+    life.until > world.tick ? [{ id, surface, position: pose.position, source: relation.credit }] : [])
+  for (const [id, pilot] of world.entities.query(operatorMotor)) {
+    const mirror = mirrorBarrier(pilot)
+    if (mirror) surfaces.push({ id, surface: mirror, position: mirror.point, source: id })
+  }
+  surfaces.sort((a, b) => compareEntities(a.id, b.id))
+  let first: { time: number; normal: Vec3; source?: Entity; cue: ProjectileMirrorCue } | undefined
+  for (const { surface, position, source } of surfaces) {
+    if (source === owner.credit || source && owner.credit && world.policy.allowsInfluence?.(owner.credit, source) === false) continue
+    const alignment = dot(path.direction, surface.direction)
     if (alignment >= -0.15) continue
-    const front = dot(minus(position, mirror.point), mirror.direction)
+    const front = dot(minus(path.position, position), surface.direction)
     if (front < -cut) continue
     const time = Math.max(0, (front - radius) / -alignment)
-    if (time >= (contact?.time ?? limit)) continue
-    const point = plus(position, scale(direction, time))
-    const offset = minus(point, mirror.point)
-    if (length(minus(offset, scale(mirror.direction, dot(offset, mirror.direction)))) > pilotAbilities.mirror.radius + radius) continue
-    if (!hasClearPath(peer.world.terrain, chestPoint(peer), point)) continue
-    contact = { time, normal: mirror.direction, peer }
+    if (time >= (first?.time ?? limit)) continue
+    const point = plus(path.position, scale(path.direction, time))
+    const offset = minus(point, position)
+    if (length(minus(offset, scale(surface.direction, dot(offset, surface.direction)))) > surface.radius + radius) continue
+    if (!hasClearPath(world.terrain, surface.anchor ?? position, point)) continue
+    first = { time, normal: surface.direction, source, cue: surface.cue }
   }
-  return contact
+  return first
 }
 
-function reflectProjectile(projectile: ProjectileFlight, { time, normal, peer }: {
-    time: number; normal: Vec3; peer: Pilot
-  }) {
-  const point = plus(projectile.position, scale(projectile.direction, time))
-  projectile.owner = peer.id
-  projectile.reflections = (projectile.reflections ?? 0) + 1
-  projectile.distance += time + 0.025
-  projectile.direction = unit(reflect(projectile.direction, normal))
-  projectile.position = plus(point, scale(projectile.direction, 0.025))
-  abilityCue(peer, 'mirror', 'reflect', point, { to: plus(point, scale(projectile.direction, 1.4)) })
-}
+type ProjectileMirrorCue = Parameters<typeof abilityCue>[1]
 
-function advanceProjectile(entity: Pilot, projectile: Projectile) {
-  if (projectile.kind === 'ability' && projectile.ability === 'dodgeball') return advanceDodgeball(entity, projectile)
-  const owner = projectile.owner && projectile.owner !== entity.id ? entity.world.pilots.get(projectile.owner) : entity
-  if (!owner) return !entity.world.authoritative
-  const cast = projectile.kind === 'ability' ? pilotAbilities[projectile.ability] : undefined
-  const shape = projectile.kind === 'ability' ? abilityShapes.get(projectile.ability)!
-    : projectile.kind === 'mech' ? mechRocketShape : rocketShape
-  const range = projectile.kind === 'mech' ? projectile.range : cast?.range ?? pilotWeapons.launcher.range
-  let step = (projectile.kind === 'mech' ? projectile.speed : cast?.speed ?? rocketTuning.speed) * TICK
-  let arcFinished = false
-  if (projectile.kind === 'mech' && projectile.arc) {
-    const { from, to, start, duration } = projectile.arc
-    const fraction = Math.min(1, (entity.world.tick - start) / duration)
-    const point = plus(plus(from, scale(minus(to, from), fraction)), vec(0, Math.sin(fraction * Math.PI) * 2.8))
-    const offset = minus(point, projectile.position)
-    step = length(offset)
-    arcFinished = fraction >= 1
-    if (step < cut && !arcFinished) return true
-    if (step >= cut) projectile.direction = unit(offset)
-  }
-  if (projectile.kind === 'ability' && projectile.velocity) {
-    const bank = bankStep(projectile.velocity)
-    projectile.direction = bank.direction
-    projectile.velocity = bank.velocity
-    step = bank.distance
-  }
-  const travel = Math.min(step, range - projectile.distance)
-  if (travel <= cut) return false
-  const terrain = projectileTerrain(entity, projectile, shape, travel)
-  const targets = combatTargets(owner).filter(target => canAffect(owner, target))
-  const limit = terrain?.time_of_impact ?? travel
-  const hits = projectileTargets(entity, projectile, shape, targets, limit, projectile.kind === 'ability' ? projectile.struck : undefined)
-  const reflection = projectileMirror(owner, projectile, shape.radius, targets, projectile.kind === 'ability' ? limit : hits[0]?.time ?? limit)
-  if (projectile.kind === 'ability') return resolveAbilityFlight(entity, owner, projectile, targets, hits, reflection, terrain, limit)
-  if (reflection) {
-    reflectProjectile(projectile, reflection)
-    if (projectile.kind === 'mech') projectile.arc = undefined
-    return true
-  }
-  moveProjectile(projectile, hits[0]?.time ?? limit)
-  if (!terrain && !hits.length && travel === step && !arcFinished) return true
-  const normal = hits.length ? undefined : terrain?.normal1
-  if (projectile.kind === 'mech') mechImpact(owner, projectile.position, projectile.radius, projectile.damage, false, normal)
-  else rocketBlast(owner, projectile.position, targets, hits[0]?.target, normal)
-  return false
-}
-
-function moveProjectile(projectile: ProjectileFlight, distance: number) {
-  projectile.position = plus(projectile.position, scale(projectile.direction, distance))
-  projectile.distance += distance
-}
-
-function resolveAbilityFlight(entity: Pilot, owner: Pilot, projectile: AttackProjectile, targets: CombatTarget[],
-  hits: ReturnType<typeof projectileTargets>, reflection: ReturnType<typeof projectileMirror>,
-  terrain: ReturnType<typeof projectileTerrain>, limit: number) {
-  const { ability, position, direction } = projectile
-  const definition = pilotAbilities[ability]
-  const { stats } = entity.abilities
-  for (const { target, time } of hits) {
-    if (reflection && time >= reflection.time) break
-    const point = plus(position, scale(direction, time))
-    applyDamage(owner, { source: owner.id, target: target.id, point, amount: definition.damage,
-      delivery: 'ability' })
-    abilityCue(owner, ability, 'impact', point)
-    if (!isDead(target.vitals)) abilityImpulse(target, scale(direction, definition.push))
-    stats.hits++
-    projectile.hit = true
-    projectile.struck.push(target.id)
-    if (target.kind === 'structure' || projectile.struck.length >= definition.maxHits) {
-      stats.travel += time
-      if (target.kind === 'structure') stats.terrain++
-      return false
-    }
-  }
-  if (reflection) {
-    stats.reflected++
-    stats.travel += reflection.time
-    reflectProjectile(projectile, reflection)
-    if (projectile.velocity) projectile.velocity = scale(projectile.direction, length(projectile.velocity))
-    projectile.struck = []
-    return true
-  }
-  const nearShape = ability === 'rail' ? railNearShape : bankNearShape
-  projectile.near ||= !projectile.hit && targets.some(target => !isDead(target.vitals)
-    && sweepTarget(entity, nearShape, position, direction, target, limit) !== undefined
-    && hasClearPath(entity.world.terrain, position, strikeOrigin(target)))
-  moveProjectile(projectile, limit)
-  stats.travel += limit
-  if (terrain) {
-    stats.terrain++
-    if (projectile.velocity && !projectile.bounced && projectile.distance + 0.025 < definition.range) {
-      projectile.bounced = true
-      projectile.velocity = bounce(projectile.velocity, terrain.normal1)
-      projectile.direction = unit(projectile.velocity)
-      projectile.struck = []
-      abilityCue(owner, ability, 'bounce', projectile.position, { to: plus(projectile.position, scale(projectile.direction, 1.5)) })
-      projectile.position = plus(projectile.position, scale(terrain.normal1, 0.025))
-      projectile.distance += 0.025
-      return true
-    }
-    stressTerrain(owner.world, projectile.position, ability === 'rail' ? 95 : 24, 0.8)
-    abilityCue(owner, ability, 'impact', projectile.position)
-  } else if (projectile.distance < definition.range - cut) return true
-  else stats.expired++
-  if (!projectile.hit) {
-    stats.misses++
-    if (projectile.near) stats.nearMisses++
-  }
-  return false
-}
-
-function dodgeballSurface(entity: Pilot, ball: DodgeballProjectile, distance: number, shape: RAPIER.Ball) {
-  const terrain = projectileTerrain(entity, ball, shape, distance)
+function terrainContact(world: CombatWorld, path: Sweep, shape: RAPIER.Ball, travel: number, bounded?: boolean) {
+  const terrain = sweepStage(world.terrain, path.position, path.direction, shape, travel)
   let contact = terrain && { time: terrain.time_of_impact, normal: terrain.normal1 }
-  const { arenaBounds } = entity.world
-  if (arenaBounds) {
+  if (bounded && world.arenaBounds) {
     for (const axis of ['x', 'z'] as const) {
-      const speed = ball.direction[axis]
+      const speed = path.direction[axis]
       if (Math.abs(speed) < 1e-6) continue
       const side = Math.sign(speed)
-      const edge = side * (arenaBounds[axis] - shape.radius)
-      const time = Math.max(0, (edge - ball.position[axis]) / speed)
-      if (time > (contact?.time ?? distance)) continue
+      const edge = side * (world.arenaBounds[axis] - shape.radius)
+      const time = Math.max(0, (edge - path.position[axis]) / speed)
+      if (time >= (contact?.time ?? travel)) continue
       const normal = vec()
       normal[axis] = -side
       contact = { time, normal }
@@ -296,67 +151,207 @@ function dodgeballSurface(entity: Pilot, ball: DodgeballProjectile, distance: nu
   return contact
 }
 
-function advanceDodgeball(entity: Pilot, ball: DodgeballProjectile) {
-  const { stats } = entity.abilities
-  if (entity.world.tick >= ball.until) {
-    stats.expired++
-    if (!ball.hit) stats.misses++
-    return false
+export function advanceFlights(world: CombatWorld) {
+  const entities = world.entities
+  const rows = entities.query(flight, transform, motion, trajectory, sphere, ownership)
+  // Launcher and ability sequences are independent. Sort by network identity within each phase.
+  for (const [id, state, pose, velocity, path, collider, owner] of rows) {
+    if (!entities.has(id)) continue
+    if (!advanceFlight(world, id, state, pose, velocity, path, collider, owner)) entities.destroy(id)
   }
-  const { gravity, push, restitution, floorBounce } = pilotAbilities.dodgeball
-  const shape = abilityShapes.get('dodgeball')!
-  const next = plus(ball.velocity, vec(0, -gravity * TICK))
-  const travel = scale(plus(ball.velocity, next), TICK / 2)
-  ball.velocity = next
-  ball.direction = unit(travel)
-  const distance = length(travel)
-  const surface = dodgeballSurface(entity, ball, distance, shape)
-  const limit = surface?.time ?? distance
-  const targets = combatTargets(entity).filter(target => target.kind !== 'structure' && canAffect(entity, target))
-  // A target can be launched again only after it leaves the ball.
-  ball.struck = ball.struck.filter(id => targets.some(target => target.id === id
-    && sweepTarget(entity, shape, ball.position, ball.direction, target, 0) !== undefined))
-  for (const { target, time } of projectileTargets(entity, ball, shape, targets, limit, ball.struck)) {
-    const center = plus(ball.position, scale(ball.direction, time))
-    const point = areaTargetPoint(target, center)
-    if (!hasClearPath(entity.world.terrain, center, point)) continue
-    const offset = flat(minus(point, center))
-    const away = length(offset) > cut ? unit(offset) : unit(flat(ball.direction))
-    abilityImpulse(target, scale(unit(plus(away, vec(0, 0.26))), push), true)
-    abilityCue(entity, 'dodgeball', 'impact', point)
-    ball.struck.push(target.id)
-    ball.hit = true
-    stats.hits++
-  }
-  moveProjectile(ball, limit)
-  stats.travel += limit
-  if (surface) {
-    const { normal } = surface
-    const incoming = dot(ball.velocity, normal)
-    ball.position = plus(ball.position, scale(normal, 0.04))
-    if (incoming < 0) {
-      const outgoing = Math.max(-incoming * restitution, normal.y > 0.55 ? floorBounce : 0)
-      ball.velocity = plus(ball.velocity, scale(normal, outgoing - incoming))
-      ball.direction = unit(ball.velocity)
-      stats.terrain++
-      abilityCue(entity, 'dodgeball', 'bounce', minus(ball.position, scale(normal, shape.radius)))
-    }
-  }
-  return true
 }
 
-function rocketBlast(entity: Pilot, point: Vec3, targets: readonly CombatTarget[], direct?: CombatTarget, normal?: Vec3) {
-  const { radius, selfScale, impulse } = rocketTuning
-  stressTerrain(entity.world, point, 75, radius)
-  emitCombat(entity, { type: 'area', point, radius, authoritative: true, blast: 'launcher', ...(normal && { normal }) })
-  for (const target of [...targets, entity]) {
-    const center = strikeOrigin(target)
-    const contact = areaContact(entity, target, point, radius, center, target === direct)
-    if (!contact?.strength) continue
-    const { strength, offset } = contact
-    applyDamage(entity, { source: entity.id, target: target.id, point: center,
-      amount: pilotWeapons.launcher.damage * strength * (target === entity ? selfScale : 1),
-      delivery: 'weapon' })
-    if (!isDead(target.vitals)) abilityImpulse(target, scale(plus(unit(offset), vec(0, 0.42)), impulse * strength))
+function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Transform, motionState: Motion,
+  trajectoryState: Trajectory, collider: Collider, owner: Ownership) {
+  const { entities, tick } = world
+  const origin = owner.origin === undefined ? undefined : entities.get(owner.origin, operatorMotor)
+  const credited = owner.credit === undefined ? undefined : entities.get(owner.credit, operatorMotor)
+  const remote = entities.get(id, replica) || world.prediction && !credited
+  const ability = state.style.kind === 'ability' ? state.style.ability : undefined
+  const stats = ability && origin && !remote ? origin.abilities.stats : undefined
+  const { position } = pose
+  const contacts = entities.get(id, flightContacts)
+  const life = entities.get(id, lifetime)
+  if (life && life.until <= tick) {
+    if (stats) stats.expired++
+    if (stats && !contacts?.hit) stats.misses++
+    return false
+  }
+
+  const delta = takeForce(world, id)
+  if (delta) motionState.velocity = plus(motionState.velocity, delta)
+  const arc = entities.get(id, arcPath)
+  let finishedArc = false
+  let step: number
+  if (arc) {
+    const fraction = Math.min(1, (tick - arc.start) / arc.duration)
+    const point = plus(plus(arc.from, scale(minus(arc.to, arc.from), fraction)), vec(0, Math.sin(fraction * Math.PI) * 2.8))
+    const offset = minus(point, position)
+    step = length(offset)
+    finishedArc = fraction >= 1
+    if (step < cut && !finishedArc) return true
+    if (step >= cut) {
+      state.direction = unit(offset)
+      motionState.velocity = scale(state.direction, trajectoryState.speed)
+    }
+  } else if (trajectoryState.gravity !== undefined) {
+    const next = ballisticStep(motionState.velocity, trajectoryState.gravity)
+    motionState.velocity = next.velocity
+    state.direction = next.direction
+    step = next.distance
+  } else {
+    const speed = length(motionState.velocity)
+    const dir = state.direction
+    // Keep the authored heading for untouched straight shots.
+    if (length(minus(motionState.velocity, scale(dir, speed))) > 1e-9) state.direction = unit(motionState.velocity)
+    step = (Math.abs(speed - trajectoryState.speed) < 1e-9 ? trajectoryState.speed : speed) * TICK
+  }
+  const { direction } = state
+  const range = trajectoryState.range ?? Infinity
+  const travel = Math.min(step, range - state.distance)
+  if (travel <= cut) return state.distance < range - cut && !finishedArc
+  const path = { position, direction }
+  const shape = sphereShape(collider.radius)
+  const terrain = terrainContact(world, path, shape, travel, collider.arenaBounded)
+  const limit = terrain?.time ?? travel
+  const pierce = entities.get(id, piercing)
+  const launch = entities.get(id, contactLaunch)
+  const blast = entities.get(id, explosion)
+  const actor = credited ?? origin
+  const source = owner.credit ?? id
+  const targets = !remote && (pierce || blast) ? targetsIn(world, source).filter(target => canDamage(world, source, target)) : []
+  const hits = targets.length ? targetContacts(path, shape, targets, limit, contacts?.struck ?? []) : []
+  const stop = blast ? hits[0]?.time ?? limit : limit
+  const reflection = collider.reflectable !== false && (state.reflections ?? 0) < 2
+    ? reflectionContact(world, path, collider.radius, stop, owner) : undefined
+  const redirect = redirectContact(world, id, position, plus(position, scale(direction, travel)), collider.radius,
+    false, undefined, (reflection?.time ?? stop) / travel)
+  const redirectTime = redirect ? redirect.time * travel : Infinity
+  const interactionLimit = Math.min(reflection?.time ?? stop, redirectTime)
+
+  if (pierce && contacts) for (const { target, time } of hits) {
+    if (time >= interactionLimit) break
+    const point = plus(position, scale(direction, time))
+    applyDamage(world, { source, target: target.id, point, amount: pierce.damage, delivery: 'ability' })
+    if (!isDead(target.vitals)) abilityImpulse(target, scale(direction, pierce.push))
+    if (actor && ability) abilityCue(actor, ability, 'impact', point)
+    contacts.struck.push(target.id)
+    contacts.hit = true
+    if (stats) stats.hits++
+    const stopsPiercing = entities.get(target.id, hurtbox)?.blocksPiercing
+    if (contacts.struck.length >= pierce.hits || stopsPiercing) {
+      if (stats) {
+        stats.travel += time
+        if (stopsPiercing) stats.terrain++
+      }
+      return false
+    }
+  }
+
+  if (launch && contacts) {
+    const bodyHits = bodyContacts(world, source, shape, position, direction, interactionLimit, contacts.struck)
+      .sort((a, b) => a.time - b.time || compareEntities(a.id, b.id))
+    // A contact can launch again after the body leaves the sphere.
+    const previous = contacts.struck
+    contacts.struck = []
+    for (const hit of bodyHits) {
+      if (previous.includes(hit.id)) {
+        contacts.struck.push(hit.id)
+        continue
+      }
+      const center = plus(position, scale(direction, hit.time))
+      const point = bodyContactPoint(world, hit.id, center)
+      if (!hasClearPath(world.terrain, center, point)) continue
+      const offset = flat(minus(point, center))
+      const away = length(offset) > cut ? unit(offset) : unit(flat(direction))
+      impulseBody(world, hit.id, scale(unit(plus(away, vec(0, launch.lift))), launch.strength), true)
+      if (actor && ability && !remote) abilityCue(actor, ability, 'impact', point)
+      contacts.struck.push(hit.id)
+      contacts.hit = true
+      if (stats) stats.hits++
+    }
+  }
+
+  if (redirect && redirectTime < (reflection?.time ?? Infinity)) {
+    const { surface } = redirect
+    move(redirectTime)
+    useRedirect(world, id, redirect)
+    entities.remove(id, arcPath)
+    motionState.velocity = redirectedVelocity(motionState.velocity, surface, entities.get(id, body)?.mass ?? 1)
+    state.direction = unit(motionState.velocity)
+    if (actor && !remote) abilityCue(actor, surface.cue, 'bounce', redirect.point,
+      { to: plus(redirect.point, scale(surface.direction, 1.8)) })
+    return true
+  }
+
+  if (reflection) {
+    const { time, normal, source, cue } = reflection
+    move(time)
+    const point = pose.position
+    owner.credit = source
+    state.reflections = (state.reflections ?? 0) + 1
+    state.direction = unit(reflect(direction, normal))
+    motionState.velocity = scale(state.direction, length(motionState.velocity))
+    pose.position = plus(point, scale(state.direction, 0.025))
+    state.distance += 0.025
+    entities.remove(id, arcPath)
+    if (contacts) contacts.struck = []
+    if (stats) stats.reflected++
+    const reflector = source === undefined ? undefined : entities.get(source, operatorMotor)
+    if (reflector && !remote) abilityCue(reflector, cue, 'reflect', point,
+      { to: plus(point, scale(state.direction, 1.4)) })
+    return true
+  }
+
+  if (pierce && contacts && !contacts.hit && !contacts.near) {
+    contacts.near = targets.some(target => !isDead(target.vitals) &&
+      sweepTarget(sphereShape(collider.radius + pierce.nearMargin), position, direction, target, limit) !== undefined &&
+      hasClearPath(world.terrain, position, strikeOrigin(target)))
+  }
+  move(stop)
+  const direct = blast ? hits[0]?.target : undefined
+  const surface = direct ? undefined : terrain
+  const response = entities.get(id, restitution)
+  if (surface && response && (response.remaining ?? Infinity) > 0 && state.distance + 0.025 < range) {
+    if (response.remaining !== undefined) response.remaining--
+    const shift = response.tangentialLoss ? 0.025 : 0.04
+    pose.position = plus(pose.position, scale(surface.normal, shift))
+    if (response.tangentialLoss || dot(motionState.velocity, surface.normal) < 0) {
+      motionState.velocity = bounce(motionState.velocity, surface.normal, response)
+      state.direction = unit(motionState.velocity)
+      if (contacts && response.tangentialLoss) contacts.struck = []
+      if (response.tangentialLoss) state.distance += shift
+      if (stats) stats.terrain++
+      if (actor && ability && !remote) {
+        if (response.tangentialLoss) {
+          const point = minus(pose.position, scale(surface.normal, shift))
+          abilityCue(actor, ability, 'bounce', point, { to: plus(point, scale(state.direction, 1.5)) })
+        } else abilityCue(actor, ability, 'bounce', minus(pose.position, scale(surface.normal, collider.radius)))
+      }
+    }
+    return true
+  }
+  if (!terrain && !direct && travel === step && !finishedArc && (blast || state.distance < range - cut)) return true
+  if (!remote) {
+    if (blast) detonate(world, source, pose.position, blast, direct, surface?.normal)
+    if (pierce && terrain) {
+      stressTerrain(world, pose.position, pierce.terrainStress, 0.8)
+      if (actor && ability) abilityCue(actor, ability, 'impact', pose.position)
+    }
+  }
+  if (stats) {
+    if (terrain) stats.terrain++
+    else stats.expired++
+    if (!contacts?.hit) {
+      stats.misses++
+      if (contacts?.near) stats.nearMisses++
+    }
+  }
+  return false
+
+  function move(distance: number) {
+    pose.position = plus(position, scale(direction, distance))
+    state.distance += distance
+    if (stats) stats.travel += distance
   }
 }

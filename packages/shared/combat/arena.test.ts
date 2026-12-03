@@ -1,3 +1,4 @@
+import { practiceMotor } from './components'
 import { setSecondary } from './weapons'
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from './world'
 import type { Pilot } from './combatant'
@@ -9,7 +10,7 @@ import { pilotRangeSpawn, pilotRangeTargets, yardBoxes } from '../../content/map
 import { FixedClock } from '../movement/clock'
 import { vec } from '../movement/math'
 import type { StageBox } from '../physics/stage'
-import type { TargetDefinition } from './practice'
+import type { TargetDefinition } from './practice-targets'
 import { swordTuning } from '../../content/weapons/pilot'
 import { ticks } from './rules'
 
@@ -48,13 +49,13 @@ describe('fixed-tick combat', () => {
     expect(close.events()).toContainEqual(expect.objectContaining({ type: 'hit', headshot: true, amount: 12.15 }))
     const far = yard([target(-58)])
     far.step({ combat: { fire: true }, aim: { pitch: -0.005 } })
-    expect(far.arena.world.dummies.get('post')!.vitals.value).toBeGreaterThan(close.arena.world.dummies.get('post')!.vitals.value)
-    expect(far.arena.world.dummies.get('post')!.vitals.value).toBeLessThan(100)
+    expect(far.arena.world.entities.get('post', practiceMotor)!.vitals.value).toBeGreaterThan(close.arena.world.entities.get('post', practiceMotor)!.vitals.value)
+    expect(far.arena.world.entities.get('post', practiceMotor)!.vitals.value).toBeLessThan(100)
 
     const melee = yard([target(-1.8)], [floor, { ...wall, center: vec(0, 2, -0.9) }])
     melee.step({ combat: { meleePressed: true } })
     melee.step({}, ticks(swordTuning.lightWindup + swordTuning.active))
-    expect(melee.arena.world.dummies.get('post')!.vitals.value).toBe(100)
+    expect(melee.arena.world.entities.get('post', practiceMotor)!.vitals.value).toBe(100)
   })
 
   it('telegraphs a patrolling training shot and checks arena cover', () => {
@@ -62,7 +63,7 @@ describe('fixed-tick combat', () => {
       patrol: { offset: vec(2, 0, 0), period: 4 } }
     const open = yard([drone])
     open.step({}, 46)
-    expect(open.arena.world.dummies.get('drone')!.position.x).toBeGreaterThan(1)
+    expect(open.arena.world.entities.get('drone', practiceMotor)!.position.x).toBeGreaterThan(1)
     expect(open.events()).toContainEqual(expect.objectContaining({ type: 'telegraph', attack: 'rifle' }))
     open.step({}, 45)
     expect(open.arena.vitals.value).toBe(87)
@@ -85,7 +86,7 @@ describe('fixed-tick combat', () => {
           aim: { pitch: -0.07, ads: true },
         })
       })
-      return { state: snapshotPilot(arena), events: events(), enemies: [...arena.world.dummies.values()].map(target => [target.position, target.vitals.value]) }
+      return { state: snapshotPilot(arena), events: events(), enemies: [...arena.world.entities.values(practiceMotor)].map(target => [target.position, target.vitals.value]) }
     }
     expect(replay(30)).toEqual(replay(144))
   })

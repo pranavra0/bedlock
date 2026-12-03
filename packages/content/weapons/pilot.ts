@@ -1,4 +1,6 @@
-interface WeaponDefinition {
+import type { ExplosionDefinition, FlightDefinition } from './projectiles'
+
+interface WeaponStats {
   name: string
   damage: number
   rate: number
@@ -10,8 +12,16 @@ interface WeaponDefinition {
   range: number
   falloff: number
   pellets: number
-  delivery: 'hitscan' | 'rocket'
 }
+
+type WeaponDefinition = WeaponStats & ({ delivery: 'hitscan' } | { delivery: 'rocket'; flight: FlightDefinition })
+
+const launcherStats = { damage: 55, range: 105 }
+export const launcherFlight = {
+  speed: 28, radius: 0.12, range: launcherStats.range,
+  blast: { damage: launcherStats.damage, radius: 10, selfScale: 0.45, impulse: 20, terrainStress: 75,
+    cue: 'launcher', lift: 0.42, impulseFalloff: true },
+} satisfies FlightDefinition
 
 export const pilotWeapons = {
   rifle: { name: 'Rifle', damage: 9, rate: 8, magazine: 24, reload: 1.6, price: 0,
@@ -22,13 +32,21 @@ export const pilotWeapons = {
     spread: 0.083, recoil: 0.035, range: 38, falloff: 9, pellets: 8, delivery: 'hitscan' },
   precision: { name: 'Precision rifle', damage: 42, rate: 1.1, magazine: 5, reload: 2.1, price: 200,
     spread: 0.003, recoil: 0.046, range: 155, falloff: 75, pellets: 1, delivery: 'hitscan' },
-  launcher: { name: 'Rocket launcher', damage: 55, rate: 0.9, magazine: 3, reload: 2.2, price: 200,
-    spread: 0.009, recoil: 0.03, range: 105, falloff: 0, pellets: 1, delivery: 'rocket' },
+  launcher: { ...launcherStats, name: 'Rocket launcher', rate: 0.9, magazine: 3, reload: 2.2, price: 200,
+    spread: 0.009, recoil: 0.03, falloff: 0, pellets: 1, delivery: 'rocket', flight: launcherFlight },
 } satisfies Record<string, WeaponDefinition>
 
 export type PilotWeapon = keyof typeof pilotWeapons
 export type SecondaryWeapon = Exclude<PilotWeapon, 'rifle'>
-export const rocketTuning = { speed: 28, radius: 10, sweepRadius: 0.12, selfScale: 0.45, impulse: 20}
+export function mechRocketFlight(range: number, duration: number, radius: number, damage: number): FlightDefinition {
+  return { speed: range / duration, range: range * 2.3, radius: 0.16, fixedTrajectory: true,
+    blast: { radius, damage, impulse: 7, terrainStress: damage * 2, operatorsOnly: true, cue: 'mechVolley' } }
+}
+export const mechSlam = {
+  radius: 9, damage: 78, damageFloor: 0.55, impulse: 12, terrainStress: 156, cue: 'mechSlam',
+  delivery: 'melee', operatorsOnly: true, lift: 0.42, impulseFalloff: true, normalizeImpulse: true, strongThreshold: 0.25,
+} satisfies ExplosionDefinition
+
 export const swordTuning = {
   damage: 30, reach: 2.7, sweepRadius: 0.34, halfArc: 0.94, active: 0.115, buffer: 0.18,
   lunge: 0.17, lungeTicks: 4, repeat: 0.55, lightWindup: 0.10, heavyCue: 0.20, heavyWindup: 0.45,
@@ -36,6 +54,7 @@ export const swordTuning = {
   lightPush: 4, heavyPush: 14,
 }
 
-export const secondaryWeapons = ['smg', 'shotgun', 'precision', 'launcher'] as const satisfies readonly SecondaryWeapon[]
+export const secondaryWeapons = (Object.keys(pilotWeapons) as PilotWeapon[])
+  .filter((weapon): weapon is SecondaryWeapon => weapon !== 'rifle')
 export const isSecondaryWeapon = (weapon: unknown): weapon is SecondaryWeapon =>
   secondaryWeapons.some(candidate => candidate === weapon)

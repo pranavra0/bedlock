@@ -50,16 +50,16 @@ export class FollowCamera {
       // Aim from the camera along the same ray the server uses for mech attacks.
       // Looking at a fixed point near the mech made the camera's height and boom
       // offset add a large angle that was absent from the weapon trajectory.
-      const aim = aimPose(arena.state.aimRig, m, position, input.sampleAim(), arena.state.recoil)
+      const aim = aimPose(arena.look.aimRig, m, position, input.sampleAim(), arena.look.recoil)
       this.view.lookAt(this.lookAt.copy(this.view.position).addScaledVector(new Vector3(aim.direction.x,
         aim.direction.y, aim.direction.z), 50))
       this.fovToward(this.fov + Math.min(5, length(flat(m.velocity)) * 0.32), elapsed)
       return aim.direction
     }
-    const aim = aimPose(arena.state.aimRig, m, position, input.sampleAim(), arena.state.recoil)
+    const aim = aimPose(arena.look.aimRig, m, position, input.sampleAim(), arena.look.recoil)
     this.cameraForward.set(aim.direction.x, aim.direction.y, aim.direction.z)
-    const closer = cameraDistance(arena.movement, aim.origin, this.cameraForward, 0.55 * (1 - arena.state.aimRig.ads))
-    const ads = arena.state.aimRig.ads
+    const closer = cameraDistance(arena.movement, aim.origin, this.cameraForward, 0.55 * (1 - arena.look.aimRig.ads))
+    const ads = arena.look.aimRig.ads
     const speed = length(m.velocity)
     const rush = MathUtils.smoothstep(speed, 9, 44) * (1 - ads)
     this.boom = MathUtils.damp(this.boom, rush * 1.55, 6, elapsed)

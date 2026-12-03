@@ -1,6 +1,7 @@
 import type { FractureState } from '../combat/fracture'
 import type { PilotViewState } from '../combat/presentation'
 import type { ArenaInput, CombatEventRecord } from '../combat/combat-input'
+import type { EntitySnapshot } from '../combat/entity-snapshot'
 import type { ArenaState } from '../combat/combat-snapshot'
 import { isSecondaryWeapon, type SecondaryWeapon } from '../../content/weapons/pilot'
 import { isAbility, isAbilitySlot, type Ability } from '../../content/abilities/pilot'
@@ -126,13 +127,14 @@ export function validateShop(value: unknown): ShopRequest | undefined {
   }
 }
 
-export interface OperatorState extends PilotViewState { seat: number }
+export type OperatorState = Omit<PilotViewState, 'rockets' | 'abilities' | 'mechRockets' | 'pads' | 'fields' | 'mirror'> & { seat: number }
 
 export interface MatchSnapshot {
   tick: number
   ack: number
   self: ArenaState
   operators: OperatorState[]
+  entities: EntitySnapshot[]
   fractures?: FractureState[]
   events: CombatEventRecord[]
   shop: ShopReply[]

@@ -1,12 +1,14 @@
+import { markOf } from '../../packages/shared/combat/effects'
+import { practiceMotor } from '../../packages/shared/combat/components'
 import {
   BufferAttribute, BufferGeometry, DynamicDrawUsage, IcosahedronGeometry, LineBasicMaterial, LineSegments, MathUtils,
   Mesh, MeshBasicMaterial, Vector3, type Camera, type Scene, type WebGLRenderer,
 } from 'three'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
-import type { BouncePad, CastSolution, MeteorLanding, MirrorBarrier, RailCharge } from '../../packages/shared/combat/abilities'
+import type { BouncePad, CastSolution, GravityField, MeteorLanding, MirrorBarrier, RailCharge } from '../../packages/shared/combat/abilities'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import type { Pilot } from '../../packages/shared/combat/combatant'
-import { railEndpoint } from '../../packages/shared/combat/casting'
+import { chargeEndpoint } from '../../packages/shared/combat/casting'
 import { meteorOrigin } from '../../packages/shared/combat/meteor'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import type { AbilityProjectile } from '../../packages/shared/combat/projectiles'
@@ -91,8 +93,9 @@ export class AbilityView {
     }
     this.drawActor(arena, local, arena.world.tick, local.rail)
     for (const actor of peers) this.drawActor(arena, actor, viewTick, priorityRail)
-    for (const target of arena.world.dummies.values()) {
-      if (!isDead(target.vitals) && target.mark) this.drawAnchor(target.position, 1.72, target.mark.at - arena.world.tick)
+    for (const target of arena.world.entities.values(practiceMotor)) {
+      const mark = markOf(target)
+      if (!isDead(target.vitals) && mark) this.drawAnchor(target.position, 1.72, mark.at - arena.world.tick)
     }
     this.finishFrame()
     this.grapple.finishFrame()
@@ -118,8 +121,8 @@ export class AbilityView {
   private drawActor(arena: Pilot, actor: PilotViewState, tick: number, priorityRail?: RailCharge) {
     this.grapple.draw(actor, tick)
     for (const projectile of actor.abilities ?? []) this.drawProjectile(projectile)
-    if (actor.pad) this.drawPad(actor.pad, tick)
-    if (actor.gravity) this.drawWell(actor.gravity.point, actor.gravity.until - tick)
+    for (const pad of actor.pads) this.drawPad(pad, tick)
+    for (const field of actor.fields) this.drawWell(field, field.until - tick)
     if (actor.mirror) this.drawMirror(actor.mirror, tick)
     if (actor.mark) this.drawAnchor(actor.position, actor.height, actor.mark.at - tick)
     if (actor.recovering && length(actor.velocity) > 5) this.drawTrail(actor)
@@ -162,8 +165,8 @@ export class AbilityView {
       color: tint, opacity: 1, plane: effectPlane.billboard })
   }
 
-  private drawWell(point: Vec3, left: number) {
-    const { color, radius } = pilotAbilities.gravity
+  private drawWell({ point, radius, cue }: GravityField, left: number) {
+    const { color } = pilotAbilities[cue]
     const time = this.clock
     const fade = MathUtils.clamp(left / ticks(.34), 0, 1)
     const direction = this.direction.set(Math.cos(time * .8), .24, Math.sin(time * .8)).normalize()
@@ -220,7 +223,7 @@ export class AbilityView {
     const { color, radius, windup } = pilotAbilities.rail
     const locked = tick >= charge.lockAt
     const progress = MathUtils.clamp(1 - (charge.at - tick) / ticks(windup), 0, 1)
-    const distance = length(minus(railEndpoint(arena, charge.from, charge.direction).to, charge.from))
+    const distance = length(minus(chargeEndpoint(arena, charge).to, charge.from))
     if (distance < .001) return
     const center = plus(charge.from, scale(charge.direction, distance * .5))
     this.add({ shape: abilityInk.lane, point: center, axis: charge.direction, width: locked && priority ? radius : .078,
@@ -249,7 +252,8 @@ export class AbilityView {
   }
 
   private drawPad(pad: BouncePad, tick: number) {
-    const { color, radius } = pilotAbilities.bouncePad
+    const { color } = pilotAbilities[pad.cue]
+    const { radius } = pad
     const opacity = .55 + .45 * MathUtils.clamp((pad.until - tick) / ticks(.9), 0, 1)
     this.add({ shape: abilityInk.pad, point: pad.point, axis: pad.normal, width: radius, height: radius,
       color, opacity, phase: pad.until * .14 })
