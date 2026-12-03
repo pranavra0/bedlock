@@ -1,7 +1,8 @@
+import { chargeOf, markOf, tetherOf } from '../../packages/shared/combat/effects'
 import { isDead, seconds } from '../../packages/shared/combat/rules'
 import { abilityRemaining } from '../../packages/shared/combat/casting'
 import { ammoRemaining, currentWeapon, hasSlideAmmo, reloadRemaining, showingHeavyWindup, weaponSpread } from '../../packages/shared/combat/weapons'
-import { guarding, recovering } from '../../packages/shared/combat/motion'
+import { guarding, recovering } from '../../packages/shared/combat/reaction'
 import { hasClearPath } from '../../packages/shared/physics/stage'
 import { respawnRemaining, type Pilot } from '../../packages/shared/combat/combatant'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
@@ -103,7 +104,7 @@ export class Hud {
 
   showScore(active: boolean) { this.scoreboard.hidden = !active }
 
-  parryKey = 'Q'
+  parryKey = 'F'
 
   casting(aimingSlot?: number, reason?: string) {
     const rejection = this.arena.abilities.rejection
@@ -234,9 +235,9 @@ export class Hud {
     this.notice.hidden = this.noticeUntil <= now
   }
 
-  update(grappleAttached = Boolean(this.arena.abilities.grapple)) {
+  update(grappleAttached = Boolean(tetherOf(this.arena))) {
     const a = this.arena
-    const { movement: m, state: { arsenal } } = a
+    const { movement: m, weaponControl: { arsenal } } = a
     const rocket = m.rocket
     const ammo = ammoRemaining(a)
     const weapon = currentWeapon(a)
@@ -258,23 +259,23 @@ export class Hud {
     text(this.healthMax, ' / ' + a.vitals.max)
     text(this.ammo, slideAmmo ? '∞' : String(ammo).padStart(2, '0'))
     this.ammo.classList.toggle('low', !slideAmmo && ammo <= Math.max(1, Math.min(5, Math.floor(weapon.magazine / 4))))
-    const mark = a.abilities.mark
-    const parry = a.state.guard.readyAt - a.world.tick
+    const mark = markOf(a)
+    const parry = a.defense.guard.readyAt - a.world.tick
     text(this.warning, mark ? `Knockdown · ${seconds(mark.at - a.world.tick).toFixed(1)}s · Break line of sight` : '')
-    text(this.state, guarding(a) ? 'Parrying' : a.world.tick < a.state.guard.attackAt ? 'Parry recovery'
-      : recovering(a) ? 'Recovering' : a.world.tick < a.state.attackLockUntil ? 'Attack recovery'
+    text(this.state, guarding(a) ? 'Parrying' : a.world.tick < a.defense.guard.attackAt ? 'Parry recovery'
+      : recovering(a) ? 'Recovering' : a.world.tick < a.defense.attackLockUntil ? 'Attack recovery'
       : reload ? 'Reloading · ' + reload.toFixed(1) + ' s'
       : showingHeavyWindup(a) ? 'Heavy melee charge' : !slideAmmo && ammo === 0 ? 'R · Reload'
         : parry > 0 ? `${this.parryKey} Parry · ${seconds(parry).toFixed(1)}s` : '')
     this.reload.hidden = !reload
     this.reload.style.scale = (1 - reload / weapon.reload) + ' 1'
-    text(element('stats-kills'), String(a.state.kills))
-    text(element('stats-deaths'), String(a.state.deaths))
+    text(element('stats-kills'), String(a.life.kills))
+    text(element('stats-deaths'), String(a.life.deaths))
     this.slots.forEach(({ slot, icon, label, cooldown }, index) => {
       const ability = a.abilities.slots[index]
       const definition = ability && pilotAbilities[ability]
       const remaining = ability ? abilityRemaining(a, ability) : 0
-      const charging = ability === 'rail' && Boolean(a.abilities.rail)
+      const charging = ability === chargeOf(a)?.ability
       const tether = ability === 'grapple' && grappleAttached
       const cooling = Boolean(remaining) && !tether && !charging
       slot.classList.toggle('empty', !ability)
@@ -358,7 +359,7 @@ export class DeathShop {
     this.buttons.forEach((button, index) => {
       const weapon = secondaryWeapons[index]
       button.disabled = this.pending || credits === undefined || credits < pilotWeapons[weapon].price
-        || weapon === arena.state.arsenal.secondary?.weapon
+        || weapon === arena.weaponControl.arsenal.secondary?.weapon
     })
     const { slots } = arena.abilities
     const empty = slots.indexOf(null)

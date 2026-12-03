@@ -70,9 +70,10 @@ describe('movement playground', () => {
     expect(player.velocity.y).toBeGreaterThan(0)
   })
 
-  it('pushes off a wall and rejects a repeat off the same face', () => {
+  it.each([true, false])('applies the configured same-face wall jump policy (repeat %s)', repeat => {
     const wall: StageBox = { center: vec(0, 3, -1), size: vec(8, 6, 0.4), tone: 'wall' }
-    const player = setup([floor, wall])
+    const tuning = repeat ? pilotMovement : { ...pilotMovement, wallRepeatDot: 0.95 }
+    const player = setup([floor, wall], undefined, tuning)
     advance(player, 1, { ...go, jump: true })
     advance(player, 8, go)
     advance(player, 1, { ...go, jump: true })
@@ -81,7 +82,8 @@ describe('movement playground', () => {
     expect(player.lastWallNormal?.z).toBeGreaterThan(0.9)
     const lift = player.velocity.y
     advance(player, 1, { ...go, jump: true })
-    expect(player.velocity.y).toBeLessThan(lift)
+    if (repeat) expect(player.velocity.y).toBeCloseTo(lift)
+    else expect(player.velocity.y).toBeLessThan(lift)
   })
 
   it('mantles a clear ledge but cannot mantle through a low ceiling', () => {

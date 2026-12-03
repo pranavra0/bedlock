@@ -1,0 +1,18 @@
+.arc-controls {
+  width: min(21rem, calc(100% - 2rem));
+}
+.arc-ranges {
+  display: grid;
+  gap: .55rem;
+  margin-top: .65rem;
+}
+.arc-controls .arc-cue {
+  min-height: 1.2em;
+}
+.arc-controls summary {
+  cursor: pointer;
+}
+.arc-controls .arc-value {
+  color: #c2d8e6;
+  font-variant-numeric: tabular-nums;
+}

@@ -1,10 +1,13 @@
 import { cut, stageRay, upright, hasClearPath } from '../physics/stage'
-import { isDead, type Vitals, clamp } from './rules'
+import { isDead, type Vitals } from './rules'
 import { type Vec3, vec, plus, minus, scale, length } from '../movement/math'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { type Pilot, chestPoint } from './combatant'
-import { receiveImpulse } from './motion'
-import { targetHitboxes, dummyStrikeOrigin, pushDummy, type Dummy } from './practice'
+import { type Pilot } from './combatant'
+import { body, contactGeometry, contactSphere, health, hurtbox, transform } from './components'
+import type { CombatWorld } from './world'
+import type { Entity } from '../ecs/world'
+import { impulseBody } from './spatial'
+import { type Dummy } from './practice-targets'
 const still = vec()
 
 interface Trace {
@@ -20,6 +23,7 @@ export interface CombatPose {
 }
 
 export interface StructureTarget {
+  readonly world: Pilot['world']
   readonly kind: 'structure'
   id: string
   position: Vec3
@@ -28,9 +32,23 @@ export interface StructureTarget {
   vitals: Vitals
 }
 
-export type CombatTarget = Pilot | Dummy | StructureTarget
+export interface PropTarget {
+  readonly kind: 'prop'
+  readonly id: Entity
+  readonly world: CombatWorld
+  readonly vitals: Vitals
+}
 
-interface Hitbox {
+export type CombatTarget = Pilot | Dummy | StructureTarget | PropTarget
+
+export function addPropHurtbox(world: CombatWorld, id: Entity, parts: readonly Hitbox[], vitals: Vitals) {
+  const target: PropTarget = { kind: 'prop', id, world, vitals }
+  world.entities.set(id, health, vitals)
+  world.entities.set(id, hurtbox, { target, parts: () => parts, offset: parts[0]?.center })
+  return target
+}
+
+export interface Hitbox {
   shape: RAPIER.Shape
   center: Vec3
   headshot?: boolean
@@ -46,62 +64,95 @@ function pilotHitboxes(height: number, standingHeight: number): Hitbox[] {
     { shape: head, center: vec(0, height - 0.2), headshot: true }]
 }
 
-function hitboxes(entity: Pilot, target: CombatTarget, pose?: CombatPose): readonly Hitbox[] {
-  if (target.kind === 'structure') return [target]
-  if (target.kind === 'dummy') return targetHitboxes
+export function motorHitboxes(target: Pilot, pose?: CombatPose): readonly Hitbox[] {
   const { height } = pose ?? target.movement
   if (target.role === 'mech') return [{ shape: mechBody, center: vec(0, height / 2) }]
-  return pilotHitboxes(height, entity.movement.tuning.standingHeight)
+  return pilotHitboxes(height, target.movement.tuning.standingHeight)
 }
 
 export function targetPosition(target: CombatTarget) {
-  return target.kind === 'pilot' ? target.movement.position : target.position
+  return target.world.entities.get(target.id, transform)!.position
 }
 
 export function strikeOrigin(target: CombatTarget) {
-  if (target.kind === 'pilot') return chestPoint(target)
-  if (target.kind === 'dummy') return dummyStrikeOrigin(target)
-  return plus(target.position, target.center)
+  const { entities } = target.world
+  return entities.get(target.id, body)?.center?.()
+    ?? plus(targetPosition(target), entities.get(target.id, hurtbox)?.offset ?? still)
 }
 
 export function areaTargetPoint(target: CombatTarget, point: Vec3) {
-  if (target.kind !== 'pilot') return strikeOrigin(target)
-  const { height, position } = target.movement
-  return vec(position.x, clamp(point.y, position.y + height * 0.45, position.y + height * 0.8), position.z)
+  return target.world.entities.get(target.id, body)?.contactPoint?.(point) ?? strikeOrigin(target)
+}
+
+export function canDamage(world: CombatWorld, source: Entity, target: CombatTarget, environmental = false) {
+  return environmental || (source === target.id || world.policy.allowsDamage(source, target.id))
+    && (world.entities.get(target.id, hurtbox)?.protectedUntil?.() ?? 0) <= world.tick
 }
 
 export function canAffect(entity: Pilot, target: CombatTarget) {
-  return (target.kind !== 'pilot' || target.state.spawnProtectedUntil <= entity.world.tick)
-    && entity.world.policy.allowsDamage(entity.id, target.id)
+  return canDamage(entity.world, entity.id, target)
 }
 
-export function areaContact(entity: Pilot, target: CombatTarget, point: Vec3, radius: number,
+export function areaContact(world: CombatWorld, source: Entity, target: CombatTarget, point: Vec3, radius: number,
   center = strikeOrigin(target), direct = false) {
-  if (isDead(target.vitals) || target !== entity && !canAffect(entity, target)) return
+  if (isDead(target.vitals) || source !== target.id && !canDamage(world, source, target)) return
   const offset = minus(center, point)
   const distance = length(offset)
-  if (!direct && (distance > radius || !hasClearPath(entity.world.terrain, point, center))) return
+  if (!direct && (distance > radius || !hasClearPath(world.terrain, point, center))) return
   return { offset, strength: direct ? 1 : 1 - distance / radius }
 }
 
 export function abilityImpulse(target: CombatTarget, push: Vec3, strong = false) {
-  if (target.kind === 'pilot') receiveImpulse(target, push, strong)
-  else if (target.kind === 'dummy') pushDummy(target, push)
+  impulseBody(target.world, target.id, push, strong)
 }
 
-export function sweepTarget(entity: Pilot, shape: RAPIER.Shape, origin: Vec3, direction: Vec3, target: CombatTarget, distance: number) {
-  let nearest = Infinity
-  const position = targetPosition(target)
+const spheres = new Map<number, RAPIER.Ball>()
+export function sphereShape(radius: number) {
+  let shape = spheres.get(radius)
+  if (!shape) {
+    shape = new RAPIER.Ball(radius)
+    spheres.set(radius, shape)
+  }
+  return shape
+}
+
+export function sweepTarget(shape: RAPIER.Shape, origin: Vec3, direction: Vec3, target: CombatTarget, distance: number) {
+  return sweepTargetContact(shape, origin, direction, target, distance)?.time_of_impact
+}
+
+export function sweepTargetContact(shape: RAPIER.Shape, origin: Vec3, direction: Vec3, target: CombatTarget, distance: number) {
+  const parts = target.world.entities.get(target.id, hurtbox)?.parts() ?? []
+  return sweepHitboxes(shape, origin, direction, targetPosition(target), parts, distance)
+}
+
+export function bodyContacts(world: CombatWorld, source: Entity, shape: RAPIER.Shape, origin: Vec3, direction: Vec3, limit: number,
+  struck: readonly Entity[]) {
+  const hits: { id: Entity; time: number }[] = []
+  const { entities } = world
+  for (const [id, pose, response] of entities.query(transform, body)) {
+    if (id === source || response.available?.(source) === false) continue
+    const ball = entities.get(id, contactSphere)
+    const parts = entities.get(id, contactGeometry)?.() ?? (ball ? [{ shape: sphereShape(ball.radius), center: ball.center ?? still }] : undefined)
+    if (!parts) continue
+    const touching = struck.includes(id)
+    const time = sweepHitboxes(shape, origin, direction, pose.position, parts, touching ? 0 : limit)?.time_of_impact
+    if (time !== undefined && (time < limit || touching)) hits.push({ id, time })
+  }
+  return hits
+}
+
+function sweepHitboxes(shape: RAPIER.Shape, origin: Vec3, direction: Vec3, position: Vec3, parts: readonly Hitbox[], distance: number) {
+  let nearest: RAPIER.ShapeCastHit | undefined
   const end = plus(origin, scale(direction, distance))
   const padding = shape instanceof RAPIER.Ball ? shape.radius + cut : undefined
-  for (const hitbox of hitboxes(entity, target)) {
+  for (const hitbox of parts) {
     const center = plus(position, hitbox.center)
     if (padding !== undefined && hitbox.shape instanceof RAPIER.Cuboid
       && !overlapsBallSweep(origin, end, padding, center, hitbox.shape.halfExtents)) continue
     const hit = shape.castShape(origin, upright, direction, hitbox.shape, center, upright, still, 0, distance, true)
-    if (hit && hit.time_of_impact < nearest) nearest = hit.time_of_impact
+    if (hit && hit.time_of_impact < (nearest?.time_of_impact ?? Infinity)) nearest = hit
   }
-  if (nearest <= distance) return nearest
+  if (nearest && nearest.time_of_impact <= distance) return nearest
 }
 
 function overlapsBallSweep(start: Vec3, end: Vec3, radius: number, center: Vec3, half: Vec3) {
@@ -110,13 +161,12 @@ function overlapsBallSweep(start: Vec3, end: Vec3, radius: number, center: Vec3,
     && Math.min(start.z, end.z) <= center.z + half.z + radius && Math.max(start.z, end.z) >= center.z - half.z - radius
 }
 
-export function combatTargets(entity: Pilot): CombatTarget[] {
-  const { dummies, pilots, structures } = entity.world
-  return [...dummies.values(), ...[...pilots.values()].filter(peer => peer !== entity), ...structures.values()]
+export function targetsIn(world: CombatWorld, except?: Entity): CombatTarget[] {
+  return world.entities.values(hurtbox).flatMap(({ target }) => target.id === except ? [] : [target])
 }
 
-export function findCombatTarget({ world, id }: Pilot, target: string) {
-  return world.dummies.get(target) ?? (target === id ? undefined : world.pilots.get(target)) ?? world.structures.get(target)
+export function combatTargets(entity: Pilot) {
+  return targetsIn(entity.world, entity.id)
 }
 
 function castHitboxes(ray: RAPIER.Ray, position: Vec3, parts: readonly Hitbox[], limit: number) {
@@ -144,7 +194,7 @@ export function traceShot(entity: Pilot, origin: Vec3, direction: Vec3, range: n
   for (const target of targets) {
     if (isDead(target.vitals) || target.id === options?.ignore) continue
     const pose = options?.rewind && target.kind === 'pilot' ? entity.world.policy.rewind(entity.id, target) : undefined
-    const impact = castHitboxes(ray, pose?.position ?? targetPosition(target), hitboxes(entity, target, pose), distance)
+    const impact = castHitboxes(ray, pose?.position ?? entity.world.entities.get(target.id, transform)!.position, entity.world.entities.get(target.id, hurtbox)?.parts(pose) ?? [], distance)
     if (!impact) continue
     distance = impact.distance
     headshot = impact.headshot

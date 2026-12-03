@@ -1,0 +1,213 @@
+import type { Ability } from '../../content/abilities/pilot'
+import { component, type Entity } from '../ecs/world'
+import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
+import { TICK } from '../movement/tuning'
+import { cut, hasClearPath } from '../physics/stage'
+import { body, contactSphere, force, lifetime, motion, motionController, ownership, sphere, transform, type Body, type Transform } from './components'
+import { clamp } from './rules'
+import type { CombatWorld } from './world'
+
+export interface RadialForce { radius: number; strength: number; cue?: Ability }
+export interface RedirectSurface {
+  normal: Vec3
+  direction: Vec3
+  radius: number
+  speed: number
+  reuse: number
+  cue: Ability
+}
+export interface ReflectSurface { direction: Vec3; radius: number; cue: Ability; anchor?: Vec3 }
+
+export const radialForce = component<RadialForce>('radial force')
+export const redirectSurface = component<RedirectSurface>('redirect surface')
+export const reflectSurface = component<ReflectSurface>('reflect surface')
+export const surfaceContacts = component<Map<Entity, number>>('surface contact cooldown')
+export const replica = component<true>('snapshot replica')
+export const effectSlot = component<{ key: string }>('effect slot')
+const pendingImpulse = component<{ delta: Vec3 }>('pending spatial impulse')
+
+function placeSpatial<T>(world: CombatWorld, source: Entity, key: string, kind: ReturnType<typeof component<T>>,
+  point: Vec3, until: number, effect: T) {
+  const { entities } = world
+  for (const [id, slot, owner] of entities.query(effectSlot, ownership)) {
+    if (owner.lifecycle === source && slot.key === key) entities.destroy(id)
+  }
+  const id = entities.create(JSON.stringify(['effect', source, key, world.tick]))
+  entities.set(id, transform, { position: point })
+  entities.set(id, lifetime, { until })
+  entities.set(id, ownership, { origin: source, credit: source, lifecycle: source })
+  entities.set(id, effectSlot, { key })
+  entities.set(id, kind, effect)
+  return id
+}
+
+export const spawnForceField = (world: CombatWorld, source: Entity, point: Vec3, until: number, effect: RadialForce, key = 'field') =>
+  placeSpatial(world, source, key, radialForce, point, until, effect)
+
+export const spawnRedirectSurface = (world: CombatWorld, source: Entity, point: Vec3, until: number, effect: RedirectSurface, key = 'redirect') =>
+  placeSpatial(world, source, key, redirectSurface, point, until, effect)
+
+export function ownedSpatial<T>(world: CombatWorld, source: Entity, kind: ReturnType<typeof component<T>>) {
+  return world.entities.query(kind, ownership, transform, lifetime)
+    .filter(([, , owner, , life]) => owner.origin === source && life.until > world.tick)
+}
+
+export function clearSpatial(world: CombatWorld, source: Entity) {
+  for (const [id, owner] of world.entities.query(ownership)) {
+    if (owner.lifecycle === source && world.entities.get(id, effectSlot)) {
+      world.entities.destroy(id)
+    }
+  }
+  world.entities.get(source, surfaceContacts)?.clear()
+}
+
+export function accumulateFields(world: CombatWorld) {
+  const fields = world.entities.query(radialForce, transform, lifetime, ownership)
+  if (!fields.length) return
+  for (const [, response, pose, accumulated] of world.entities.query(body, transform, force)) {
+    const center = response.center?.() ?? pose.position
+    let delta = vec()
+    for (const [, field, source, life, owner] of fields) {
+      const offset = minus(source.position, center)
+      const distance = length(offset)
+      if (life.until <= world.tick || distance >= field.radius || response.available?.(owner.credit ?? '') === false
+        || !hasClearPath(world.terrain, source.position, center)) continue
+      delta = plus(delta, scale(offset, field.strength * (1 - distance / field.radius) / Math.max(1.6, distance) * TICK))
+    }
+    accumulated.delta = scale(delta, 1 / (response.mass ?? 1))
+  }
+}
+
+export function takeForce(world: CombatWorld, id: Entity, limit = Infinity) {
+  const state = world.entities.get(id, force)
+  if (!state || length(state.delta) < 1e-9) return
+  const { delta } = state
+  state.delta = vec()
+  return length(delta) > limit ? scale(unit(delta), limit) : delta
+}
+
+export function addBody(world: CombatWorld, id: Entity, pose: Transform, velocity: { velocity: Vec3 }, response: Body = {}) {
+  world.entities.set(id, transform, pose)
+  world.entities.set(id, motion, velocity)
+  world.entities.set(id, body, response)
+  world.entities.set(id, force, { delta: vec() })
+  world.entities.set(id, surfaceContacts, new Map())
+}
+
+export function impulseBody(world: CombatWorld, id: Entity, impulse: Vec3, strong = false) {
+  const response = world.entities.get(id, body)
+  if (!response) return
+  if (response.impulse) response.impulse(impulse, strong)
+  else {
+    const velocity = world.entities.get(id, motion)
+    if (velocity) velocity.velocity = plus(velocity.velocity, scale(impulse, 1 / (response.mass ?? 1)))
+  }
+}
+
+export function bodyContactPoint(world: CombatWorld, id: Entity, origin: Vec3) {
+  const response = world.entities.get(id, body)
+  const pose = world.entities.get(id, transform)!
+  if (response?.contactPoint) return response.contactPoint(origin)
+  const collider = world.entities.get(id, contactSphere)
+  const center = response?.center?.() ?? (collider?.center ? plus(pose.position, collider.center) : pose.position)
+  const radius = collider?.radius ?? world.entities.get(id, sphere)?.radius
+  if (!radius) return center
+  const offset = minus(center, origin)
+  const distance = length(offset)
+  return distance < cut ? center : plus(origin, scale(offset, Math.max(0.02, 1 - radius / distance)))
+}
+
+export function spatialImpulse(world: CombatWorld, source: Entity, origin: Vec3,
+  effect: (point: Vec3, offset: Vec3, id: Entity) => Vec3 | undefined, hit?: (point: Vec3) => void) {
+  for (const [id, response] of world.entities.query(body, transform)) {
+    if (id === source || response.available?.(source) === false) continue
+    const point = bodyContactPoint(world, id, origin)
+    const impulse = effect(point, minus(point, origin), id)
+    if (!impulse || !hasClearPath(world.terrain, origin, point)) continue
+    const pending = world.entities.get(id, pendingImpulse)
+    if (pending) pending.delta = plus(pending.delta, impulse)
+    else world.entities.set(id, pendingImpulse, { delta: impulse })
+    hit?.(point)
+  }
+}
+
+export function resolveSpatialImpulses(world: CombatWorld) {
+  for (const [id, { delta }] of world.entities.query(pendingImpulse)) {
+    impulseBody(world, id, delta, true)
+    world.entities.remove(id, pendingImpulse)
+  }
+}
+
+export function advanceFreeBodies(world: CombatWorld) {
+  // Flight rows consume their forces in the swept motion phase.
+  for (const [id, pose, speed] of world.entities.query(transform, motion, body)) {
+    if (world.entities.get(id, motionController)) continue
+    applyFreeMotion(world, id, pose, speed)
+  }
+}
+
+function applyFreeMotion(world: CombatWorld, id: Entity, pose: Transform, speed: { velocity: Vec3 }) {
+  const delta = takeForce(world, id)
+  if (delta) speed.velocity = plus(speed.velocity, delta)
+  const end = plus(pose.position, scale(speed.velocity, TICK))
+  const collider = world.entities.get(id, contactSphere)
+  const contact = redirectContact(world, id, pose.position, end, collider?.radius ?? 0, false, () => collider?.center ?? vec())
+  if (contact) {
+    const mass = world.entities.get(id, body)?.mass ?? 1
+    pose.position = plus(pose.position, scale(minus(end, pose.position), contact.time))
+    speed.velocity = redirectedVelocity(speed.velocity, contact.surface, mass)
+    useRedirect(world, id, contact)
+  } else pose.position = end
+}
+
+export function redirectedVelocity(velocity: Vec3, surface: RedirectSurface, mass: number) {
+  const next = plus(scale(velocity, 0.22), scale(surface.direction, surface.speed / Math.sqrt(mass)))
+  return length(next) > surface.speed ? scale(unit(next), surface.speed) : next
+}
+
+export function redirectContact(world: CombatWorld, id: Entity, from: Vec3, to: Vec3, radius: number,
+  grounded = false, anchor = (_normal: Vec3) => vec(), maxTime = 1) {
+  const used = world.entities.get(id, surfaceContacts)
+  if (!used) return
+  let first: { id: Entity; time: number; point: Vec3; surface: RedirectSurface } | undefined
+  for (const [surfaceId, surface, pose, life] of world.entities.query(redirectSurface, transform, lifetime)) {
+    if (life.until <= world.tick || (used.get(surfaceId) ?? 0) > world.tick) continue
+    const offset = anchor(surface.normal)
+    const start = minus(plus(from, offset), pose.position)
+    const end = minus(plus(to, offset), pose.position)
+    const entry = dot(start, surface.normal)
+    const exit = dot(end, surface.normal)
+    const depth = radius + 0.36
+    let time: number | undefined
+    if (entry > 0 && exit <= depth && entry - exit >= cut) {
+      const progress = entry <= depth ? 1 : clamp((entry - depth) / (entry - exit), 0, 1)
+      const point = plus(start, scale(minus(end, start), progress))
+      const across = minus(point, scale(surface.normal, dot(point, surface.normal)))
+      if (length(across) <= surface.radius) time = progress
+    }
+    if (time === undefined && grounded && surface.normal.y > 0.6 && Math.abs(exit) <= radius + 0.08) {
+      const startAcross = minus(start, scale(surface.normal, entry))
+      const endAcross = minus(end, scale(surface.normal, exit))
+      const travel = minus(endAcross, startAcross)
+      const travelSq = dot(travel, travel)
+      const progress = travelSq > cut * cut ? clamp(-dot(startAcross, travel) / travelSq, 0, 1) : 1
+      if (length(plus(startAcross, scale(travel, progress))) <= surface.radius) time = progress
+    }
+    if (time === undefined || time > maxTime || first && time >= first.time) continue
+    first = { id: surfaceId, time, point: pose.position, surface }
+  }
+  return first
+}
+
+export function useRedirect(world: CombatWorld, id: Entity, contact: NonNullable<ReturnType<typeof redirectContact>>) {
+  world.entities.get(id, surfaceContacts)?.set(contact.id, world.tick + contact.surface.reuse)
+}
+
+export function expireSpatial(world: CombatWorld) {
+  for (const [id, life] of world.entities.query(lifetime)) {
+    if (life.until <= world.tick) world.entities.destroy(id)
+  }
+  for (const [, used] of world.entities.query(surfaceContacts)) {
+    for (const id of used.keys()) if (!world.entities.has(id)) used.delete(id)
+  }
+}

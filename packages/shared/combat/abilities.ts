@@ -17,10 +17,10 @@ export interface CastSolution {
   blocked?: boolean
   normal?: Vec3
   path?: Vec3[]
-  bouncePoint?: Vec3
+  assistFrom?: number
   damage?: number
-  landing?: MeteorLanding
   exit?: Vec3
+  landing?: MeteorLanding
   reason?: CastRejection
 }
 
@@ -31,9 +31,9 @@ export function meteorDamage(drop: number) {
   return Math.min(maxDamage, Math.round(damage + Math.max(0, drop) * damagePerMeter))
 }
 
-export interface BouncePad { source: string; point: Vec3; normal: Vec3; direction: Vec3; until: number }
-export interface GravityField { point: Vec3; until: number }
-export interface RailCharge { from: Vec3; direction: Vec3; at: number; lockAt: number }
+export interface BouncePad { cue: Ability; radius: number; source: string; point: Vec3; normal: Vec3; direction: Vec3; until: number }
+export interface GravityField { cue: Ability; radius: number; point: Vec3; until: number }
+export interface RailCharge { ability: ProjectileAbility; from: Vec3; direction: Vec3; at: number; lockAt: number }
 export interface MirrorBarrier { point: Vec3; direction: Vec3; until: number }
 export interface KnockdownMark { source: string; revision: number; at: number; hiddenSince?: number }
 export interface RiftDash { direction: Vec3; until: number; distance: number }
@@ -52,16 +52,6 @@ export interface AbilityState {
   slots: [Ability | null, Ability | null, Ability | null, Ability | null]
   readyAt: Partial<Record<Ability, number>>
   projectileSequence: number
-  field?: GravityField
-  pad?: BouncePad
-  padReadyAt: Record<string, number>
-  rail?: RailCharge
-  dash?: RiftDash
-  grapple?: Grapple
-  mark?: KnockdownMark
-  landing?: MeteorLanding
-  mirrorUntil: number
-  knockedDownUntil: number
   warps: number
   rejection?: { slot: number; reason: CastRejection; at: number }
   stats: CastStats
@@ -69,5 +59,5 @@ export interface AbilityState {
 
 export function freshAbilities(defensiveStarter = false): AbilityState {
   return { slots: ['kickback', defensiveStarter ? 'mirror' : 'meteor', null, 'grapple'], readyAt: {},
-    projectileSequence: 0, padReadyAt: {}, mirrorUntil: 0, knockedDownUntil: 0, warps: 0, stats: freshCastStats() }
+    projectileSequence: 0, warps: 0, stats: freshCastStats() }
 }

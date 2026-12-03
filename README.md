@@ -36,10 +36,6 @@ Browser-test options: `BEDLOCK_PLAYTEST_DIR` (screenshots), `BEDLOCK_PLAYTEST_VI
 
 ## Simulation
 
-The shared combat world owns the clock, terrain, entity tables and event stream. Pilots, range targets, supply capsules and projectiles are data. Movement, combat, loot and bots run as functions over that data. Weapon, ability and map definitions live in `packages/content`.
+Bedlock uses a world-owned ECS and a fixed 60 Hz tick for practice, local matches, authoritative multiplayer, and client prediction. Compose gameplay from typed capabilities and keep weapon, ability, and map definitions in `packages/content`.
 
-`packages/shared/combat/world.ts` runs the fixed-tick combat order for the range, prediction and authoritative matches. It advances targets and movement, captures all melee contacts before resolving them, then resolves casts, weapons and projectiles. `packages/shared/match/world.ts` surrounds that sequence with round transitions, bot input, queued commands, pose history and post-combat match rules.
-
-The Colyseus room and local matches use the same snapshot format. The client restores its pilot from the latest authoritative snapshot and replays unacknowledged commands through the shared combat tick. Local and remote views consume the same pilot presentation state.
-
-`apps/server/parity.test.ts` compares practice and seeded match snapshots and ordered events against checked-in deterministic traces. See [Sluice Grand Failure](docs/sluice-grand-failure.md) for controls, capture workflows and breakable authoring.
+See [Gameplay simulation](docs/gameplay-simulation.md) for the tick schedule, content examples, and snapshot rules.

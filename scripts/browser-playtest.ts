@@ -1,6 +1,6 @@
 import { resetMovement } from '../packages/shared/movement/motor'
 import { aimPose, facingOf } from '../packages/shared/combat/aim'
-import { createMatch, type Match } from '../packages/shared/match/world'
+import { createMatch, getOperator, operators, type Match } from '../packages/shared/match/world'
 import { environmentDamage } from '../packages/shared/combat/damage'
 import { equipAbility } from '../packages/shared/combat/casting'
 import assert from 'node:assert/strict'
@@ -38,7 +38,7 @@ class TestRoom extends PilotRoom {
     // Place the browser and seven peers on the south apron for the visual profile.
     const marks = [vec(0, 0.018, 29), vec(-5.8, 0.018, 21), vec(-3.5, 0.018, 22.5), vec(-1.7, 0.018, 24),
       vec(0.9, 0.018, 22.4), vec(2.9, 0.018, 23.6), vec(5.1, 0.018, 22.5), vec(7.1, 0.018, 21)]
-    for (const arena of this.session.pilots.values()) {
+    for (const arena of operators(this.session)) {
       resetMovement(arena.movement, marks[arena.seat])
       if (arena.seat === 0) {
         equipAbility(arena, 'knockdown')
@@ -50,12 +50,12 @@ class TestRoom extends PilotRoom {
 }
 
 function placeAt(id: string, position: ReturnType<typeof vec>) {
-  resetMovement(testRound.pilots.get(id)!.movement, position)
+  resetMovement(getOperator(testRound, id)!.movement, position)
 }
 
 function directionFor(id: string, point: ReturnType<typeof vec>) {
-  const arena = testRound.pilots.get(id)!
-  const { origin } = aimPose(arena.state.aimRig, arena.movement, arena.movement.position, arena.state.aim, arena.state.recoil)
+  const arena = getOperator(testRound, id)!
+  const { origin } = aimPose(arena.look.aimRig, arena.movement, arena.movement.position, arena.look.aim, arena.look.recoil)
   return unit(minus(point, origin))
 }
 
@@ -105,7 +105,7 @@ function send(peer: Peer, yaw: number, pitch: number, movement = vec(), fire = f
     aim: { yaw, pitch, shoulder: 1, ads: fire },
     movement: { facing: facingOf(yaw), wish: movement, boost, jump: false, crouch: false },
     combat: { fire, melee: false, meleePressed: slash, reload: false },
-  }, true, peer.snapshot.self.revision))
+  }, true, peer.snapshot.self.life.revision))
 }
 
 await RAPIER.init()
@@ -156,6 +156,20 @@ try {
       requestAnimationFrame(sample)
     })
   ` })
+  if (!networkOnly) {
+    // Give the browser's local match a short test round, like the network TestRoom.
+    await page.route(url => url.pathname.endsWith('/packages/shared/match/ffa.ts') && !url.searchParams.has('playtest-original'),
+      async route => {
+        const original = new URL(route.request().url())
+        original.searchParams.set('playtest-original', '1')
+        const source = JSON.stringify(original.pathname + original.search)
+        await route.fulfill({ contentType: 'text/javascript', body: [
+          `export * from ${source}`,
+          `import { ffaRules as rules } from ${source}`,
+          'export const ffaRules = { ...rules, duration: 35, bossDuration: 30 }',
+        ].join('\n') })
+      })
+  }
   const gameRequests: string[] = []
   const record = (request: { url(): string }) => {
     if (request.url().startsWith(endpoint)) gameRequests.push(request.url())
@@ -171,7 +185,7 @@ try {
   await page.locator('#play').click()
   await locked(page)
   await waitText(page, '#pilot-rank', '/ 8 · 0 chips · 100 cr')
-  await waitText(page, '#pilot-time', '4:0')
+  await waitText(page, '#pilot-time', '0:3')
   await page.keyboard.down('Tab')
   try {
     await page.getByRole('columnheader', { name: 'Bounty' }).waitFor()
@@ -217,10 +231,11 @@ try {
   await page.locator('#boss-hud').waitFor({ timeout: 10000 })
   await page.keyboard.press('F2')
   await page.waitForTimeout(250)
+  await waitText(page, '#boss-role', 'Q melee')
   await page.mouse.down()
   await page.waitForTimeout(500)
   await page.mouse.up()
-  await page.keyboard.press('f')
+  await page.keyboard.press('q')
   await capture(page, 'practice-mech-control')
   await unlocked(page)
   await page.locator('#leave-match').click()
@@ -235,6 +250,30 @@ try {
   await page.locator('#ability-slots > :nth-child(2).cooling').waitFor()
   assert.equal(await page.locator('#ammo').textContent(), '24')
   await capture(page, 'practice-ground')
+
+  await unlocked(page)
+  const cooldowns = page.getByRole('checkbox', { name: 'Ability cooldowns' })
+  assert.equal(await cooldowns.isChecked(), true)
+  await cooldowns.uncheck()
+  assert.equal(await page.locator('#ability-slots > :nth-child(2).cooling').count(), 0)
+  await page.locator('#reset-range').click()
+  assert.equal(await cooldowns.isChecked(), false)
+  await page.locator('#play').click()
+  await locked(page)
+  await page.keyboard.press('h')
+  await page.keyboard.press('1')
+  await waitText(page, '#debug-casts', '1 / 0')
+  await page.keyboard.press('1')
+  await waitText(page, '#debug-casts', '2 / 0')
+  assert.equal(await page.locator('#ability-slots > :nth-child(1).cooling').count(), 0)
+  await page.keyboard.press('h')
+  await unlocked(page)
+  await cooldowns.check()
+
+  // Give the sword drill its own stationary target. The previous shockwave can move it.
+  await page.locator('#reset-range').click()
+  await page.locator('#play').click()
+  await locked(page)
   await page.keyboard.press('h')
   await page.keyboard.down('w')
   try {
@@ -242,10 +281,10 @@ try {
       const z = document.querySelector('#debug-position')?.textContent?.split(' / ').at(2)
       return z !== undefined && Number(z) < 32.3
     })
-    await page.keyboard.press('f')
-    await waitText(page, '#hit-damage', '30', 4000)
-    await capture(page, 'melee-contact')
   } finally { await page.keyboard.up('w') }
+  await page.keyboard.press('q')
+  await waitText(page, '#hit-damage', '30')
+  await capture(page, 'melee-contact')
   await unlocked(page)
   await page.locator('#reset-range').click()
   await page.locator('#play').click()
@@ -256,7 +295,7 @@ try {
   await page.mouse.down()
   try { await page.waitForFunction(() => Number(document.querySelector('#ammo')?.textContent) < 24) }
   finally { await page.mouse.up() }
-  await page.keyboard.press('f')
+  await page.keyboard.press('q')
   await page.keyboard.press('Space')
   await page.keyboard.down('Shift')
   try {
@@ -266,12 +305,12 @@ try {
     await page.mouse.move(580, 520)
     await capture(page, 'boost-downward')
   } finally { await page.keyboard.up('Shift') }
-  await page.keyboard.down('f')
+  await page.keyboard.down('q')
   try {
     await waitText(page, '#weapon-state', 'Heavy melee charge')
     await page.waitForFunction(() => document.querySelector('#weapon-state')?.textContent === '')
     await capture(page, 'heavy-melee')
-  } finally { await page.keyboard.up('f') }
+  } finally { await page.keyboard.up('q') }
   await unlocked(page)
   await page.locator('#practice-secondary').selectOption('launcher')
   await page.locator('#practice-abilities select').nth(2).selectOption('rail')
@@ -308,6 +347,7 @@ try {
   await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent === 'Rifle')
   await unlocked(page)
   await page.locator('#leave-match').click()
+  assert.equal(await cooldowns.isVisible(), false)
   assert.deepEqual(gameRequests, [])
   page.off('request', record)
   console.log('Chromium solo FFA-to-mech results, bot spectating, both mech practice roles, range abilities and a confirmed sword hit passed offline.')
@@ -351,12 +391,12 @@ try {
   const guardPosition = vec(0, 0.018, 29)
   placeAt(browserId, guardPosition)
   placeAt(attacker.room.sessionId, plus(guardPosition, vec(facing.x * -2.15, 0, facing.z * -2.15)))
-  await page.keyboard.press('q')
+  await page.keyboard.press('f')
   await until(() => attacker.snapshot?.operators.some(actor => actor.id === browserId && actor.guarding))
   send(attacker, parryTarget.aim.yaw, 0, vec(), false, false, true)
   await until(() => [...attacker.received.values()].some(snapshot => snapshot.events.some(({ event }) =>
     event.type === 'parry' && event.source === browserId && event.attacker === attacker.room.sessionId)))
-  await until(() => attacker.snapshot?.self.recovery?.resistUntil && attacker.snapshot.self.recovery.resistUntil > attacker.snapshot.tick)
+  await until(() => attacker.snapshot?.self.defense.recovery?.resistUntil && attacker.snapshot.self.defense.recovery.resistUntil > attacker.snapshot.tick)
 
   drive = setInterval(() => {
     for (const [index, peer] of peers.entries()) {
@@ -412,10 +452,10 @@ try {
   if ((await page.locator('#stowed-weapon').textContent())?.startsWith('E · ')) {
     await page.keyboard.press('g')
     await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent === 'Rifle')
-    await until(() => !testRound.pilots.get(browserId)!.state.arsenal.secondary)
+    await until(() => !getOperator(testRound, browserId)!.weaponControl.arsenal.secondary)
     placeAt(browserId, plus(chip.position, vec(0, 0.018, 6)))
   }
-  const airborneTarget = testRound.pilots.get(browserId)!
+  const airborneTarget = getOperator(testRound, browserId)!
   airborneTarget.movement.position = vec(chip.position.x, 9, chip.position.z)
   airborneTarget.movement.velocity = vec(0, 13, -25)
   airborneTarget.movement.grounded = false
@@ -432,7 +472,7 @@ try {
   await page.keyboard.press('e')
   await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent?.startsWith('SMG'))
   await capture(page, 'purchased-smg')
-  const groundedTarget = testRound.pilots.get(browserId)!
+  const groundedTarget = getOperator(testRound, browserId)!
   resetMovement(groundedTarget.movement, vec(0, 0.018, 29))
   environmentDamage(groundedTarget, 'fall', 250)
   const repeatedDeath = await until(() => supplier.snapshot?.ffa.ranking.find(row => row.id === browserId && row.deaths === 2)

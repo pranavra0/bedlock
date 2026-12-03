@@ -136,7 +136,9 @@ export function impulseMovement(motor: MovementMotor, velocity: Vec3) {
 
 export function displacementDistance(motor: MovementMotor, direction: Vec3, range: number) {
   const shape = motor.height === motor.tuning.standingHeight ? motor.physics.standing : motor.physics.crouching
-  return sweepTerrain(motor, motorCenter(motor), direction, shape, range)?.time_of_impact ?? range
+  // Rapier can report a shallow floor collision for a tangent cast within the skin.
+  const center = motor.grounded ? plus(motorCenter(motor), vec(0, motor.tuning.collisionMargin)) : motorCenter(motor)
+  return sweepTerrain(motor, center, direction, shape, range)?.time_of_impact ?? range
 }
 
 function fullRocket(tuning: typeof pilotMovement): RocketState {

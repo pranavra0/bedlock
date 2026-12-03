@@ -171,6 +171,7 @@ try {
     const frames: (Omit<CaptureReport, 'actors' | 'events' | 'fractures'> & { collapsing: boolean; lifting: boolean; frameMs: number })[] = []
     const action: unknown[] = []
     const events: Record<string, number> = {}
+    let parryStill = -1
     for (let n = 0; n < sampleCount; n++) {
       const shot = direction(setup, name, n, latest)
       const prior = latest
@@ -186,6 +187,7 @@ try {
       if (errors.length) throw new Error(errors.join('\n'))
       latest = measured.report
       const { actors, events: frameEvents, fractures, ...frame } = latest
+      if (name === 'parry' && parryStill < 0 && frameEvents.some(event => event.type === 'parry')) parryStill = n + 1
       for (const event of frameEvents) {
         const key = event.type === 'ability' ? event.ability + '/' + event.cue : event.type
         events[key] = (events[key] ?? 0) + 1
@@ -196,6 +198,7 @@ try {
       }
       if (record && n % 2 === 0) await page.screenshot({ path: join(dir, String(n / 2).padStart(4, '0') + '.jpg'), type: 'jpeg', quality: 89 })
       if ((!inspect || record) && [12, 53, 76, 120, 168, 204, 248].includes(n)) await page.screenshot({ path: join(dir, 'still-' + n + '.png') })
+      if (n === parryStill) await page.screenshot({ path: join(dir, 'sparkle.png') })
     }
     if (errors.length) throw new Error(errors.join('\n'))
     const summary = { name, tier, look, resolution, events, action,

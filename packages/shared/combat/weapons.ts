@@ -1,20 +1,24 @@
+import { emitCombat } from './events'
+import { dashOf } from './effects'
+import { component } from '../ecs/world'
 import { stressTerrain } from './fracture'
 import { sweepStage, cut, hasClearPath, distanceToTerrain, groundPosition } from '../physics/stage'
-import { aimPose, directionOf } from './aim'
+import { chestPoint, aimPose, directionOf } from './aim'
 import { isDead, ticks, seconds, clamp, combatTuning as t } from './rules'
-import { launchProjectile } from './projectiles'
+import { launchFlight } from './projectiles'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { type Pilot, chestPoint, emitCombat } from './combatant'
-import { combatTargets, traceShot, sweepTarget, canAffect, areaTargetPoint, areaContact, strikeOrigin, targetPosition, abilityImpulse, type CombatTarget } from './hitboxes'
+import { type Pilot } from './combatant'
+import { combatTargets, traceShot, sweepTarget, canAffect, strikeOrigin, targetPosition, abilityImpulse, type CombatTarget } from './hitboxes'
 import { unit, vec, plus, scale, minus, length, dot, type Vec3, flat } from '../movement/math'
+import { detonate } from './impacts'
 import { applyDamage } from './damage'
-import { swordTuning, pilotWeapons, type SecondaryWeapon } from '../../content/weapons/pilot'
+import { swordTuning, pilotWeapons, mechRocketFlight, mechSlam, type SecondaryWeapon } from '../../content/weapons/pilot'
 import { activeSlot, loadedSlot, type PilotCombatState, switchSlot, droneMuzzle } from './pilot'
 import { parryTuning } from './recovery'
-import { guarding, propulsionScale } from './motion'
+import { guarding, propulsionScale } from './reaction'
 import type { ArenaInput, CombatInput } from './combat-input'
 import { impulseMovement } from '../movement/motor'
-import type { Dummy } from './practice'
+import type { Dummy } from './practice-targets'
 
 const mechCannonShape = new RAPIER.Ball(0.28)
 
@@ -29,7 +33,7 @@ function mechFire(entity: Pilot) {
     let closest = wall?.time_of_impact ?? 48
     for (const candidate of targets) {
       if (candidate.kind !== 'pilot' || isDead(candidate.vitals)) continue
-      const impact = sweepTarget(entity, mechCannonShape, origin, heading, candidate, closest)
+      const impact = sweepTarget(mechCannonShape, origin, heading, candidate, closest)
       if (impact === undefined || impact >= closest) continue
       closest = impact
       target = candidate
@@ -46,7 +50,7 @@ function mechFire(entity: Pilot) {
     ...(target?.kind === 'pilot' && { cannonHit: true }) })
   if (surface) stressTerrain(entity.world, point, 24)
   if (target && target.kind === 'pilot') {
-    applyDamage(entity, { source: entity.id, target: target.id, point, amount: 18, delivery: 'weapon' })
+    applyDamage(entity.world, { source: entity.id, target: target.id, point, amount: 18, delivery: 'weapon' })
   }
 }
 
@@ -54,34 +58,13 @@ export function mechRocket(entity: Pilot, from: Vec3, to: Vec3, duration: number
   if (entity.role !== 'mech' || isDead(entity.vitals)) return
   const offset = minus(to, from)
   const range = length(offset)
-  launchProjectile(entity, { kind: 'mech', id: ++entity.state.arsenal.projectileSequence, position: from, direction: unit(offset),
-    distance: 0, speed: range / duration, range: range * 2.3, radius, damage,
-    arc: { from, to, start: entity.world.tick, duration: ticks(duration) } })
+  launchFlight(entity, from, unit(offset), mechRocketFlight(range, duration, radius, damage),
+    { kind: 'mech' }, { from, to, start: entity.world.tick, duration: ticks(duration) })
 }
 
 function mechSwing(entity: Pilot, direction: Vec3) {
   const from = plus(entity.movement.position, vec(0, entity.movement.height * 0.72))
   emitCombat(entity, { type: 'melee', from, to: plus(from, scale(unit(direction), 9)), source: entity.id, heavy: true })
-}
-
-export function mechImpact(entity: Pilot, point: Vec3, radius: number, amount: number, shockwave = false, normal?: Vec3) {
-  stressTerrain(entity.world, point, amount * 2, radius)
-  emitCombat(entity, { type: 'area', point, radius, authoritative: true,
-    blast: shockwave ? 'mechSlam' : 'mechVolley', ...(normal && { normal }) })
-  for (const target of combatTargets(entity)) {
-    if (target.kind !== 'pilot') continue
-    const chest = strikeOrigin(target)
-    const contact = areaContact(entity, target, point, radius, target.role === 'mech' ? areaTargetPoint(target, point) : chest)
-    if (!contact?.strength) continue
-    const { strength: fraction, offset } = contact
-    applyDamage(entity, { source: entity.id, target: target.id, point: chest,
-      amount: amount * (shockwave ? 0.55 + fraction * 0.45 : fraction),
-      delivery: shockwave ? 'melee' : 'weapon' })
-    if (isDead(target.vitals)) continue
-    const away = unit(offset)
-    const push = shockwave ? scale(unit(plus(away, vec(0, 0.42))), 12 * fraction) : scale(away, 7)
-    abilityImpulse(target, push, shockwave && fraction > 0.25)
-  }
 }
 
 function mechTelegraph(entity: Pilot, point: Vec3, radius: number) {
@@ -94,9 +77,11 @@ export function freshMechAttacks(fireAt = 0) {
     shockwaves: [] as { at: number; point: Vec3 }[] }
 }
 
+export const mechArmament = component<ReturnType<typeof freshMechAttacks>>('mech armament')
+
 export function resolveMechCombat(entity: Pilot, input: ArenaInput, attacks: ReturnType<typeof freshMechAttacks>) {
   const { tick, terrain } = entity.world
-  const { aimRig, aim, recoil } = entity.state
+  const { aimRig, aim, recoil } = entity.look
   const { position } = entity.movement
   const armed = entity.role === 'mech' && !isDead(entity.vitals)
   attacks.heat = Math.max(0, attacks.heat - 0.4)
@@ -111,7 +96,7 @@ export function resolveMechCombat(entity: Pilot, input: ArenaInput, attacks: Ret
     const { origin, direction } = aimPose(aimRig, entity.movement, position, aim, recoil)
     const target = plus(origin, scale(direction, 24))
     const side = unit(vec(-direction.z, 0, direction.x))
-    const from = plus(chestPoint(entity), scale(side, 2.5))
+    const from = plus(chestPoint(entity.movement), scale(side, 2.5))
     for (const index of [-1, 0, 1]) {
       const point = plus(target, scale(side, index * 2.6))
       mechRocket(entity, from, point, 0.72 + (index + 1) * 0.16, 4.8, 55)
@@ -120,7 +105,7 @@ export function resolveMechCombat(entity: Pilot, input: ArenaInput, attacks: Ret
   }
   attacks.shockwaves = attacks.shockwaves.filter(({ at, point }) => {
     if (at > tick) return true
-    if (armed) mechImpact(entity, point, 9, 78, true)
+    if (armed) detonate(entity.world, entity.id, point, mechSlam)
     return false
   })
   if (input.combat.meleePressed && tick >= attacks.closeAt) {
@@ -129,7 +114,7 @@ export function resolveMechCombat(entity: Pilot, input: ArenaInput, attacks: Ret
     const offset = plus(position, scale(unit(flat(direction)), 5))
     const point = groundPosition(terrain, offset, 8) ?? offset
     if (armed) mechSwing(entity, direction)
-    mechTelegraph(entity, point, 9)
+    mechTelegraph(entity, point, mechSlam.radius)
     attacks.shockwaves.push({ at: tick + ticks(0.72), point })
   }
   if (input.movement.boost && tick >= attacks.boostAt) {
@@ -143,108 +128,108 @@ const swordShape = new RAPIER.Ball(swordTuning.sweepRadius)
 const slashAngles = Array.from({ length: 9 }, (_, index) => (index / 4 - 1) * swordTuning.halfArc)
   .map(angle => ({ sin: Math.sin(angle), cos: Math.cos(angle) }))
 
-export function currentWeapon(entity: Pilot) { return pilotWeapons[activeSlot(entity.state.arsenal).weapon] }
+export function currentWeapon(entity: Pilot) { return pilotWeapons[activeSlot(entity.weaponControl.arsenal).weapon] }
 
-export function ammoRemaining(entity: Pilot) { return activeSlot(entity.state.arsenal).ammo }
+export function ammoRemaining(entity: Pilot) { return activeSlot(entity.weaponControl.arsenal).ammo }
 
 function inGroundedSlide(entity: Pilot) {
   return entity.movement.grounded && entity.movement.sliding
 }
 
 export function hasSlideAmmo(entity: Pilot) {
-  const slot = activeSlot(entity.state.arsenal)
+  const slot = activeSlot(entity.weaponControl.arsenal)
   return inGroundedSlide(entity) && slot.ammo > 0 && !slot.reloadAt
 }
 
-export function reloadRemaining(entity: Pilot) { return seconds(activeSlot(entity.state.arsenal).reloadAt - entity.world.tick) }
+export function reloadRemaining(entity: Pilot) { return seconds(activeSlot(entity.weaponControl.arsenal).reloadAt - entity.world.tick) }
 
-export function chargingMelee(entity: Pilot) { return entity.state.meleeSince > 0 }
+export function chargingMelee(entity: Pilot) { return entity.swordControl.meleeSince > 0 }
 
 export function showingHeavyWindup(entity: Pilot) {
-  return chargingMelee(entity) && entity.world.tick - entity.state.meleeSince >= ticks(swordTuning.heavyCue)
+  return chargingMelee(entity) && entity.world.tick - entity.swordControl.meleeSince >= ticks(swordTuning.heavyCue)
 }
 
 export function weaponSpread(entity: Pilot) {
   const speed = length(flat(entity.movement.velocity))
-  const movementSpread = clamp((speed - 1) / 16, 0, 1) * (entity.state.aim.ads ? 0.004 : 0.011)
-  const base = currentWeapon(entity).spread * (entity.state.aim.ads ? 0.46 : 1)
-  return base + movementSpread + entity.state.recoil * 0.3
+  const movementSpread = clamp((speed - 1) / 16, 0, 1) * (entity.look.aim.ads ? 0.004 : 0.011)
+  const base = currentWeapon(entity).spread * (entity.look.aim.ads ? 0.46 : 1)
+  return base + movementSpread + entity.look.recoil * 0.3
 }
 
 export function equipSecondary(entity: Pilot, weapon: SecondaryWeapon) {
-  if (isDead(entity.vitals) || entity.state.arsenal.secondary) return false
-  entity.state.arsenal.secondary = loadedSlot(weapon)
+  if (isDead(entity.vitals) || entity.weaponControl.arsenal.secondary) return false
+  entity.weaponControl.arsenal.secondary = loadedSlot(weapon)
   return true
 }
 
 export function setSecondary(entity: Pilot, weapon?: SecondaryWeapon) {
-  entity.state.arsenal.secondary = weapon && loadedSlot(weapon)
-  entity.state.arsenal.active = 'primary'
+  entity.weaponControl.arsenal.secondary = weapon && loadedSlot(weapon)
+  entity.weaponControl.arsenal.active = 'primary'
 }
 
 export function prepareParry(entity: Pilot) {
   const now = entity.world.tick
-  if (now < Math.max(entity.state.guard.readyAt, entity.state.attackLockUntil) || showingHeavyWindup(entity)
-    || entity.state.swordSwing || entity.abilities.dash
+  if (now < Math.max(entity.defense.guard.readyAt, entity.defense.attackLockUntil) || showingHeavyWindup(entity)
+    || entity.swordControl.swordSwing || dashOf(entity)
     || entity.movement.rocket.plunge > 0) return
-  entity.state.meleeSince = entity.state.meleeBufferedUntil = entity.state.fireBufferedUntil = 0
-  entity.state.guard = { until: now + ticks(parryTuning.active), readyAt: now + ticks(parryTuning.cooldown),
+  entity.swordControl.meleeSince = entity.swordControl.meleeBufferedUntil = entity.weaponControl.fireBufferedUntil = 0
+  entity.defense.guard = { until: now + ticks(parryTuning.active), readyAt: now + ticks(parryTuning.cooldown),
     attackAt: now + ticks(parryTuning.whiffDuration), successTick: -1 }
 }
 
 export function canParry(entity: Pilot) {
-  return entity.role === 'pilot' && (guarding(entity) || entity.state.guard.successTick === entity.world.tick)
+  return entity.role === 'pilot' && (guarding(entity) || entity.defense.guard.successTick === entity.world.tick)
 }
 
 export function parrySuccess(entity: Pilot) {
   const now = entity.world.tick
-  if (entity.state.guard.successTick === now) return
+  if (entity.defense.guard.successTick === now) return
   // The repeat delay starts at the original press. Attack recovery starts on contact.
-  const startedAt = entity.state.guard.until - ticks(parryTuning.active)
-  entity.state.guard = { until: now, readyAt: Math.max(now, startedAt + ticks(parryTuning.repeatDelay)),
+  const startedAt = entity.defense.guard.until - ticks(parryTuning.active)
+  entity.defense.guard = { until: now, readyAt: Math.max(now, startedAt + ticks(parryTuning.repeatDelay)),
     attackAt: now + ticks(parryTuning.successRecovery), successTick: now }
 }
 
 export function attacksBlocked(entity: Pilot) {
-  return entity.world.tick < Math.max(entity.state.guard.attackAt, entity.state.attackLockUntil)
+  return entity.world.tick < Math.max(entity.defense.guard.attackAt, entity.defense.attackLockUntil)
 }
 
 export function prepareSword(entity: Pilot, input: CombatInput) {
   const m = entity.movement
   const now = entity.world.tick
-  if (entity.state.swordSwing && entity.world.tick >= entity.state.swordSwing.start
-    + ticks(entity.state.swordSwing.heavy ? swordTuning.heavyActive : swordTuning.active)) {
-    if (entity.state.swordSwing.heavy && !entity.state.swordSwing.struck.length) {
-      entity.state.attackLockUntil = entity.world.tick + ticks(swordTuning.heavyWhiff)
+  if (entity.swordControl.swordSwing && entity.world.tick >= entity.swordControl.swordSwing.start
+    + ticks(entity.swordControl.swordSwing.heavy ? swordTuning.heavyActive : swordTuning.active)) {
+    if (entity.swordControl.swordSwing.heavy && !entity.swordControl.swordSwing.struck.length) {
+      entity.defense.attackLockUntil = entity.world.tick + ticks(swordTuning.heavyWhiff)
     }
-    entity.state.swordSwing = undefined
+    entity.swordControl.swordSwing = undefined
   }
-  if (!input.melee) entity.state.meleeConsumed = false
-  if (input.meleePressed) entity.state.meleeBufferedUntil = entity.world.tick + ticks(swordTuning.buffer)
-  if (attacksBlocked(entity) || entity.abilities.dash || entity.world.tick < entity.state.meleeAt || m.rocket.plunge > 0 || m.rocket.recovery > 0) return
-  if (!entity.state.meleeSince) {
-    if (entity.state.meleeBufferedUntil < entity.world.tick && !(input.melee && !entity.state.meleeConsumed)) return
-    entity.state.meleeBufferedUntil = 0
-    entity.state.meleeSince = entity.world.tick
+  if (!input.melee) entity.swordControl.meleeConsumed = false
+  if (input.meleePressed) entity.swordControl.meleeBufferedUntil = entity.world.tick + ticks(swordTuning.buffer)
+  if (attacksBlocked(entity) || dashOf(entity) || entity.world.tick < entity.swordControl.meleeAt || m.rocket.plunge > 0 || m.rocket.recovery > 0) return
+  if (!entity.swordControl.meleeSince) {
+    if (entity.swordControl.meleeBufferedUntil < entity.world.tick && !(input.melee && !entity.swordControl.meleeConsumed)) return
+    entity.swordControl.meleeBufferedUntil = 0
+    entity.swordControl.meleeSince = entity.world.tick
   }
-  const held = now - entity.state.meleeSince
+  const held = now - entity.swordControl.meleeSince
   const heavy = input.melee || showingHeavyWindup(entity)
   if (heavy && held === ticks(swordTuning.heavyCue)) {
-    emitCombat(entity, { type: 'telegraph', from: chestPoint(entity), source: entity.id, attack: 'heavy' })
+    emitCombat(entity, { type: 'telegraph', from: chestPoint(entity.movement), source: entity.id, attack: 'heavy' })
   }
   if (heavy && held < ticks(swordTuning.heavyWindup)) return
-  const start = heavy ? now : Math.max(now, entity.state.meleeSince + ticks(swordTuning.lightWindup))
-  entity.state.meleeSince = 0
-  entity.state.meleeAt = now + ticks(swordTuning.repeat)
-  entity.state.meleeConsumed = heavy && input.melee
+  const start = heavy ? now : Math.max(now, entity.swordControl.meleeSince + ticks(swordTuning.lightWindup))
+  entity.swordControl.meleeSince = 0
+  entity.swordControl.meleeAt = now + ticks(swordTuning.repeat)
+  entity.swordControl.meleeConsumed = heavy && input.melee
   const verticalLimit = heavy ? 0.35 : m.grounded ? 0.42 : 0.92
-  const { yaw, pitch } = entity.state.aim
-  entity.state.swordSwing = { start, direction: directionOf(yaw, clamp(pitch, -verticalLimit, verticalLimit)), struck: [],
+  const { yaw, pitch } = entity.look.aim
+  entity.swordControl.swordSwing = { start, direction: directionOf(yaw, clamp(pitch, -verticalLimit, verticalLimit)), struck: [],
     ...(heavy && { heavy }) }
 }
 
 export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: PilotCombatState) {
-  const point = chestPoint(entity)
+  const point = chestPoint(entity.movement)
   const now = entity.world.tick
   const sliding = inGroundedSlide(entity)
   let slot = activeSlot(arsenal)
@@ -266,8 +251,8 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: P
   // Slashes and melee windup can overlap gunfire. A heavy lunge briefly owns
   // the attack animation, but does not pause the authoritative simulation.
 
-  if (input.fire) entity.state.fireBufferedUntil = now + ticks(0.08)
-  const firing = !attacksBlocked(entity) && entity.state.fireBufferedUntil >= now
+  if (input.fire) entity.weaponControl.fireBufferedUntil = now + ticks(0.08)
+  const firing = !attacksBlocked(entity) && entity.weaponControl.fireBufferedUntil >= now
   const weapon = pilotWeapons[slot.weapon]
   const wantsReload = input.reload || firing && slot.ammo === 0 && now >= slot.fireAt
   if (wantsReload && (!sliding || slot.ammo === 0) && slot.ammo < weapon.magazine && !slot.reloadAt) {
@@ -277,8 +262,8 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: P
   if (firing && slot.ammo > 0 && !slot.reloadAt && now >= slot.fireAt && now >= arsenal.switchUntil) {
     if (!sliding) slot.ammo--
     slot.fireAt = now + ticks(1 / weapon.rate)
-    entity.state.fireAt = slot.fireAt
-    entity.state.fireBufferedUntil = 0
+    entity.weaponControl.fireAt = slot.fireAt
+    entity.weaponControl.fireBufferedUntil = 0
     pilotFire(entity, arsenal)
     if (slot.ammo === 0 && !slot.reloadAt) {
       slot.reloadAt = now + ticks(weapon.reload)
@@ -288,9 +273,9 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: P
 }
 
 export function collectMelee(entity: Pilot) {
-  const swing = entity.state.swordSwing
+  const swing = entity.swordControl.swordSwing
   if (isDead(entity.vitals) || entity.role !== 'pilot' || !swing || entity.world.tick < swing.start) return
-  const origin = chestPoint(entity)
+  const origin = chestPoint(entity.movement)
   const reach = swing.heavy ? swordTuning.heavyReach : swordTuning.reach
   const targets = combatTargets(entity).filter(target => !isDead(target.vitals) && !swing.struck.includes(target.id)
     && length(flat(minus(targetPosition(target), origin))) <= reach + (target.kind === 'pilot' && target.role === 'mech' ? 2.6 : 0.85)
@@ -323,7 +308,7 @@ export function collectMelee(entity: Pilot) {
     const wall = sweepStage(entity.world.terrain, origin, ray, swordShape, reach)
     for (const target of targets) {
       if (contacts.has(target)) continue
-      const impact = sweepTarget(entity, swordShape, origin, ray, target, reach)
+      const impact = sweepTarget(swordShape, origin, ray, target, reach)
       if (impact === undefined || wall && impact >= wall.time_of_impact) continue
       contacts.set(target, plus(origin, scale(ray, impact)))
     }
@@ -345,7 +330,7 @@ export function resolveMelee({ entity, swing, origin, contacts }: NonNullable<Re
   for (const { target, point, guarding } of contacts) {
     if (guarding || isDead(target.vitals)) continue
     swing.struck.push(target.id)
-    applyDamage(entity, { source: entity.id, target: target.id, point,
+    applyDamage(entity.world, { source: entity.id, target: target.id, point,
       amount: swing.heavy ? swordTuning.heavyDamage : swordTuning.damage,
       delivery: 'melee', heavy: swing.heavy })
     if (isDead(target.vitals)) continue
@@ -357,12 +342,12 @@ export function resolveMelee({ entity, swing, origin, contacts }: NonNullable<Re
 
 export function deflectMelee(attacker: Pilot | Dummy, defender: Pilot, origin: Vec3, point: Vec3, heavy: boolean) {
   parrySuccess(defender)
-  const away = unit(flat(minus(origin, chestPoint(defender))))
+  const away = unit(flat(minus(origin, chestPoint(defender.movement))))
   const direction = unit(plus(away, vec(0, heavy ? 0.23 : 0.63)))
   const lockUntil = defender.world.tick + ticks(parryTuning.attackerLockout)
   if (attacker.kind === 'pilot') {
-    attacker.state.swordSwing = undefined
-    attacker.state.attackLockUntil = Math.max(attacker.state.attackLockUntil, lockUntil)
+    attacker.swordControl.swordSwing = undefined
+    attacker.defense.attackLockUntil = Math.max(attacker.defense.attackLockUntil, lockUntil)
   } else attacker.readyAt = lockUntil
   abilityImpulse(attacker, scale(direction, heavy ? parryTuning.heavyShove : parryTuning.lightLaunch), true)
   emitCombat(defender, { type: 'parry', point, source: defender.id, attacker: attacker.id, heavy, direction })
@@ -373,10 +358,10 @@ function pilotFire(entity: Pilot, arsenal: PilotCombatState) {
   const weapon = pilotWeapons[weaponId]
   const { from, direction, blocked, clearance, targets, options } = weaponLane(entity, weapon.range, false, weapon.delivery === 'hitscan')
   const spread = weaponSpread(entity)
-  entity.state.recoil = Math.min(t.recoilLimit, entity.state.recoil + weapon.recoil * (entity.state.aim.ads ? 0.68 : 1))
+  entity.look.recoil = Math.min(t.recoilLimit, entity.look.recoil + weapon.recoil * (entity.look.aim.ads ? 0.68 : 1))
   if (weapon.delivery === 'rocket') {
     const heading = blocked ? direction : spreadDirection(entity, direction, spread)
-    launchProjectile(entity, { kind: 'launcher', id: ++arsenal.projectileSequence, position: from, direction: heading, distance: 0 })
+    launchFlight(entity, from, heading, weapon.flight, { kind: 'launcher' })
     emitCombat(entity, { type: 'shot', from, to: plus(from, scale(heading, 0.7)), source: entity.id, surface: false, weapon: weaponId })
     return
   }
@@ -387,7 +372,7 @@ function pilotFire(entity: Pilot, arsenal: PilotCombatState) {
     if (!trace.target) continue
     const distance = length(minus(trace.point, from))
     const falloff = clamp((distance - weapon.falloff) / (weapon.range - weapon.falloff), 0, 1)
-    applyDamage(entity, { source: entity.id, target: trace.target.id, delivery: 'weapon',
+    applyDamage(entity.world, { source: entity.id, target: trace.target.id, delivery: 'weapon',
       amount: weapon.damage * (1 - falloff * 0.55) * (trace.headshot ? 1.35 : 1),
       headshot: trace.headshot, point: trace.point })
   }
@@ -395,8 +380,8 @@ function pilotFire(entity: Pilot, arsenal: PilotCombatState) {
 
 function weaponLane(entity: Pilot, range: number, mech: boolean, rewind = false) {
   const m = entity.movement
-  const aim = aimPose(entity.state.aimRig, m, m.position, entity.state.aim, entity.state.recoil)
-  const chest = chestPoint(entity)
+  const aim = aimPose(entity.look.aimRig, m, m.position, entity.look.aim, entity.look.recoil)
+  const chest = chestPoint(entity.movement)
   const muzzle = mech ? plus(chest, scale(unit(vec(-aim.facing.z, 0, aim.facing.x)), 2.5))
     : droneMuzzle(m.position, m.height, aim.facing)
   const barrel = minus(muzzle, chest)
@@ -411,7 +396,7 @@ function weaponLane(entity: Pilot, range: number, mech: boolean, rewind = false)
 }
 
 function spreadDirection(entity: Pilot, forward: Vec3, spread = weaponSpread(entity)) {
-  let bits = (entity.weaponSeed + Math.imul(++entity.state.shots, 0x9e3779b9)) | 0
+  let bits = (entity.weaponSeed + Math.imul(++entity.weaponControl.shots, 0x9e3779b9)) | 0
   bits ^= bits >>> 16
   bits = Math.imul(bits, 0x21f0aaad)
   bits ^= bits >>> 15

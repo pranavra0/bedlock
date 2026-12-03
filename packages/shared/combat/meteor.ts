@@ -16,7 +16,7 @@ export function meteorPlan(entity: Pilot, aim: AimInput) {
     const direction = facingOf(aim.yaw)
     return { target: position, direction, landing: { point: position, direction } }
   }
-  const { origin, direction, facing } = aimPose(entity.state.aimRig, m, position, aim, entity.state.recoil)
+  const { origin, direction, facing } = aimPose(entity.look.aimRig, m, position, aim, entity.look.recoil)
   const reach = tuning.range + length(minus(origin, position))
   const hit = rayTerrain(m, origin, direction, reach)
   const distance = hit && hit.normal.y < m.physics.walkableNormal

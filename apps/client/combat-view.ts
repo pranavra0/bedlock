@@ -1,4 +1,5 @@
-import { dummyBehavior, type Dummy } from '../../packages/shared/combat/practice'
+import { practiceMotor } from '../../packages/shared/combat/components'
+import { dummyBehavior, type Dummy } from '../../packages/shared/combat/practice-targets'
 import { isDead, seconds } from '../../packages/shared/combat/rules'
 import { swordTuning } from '../../packages/content/weapons/pilot'
 import type { Pilot } from '../../packages/shared/combat/combatant'
@@ -234,7 +235,7 @@ export class CombatView {
   private training = true
 
   constructor(scene: Scene, private arena: Pilot, ragdollWorld: RagdollWorld) {
-    this.targets = [...arena.world.dummies.values()].map(target => new DummyView(scene, target, ragdollWorld))
+    this.targets = [...arena.world.entities.values(practiceMotor)].map(target => new DummyView(scene, target, ragdollWorld))
     this.pulses = Array.from({ length: 36 }, () => new Pulse(scene))
   }
 
@@ -273,10 +274,9 @@ export class CombatView {
         if (event.melee) {
           this.pulse().hitStar(event.point, 0xe69c4f, event.heavy ? 1.35 : 0.68, event.heavy ? 0.31 : 0.18)
           if (event.heavy) this.pulse().wave(event.point, 1.15, 0xffe5b1, 0.24)
-        } else this.pulse().flash(event.point, event.headshot ? 0xffbf64 : 0xc7fff6, event.killed ? 0.28 : 0.14, 0.16)
+        } else if (!event.flightId) this.pulse().flash(event.point, event.headshot ? 0xffbf64 : 0xc7fff6, event.killed ? 0.28 : 0.14, 0.16)
         break
       case 'parry':
-        this.pulse().hitStar(event.point, 0xb9faff, event.heavy ? 1.85 : 1.34, 0.25)
         this.pulse().line(event.point, plus(event.point, scale(event.direction, 2.3)), 0xe8ffff, 0.08, 0.19)
         this.pulse().wave(event.point, 2.6, 0xb9faff, 0.24)
         break
@@ -325,7 +325,7 @@ export class CombatView {
     } else if (cue === 'impact' && radius) {
       if (ability === 'meteor' && to) this.pulse().shockwave(point, to, 0xffad69, 0.38)
     } else if (cue === 'impact') {
-      if (ability !== 'rail' && ability !== 'bankShot') this.pulse().hitStar(point, color, ability === 'kickback' ? 1.05 : 0.47, 0.18)
+      if (ability !== 'rail') this.pulse().hitStar(point, color, ability === 'kickback' ? 1.05 : 0.47, 0.18)
     } else if (ability === 'rift' && to) {
       this.pulse().line(point, to, color, 0.2, 0.18, 0.56)
       this.pulse().hitStar(point, color, 1.7, 0.32)

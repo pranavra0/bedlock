@@ -1,12 +1,14 @@
+import { markOf } from '../../packages/shared/combat/effects'
+import { practiceMotor } from '../../packages/shared/combat/components'
 import {
-  BufferAttribute, BufferGeometry, DynamicDrawUsage, IcosahedronGeometry, LineBasicMaterial, LineSegments, MathUtils,
+  BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, IcosahedronGeometry, LineBasicMaterial, LineSegments, MathUtils,
   Mesh, MeshBasicMaterial, Vector3, type Camera, type Scene, type WebGLRenderer,
 } from 'three'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
-import type { BouncePad, CastSolution, MeteorLanding, MirrorBarrier, RailCharge } from '../../packages/shared/combat/abilities'
+import type { BouncePad, CastSolution, GravityField, MeteorLanding, MirrorBarrier, RailCharge } from '../../packages/shared/combat/abilities'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import type { Pilot } from '../../packages/shared/combat/combatant'
-import { railEndpoint } from '../../packages/shared/combat/casting'
+import { chargeEndpoint } from '../../packages/shared/combat/casting'
 import { meteorOrigin } from '../../packages/shared/combat/meteor'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import type { AbilityProjectile } from '../../packages/shared/combat/projectiles'
@@ -29,11 +31,14 @@ const color = {
 }
 const inkBudget = { low: 72, medium: 112, high: 160 }
 const landingVertices = 192 * 8
+const arcPreview = new Color(0x8988cd)
+const arcAssist = new Color(0xe3d2ff)
 type Cue = Extract<CombatEvent, { type: 'ability' }>
 
 export class AbilityView {
   private readonly guide = new LineSegments(new BufferGeometry(),
-    new LineBasicMaterial({ color: 0xffffff, opacity: 0.75, transparent: true, depthWrite: false, toneMapped: false }))
+    new LineBasicMaterial({ vertexColors: true, opacity: 0.82, transparent: true, depthWrite: false, toneMapped: false }))
+  private readonly guideColor = new Color()
   private readonly endpoint = new Mesh(gem, new MeshBasicMaterial({
     color: 0xffffff, opacity: 0.65, transparent: true, depthWrite: false, toneMapped: false,
   }))
@@ -65,6 +70,7 @@ export class AbilityView {
     this.rings = new AbilityBatch(56, material, tier === 'low' ? 24 : 40)
     this.pulses = new AbilityBatch(inkBudget[tier], material)
     this.guide.geometry.setAttribute('position', new BufferAttribute(new Float32Array(1024 * 3), 3).setUsage(DynamicDrawUsage))
+    this.guide.geometry.setAttribute('color', new BufferAttribute(new Float32Array(1024 * 3), 3).setUsage(DynamicDrawUsage))
     this.guide.frustumCulled = this.footprint.frustumCulled = false
     this.footprint.geometry.setAttribute('position', this.footprintPositions)
     this.clear()
@@ -91,8 +97,9 @@ export class AbilityView {
     }
     this.drawActor(arena, local, arena.world.tick, local.rail)
     for (const actor of peers) this.drawActor(arena, actor, viewTick, priorityRail)
-    for (const target of arena.world.dummies.values()) {
-      if (!isDead(target.vitals) && target.mark) this.drawAnchor(target.position, 1.72, target.mark.at - arena.world.tick)
+    for (const target of arena.world.entities.values(practiceMotor)) {
+      const mark = markOf(target)
+      if (!isDead(target.vitals) && mark) this.drawAnchor(target.position, 1.72, mark.at - arena.world.tick)
     }
     this.finishFrame()
     this.grapple.finishFrame()
@@ -118,8 +125,8 @@ export class AbilityView {
   private drawActor(arena: Pilot, actor: PilotViewState, tick: number, priorityRail?: RailCharge) {
     this.grapple.draw(actor, tick)
     for (const projectile of actor.abilities ?? []) this.drawProjectile(projectile)
-    if (actor.pad) this.drawPad(actor.pad, tick)
-    if (actor.gravity) this.drawWell(actor.gravity.point, actor.gravity.until - tick)
+    for (const pad of actor.pads) this.drawPad(pad, tick)
+    for (const field of actor.fields) this.drawWell(field, field.until - tick)
     if (actor.mirror) this.drawMirror(actor.mirror, tick)
     if (actor.mark) this.drawAnchor(actor.position, actor.height, actor.mark.at - tick)
     if (actor.recovering && length(actor.velocity) > 5) this.drawTrail(actor)
@@ -131,6 +138,7 @@ export class AbilityView {
 
   private drawProjectile(projectile: Omit<AbilityProjectile, 'struck'>) {
     const { ability, position, direction, distance } = projectile
+    if (ability === 'arcShot') return
     const tint = pilotAbilities[ability].color
     if (ability === 'dodgeball') {
       let ball = this.balls[this.ballCount]
@@ -162,8 +170,8 @@ export class AbilityView {
       color: tint, opacity: 1, plane: effectPlane.billboard })
   }
 
-  private drawWell(point: Vec3, left: number) {
-    const { color, radius } = pilotAbilities.gravity
+  private drawWell({ point, radius, cue }: GravityField, left: number) {
+    const { color } = pilotAbilities[cue]
     const time = this.clock
     const fade = MathUtils.clamp(left / ticks(.34), 0, 1)
     const direction = this.direction.set(Math.cos(time * .8), .24, Math.sin(time * .8)).normalize()
@@ -220,7 +228,7 @@ export class AbilityView {
     const { color, radius, windup } = pilotAbilities.rail
     const locked = tick >= charge.lockAt
     const progress = MathUtils.clamp(1 - (charge.at - tick) / ticks(windup), 0, 1)
-    const distance = length(minus(railEndpoint(arena, charge.from, charge.direction).to, charge.from))
+    const distance = length(minus(chargeEndpoint(arena, charge).to, charge.from))
     if (distance < .001) return
     const center = plus(charge.from, scale(charge.direction, distance * .5))
     this.add({ shape: abilityInk.lane, point: center, axis: charge.direction, width: locked && priority ? radius : .078,
@@ -249,7 +257,8 @@ export class AbilityView {
   }
 
   private drawPad(pad: BouncePad, tick: number) {
-    const { color, radius } = pilotAbilities.bouncePad
+    const { color } = pilotAbilities[pad.cue]
+    const { radius } = pad
     const opacity = .55 + .45 * MathUtils.clamp((pad.until - tick) / ticks(.9), 0, 1)
     this.add({ shape: abilityInk.pad, point: pad.point, axis: pad.normal, width: radius, height: radius,
       color, opacity, phase: pad.until * .14 })
@@ -307,7 +316,6 @@ export class AbilityView {
         } else if (cue === 'impact') this.flash(point, tint, .74)
         break
       case 'rail':
-      case 'bankShot':
         if (cue === 'cast' || cue === 'bounce') {
           this.flash(point, tint, cue === 'bounce' ? .78 : .52)
           this.streak(point, direction, tint, cue === 'bounce' ? 1.6 : .87, .23)
@@ -507,7 +515,7 @@ export class AbilityView {
     }
     const { from, to, direction, ability, radius, blocked, reason } = solution
     const color = reason ? 0xffa197 : pilotAbilities[ability].color
-    this.guide.material.color.setHex(color)
+    this.guideColor.setHex(color)
     this.endpoint.material.color.setHex(color)
     this.endpoint.position.copy(to)
     this.endpoint.scale.setScalar(blocked || reason ? 0.2 : 0.13)
@@ -551,18 +559,20 @@ export class AbilityView {
         this.circle(to, vec(0, 0, 1), vec(0, 1), radius!)
         this.arrow(to, plus(to, scale(direction, radius! + 2.2)), 0.65)
       }
-    } else if (ability === 'bankShot') {
+    } else if (ability === 'arcShot') {
       const path = solution.path ?? []
+      let distance = 0
       for (let index = 1; index < path.length; index++) {
         const start = path[index - 1]
-        const end = path[index]
-        this.segment(start, plus(start, scale(minus(end, start), 0.7)))
+        const segment = minus(path[index], start)
+        distance += length(segment)
+        const assist = distance > (solution.assistFrom ?? Infinity)
+        this.segment(start, plus(start, scale(segment, assist ? 0.8 : 0.44)),
+          reason ? this.guideColor : assist ? arcAssist : arcPreview)
       }
-      if (solution.bouncePoint) {
-        const point = solution.bouncePoint
-        this.circle(point, vec(1), vec(0, 0, 1), radius!)
-        this.circle(point, vec(1), vec(0, 1), radius!)
-      }
+      this.endpoint.visible = Boolean(solution.normal)
+      if (solution.normal) this.endpoint.position.addScaledVector(solution.normal, 0.08)
+      this.endpoint.scale.setScalar(0.12)
     } else if (ability === 'grapple' && solution.normal) {
       const normal = new Vector3().copy(solution.normal)
       const tangent = Math.abs(normal.y) > 0.8 ? new Vector3(1, 0, 0) : new Vector3(-normal.z, 0, normal.x).normalize()
@@ -598,21 +608,27 @@ export class AbilityView {
       this.dotted(from, to)
       this.arrow(to, plus(to, scale(direction, 0.85)), 0.28)
     }
-    if (this.endpoint.visible && (blocked || reason)) {
+    if (ability !== 'arcShot' && this.endpoint.visible && (blocked || reason)) {
       this.segment(plus(to, vec(-0.24, -0.24, 0)), plus(to, vec(0.24, 0.24, 0)))
       this.segment(plus(to, vec(-0.24, 0.24, 0)), plus(to, vec(0.24, -0.24, 0)))
     }
     this.guide.geometry.setDrawRange(0, this.guideCount)
     if (this.guideCount) {
-      const positions = this.guide.geometry.attributes.position as BufferAttribute
-      positions.addUpdateRange(0, this.guideCount * 3)
-      positions.needsUpdate = true
+      for (const name of ['position', 'color']) {
+        const attribute = this.guide.geometry.attributes[name] as BufferAttribute
+        attribute.clearUpdateRanges()
+        attribute.addUpdateRange(0, this.guideCount * 3)
+        attribute.needsUpdate = true
+      }
     }
   }
 
-  private segment(from: Vec3, to: Vec3) {
-    this.guide.geometry.attributes.position.setXYZ(this.guideCount++, from.x, from.y, from.z)
-    this.guide.geometry.attributes.position.setXYZ(this.guideCount++, to.x, to.y, to.z)
+  private segment(from: Vec3, to: Vec3, tint = this.guideColor) {
+    const { position, color } = this.guide.geometry.attributes
+    position.setXYZ(this.guideCount, from.x, from.y, from.z)
+    color.setXYZ(this.guideCount++, tint.r, tint.g, tint.b)
+    position.setXYZ(this.guideCount, to.x, to.y, to.z)
+    color.setXYZ(this.guideCount++, tint.r, tint.g, tint.b)
   }
 
   private circle(center: Vec3, a: Vec3, b: Vec3, radius: number) {

@@ -1,3 +1,5 @@
+import { practiceMotor } from '../../packages/shared/combat/components'
+import { operators } from '../../packages/shared/match/world'
 import { SalvageView } from './environment/salvage-view'
 import type { CaptureFrame, CaptureReport } from './environment/capture'
 import { resetMovement } from '../../packages/shared/movement/motor'
@@ -10,7 +12,7 @@ import { isDead, clamp } from '../../packages/shared/combat/rules'
 import { pilotView } from '../../packages/shared/combat/presentation'
 import { clearBufferedInput, type Pilot } from '../../packages/shared/combat/combatant'
 import { groundPosition, stageSurface } from '../../packages/shared/physics/stage'
-import { practiceEasyCastTargets, resetRange as resetPractice, setPracticeAbility } from '../../packages/shared/combat/practice'
+import { practiceEasyCastTargets, resetRange as resetPractice, setPracticeAbility, setPracticeAbilityCooldowns } from '../../packages/shared/combat/practice'
 import { abilityRemaining, solveCast } from '../../packages/shared/combat/casting'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
@@ -29,6 +31,7 @@ import type { OperatorState, MatchSnapshot } from '../../packages/shared/match/p
 import { loadModels } from './assets/models'
 import { GameAudio } from './audio'
 import { AbilityView } from './ability-view'
+import { ArcShotView } from './arc-shot-view'
 import { loadDodgeball } from './dodgeball-view'
 import { FollowCamera } from './camera'
 import { CombatView } from './combat-view'
@@ -39,7 +42,7 @@ import { reviewView } from './environment/lookdev'
 import { makeStage } from './environment/stage'
 import { loadSpillgate } from './environment/spillway'
 import { FlightView } from './flight-view'
-import { Input, castModes } from './input'
+import { Input, castModes, meleeCode } from './input'
 import { pilotName } from './pilots'
 import { PilotView } from './pilot-view'
 import { RagdollWorld } from './character/ragdoll-world'
@@ -56,6 +59,11 @@ const message = element('pause-message')
 const search = new URL(location.href).searchParams
 
 async function start() {
+  if (search.get('lookdev') === 'arc-shot') {
+    const { startArcShotLookdev } = await import('./arc-shot-lookdev')
+    await startArcShotLookdev(canvas, search)
+    return
+  }
   if (search.get('lookdev') === 'character') {
     const { startCharacterLookdev } = await import('./character/lookdev')
     await startCharacterLookdev(canvas, search)
@@ -88,6 +96,7 @@ async function start() {
   const hud = new Hud(arena)
   const field = new FlightView(scene)
   const audio = new GameAudio()
+  const arcShots = new ArcShotView(scene, stage.tier)
   const camera = new FollowCamera()
   const explosions = new ExplosionView(scene, stage.tier, ({ kind, point, seed }) => {
     audio.explosion(kind, point, spectating?.position ?? arena.movement.position,
@@ -117,6 +126,7 @@ async function start() {
   const practiceBattle = element<HTMLButtonElement>('practice-battle')
   const practiceSide = element<HTMLSelectElement>('practice-side')
   const practiceWeapon = element<HTMLSelectElement>('practice-secondary')
+  const practiceCooldowns = element<HTMLInputElement>('practice-ability-cooldowns')
   for (const id of secondaryWeapons) practiceWeapon.add(new Option(pilotWeapons[id].name, id))
   const practiceAbilities = slotChoices('practice-abilities',
     [['Empty', ''], ...abilityIds.map(id => [pilotAbilities[id].name, id] as const)], (slot, value) => {
@@ -305,7 +315,7 @@ async function start() {
   const readyCast = () => !isDead(arena.vitals) && arena.role === 'pilot'
     && (practice || connection?.ffa?.status === 'live' || connection?.ffa?.status === 'boss')
   const updateCastContext = () => input.updateCastContext(
-    `${arena.state.revision}/${arena.role}/${readyCast()}/${connection?.ffa?.status}/${arena.abilities.slots.join('/')}`)
+    `${arena.life.revision}/${arena.role}/${readyCast()}/${connection?.ffa?.status}/${arena.abilities.slots.join('/')}`)
   const lockCandidates = (actors: readonly OperatorState[]) => [
     ...practiceEasyCastTargets(arena),
     ...actors.flatMap(actor => knockdownCandidate(actor, connection?.ffa?.status) ?? []),
@@ -331,6 +341,7 @@ async function start() {
   }
 
   function handleEvent(event: CombatEvent, now: number, phase?: EventPhase, owner?: string, tick = arena.world.tick) {
+    if (!arcShots.event(event, `${tick}/${owner ?? arena.id}/${event.type}`, now * 0.001, reducedMotion.matches, camera.view.position)) return false
     const own = phase !== 'remote'
     const sourceIsSelf = 'source' in event && (event.source === owner || event.source === 'player')
     if (phase !== 'predicted' || event.type === 'ability') {
@@ -342,7 +353,7 @@ async function start() {
     if (own && (event.type === 'death' || event.type === 'respawn')) updateCastContext()
     if (own && event.type === 'respawn') {
       deathKiller = undefined
-      input.yaw = arena.state.aim.yaw
+      input.yaw = arena.look.aim.yaw
       input.pitch = arena.spawn.pitch
       previous.copy(arena.movement.position)
       current.copy(previous)
@@ -363,6 +374,12 @@ async function start() {
     if (own) hud.event(event, input.facing(), now)
     audio.event(event, spectating?.position ?? arena.movement.position,
       spectating ? facingOf(spectating.aim.yaw) : input.facing(), phase)
+    return true
+  }
+
+  function clearArcShots() {
+    arcShots.clear()
+    audio.clearArcFlights()
   }
 
   const groundAt = (position: Vec3) => groundPosition(arena.world.terrain, position, 3.4)
@@ -371,8 +388,8 @@ async function start() {
     arena = next
     const online = Boolean(connection && !connection.isSolo)
     input.clear()
-    input.yaw = next.state.aim.yaw
-    input.pitch = next.state.aim.pitch
+    input.yaw = next.look.aim.yaw
+    input.pitch = next.look.aim.pitch
     opponents.update([], next.world.tick, camera.view.quaternion, 0, groundAt)
     field.update([], [], [], 0, 0, camera.view.quaternion)
     showRoutes = watching = entered = false
@@ -390,6 +407,7 @@ async function start() {
     ownView.hideMech()
     effects.setArena(next, next === range)
     abilityView.clear()
+    clearArcShots()
     explosions.clear()
     fractures.clearCues()
     hud.setArena(next, Boolean(connection))
@@ -403,7 +421,8 @@ async function start() {
     join.hidden = practiceButton.hidden = practiceBattle.hidden = Boolean(connection) || practice
     element('practice-side-label').hidden = Boolean(connection) || practice
     reset.hidden = element('practice-drill-control').hidden = element('practice-sparring-control').hidden = element('practice-weapon').hidden = element('practice-abilities').hidden = element('pilot-tuning').hidden = !practice
-    practiceWeapon.value = next.state.arsenal.secondary?.weapon ?? ''
+    practiceWeapon.value = next.weaponControl.arsenal.secondary?.weapon ?? ''
+    practiceCooldowns.checked = rangeWorld.abilityCooldowns
     syncPracticeAbilities()
     restart.hidden = !connection?.isSolo
     leave.hidden = !connection && !practice
@@ -456,7 +475,8 @@ async function start() {
     }))
   }
 
-  function receive(snapshot: MatchSnapshot, snapped: boolean) {
+  function receive(snapshot: MatchSnapshot, snapped: boolean, correctedFlights: readonly string[]) {
+    arcShots.reconcile(correctedFlights)
     if (snapped) previous.copy(arena.movement.position)
     else previous.add(arena.movement.position).sub(current)
     current.copy(arena.movement.position)
@@ -464,10 +484,11 @@ async function start() {
     if (round !== state.round) {
       round = state.round
       followed = undefined
-      input.yaw = arena.state.aim.yaw
-      input.pitch = arena.state.aim.pitch
+      input.yaw = arena.look.aim.yaw
+      input.pitch = arena.look.aim.pitch
       ownView.resetPose()
       abilityView.clear()
+      clearArcShots()
       explosions.clear()
       fractures.clearCues()
       field.update([], [], [], 0, 0, camera.view.quaternion)
@@ -476,8 +497,8 @@ async function start() {
     hud.score(state.ranking, snapshot.operators, arena.id, state.result?.damage)
     hud.match(state, snapshot.credits)
     if (debug.checked && state.bots) botTable(state.bots)
-    deathKiller = arena.state.killer === 'fall' ? 'Fall' : arena.state.killer === arena.id ? 'Self damage'
-      : arena.state.killer ? playerLabel(arena.state.killer) ?? 'Opponent' : undefined
+    deathKiller = arena.life.killer === 'fall' ? 'Fall' : arena.life.killer === arena.id ? 'Self damage'
+      : arena.life.killer ? playerLabel(arena.life.killer) ?? 'Opponent' : undefined
     for (const event of snapshot.progression) {
       if (event.type === 'supplyArrival' || event.type === 'supplyBreak') {
         const landed = event.type === 'supplyArrival'
@@ -509,8 +530,8 @@ async function start() {
     },
     snapshot: receive,
     event(event, phase, owner, tick) {
-      if (capture && (phase !== 'predicted' || event.type === 'ability' || event.type === 'melee')) captureEvents.push(event)
-      handleEvent(event, capture ? captureNow : performance.now(), phase, owner, tick)
+      const played = handleEvent(event, capture ? captureNow : performance.now(), phase, owner, tick)
+      if (played && capture && (phase !== 'predicted' || event.type === 'ability' || event.type === 'melee' || event.type === 'flight')) captureEvents.push(event)
     },
     closed() { exit(true) },
   }
@@ -570,9 +591,15 @@ async function start() {
     setSecondary(range, practiceWeapon.value ? practiceWeapon.value as SecondaryWeapon : undefined)
     hud.update()
   }
+  practiceCooldowns.onchange = () => {
+    if (!practice) return
+    setPracticeAbilityCooldowns(rangeWorld, practiceCooldowns.checked)
+    hud.update()
+  }
   const resetRange = () => {
     resetPractice(range)
     abilityView.clear()
+    clearArcShots()
     explosions.clear()
     for (const { event, tick } of rangeWorld.events.splice(0)) handleEvent(event, performance.now(), undefined, undefined, tick)
     hud.update()
@@ -588,7 +615,7 @@ async function start() {
   }
   const practiceSparring = element<HTMLSelectElement>('practice-sparring')
   practiceSparring.onchange = () => {
-    range.world.dummies.get('range')!.practiceBehavior = practiceSparring.value === 'sparring' ? 'sparring' : 'static'
+    range.world.entities.get('range', practiceMotor)!.practiceBehavior = practiceSparring.value === 'sparring' ? 'sparring' : 'static'
     resetRange()
   }
   restart.onclick = restartSolo
@@ -642,8 +669,7 @@ async function start() {
   const castSettingsKey = 'bedlock-casting'
   try {
     const saved = JSON.parse(localStorage.getItem(castSettingsKey) ?? '{}')
-    if (typeof saved.parry === 'string' && /^Key[A-Z]$/.test(saved.parry)) input.parryCode = saved.parry
-    if (typeof saved.cancel === 'string' && /^Key[A-Z]$/.test(saved.cancel)) input.cancelCode = saved.cancel
+    input.restoreBindings(saved.parry, saved.cancel)
     input.castModes.forEach((_, index) => {
       if (castModes.includes(saved.modes?.[index])) input.castModes[index] = saved.modes[index]
     })
@@ -751,6 +777,7 @@ async function start() {
         movement: edge ? recorded.movement : { ...recorded.movement, jump: false },
       } : { movement: input.sample(), combat: input.sampleCombat(), aim: input.sampleAim() }
       edge = false
+      arcShots.samplePreviousTick(arena.world, arena.id)
       if (connection) connection.step(command, engaged && !watching)
       else stepPilot(arena, command)
       current.copy(arena.movement.position)
@@ -768,7 +795,7 @@ async function start() {
     const target = candidates.find(player => player.id === followed) ?? candidates[0]
     followed = target?.id
     spectating = target && (remote.find(player => player.id === target.id && player.health > 0) ?? target)
-    const weapon = activeSlot(arena.state.arsenal).weapon
+    const weapon = activeSlot(arena.weaponControl.arsenal).weapon
     const aim = camera.update(rendered, arena, input, elapsed, weapon)
     if (!connection && !practice) {
       const drift = Math.sin(now * 0.00012) * 4
@@ -813,6 +840,9 @@ async function start() {
     opponents.update(remote, viewTick, camera.view.quaternion, viewElapsed, groundAt)
     wakes.update([local, ...remote], arena.id)
     abilityView.update(arena, local, remote, elapsed, viewTick)
+    const arcFlights = arcShots.update(now * 0.001, camera.view, canvas.clientHeight, reducedMotion.matches, local, remote, blend)
+    audio.updateArcFlights(arcFlights, spectating?.position ?? arena.movement.position,
+      spectating ? facingOf(spectating.aim.yaw) : input.facing())
     effects.update(elapsed, camera.view.quaternion, blend)
     explosions.update(elapsed, camera.view)
     const fieldState = connection?.ffa
@@ -856,7 +886,7 @@ async function start() {
       text(element('mech-volley'), cooldown(state.mechVolleyReady).toUpperCase())
       text(element('mech-melee'), cooldown(state.mechCloseReady).toUpperCase())
       text(element('boss-role'), arena.id === state.candidate
-        ? 'LMB cannon · RMB volley · F melee · Shift boost'
+        ? `LMB cannon · RMB volley · ${meleeCode.slice(3)} melee · Shift boost`
         : (() => {
           const target = mech && vec(mech.position.x - rendered.x, 0, mech.position.z - rendered.z)
           const degrees = target ? (Math.atan2(-target.x, -target.z) - input.yaw) * 180 / Math.PI : 0
@@ -901,7 +931,7 @@ async function start() {
         if (connection) exit(false)
         connection = MatchConnection.solo(handlers)
         connection.restart({ seed: setup.seed, bots: setup.bots, difficulty: 'Hard' }, setup.mech ? 'mech' : undefined, match => {
-          for (const pilot of match.pilots.values()) {
+          for (const pilot of operators(match)) {
             const mark = pilot.brain ? setup.seats?.[pilot.seat - 1] : setup.spawn
             if (mark) resetMovement(pilot.movement, mark)
             if (pilot.brain) continue
@@ -932,11 +962,11 @@ async function start() {
 
 start().catch(error => {
   console.error(error)
-  if (search.get('lookdev') === 'character') {
+  if (['character', 'arc-shot'].includes(search.get('lookdev') ?? '')) {
     const status = document.createElement('p')
     status.className = 'character-controls'
     status.setAttribute('role', 'alert')
-    status.textContent = 'Could not initialize character look development. Check WebGL 2 support and reload.'
+    status.textContent = 'Could not initialize look development. Check WebGL 2 support and reload.'
     canvas.parentElement!.append(status)
     return
   }

@@ -1,8 +1,7 @@
+import type { FlightDefinition } from '../weapons/projectiles'
+
 type Behavior =
-  | { kind: 'projectile'; speed: number; range: number; radius: number; damage: number; windup: number;
-      lockTime: number; maxHits: number; push: number; gravity?: number; bounceScale?: number }
-  | { kind: 'dodgeball'; radius: number; speed: number; gravity: number; duration: number; push: number;
-      restitution: number; floorBounce: number }
+  | ({ kind: 'projectile'; placement?: 'clearance'; loft?: number; windup: number; lockTime: number } & FlightDefinition)
   | { kind: 'pad'; range: number; radius: number; duration: number; reuse: number; speed: number }
   | { kind: 'mirror'; duration: number; offset: number; radius: number }
   | { kind: 'field'; range: number; radius: number; duration: number; strength: number }
@@ -20,10 +19,11 @@ export const pilotAbilities = {
   kickback: { name: 'Kickback', symbol: '◎', description: 'Blast away and recoil', color: 0xffa05e, cooldown: 5, price: 75,
     kind: 'impulse', radius: 6, halfAngle: Math.PI * 0.28, strength: 16, recoil: 12 },
   rail: { name: 'Rail', symbol: '➤', description: 'Charge a piercing lane shot', color: 0xffce59, cooldown: 4, price: 100,
-    kind: 'projectile', speed: 88, range: 42, radius: 0.45, damage: 35, windup: 0.48, lockTime: 0.16, maxHits: 3, push: 4 },
+    kind: 'projectile', speed: 88, range: 42, radius: 0.45, windup: 0.48, lockTime: 0.16,
+    pierce: { damage: 35, hits: 3, push: 4, terrainStress: 95, nearMargin: 0.65 } },
   mirror: { name: 'Mirror', symbol: '◇', description: 'Face and reflect incoming projectiles', color: 0x8bffdb, cooldown: 5, price: 65,
     kind: 'mirror', duration: 0.6, radius: 1.15, offset: 0.74 },
-  gravity: { name: 'Skyhook', symbol: '✺', description: 'Winch nearby pilots toward a suspended point', color: 0xc59aff, cooldown: 8, price: 110,
+  gravity: { name: 'Skyhook', symbol: '✺', description: 'Winch nearby bodies toward a suspended point', color: 0xc59aff, cooldown: 8, price: 110,
     kind: 'field', range: 36, radius: 10, duration: 3.2, strength: 64 },
   knockdown: { name: 'Knockdown', symbol: '⊥', description: 'Mark and force a descent', color: 0xf7e67f, cooldown: 6, price: 80,
     kind: 'easyCast', range: 18, halfAngle: Math.PI / 9, delay: 0.85, coverTime: 0.2,
@@ -32,13 +32,18 @@ export const pilotAbilities = {
     kind: 'dash', range: 13, minimum: 0.65, duration: 0.31, exitSpeed: 17 },
   bouncePad: { name: 'Courtesy Launch', symbol: '⇑', description: 'Place a pad that redirects anyone', color: 0x96ef96, cooldown: 8, price: 95,
     kind: 'pad', range: 14, radius: 1.3, duration: 12, reuse: 0.8, speed: 19 },
-  bankShot: { name: 'Bank Shot', symbol: '⤷', description: 'Arc a slug off one surface', color: 0xffad73, cooldown: 5, price: 85,
-    kind: 'projectile', speed: 25, range: 30, radius: 0.4, damage: 20, windup: 0, lockTime: 0, maxHits: 1, push: 8,
-    gravity: 17, bounceScale: 0.78 },
+  arcShot: { name: 'Arc Shot', symbol: '✦', description: 'Lob a long-range shot that nudges toward enemies near the end of its arc.',
+    color: 0x9ea5ff, cooldown: 6, price: 85,
+    kind: 'projectile', speed: 50, range: 64, radius: 0.32, windup: 0, lockTime: 0, gravity: 20, duration: 1.35,
+    loft: 5 * Math.PI / 180, reportFlight: true,
+    pierce: { damage: 26, hits: 1, push: 4, terrainStress: 24, nearMargin: 0.65, confirmedOnly: true },
+    terminalGuidance: { minimumAge: 21, lookahead: 14, corridorLength: 5, corridorRadius: 1.5,
+      turnPerTick: 11 * Math.PI / 180, turnBudget: 10 * Math.PI / 180 } },
   meteor: { name: 'Meteor', symbol: '✹', description: 'Slam the ground and send a forward shockwave. Steer airborne dives with the camera and hit harder from height', color: 0xff7968, cooldown: 6, price: 95,
     kind: 'plunge', range: 30, radius: 5, waveRange: 10, waveHalfAngle: Math.PI * 0.29, hitHeight: 3, damage: 16, damagePerMeter: 2.2, maxDamage: 60, lift: 13 },
   dodgeball: { name: 'Dodgeball', symbol: '◉', description: 'Throw a 10-meter rubber dodgeball that ricochets around the arena and launches enemies', color: 0xff5446, cooldown: 14, price: 105,
-    kind: 'dodgeball', radius: 5, speed: 29, gravity: 25, duration: 9, push: 29, restitution: 0.94, floorBounce: 9.5 },
+    kind: 'projectile', placement: 'clearance', windup: 0, lockTime: 0, radius: 5, speed: 29, gravity: 25, duration: 9, arenaBounded: true,
+    launch: { strength: 29, lift: 0.26 }, bounce: { restitution: 0.94, minimumLift: 9.5 } },
   grapple: { name: 'Grapple', symbol: '⚓', description: 'Hold to latch onto terrain and swing. Let go to carry your speed into flight', color: 0x65ddff, cooldown: 1.45, price: 90,
     kind: 'grapple', castMode: 'sustain', range: 48, minimum: 2.5, preload: 4.5, reelSpeed: 5.5, stiffness: 19, damping: 3.2, maxPull: 100 },
 } as const satisfies Record<string, Definition>
@@ -48,7 +53,7 @@ export type AbilityOfKind<Kind extends Behavior['kind']> = {
   [Id in Ability]: typeof pilotAbilities[Id]['kind'] extends Kind ? Id : never
 }[Ability]
 export const abilityIds = Object.keys(pilotAbilities) as Ability[]
-export const coreAbilityIds: readonly Ability[] = abilityIds.filter(ability => ability !== 'bankShot')
+export const coreAbilityIds: readonly Ability[] = abilityIds.filter(ability => ability !== 'arcShot')
 export const abilitySlotCount = 4
 export const isAbility = (value: unknown): value is Ability => typeof value === 'string' && Object.hasOwn(pilotAbilities, value)
 export const isAbilitySlot = (value: unknown): value is number => typeof value === 'number'

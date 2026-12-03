@@ -1,3 +1,4 @@
+import { operatorMotor } from './components'
 import { sluiceFailures, type Breakable } from '../../content/maps/failures'
 import { addStageCollider, removeStageCollider, terrainQueries, upright } from '../physics/stage'
 import { plus, vec, type Vec3 } from '../movement/math'
@@ -35,7 +36,7 @@ export function syncFractures(world: CombatWorld, next: readonly FractureState[]
   world.terrain.step()
   if (!world.mutableTerrain || !added.length) return
   // A pilot already in a landing footprint needs a valid exit before the next sweep.
-  for (const pilot of world.pilots.values()) {
+  for (const pilot of world.entities.values(operatorMotor)) {
     const m = pilot.movement
     const shape = m.height === m.tuning.standingHeight ? m.physics.standing : m.physics.crouching
     const center = motorCenter(m)

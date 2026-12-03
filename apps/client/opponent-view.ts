@@ -1,6 +1,7 @@
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import { CircleGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry, type Quaternion, type Scene, type Vector3 } from 'three'
 import type { Vec3 } from '../../packages/shared/movement/math'
+import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import type { OperatorState } from '../../packages/shared/match/protocol'
 import { pilots } from './pilots'
 import { PilotView } from './pilot-view'
@@ -37,7 +38,7 @@ class OpponentView {
 
   grappleOrigin(target: Vector3) { return this.pilot.grappleOrigin(target) }
 
-  update(operator: OperatorState, tick: number, rotation: Quaternion, elapsed: number, groundAt: (position: Vec3) => Vec3 | undefined) {
+  update(operator: OperatorState & PilotViewState, tick: number, rotation: Quaternion, elapsed: number, groundAt: (position: Vec3) => Vec3 | undefined) {
     const { position, height, health, maxHealth, role } = operator
     this.role = role
     this.pilot.update(operator, tick, elapsed, groundAt)
@@ -69,7 +70,7 @@ export class OpponentViews {
 
   grappleOrigin(id: string, target: Vector3) { return this.players.get(id)?.grappleOrigin(target) }
 
-  update(operators: readonly OperatorState[], tick: number, rotation: Quaternion, elapsed: number,
+  update(operators: readonly (OperatorState & PilotViewState)[], tick: number, rotation: Quaternion, elapsed: number,
     groundAt: (position: Vec3) => Vec3 | undefined) {
     for (const [id, view] of this.players) {
       if (operators.some(player => player.id === id)) continue

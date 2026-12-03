@@ -1,3 +1,9 @@
+import { aimTarget, guidanceTarget, transform } from '../../packages/shared/combat/components'
+import { chestPoint } from '../../packages/shared/combat/aim'
+import { restoreCombatEntities, type EntitySnapshot } from '../../packages/shared/combat/entity-snapshot'
+import { flight } from '../../packages/shared/combat/flight-components'
+import { flightViews } from '../../packages/shared/combat/projectiles'
+import { spatialView, type PilotViewState } from '../../packages/shared/combat/presentation'
 import { syncSalvage } from '../../packages/shared/combat/salvage'
 import { freshFractures, syncFractures } from '../../packages/shared/combat/fracture'
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
@@ -13,8 +19,7 @@ import { Vector3 } from 'three'
 import { sluiceBounds, sluiceSolids, sluiceSeats } from '../../packages/content/maps/sluice'
 import { FFA_ROOM, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
 import { easyCastPoint, type EasyCastTarget } from '../../packages/shared/combat/abilities'
-import type { ProjectileFlight } from '../../packages/shared/combat/projectiles'
-import { length, minus, plus, scale } from '../../packages/shared/movement/math'
+import { length, minus, plus, scale, vec } from '../../packages/shared/movement/math'
 import { TICK } from '../../packages/shared/movement/tuning'
 import {
   decodeInput,
@@ -33,7 +38,7 @@ export type EventPhase = 'predicted' | 'confirmed' | 'remote'
 
 interface Handlers {
   ready(arena: Pilot): void
-  snapshot(snapshot: MatchSnapshot, snapped: boolean): void
+  snapshot(snapshot: MatchSnapshot, snapped: boolean, correctedFlights: readonly string[]): void
   event(event: CombatEvent, phase: EventPhase, owner: string, tick: number): void
   closed(): void
 }
@@ -44,6 +49,7 @@ const predictedEvents = new Set<CombatEvent['type']>([
 
 function predicts(event: CombatEvent) {
   if (event.type === 'ability') return event.cue === 'cast' || event.cue === 'charge'
+  if (event.type === 'flight') return event.beat === 'launch' || event.beat === 'turn'
   return predictedEvents.has(event.type)
     && !(event.type === 'area' && event.authoritative)
 }
@@ -55,8 +61,9 @@ export function knockdownCandidate(actor: OperatorState, status?: FfaState['stat
 
 export class MatchConnection {
   private readonly pending: InputCommand[] = []
-  private readonly frames: Pick<MatchSnapshot, 'tick' | 'operators'>[] = []
+  private readonly frames: Pick<MatchSnapshot, 'tick' | 'operators' | 'entities'>[] = []
   private readonly remoteEvents: CombatEventRecord[] = []
+  private readonly observedOperators = new Set<string>()
   private receivedAt = 0
   private viewTick = 0
   get presentationTick() { return this.viewTick }
@@ -152,7 +159,7 @@ export class MatchConnection {
     const canStep = this.ffa?.status === 'live' || this.ffa?.status === 'boss'
     if (!this.arena || !canStep || this.local && this.local.status !== 'live' && this.local.status !== 'boss') return
     if (!isDead(this.arena.vitals)) {
-      const command = encodeInput(++this.sequence, this.operators.length > 1 ? this.viewTick : 0, input, active, this.arena.state.revision)
+      const command = encodeInput(++this.sequence, this.operators.length > 1 ? this.viewTick : 0, input, active, this.arena.life.revision)
       this.pending.push(command)
       if (this.pending.length > 120) this.pending.shift()
       if (this.local) queueInput(this.local, this.id, command)
@@ -172,7 +179,7 @@ export class MatchConnection {
 
   shop(item: ShopItem): Promise<boolean> {
     if (!this.arena || !isDead(this.arena.vitals) || this.ffa?.status !== 'live') return Promise.resolve(false)
-    const request = { id: ++this.shopSequence, ...item, revision: this.arena.state.revision }
+    const request = { id: ++this.shopSequence, ...item, revision: this.arena.life.revision }
     if (this.local && !queuePurchase(this.local, this.id, request)) return Promise.resolve(false)
     return new Promise(resolve => {
       const timeout = window.setTimeout(() => this.shops.get(request.id)?.(false), 3000)
@@ -202,7 +209,8 @@ export class MatchConnection {
       const { owner, revision, event, tick } = this.remoteEvents.shift()!
       // An impact already in the world can outlive its owner's pose revision.
       const worldImpact = event.type === 'area' && event.authoritative || event.type === 'death' && event.mech
-      if ((currentIds.get(owner) === revision || worldImpact && currentIds.has(owner)) && !(this.isSolo && this.speed > 4)) {
+      if ((event.type === 'flight' || currentIds.get(owner) === revision || worldImpact && currentIds.has(owner))
+        && !(this.isSolo && this.speed > 4)) {
         this.handlers.event(event, 'remote', owner, tick)
       }
     }
@@ -212,34 +220,25 @@ export class MatchConnection {
     }
   }
 
-  remoteOperators(): OperatorState[] {
+  remoteOperators(): (OperatorState & PilotViewState)[] {
     const next = this.frames.findIndex(frame => frame.tick > this.viewTick)
     const left = next === -1 ? this.frames.at(-1) : this.frames[next - 1]
     const right = this.frames[next]
+    const fraction = left && right ? (this.viewTick - left.tick) / (right.tick - left.tick) : 0
+    const rows = interpolateEntities(left?.entities ?? [], right?.entities, fraction)
     return this.operators.filter(live => live.id !== this.id).map(live => {
       const a = left?.operators.find(operator => operator.id === live.id)
       const b = right?.operators.find(operator => operator.id === live.id)
-      if (!a || !left) return b ?? live
-      if (!b || !right || a.revision !== b.revision || Boolean(a.health) !== Boolean(b.health)) return a
-      const fraction = (this.viewTick - left.tick) / (right.tick - left.tick)
+      const spatial = spatialView(live.id, rows)
+      if (!a) return { ...(b ?? live), ...spatial }
+      if (!b || a.revision !== b.revision || Boolean(a.health) !== Boolean(b.health)) return { ...a, ...spatial }
       const turn = b.aim.yaw - a.aim.yaw
-      const interpolate = <T extends ProjectileFlight>(projectiles?: readonly T[], next?: readonly T[]) =>
-        projectiles?.map(projectile => {
-          const moved = next?.find(candidate => candidate.id === projectile.id)
-          return moved && moved.owner === projectile.owner
-            ? { ...projectile, position: plus(projectile.position, scale(minus(moved.position, projectile.position), fraction)),
-                distance: projectile.distance + (moved.distance - projectile.distance) * fraction }
-            : projectile
-        })
       const yaw = a.aim.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * fraction
       const pitch = a.aim.pitch + (b.aim.pitch - a.aim.pitch) * fraction
       return {
-        ...a,
+        ...a, ...spatial,
         position: a.warps === b.warps ? plus(a.position, scale(minus(b.position, a.position), fraction)) : a.position,
         velocity: plus(a.velocity, scale(minus(b.velocity, a.velocity), fraction)),
-        rockets: interpolate(a.rockets, b.rockets) ?? [],
-        abilities: interpolate(a.abilities, b.abilities),
-        mechRockets: interpolate(a.mechRockets, b.mechRockets),
         aim: { ...a.aim, yaw, pitch },
       }
     })
@@ -255,7 +254,7 @@ export class MatchConnection {
     }
     this.snapshot = snapshot
     this.receivedAt = performance.now()
-    this.frames.push({ tick: snapshot.tick, operators: snapshot.operators })
+    this.frames.push({ tick: snapshot.tick, operators: snapshot.operators, entities: snapshot.entities })
     if (this.frames.length > 12) this.frames.shift()
     const starting = !this.arena
     if (!this.arena) {
@@ -263,38 +262,67 @@ export class MatchConnection {
       if (!local) return
       window.clearTimeout(this.startupTimer)
       const { spawn, yaw } = sluiceSeats[local.seat]
-      this.arena = spawnPilot(createCombatWorld(sluiceSolids, { breakable: 'replicated', arenaBounds: sluiceBounds }), spawn, {
+      this.arena = spawnPilot(createCombatWorld(sluiceSolids, { prediction: true, breakable: 'replicated', arenaBounds: sluiceBounds,
+        allowsDamage: (source, target) => this.ffa?.status !== 'boss' ||
+          (source === this.ffa.candidate) !== (target === this.ffa.candidate),
+      }), spawn, {
         id: this.id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, experimentalCombat: snapshot.ffa.experimentalAbilities,
       })
     }
-    this.arena.world.observed = snapshot.operators.filter(actor => actor.id !== this.id).map(actor => ({
-      pad: actor.pad, field: actor.gravity,
-      aimTarget: knockdownCandidate(actor, snapshot.ffa.status),
-    }))
+    const world = this.arena.world
+    for (const id of this.observedOperators) world.entities.destroy(id)
+    this.observedOperators.clear()
+    for (const actor of snapshot.operators) {
+      if (actor.id === this.id) continue
+      const id = world.entities.create(actor.id)
+      this.observedOperators.add(id)
+      world.entities.set(id, guidanceTarget, {
+        point: () => actor.role === 'mech' ? plus(actor.position, vec(0, actor.height / 2)) : chestPoint(actor),
+        eligible: tick => actor.health > 0 && tick >= (actor.spawnProtectedUntil ?? 0),
+      })
+      const candidate = knockdownCandidate(actor, snapshot.ffa.status)
+      if (candidate) world.entities.set(id, aimTarget, candidate)
+    }
     const before = this.arena.movement.position
-    const revision = this.arena.state.revision
+    const predictedTick = world.tick
+    const predictedFlights = roundChanged ? [] : flightViews(world, this.id)
+    const revision = this.arena.life.revision
     const warps = this.arena.abilities.warps
     syncFractures(this.arena.world, snapshot.fractures ?? freshFractures())
     restorePilot(this.arena, snapshot.self)
+    restoreCombatEntities(world, snapshot.entities, this.id)
     syncSalvage(this.arena.world, snapshot.tick, false)
     while (this.pending.length && this.pending[0].sequence <= snapshot.ack) this.pending.shift()
     const round = snapshot.ffa
     if ((round.status === 'live' || round.status === 'boss') && !isDead(this.arena.vitals)) {
       for (const command of this.pending) {
-        if (command.revision === this.arena.state.revision) this.predict(command, false)
+        if (command.revision === this.arena.life.revision) this.predict(command, false)
       }
     }
     const difference = minus(before, this.arena.movement.position)
-    const snapped = starting || roundChanged || revision !== this.arena.state.revision
+    const snapped = starting || roundChanged || revision !== this.arena.life.revision
       || warps !== this.arena.abilities.warps || length(difference) > 2
     if (snapped) this.correction.set(0, 0, 0)
     else this.correction.add(difference).clampLength(0, 1)
     if (starting) this.handlers.ready(this.arena)
-    this.handlers.snapshot(snapshot, snapped)
+    const correctedFlights: string[] = []
+    for (const prior of predictedFlights) {
+      const next = world.entities.get(prior.id, transform)
+      const state = world.entities.get(prior.id, flight)
+      if (!next || !state) continue
+      const travel = state.distance - prior.distance
+      const offset = minus(next.position, prior.position)
+      const changed = world.tick === predictedTick
+        ? length(offset) > 0.07
+        : travel < -0.07 || length(minus(offset, scale(prior.direction, travel))) > 0.42
+      if (changed && prior.discontinuity?.index === state.discontinuity?.index) correctedFlights.push(prior.id)
+    }
+    this.handlers.snapshot(snapshot, snapped, correctedFlights)
     for (const reply of snapshot.shop) this.shops.get(reply.id)?.(reply.ok)
     for (const entry of snapshot.events) {
       if (entry.owner !== this.id) this.remoteEvents.push(entry)
-      else if (entry.event.type === 'shot' || !predicts(entry.event) || this.arena.role === 'mech' && entry.event.type === 'melee') {
+      else if (entry.event.type === 'shot' || entry.event.type === 'flight' || !predicts(entry.event)
+        || this.arena.role === 'mech' && entry.event.type === 'melee') {
         this.handlers.event(entry.event, 'confirmed', entry.owner, entry.tick)
       }
     }
@@ -308,4 +336,19 @@ export class MatchConnection {
       if (notify && predicts(event)) this.handlers.event(event, 'predicted', this.id, tick)
     }
   }
+}
+
+function interpolateEntities(rows: readonly EntitySnapshot[], next: readonly EntitySnapshot[] | undefined, fraction: number) {
+  if (!next) return rows
+  const byId = new Map(next.map(row => [row.id, row]))
+  return rows.map(row => {
+    const to = byId.get(row.id)
+    if (!row.transform || !to?.transform || row.ownership?.credit !== to.ownership?.credit
+      || row.flight?.discontinuity?.index !== to.flight?.discontinuity?.index) return row
+    const position = plus(row.transform.position, scale(minus(to.transform.position, row.transform.position), fraction))
+    const flight = row.flight && to.flight
+      ? { ...row.flight, distance: row.flight.distance + (to.flight.distance - row.flight.distance) * fraction }
+      : row.flight
+    return { ...row, transform: { position }, flight }
+  })
 }

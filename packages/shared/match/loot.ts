@@ -1,7 +1,9 @@
+import { getOperator, operators } from './world'
 import { createVitals, healVitals, isDead, resizeVitals, type Damage, ticks, seconds } from '../combat/rules'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { vec, type Vec3, length, minus, plus } from '../movement/math'
-import type { Match, Operator } from './world'
+import { delivery, deliveries, pickup as pickupComponent, pickups, supply as supplyComponent, type Match, type Operator } from './world'
+import { health, hurtbox, lifetime, transform } from '../combat/components'
 import type { ShopRequest } from './protocol'
 import { coreAbilityIds, pilotAbilities, abilityIds } from '../../content/abilities/pilot'
 import { pilotWeapons, secondaryWeapons } from '../../content/weapons/pilot'
@@ -21,13 +23,13 @@ export const distance = (a: Vec3, b: Vec3) => length(minus(a, b))
 const groundDistance = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z)
 
 export function transact(match: Match, arena: Operator, request: ShopRequest) {
-  if (match.status !== 'live' || !isDead(arena.vitals) || arena.state.revision !== request.revision) return false
+  if (match.status !== 'live' || !isDead(arena.vitals) || arena.life.revision !== request.revision) return false
   const state = arena.progress
   if (request.ability && !match.solo?.experimentalAbilities && !coreAbilityIds.includes(request.ability)) return false
   const cost = request.weapon ? pilotWeapons[request.weapon].price : pilotAbilities[request.ability].price
   if (state.credits < cost) return false
   if (request.weapon) {
-    if (arena.state.arsenal.secondary?.weapon === request.weapon) return false
+    if (arena.weaponControl.arsenal.secondary?.weapon === request.weapon) return false
     setSecondary(arena, request.weapon)
   } else if (!equipAbility(arena, request.ability, request.slot)) return false
   state.credits -= cost
@@ -44,15 +46,15 @@ export function died(match: Match, id: string, damage: Damage) {
     else if (damage.source === match.candidate) match.mechKills++
     return
   }
-  const victim = match.pilots.get(id)!
+  const victim = getOperator(match, id)!
   const state = victim.progress
-  const killer = damage.source !== id ? match.pilots.get(damage.source)?.progress : undefined
+  const killer = damage.source !== id ? getOperator(match, damage.source)?.progress : undefined
   if (killer) {
     killer.streak++
     killer.credits += match.rules.killCredits + Math.min(match.rules.streakCap, killer.streak * match.rules.streakCredits)
       + streakPayout(match, state.streak)
     if (killer.streak === match.rules.bountyThreshold) {
-      match.notices.push({ event: { type: 'bounty', position: match.pilots.get(damage.source)!.movement.position } })
+      match.notices.push({ event: { type: 'bounty', position: getOperator(match, damage.source)!.movement.position } })
     }
   }
   state.streak = 0
@@ -80,20 +82,20 @@ export function scatter(match: Match, arena: Operator, at: Vec3, contents: LootC
     const position = groundPosition(arena.world.terrain, probe, 44)
     if (!position || !canPlace(arena.world.terrain, position, 0.1)) continue
     const id = ++match.nextId
-    match.loot.set(id, { id, position, ...contents, owner, expires: match.tick + ticks(match.rules.lootLifetime),
+    const entity = match.entities.create('pickup-' + id)
+    const pickup = match.entities.set(entity, pickupComponent, { id, position, ...contents, owner,
       lockedUntil: match.tick + ticks(match.rules.pickupGrace) })
+    match.entities.set(entity, transform, pickup)
+    match.entities.set(entity, lifetime, { until: match.tick + ticks(match.rules.lootLifetime) })
     return
   }
 }
 
 export function collectLoot(match: Match) {
-  const players = [...match.pilots.values()]
+  const players = operators(match)
   const swapped = new Set<string>()
-  for (const [id, pickup] of match.loot) {
-    if (match.tick >= pickup.expires) {
-      match.loot.delete(id)
-      continue
-    }
+  for (const pickup of pickups(match)) {
+    const id = 'pickup-' + pickup.id
     for (let index = 0; index < players.length; index++) {
       const arena = players[(match.tick + index) % players.length]
       const { currentInput } = arena
@@ -117,7 +119,7 @@ export function collectLoot(match: Match) {
         if (arena.vitals.value >= arena.vitals.max) continue
         healVitals(arena.vitals, pickup.amount)
       }
-      match.loot.delete(id)
+      match.entities.destroy(id)
       const event: ProgressEvent = pickup.kind === 'ability'
         ? { type: 'pickup', kind: 'ability', ability: pickup.ability, position: pickup.position }
         : { type: 'pickup', kind: pickup.kind, position: pickup.position }
@@ -128,46 +130,47 @@ export function collectLoot(match: Match) {
 }
 
 export function supplyStates(match: Match) {
-  return [...match.structures.values()].map(({ id, position, vitals, ground }) => ({
+  return match.entities.values(supplyComponent).map(({ id, position, vitals, ground }) => ({
     id, position, height: position.y - ground.y,
     health: vitals.value, maxHealth: vitals.max,
   }))
 }
 
 export function advanceSupplies(match: Match, tick: number) {
-  for (const supply of match.structures.values()) {
+  for (const supply of match.entities.values(supplyComponent)) {
     if (tick > supply.landAt) continue
     const height = (supply.dropHeight ?? match.rules.supplyHeight) * (supply.landAt - tick)
       / (supply.dropDuration ?? ticks(match.rules.supplyDescent))
     supply.position = plus(supply.ground, vec(0, height))
     if (tick === supply.landAt) match.notices.push({ event: { type: 'supplyArrival', position: supply.ground } })
   }
-  while (match.deliveries.length && tick >= match.deliveries[0].releaseAt + ticks(supplyFlight.departure)) {
-    match.deliveries.shift()
-  }
   const interval = Math.max(1, ticks(match.rules.supplyInterval))
   const lead = Math.min(ticks(supplyFlight.approach), Math.floor(interval / 2))
   const releaseAt = Math.max(match.supplyAt, tick + lead)
-  if (tick >= match.supplyAt - lead && releaseAt < match.endAt && match.structures.size < match.rules.supplyLimit) {
+  if (tick >= match.supplyAt - lead && releaseAt < match.endAt && match.entities.values(supplyComponent).length < match.rules.supplyLimit) {
     match.supplyAt = releaseAt + interval
     dispatchSupply(match, releaseAt, tick)
   }
 
-  for (const delivery of match.deliveries) {
+  for (const delivery of deliveries(match)) {
     if (delivery.releaseAt !== tick || supplyOverlapsPilot(match, delivery.release, 1.35, 2.2, 1.35)) continue
     const { id, release } = delivery
     const ground = delivery.ground
-    match.structures.set(id, {
-      kind: 'structure', id, shape: capsuleShape, center: capsuleCenter, position: release, vitals: createVitals(match.rules.supplyHealth),
+    match.entities.create(id)
+    const capsule = match.entities.set(id, supplyComponent, {
+      world: match, kind: 'structure', id, shape: capsuleShape, center: capsuleCenter, position: release, vitals: createVitals(match.rules.supplyHealth),
       ground, ...(Math.abs(release.y - ground.y - match.rules.supplyHeight) > 0.01 && { dropHeight: release.y - ground.y }),
       landAt: tick + ticks(match.rules.supplyDescent),
     })
+    match.entities.set(id, transform, capsule)
+    match.entities.set(id, health, capsule.vitals)
+    match.entities.set(id, hurtbox, { target: capsule, parts: () => [capsule], offset: capsuleCenter, blocksPiercing: true, scoresKill: false })
     delivery.released = true
   }
 }
 
 export function settleFieldLoot(match: Match, tick: number) {
-  for (const supply of match.structures.values()) {
+  for (const supply of match.entities.values(supplyComponent)) {
     const floor = groundPosition(match.terrain, supply.ground, 17)
     if (!floor || floor.y >= supply.ground.y - 0.5) continue
     supply.ground = floor
@@ -175,19 +178,19 @@ export function settleFieldLoot(match: Match, tick: number) {
     supply.dropDuration = Math.max(30, supply.landAt - tick)
     supply.landAt = tick + supply.dropDuration
   }
-  for (const delivery of match.deliveries) {
+  for (const delivery of deliveries(match)) {
     if (delivery.released) continue
     const floor = groundPosition(match.terrain, delivery.ground, 17)
     if (floor && floor.y < delivery.ground.y - 0.5) delivery.ground = floor
   }
-  for (const loot of match.loot.values()) {
+  for (const loot of pickups(match)) {
     const floor = groundPosition(match.terrain, loot.position, 17)
     if (floor && floor.y < loot.position.y - 0.5) loot.position = floor
   }
 }
 
 function supplyOverlapsPilot(match: Match, point: Vec3, radius: number, below: number, above: number) {
-  for (const arena of match.pilots.values()) {
+  for (const arena of operators(match)) {
     const position = arena.movement.position
     if (!isDead(arena.vitals) && groundDistance(position, point) < radius
       && position.y >= point.y - below && position.y <= point.y + above) return true
@@ -196,28 +199,32 @@ function supplyOverlapsPilot(match: Match, point: Vec3, radius: number, below: n
 }
 
 function dispatchSupply(match: Match, releaseAt: number, tick: number) {
-  const arena = match.pilots.values().next().value
+  const arena = operators(match)[0]
   if (!arena) return
   const offset = Math.floor(match.random() * sluiceSupplies.length)
   for (let index = 0; index < sluiceSupplies.length; index++) {
     const site = sluiceSupplies[(offset + index) % sluiceSupplies.length]
     const ground = groundPosition(arena.world.terrain, site, 1)
     if (!ground || supplyOverlapsPilot(match, ground, 4, 1, match.rules.supplyHeight + 2)
-      || [...match.structures.values()].some(supply => distance(supply.ground, ground) < 6)) continue
+      || match.entities.values(supplyComponent).some(supply => distance(supply.ground, ground) < 6)) continue
     const center = plus(ground, capsuleCenter)
     if (sweepStage(match.terrain, center, vec(0, 1), capsuleShape, match.rules.supplyHeight)) continue
-    match.deliveries.push({ id: 'capsule-' + ++match.nextId, ground,
+    const id = 'capsule-' + ++match.nextId
+    const flight = match.entities.create('delivery-' + id)
+    match.entities.set(flight, delivery, { id, ground,
       release: plus(ground, vec(0, match.rules.supplyHeight)), releaseAt, approach: seconds(releaseAt - tick),
       released: false })
+    match.entities.set(flight, lifetime, { until: releaseAt + ticks(supplyFlight.departure) })
     return
   }
 }
 
 export function breakSupply(match: Match, id: string, attacker: string) {
-  const supply = match.structures.get(id)
-  const player = match.pilots.get(attacker)
-  if (!supply || !player) return
-  match.structures.delete(id)
+  const supply = match.entities.get(id, supplyComponent)
+  const player = getOperator(match, attacker)
+  if (!supply) return
+  match.entities.destroy(id)
+  if (!player) return
   const { ground, position } = supply
   const { supplyChipsMin, supplyChipsMax, supplyWeaponChance, supplyHealChance, supplyHeal,
     supplyCreditsMin, supplyCreditsMax } = match.rules

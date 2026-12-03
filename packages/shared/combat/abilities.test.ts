@@ -1,14 +1,20 @@
+import { chargeOf, dashOf, markOf, landingOf, tetherOf } from './effects'
+import { pilotView } from './presentation'
+import { arcPath, clearFlights } from './flight-components'
+import { flightViews } from './projectiles'
+import { restoreCombatEntities, snapshotCombatEntities } from './entity-snapshot'
+import { operatorMotor } from './components'
 import { disposeCombatWorld, createCombatWorld, spawnPilot, stepCombat } from './world'
 import { impulseMovement, resetMovement } from '../movement/motor'
 import { abilityRemaining, equipAbility, solveCast } from './casting'
-import { aimPose } from './aim'
+import { chestPoint, aimPose } from './aim'
 import { decodeInput, encodeInput } from '../match/protocol'
 import { ammoRemaining, currentWeapon, mechRocket, setSecondary } from './weapons'
-import { chestPoint, setRole, type Pilot } from './combatant'
+import { setRole, type Pilot } from './combatant'
 import { environmentDamage } from './damage'
-import { knockedDown, propulsionScale, recovering } from './motion'
+import { knockedDown, propulsionScale, recovering } from './reaction'
 import { restorePilot, snapshotPilot } from './combat-snapshot'
-import { setPracticeAbility } from './practice'
+import { resetRange, setPracticeAbility, setPracticeAbilityCooldowns } from './practice'
 import type { ArenaInput } from './combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
@@ -39,12 +45,12 @@ function stage(solids = [floor], experimentalCombat = false, arenaBounds?: { x: 
     const spawn = { ...position, y: position.y + 0.018 }
     const arena = spawnPilot(world, spawn, { id, spawnYaw: yaw, experimentalCombat, seed: 1 })
     if (mech) setRole(arena, 'mech')
-    if (world.pilots.size === 1) arenas.push(arena)
+    if (world.entities.query(operatorMotor).length === 1) arenas.push(arena)
     return arena
   }
   const step = (controls: Record<string, Controls> = {}, count = 1) => {
     for (let index = 0; index < count; index++) {
-      const turns = [...world.pilots.values()].map(pilot => {
+      const turns = [...world.entities.values(operatorMotor)].map(pilot => {
         const input = controls[pilot.id]
         const combat = { ...idle.combat, ...input?.combat }
         const aim = { ...idle.aim, yaw: pilot.spawn.yaw, ...input?.aim }
@@ -83,6 +89,48 @@ it('keeps Kickback cooldown across slot swaps and restore, independently of gun 
   expect(a.abilities.slots[3]).toBe('kickback')
 })
 
+it('clears existing practice cooldowns and allows repeated casts until re-enabled', () => {
+  const { make, cast } = stage()
+  const pilot = make('player', vec())
+  cast(pilot, 'kickback')
+  cast(pilot, 'kickback')
+  expect(pilot.abilities.rejection?.reason).toBe('Cooldown')
+
+  setPracticeAbilityCooldowns(pilot.world, false)
+  expect(abilityRemaining(pilot, 'kickback')).toBe(0)
+  expect(pilot.abilities.rejection).toBeUndefined()
+  expect(solveCast(pilot, 'kickback').reason).toBeUndefined()
+  resetRange(pilot)
+  cast(pilot, 'kickback')
+  cast(pilot, 'kickback')
+  expect(pilot.abilities.stats.casts.kickback).toBe(2)
+  expect(abilityRemaining(pilot, 'kickback')).toBe(0)
+
+  setPracticeAbilityCooldowns(pilot.world, true)
+  expect(abilityRemaining(pilot, 'kickback')).toBe(0)
+  cast(pilot, 'kickback')
+  expect(abilityRemaining(pilot, 'kickback')).toBe(pilotAbilities.kickback.cooldown)
+  cast(pilot, 'kickback')
+  expect(pilot.abilities.rejection?.reason).toBe('Cooldown')
+})
+
+it('completes a Rail charge when the cast is retried with practice cooldowns disabled', () => {
+  const { make, step, cast } = stage()
+  const pilot = make('player', vec())
+  setPracticeAbility(pilot, 2, 'rail')
+  setPracticeAbilityCooldowns(pilot.world, false)
+  cast(pilot, 'rail')
+  const charge = chargeOf(pilot)
+  expect(charge).toBeDefined()
+  cast(pilot, 'rail')
+  expect(pilot.abilities.rejection?.reason).toBe('Action in progress')
+  expect(chargeOf(pilot)?.at).toBe(charge?.at)
+  step({}, ticks(pilotAbilities.rail.windup))
+  expect(flightViews(pilot.world)).toHaveLength(1)
+  cast(pilot, 'rail')
+  expect(pilot.abilities.stats.casts.rail).toBe(2)
+})
+
 it('laces a rocket jump into a spring swing, replays the tether, and releases at speed', () => {
   const anchorWall: StageBox = { center: vec(0, 13, -20), size: vec(30, 14, 1), tone: 'wall' }
   const server = stage([floor, anchorWall])
@@ -104,14 +152,14 @@ it('laces a rocket jump into a spring swing, replays the tether, and releases at
   const preview = solveCast(pilot, 'grapple', aim)
   expect(preview.reason).toBeUndefined()
   server.cast(pilot, 'grapple', aim)
-  expect(pilot.abilities.grapple?.point.z).toBeCloseTo(preview.to.z)
+  expect(tetherOf(pilot)?.point.z).toBeCloseTo(preview.to.z)
   expect(pilot.movement.velocity.y).toBeCloseTo(approach.y - pilot.movement.tuning.gravity * TICK)
 
   restorePilot(predicted, JSON.parse(JSON.stringify(snapshotPilot(pilot))))
   for (let sequence = 1; sequence <= 24; sequence++) {
     const input = decodeInput(encodeInput(sequence, pilot.world.tick, { ...idle, aim,
       combat: { ...idle.combat, grappleHeld: sequence < 24, grappleReleased: sequence === 24 },
-    }, true, pilot.state.revision))
+    }, true, pilot.life.revision))
     const velocity = pilot.movement.velocity
     server.step({ pilot: input })
     replay.step({ pilot: input })
@@ -121,7 +169,7 @@ it('laces a rocket jump into a spring swing, replays the tether, and releases at
       expect(length(minus(pilot.movement.velocity, coast))).toBeLessThan(0.0001)
     }
   }
-  expect(pilot.abilities.grapple).toBeUndefined()
+  expect(tetherOf(pilot)).toBeUndefined()
   expect(pilot.abilities.stats.casts.grapple).toBe(1)
   expect(pilot.movement.velocity.z).toBeLessThan(-10)
   expect(server.events()).toContainEqual(expect.objectContaining({ ability: 'grapple', cue: 'release' }))
@@ -135,8 +183,8 @@ it('pulls radially, leaves the cable slack inside its rest length, and drops a r
   const aim = { ...idle.aim, pitch: 0 }
   expect(solveCast(pilot, 'grapple', { ...aim, pitch: 1.15 }).reason).toBe('No anchor in range')
   cast(pilot, 'grapple', aim)
-  const grapple = pilot.abilities.grapple!
-  const axis = unit(minus(grapple.point, chestPoint(pilot)))
+  const grapple = tetherOf(pilot)!
+  const axis = unit(minus(grapple.point, chestPoint(pilot.movement)))
   const gravity = vec(0, -pilot.movement.tuning.gravity * TICK)
   const held = { pilot: { aim, combat: { grappleHeld: true } } }
   const before = pilot.movement.velocity = vec(14, 2, 0)
@@ -154,7 +202,7 @@ it('pulls radially, leaves the cable slack inside its rest length, and drops a r
   removeStageCollider(terrain, anchorWall)
   terrain.step()
   step(held)
-  expect(pilot.abilities.grapple).toBeUndefined()
+  expect(tetherOf(pilot)).toBeUndefined()
   expect(events().filter(event => event.type === 'ability' && event.ability === 'grapple' && event.cue === 'release')).toHaveLength(1)
 })
 
@@ -163,11 +211,11 @@ it('cuts the grapple when a wall comes between the pilot and the anchor', () => 
   const { make, step, cast } = stage([floor, anchorWall])
   const pilot = make('pilot', vec(0, 9, 0))
   cast(pilot, 'grapple')
-  expect(pilot.abilities.grapple).toBeDefined()
+  expect(tetherOf(pilot)).toBeDefined()
   addStageCollider(pilot.world.terrain, { ...wall, center: vec(0, 10, -9) })
   pilot.world.terrain.step()
   step({ pilot: { combat: { grappleHeld: true } } })
-  expect(pilot.abilities.grapple).toBeUndefined()
+  expect(tetherOf(pilot)).toBeUndefined()
 })
 
 it('sustains Grapple while held, then drops it before the next movement step', () => {
@@ -175,12 +223,12 @@ it('sustains Grapple while held, then drops it before the next movement step', (
   const pilot = make('pilot', vec())
   const aim = { ...idle.aim, pitch: -0.12 }
   cast(pilot, 'grapple', aim)
-  const point = pilot.abilities.grapple?.point
+  const point = tetherOf(pilot)?.point
   expect(point).toBeDefined()
   step({ pilot: { aim, combat: { grappleHeld: true } } }, ticks(5))
-  expect(pilot.abilities.grapple?.point).toEqual(point)
+  expect(tetherOf(pilot)?.point).toEqual(point)
   step({ pilot: { aim } })
-  expect(pilot.abilities.grapple).toBeUndefined()
+  expect(tetherOf(pilot)).toBeUndefined()
   expect(events().flatMap(event => event.type === 'ability' && event.ability === 'grapple' ? [event.cue] : []))
     .toEqual(['cast', 'release'])
 })
@@ -257,9 +305,11 @@ it('launches enemies with a giant dodgeball that survives repeated bounces and s
   step({}, 90)
   cast(caster, 'dodgeball', { pitch: -0.12 })
   const first = snapshotPilot(caster)
-  expect(first.abilities?.projectiles[0]).toMatchObject({ ability: 'dodgeball' })
-  caster.projectiles.length = 0
+  const entities = snapshotCombatEntities(caster.world)
+  expect(entities[0].flight?.style).toMatchObject({ ability: 'dodgeball' })
+  clearFlights(caster.world, caster.id)
   restorePilot(caster, first)
+  restoreCombatEntities(caster.world, JSON.parse(JSON.stringify(entities)))
   expect(snapshotPilot(caster)).toEqual(first)
   step({}, 5)
   expect(enemy.movement.velocity.z).toBeLessThan(-10)
@@ -272,9 +322,9 @@ it('launches enemies with a giant dodgeball that survives repeated bounces and s
   expect(bounces.filter(event => event.point.y < 0.2).length).toBeGreaterThan(1)
   expect(bounces.some(event => Math.abs(event.point.z + 22) < 0.1)).toBe(true)
   expect(bounces.some(event => Math.abs(event.point.z - 14) < 0.1)).toBe(true)
-  expect(caster.projectiles).toHaveLength(1)
+  expect(flightViews(caster.world, caster.id)).toHaveLength(1)
   step({}, ticks(pilotAbilities.dodgeball.duration))
-  expect(caster.projectiles).toHaveLength(0)
+  expect(flightViews(caster.world, caster.id)).toHaveLength(0)
 })
 
 it('rejects Giant Dodgeball when nearby cover leaves no space for the sphere', () => {
@@ -284,7 +334,7 @@ it('rejects Giant Dodgeball when nearby cover leaves no space for the sphere', (
   equipAbility(caster, 'dodgeball')
   cast(caster, 'dodgeball')
   expect(caster.abilities.rejection?.reason).toBe('Blocked by cover')
-  expect(caster.projectiles).toHaveLength(0)
+  expect(flightViews(caster.world, caster.id)).toHaveLength(0)
   expect(abilityRemaining(caster, 'dodgeball')).toBe(0)
 })
 
@@ -295,7 +345,7 @@ it('pulls its caster and a grounded pilot toward the well for two seconds', () =
   equipAbility(caster, 'gravity')
   step({}, 90)
   cast(caster, 'gravity', { pitch: -0.27 })
-  const field = caster.abilities.field!
+  const field = pilotView(caster).fields[0]
   expect(field.point.z).toBeLessThan(-1.5)
   expect(field.point.z).toBeGreaterThan(-14)
   step({}, 36)
@@ -303,7 +353,7 @@ it('pulls its caster and a grounded pilot toward the well for two seconds', () =
   expect(enemy.movement.position.z).toBeGreaterThan(-6.1)
   expect(Math.abs(enemy.movement.position.z + 6)).toBeGreaterThan(0.01)
   step({}, ticks(pilotAbilities.gravity.duration))
-  expect(caster.abilities.field).toBeUndefined()
+  expect(pilotView(caster).fields).toHaveLength(0)
 })
 
 it('marks a target before forcing a bounded descent, and blocks overlapping marks', () => {
@@ -316,7 +366,7 @@ it('marks a target before forcing a bounded descent, and blocks overlapping mark
   step({}, 90)
   cast(a, 'knockdown')
   expect(knockedDown(b)).toBe(false)
-  const mark = b.abilities.mark!
+  const mark = markOf(b)!
   expect(mark.source).toBe(a.id)
   cast(rival, 'knockdown')
   expect(rival.abilities.rejection?.reason).toBe('Target recovering')
@@ -351,11 +401,11 @@ it('locks Knockdown to the aim and honors the prompted enemy without retargeting
   cast(a, 'knockdown', { yaw: Math.PI })
   expect(abilityRemaining(a, 'knockdown')).toBe(0)
   cast(a, 'knockdown', undefined, offCenter.id)
-  expect(offCenter.abilities.mark?.source).toBe(a.id)
+  expect(markOf(offCenter)?.source).toBe(a.id)
   expect(knockedDown(centered)).toBe(false)
   a.abilities.readyAt.knockdown = 0
   cast(a, 'knockdown')
-  expect(centered.abilities.mark?.source).toBe(a.id)
+  expect(markOf(centered)?.source).toBe(a.id)
   expect(abilityRemaining(a, 'knockdown')).toBe(pilotAbilities.knockdown.cooldown)
 })
 
@@ -371,9 +421,9 @@ it('commits Rift on the ground even when aiming down and ends it at cover', () =
   expect(preview.direction.y).toBeCloseTo(0)
   cast(caster, 'rift', aim)
   expect(caster.movement.position.z).toBeCloseTo(0)
-  expect(caster.abilities.dash).toBeDefined()
+  expect(dashOf(caster)).toBeDefined()
   step({}, ticks(pilotAbilities.rift.duration))
-  expect(caster.abilities.dash).toBeUndefined()
+  expect(dashOf(caster)).toBeUndefined()
   expect(caster.movement.position.z).toBeCloseTo(preview.to.z, 1)
   expect(caster.abilities.warps).toBe(0)
 })
@@ -434,7 +484,7 @@ it('matches the reticle on open ground and brakes without carrying WASD or entry
   const { make, step, cast, events } = stage()
   const caster = make('caster', vec(0, 12, 0))
   const aim = { ...idle.aim, pitch: -0.68 }
-  const { origin, direction } = aimPose(caster.state.aimRig, caster.movement, caster.movement.position, aim, 0)
+  const { origin, direction } = aimPose(caster.look.aimRig, caster.movement, caster.movement.position, aim, 0)
   const hit = stageSurface(caster.world.terrain, origin, direction, 32)!
   const target = plus(origin, scale(direction, hit.timeOfImpact))
   const preview = solveCast(caster, 'meteor', aim)
@@ -443,13 +493,13 @@ it('matches the reticle on open ground and brakes without carrying WASD or entry
 
   impulseMovement(caster.movement, vec(-40, 9, -15))
   cast(caster, 'meteor', aim)
-  const landing = caster.abilities.landing!
+  const landing = landingOf(caster)!
   expect(caster.movement.velocity.x).toBeGreaterThan(-8)
   let brakeSpeed = Infinity
   while (caster.movement.rocket.plunge > 0) {
     step({ caster: { aim, movement: { wish: vec(-1), boost: true } } })
     if (caster.movement.rocket.plunge > 0) {
-      expect(caster.abilities.landing).toEqual(landing)
+      expect(landingOf(caster)).toEqual(landing)
       if (length(flat(minus(caster.movement.position, landing.point))) < 0.5) brakeSpeed = length(flat(caster.movement.velocity))
     }
   }
@@ -465,11 +515,11 @@ it('immediately corrects a Meteor dive with the camera and allows a held-jump re
   const initial = { ...idle.aim, pitch: -0.56 }
   cast(caster, 'meteor', initial)
   step({ caster: { aim: initial } }, 8)
-  const first = caster.abilities.landing!
+  const first = landingOf(caster)!
   const aim = { ...initial, yaw: -Math.PI / 2, pitch: -0.95 }
   const previous = caster.movement.position
   step({ caster: { aim, movement: { wish: vec(-1) } } })
-  const corrected = caster.abilities.landing!
+  const corrected = landingOf(caster)!
   expect(caster.movement.position.x - previous.x).toBeGreaterThan(0.2)
   expect(corrected.point.x).toBeGreaterThan(first.point.x + 4)
   expect(corrected.point.z).toBeGreaterThan(first.point.z + 5)
@@ -487,7 +537,7 @@ it('hits through the circular slam and wide forward wave once each, with cover a
   const caster = make('caster', vec(0, 8, 0))
   const aim = { ...idle.aim, pitch: -1.2 }
   cast(caster, 'meteor', aim)
-  const point = caster.abilities.landing!.point
+  const point = landingOf(caster)!.point
   const insideBoth = make('overlap', plus(point, vec(0, 0, -2)))
   const rear = make('rear', plus(point, vec(0, 0, 4.95)))
   const diagonal = make('diagonal', plus(point, vec(5.5, 0, -7)))
@@ -497,7 +547,7 @@ it('hits through the circular slam and wide forward wave once each, with cover a
   const above = make('above', plus(point, vec(0, 8, -6)))
   while (caster.movement.rocket.plunge > 0) step({ caster: { aim } })
   const hit = events().filter(event => event.type === 'hit')
-  expect(hit.map(event => event.target)).toEqual(['overlap', 'rear', 'diagonal'])
+  expect(hit.map(event => event.target)).toEqual(['diagonal', 'overlap', 'rear'])
   for (const target of [insideBoth, rear, diagonal]) {
     expect(target.vitals.value).toBe(66)
     expect(target.movement.velocity.y).toBeGreaterThan(10)
@@ -515,17 +565,17 @@ it('replays the corrected landing and impact from a serialized multiplayer snaps
   authoritative.cast(server, 'meteor', initial)
   authoritative.step({ diver: { aim: initial } }, 6)
   restorePilot(client, JSON.parse(JSON.stringify(snapshotPilot(server))))
-  expect(client.abilities.landing).toEqual(server.abilities.landing)
+  expect(JSON.stringify(landingOf(client))).toBe(JSON.stringify(landingOf(server)))
   let seq = 0
   while (server.movement.rocket.plunge > 0) {
     const encoded = encodeInput(++seq, server.world.tick, {
       ...idle, aim: { ...initial, yaw: seq < 9 ? 0.38 : -0.22, pitch: seq < 9 ? -0.91 : -1.18 },
-    }, true, server.state.revision)
+    }, true, server.life.revision)
     const input = decodeInput(JSON.parse(JSON.stringify(encoded)))
     authoritative.step({ diver: input })
     prediction.step({ diver: input })
     expect(snapshotPilot(client).movement).toEqual(snapshotPilot(server).movement)
-    expect(client.abilities.landing).toEqual(server.abilities.landing)
+    expect(JSON.stringify(landingOf(client))).toBe(JSON.stringify(landingOf(server)))
   }
   const isImpact = (event: ReturnType<typeof authoritative.events>[number]) =>
     event.type === 'ability' && event.ability === 'meteor' && event.cue === 'impact'
@@ -544,8 +594,8 @@ it('reflects a mech volley rocket and assigns the redirected shot to the defendi
   cast(pilot, 'mirror')
   step({}, 13)
   expect(events()).toContainEqual(expect.objectContaining({ type: 'ability', cue: 'reflect', source: 'pilot' }))
-  expect(mech.projectiles.filter(projectile => projectile.kind === 'mech')[0]?.owner).toBe('pilot')
-  expect(mech.projectiles.filter(projectile => projectile.kind === 'mech')[0]?.arc).toBeUndefined()
+  expect(flightViews(mech.world, mech.id).filter(projectile => projectile.kind === 'mech')[0]?.owner).toBe('pilot')
+  expect(mech.world.entities.values(arcPath)).toHaveLength(0)
   step({}, 32)
   expect(pilot.vitals.value).toBe(100)
 })
@@ -561,7 +611,7 @@ it('breaks a mark after sustained cover or caster death and gives the mech thrus
   cast(a, 'knockdown', undefined, b.id)
   resetMovement(b.movement, vec(3.2, 0.018, -8))
   step({}, ticks(pilotAbilities.knockdown.coverTime))
-  expect(b.abilities.mark).toBeUndefined()
+  expect(markOf(b)).toBeUndefined()
   a.abilities.readyAt.knockdown = 0
   cast(a, 'knockdown', undefined, mech.id)
   step({}, ticks(pilotAbilities.knockdown.delay))
@@ -574,10 +624,10 @@ it('breaks a mark after sustained cover or caster death and gives the mech thrus
   expect(a.abilities.rejection?.reason).toBe('Target recovering')
   resetMovement(b.movement, vec(-1, 0.018, -8))
   cast(a, 'knockdown', undefined, b.id)
-  expect(b.abilities.mark).toBeDefined()
+  expect(markOf(b)).toBeDefined()
   environmentDamage(a, 'fall', 100)
   step()
-  expect(b.abilities.mark).toBeUndefined()
+  expect(markOf(b)).toBeUndefined()
 })
 
 it('parries simultaneous air slashes from the front and rear and launches both attackers', () => {
@@ -592,11 +642,11 @@ it('parries simultaneous air slashes from the front and rear and launches both a
   expect(defender.vitals.value).toBe(100)
   expect(first.movement.velocity.y).toBeGreaterThan(8)
   expect(second.movement.velocity.y).toBeGreaterThan(8)
-  const expires = defender.state.guard.readyAt
+  const expires = defender.defense.guard.readyAt
   expect(expires).toBe(defender.world.tick + ticks(parryTuning.repeatDelay - swordTuning.lightWindup))
-  expect(defender.state.guard.attackAt).toBe(defender.world.tick + ticks(parryTuning.successRecovery))
+  expect(defender.defense.guard.attackAt).toBe(defender.world.tick + ticks(parryTuning.successRecovery))
   step({}, 14)
-  expect(defender.state.guard.readyAt).toBe(expires)
+  expect(defender.defense.guard.readyAt).toBe(expires)
   expect(events().filter(event => event.type === 'parry')).toHaveLength(2)
   expect(recovering(first) || recovering(second)).toBe(false)
 })
@@ -611,7 +661,7 @@ it('keeps a whiffed parry punishable after its active window', () => {
   step({ guard: { combat: { fire: true } } }, ticks(swordTuning.lightWindup))
   expect(defender.vitals.value).toBe(70)
   expect(ammoRemaining(defender)).toBe(24)
-  expect(defender.state.guard.readyAt - defender.world.tick).toBe(ticks(parryTuning.cooldown - parryTuning.active))
+  expect(defender.defense.guard.readyAt - defender.world.tick).toBe(ticks(parryTuning.cooldown - parryTuning.active))
   step({ guard: { combat: { fire: true } } }, ticks(parryTuning.whiffDuration - parryTuning.active))
   expect(ammoRemaining(defender)).toBeLessThan(24)
 })
@@ -622,11 +672,11 @@ it('stops a parried heavy from hitting on later active ticks and delays its gunf
   const b = make('b', vec(0, 0, -3.6))
   step({ a: { combat: { melee: true, meleePressed: true } } }, ticks(swordTuning.heavyWindup))
   step({ a: { combat: { melee: true, fire: true } }, b: { combat: { parryPressed: true } } })
-  expect(snapshotPilot(a).swordSwing).toBeUndefined()
+  expect(snapshotPilot(a).swordControl.swordSwing).toBeUndefined()
   expect(ammoRemaining(a)).toBe(24)
   expect(b.vitals.value).toBe(100)
   expect(events()).toContainEqual(expect.objectContaining({ type: 'parry', source: 'b', attacker: 'a', heavy: true }))
-  expect(a.state.attackLockUntil).toBe(a.world.tick + ticks(parryTuning.attackerLockout))
+  expect(a.defense.attackLockUntil).toBe(a.world.tick + ticks(parryTuning.attackerLockout))
   step({ a: { combat: { melee: true, fire: true } } }, 13)
   expect(b.vitals.value).toBe(100)
   expect(ammoRemaining(a)).toBe(24)
@@ -640,11 +690,11 @@ it('limits total displacement impulse and preserves the first recovery window ne
   const d = make('d', vec(0, 0, -2.65))
   const burst = { combat: { abilitySlot: 0 } }
   step({ a: burst, b: burst, c: burst })
-  expect(d.state.recovery.impulseUsed).toBeCloseTo(24)
-  const recoveredAt = d.state.recovery.until
+  expect(d.defense.recovery.impulseUsed).toBeCloseTo(24)
+  const recoveredAt = d.defense.recovery.until
   a.abilities.readyAt.kickback = 0
   step({ a: burst })
-  expect(d.state.recovery.until).toBe(recoveredAt)
+  expect(d.defense.recovery.until).toBe(recoveredAt)
   step({ d: { movement: { boost: true, wish: vec(1) } } }, 17)
   expect(recovering(d)).toBe(false)
   expect(d.movement.position.z).toBeGreaterThan(-3.75)
@@ -658,42 +708,41 @@ it('shares Rail terrain sweep with preview and locks the lane before firing', ()
   step({}, 60)
   for (const shoulder of [-1, 1]) {
     step({ a: { aim: { shoulder } } }, 20)
-    expect(Math.sign(a.state.aimRig.shoulder)).toBe(shoulder)
+    expect(Math.sign(a.look.aimRig.shoulder)).toBe(shoulder)
     const preview = solveCast(a, 'rail', { ...idle.aim, shoulder })
     expect(preview.blocked).toBe(true)
     expect(preview.to.z).toBeCloseTo(-3.3, 1)
   }
   cast(a, 'rail')
   step({ a: { aim: { yaw: 0.27 } } }, ticks(pilotAbilities.rail.windup - pilotAbilities.rail.lockTime))
-  const locked = a.abilities.rail!
+  const locked = chargeOf(a)!
   const direction = locked.direction
   expect(direction.x).toBeLessThan(-0.1)
   step({ a: { aim: { yaw: -0.4 } } }, 1)
-  expect(a.abilities.rail?.direction).toEqual(direction)
+  expect(chargeOf(a)?.direction).toEqual(direction)
   step({}, 20)
   expect(a.abilities.stats.terrain).toBe(1)
   expect(a.abilities.stats.misses).toBe(1)
 })
 
-it('casts Bank Shot along the previewed sweep and banks once before hitting terrain', () => {
-  const cover = { ...wall, center: vec(0, 2, -9) }
+it('casts Arc Shot along a terrain-clipped preview and confirms one world impact', () => {
+  const cover = { ...wall, center: vec(0, 2, -18) }
   const { make, step, cast, events } = stage([floor, cover])
   const caster = make('caster', vec())
-  equipAbility(caster, 'bankShot')
+  equipAbility(caster, 'arcShot')
   step({}, 60)
-  const aim = { ...idle.aim, pitch: -0.22 }
-  const preview = solveCast(caster, 'bankShot', aim)
-  expect(preview.bouncePoint).toBeDefined()
+  const aim = { ...idle.aim, pitch: -0.19 }
+  step({ caster: { aim } }, 15)
+  const preview = solveCast(caster, 'arcShot', aim)
+  expect(preview.normal).toBeDefined()
   expect(preview.path?.length).toBeGreaterThan(10)
-  cast(caster, 'bankShot', aim)
-  step({}, 120)
-  const bank = events().filter(event => event.type === 'ability' && event.ability === 'bankShot' && event.cue === 'bounce')
-  expect(bank).toHaveLength(1)
-  expect(bank[0]).toMatchObject({ point: {
-    x: expect.closeTo(preview.bouncePoint!.x, 2), y: expect.closeTo(preview.bouncePoint!.y, 2),
-    z: expect.closeTo(preview.bouncePoint!.z, 2),
-  } })
-  expect(caster.projectiles.filter(projectile => projectile.kind === 'ability')).toHaveLength(0)
+  cast(caster, 'arcShot', aim)
+  step({}, 90)
+  const beats = events().filter(event => event.type === 'flight')
+  expect(beats.map(event => event.beat)).toEqual(['launch', 'terrain'])
+  expect(beats[1].flightId).toBe(beats[0].flightId)
+  expect(length(minus(beats[1].point, preview.to))).toBeLessThan(0.04)
+  expect(flightViews(caster.world, caster.id)).toHaveLength(0)
 })
 
 it('places a visible pad on a floor, redirects a second pilot, and expires', () => {
@@ -705,7 +754,7 @@ it('places a visible pad on a floor, redirects a second pilot, and expires', () 
   cast(caster, 'bouncePad', { pitch: 0 })
   expect(caster.abilities.rejection?.reason).toBe('No placement surface')
   cast(caster, 'bouncePad', { pitch: -1.1 })
-  const pad = caster.abilities.pad!
+  const pad = pilotView(caster).pads[0]
   expect(pad.normal.y).toBeGreaterThan(0.9)
   resetMovement(rider.movement, vec(pad.point.x, 1.6, pad.point.z))
   impulseMovement(rider.movement, vec(0, -16))
@@ -713,7 +762,7 @@ it('places a visible pad on a floor, redirects a second pilot, and expires', () 
   expect(rider.movement.velocity.y).toBeGreaterThan(10)
   expect(events().filter(event => event.type === 'ability' && event.ability === 'bouncePad' && event.cue === 'bounce')).toHaveLength(1)
   step({}, ticks(pilotAbilities.bouncePad.duration))
-  expect(caster.abilities.pad).toBeUndefined()
+  expect(pilotView(caster).pads).toHaveLength(0)
 })
 
 it('commits an unobstructed aerial heavy lunge over the same distance as on the ground', () => {
@@ -736,7 +785,7 @@ it('allows one experimental rebound during a launch and keeps the pilot steerabl
   cast(caster, 'kickback')
   step({}, 5)
   expect(target.movement.velocity.z).toBeGreaterThan(6)
-  expect(target.state.recovery.canRebound).toBe(false)
+  expect(target.defense.recovery.canRebound).toBe(false)
   expect(events().filter(event => event.type === 'rebound')).toHaveLength(1)
   step({ target: { movement: { boost: true, wish: vec(1) } } }, 17)
   expect(recovering(target)).toBe(false)
