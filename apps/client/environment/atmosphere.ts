@@ -1,5 +1,5 @@
-import { BackSide, Color, Mesh, ShaderMaterial, SphereGeometry, type Camera, type Scene } from 'three'
-import { makeCloudBanks } from './clouds'
+import { BackSide, Color, Frustum, Matrix4, Mesh, ShaderMaterial, SphereGeometry, type Camera, type Scene } from 'three'
+import { makeCloudBanks, type CloudBankRange } from './clouds'
 import { atmosphereGLSL, type EnvironmentMaterials } from './materials'
 import { palette } from './palette'
 
@@ -84,7 +84,9 @@ export function addAtmosphere(scene: Scene, materials: EnvironmentMaterials) {
   }))
   // The cloud contours live on a second dome, generated from the same billows and
   // distance fields as their interior shading. Only covered pixels run this shader.
-  const clouds = new Mesh(makeCloudBanks(), new ShaderMaterial({
+  const ranges: CloudBankRange[] = []
+  const cloudGeometry = makeCloudBanks(ranges)
+  const clouds = new Mesh(cloudGeometry, [new ShaderMaterial({
     depthWrite: false, transparent: true, toneMapped: false,
     uniforms,
     vertexShader: /* glsl */ `
@@ -130,7 +132,7 @@ export function addAtmosphere(scene: Scene, materials: EnvironmentMaterials) {
         #include <colorspace_fragment>
       }
     `,
-  }))
+  })])
   sky.scale.setScalar(150)
   sky.renderOrder = 100
   sky.frustumCulled = false
@@ -138,5 +140,36 @@ export function addAtmosphere(scene: Scene, materials: EnvironmentMaterials) {
   clouds.frustumCulled = false
   sky.add(clouds)
   scene.add(sky)
-  return { update(camera: Camera) { sky.position.copy(camera.position) } }
+  const viewClip = new Matrix4()
+  const frustum = new Frustum()
+  const groups = ranges.map(() => ({ start: 0, count: 0, materialIndex: 0 }))
+  return {
+    update(camera: Camera) {
+      sky.position.copy(camera.position)
+      camera.updateWorldMatrix(true, false)
+      sky.updateWorldMatrix(true, false)
+      viewClip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(sky.matrixWorld)
+      frustum.setFromProjectionMatrix(viewClip)
+      // The shader pins the banks to the far plane. Only test the screen
+      // planes, and keep the original triangle order for translucent layers.
+      let groupCount = 0
+      let lastEnd = -1
+      for (const { start, count, bounds } of ranges) {
+        if (frustum.planes[0].distanceToPoint(bounds.center) < -bounds.radius
+          || frustum.planes[1].distanceToPoint(bounds.center) < -bounds.radius
+          || frustum.planes[2].distanceToPoint(bounds.center) < -bounds.radius
+          || frustum.planes[3].distanceToPoint(bounds.center) < -bounds.radius) continue
+        if (start === lastEnd) {
+          groups[groupCount - 1].count += count
+        } else {
+          const group = groups[groupCount]
+          group.start = start
+          group.count = count
+          cloudGeometry.groups[groupCount++] = group
+        }
+        lastEnd = start + count
+      }
+      cloudGeometry.groups.length = groupCount
+    },
+  }
 }

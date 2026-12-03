@@ -1,4 +1,4 @@
-import { BufferGeometry, Float32BufferAttribute, MathUtils } from 'three'
+import { Box3, BufferGeometry, Float32BufferAttribute, MathUtils, Sphere, Vector3 } from 'three'
 import { style } from './palette'
 
 // Centers, radii, and joins for four silhouettes drawn across the sky dome.
@@ -92,13 +92,23 @@ function frayContour(edge: number, x: number, y: number, seed: number, shape: ke
   return edge + fray * (shape === 'wisp' ? .29 : 1)
 }
 
-export function makeCloudBanks() {
+export interface CloudBankRange {
+  start: number
+  count: number
+  bounds: Sphere
+}
+
+export function makeCloudBanks(ranges?: CloudBankRange[]) {
   const positions: number[] = [], brush: number[] = [], pigment: number[] = [], indices: number[] = []
   const columns = 58, rows = 46, rowSize = columns + 1
   const gridX = Array.from({ length: rowSize }, (_, column) => MathUtils.lerp(-1.53, 1.53, column / columns))
   const gridY = Array.from({ length: rows + 1 }, (_, row) => MathUtils.lerp(-.72, 1.15, row / rows))
   const contours = new Map<keyof typeof shapes, Float64Array>()
+  const box = new Box3()
+  const point = new Vector3()
   for (const [shape, heading, elevation, width, height, seed, haze, light] of banks) {
+    const firstIndex = indices.length
+    const firstCoordinate = positions.length
     const direction = Math.sign(seed)
     const sunAcross = style.sun.direction[0] * Math.cos(heading) + style.sun.direction[2] * Math.sin(heading)
     const rimX = sunAcross * direction * .065
@@ -150,6 +160,16 @@ export function makeCloudBanks() {
           triangle(i + 1, next, next + 1)
         }
       }
+    }
+    if (ranges && indices.length > firstIndex) {
+      box.makeEmpty()
+      for (let coordinate = firstCoordinate; coordinate < positions.length; coordinate += 3) {
+        box.expandByPoint(point.fromArray(positions, coordinate))
+      }
+      const bounds = box.getBoundingSphere(new Sphere())
+      // The vertex shader can move a unit vertex by up to .013 along XZ.
+      bounds.radius += .014
+      ranges.push({ start: firstIndex, count: indices.length - firstIndex, bounds })
     }
   }
   const geometry = new BufferGeometry()
