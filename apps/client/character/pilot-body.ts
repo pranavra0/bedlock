@@ -19,6 +19,7 @@ export class PilotBody extends Group {
     // needs to revisit it only if the pose or its parent moved in the meantime.
     if (this.posed && this.parent === this.poseParent
       && (!this.parent || this.parentMatrix.equals(this.parent.matrixWorld))) return
+    this.posed = false
     super.updateMatrixWorld(force)
   }
 }
