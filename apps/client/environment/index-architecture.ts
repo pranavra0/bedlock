@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, InterleavedBuffer, InterleavedBufferAttribute } from 'three'
+import { BufferAttribute, BufferGeometry } from 'three'
 
 const stride = 11
 
@@ -58,12 +58,20 @@ export function architectureGeometry(parts: readonly ArchitecturePart[], count: 
     }
   }
 
-  const data = new InterleavedBuffer(storage.slice(0, vertices * stride), stride)
   const geometry = new BufferGeometry()
-  geometry.setAttribute('position', new InterleavedBufferAttribute(data, 3, 0))
-  geometry.setAttribute('normal', new InterleavedBufferAttribute(data, 3, 3))
-  geometry.setAttribute('color', new InterleavedBufferAttribute(data, 3, 6))
-  geometry.setAttribute('finishStyle', new InterleavedBufferAttribute(data, 2, 9))
+  // BufferAttribute uses sequential IDs. InterleavedBuffer creates UUIDs
+  // from Math.random, which would shift the game's presentation draws.
+  for (const [name, offset, size] of [
+    ['position', 0, 3], ['color', 6, 3], ['finishStyle', 9, 2], ['normal', 3, 3],
+  ] as const) {
+    const values = new Uint32Array(vertices * size)
+    for (let index = 0; index < vertices; index++) {
+      for (let component = 0; component < size; component++) {
+        values[index * size + component] = packed[index * stride + offset + component]
+      }
+    }
+    geometry.setAttribute(name, new BufferAttribute(new Float32Array(values.buffer), size))
+  }
   geometry.setIndex(new BufferAttribute(indices, 1))
   return geometry
 }

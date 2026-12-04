@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { Group, InterleavedBufferAttribute, Mesh } from 'three'
+import { Group, Mesh } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { EnvironmentKit } from '../../apps/client/environment/kit'
 import { EnvironmentMaterials } from '../../apps/client/environment/materials'
@@ -46,25 +46,25 @@ try {
     const candidate = current[index].geometry
     const indices = candidate.index!.array
     let originalBytes = 0
+    let newBytes = indices.byteLength
     for (const name of Object.keys(geometry.attributes)) {
       const before = geometry.getAttribute(name)
       const after = candidate.getAttribute(name)
-      assert.ok(after instanceof InterleavedBufferAttribute)
       assert.equal(before.count, indices.length)
-      const words = new Uint32Array(after.data.array.buffer)
+      const words = new Uint32Array(after.array.buffer, after.array.byteOffset, after.array.length)
       const expanded = new Uint32Array(before.array.length)
       for (const [corner, vertex] of indices.entries()) {
         for (let component = 0; component < before.itemSize; component++) {
-          expanded[corner * before.itemSize + component] = words[vertex * after.data.stride + after.offset + component]
+          expanded[corner * before.itemSize + component] = words[vertex * after.itemSize + component]
         }
       }
       assert.deepEqual(new Uint8Array(expanded.buffer),
         new Uint8Array(before.array.buffer, before.array.byteOffset, before.array.byteLength))
       originalBytes += before.array.byteLength
+      newBytes += after.array.byteLength
     }
-    const packed = candidate.getAttribute('position') as InterleavedBufferAttribute
     console.log(JSON.stringify({ name: old[index].name, originalVertices: geometry.getAttribute('position').count,
-      newVertices: packed.count, originalBytes, newBytes: packed.data.array.byteLength + indices.byteLength }))
+      newVertices: candidate.getAttribute('position').count, originalBytes, newBytes }))
   }
   const samples = { reference: [] as number[], indexed: [] as number[] }
   const assembly = { reference: [] as number[], indexed: [] as number[] }
