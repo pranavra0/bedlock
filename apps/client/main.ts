@@ -51,7 +51,7 @@ import { pilotName } from './pilots'
 import { PilotView } from './pilot-view'
 import { RagdollWorld } from './character/ragdoll-world'
 import { OpponentViews } from './opponent-view'
-import { knockdownCandidate, MatchConnection, type EventPhase } from './connection'
+import { knockdownCandidate, MatchConnection, type EventPhase, type PresentedMatch } from './connection'
 import { botTable, DeathShop, element, Hud, slotChoices, text } from './ui'
 import './style.css'
 
@@ -481,7 +481,7 @@ async function start() {
     }))
   }
 
-  function receive(snapshot: MatchSnapshot, snapped: boolean, correctedFlights: readonly string[]) {
+  function receive(snapshot: PresentedMatch, snapped: boolean, correctedFlights: readonly string[]) {
     arcShots.reconcile(correctedFlights)
     if (snapped) previous.copy(arena.movement.position)
     else previous.add(arena.movement.position).sub(current)

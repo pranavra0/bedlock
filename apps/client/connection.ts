@@ -1,6 +1,6 @@
 import { aimTarget, guidanceTarget, transform } from '../../packages/shared/combat/components'
 import { chestPoint } from '../../packages/shared/combat/aim'
-import { restoreCombatEntities, type EntitySnapshot } from '../../packages/shared/combat/entity-snapshot'
+import { installCombatEntities } from '../../packages/shared/combat/entity-snapshot'
 import { flight } from '../../packages/shared/combat/flight-components'
 import { flightViews } from '../../packages/shared/combat/projectiles'
 import { spatialView, type PilotViewState } from '../../packages/shared/combat/presentation'
@@ -16,6 +16,7 @@ import { restorePilot } from '../../packages/shared/combat/combat-snapshot'
 import type { ArenaInput, CombatEvent, CombatEventRecord } from '../../packages/shared/combat/combat-input'
 import type { Room } from '@colyseus/sdk'
 import { Vector3 } from 'three'
+import { captureEntityPresentation, interpolateEntities } from './entity-presentation'
 import { sluiceBounds, createSluiceStage, sluiceSeats } from '../../packages/content/maps/sluice'
 import { FFA_ROOM, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
 import { easyCastPoint, type EasyCastTarget } from '../../packages/shared/combat/abilities'
@@ -36,9 +37,15 @@ import {
 
 export type EventPhase = 'predicted' | 'confirmed' | 'remote'
 
+export type PresentedMatch = Pick<MatchSnapshot, 'tick' | 'operators' | 'ffa' | 'credits' | 'progression'>
+
+interface InterpolationFrame extends Pick<MatchSnapshot, 'tick' | 'operators'> {
+  entities: ReturnType<typeof captureEntityPresentation>
+}
+
 interface Handlers {
   ready(arena: Pilot): void
-  snapshot(snapshot: MatchSnapshot, snapped: boolean, correctedFlights: readonly string[]): void
+  snapshot(snapshot: PresentedMatch, snapped: boolean, correctedFlights: readonly string[]): void
   event(event: CombatEvent, phase: EventPhase, owner: string, tick: number): void
   closed(): void
 }
@@ -61,7 +68,7 @@ export function knockdownCandidate(actor: OperatorState, status?: FfaState['stat
 
 export class MatchConnection {
   private readonly pending: InputCommand[] = []
-  private readonly frames: Pick<MatchSnapshot, 'tick' | 'operators' | 'entities'>[] = []
+  private readonly frames: InterpolationFrame[] = []
   private readonly remoteEvents: CombatEventRecord[] = []
   private readonly observedOperators = new Set<string>()
   private receivedAt = 0
@@ -79,7 +86,7 @@ export class MatchConnection {
   private readonly correction = new Vector3()
   arena?: Pilot
   rtt?: number
-  private snapshot?: MatchSnapshot
+  private snapshot?: PresentedMatch
   get operators() { return this.snapshot?.operators ?? [] }
   get ffa() { return this.snapshot?.ffa }
   get credits() { return this.snapshot?.credits ?? 0 }
@@ -226,10 +233,10 @@ export class MatchConnection {
     const left = next === -1 ? this.frames.at(-1) : this.frames[next - 1]
     const right = this.frames[next]
     const fraction = left && right ? (this.viewTick - left.tick) / (right.tick - left.tick) : 0
-    const rows = interpolateEntities(left?.entities ?? [], right?.entities, fraction)
     return this.operators.filter(live => live.id !== this.id).map(live => {
       const a = left?.operators.find(operator => operator.id === live.id)
       const b = right?.operators.find(operator => operator.id === live.id)
+      const rows = interpolateEntities(left?.entities.byOwner.get(live.id) ?? [], right?.entities.byId, fraction)
       const spatial = spatialView(live.id, rows)
       if (!a) return { ...(b ?? live), ...spatial }
       if (!b || a.revision !== b.revision || Boolean(a.health) !== Boolean(b.health)) return { ...a, ...spatial }
@@ -253,9 +260,10 @@ export class MatchConnection {
       this.pending.length = this.remoteEvents.length = this.frames.length = 0
       this.viewTick = 0
     }
-    this.snapshot = snapshot
+    const { tick, operators, ffa, credits, progression } = snapshot
+    const presentation = this.snapshot = { tick, operators, ffa, credits, progression }
     this.receivedAt = this.now()
-    this.frames.push({ tick: snapshot.tick, operators: snapshot.operators, entities: snapshot.entities })
+    this.frames.push({ tick, operators, entities: captureEntityPresentation(snapshot.entities) })
     if (this.frames.length > 12) this.frames.shift()
     const starting = !this.arena
     if (!this.arena) {
@@ -291,7 +299,7 @@ export class MatchConnection {
     const warps = this.arena.abilities.warps
     syncFractures(this.arena.world, snapshot.fractures ?? freshFractures())
     restorePilot(this.arena, snapshot.self)
-    restoreCombatEntities(world, snapshot.entities, this.id)
+    installCombatEntities(world, snapshot.entities, this.id)
     syncSalvage(this.arena.world, snapshot.tick, false)
     while (this.pending.length && this.pending[0].sequence <= snapshot.ack) this.pending.shift()
     const round = snapshot.ffa
@@ -318,7 +326,7 @@ export class MatchConnection {
         : travel < -0.07 || length(minus(offset, scale(prior.direction, travel))) > 0.42
       if (changed && prior.discontinuity?.index === state.discontinuity?.index) correctedFlights.push(prior.id)
     }
-    this.handlers.snapshot(snapshot, snapped, correctedFlights)
+    this.handlers.snapshot(presentation, snapped, correctedFlights)
     for (const reply of snapshot.shop) this.shops.get(reply.id)?.(reply.ok)
     for (const entry of snapshot.events) {
       if (entry.owner !== this.id) this.remoteEvents.push(entry)
@@ -337,19 +345,4 @@ export class MatchConnection {
       if (notify && predicts(event)) this.handlers.event(event, 'predicted', this.id, tick)
     }
   }
-}
-
-function interpolateEntities(rows: readonly EntitySnapshot[], next: readonly EntitySnapshot[] | undefined, fraction: number) {
-  if (!next) return rows
-  const byId = new Map(next.map(row => [row.id, row]))
-  return rows.map(row => {
-    const to = byId.get(row.id)
-    if (!row.transform || !to?.transform || row.ownership?.credit !== to.ownership?.credit
-      || row.flight?.discontinuity?.index !== to.flight?.discontinuity?.index) return row
-    const position = plus(row.transform.position, scale(minus(to.transform.position, row.transform.position), fraction))
-    const flight = row.flight && to.flight
-      ? { ...row.flight, distance: row.flight.distance + (to.flight.distance - row.flight.distance) * fraction }
-      : row.flight
-    return { ...row, transform: { position }, flight }
-  })
 }

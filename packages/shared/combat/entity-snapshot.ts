@@ -64,9 +64,14 @@ export function snapshotCombatEntities(world: CombatWorld): EntitySnapshot[] {
 }
 
 export function restoreCombatEntities(world: CombatWorld, snapshot: readonly EntitySnapshot[], predictor?: Entity) {
+  installCombatEntities(world, structuredClone(snapshot), predictor)
+}
+
+/** Installs the rows by reference. Callers give ownership of the mutable components to the world. */
+export function installCombatEntities(world: CombatWorld, rows: readonly EntitySnapshot[], predictor?: Entity) {
   const { entities } = world
   for (const [id] of replicatedEntities(world)) entities.destroy(id)
-  for (const row of structuredClone(snapshot)) {
+  for (const row of rows) {
     // The local attachment follows the replayed motor and aim.
     if (row.attachedTo !== undefined && entities.get(row.attachedTo, operatorMotor)) continue
     entities.create(row.id)
