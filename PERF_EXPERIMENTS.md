@@ -71,3 +71,41 @@ The build emits Brotli sidecars for compressible JavaScript, stylesheets, Wasm a
 - In the eight-seat capacity fixture on `c01aff0`, the CPU profile attributed 609 ms of 2,279 ms in `stepMatch` to the character-controller call and 636 ms to shape sweeps. Startup stage construction and snapshot capture were sampled separately.
 - The room fixture showed 20,136 provable camera misses in 23,604 sweeps. Querying the Rapier broad phase as an extra test per sweep did not consistently raise capacity. A temporary 4 × 1 × 4 m cell cache bypassed 16,863 of 29,211 ball and capsule casts and 9,432 of 20,616 controller calls across three 900-tick matches plus warmups. The aggregate swept-box probe checked every bypass against Rapier. The warmed paired capacity median rose about 10%, with the prototype invalidating after world steps and using a separate wrapper for the solver. The experiment leaves the production controller unchanged.
 - Sharing pre-encoded MessagePack fields reproduced the existing Colyseus bytes in an eight-recipient fixture. Concatenating per-recipient envelopes did not show a repeatable CPU gain. The live campaign keeps the negotiated level-1 WebSocket deflate path.
+
+## PERF-015 · Give prediction ownership of decoded entity state
+
+Prediction installs the incoming entity rows directly. Presentation retains detached projections indexed by ID and original owner, and reuses those indexes during interpolation. Other callers can still restore an independently owned snapshot. Commit `be24f9d`.
+
+- Twelve interleaved batches on Node 24.22.3 measured clone-and-install versus project-and-install at 237 → 72 µs for 32 flights and 990 → 296 µs for 128 flights (3.3× in both cases). The 128-flight projection serialized to 30,531 bytes versus 59,715 bytes for the full rows. These are serialized history sizes before index and JS object overhead.
+- A focused regression covers detached flight, field, pad and mirror data, stable draw order and reflection discontinuity. The complete Chromium playtest with seven peers passed at 120 ms RTT. Reproduce the isolated timing with `node --import tsx scripts/performance/entity-receive.ts`.
+
+## PERF-016 · Serialize authoritative snapshots while the tick owns its state
+
+The authoritative room serializes read views synchronously. Retained snapshots still copy mutable state for local play and tests. Commit `8b47646`.
+
+- With 128 flights and eight recipients, median capture fell from 0.927 to 0.228 ms (4.1×) in twelve paired batches. At ordinary eight-seat saturation, capture and Colyseus encoding together took 0.297 → 0.287 ms per snapshot tick. Overall room CPU capacity during encoding was within trial variance.
+- Hashes of full Colyseus message bytes matched across three 900-tick rooms plus warmups, and the dense frames matched separately. Reproduce with `node --import tsx scripts/performance/snapshot-transport.ts`.
+
+## PERF-017 · Reuse Rapier's terrain query inputs
+
+Terrain rays and upright ball and capsule sweeps borrow vectors, rotation and cached shape data across synchronous queries. Contacts still come from the same Rapier pipeline. The cache is bounded and result objects retain independent data. The Chromium benchmark includes calls through the new binding. Commits `04bbdec` and `29ea98a`.
+
+- The audit compared 37,827 shape casts, 7,233 ray casts and nine casts with normals with the public Rapier wrappers. It compared hits, misses, colliders, times of impact, witnesses and normals. All matched.
+- Across 30 interleaved 900-tick samples per variant, the existing eight-seat fixture rose from 8,199 to 9,592 CPU ticks/s (+17.0%). It includes input decoding and snapshots and excludes browser rendering and transport. Reproduce with `node --import tsx scripts/performance/stage-sweeps.ts`.
+
+## PERF-018 · Reuse the propagated pilot pose at draw time
+
+The runner still propagates its complete living pose before sampling trails and attachments. Scene submission reuses those matrices until the pose or parent changes. Ragdolls and changed parents use regular propagation. Commits `2f86823` and `dc36525`.
+
+- Across twelve batches of 1,800 frames with eight authored pilot hierarchies, median propagation time was 128.9 → 72.5 ms (1.78×). Matrices matched across 120 poses and after moving and resetting the parent. Reproduce with `node --import tsx scripts/performance/pilot-matrices.ts`.
+- Menu, dense combat, destruction and simultaneous-death replays matched the state hashes and final pixels in the isolated experiment. Draw and triangle counts also matched.
+
+## Further experiments
+
+- **Rapier SIMD.** Both original parity hashes passed. Five interleaved pairs of the eight-seat fixture measured 6,011 → 5,736 median ticks/s, with overlapping ranges. The browser and server retain the standard Rapier build.
+- **Empty terrain cells.** An indexed broad phase can safely screen many queries before entering Wasm. The shared static cache in `perf/terrain-empty` passed targeted parity and measured 8,227 → 8,826 median ticks/s (+7.3%). It falls back after a terrain step. Native input reuse delivered a larger gain and avoids maintaining a second broad phase.
+- **Shared animation timelines.** `perf/animation-kernel` matched 159,959 authored samples, including endpoint and reverse samples. Ten quiet interleaved trials over eight blended rigs reduced mixer work from 116.0 to 93.6 ms and mixer plus palette work from 186.3 to 171.4 ms. Each trial sampled 1,200 frames. The campaign keeps the existing mixer.
+- **Instanced pilot skinning.** `perf/pilot-skin-atlas` uses a shared bone texture and instanced submissions. Dense combat dropped from 88.4 to 81.5 draws per frame and destruction from 171.2 to 150.5. All four tested gameplay hashes matched. Menu and dense final pixels matched. Destruction and ragdoll pixels differed in local regions, including after preserving opaque material order. The atlas remains experimental.
+- **GPU availability.** Chromium 156 on the current Cloud host reported ANGLE SwiftShader. These uncapped software runs exercise compatibility and deterministic presentation. Accelerated throughput and tail latency remain unverified.
+
+The integrated revision `dc36525` passed 135 unit tests, the production build, and the full Chromium playtest with seven Colyseus peers at 120 ms simulated RTT.
