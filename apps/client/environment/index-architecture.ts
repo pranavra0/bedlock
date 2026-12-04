@@ -1,0 +1,69 @@
+import { BufferAttribute, BufferGeometry, InterleavedBuffer, InterleavedBufferAttribute } from 'three'
+
+const stride = 11
+
+export interface ArchitecturePart {
+  positions: readonly number[]
+  normals?: readonly number[]
+  paint: readonly [number, number, number, number, number]
+}
+
+/** Build the exact vertex records while retaining the authored triangle order. */
+export function architectureGeometry(parts: readonly ArchitecturePart[], count: number) {
+  const table = new Uint32Array(2 ** Math.ceil(Math.log2(count * 2)))
+  const mask = table.length - 1
+  const storage = new Float32Array(count * stride)
+  const packed = new Uint32Array(storage.buffer)
+  const indices = count <= 65536 ? new Uint16Array(count) : new Uint32Array(count)
+  let corner = 0
+  let vertices = 0
+
+  for (const { positions, normals, paint } of parts) {
+    const { fround } = Math
+    for (let i = 0; i < positions.length; i += 9) {
+      // Three computes flat normals from float32 positions, stores the cross
+      // product as float32, then normalizes it in a second pass.
+      const ax = fround(positions[i]), ay = fround(positions[i + 1]), az = fround(positions[i + 2])
+      const bx = fround(positions[i + 3]), by = fround(positions[i + 4]), bz = fround(positions[i + 5])
+      const cx = fround(positions[i + 6]), cy = fround(positions[i + 7]), cz = fround(positions[i + 8])
+      const ux = cx - bx, uy = cy - by, uz = cz - bz
+      const vx = ax - bx, vy = ay - by, vz = az - bz
+      const nx = fround(uy * vz - uz * vy), ny = fround(uz * vx - ux * vz), nz = fround(ux * vy - uy * vx)
+      const scale = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1)
+      for (let j = i; j < i + 9; j += 3, corner++) {
+        const scratch = vertices * stride
+        storage[scratch] = positions[j]
+        storage[scratch + 1] = positions[j + 1]
+        storage[scratch + 2] = positions[j + 2]
+        storage[scratch + 3] = normals ? normals[j] : nx * scale
+        storage[scratch + 4] = normals ? normals[j + 1] : ny * scale
+        storage[scratch + 5] = normals ? normals[j + 2] : nz * scale
+        for (let k = 0; k < paint.length; k++) storage[scratch + 6 + k] = paint[k]
+        let hash = 0x811c9dc5
+        for (let component = 0; component < stride; component++) {
+          hash = Math.imul(hash ^ packed[scratch + component], 0x01000193)
+        }
+        hash = Math.imul(hash ^ (hash >>> 16), 0x85ebca6b)
+        let slot = (hash ^ (hash >>> 13)) & mask
+        while (table[slot]) {
+          const first = (table[slot] - 1) * stride
+          let component = 0
+          while (component < stride && packed[first + component] === packed[scratch + component]) component++
+          if (component === stride) break
+          slot = (slot + 1) & mask
+        }
+        if (!table[slot]) table[slot] = ++vertices
+        indices[corner] = table[slot] - 1
+      }
+    }
+  }
+
+  const data = new InterleavedBuffer(storage.slice(0, vertices * stride), stride)
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new InterleavedBufferAttribute(data, 3, 0))
+  geometry.setAttribute('normal', new InterleavedBufferAttribute(data, 3, 3))
+  geometry.setAttribute('color', new InterleavedBufferAttribute(data, 3, 6))
+  geometry.setAttribute('finishStyle', new InterleavedBufferAttribute(data, 2, 9))
+  geometry.setIndex(new BufferAttribute(indices, 1))
+  return geometry
+}

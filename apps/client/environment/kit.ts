@@ -4,6 +4,7 @@ import {
 } from 'three'
 import type { StageHull } from '../../../packages/shared/physics/stage'
 import { staticShadowLayer, surfaceAppearance, type EnvironmentMaterials, type Finish } from './materials'
+import { architectureGeometry, type ArchitecturePart } from './index-architecture'
 import { makeEnvironmentInk, type InkPoint, type InkStroke } from './ink'
 
 const box = new BoxGeometry(1, 1, 1)
@@ -11,31 +12,17 @@ type XYZ = readonly [number, number, number]
 
 // The static paint and finish attributes let unlike surfaces share a draw.
 class ArchitectureBatch {
-  private readonly positions: number[] = []
-  private readonly colors: number[] = []
-  private readonly finishes: number[] = []
-  private readonly smoothNormals: { offset: number; values: number[] }[] = []
+  private readonly parts: ArchitecturePart[] = []
+  private count = 0
 
   add(finish: Finish, positions: readonly number[], normals?: number[]) {
     const { color, kind, rim } = surfaceAppearance(finish)
-    if (normals) this.smoothNormals.push({ offset: this.positions.length, values: normals })
-    for (const position of positions) this.positions.push(position)
-    for (let i = 0; i < positions.length; i += 3) {
-      this.colors.push(color.r, color.g, color.b)
-      this.finishes.push(kind, rim)
-    }
+    this.parts.push({ positions, normals, paint: [color.r, color.g, color.b, kind, rim] })
+    this.count += positions.length / 3
   }
 
   geometry() {
-    if (!this.positions.length) return
-    const geometry = new BufferGeometry()
-    geometry.setAttribute('position', new Float32BufferAttribute(this.positions, 3))
-    geometry.setAttribute('color', new Float32BufferAttribute(this.colors, 3))
-    geometry.setAttribute('finishStyle', new Float32BufferAttribute(this.finishes, 2))
-    geometry.computeVertexNormals()
-    const normals = geometry.getAttribute('normal').array
-    for (const { offset, values } of this.smoothNormals) normals.set(values, offset)
-    return geometry
+    if (this.count) return architectureGeometry(this.parts, this.count)
   }
 }
 
