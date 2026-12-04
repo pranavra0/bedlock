@@ -146,8 +146,12 @@ function fullRocket(tuning: typeof pilotMovement): RocketState {
     braked: false, plunge: 0, recovery: 0 }
 }
 
-export function snapshotMovement({ physics, tuning, plunged, plungeDrop, wallRebound, ...state }: MovementMotor): MovementState {
-  return structuredClone(state)
+export function movementView({ physics, tuning, plunged, plungeDrop, wallRebound, ...state }: MovementMotor): MovementState {
+  return state
+}
+
+export function snapshotMovement(motor: MovementMotor): MovementState {
+  return structuredClone(movementView(motor))
 }
 
 export function restoreMovement(motor: MovementMotor, state: MovementState) {

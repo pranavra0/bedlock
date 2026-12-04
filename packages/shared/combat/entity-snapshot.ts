@@ -44,6 +44,10 @@ function replicatedEntities(world: CombatWorld) {
 }
 
 export function snapshotCombatEntities(world: CombatWorld): EntitySnapshot[] {
+  return structuredClone(combatEntitySnapshotView(world))
+}
+
+export function combatEntitySnapshotView(world: CombatWorld): EntitySnapshot[] {
   const rows = replicatedEntities(world).map(([id]) => {
     const row: EntitySnapshot = { id, attachedTo: world.entities.get(id, attachment) }
     for (const codec of codecs) codec.read(world.entities, row)
@@ -60,7 +64,7 @@ export function snapshotCombatEntities(world: CombatWorld): EntitySnapshot[] {
       reflectSurface: { direction: mirror.direction, radius: mirror.radius, cue: mirror.cue, anchor: mirror.anchor },
     })
   }
-  return structuredClone(rows)
+  return rows
 }
 
 export function restoreCombatEntities(world: CombatWorld, snapshot: readonly EntitySnapshot[], predictor?: Entity) {

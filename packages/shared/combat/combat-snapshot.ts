@@ -1,4 +1,4 @@
-import { restoreMovement, snapshotMovement, type MovementState } from '../movement/motor'
+import { movementView, restoreMovement, snapshotMovement, type MovementState } from '../movement/motor'
 import { type Pilot, setRole } from './combatant'
 import { attachedEffects, restoreEffects } from './effects'
 import { mechArmament, type freshMechAttacks } from './weapons'
@@ -24,6 +24,17 @@ export function snapshotPilot(entity: Pilot): ArenaState {
       armament: entity.world.entities.get(entity.id, mechArmament),
       surfaceContacts: [...entity.world.entities.get(entity.id, surfaceContacts) ?? []],
     }),
+  }
+}
+
+/** The transport serializes this view synchronously before the world advances. */
+export function pilotSnapshotView(entity: Pilot): ArenaState {
+  const { look, life, weaponControl, swordControl, defense, abilities, role, vitals } = entity
+  const { tick, entities } = entity.world
+  return {
+    tick, movement: movementView(entity.movement), look, life, weaponControl, swordControl, defense, abilities, role, vitals,
+    effects: attachedEffects(entity), armament: entities.get(entity.id, mechArmament),
+    surfaceContacts: [...entities.get(entity.id, surfaceContacts) ?? []],
   }
 }
 

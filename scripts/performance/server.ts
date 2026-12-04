@@ -9,7 +9,7 @@ import { FFA_ROOM, ffaRules } from '../../packages/shared/match/ffa'
 import { setReady } from '../../packages/shared/match/round'
 import { encodeInput, SNAPSHOT_INTERVAL, type MatchSnapshot } from '../../packages/shared/match/protocol'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
-import { createMatch, disposeMatch, getOperator, joinMatch, stepMatch } from '../../packages/shared/match/world'
+import { createMatch, disposeMatch, getOperator, joinMatch, stepMatch, type Match } from '../../packages/shared/match/world'
 import { vec } from '../../packages/shared/movement/math'
 import { distribution } from './statistics'
 
@@ -88,7 +88,7 @@ export function downlinkJitter() {
   return () => { WebSocketClient.prototype.raw = original }
 }
 
-export function capacity(ticks: number) {
+export function capacity(ticks: number, capture: (match: Match) => unknown = matchSnapshots) {
   const run = () => {
     const match = createMatch({ ...ffaRules, countdown: 0 }, undefined, 1, 147)
     const ids = sluiceSeats.map((_, seat) => 'peer-' + seat)
@@ -100,7 +100,7 @@ export function capacity(ticks: number) {
         const start = performance.now()
         for (const [seat, id] of ids.entries()) queueInput(match, id, input(tick, seat, getOperator(match, id)!.life.revision))
         stepMatch(match)
-        if (match.tick % SNAPSHOT_INTERVAL === 0) matchSnapshots(match)
+        if (match.tick % SNAPSHOT_INTERVAL === 0) capture(match)
         if (tick > 120) samples.push(performance.now() - start)
       }
       if (match.status !== 'live') throw new Error('Server throughput fixture did not enter a live match.')

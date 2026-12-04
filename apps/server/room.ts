@@ -1,5 +1,5 @@
 import { createMatch, disposeMatch, joinMatch, leaveMatch, stepMatch } from '../../packages/shared/match/world'
-import { matchSnapshots } from '../../packages/shared/match/snapshots'
+import { withMatchSnapshotViews } from '../../packages/shared/match/snapshots'
 import { queueInput, queuePurchase } from '../../packages/shared/match/commands'
 import { setReady } from '../../packages/shared/match/round'
 import { Room, type Client } from '@colyseus/core'
@@ -32,12 +32,13 @@ export class PilotRoom extends Room {
       this.stepMatch()
       this.updateLock()
       if (this.session.tick % SNAPSHOT_INTERVAL) return
-      const snapshots = matchSnapshots(this.session)
-      for (const client of this.clients) {
-        if (!this.subscribed.has(client.sessionId)) continue
-        const snapshot = snapshots.get(client.sessionId)
-        if (snapshot) client.send('snapshot', snapshot)
-      }
+      withMatchSnapshotViews(this.session, snapshots => {
+        for (const client of this.clients) {
+          if (!this.subscribed.has(client.sessionId)) continue
+          const snapshot = snapshots.get(client.sessionId)
+          if (snapshot) client.send('snapshot', snapshot)
+        }
+      })
     }, 60)
   }
 

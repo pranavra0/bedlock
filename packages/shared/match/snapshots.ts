@@ -1,5 +1,5 @@
 import { operators, pickups, deliveries } from './world'
-import { snapshotCombatEntities } from '../combat/entity-snapshot'
+import { combatEntitySnapshotView, snapshotCombatEntities } from '../combat/entity-snapshot'
 import { freshMechAttacks, mechArmament } from '../combat/weapons'
 import { pilotPoseView } from '../combat/presentation'
 import type { Match } from './world'
@@ -10,9 +10,19 @@ import { supplyStates } from './loot'
 import { TICK } from '../movement/tuning'
 import { botReport } from './bot'
 import type { MatchSnapshot, OperatorState } from './protocol'
-import { snapshotPilot } from '../combat/combat-snapshot'
+import { pilotSnapshotView, snapshotPilot } from '../combat/combat-snapshot'
 
 export function matchSnapshots(match: Match) {
+  return captureSnapshots(match, true)
+}
+
+/** The callback encodes the shared state and per-seat state before returning. */
+export function withMatchSnapshotViews(match: Match, encode: (snapshots: ReadonlyMap<string, MatchSnapshot>) => undefined) {
+  encode(captureSnapshots(match, false))
+}
+
+function captureSnapshots(match: Match, detach: boolean) {
+  const roster = operators(match)
   const attacks = match.candidate === null ? undefined : match.entities.get(match.candidate, mechArmament)
   const { heat, volleyAt, boostAt, closeAt } = attacks ?? freshMechAttacks()
   const ffa: FfaState = {
@@ -31,29 +41,30 @@ export function matchSnapshots(match: Match) {
     deliveries: deliveries(match).map(({ id, release, releaseAt, approach, released }) => ({
       id, release, approach, time: (match.tick - releaseAt) * TICK, released,
     })),
-    ...(match.debugBots && { bots: operators(match).flatMap(pilot => pilot.brain ? [botReport(pilot.brain, pilot)] : []) }),
+    ...(match.debugBots && { bots: roster.flatMap(pilot => pilot.brain ? [botReport(pilot.brain, pilot)] : []) }),
   }
-  const snapshots = buildSnapshots(match, ffa)
+  const snapshots = buildSnapshots(match, ffa, roster, detach)
   match.notices.length = 0
   return snapshots
 }
 
-function buildSnapshots(match: Match, ffa: FfaState): Map<string, MatchSnapshot> {
-  const actors: OperatorState[] = structuredClone(operators(match).map(pilot => {
+function buildSnapshots(match: Match, ffa: FfaState, roster: ReturnType<typeof operators>, detach: boolean): Map<string, MatchSnapshot> {
+  const actorViews: OperatorState[] = roster.map(pilot => {
     const { id, ...view } = pilotPoseView(pilot)
     return { id, seat: pilot.seat, ...view,
       ...(pilot.life.spawnProtectedUntil > match.tick && { spawnProtectedUntil: pilot.life.spawnProtectedUntil }) }
-  }))
-  const entities = snapshotCombatEntities(match)
-  const fractures = match.fractures?.map(part => ({ ...part }))
+  })
+  const actors = detach ? structuredClone(actorViews) : actorViews
+  const entities = detach ? snapshotCombatEntities(match) : combatEntitySnapshotView(match)
+  const fractures = detach ? match.fractures?.map(part => ({ ...part })) : match.fractures
   const events = match.events.splice(0)
   const snapshots = new Map<string, MatchSnapshot>()
-  for (const player of operators(match)) {
+  for (const player of roster) {
     const { id } = player
     const shop = player.replies.splice(0)
     if (player.brain) continue
     snapshots.set(id, {
-      tick: match.tick, ack: player.ack, self: snapshotPilot(player), operators: actors,
+      tick: match.tick, ack: player.ack, self: detach ? snapshotPilot(player) : pilotSnapshotView(player), operators: actors,
       entities, fractures, events: events.filter(({ owner, event }) => owner === id || event.type !== 'hurt' && event.type !== 'hit'), shop,
       ffa, credits: player.progress.credits,
       progression: match.notices.filter(notice => !notice.owner || notice.owner === id).map(notice => notice.event),
