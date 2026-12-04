@@ -22,6 +22,35 @@ function makeInputs() {
 
 let inputs: ReturnType<typeof makeInputs> | undefined
 
+function setCastInputs(origin: Vec3, direction: Vec3) {
+  const current = inputs ??= makeInputs()
+  const { origin: from, direction: along } = current
+  from.x = origin.x
+  from.y = origin.y
+  from.z = origin.z
+  along.x = direction.x
+  along.y = direction.y
+  along.z = direction.z
+  return current
+}
+
+export const stageRays = {
+  cast(world: RAPIER.World, origin: Vec3, direction: Vec3, distance: number, solid = true) {
+    const { origin: from, direction: along } = setCastInputs(origin, direction)
+    const raw = world.broadPhase.raw.castRay(world.narrowPhase.raw, world.bodies.raw, world.colliders.raw,
+      from, along, distance, solid, 0, terrainQueries, null, null, noFilter)
+    return raw ? RAPIER.RayColliderHit.fromRaw(world.colliders, raw) : null
+  },
+
+  castAndGetNormal(world: RAPIER.World, origin: Vec3, direction: Vec3, distance: number, solid: boolean,
+    exclude?: RAPIER.Collider) {
+    const { origin: from, direction: along } = setCastInputs(origin, direction)
+    const raw = world.broadPhase.raw.castRayAndGetNormal(world.narrowPhase.raw, world.bodies.raw, world.colliders.raw,
+      from, along, distance, solid, 0, terrainQueries, exclude?.handle ?? null, null, noFilter)
+    return raw ? RAPIER.RayColliderIntersection.fromBuffer(world.colliders, raw) : null
+  },
+}
+
 function rawSweepShape(shape: SweepShape) {
   const { radius } = shape
   const halfHeight = shape instanceof RAPIER.Capsule ? shape.halfHeight : undefined
@@ -54,13 +83,7 @@ export const stageShapeSweeps = {
   cast(world: RAPIER.World, origin: Vec3, direction: Vec3, shape: SweepShape,
     margin: number, distance: number, stop: boolean, exclude?: RAPIER.Collider) {
     const raw = rawSweepShape(shape)
-    const { origin: from, direction: along, rotation } = inputs ??= makeInputs()
-    from.x = origin.x
-    from.y = origin.y
-    from.z = origin.z
-    along.x = direction.x
-    along.y = direction.y
-    along.z = direction.z
+    const { origin: from, direction: along, rotation } = setCastInputs(origin, direction)
 
     const hit = world.broadPhase.raw.castShape(world.narrowPhase.raw, world.bodies.raw, world.colliders.raw,
       from, rotation, along, raw, margin, distance, stop, 0, terrainQueries, exclude?.handle ?? null, null, noFilter)

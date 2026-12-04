@@ -2,7 +2,7 @@ import { vec, type Vec3, plus, scale, dot, reject, flat } from './math'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { pilotMovement } from './pilot'
 import { characterGroups, terrainQueries } from '../physics/stage'
-import { castStageShape } from '../physics/stage-queries'
+import { castStageShape, stageRays } from '../physics/stage-queries'
 import { TICK } from './tuning'
 
 export const down = vec(0, -1, 0)
@@ -253,6 +253,5 @@ export function sweepTerrain(motor: MovementMotor, origin: Vec3, direction: Vec3
 }
 
 export function rayTerrain(motor: MovementMotor, origin: Vec3, direction: Vec3, distance: number) {
-  return motor.physics.world.castRayAndGetNormal(new RAPIER.Ray(origin, direction), distance, true,
-    undefined, terrainQueries, motor.physics.collider)
+  return stageRays.castAndGetNormal(motor.physics.world, origin, direction, distance, true, motor.physics.collider)
 }

@@ -1,8 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { TICK } from '../movement/tuning'
-import { terrainQueries } from '../physics/stage'
-import { castStageShape } from '../physics/stage-queries'
+import { castStageShape, stageRays } from '../physics/stage-queries'
 import { contactGeometry, health, hurtbox, motionController, practiceMotor } from './components'
 import { addGuidanceTarget } from './guidance'
 import { descentMark, downUntil, forcedDescent } from './effects'
@@ -117,8 +116,7 @@ export function stepDummy(dummy: Dummy, now: number, world: RAPIER.World) {
   }
   const fall = vec(0, -1)
   const cutoff = Math.max(0, -dummy.velocity.y * TICK) + 0.17
-  const floor = world.castRay(new RAPIER.Ray(plus(dummy.position, vec(0, 0.16)), fall), cutoff,
-    true, undefined, terrainQueries)
+  const floor = stageRays.cast(world, plus(dummy.position, vec(0, 0.16)), fall, cutoff)
   if (dummy.velocity.y <= 0 && floor) {
     dummy.position = plus(dummy.position, vec(0, 0.16 - floor.timeOfImpact))
     dummy.velocity.y = 0

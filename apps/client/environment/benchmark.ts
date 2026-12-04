@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat'
-import { stageShapeSweeps } from '../../../packages/shared/physics/stage-queries'
+import { stageRays, stageShapeSweeps } from '../../../packages/shared/physics/stage-queries'
 import type { MatchConnection } from '../connection'
 import { BufferGeometry, Material, ShaderMaterial, Texture, type BufferAttribute, type InterleavedBufferAttribute,
   type Scene, type WebGLRenderer } from 'three'
@@ -66,6 +66,8 @@ export class BrowserBenchmark {
     }
     for (const name of physicsMethods) measure(RAPIER.World.prototype, name, 'physicsQuery')
     measure(stageShapeSweeps, 'cast', 'physicsQuery')
+    measure(stageRays, 'cast', 'physicsQuery')
+    measure(stageRays, 'castAndGetNormal', 'physicsQuery')
     measure(RAPIER.KinematicCharacterController.prototype, 'computeColliderMovement', 'physicsQuery')
     measure(RAPIER.Collider.prototype, 'intersectsShape', 'physicsQuery')
     measure(connection.prototype, 'receive', 'snapshot')

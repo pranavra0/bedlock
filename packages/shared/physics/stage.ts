@@ -1,7 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { vec, plus, minus, length, unit, type Vec3 } from '../movement/math'
 import { roadMesh } from './road'
-import { castStageShape, terrainQueries, upright } from './stage-queries'
+import { castStageShape, stageRays, terrainQueries, upright } from './stage-queries'
 export { terrainQueries, upright } from './stage-queries'
 
 // Pilots use Rapier for terrain queries. Combat hitboxes are swept separately.
@@ -100,11 +100,11 @@ export function sweepStage(world: RAPIER.World, origin: Vec3, direction: Vec3, s
 }
 
 export function stageRay(world: RAPIER.World, ray: RAPIER.Ray, distance: number) {
-  return world.castRay(ray, distance, true, undefined, terrainQueries)
+  return stageRays.cast(world, ray.origin, ray.dir, distance)
 }
 
 export function stageSurface(world: RAPIER.World, origin: Vec3, direction: Vec3, distance: number, solid = true) {
-  return world.castRayAndGetNormal(new RAPIER.Ray(origin, direction), distance, solid, undefined, terrainQueries)
+  return stageRays.castAndGetNormal(world, origin, direction, distance, solid)
 }
 
 export function canPlace(world: RAPIER.World, position: Vec3, radius: number) {
@@ -118,7 +118,7 @@ export function groundPosition(world: RAPIER.World, position: Vec3, depth: numbe
 }
 
 export function distanceToTerrain(world: RAPIER.World, origin: Vec3, direction: Vec3, distance: number) {
-  return stageRay(world, new RAPIER.Ray(origin, direction), distance)?.timeOfImpact ?? distance
+  return stageRays.cast(world, origin, direction, distance)?.timeOfImpact ?? distance
 }
 
 export function hasClearPath(world: RAPIER.World, from: Vec3, to: Vec3) {
