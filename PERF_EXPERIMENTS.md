@@ -51,6 +51,8 @@ The registry tested every participating column for membership, then looked up an
 - Ordered membership and absent versus explicitly undefined values were compared on sparse columns. A unit regression covers explicit undefined members and checks that replacing a component preserves previously captured rows.
 - The tight loop also reduces temporary row arrays for matching queries. A failed match can allocate a partially assembled row. Compare sparse populations if future gameplay adds many small intersections. Reproduce the throughput comparison with `npx tsx scripts/performance/registry-query.ts`.
 
+The measurements below record the source campaign at the revisions cited. This branch builds with Rapier’s bundled Wasm and retains its existing WebSocket transport settings.
+
 ## PERF-013 · Restore initialized Sluice collision worlds
 
 Compile the arena's terrain shapes and broad phase once per process. Subsequent practice, match, prediction, and ragdoll worlds deserialize that initialized state, then own their collider instances and topology changes. Commit `c7ddfc9`. The shared template retains 862,022 bytes plus 75 collider handles. The first world still builds terrain and captures the template.
@@ -128,3 +130,9 @@ The arena and setting batches construct each flat triangle normal once, then ind
 A separate pair at 256 × 144 low used 381 measured frames with rematches at frames 180 and 360 and collection before and after measurement. Compared with `c01aff0`, revision `8eecb2e` matched the trace hash and final pixels. Post-collection V8 heap was 18,885,048 bytes at baseline and 18,964,320 bytes on the campaign. The single pair provides a repeatability check for two rematches. Longer process and GPU memory soaks remain open.
 
 Revision `bbdc5b0` passed all 135 unit tests, the production build, and the full Chromium playtest with seven peers and 120 ms simulated RTT.
+
+## Atlas fidelity and active CPU attribution
+
+In a follow-up at 256 × 144 low, two unminified builds gave Three.js UUID generation its own seeded random stream. The stock and atlas final frames then matched in both destruction and simultaneous deaths, along with state hashes and triangle counts. Draws averaged 171.0 → 150.5 and 161.4 → 140.8. The isolated fidelity check uses `--split-resource-random` on `perf/pilot-skin-atlas` (`dc7de1c`). Use the same flag and revision of the benchmark runner for the stock build. Stack inspection in this diagnostic changes its timing. The atlas is ready for an accelerated comparison once an accelerated renderer is available.
+
+A Node profile of the current campaign attributed 2,138 ms of 8,187 ms sampled within the eight-seat capacity fixture to the Rapier character controller. Taking that call to zero would cap its contribution to a fixture-wide speedup at about 1.35× with other work held fixed. The measured free-space cache recovers part of that cost. Larger room gains require removing work across the simulation and snapshot pipeline.
