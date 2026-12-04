@@ -114,3 +114,17 @@ The six matching uncapped 384 × 216 medium replays from `c01aff0` and `ad18682`
 
 - **Slot-indexed entity storage.** `perf/ecs-slots` retains the ordered query snapshots while reading component values from slot-indexed arrays. The checked-in parity hashes and 16,000 differential registry operations matched. Across 24 interleaved 1,200-tick samples per variant, median room capacity fell from 8,042 to 7,534 ticks/s.
 - **Shared MessagePack blocks.** `perf/snapshot-blocks` combines shared and recipient-specific map entries in the existing Colyseus messages. Both dense fixture bytes and the seeded match wire hash matched. Packing all eight recipients took 698 → 396 µs with 128 launched flights and 31 → 32 µs with zero flights. The branch remains experimental. Reproduce with `node --import tsx scripts/performance/snapshot-blocks.ts` there.
+
+## PERF-019 · Index exact architecture vertices at construction
+
+The arena and setting batches construct each flat triangle normal once, then index vertices by their exact positions, normals, paint, and finish. The index keeps the original triangle order. The vertex buffers use sequential attribute IDs so resource allocation leaves the seeded particle sequence intact. Commits `e6ec85e` and `bbdc5b0`.
+
+- Expansion matched every original attribute byte across both Sluice batches. The batches use 1,188,956 bytes instead of 1,681,152, a 29.3% reduction including the new index buffers. Unique vertex records fell from 38,208 to 25,285. The browser menu's full scene geometry estimate fell by 584,588 bytes.
+- Thirty interleaved Node 24.22.3 trials measured median architecture assembly at 35.2 → 30.3 ms. The fixture includes the authored spillgate and procedural geometry. Reproduce with `node --import tsx scripts/performance/architecture-geometry.ts`.
+- All six uncapped SwiftShader replays matched `c01aff0` state hashes, ordered event hashes and final pixels. Draw counts and submitted triangles matched. The indexed vertex records reduce buffer writes and storage. Accelerated vertex and frame timings remain open.
+
+## Repeated rematch check
+
+A separate pair at 256 × 144 low used 381 measured frames with rematches at frames 180 and 360 and collection before and after measurement. Compared with `c01aff0`, revision `8eecb2e` matched the trace hash and final pixels. Post-collection V8 heap was 18,885,048 bytes at baseline and 18,964,320 bytes on the campaign. The single pair provides a repeatability check for two rematches. Longer process and GPU memory soaks remain open.
+
+Revision `bbdc5b0` passed all 135 unit tests, the production build, and the full Chromium playtest with seven peers and 120 ms simulated RTT.
