@@ -8,6 +8,7 @@ The reference gameplay revision is `3173ace`. The benchmark build uses Vite prod
 npm run bench:perf -- --trials=3 --frames=180 --warmup=30 --artifacts=/tmp/bedlock-profile --profile --out=/tmp/bedlock-results.json
 npx tsx scripts/performance/compare.ts PERF_BASELINE.json /tmp/bedlock-results.json
 npx tsx scripts/performance/cloud-startup.ts
+node --import tsx scripts/performance/stage-template.ts
 BEDLOCK_PLAYTEST_GPU=hardware npm run test:browser
 ```
 

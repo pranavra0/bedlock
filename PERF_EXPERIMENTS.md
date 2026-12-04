@@ -50,3 +50,24 @@ The registry tested every participating column for membership, then looked up an
 - Twelve interleaved 600-tick trials per variant on the i5-6300U under Node 24.0.1 used the same eight-seat saturated match, input decode, and snapshot construction path. Median CPU throughput was 2,056 → 2,160 ticks/s (+5.1%). Sample ranges were 1,439–2,256 and 1,557–2,384 ticks/s. The candidate was faster in eleven of twelve adjacent comparisons.
 - Ordered membership and absent versus explicitly undefined values were compared on sparse columns. A unit regression covers explicit undefined members and checks that replacing a component preserves previously captured rows.
 - The tight loop also reduces temporary row arrays for matching queries. A failed match can allocate a partially assembled row. Compare sparse populations if future gameplay adds many small intersections. Reproduce the throughput comparison with `npx tsx scripts/performance/registry-query.ts`.
+
+## PERF-013 · Restore initialized Sluice collision worlds
+
+Compile the arena's terrain shapes and broad phase once per process. Subsequent practice, match, prediction, and ragdoll worlds deserialize that initialized state, then own their collider instances and topology changes. Commit `c7ddfc9`. The shared template retains 862,022 bytes plus 75 collider handles. The first world still builds terrain and captures the template.
+
+- The Cloud Node 24.22.3 probe restored a world in 0.38–0.44 ms after warmup versus 4.62–6.99 ms for rebuilding. The checked-in benchmark interleaves twelve pairs of 40 world creations and frees, including collider lookup. Reproduce with `node --import tsx scripts/performance/stage-template.ts`.
+- Six uncapped SwiftShader replays at 384 × 216 medium matched the `c01aff0` actor, fracture, and ordered event hashes. Final RGB pixels matched in all six cases. The fixtures included a collapse and eight simultaneous deaths. The isolated collider test removes terrain from a restored instance and checks the original and a later restore.
+
+## PERF-014 · Build-time Brotli for static assets
+
+The build emits Brotli sidecars for compressible JavaScript, stylesheets, Wasm and GLBs. The bundled Express server negotiates the representation and serves ordinary files for identity and range requests. Wasm retains the MIME type required for streaming compilation. Commit `6b68bbb`.
+
+- Three Chromium 156 benchmark cold loads transferred 3,416,287 resource bytes each, down from 10,006,674 at `c01aff0` (65.9% fewer, 2.93× smaller). The measured Wasm response was 3,082,103 → 1,016,718 bytes and the pilot GLB was 1,935,972 → 737,074 bytes. The probe compared the decoded responses byte for byte and checked HEAD, 304, range, identity and missing-file behavior.
+- Compression is done during build. The original assets remain in the output for compatible static hosting and clients that request identity. Startup timing on this local software-rendered run varied with host load.
+- Chromium at 640 × 400 low plus seven Colyseus peers passed the full playtest at 120 ms simulated RTT on `6b68bbb`, including both mech roles, shop, respawn and rematch.
+
+## Active-physics and network probes
+
+- In the eight-seat capacity fixture on `c01aff0`, the CPU profile attributed 609 ms of 2,279 ms in `stepMatch` to the character-controller call and 636 ms to shape sweeps. Startup stage construction and snapshot capture were sampled separately.
+- The room fixture showed 20,136 provable camera misses in 23,604 sweeps. Querying the Rapier broad phase as an extra test per sweep did not consistently raise capacity. A temporary 4 × 1 × 4 m cell cache bypassed 16,863 of 29,211 ball and capsule casts and 9,432 of 20,616 controller calls across three 900-tick matches plus warmups. The aggregate swept-box probe checked every bypass against Rapier. The warmed paired capacity median rose about 10%, with the prototype invalidating after world steps and using a separate wrapper for the solver. The experiment leaves the production controller unchanged.
+- Sharing pre-encoded MessagePack fields reproduced the existing Colyseus bytes in an eight-recipient fixture. Concatenating per-recipient envelopes did not show a repeatable CPU gain. The live campaign keeps the negotiated level-1 WebSocket deflate path.
