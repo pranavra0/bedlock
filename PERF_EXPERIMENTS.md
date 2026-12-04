@@ -109,3 +109,8 @@ The runner still propagates its complete living pose before sampling trails and 
 - **GPU availability.** Chromium 156 on the current Cloud host reported ANGLE SwiftShader. These uncapped software runs exercise compatibility and deterministic presentation. Accelerated throughput and tail latency remain unverified.
 
 The integrated revision `dc36525` passed 135 unit tests, the production build, and the full Chromium playtest with seven Colyseus peers at 120 ms simulated RTT.
+
+The six matching uncapped 384 × 216 medium replays from `c01aff0` and `ad18682` had identical state and event hashes and pixel-identical final frames. Cold resource transfer measured 10,006,674 → 3,417,322 bytes in that comparison.
+
+- **Slot-indexed entity storage.** `perf/ecs-slots` retains the ordered query snapshots while reading component values from slot-indexed arrays. The checked-in parity hashes and 16,000 differential registry operations matched. Across 24 interleaved 1,200-tick samples per variant, median room capacity fell from 8,042 to 7,534 ticks/s.
+- **Shared MessagePack blocks.** `perf/snapshot-blocks` combines shared and recipient-specific map entries in the existing Colyseus messages. Both dense fixture bytes and the seeded match wire hash matched. Packing all eight recipients took 698 → 396 µs with 128 launched flights and 31 → 32 µs with zero flights. The branch remains experimental. Reproduce with `node --import tsx scripts/performance/snapshot-blocks.ts` there.
