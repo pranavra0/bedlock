@@ -1,11 +1,11 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { vec, plus, minus, length, unit, type Vec3 } from '../movement/math'
 import { roadMesh } from './road'
+import { castStageShape, terrainQueries, upright } from './stage-queries'
+export { terrainQueries, upright } from './stage-queries'
 
 // Pilots use Rapier for terrain queries. Combat hitboxes are swept separately.
-export const terrainQueries = 0x0001_0001
 export const characterGroups = 0x0002_0000
-export const upright = { x: 0, y: 0, z: 0, w: 1 }
 export const cut = 0.002
 
 export type StageTone = 'floor' | 'bank' | 'steel' | 'deck' | 'ramp' | 'ledge' | 'wall' | 'facade' | 'oxide'
@@ -96,7 +96,7 @@ function roadCollider(road: StageRoad) {
 }
 
 export function sweepStage(world: RAPIER.World, origin: Vec3, direction: Vec3, shape: RAPIER.Shape, distance: number) {
-  return world.castShape(origin, upright, direction, shape, 0, distance, true, undefined, terrainQueries)
+  return castStageShape(world, origin, direction, shape, 0, distance, true)
 }
 
 export function stageRay(world: RAPIER.World, ray: RAPIER.Ray, distance: number) {

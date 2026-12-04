@@ -4,6 +4,7 @@ import { salvageDeck, salvageDelay, salvageDock, salvageDuration } from '../../c
 import { length, minus, plus, scale, vec, type Vec3 } from '../movement/math'
 import { motorCenter, syncCollider, type MovementMotor } from '../movement/motor'
 import { addStageCollider, removeStageCollider, terrainQueries, upright } from '../physics/stage'
+import { castStageShape } from '../physics/stage-queries'
 import type { FractureState } from './fracture'
 import { clamp, isDead, ticks } from './rules'
 import type { CombatWorld } from './world'
@@ -98,8 +99,7 @@ function carryRider(motor: MovementMotor, deck: Collider, destination: Vec3) {
   const distance = length(delta)
   if (distance < 1e-6) return
   const shape = motor.height === motor.tuning.standingHeight ? motor.physics.standing : motor.physics.crouching
-  const hit = motor.physics.world.castShape(motorCenter(motor), upright, scale(delta, 1 / distance), shape,
-    0, distance, false, undefined, terrainQueries, deck)
+  const hit = castStageShape(motor.physics.world, motorCenter(motor), scale(delta, 1 / distance), shape, 0, distance, false, deck)
   motor.position = plus(motor.position, scale(delta, hit ? Math.max(0, hit.time_of_impact - 0.023) / distance : 1))
   syncCollider(motor)
 }
