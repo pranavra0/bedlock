@@ -516,6 +516,10 @@ export class Runner {
 
   grappleOrigin(target: Vector3) { return this.leftHand.getWorldPosition(target) }
 
+  shotOrigin(target: Vector3) {
+    return this.dronePlaced && this.drone.visible ? this.gun.getWorldPosition(target) : undefined
+  }
+
   private startRagdoll(velocity: Vec3) {
     // Leaving the mixer untouched preserves all sampled bones, including the
     // ones the ragdoll does not drive. The dead update path never advances it.

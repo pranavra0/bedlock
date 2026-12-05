@@ -252,15 +252,16 @@ export class CombatView {
     for (const pulse of this.pulses) pulse.hide()
   }
 
-  event(event: CombatEvent, phase?: EventPhase) {
+  event(event: CombatEvent, phase?: EventPhase, shotOrigin?: Vec3) {
     if (this.training) for (const target of this.targets) target.event(event)
     switch (event.type) {
       case 'shot': {
         const own = event.source === 'player'
+        const from = shotOrigin ?? event.from
         if (phase !== 'predicted') {
-          this.pulse().line(event.from, event.to, own ? 0xffe5ad : 0xff9f66, own ? 0.023 : 0.045, own ? 0.082 : 0.19)
+          this.pulse().line(from, event.to, own ? 0xffe5ad : 0xff9f66, own ? 0.023 : 0.045, own ? 0.082 : 0.19)
         }
-        if (phase !== 'confirmed') this.pulse().flash(event.from, 0xffc373, own ? 0.115 : 0.15, 0.074)
+        if (phase !== 'confirmed') this.pulse().flash(from, 0xffc373, own ? 0.115 : 0.15, 0.074)
         break
       }
       case 'melee':

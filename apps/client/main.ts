@@ -383,7 +383,11 @@ async function start() {
       else opponents.parried(event.attacker)
     }
     if (phase === 'remote' && owner) opponents.event(owner, event)
-    effects.event(event, phase)
+    const shotOrigin = event.type === 'shot'
+      ? own && sourceIsSelf ? ownView.shotOrigin(new Vector3())
+        : phase === 'remote' ? opponents.shotOrigin(event.source, new Vector3()) : undefined
+      : undefined
+    effects.event(event, phase, shotOrigin)
     if (own) hud.event(event, input.facing(), now)
     audio.event(event, spectating?.position ?? arena.movement.position,
       spectating ? facingOf(spectating.aim.yaw) : input.facing(), phase)

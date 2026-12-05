@@ -37,6 +37,7 @@ class OpponentView {
   parried() { this.pilot.parried() }
 
   grappleOrigin(target: Vector3) { return this.pilot.grappleOrigin(target) }
+  shotOrigin(target: Vector3) { return this.pilot.shotOrigin(target) }
 
   update(operator: OperatorState & PilotViewState, tick: number, rotation: Quaternion, elapsed: number, groundAt: (position: Vec3) => Vec3 | undefined) {
     const { position, height, health, maxHealth, role } = operator
@@ -71,6 +72,7 @@ export class OpponentViews {
   parried(id: string) { this.players.get(id)?.parried() }
 
   grappleOrigin(id: string, target: Vector3) { return this.players.get(id)?.grappleOrigin(target) }
+  shotOrigin(id: string, target: Vector3) { return this.players.get(id)?.shotOrigin(target) }
 
   update(operators: readonly (OperatorState & PilotViewState)[], tick: number, rotation: Quaternion, elapsed: number,
     groundAt: (position: Vec3) => Vec3 | undefined) {
