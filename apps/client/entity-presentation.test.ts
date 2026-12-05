@@ -39,3 +39,10 @@ it('holds detached render state in row order and steps across reflection discont
     ['reflected', 0, 0], ['moving', 1, 1],
   ])
 })
+
+it('preserves a projectile expiry tick in remote presentation', () => {
+  const rows: EntitySnapshot[] = [{ id: 'ball', ownership: { origin: 'pilot' }, transform: { position: vec() },
+    lifetime: { until: 540 }, flight: { style: { kind: 'ability', ability: 'dodgeball' }, direction: vec(1), distance: 0 } }]
+  const captured = captureEntityPresentation(rows)
+  expect(spatialView('pilot', captured.byOwner.get('pilot')!).abilities[0].until).toBe(540)
+})

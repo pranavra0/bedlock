@@ -131,6 +131,7 @@ export function spatialView(id: string, rows: readonly EntitySnapshot[]) {
       const { style, ...state } = row.flight
       const view: ProjectileFlight = {
         ...state, id: row.id, position: point, owner: row.ownership.credit, velocity: row.motion?.velocity,
+        until: row.lifetime?.until,
       }
       if (style.kind === 'ability') abilities.push({ ...view, ability: style.ability })
       else rockets.push(view)

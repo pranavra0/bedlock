@@ -2,7 +2,7 @@ import { markOf } from '../../packages/shared/combat/effects'
 import { practiceMotor } from '../../packages/shared/combat/components'
 import {
   BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, IcosahedronGeometry, LineBasicMaterial, LineSegments, MathUtils,
-  Mesh, MeshBasicMaterial, Vector3, type Camera, type Scene, type WebGLRenderer,
+  Mesh, MeshBasicMaterial, ShaderMaterial, Vector3, type Camera, type Scene, type WebGLRenderer,
 } from 'three'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import type { BouncePad, CastSolution, GravityField, LandingPreview, MirrorBarrier, RailCharge } from '../../packages/shared/combat/abilities'
@@ -124,7 +124,7 @@ export class AbilityView {
 
   private drawActor(arena: Pilot, actor: PilotViewState, tick: number, priorityRail?: RailCharge) {
     this.grapple.draw(actor, tick)
-    for (const projectile of actor.abilities ?? []) this.drawProjectile(projectile)
+    for (const projectile of actor.abilities ?? []) this.drawProjectile(projectile, tick)
     for (const pad of actor.pads) this.drawPad(pad, tick)
     for (const field of actor.fields) this.drawWell(field, field.until - tick)
     if (actor.mirror) this.drawMirror(actor.mirror, tick)
@@ -136,7 +136,7 @@ export class AbilityView {
     if (actor.rail) this.drawRail(arena, actor.rail, tick, actor.rail === priorityRail)
   }
 
-  private drawProjectile(projectile: Omit<AbilityProjectile, 'struck'>) {
+  private drawProjectile(projectile: Omit<AbilityProjectile, 'struck'>, tick: number) {
     const { ability, position, direction, distance } = projectile
     if (ability === 'arcShot') return
     const tint = pilotAbilities[ability].color
@@ -144,11 +144,18 @@ export class AbilityView {
       let ball = this.balls[this.ballCount]
       if (!ball) {
         ball = this.dodgeball.clone()
+        ball.onBeforeRender = (_renderer, _scene, _camera, _geometry, material) => {
+          const shader = material as ShaderMaterial
+          shader.uniforms.expiryFlash.value = ball.userData.expiryFlash
+          shader.uniformsNeedUpdate = true
+        }
         this.balls.push(ball)
         this.scene.add(ball)
       }
       this.ballCount++
       ball.visible = true
+      const remaining = projectile.until === undefined ? Infinity : projectile.until - tick
+      ball.userData.expiryFlash = remaining > 0 && remaining <= ticks(1.5) && Math.floor(remaining / ticks(.15)) % 2 === 0 ? .75 : 0
       ball.position.copy(position)
       ball.quaternion.setFromAxisAngle(ballSpinAxis, distance / pilotAbilities.dodgeball.radius)
       if (projectile.velocity && length(projectile.velocity) > 17) {

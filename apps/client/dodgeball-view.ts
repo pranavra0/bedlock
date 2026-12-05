@@ -16,6 +16,7 @@ export async function loadDodgeball() {
       ...UniformsUtils.clone(UniformsLib.fog),
       ...explosionLightUniforms,
       rubber: { value: texture },
+      expiryFlash: { value: 0 },
       sun: { value: new Vector3(...style.sun.direction) },
     },
     vertexShader: /* glsl */ `
@@ -35,6 +36,7 @@ export async function loadDodgeball() {
     fragmentShader: /* glsl */ `
       uniform sampler2D rubber;
       uniform vec3 sun;
+      uniform float expiryFlash;
       varying vec2 surfaceUv;
       varying vec3 worldNormal, worldPoint;
       #include <fog_pars_fragment>
@@ -51,7 +53,7 @@ export async function loadDodgeball() {
         float facing = dot(normal, normalize(cameraPosition - worldPoint));
         float rim = (1.0 - smoothstep(0.16, 0.25, facing)) * smoothstep(0.34, 0.56, incidence);
         vec3 body = mix(mix(shadow, light, lit), vec3(0.87, 0.92, 0.95), rim * 0.18);
-        gl_FragColor = vec4(body + explosionLight(worldPoint, normal, paint), 1.0);
+        gl_FragColor = vec4(mix(body + explosionLight(worldPoint, normal, paint), vec3(1.0, 0.88, 0.82), expiryFlash), 1.0);
         #include <colorspace_fragment>
         #include <fog_fragment>
       }

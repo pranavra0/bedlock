@@ -33,6 +33,7 @@ export interface ProjectileFlight {
   reflections?: number
   velocity?: Vec3
   discontinuity?: Flight['discontinuity']
+  until?: number
 }
 
 export type AbilityProjectile = ProjectileFlight & { ability: ProjectileAbility }
@@ -81,7 +82,7 @@ export function flightViews(world: CombatWorld, origin?: Entity) {
     if (origin !== undefined && owner.origin !== origin) return []
     return [{ ...state.style, id, position: pose.position, direction: state.direction, distance: state.distance, origin: owner.origin,
       owner: owner.credit, reflections: state.reflections, discontinuity: state.discontinuity,
-      velocity: world.entities.get(id, motion)?.velocity }]
+      velocity: world.entities.get(id, motion)?.velocity, until: world.entities.get(id, lifetime)?.until }]
   })
 }
 
