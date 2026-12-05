@@ -758,6 +758,7 @@ async function start() {
   let renderMs = 0
   let capturedMatch: Match | undefined
   function draw(now: number, shot?: CaptureFrame) {
+    hud.frame(now)
     const drawStart = benchmark ? performance.now() : 0
     benchmark?.beginFrame()
     if (capture) captureNow = now

@@ -38,6 +38,7 @@ export function slotChoices(id: string, choices: readonly (readonly [string, str
 
 export class Hud {
   private readonly reticle = element('reticle')
+  private readonly frameCounter = element('frame-counter')
   private readonly scope = element('sniper-scope')
   private readonly aimHud = element('aim-hud')
   private readonly cues = element('combat-cues')
@@ -83,6 +84,8 @@ export class Hud {
   private hitTotal = 0
   private mech = false
   private active = false
+  private frameSampleAt = 0
+  private frameCount = 0
 
   constructor(private arena: Pilot) {
     text(element('easy-cast-icon'), pilotAbilities.knockdown.symbol)
@@ -103,6 +106,15 @@ export class Hud {
   }
 
   showScore(active: boolean) { this.scoreboard.hidden = !active }
+
+  frame(now: number) {
+    this.frameCount++
+    const elapsed = now - this.frameSampleAt
+    if (elapsed < 500) return
+    text(this.frameCounter, `${Math.round(this.frameCount * 1000 / elapsed)} FPS`)
+    this.frameSampleAt = now
+    this.frameCount = 0
+  }
 
   parryKey = 'F'
 

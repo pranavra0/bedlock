@@ -189,6 +189,16 @@ kbd {
   font-variant-numeric: tabular-nums;
   text-shadow: var(--hud-shadow);
 }
+#frame-counter {
+  position: absolute;
+  top: var(--edge);
+  right: var(--edge);
+  color: var(--muted);
+  font-size: .7rem;
+  font-weight: 500;
+  letter-spacing: .08em;
+  font-variant-numeric: tabular-nums;
+}
 .combat-readouts {
   position: absolute;
   top: calc(50% + clamp(2.5rem, 7vh, 4rem));
