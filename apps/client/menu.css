@@ -1,0 +1,126 @@
+.launch {
+  --ui: system-ui, sans-serif;
+  --paper: #f1eee7;
+  --muted: #bcb8ae;
+  --ink: #22211f;
+  --line: #54504a;
+  --rust: #dfa18e;
+  --menu-space: clamp(1.25rem, 5vw, 5rem);
+  position: absolute;
+  z-index: 3;
+  inset: var(--edge) auto auto var(--edge);
+  width: min(30rem, calc(100% - 2 * var(--edge)));
+  max-height: calc(100% - 2 * var(--edge));
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: clamp(1.25rem, 3vw, 2.25rem);
+  color: var(--paper);
+  background: var(--ink);
+}
+
+.launch[data-context="home"][data-page="home"],
+.launch[data-context="home"][data-page="play"] {
+  inset: 0;
+  width: 100%;
+  max-height: none;
+  padding: clamp(2rem, 17vh, 12rem) var(--menu-space) 1.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  background: linear-gradient(90deg, #191817ed, #191817ab 32%, #19181722 68%, transparent);
+}
+
+.launch[data-page="home"] h1,
+.launch[data-page="play"] h1 {
+  font-size: clamp(3rem, 9vw, 8rem);
+  font-weight: 550;
+  letter-spacing: -.08em;
+  line-height: 1;
+  margin-bottom: clamp(1.5rem, 5vh, 4rem);
+}
+
+.launch h1 {
+  font-size: clamp(1.8rem, 5vw, 2.65rem);
+  font-weight: 550;
+  letter-spacing: -.055em;
+  line-height: 1.05;
+  margin-bottom: 1rem;
+}
+
+.menu-stack { display: grid; gap: .15rem; }
+.launch .command,
+.launch .subtle {
+  border: 0;
+  padding: .35rem 0;
+  min-height: 2rem;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font-weight: 500;
+  width: fit-content;
+}
+.launch .command { font-size: 1.05rem; }
+.launch[data-page="home"] .menu-stack .command,
+.launch[data-page="play"] .menu-stack .command { font-size: clamp(1.15rem, 2.5vw, 1.65rem); }
+.launch :is(.command, .subtle):not(:disabled):hover { background: transparent; color: var(--rust); }
+.launch :focus-visible { outline-color: var(--rust); }
+.launch .menu-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .2rem 1.25rem;
+}
+.launch footer { margin-top: 1.25rem; color: var(--muted); }
+.launch[data-page="home"] footer,
+.launch[data-page="play"] footer { margin-top: auto; padding-top: 1rem; }
+.launch .menu-actions button,
+.launch #match-config { font-size: .85rem; color: var(--muted); }
+.launch kbd { background: transparent; border-color: var(--line); color: inherit; }
+.launch[data-page="home"] #primary-action { display: none; }
+
+#pause-message { color: var(--rust); font-size: .875rem; margin-bottom: .75rem; }
+#network-status { z-index: 2; }
+#game:has(.launch:not([hidden])) #network-status { display: none; }
+.room-tools { padding-block: .25rem; }
+.invite-link { display: grid; gap: .35rem; }
+#lobby-status { color: var(--muted); font-size: .875rem; }
+#lobby-status:empty { display: none; }
+#lobby-roster { list-style: none; padding: 0; margin: .65rem 0; }
+#lobby-roster li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .2rem 1rem;
+  padding: .45rem 0;
+  border-bottom: 1px solid var(--line);
+  font-size: .85rem;
+}
+#lobby-roster li span { color: var(--muted); }
+.launch[data-context="lobby"] #pause-settings { display: none; }
+.launch[data-context="results"] #pause-settings { display: none; }
+.launch[data-context="results"] #lobby-roster { font-variant-numeric: tabular-nums; }
+
+.launch[data-page="developer"] { width: min(57rem, calc(100% - 2 * var(--edge))); }
+.menu-form { display: grid; gap: 1.2rem; font-size: .875rem; }
+#developer-menu { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+#developer-menu > .menu-actions { grid-column: 1 / -1; }
+.menu-form fieldset { min-width: 0; margin: 0; padding: .4rem 0 0; border: 0; border-top: 1px solid var(--line); }
+.menu-form fieldset fieldset { margin: .65rem 0; }
+.menu-form legend { padding: 0 .5rem 0 0; font-weight: 650; }
+.menu-form label { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .3rem .55rem; margin-block: .3rem; }
+.menu-form .check { justify-content: flex-start; }
+.menu-form p { font-size: .78rem; margin-top: .4rem; color: var(--muted); }
+.launch :is(select, input[type="number"], input[type="text"]) {
+  max-width: 100%;
+  padding: .25rem;
+  border: 1px solid var(--line);
+  background: var(--ink);
+  color: var(--paper);
+}
+.menu-form input[type="range"] { width: 100%; margin-inline: 0; }
+.menu-form input { accent-color: var(--rust); }
+.menu-form input[type="number"] { width: 4rem; }
+.menu-form #solo-seed { width: 7rem; }
+.seed-controls { display: flex; align-items: center; gap: .35rem; }
+.controls { display: grid; gap: .4rem; margin-top: .5rem; }
+.launch summary { cursor: pointer; }

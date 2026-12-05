@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="Bedlock development game" />
-    <meta name="theme-color" content="#202426" />
+    <meta name="theme-color" content="#22211f" />
     <link rel="icon" href="data:," />
     <title>Bedlock</title>
   </head>
@@ -52,96 +52,134 @@
         <span class="scope-range"></span>
       </div>
 
-      <section id="pause" class="launch" aria-labelledby="pause-title">
+      <section id="pause" class="launch" data-page="home" data-context="home" aria-labelledby="pause-title">
         <h1 id="pause-title">Bedlock</h1>
         <p id="pause-message" role="status" hidden></p>
-        <div id="round-lobby" hidden>
-          <p id="lobby-status" role="status"></p>
-          <ol id="lobby-roster" aria-label="Pilots"></ol>
-        </div>
-        <div class="launch-modes">
-          <button id="play" type="button" class="command command-primary" disabled><span id="play-label">Loading…</span></button>
+        <nav class="menu-stack" aria-label="Main menu" data-menu-page="home">
+          <button id="open-play" class="command" type="button">Play</button>
           <button id="practice" type="button" class="command" disabled>Practice</button>
-          <label id="practice-side-label" class="subtle">Titan battle side
-            <select id="practice-side"><option value="pilot">Assault pilots</option><option value="mech">Control Titan · 1 pilot</option><option value="squad">Control Titan · 4 pilots</option></select>
-          </label>
-          <button id="practice-battle" type="button" class="command" disabled>Titan battle</button>
+          <button id="home-settings" class="command" type="button">Settings</button>
+        </nav>
+        <div class="menu-stack" data-menu-page="play" hidden>
           <button id="join-match" type="button" class="command" disabled><span id="join-match-label">Multiplayer</span></button>
-          <button id="round-ready" type="button" class="command command-primary" hidden>Ready</button>
+          <button id="match-config" class="command" type="button">Match setup</button>
         </div>
-        <div id="room-tools" class="room-tools" hidden>
-          <span id="room-code"></span>
-          <button id="invite-match" type="button" class="subtle">Copy invite</button>
-          <label class="invite-link" id="invite-field" hidden>Room invite link
-            <input id="invite-link" type="text" readonly />
-          </label>
-        </div>
-        <div class="launch-actions">
+        <div class="menu-stack" data-menu-page="session" hidden>
+          <div id="round-lobby" hidden>
+            <p id="lobby-status" role="status"></p>
+            <ol id="lobby-roster" aria-label="Pilots"></ol>
+          </div>
+          <button id="round-ready" type="button" class="command" hidden>Ready</button>
+          <div id="room-tools" class="room-tools" hidden>
+            <button id="invite-match" type="button" class="subtle">Invite</button>
+            <label class="invite-link" id="invite-field" hidden>Room invite link
+              <input id="invite-link" type="text" readonly />
+            </label>
+          </div>
           <button id="restart-solo" type="button" class="subtle" hidden>Restart</button>
-          <button id="reset-range" type="button" class="subtle" disabled hidden>Reset practice</button>
-          <button id="leave-match" type="button" class="subtle" hidden>Main menu</button>
+          <button id="pause-settings" class="command" type="button">Settings</button>
+          <button id="leave-match" type="button" class="subtle" hidden>Return to menu</button>
         </div>
-        <label id="practice-drill-control" hidden>Practice drill
-          <select id="practice-drill"><option value="stationary">Stationary target</option><option value="crossing">Crossing boosts</option>
-            <option value="cover">Cover edge</option><option value="aerial">Aerial approach</option></select>
-        </label>
-        <label id="practice-sparring-control" hidden>Range target
-          <select id="practice-sparring"><option value="static">Stationary</option><option value="sparring">Sword sparring</option></select>
-        </label>
-        <label id="practice-weapon" hidden>Practice secondary
-          <select id="practice-secondary"><option value="">Empty</option></select>
-        </label>
-        <fieldset id="practice-abilities" hidden>
-          <legend>Practice abilities</legend>
-          <label class="check"><input id="practice-ability-cooldowns" type="checkbox" checked /> Ability cooldowns</label>
-        </fieldset>
-        <details>
-          <summary>Settings</summary>
+        <div id="settings-menu" class="menu-form" data-menu-page="settings" hidden>
+          <fieldset>
+            <legend>Gameplay</legend>
+            <label for="volume">Volume <output id="volume-value" for="volume">65%</output></label>
+            <input id="volume" type="range" min="0" max="100" value="65" />
+          </fieldset>
+          <fieldset>
+            <legend>Controls</legend>
+            <label for="sensitivity">Mouse sensitivity <output id="sensitivity-value" for="sensitivity">1.0×</output></label>
+            <input id="sensitivity" type="range" min="0.3" max="2.5" step="0.1" value="1" />
+            <fieldset id="cast-settings">
+              <legend>Ability casting</legend>
+            </fieldset>
+            <label>Parry <button id="bind-parry" type="button" class="subtle">F</button></label>
+            <label>Cancel aiming <button id="bind-cancel" type="button" class="subtle">X</button></label>
+            <details>
+              <summary>Keyboard reference</summary>
+              <div class="controls">
+                <span><kbd>WASD</kbd> Move</span><span><kbd>Space</kbd> Jump</span><span><kbd>Shift</kbd> Boost · look up to climb or down to dive</span>
+                <span><kbd>Ctrl</kbd> Hold to crouch · slide at speed</span>
+                <span><kbd>LMB</kbd> Fire</span><span><kbd>RMB</kbd> Aim</span><span><kbd>R</kbd> Reload</span>
+                <span><kbd>Q</kbd> Tap to slash / hold to charge heavy lunge</span><span><kbd>E</kbd> Switch weapon</span><span><kbd>G</kbd> Drop weapon</span>
+                <span><kbd>1–4</kbd> Hold to aim, release to cast</span><span><kbd>V</kbd> + <kbd>1–4</kbd> Swap ability at a pickup</span>
+                <span><kbd>4</kbd> Hold to grapple, let go to release</span>
+                <span><kbd id="parry-key">F</kbd> Parry</span><span><kbd id="cancel-key">X</kbd> Cancel ability aim</span>
+                <span><kbd>C</kbd> Shoulder</span><span><kbd>Tab</kbd> Scoreboard</span><span><kbd>Esc</kbd> Menu</span>
+                <span><kbd>H</kbd> Telemetry</span><span><kbd>F2</kbd> Bot debug</span><span><kbd>F3</kbd> Restart solo</span>
+              </div>
+            </details>
+          </fieldset>
+          <fieldset>
+            <legend>Graphics</legend>
+            <label for="fov">Field of view <output id="fov-value" for="fov">70°</output></label>
+            <input id="fov" type="range" min="55" max="95" value="70" />
+          </fieldset>
+        </div>
+        <div id="developer-menu" class="menu-form" data-menu-page="developer" hidden>
           <fieldset id="solo-settings">
-            <legend>Solo match</legend>
+            <legend>Match</legend>
             <label>Seed <span class="seed-controls"><input id="solo-seed" type="number" min="0" max="4294967295" step="1" /><button id="new-seed" type="button" class="subtle">New seed</button></span></label>
-            <label>Starter loadout <select id="solo-starter"><option value="meteor">Kickback + Meteor</option><option value="mirror">Kickback + Mirror</option></select></label>
-            <label class="check"><input id="solo-experimental" type="checkbox" /> Arc Shot and wall rebound prototypes</label>
-            <label>Bot melee <select id="solo-bot-melee"><option value="mixed">Slash, lunge, and parry</option>
-              <option value="light">Light slashes</option><option value="off">Off</option></select></label>
             <label>Bots <input id="solo-count" type="number" min="1" max="7" value="7" step="1" /></label>
             <label>Difficulty <select id="solo-difficulty"><option>Easy</option><option selected>Normal</option><option>Hard</option></select></label>
             <label>Match speed <select id="solo-speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option></select></label>
-            <label class="check"><input id="solo-debug" type="checkbox" /> Bot debug <kbd>F2</kbd></label>
-            <p>Seed, bots, and difficulty apply on restart.</p>
+            <p>Seed, bots and difficulty apply on restart.</p>
           </fieldset>
-          <fieldset id="pilot-tuning" hidden>
-            <legend>Pilot range tuning</legend>
+          <fieldset>
+            <legend>Combat</legend>
+            <label>Starter loadout <select id="solo-starter"><option value="meteor">Kickback + Meteor</option><option value="mirror">Kickback + Mirror</option></select></label>
+            <label class="check"><input id="solo-experimental" type="checkbox" /> Arc Shot and wall rebound prototypes</label>
+            <label>Bot melee <select id="solo-bot-melee"><option value="mixed">Slash, lunge, and parry</option>
+                <option value="light">Light slashes</option><option value="off">Off</option></select></label>
+            <p>Changes apply on restart.</p>
+          </fieldset>
+          <fieldset id="pilot-tuning">
+            <legend>Movement · practice</legend>
             <label for="pilot-gravity">Gravity <output id="pilot-gravity-value" for="pilot-gravity">12 m/s²</output></label>
             <input id="pilot-gravity" type="range" min="8" max="20" step="1" value="12" />
             <label for="pilot-thrust">Boost acceleration <output id="pilot-thrust-value" for="pilot-thrust">42 m/s²</output></label>
             <input id="pilot-thrust" type="range" min="26" max="46" step="1" value="42" />
           </fieldset>
-          <fieldset id="cast-settings"><legend>Ability casting</legend></fieldset>
-          <label>Parry <button id="bind-parry" type="button" class="subtle">F</button></label>
-          <label>Cancel aiming <button id="bind-cancel" type="button" class="subtle">X</button></label>
-          <label for="sensitivity">Mouse sensitivity <output id="sensitivity-value" for="sensitivity">1.0×</output></label>
-          <input id="sensitivity" type="range" min="0.3" max="2.5" step="0.1" value="1" />
-          <label for="fov">Field of view <output id="fov-value" for="fov">70°</output></label>
-          <input id="fov" type="range" min="55" max="95" value="70" />
-          <label for="volume">Volume <output id="volume-value" for="volume">65%</output></label>
-          <input id="volume" type="range" min="0" max="100" value="65" />
-          <label class="check"><input id="recoil" type="checkbox" checked /> Recoil roll</label>
-        </details>
-        <details>
-          <summary>Controls</summary>
-          <div class="controls">
-            <span><kbd>WASD</kbd> Move</span><span><kbd>Space</kbd> Jump</span><span><kbd>Shift</kbd> Boost · look up to climb or down to dive</span>
-            <span><kbd>Ctrl</kbd> Hold to crouch · slide at speed</span>
-            <span><kbd>LMB</kbd> Fire</span><span><kbd>RMB</kbd> Aim</span><span><kbd>R</kbd> Reload</span>
-            <span><kbd>Q</kbd> Tap to slash / hold to charge heavy lunge</span><span><kbd>E</kbd> Switch weapon</span><span><kbd>G</kbd> Drop weapon</span>
-            <span><kbd>1–4</kbd> Hold to aim, release to cast</span><span><kbd>V</kbd> + <kbd>1–4</kbd> Swap ability at a pickup</span>
-            <span><kbd>4</kbd> Hold to grapple, let go to release</span>
-            <span><kbd id="parry-key">F</kbd> Parry</span><span><kbd id="cancel-key">X</kbd> Cancel ability aim</span>
-            <span><kbd>C</kbd> Shoulder</span><span><kbd>Tab</kbd> Scoreboard</span><span><kbd>Esc</kbd> Menu</span>
-            <span><kbd>H</kbd> Movement</span><span><kbd>F2</kbd> Bot debug</span><span><kbd>F3</kbd> Restart solo</span>
-          </div>
-        </details>
+          <fieldset id="practice-settings">
+            <legend>Practice</legend>
+            <label id="practice-drill-control">Practice drill
+              <select id="practice-drill"><option value="stationary">Stationary target</option><option value="crossing">Crossing boosts</option>
+                <option value="cover">Cover edge</option><option value="aerial">Aerial approach</option></select>
+            </label>
+            <label id="practice-sparring-control">Range target
+              <select id="practice-sparring"><option value="static">Stationary</option><option value="sparring">Sword sparring</option></select>
+            </label>
+            <label id="practice-weapon">Practice secondary
+              <select id="practice-secondary"><option value="">Empty</option></select>
+            </label>
+            <fieldset id="practice-abilities">
+              <legend>Practice abilities</legend>
+              <label class="check"><input id="practice-ability-cooldowns" type="checkbox" checked /> Ability cooldowns</label>
+            </fieldset>
+            <button id="reset-range" type="button" class="subtle">Reset practice</button>
+          </fieldset>
+          <fieldset id="experimental-settings">
+            <legend>Experimental</legend>
+            <label id="practice-side-label">Titan battle side
+              <select id="practice-side"><option value="pilot">Assault pilots</option><option value="mech">Control Titan · 1 pilot</option><option value="squad">Control Titan · 4 pilots</option></select>
+            </label>
+            <button id="practice-battle" type="button" class="command" disabled>Titan battle</button>
+          </fieldset>
+          <fieldset>
+            <legend>Debug</legend>
+            <label class="check"><input id="solo-debug" type="checkbox" /> Bot debug <kbd>F2</kbd></label>
+            <label class="check"><input id="dev-telemetry" type="checkbox" /> Telemetry <kbd>H</kbd></label>
+            <label class="check"><input id="dev-routes" type="checkbox" /> Bot routes <kbd>M</kbd></label>
+            <p><kbd>F4</kbd> Watch bots · <kbd>[</kbd> <kbd>]</kbd> Cycle</p>
+          </fieldset>
+          <div class="menu-actions"><button id="dev-restart" class="command" type="button">Restart match</button>
+            <button id="dev-defaults" class="command" type="button">Restore developer defaults</button></div>
+        </div>
+        <div id="primary-action"><button id="play" type="button" class="command" disabled><span id="play-label">Loading…</span></button></div>
+        <footer class="menu-actions">
+          <button id="menu-back" class="command" type="button">Back</button>
+          <button id="open-developer" class="command" type="button">Developer <kbd>F1</kbd></button>
+        </footer>
       </section>
 
       <section id="pilot-round" aria-label="Round status" hidden>

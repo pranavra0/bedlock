@@ -53,7 +53,11 @@ import { RagdollWorld } from './character/ragdoll-world'
 import { OpponentViews } from './opponent-view'
 import { knockdownCandidate, MatchConnection, type EventPhase, type PresentedMatch } from './connection'
 import { botTable, DeathShop, element, Hud, slotChoices, text } from './ui'
+import { persistControls } from './developer-ui'
+import { Menu } from './menu'
+import { createMenuCamera } from './menu-scene'
 import './style.css'
+import './menu.css'
 
 const canvas = element<HTMLCanvasElement>('view')
 const play = element<HTMLButtonElement>('play')
@@ -73,6 +77,7 @@ async function start() {
     await startCharacterLookdev(canvas, search)
     return
   }
+  const menu = new Menu()
   const benchmarkBuild = import.meta.env.MODE === 'benchmark'
   const capture = (import.meta.env.DEV || benchmarkBuild) && search.has('capture')
   const captureEvents: CombatEvent[] = []
@@ -104,6 +109,7 @@ async function start() {
   const audio = new GameAudio()
   const arcShots = new ArcShotView(scene, stage.tier)
   const camera = new FollowCamera()
+  const menuCamera = createMenuCamera()
   const explosions = new ExplosionView(scene, stage.tier, ({ kind, point, seed }) => {
     audio.explosion(kind, point, spectating?.position ?? arena.movement.position,
       spectating ? facingOf(spectating.aim.yaw) : input.facing(), seed)
@@ -159,9 +165,17 @@ async function start() {
   const pilotInvite = search.get('ffa')
   const newSeed = () => String(crypto.getRandomValues(new Uint32Array(1))[0])
   const settingsKey = 'bedlock-solo'
+  let titanSetup: { side: 'pilot' | 'mech'; bots: number } | undefined
+  let joiningRoom = false
   let practice = false
   let watching = false
   let showRoutes = false
+  const telemetry = element<HTMLInputElement>('dev-telemetry')
+  const routes = element<HTMLInputElement>('dev-routes')
+  const syncDebug = () => {
+    element('telemetry').hidden = !telemetry.checked
+    showRoutes = routes.checked
+  }
   let entered = false
   let skipElapsed = true
   let followed: string | undefined
@@ -257,7 +271,11 @@ async function start() {
     hud.showScore(false)
   }, code => {
     if (code === 'KeyC') input.shoulder *= -1
-    if (code === 'KeyH') element('telemetry').hidden = !element('telemetry').hidden
+    if (code === 'KeyH') {
+      telemetry.checked = !telemetry.checked
+      syncDebug()
+      devPreferences.save()
+    }
     if (code === 'Tab' && priorStatus !== 'finished') hud.showScore(true)
     if (/^Digit[1-4]$/.test(code)) death.choose(Number(code.at(-1)) - 1)
     if ((watching || eliminatedInFinale()) && (code === 'BracketLeft' || code === 'BracketRight')) {
@@ -280,7 +298,23 @@ async function start() {
         updateSettings()
       }
     }
-    if (code === 'KeyM' && debug.checked) showRoutes = !showRoutes
+    if (code === 'KeyM' && debug.checked) {
+      routes.checked = !routes.checked
+      syncDebug()
+      devPreferences.save()
+    }
+  })
+
+  window.addEventListener('keydown', event => {
+    if (capture || review || event.defaultPrevented || event.repeat) return
+    if (event.code === 'F1') {
+      event.preventDefault()
+      if (input.locked) document.exitPointerLock()
+      if (!menu.developerOpen) pause.hidden = false
+      menu.toggleDeveloper()
+    } else if (event.code === 'Escape' && !input.locked && !pause.hidden && menu.back()) {
+      event.preventDefault()
+    }
   })
 
   window.addEventListener('keyup', event => { if (event.code === 'Tab') hud.showScore(false) })
@@ -409,7 +443,7 @@ async function start() {
     input.pitch = next.look.aim.pitch
     opponents.update([], next.world.tick, camera.view.quaternion, 0, groundAt)
     field.update([], [], [], 0, 0, camera.view.quaternion)
-    showRoutes = watching = entered = false
+    watching = entered = false
     rosterSignature = ''
     priorStatus = undefined
     round = 0
@@ -430,24 +464,26 @@ async function start() {
     hud.survivorReveal(undefined, camera.view)
     death.update(arena, false)
     element('game').dataset.mode = connection ? 'ffa' : practice ? 'practice' : 'menu'
-    text(element('pause-title'), online ? 'Multiplayer' : practice ? 'Practice' : 'Bedlock')
+    menu.session(online ? 'lobby' : connection || practice ? 'pause' : 'home', true)
     element('room-tools').hidden = !online
     element('round-lobby').hidden = ready.hidden = !online
     element('invite-field').hidden = true
-    invite.textContent = 'Copy invite'
-    join.hidden = practiceButton.hidden = practiceBattle.hidden = Boolean(connection) || practice
-    element('practice-side-label').hidden = Boolean(connection) || practice
-    reset.hidden = element('practice-drill-control').hidden = element('practice-sparring-control').hidden = element('practice-weapon').hidden = element('practice-abilities').hidden = element('pilot-tuning').hidden = !practice
-    practiceWeapon.value = next.weaponControl.arsenal.secondary?.weapon ?? ''
-    practiceCooldowns.checked = rangeWorld.abilityCooldowns
-    syncPracticeAbilities()
-    restart.hidden = !connection?.isSolo
+    invite.textContent = 'Invite'
+    join.hidden = practiceButton.hidden = Boolean(connection) || practice
+    practiceBattle.disabled = online || joiningRoom
+    element('experimental-settings').hidden = online
+    element('practice-settings').hidden = !practice
+    element('dev-restart').hidden = online
+    text(element('dev-restart'), practice ? 'Restart practice' : connection ? 'Restart match' : 'Start solo')
+    text(leave, online ? 'Leave' : 'Return to menu')
+    element('pilot-tuning').hidden = !practice
+    if (practice) syncPracticeAbilities()
+    restart.hidden = !connection?.isSolo && !practice
     leave.hidden = !connection && !practice
     netStatus.hidden = !online
-    text(playLabel, connection || practice ? 'Resume' : 'Play')
+    text(playLabel, connection || practice ? 'Resume' : 'Solo')
     play.hidden = online
-    element('solo-settings').hidden = online || practice
-    play.disabled = reset.disabled = join.disabled = practiceButton.disabled = practiceBattle.disabled = false
+    play.disabled = join.disabled = practiceButton.disabled = false
   }
 
   function syncLobby(state: FfaState, players: OperatorState[]) {
@@ -464,29 +500,29 @@ async function start() {
     roster.hidden = selecting || solo && !finished
     ready.hidden = solo || !(waiting || finished)
     play.hidden = waiting || finished || selecting
-    text(element('pause-title'), finished ? name ? `${name} earned the Titan` : 'Round complete'
-      : solo ? 'Paused' : 'Multiplayer')
+    menu.session(finished ? 'results' : !solo && (waiting || counting) ? 'lobby' : 'pause')
+    text(restart, finished ? 'Replay' : 'Restart')
     text(element('lobby-status'), counting ? `Round begins in ${Math.ceil(state.remaining)}`
       : finished ? state.result ? `${state.result.winner === 'pilots' ? 'Pilots win' : state.result.winner === 'mech' ? 'Titan wins' : 'Draw'} · ${name ?? 'Pilot'} as Titan · ${state.result.mechKills} Titan kills`
         : 'Round complete'
         : selecting ? name ? `${name} · transformation` : 'Titan transformation'
-        : `${players.length} / 8 connected · ${state.ready.length} ready`)
+        : '')
     text(element('selection-name'), selecting ? name ? `${name} earned the Titan` : 'Round complete' : '')
     element('selection').hidden = !selecting
-    text(playLabel, entered ? 'Resume' : 'Enter match')
+    text(playLabel, solo || entered ? 'Resume' : 'Enter match')
     text(ready, finished ? hasVoted ? 'Cancel rematch vote' : 'Vote rematch' : hasVoted ? 'Cancel ready' : 'Ready')
     if (roster.hidden || state.status === 'live' || boss) return
-    const signature = state.ranking.map(({ id, chips, kills, deaths }) =>
+    const signature = players.map(player => player.id).join(',') + '/' + state.ready.join(',') + '/' + state.ranking.map(({ id, chips, kills, deaths }) =>
       `${id}/${chips}/${kills}/${deaths}/${state.ready.includes(id)}`).join(',') + '/' + state.status
     if (signature === rosterSignature) return
     rosterSignature = signature
-    roster.replaceChildren(...state.ranking.map(rank => {
+    roster.replaceChildren(...(finished ? state.ranking : players.map(({ id }) => ({ id, chips: 0, kills: 0, deaths: 0 }))).map((rank, index) => {
       const row = document.createElement('li')
       const label = document.createElement('strong')
       const value = document.createElement('span')
-      label.textContent = playerLabel(rank.id) ?? rank.id
+      label.textContent = (finished ? `${index + 1}. ` : '') + (playerLabel(rank.id) ?? rank.id)
       value.textContent = finished ? `${rank.chips} chips · ${rank.kills} K / ${rank.deaths} D · ${Math.round(state.result?.damage[rank.id] ?? 0)} boss dmg`
-        : state.ready.includes(rank.id) ? 'Ready' : 'Joined'
+        : state.ready.includes(rank.id) ? 'Ready' : 'Not ready'
       row.append(label, value)
       return row
     }))
@@ -536,6 +572,7 @@ async function start() {
     }
     syncLobby(state, snapshot.operators)
     if (priorStatus !== state.status && state.status === 'finished') {
+      pause.hidden = capture || Boolean(review)
       if (input.locked) document.exitPointerLock()
       hud.showScore(false)
       const action = connection?.isSolo ? restart : ready
@@ -547,7 +584,6 @@ async function start() {
   const handlers: Parameters<typeof MatchConnection.solo>[0] = {
     ready(next) {
       switchArena(next)
-      text(element('room-code'), 'Room ' + (connection?.code ?? ''))
       if (connection && !connection.isSolo) ready.focus()
     },
     snapshot: receive,
@@ -562,17 +598,22 @@ async function start() {
     if (!connection?.isSolo) return
     void lock()
     options = readOptions()
+    if (titanSetup) {
+      titanSetup = selectedTitanSetup()
+      options.bots = titanSetup.bots
+    }
     updateSettings()
     message.hidden = true
     clock.reset()
     input.clear()
-    connection.restart(options)
+    connection.restart(options, titanSetup?.side)
   }
 
   function exit(disconnected: boolean) {
     const prior = connection
     connection = undefined
     practice = false
+    titanSetup = undefined
     options = undefined
     if (!disconnected) void prior?.leave()
     if (input.locked) document.exitPointerLock()
@@ -580,12 +621,13 @@ async function start() {
     resetJoin()
     message.hidden = !disconnected
     message.textContent = 'Lost connection to the match.'
-    play.focus()
+    element('open-play').focus()
   }
 
   function resetJoin() { text(joinLabel, pilotInvite ? 'Join multiplayer invite' : 'Multiplayer') }
 
   play.onclick = () => {
+    if (joiningRoom) return
     if (connection || practice) {
       void lock()
       return
@@ -595,31 +637,47 @@ async function start() {
   }
   practiceButton.onclick = () => {
     practice = true
+    resetRange()
     switchArena(range)
     void lock()
   }
   function enterPracticeBattle(side: 'pilot' | 'mech', bots = 1) {
     practice = false
-    options = { seed: 17, bots, difficulty: 'Normal' }
-    connection = MatchConnection.solo(handlers)
+    titanSetup = { side, bots }
+    if (!connection?.isSolo) connection = MatchConnection.solo(handlers)
+    options = { ...readOptions(), bots }
+    updateSettings()
     connection.restart(options, side)
   }
+  function selectedTitanSetup() {
+    return {
+      side: practiceSide.value === 'pilot' ? 'pilot' as const : 'mech' as const,
+      bots: practiceSide.value === 'squad' ? 4 : 1,
+    }
+  }
   practiceBattle.onclick = () => {
-    enterPracticeBattle(practiceSide.value === 'pilot' ? 'pilot' : 'mech', practiceSide.value === 'squad' ? 4 : 1)
+    if (joiningRoom || connection && !connection.isSolo) return
+    const { side, bots } = selectedTitanSetup()
+    enterPracticeBattle(side, bots)
     void lock()
   }
   practiceWeapon.onchange = () => {
-    if (!practice) return
     setSecondary(range, practiceWeapon.value ? practiceWeapon.value as SecondaryWeapon : undefined)
-    hud.update()
+    if (practice) hud.update()
   }
   practiceCooldowns.onchange = () => {
-    if (!practice) return
     setPracticeAbilityCooldowns(rangeWorld, practiceCooldowns.checked)
-    hud.update()
+    if (practice) hud.update()
   }
   const resetRange = () => {
     resetPractice(range)
+    input.clear()
+    input.yaw = range.look.aim.yaw
+    input.pitch = range.look.aim.pitch
+    current.copy(range.movement.position)
+    previous.copy(current)
+    clock.reset()
+    skipElapsed = true
     abilityView.clear()
     clearArcShots()
     explosions.clear()
@@ -633,21 +691,29 @@ async function start() {
     const { spawn, yaw } = sluicePracticeStarts[practiceDrill.value as keyof typeof sluicePracticeStarts]
     range.spawn.position = spawn
     range.spawn.yaw = yaw
-    resetRange()
+    if (practice) resetRange()
   }
   const practiceSparring = element<HTMLSelectElement>('practice-sparring')
   practiceSparring.onchange = () => {
     range.world.entities.get('range', practiceMotor)!.practiceBehavior = practiceSparring.value === 'sparring' ? 'sparring' : 'static'
-    resetRange()
+    if (practice) resetRange()
   }
-  restart.onclick = restartSolo
+  restart.onclick = element('dev-restart').onclick = () => {
+    if (practice) {
+      resetRange()
+      menu.session('pause', true)
+      void lock()
+    } else if (connection) restartSolo()
+    else play.click()
+  }
   element('new-seed').onclick = () => { seed.value = newSeed(); updateSettings() }
   for (const control of [seed, starter, experimental, botCount, botMelee, difficulty, speed, debug]) control.onchange = updateSettings
   ready.onclick = () => { if (connection?.ffa) connection.ready(!connection.ffa.ready.includes(arena.id)) }
   leave.onclick = () => exit(false)
 
   join.onclick = async () => {
-    play.disabled = join.disabled = practiceButton.disabled = true
+    joiningRoom = true
+    play.disabled = join.disabled = practiceButton.disabled = practiceBattle.disabled = true
     text(joinLabel, 'Connecting…')
     message.hidden = true
     try {
@@ -663,6 +729,9 @@ async function start() {
       message.textContent = pilotInvite ? 'Could not join this room.' : 'Could not connect to the game server.'
       play.disabled = join.disabled = practiceButton.disabled = false
       resetJoin()
+    } finally {
+      joiningRoom = false
+      practiceBattle.disabled = Boolean(connection && !connection.isSolo)
     }
   }
 
@@ -752,9 +821,56 @@ async function start() {
     return `${value} m/s²`
   })
 
+  const tuning = ['pilot-gravity', 'pilot-thrust'].map(id => element<HTMLInputElement>(id))
+  const playerSliders = ['sensitivity', 'fov', 'volume'].map(id => element<HTMLInputElement>(id))
+  const applySliders = (sliders: HTMLInputElement[]) => {
+    for (const control of sliders) control.dispatchEvent(new Event('input'))
+  }
+  persistControls('bedlock-player-settings', playerSliders, () => applySliders(playerSliders))
+
+  const devPreferences = persistControls('bedlock-developer-settings', [practiceSide, ...tuning, telemetry, routes], () => {
+    applySliders(tuning)
+    syncDebug()
+  })
+  telemetry.onchange = routes.onchange = syncDebug
+
+  practiceWeapon.value = range.weaponControl.arsenal.secondary?.weapon ?? ''
+  practiceCooldowns.checked = rangeWorld.abilityCooldowns
+  practiceAbilities.forEach((control, slot) => { control.value = range.abilities.slots[slot] ?? '' })
+  const practicePreferences = persistControls('bedlock-practice-settings', [
+    practiceDrill, practiceSparring, practiceWeapon, practiceCooldowns, ...practiceAbilities,
+  ], () => {
+    practiceDrill.dispatchEvent(new Event('change'))
+    practiceSparring.dispatchEvent(new Event('change'))
+    practiceWeapon.dispatchEvent(new Event('change'))
+    practiceCooldowns.dispatchEvent(new Event('change'))
+    practiceAbilities.forEach((control, slot) => {
+      setPracticeAbility(range, slot, isAbility(control.value) ? control.value : null)
+    })
+    if (practice) {
+      syncPracticeAbilities()
+      hud.update()
+    }
+  })
+
+  element('dev-defaults').onclick = () => {
+    seed.value = newSeed()
+    botCount.value = botCount.defaultValue
+    difficulty.value = 'Normal'
+    starter.value = 'meteor'
+    botMelee.value = 'mixed'
+    speed.value = '1'
+    debug.checked = experimental.checked = false
+    updateSettings()
+    devPreferences.reset()
+    practicePreferences.reset()
+  }
+
   const resize = () => {
     camera.view.aspect = canvas.clientWidth / canvas.clientHeight
     camera.view.updateProjectionMatrix()
+    menuCamera.aspect = camera.view.aspect
+    menuCamera.updateProjectionMatrix()
     stage.resize(canvas.clientWidth, canvas.clientHeight)
   }
   window.addEventListener('resize', resize)
@@ -825,11 +941,7 @@ async function start() {
     spectating = target && (remote.find(player => player.id === target.id && player.health > 0) ?? target)
     const weapon = activeSlot(arena.weaponControl.arsenal).weapon
     const aim = camera.update(rendered, arena, input, elapsed, weapon)
-    if (!connection && !practice) {
-      const drift = Math.sin(now * 0.00012) * 4
-      camera.view.position.set(35 + drift, 26, 57)
-      camera.view.lookAt(7, 12.5, -23)
-    }
+
     if (spectating) camera.spectate(spectating, arena, elapsed)
     if (shot?.eye && shot.focus) {
       camera.view.position.copy(shot.eye)
@@ -932,7 +1044,8 @@ async function start() {
     }
     hud.survivorReveal(boss && gameplay ? state?.survivorReveal : undefined, camera.view)
     death.update(arena, Boolean(live || boss || practice), live ? connection?.credits : undefined, deathKiller, state?.experimentalAbilities)
-    pause.hidden = capture || Boolean(review) || (input.locked || !death.panel.hidden) && priorStatus !== 'finished'
+    pause.hidden = capture || Boolean(review) || !menu.developerOpen
+      && (input.locked || !death.panel.hidden) && priorStatus !== 'finished'
     hud.animate(now, camera.view.fov, canvas.clientHeight, input.aiming, weapon)
     audio.updateBoost(Boolean(engaged && alive && arena.movement.rocket.boosting && !spectating && (live || practice)), length(arena.movement.velocity), arena.movement.velocity.y)
     if (now - lastHud > 42) {
@@ -952,7 +1065,7 @@ async function start() {
       explosions.shake(camera.view, input.aiming ? 0.28 : 1)
     }
     benchmark?.beginRender()
-    stage.render(camera.view, now * .001)
+    stage.render(!connection && !practice && !review && !shot?.eye ? menuCamera : camera.view, now * .001)
     camera.view.quaternion.copy(unshaken)
     if (capture || benchmark) {
       if (shot?.finishGpu) renderer.getContext().finish()
