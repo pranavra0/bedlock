@@ -1,9 +1,10 @@
+import type { ExplosionDefinition } from '../../content/weapons/projectiles'
 import type { Ability } from '../../content/abilities/pilot'
 import { component, type Component } from '../ecs/world'
 import { plus, scale, type Vec3 } from '../movement/math'
 import { chestPoint, directionOf } from './aim'
 import { isDead } from './rules'
-import type { Grapple, KnockdownMark, MeteorLanding, RailCharge, RiftDash } from './abilities'
+import type { Grapple, KnockdownMark, LandingPreview, RailCharge, RiftDash } from './abilities'
 import type { Pilot } from './combatant'
 
 export interface Tether extends Grapple {
@@ -20,9 +21,9 @@ export const dashMotion = component<RiftDash & { speed: number; exitSpeed: numbe
 export const chargedShot = component<RailCharge>('charged shot')
 export const descentMark = component<KnockdownMark>('descent mark')
 export const forcedDescent = component<{ until: number }>('forced descent')
-export const pendingLanding = component<MeteorLanding>('landing preview')
+export const pendingLanding = component<LandingPreview>('landing preview')
 export const attachedReflector = component<{ until: number; offset: number; radius: number; cue: Ability }>('attached reflector')
-export const landingImpact = component<MeteorLanding & { damage: number }>('landing impact')
+export const landingImpact = component<LandingPreview & ({ damage: number } | { action: number; intensity: number; blast: ExplosionDefinition })>('landing impact')
 
 export const tetherOf = ({ world, id }: Pilot) => world.entities.get(id, tether)
 export const chargeOf = ({ world, id }: Pilot) => world.entities.get(id, chargedShot)
@@ -68,8 +69,8 @@ export function clearEffects({ world: { entities }, id }: Pilot) {
   }
 }
 
-export function setLanding({ world: { entities }, id }: Pilot, point: Vec3 | undefined, direction: Vec3) {
-  if (point) entities.set(id, pendingLanding, { point, direction })
+export function setLanding({ world: { entities }, id }: Pilot, point: Vec3 | undefined, direction: Vec3, radius?: number) {
+  if (point) entities.set(id, pendingLanding, { point, direction, ...(radius !== undefined && { radius }) })
   else entities.remove(id, pendingLanding)
 }
 

@@ -62,10 +62,10 @@
         <div class="launch-modes">
           <button id="play" type="button" class="command command-primary" disabled><span id="play-label">Loading…</span></button>
           <button id="practice" type="button" class="command" disabled>Practice</button>
-          <label id="practice-side-label" class="subtle">Mech battle side
-            <select id="practice-side"><option value="pilot">Assault pilots</option><option value="mech">Control the mech</option></select>
+          <label id="practice-side-label" class="subtle">Titan battle side
+            <select id="practice-side"><option value="pilot">Assault pilots</option><option value="mech">Control Titan · 1 pilot</option><option value="squad">Control Titan · 4 pilots</option></select>
           </label>
-          <button id="practice-battle" type="button" class="command" disabled>Mech battle</button>
+          <button id="practice-battle" type="button" class="command" disabled>Titan battle</button>
           <button id="join-match" type="button" class="command" disabled><span id="join-match-label">Multiplayer</span></button>
           <button id="round-ready" type="button" class="command command-primary" hidden>Ready</button>
         </div>
@@ -148,16 +148,17 @@
         <span id="pilot-phase" class="hud-label">Free-for-all</span>
         <time id="pilot-time"></time><span id="pilot-rank"></span><span id="pilot-bounty"></span>
       </section>
-      <section id="boss-hud" class="panel boss-hud" aria-label="Mech battle status" hidden>
-        <strong id="boss-label">Mech</strong><span id="boss-time"></span>
+      <section id="boss-hud" class="panel boss-hud" aria-label="Titan battle status" hidden>
+        <strong id="boss-label">Titan</strong><span id="boss-time"></span>
         <div class="boss-track"><i id="boss-health-fill"></i></div><span id="boss-health-number"></span>
-        <span id="boss-role"></span>
+        <span id="boss-role"></span><span id="boss-survivors"></span>
       </section>
+      <div id="survivor-reveal" aria-hidden="true" hidden></div>
       <section id="selection" class="panel" aria-live="polite" hidden>
         <strong id="selection-name"></strong>
       </section>
-      <section id="respawn" class="panel respawn" aria-label="Respawn shop" hidden>
-        <strong>Respawn</strong><p id="respawn-time"></p>
+      <section id="respawn" class="panel respawn" aria-label="Death status" hidden>
+        <strong id="death-title">Respawn</strong><p id="respawn-time"></p>
         <div id="death-weapons"></div>
         <div id="death-abilities" hidden>
           <label for="death-ability-slot">Ability slot</label>
@@ -187,11 +188,14 @@
             <label id="fuel-label" for="fuel-fill" class="hud-label">Fuel</label>
             <meter id="fuel-fill" max="100" low="10" optimum="100" value="100"></meter>
           </div>
-          <section id="aim-hud" aria-label="Weapon status" hidden>
-            <div id="mech-combat-hud" hidden>
-              <div class="mech-readout"><span class="hud-label">Heat</span><strong id="mech-heat">0%</strong><div class="heat-track"><i id="mech-heat-fill"></i></div></div>
-              <div class="mech-readout"><span class="hud-label">Volley</span><strong id="mech-volley">Ready</strong></div>
-              <div class="mech-readout"><span class="hud-label">Melee</span><strong id="mech-melee">Ready</strong></div>
+          <section id="aim-hud" aria-label="Combat status" hidden>
+            <div id="titan-combat-hud" hidden>
+              <div><span class="hud-label">Strike</span><strong id="titan-strike"></strong></div>
+              <div><span class="hud-label">Charge</span><strong id="titan-charge"></strong></div>
+              <div><span class="hud-label">Cataclysm</span><strong id="titan-slam"></strong></div>
+              <div><span class="hud-label">Air jump</span><strong id="titan-leap"></strong></div>
+              <div><span class="hud-label">Seismic</span><strong id="titan-seismic"></strong></div>
+              <div><span class="hud-label">Overdrive</span><strong id="titan-overdrive"></strong></div>
             </div>
             <div id="pilot-combat-hud">
               <div id="pilot-weapon" class="hud-label"></div>

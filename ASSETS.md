@@ -16,8 +16,10 @@ Quaternius and Kenney assets use [CC0 1.0 Universal](https://creativecommons.org
 | `chimney.glb`, `switchhouse.glb` | **chimney-large** and **building-h** from City Kit (Industrial) 2.0. Embedded the shared color atlas. Instanced beyond the yard as part of the basin and pump complex. [Kenney City Kit (Industrial)](https://kenney.nl/assets/city-kit-industrial) |
 | `public/environment/sluice-lock.glb` | Original Bedlock spillgate, hoist housings and ruined crane. Built in Blender with [build-sluice-lock.py](scripts/build-sluice-lock.py) and exported as six material meshes for real-time cel shading. |
 | `public/textures/dodgeball.webp` | Original Bedlock dodgeball texture. Baked from the game's procedural red rubber, grooves, and lettering. |
-| `mech-george.glb` | **George**, Flat Colors edition. Competitive and practice clients fit the rig to the mech profile and play the included `Idle`, `Walk`, `Run`, `Shoot`, `Punch`, `Kick`, `HitRecieve_1`, and `Death` clips. The asset contains 20 clips; presentation uses those exact embedded names. [Animated Mech Pack](https://quaternius.com/packs/animatedmech) |
 | `public/sfx/*.ogg` | Sci-Fi Sounds 1.0, renamed as listed below. [Kenney Sci-Fi Sounds](https://kenney.nl/assets/sci-fi-sounds) |
+
+Titan uses the shared pilot rig, hair and katana at 6.4 units standing height. The former robot model and its animation path were removed.
+
 The audio table uses source filenames without the `.ogg` extension.
 
 | Runtime cue | Original | Runtime cue | Original |

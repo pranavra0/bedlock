@@ -66,6 +66,7 @@ export interface MovementMotor extends MovementState {
   }
   plunged: boolean
   plungeDrop: number
+  plungeImpactSpeed: number
   wallRebound?: Vec3
 }
 
@@ -78,7 +79,7 @@ export function createMotor(world: RAPIER.World, spawn: Vec3, tuning = pilotMove
     position: { ...spawn }, velocity: vec(), acceleration: vec(), grounded: false, surfaceNormal: up,
     height: tuning.standingHeight, jumpBuffer: 0, coyoteTime: 0, sliding: false, mode: 'Idle', airMode: 'Airborne',
     lastWall: null, lastWallNormal: null, rocket: fullRocket(tuning), mantle: null,
-    tuning, plunged: false, plungeDrop: 0,
+    tuning, plunged: false, plungeDrop: 0, plungeImpactSpeed: 0,
     physics: {
       world, solver, standing,
       crouching: new RAPIER.Capsule(tuning.crouchingHeight / 2 - tuning.radius, tuning.radius),
@@ -121,7 +122,7 @@ export function resetMovement(motor: MovementMotor, spawn: Vec3) {
   motor.mode = 'Idle'
   motor.rocket = fullRocket(motor.tuning)
   motor.plunged = false
-  motor.plungeDrop = 0
+  motor.plungeDrop = motor.plungeImpactSpeed = 0
   motor.wallRebound = undefined
   clearWallContact(motor)
 }
@@ -136,10 +137,15 @@ export function impulseMovement(motor: MovementMotor, velocity: Vec3) {
 }
 
 export function displacementDistance(motor: MovementMotor, direction: Vec3, range: number) {
+  return displacementContact(motor, direction, range, true)?.time_of_impact ?? range
+}
+
+export function displacementContact(motor: MovementMotor, direction: Vec3, range: number, nudgeFloor = direction.y >= -1e-6) {
+  if (range <= 0) return
   const shape = motor.height === motor.tuning.standingHeight ? motor.physics.standing : motor.physics.crouching
   // Rapier can report a shallow floor collision for a tangent cast within the skin.
-  const center = motor.grounded ? plus(motorCenter(motor), vec(0, motor.tuning.collisionMargin)) : motorCenter(motor)
-  return sweepTerrain(motor, center, direction, shape, range)?.time_of_impact ?? range
+  const center = motor.grounded && nudgeFloor ? plus(motorCenter(motor), vec(0, motor.tuning.collisionMargin)) : motorCenter(motor)
+  return sweepTerrain(motor, center, direction, shape, range)
 }
 
 function fullRocket(tuning: typeof pilotMovement): RocketState {
@@ -147,7 +153,7 @@ function fullRocket(tuning: typeof pilotMovement): RocketState {
     braked: false, plunge: 0, recovery: 0 }
 }
 
-export function movementView({ physics, tuning, plunged, plungeDrop, wallRebound, ...state }: MovementMotor): MovementState {
+export function movementView({ physics, tuning, plunged, plungeDrop, plungeImpactSpeed, wallRebound, ...state }: MovementMotor): MovementState {
   return state
 }
 
@@ -163,7 +169,7 @@ export function restoreMovement(motor: MovementMotor, state: MovementState) {
   setHeight(motor, height)
   Object.assign(motor, copy, {
     height, jumpBuffer: Math.max(0, state.jumpBuffer), coyoteTime: Math.max(0, state.coyoteTime),
-    plunged: false, plungeDrop: 0,
+    plunged: false, plungeDrop: 0, plungeImpactSpeed: 0,
   })
   syncCollider(motor)
 }

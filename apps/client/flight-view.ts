@@ -209,7 +209,6 @@ export class FlightView {
     }
     for (const actor of actors) {
       for (const rocket of actor.rockets) draw(rocket)
-      for (const rocket of actor.mechRockets ?? []) draw(rocket, 1.55)
     }
     for (let index = count; index < this.rockets.length; index++) this.rockets[index].visible = false
   }

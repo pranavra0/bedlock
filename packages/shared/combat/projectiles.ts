@@ -90,7 +90,6 @@ export function projectileGroups(entity: Pilot) {
   return {
     launcher: views.filter(view => view.kind === 'launcher').map(({ kind: _kind, ...view }) => view),
     ability: views.filter(view => view.kind === 'ability').map(({ kind: _kind, ...view }) => view),
-    mech: views.filter(view => view.kind === 'mech').map(({ kind: _kind, ...view }) => view),
   }
 }
 

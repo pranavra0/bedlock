@@ -3,8 +3,9 @@ import type { Ability } from '../../content/abilities/pilot'
 import type { Vec3 } from '../movement/math'
 
 export const FFA_ROOM = 'bedlock_ffa'
+export type BossMode = 'elimination' | 'respawn'
 export const ffaRules = {
-  duration: 240, countdown: 3, transition: 5, bossDuration: 120, resultDuration: 8,
+  duration: 240, countdown: 3, transition: 5, bossDuration: 180, bossRespawnDuration: 120, bossMode: 'elimination' as BossMode, resultDuration: 8,
   bossHealthFloor: 600, bossHealthPerPilot: 450, respawn: 3,
   pickupRadius: 1.35, lootLifetime: 24, pickupGrace: 0.9,
   baseHealth: 100, chipHealth: 10, chipCap: 15,
@@ -75,10 +76,8 @@ export interface FfaState {
   bossHealth: number
   bossMaxHealth: number
   bossDamage: Record<string, number>
-  mechHeat: number
-  mechVolleyReady: number
-  mechBoostReady: number
-  mechCloseReady: number
+  survivors?: number
+  survivorReveal?: readonly { id: string; position: Vec3 }[]
   result?: { winner: 'pilots' | 'mech' | 'draw'; mech: string | null; mechKills: number; damage: Record<string, number> }
   ranking: Rank[]
   pickups: Loot[]

@@ -20,11 +20,11 @@ export interface CastSolution {
   assistFrom?: number
   damage?: number
   exit?: Vec3
-  landing?: MeteorLanding
+  landing?: LandingPreview
   reason?: CastRejection
 }
 
-export interface MeteorLanding { point: Vec3; direction: Vec3 }
+export interface LandingPreview { point: Vec3; direction: Vec3; radius?: number }
 
 export function meteorDamage(drop: number) {
   const { damage, damagePerMeter, maxDamage } = pilotAbilities.meteor

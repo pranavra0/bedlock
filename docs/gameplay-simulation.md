@@ -6,7 +6,7 @@ Practice, local matches, authoritative rooms, and client replay use the shared 6
 
 `packages/shared/ecs/world.ts` owns entity membership and typed component columns. An entity ID is a string. A component token is a unique symbol with an associated TypeScript type. `query(transform, motion, body)` returns typed rows in ID order, even when factories run in a different order. A query captures membership at entry. Its values are mutable for that phase, and later queries see additions and removals.
 
-Character factories register a tuned Rapier motor and separate look, life, weapon, melee, defense, and loadout data. The `Pilot` handle exposes those same component values to AI, input, and presentation. Mech armament, Grapple, charge, marks, and other temporary effects are components on the actor. Practice targets have their own movement driver, with the shared physical and damage capabilities. Pickups, supply capsules, and deliveries have their own IDs and components in the match's combat registry.
+Character factories register a tuned Rapier motor and separate look, life, weapon, melee, defense, and loadout data. The `Pilot` handle exposes those same component values to AI, input, and presentation. Grapple, marks, directional charge, extra jump, sweeping strike, landing attack and damage energy are separate actor capabilities. The Titan factory installs the last five on the transformed operator. Practice targets have their own movement driver, with the shared physical and damage capabilities. Pickups, supply capsules, and deliveries have their own IDs and components in the match's combat registry.
 
 A projectile owns its transform, velocity, swept collision shape, and any optional effects. Launch origin identifies the object in presentation. Damage credit changes on reflection. Lifecycle ownership determines what is removed on disconnect or mode reset. Reflection keeps the entity ID and does not move it into another player's storage. Death clears a pilot's attached effects and placed surfaces, while launched flights can finish. Round transitions also remove flights and match pickups.
 
@@ -14,13 +14,11 @@ Rapier terrain, the game clock, rules, and the event stream are world resources.
 
 ## Tick phases
 
-1. The match updates terrain and round state, prepares supply drops, and decodes input for each seat. Practice queues local input directly. Prediction restores the last acknowledged state before using the same tick.
-2. The combat tick samples all live force fields against pre-motion poses. Field contributions add together and scale by mass. Practice and character motors consume that sample. The motor combines it with controls, existing velocity, and an active tether. A mantle or a committed plunge owns its scripted portion of movement. Launch recovery and spawn protection define explicit interruption and eligibility rules.
-3. Melee collects contacts for all actors before any resolves. Match actions use seat order rotated by the tick for initiative. The status pass resolves outstanding marks, then actors process casting and weapons. Spatial impulses from this phase are accumulated per body and applied as a vector sum.
-4. Free bodies advance. Swept flight uses contact time and stable entity IDs. Terrain limits travel, a reflector wins an exact tie with a redirect surface, and a closer direct impact can stop an explosive shot. Bounce, reflection, and redirection end the current segment. They carry the resulting velocity into the next tick. The same swept flight code runs for straight, ballistic, and scripted trajectories.
-5. The mech armament advances its telegraphed attacks. Cleanup removes expired entities, attachments, and old surface cooldowns. The match records history for hitscan rewind, collects pickups, and updates progression and round results.
-
-Normal casts can launch a flight in the current tick. New fields enter the next force sample. A pad can redirect a flight in the current tick and can redirect a character on its next movement pass. Mech volleys start moving the tick after their telegraph.
+1. The match updates terrain and round state, prepares supplies and decodes each seat's input. On an elimination deadline, resolve the completed prior tick before accepting another action. Practice queues input directly, and prediction restores the acknowledged state before replay.
+2. Sample live force fields against pre-motion poses. Prepare action commitments and move each actor using its motor. Record pre-motion actor positions for relative sweeps. A directional charge locks aim at the end of windup and sweeps the motor capsule against terrain. The plunge motor records descent speed before resolving ground contact. Redirect surfaces can cancel charge or plunge before landing impacts are collected.
+3. Collect ordinary melee, sweeping strikes and charge contacts from the completed movement pass before resolving any of them. Melee uses seat order rotated by the tick, and charge sorts by swept contact time and entity ID. Parrying a sweeping strike cancels its future samples. The contacts already collected on that tick still resolve. Finish the physical landing and Overdrive payloads after those contacts, then resolve marks, casts and weapons.
+4. Apply queued spatial impulses as one vector per body. Damage, impulses and structural stress use separate policies. Advance free bodies and swept flights. Terrain limits flight travel, a reflector wins an exact tie with a redirect surface, and bounce, reflection or redirection ends the segment. Normal casts can launch a flight in the current tick. New fields enter the next force sample.
+5. Clear expired attachments, entities and surface cooldowns. The match records pose history for hitscan rewind, collects pickups in FFA and resolves the boss outcome after the whole tick. Mobility cooldowns spend two half-ticks per normal tick or three during Overdrive, sampled at tick entry. Movement and outgoing impulse modifiers take effect on the activation tick. Accepted hostile damage fills energy once at the shared damage boundary.
 
 ## Author an ability or physical entity
 
@@ -46,10 +44,58 @@ For a new mechanic, add the smallest component that describes its data, install 
 
 `combat-snapshot.ts` stores local character component values and movement state. `entity-snapshot.ts` stores a single stream of physical entity rows, including remote fields, pads, reflective surfaces, ballistic state, contact cooldowns, timers, and attribution. Match snapshots carry that stream alongside operator poses, progression, terrain state, and ordered events. Pickup and supply views are match projections.
 
-On receipt, the client restores terrain, the local character, and the physical entity stream, then replays unacknowledged commands for the current life revision. A remote field can pull the local motor, and a remote pad or reflector can redirect compatible movement during replay. Replica flights can interact physically. Remote projectile damage, terrain damage, score, and other authoritative outcomes come from the server. Remote rendering interpolates entity positions by stable ID and steps across a change of reflection credit. The server retains pose history for hitscan rewind.
+On receipt, the client restores terrain, the local character, and the physical entity stream, then replays unacknowledged commands for the current life revision. A remote field can pull the local motor, and a remote pad or reflector can redirect compatible movement during replay. Replica flights can interact physically. Remote projectile damage, Titan contact damage and impulses, damage energy gains, terrain damage, score and round outcomes come from the server. Local Titan replay restores the five capability states including jump count, windups, locked direction, contacted entity IDs, plunge commitment, integer cooldowns and energy expiry. Charge, strike and slam start cues use life revision and input sequence to reconcile prediction with confirmation. Snapshots omit capability state when the entity lacks it. Surviving-pilot position pulses are frozen at sampling time and sent only in Titan's elimination snapshot. Eliminated players follow a living operator and can cycle targets with the bracket keys. Remote rendering interpolates entity positions by stable ID and steps across a change of reflection credit. The server retains pose history for hitscan rewind.
 
 ## Testing behavior
 
-Use `composition.test.ts` for examples of test-only bodies, cross-owner interactions, stable collision ties, and snapshot replay. `abilities.test.ts` covers tuned movement and combat behavior. `apps/server/parity.test.ts` hashes the shared tick state and ordered events in the practice yard and through a seeded mech round.
+Use `composition.test.ts` for examples of test-only bodies, cross-owner interactions, stable collision ties, and snapshot replay. `abilities.test.ts` covers tuned movement and combat behavior. `apps/server/parity.test.ts` hashes the shared tick state and ordered events in the practice yard and through a seeded Titan round.
 
 The pre-migration branch at `83d245f` already failed both checked-in hashes. The migration was compared with a fresh recording from that commit. Across 480 practice ticks and 720 match ticks, the compared movement, health, ordered events, ranking, supplies, progression, and fracture state matched. The revised hashes cover the grouped character state and physical entity stream. Separate scenarios cover the new emergent interactions. The same-face wall jump test now exercises both the current repeat-enabled profile and a profile that blocks repeated jumps. The Rift regression checks that a grounded tangent sweep clears the floor skin and still stops at cover.
+
+
+## Titan trace comparison
+
+The 480-tick practice checkpoints stayed identical. We compared all 720 match ticks with the previous revision. After dropping the four obsolete HUD fields from the earlier recording, movement, health, progression, ranking, entities and ordered events matched through all 419 live FFA ticks. Both traces selected the same candidate at tick 420 with the same ranking. The redesigned boss phase starts at tick 450, uses leap and charge cues in place of the cannon and volley events, and resolves at tick 660. The new elimination deadline awards the win to the pilots with survivors. Match checkpoints include the updated wire projection, so the removal of the HUD fields also changes the FFA checkpoints.
+
+## Titan tuning and presentation
+
+The authored values live in `packages/content/mechs/titan.ts`. Simulation rounds action times to 60 Hz ticks.
+
+| Capability | Starting values |
+| --- | --- |
+| Motor and Leap | 6.4 standing height, 5.9 crouched height, 1.18 radius and mass 7. Run and air speed 12, ground acceleration 60, friction 24, air acceleration 22, gravity 12 and momentum cap 60. A ground leap targets 9 units of height. One extra jump per landing gives at least 14 vertical speed and adds up to 7 horizontal speed. |
+| Strike | 125 damage, 5.5 reach, 50° half-angle, 0.7 sweep radius and 2 units of lunge. Windup and active phase are each 0.12 s within a 0.85 s attack cycle. Launch impulse is 16 and a parry opens a 0.25 s attack lock. |
+| Rocket Charge | 0.18 s windup, 55 speed for 0.48 s, 4 s cooldown, 65 damage, 20 launch impulse and 120 terrain stress on obstruction. The movement exit carries 60% velocity and a blocked exit has 0.25 s recovery. |
+| Cataclysm | 2 units minimum planned drop, 3 s cooldown and 0.22 s recovery. Descent accelerates from 14 toward 48 at 64 units/s², with horizontal speed capped at 10. Impact speed scales radius from 7 to 11, damage from 50 to 110, terrain stress from 100 to 220 and launch impulse from 12 to 20. The preview shows the minimum-radius footprint. |
+| Seismic Strike | One empowered swing every 12 s. Direct damage is 160 and the first valid un-parried contact adds a radius-5 blast with center damage 45 and launch impulse 8. Each victim takes at most one damage payload from the swing. |
+| Overdrive | Hostile damage totaling 30% of max health fills the meter. Six active seconds grant 1.25× movement acceleration, 1.2× outgoing launch impulse, 0.5× eligible incoming strong impulse and 1.5× mobility cooldown progress. Activation produces a radius-7 impulse wave with center impulse 10. |
+
+Titan uses the same pilot rig with a 6.4 / 1.72 uniform scale at the feet. Its torso and head use cached humanoid colliders. Head contacts deal ×1 damage. The crouching torso follows the shorter motor instead of scaling the pilot's full crouch. Foot planting, sword attachments and cosmetic ragdoll shapes follow the rig scale. The third-person camera uses an 11.5-unit collision-clamped boom and the same yaw and pitch as Rocket Charge. The existing pilot weapons, drone, movement animation and death effects remain available to ordinary pilots.
+
+## Titan playtest checks
+
+The browser suite exercised the solo FFA transition, pilot-side practice and the four-opponent Titan practice. The Colyseus check used one Chromium player and seven scripted peers at 120 ms simulated RTT. The browser player became Titan, activated Rocket Charge and rematched. A separate three-seat check at the same latency confirmed that an eliminated browser player followed a living operator and could cycle targets. A deterministic combat test drives both roles' strikes into each other on the same tick and checks the draw. The bridge test lands Cataclysm on the west leaf and checks the warning and authoritative collapse.
+
+A seeded bot-only run used Normal difficulty and seed 17. Chase time counts ticks when every living pilot was more than seven units from Titan. Strike damage includes empowered melee. Mobility damage combines charge and slam.
+
+| Mode | Pilots | Duration | Winner | Pilots eliminated | Chase time | Strike / mobility damage | Charges / slams |
+| --- | ---: | ---: | --- | ---: | ---: | --- | --- |
+| Elimination | 1 | 9.1 s | Titan | 1 | 7.0 s | 72.5 / 27.5 | 2 / 1 |
+| Elimination | 4 | 16.2 s | Pilots | 1 | 15.1 s | 77.6 / 22.4 | 4 / 1 |
+| Respawn | 1 | 25.4 s | Pilots | 2 | 21.9 s | 172.5 / 27.5 | 6 / 1 |
+| Respawn | 4 | 16.2 s | Pilots | 1 | 15.1 s | 77.6 / 22.4 | 4 / 1 |
+
+These runs cover a single seed. Human balance and a win-rate sample remain unverified. The four-pilot fixture spent most of the round outside strike range.
+
+### Performance sample
+
+The same machine ran one 30-frame trial per scenario at 768 × 432, low quality, with headless Chromium and SwiftShader and a 10-frame warmup. The comparison used revision `735c9fc` and the Titan implementation. Each value below is the baseline followed by the Titan build. The Titan redeploy fixture restarts the match twice while reusing the renderer.
+
+| Scenario | FPS | Median CPU frame | Median simulation | Median draw calls |
+| --- | --- | --- | --- | --- |
+| Practice | 1.69 → 1.62 | 14.1 → 16.3 ms | 0.5 → 0.8 ms | 77 → 77 |
+| Dense combat | 0.73 → 0.89 | 59.3 → 36.5 ms | 16.1 → 9.6 ms | 119 → 119 |
+| Rematch scene | 0.94 → 0.97 | 30.2 → 30.9 ms | 8.6 → 6.5 ms | 115 → 115 |
+| Titan redeploys | 2.26 → 2.11 | 15.9 → 13.3 ms | 3.7 → 2.5 ms | 33 → 31 |
+
+In the redeploy scene the shared rig increased the measured geometry count from 43 to 55, while estimated geometry bytes fell from 9.14 MB to 8.76 MB and estimated texture bytes were 18.55 MB in both runs. Startup transferred one fewer asset and about 197 KB less. The short software-rendered sample shows the resource footprint after two redeploys. It does not establish hardware frame rates or long-run retention.

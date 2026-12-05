@@ -257,7 +257,7 @@ function chooseAbility(bot: BotBrain, arena: Pilot, rivals: readonly Pilot[], wi
     const flights = flightViews(arena.world)
     for (const rival of rivals) {
       if (arena === rival) continue
-      for (const kind of ['ability', 'launcher', 'mech'] as const) for (const projectile of flights) {
+      for (const kind of ['ability', 'launcher'] as const) for (const projectile of flights) {
         if (projectile.kind !== kind || projectile.origin !== rival.id || projectile.owner === arena.id) continue
         const offset = minus(center, projectile.position)
         const distance = length(offset)

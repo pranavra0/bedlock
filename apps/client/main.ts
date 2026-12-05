@@ -96,7 +96,7 @@ async function start() {
   const range = spawnPilot(rangeWorld, sluiceRangeSpawn, { pilotTuning: rangeTuning })
   let arena = range
   let connection: MatchConnection | undefined
-  const ownView = new PilotView(scene, ragdollWorld, true)
+  const ownView = new PilotView(scene, ragdollWorld)
   const opponents = new OpponentViews(scene, ragdollWorld)
   const effects = new CombatView(scene, arena, ragdollWorld)
   const hud = new Hud(arena)
@@ -210,6 +210,8 @@ async function start() {
     } catch { /* The current session can use these settings. */ }
   }
 
+  const eliminatedInFinale = () => connection?.ffa?.status === 'boss'
+    && isDead(arena.vitals) && arena.vitals.respawnAt === 0
   const availableSpectators = () => connection?.operators.filter(player => player.id !== arena.id && player.health > 0)
     .sort((a, b) => a.seat - b.seat) ?? []
 
@@ -258,6 +260,13 @@ async function start() {
     if (code === 'KeyH') element('telemetry').hidden = !element('telemetry').hidden
     if (code === 'Tab' && priorStatus !== 'finished') hud.showScore(true)
     if (/^Digit[1-4]$/.test(code)) death.choose(Number(code.at(-1)) - 1)
+    if ((watching || eliminatedInFinale()) && (code === 'BracketLeft' || code === 'BracketRight')) {
+      const players = availableSpectators()
+      if (!players.length) return
+      const index = players.findIndex(player => player.id === followed)
+      const offset = code === 'BracketLeft' ? -1 : 1
+      followed = players[(Math.max(0, index) + players.length + offset) % players.length].id
+    }
     if (!connection?.isSolo) return
     if (code === 'F2') {
       debug.checked = !debug.checked
@@ -272,13 +281,6 @@ async function start() {
       }
     }
     if (code === 'KeyM' && debug.checked) showRoutes = !showRoutes
-    if (watching && (code === 'BracketLeft' || code === 'BracketRight')) {
-      const players = availableSpectators()
-      if (!players.length) return
-      const index = players.findIndex(player => player.id === followed)
-      const offset = code === 'BracketLeft' ? -1 : 1
-      followed = players[(Math.max(0, index) + players.length + offset) % players.length].id
-    }
   })
 
   window.addEventListener('keyup', event => { if (event.code === 'Tab') hud.showScore(false) })
@@ -320,8 +322,13 @@ async function start() {
 
   const readyCast = () => !isDead(arena.vitals) && arena.role === 'pilot'
     && (practice || connection?.ffa?.status === 'live' || connection?.ffa?.status === 'boss')
-  const updateCastContext = () => input.updateCastContext(
-    `${arena.life.revision}/${arena.role}/${readyCast()}/${connection?.ffa?.status}/${arena.abilities.slots.join('/')}`)
+  let lifeContext = ''
+  const updateCastContext = () => {
+    const life = `${arena.life.revision}/${arena.role}/${isDead(arena.vitals)}`
+    if (lifeContext && lifeContext !== life) input.clear()
+    lifeContext = life
+    input.updateCastContext(`${life}/${readyCast()}/${connection?.ffa?.status}/${arena.abilities.slots.join('/')}`)
+  }
   const lockCandidates = (actors: readonly OperatorState[]) => [
     ...practiceEasyCastTargets(arena),
     ...actors.flatMap(actor => knockdownCandidate(actor, connection?.ffa?.status) ?? []),
@@ -365,12 +372,12 @@ async function start() {
       current.copy(previous)
       ownView.resetPose()
     }
-    if (own && sourceIsSelf && (phase !== 'confirmed' || arena.role === 'mech')) ownView.attack(event, arena.role)
-    if (own && phase !== 'predicted' && event.type === 'hit' && event.heavy && arena.role === 'pilot') {
+    if (own && sourceIsSelf && (phase !== 'confirmed' || event.type === 'melee')) ownView.attack(event, arena.role)
+    if (own && phase !== 'predicted' && event.type === 'hit' && (event.heavy || event.melee && arena.role === 'mech')) {
       ownView.confirmMelee()
-      if (input.locked && !spectating && !input.aiming) camera.confirmMelee()
+      if (input.locked && !spectating && (!input.aiming || arena.role === 'mech')) camera.confirmMelee()
     }
-    if (own && event.type === 'hurt' && arena.role !== 'mech') ownView.hurt()
+    if (own && event.type === 'hurt') ownView.hurt()
     if (event.type === 'parry') {
       if (event.attacker === arena.id) ownView.parried()
       else opponents.parried(event.attacker)
@@ -410,13 +417,13 @@ async function start() {
     skipElapsed = true
     rangeWorld.events.length = 0
     ownView.resetPose()
-    ownView.hideMech()
     effects.setArena(next, next === range)
     abilityView.clear()
     clearArcShots()
     explosions.clear()
     fractures.clearCues()
     hud.setArena(next, Boolean(connection))
+    hud.survivorReveal(undefined, camera.view)
     death.update(arena, false)
     element('game').dataset.mode = connection ? 'ffa' : practice ? 'practice' : 'menu'
     text(element('pause-title'), online ? 'Multiplayer' : practice ? 'Practice' : 'Bedlock')
@@ -453,14 +460,14 @@ async function start() {
     roster.hidden = selecting || solo && !finished
     ready.hidden = solo || !(waiting || finished)
     play.hidden = waiting || finished || selecting
-    text(element('pause-title'), finished ? name ? `${name} earned the mech` : 'Round complete'
+    text(element('pause-title'), finished ? name ? `${name} earned the Titan` : 'Round complete'
       : solo ? 'Paused' : 'Multiplayer')
     text(element('lobby-status'), counting ? `Round begins in ${Math.ceil(state.remaining)}`
-      : finished ? state.result ? `${state.result.winner === 'pilots' ? 'Pilots win' : state.result.winner === 'mech' ? 'Mech wins' : 'Draw'} · ${name ?? 'Pilot'} as mech · ${state.result.mechKills} mech kills`
+      : finished ? state.result ? `${state.result.winner === 'pilots' ? 'Pilots win' : state.result.winner === 'mech' ? 'Titan wins' : 'Draw'} · ${name ?? 'Pilot'} as Titan · ${state.result.mechKills} Titan kills`
         : 'Round complete'
-        : selecting ? name ? `${name} · transformation` : 'Mech transformation'
+        : selecting ? name ? `${name} · transformation` : 'Titan transformation'
         : `${players.length} / 8 connected · ${state.ready.length} ready`)
-    text(element('selection-name'), selecting ? name ? `${name} earned the mech` : 'Round complete' : '')
+    text(element('selection-name'), selecting ? name ? `${name} earned the Titan` : 'Round complete' : '')
     element('selection').hidden = !selecting
     text(playLabel, entered ? 'Resume' : 'Enter match')
     text(ready, finished ? hasVoted ? 'Cancel rematch vote' : 'Vote rematch' : hasVoted ? 'Cancel ready' : 'Ready')
@@ -487,6 +494,11 @@ async function start() {
     else previous.add(arena.movement.position).sub(current)
     current.copy(arena.movement.position)
     const state = snapshot.ffa
+    if (priorStatus !== state.status && (state.status === 'transition' || state.status === 'boss')) {
+      input.clear()
+      input.yaw = arena.look.aim.yaw
+      input.pitch = arena.look.aim.pitch
+    }
     if (round !== state.round) {
       round = state.round
       followed = undefined
@@ -582,14 +594,14 @@ async function start() {
     switchArena(range)
     void lock()
   }
-  function enterPracticeBattle(side: 'pilot' | 'mech') {
+  function enterPracticeBattle(side: 'pilot' | 'mech', bots = 1) {
     practice = false
-    options = undefined
+    options = { seed: 17, bots, difficulty: 'Normal' }
     connection = MatchConnection.solo(handlers)
-    connection.restart({ seed: 17, bots: 1, difficulty: 'Normal' }, side)
+    connection.restart(options, side)
   }
   practiceBattle.onclick = () => {
-    enterPracticeBattle(practiceSide.value === 'mech' ? 'mech' : 'pilot')
+    enterPracticeBattle(practiceSide.value === 'pilot' ? 'pilot' : 'mech', practiceSide.value === 'squad' ? 4 : 1)
     void lock()
   }
   practiceWeapon.onchange = () => {
@@ -784,7 +796,7 @@ async function start() {
       const recorded = shot?.input
       const command = recorded ? { ...recorded,
         combat: edge ? recorded.combat : { ...recorded.combat, abilitySlot: undefined, meleePressed: false,
-          parryPressed: false, reload: false, switchWeapon: false, grappleReleased: false },
+          parryPressed: false, chargePressed: false, slamPressed: false, overdrivePressed: false, reload: false, switchWeapon: false, grappleReleased: false },
         movement: edge ? recorded.movement : { ...recorded.movement, jump: false },
       } : { movement: input.sample(), combat: input.sampleCombat(), aim: input.sampleAim() }
       edge = false
@@ -803,7 +815,7 @@ async function start() {
     const remote = connection?.remoteOperators() ?? []
     rendered.lerpVectors(previous, current, blend)
     connection?.applyCorrection(rendered, elapsed)
-    const candidates = watching && live ? availableSpectators() : []
+    const candidates = (watching && live || eliminatedInFinale()) ? availableSpectators() : []
     const target = candidates.find(player => player.id === followed) ?? candidates[0]
     followed = target?.id
     spectating = target && (remote.find(player => player.id === target.id && player.health > 0) ?? target)
@@ -835,7 +847,7 @@ async function start() {
     const alive = local.health > 0
     const viewTick = connection?.presentationTick ?? arena.world.tick
     ownView.update(local, arena.world.tick, viewElapsed, groundAt, {
-      yaw: input.yaw, direction: aim, aiming: input.aiming, grounded: review?.grounded, mechElapsed: elapsed,
+      yaw: input.yaw, direction: aim, aiming: input.aiming, grounded: review?.grounded,
     })
     const ragdollPosition = ownView.ragdollPosition
     if (ragdollPosition && !spectating && !review && !shot?.eye) camera.spectate(local, arena, elapsed, ragdollPosition)
@@ -891,23 +903,30 @@ async function start() {
       text(element('boss-time'), `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`)
       text(element('boss-health-number'), `${Math.ceil(state.bossHealth)} / ${state.bossMaxHealth}`)
       element<HTMLElement>('boss-health-fill').style.scale = `${state.bossMaxHealth ? state.bossHealth / state.bossMaxHealth : 0} 1`
-      const cooldown = (seconds: number) => seconds > 0 ? `${seconds.toFixed(1)}s` : 'ready'
-      const heat = Math.round(state.mechHeat)
-      text(element('mech-heat'), `${heat}%`)
-      element<HTMLElement>('mech-heat-fill').style.scale = `${heat / 100} 1`
-      text(element('mech-volley'), cooldown(state.mechVolleyReady).toUpperCase())
-      text(element('mech-melee'), cooldown(state.mechCloseReady).toUpperCase())
+      text(element('boss-survivors'), state.survivors === undefined ? '' : `${state.survivors} ${state.survivors === 1 ? "pilot" : "pilots"} alive`)
+      const actions = local.titan
+      if (actions) {
+        const cooldown = (ticks: number) => ticks > 0 ? `${(ticks / 60).toFixed(1)}s` : 'Ready'
+        text(element('titan-strike'), cooldown(actions.strike))
+        text(element('titan-charge'), cooldown(actions.charge))
+        text(element('titan-slam'), cooldown(actions.slam))
+        text(element('titan-leap'), actions.leap ? 'Ready' : 'Used')
+        text(element('titan-seismic'), cooldown(actions.seismic))
+        text(element('titan-overdrive'), actions.overdrive ? `${(actions.overdrive / 60).toFixed(1)}s active`
+          : actions.energy >= 100 ? 'Ready' : `${Math.floor(actions.energy)}%`)
+      }
       text(element('boss-role'), arena.id === state.candidate
-        ? `LMB cannon · RMB volley · ${meleeCode.slice(3)} melee · Shift boost`
+        ? `LMB / ${meleeCode.slice(3)} Strike · Space Leap · RMB Charge · Ctrl Cataclysm · R Overdrive`
         : (() => {
           const target = mech && vec(mech.position.x - rendered.x, 0, mech.position.z - rendered.z)
           const degrees = target ? (Math.atan2(-target.x, -target.z) - input.yaw) * 180 / Math.PI : 0
           const bearing = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(((degrees + 360) % 360) / 45) % 8]
           const range = mech ? Math.round(Math.hypot(mech.position.x - rendered.x, mech.position.z - rendered.z)) : 0
-          return `PILOT TEAM · Boss ${bearing} / ${range} m · Mech damage is shared`
+          return `PILOT TEAM · Titan ${bearing} / ${range} m`
         })())
-      text(element('boss-label'), mech ? `${pilotName(mech.seat, mech.id, arena.id)} · MECH` : 'MECH')
+      text(element('boss-label'), mech ? `${pilotName(mech.seat, mech.id, arena.id)} · TITAN` : 'TITAN')
     }
+    hud.survivorReveal(boss && gameplay ? state?.survivorReveal : undefined, camera.view)
     death.update(arena, Boolean(live || boss || practice), live ? connection?.credits : undefined, deathKiller, state?.experimentalAbilities)
     pause.hidden = capture || Boolean(review) || (input.locked || !death.panel.hidden) && priorStatus !== 'finished'
     hud.animate(now, camera.view.fov, canvas.clientHeight, input.aiming, weapon)

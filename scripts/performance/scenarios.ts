@@ -59,4 +59,6 @@ export const scenarios: Scenario[] = [
   { name: 'max-bots', setup: { ...battle, seats: undefined }, frame: index => input(index, { move: true, boost: true, fire: true }) },
   { name: 'visibility', setup: base, frame: index => ({ ...wide(index), ...input(index) }) },
   { name: 'rematches', setup: battle, rematchEvery: 180, frame: index => input(index, { move: true, fire: true }) },
+  { name: 'titan-redeploys', setup: { ...base, mech: true, bots: 1, spawn: vec(0, 0.018, 29) },
+    rematchEvery: 12, frame: index => input(index % 12) },
 ]

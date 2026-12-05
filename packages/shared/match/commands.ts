@@ -35,7 +35,7 @@ export function queueInput(match: Match, id: string, message: unknown) {
 export function queuePurchase(match: Match, id: string, message: unknown) {
   const player = getOperator(match, id)
   const request = validateShop(message)
-  if (!canPlay(match) || !player || !isDead(player.vitals) || !request || request.revision !== player.life.revision
+  if (match.status !== 'live' || !player || !isDead(player.vitals) || !request || request.revision !== player.life.revision
     || request.id <= player.lastShop || player.shops.length >= shopLimit) return false
   player.lastShop = request.id
   player.shops.push(request)
@@ -55,7 +55,7 @@ export function applyCommands(match: Match, tick: number, active: boolean) {
       : idleInput(currentLife ? player.lastInput : player.look.aim, player.life.revision), !command)
     player.currentInput = input
     for (const request of player.shops.splice(0)) {
-      player.replies.push({ id: request.id, ok: active && transact(match, player, request) })
+      player.replies.push({ id: request.id, ok: active && match.status === 'live' && transact(match, player, request) })
     }
     return { pilot: player, input, initiative: player.seat }
   })

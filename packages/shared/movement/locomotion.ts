@@ -34,13 +34,14 @@ export function swordBrake(motor: MovementMotor) {
   motor.velocity = scale(motor.velocity, motor.tuning.rocket.swordBrake)
 }
 
-export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?: Vec3, thrustScale = 1, steering = 1, externalImpulse?: Vec3, allowWallRebound = false) {
+export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?: Vec3, thrustScale = 1, steering = 1, externalImpulse?: Vec3, allowWallRebound = false,
+  options?: { airJump?: { lift: number; push: number }; acceleration?: number; plungeAffected?: boolean }) {
   input = validatedInput(input)
   const tuning = motor.tuning.rocket
   const rocket = motor.rocket
   const before = motor.velocity
   motor.plunged = false
-  motor.plungeDrop = 0
+  motor.plungeDrop = motor.plungeImpactSpeed = 0
   motor.wallRebound = undefined
   rocket.recovery = Math.max(0, rocket.recovery - TICK)
   const diving = rocket.plunge > 0
@@ -54,11 +55,18 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
   }
   const crouching = tuning.slide && input.crouch
   const canSlide = crouching && !diving && rocket.recovery === 0
-  if (!diving) updateCrouch(motor, crouching)
+  if (!diving) updateCrouch(motor, crouching || motor.tuning.crouchWithoutSlide && input.crouch)
   motor.sliding = canSlide && shouldSlide(motor)
   if (!diving && rocket.recovery === 0 && motor.jumpBuffer > 0) {
     if (motor.coyoteTime > 0) jumpWithSpeed(motor, motor.tuning.jumpHeight, 'Jump')
-    else if (tuning.wallJump) tryWallJump(motor, input)
+    else if (input.jump && options?.airJump) {
+      const horizontal = plus(flat(motor.velocity), scale(input.wish, options.airJump.push))
+      const speed = length(horizontal)
+      motor.velocity = { ...(speed > motor.tuning.airMomentumLimit
+        ? scale(horizontal, motor.tuning.airMomentumLimit / speed) : horizontal), y: Math.max(motor.velocity.y, options.airJump.lift) }
+      motor.airMode = 'Jump'
+      motor.jumpBuffer = 0
+    } else if (tuning.wallJump) tryWallJump(motor, input)
   }
 
   if (!input.boost) rocket.depleted = false
@@ -103,13 +111,13 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
       rocket.fuel = Math.min(tuning.capacity, rocket.fuel + rate * TICK)
     }
     if (!diving) {
-      if (motor.grounded) accelerateOnGround(motor, input.wish, steering)
-      else accelerateInAir(motor, scale(input.wish, steering))
+      if (motor.grounded) accelerateOnGround(motor, input.wish, steering, options?.acceleration)
+      else accelerateInAir(motor, scale(input.wish, steering), options?.acceleration)
     }
   }
 
   if (diving) {
-    if (!motor.grounded) advancePlunge(motor)
+    if (!motor.grounded) advancePlunge(motor, options?.plungeAffected ? externalImpulse : undefined)
   } else {
     if (externalImpulse) impulseMovement(motor, externalImpulse)
     if (!motor.grounded) motor.velocity = plus(motor.velocity, vec(0, -motor.tuning.gravity * TICK))
@@ -192,7 +200,7 @@ function shouldSlide(motor: MovementMotor) {
   return speed >= (movingDownhill ? t.slideDownhillStartSpeed : t.slideStartSpeed)
 }
 
-function accelerateOnGround(motor: MovementMotor, wish: Vec3, steering = 1) {
+function accelerateOnGround(motor: MovementMotor, wish: Vec3, steering = 1, acceleration = 1) {
   const t = motor.tuning
   const tangent = unit(reject(wish, motor.surfaceNormal))
   const carried = reject(motor.velocity, motor.surfaceNormal)
@@ -206,14 +214,14 @@ function accelerateOnGround(motor: MovementMotor, wish: Vec3, steering = 1) {
   }
   const speed = motor.height === t.standingHeight ? t.runSpeed : t.crouchSpeed
   const difference = minus(scale(tangent, speed), carried)
-  const rate = length(wish) ? t.groundAcceleration : t.groundFriction
+  const rate = length(wish) ? t.groundAcceleration * acceleration : t.groundFriction
   motor.velocity = plus(carried, scale(unit(difference), Math.min(length(difference), rate * TICK * steering)))
 }
 
-function accelerateInAir(motor: MovementMotor, wish: Vec3) {
+function accelerateInAir(motor: MovementMotor, wish: Vec3, acceleration = 1) {
   const t = motor.tuning
   const horizontal = flat(motor.velocity)
-  const added = Math.min(t.airAcceleration * TICK, Math.max(0, t.airSpeed - dot(horizontal, wish)))
+  const added = Math.min(t.airAcceleration * acceleration * TICK, Math.max(0, t.airSpeed - dot(horizontal, wish)))
   const next = plus(horizontal, scale(wish, added))
   const limit = Math.max(t.airSpeed, Math.min(t.airMomentumLimit, length(horizontal)))
   const speed = length(next)

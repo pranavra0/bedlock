@@ -25,10 +25,10 @@ function walk(actor: MovementMotor, wish: Vec3, steps: number) {
 
 it('lets the mech cross both basin banks and clear the bridge overhead at full height', () => {
   const mech = mover(vec(1, 0.018, 30), true)
-  walk(mech, north, 370)
+  for (let step = 0; step < 420 && mech.position.z >= -18; step++) walk(mech, north, 1)
   expect(mech.position.z).toBeLessThan(-17)
   expect(mech.position.y).toBeCloseTo(-5, 1)
-  walk(mech, north, 235)
+  for (let step = 0; step < 300 && mech.position.z >= -49; step++) walk(mech, north, 1)
   expect(mech.position.z).toBeLessThan(-47)
   expect(mech.position.y).toBeCloseTo(0, 1)
   expect(mech.grounded).toBe(true)
@@ -36,9 +36,9 @@ it('lets the mech cross both basin banks and clear the bridge overhead at full h
 
 it('lets the mech ascend the west ramp and turn across the transfer deck', () => {
   const mech = mover(vec(-47, 0.018, 33), true)
-  walk(mech, north, 320)
+  for (let step = 0; step < 360 && mech.position.z > -12; step++) walk(mech, north, 1)
   expect(mech.position.y).toBeCloseTo(8.5, 1)
-  walk(mech, vec(1), 590)
+  for (let step = 0; step < 620 && mech.position.x <= 20; step++) walk(mech, vec(1), 1)
   expect(mech.position.x).toBeGreaterThan(20)
   expect(mech.position.y).toBeCloseTo(8.5, 1)
   expect(mech.grounded).toBe(true)

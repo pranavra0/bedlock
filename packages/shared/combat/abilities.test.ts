@@ -1,7 +1,7 @@
 import { chargeOf, dashOf, markOf, landingOf, tetherOf } from './effects'
 import { pilotView } from './presentation'
 import { arcPath, clearFlights } from './flight-components'
-import { flightViews } from './projectiles'
+import { flightViews, launchFlight } from './projectiles'
 import { restoreCombatEntities, snapshotCombatEntities } from './entity-snapshot'
 import { operatorMotor } from './components'
 import { disposeCombatWorld, createCombatWorld, spawnPilot, stepCombat } from './world'
@@ -9,7 +9,7 @@ import { impulseMovement, resetMovement } from '../movement/motor'
 import { abilityRemaining, equipAbility, solveCast } from './casting'
 import { chestPoint, aimPose } from './aim'
 import { decodeInput, encodeInput } from '../match/protocol'
-import { ammoRemaining, currentWeapon, mechRocket, setSecondary } from './weapons'
+import { ammoRemaining, currentWeapon, setSecondary } from './weapons'
 import { setRole, type Pilot } from './combatant'
 import { environmentDamage } from './damage'
 import { knockedDown, propulsionScale, recovering } from './reaction'
@@ -583,18 +583,22 @@ it('replays the corrected landing and impact from a serialized multiplayer snaps
   expect(prediction.events().filter(isImpact)).toEqual(authoritative.events().filter(isImpact))
 })
 
-it('reflects a mech volley rocket and assigns the redirected shot to the defending pilot', () => {
+it('reflects a scripted flight and assigns the redirected shot to the defending pilot', () => {
   const { make, step, cast, events } = stage()
   const pilot = make('pilot', vec())
   const mech = make('mech', vec(0, 0, -12), Math.PI, true)
   equipAbility(pilot, 'mirror')
   step({}, 90)
-  mechRocket(mech, vec(0, 0.8, -12), vec(0, 0.9, 0), 0.75, 4.8, 55)
+  const from = vec(0, 0.8, -12)
+  const to = vec(0, 0.9, 0)
+  launchFlight(mech, from, unit(minus(to, from)), { speed: 16, radius: 0.16, range: 28, fixedTrajectory: true,
+    blast: { radius: 4.8, damage: 55, impulse: 7, terrainStress: 110, cue: 'launcher' } },
+    { kind: 'launcher' }, { from, to, start: mech.world.tick, duration: ticks(0.75) })
   step({}, 30)
   cast(pilot, 'mirror')
   step({}, 13)
   expect(events()).toContainEqual(expect.objectContaining({ type: 'ability', cue: 'reflect', source: 'pilot' }))
-  expect(flightViews(mech.world, mech.id).filter(projectile => projectile.kind === 'mech')[0]?.owner).toBe('pilot')
+  expect(flightViews(mech.world, mech.id).filter(projectile => projectile.kind === 'launcher')[0]?.owner).toBe('pilot')
   expect(mech.world.entities.values(arcPath)).toHaveLength(0)
   step({}, 32)
   expect(pilot.vitals.value).toBe(100)

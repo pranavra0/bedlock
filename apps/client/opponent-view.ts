@@ -43,7 +43,9 @@ class OpponentView {
     this.role = role
     this.pilot.update(operator, tick, elapsed, groundAt)
     this.marker.visible = health > 0
-    this.marker.position.set(position.x, position.y + height + 0.33, position.z)
+    const markerScale = role === 'mech' ? 2 : 1
+    this.marker.scale.setScalar(markerScale)
+    this.marker.position.set(position.x, position.y + height + 0.33 * markerScale, position.z)
     this.marker.quaternion.copy(rotation)
     const fraction = health / maxHealth
     this.health.scale.x = fraction

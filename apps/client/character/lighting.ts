@@ -130,9 +130,9 @@ export function pilotOutline(finish: CharacterFinish, source: MeshStandardMateri
   return actorOutline(color, 1.32, 9, 29, outlineStrength)
 }
 
-export function companionOutline(name: 'drone' | 'mech-george', source: MeshStandardMaterial) {
+export function companionOutline(source: MeshStandardMaterial) {
   if (source.alphaTest || source.transparent || source.name === 'Eye' || source.name === 'Black') return
-  return name === 'drone' ? actorOutline(0x232c3e, .87, 8, 25) : actorOutline(0x20293b, 1.22, 17, 66)
+  return actorOutline(0x232c3e, .87, 8, 25)
 }
 
 export type ActorOutline = { material: MeshBasicMaterial; range: number }

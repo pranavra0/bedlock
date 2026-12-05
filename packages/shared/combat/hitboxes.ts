@@ -3,6 +3,7 @@ import { isDead, type Vitals } from './rules'
 import { type Vec3, vec, plus, minus, scale, length } from '../movement/math'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { type Pilot } from './combatant'
+import { pilotMovement } from '../movement/pilot'
 import { body, contactGeometry, contactSphere, health, hurtbox, transform } from './components'
 import type { CombatWorld } from './world'
 import type { Entity } from '../ecs/world'
@@ -57,17 +58,41 @@ export interface Hitbox {
 const standingBody = { shape: new RAPIER.Cuboid(0.29, 0.61, 0.26), center: vec(0, 0.75) }
 const crouchingBody = { shape: new RAPIER.Cuboid(0.29, 0.35, 0.26), center: vec(0, 0.41) }
 const head = new RAPIER.Cuboid(0.205, 0.2, 0.205)
-const mechBody = new RAPIER.Cuboid(2.05, 3.15, 1.65)
+const humanoidProfiles = new WeakMap<typeof pilotMovement, { standing: readonly Hitbox[]; crouching: readonly Hitbox[] }>()
 
-function pilotHitboxes(height: number, standingHeight: number): Hitbox[] {
+function scaledHitboxes(tuning: typeof pilotMovement) {
+  const ratio = tuning.standingHeight / pilotMovement.standingHeight
+  const scaledHead = new RAPIER.Cuboid(0.205 * ratio, 0.2 * ratio, 0.205 * ratio)
+  const parts = (height: number) => {
+    // Follow the stature profile's crouch depth instead of scaling the full pilot crouch.
+    const base = 0.1
+    const top = (standingBody.center.y + standingBody.shape.halfExtents.y) * ratio - (tuning.standingHeight - height)
+    const torso = Math.max(0.02, (top - base) / 2)
+    return [
+      { shape: new RAPIER.Cuboid(0.29 * ratio, torso, 0.26 * ratio), center: vec(0, torso + base) },
+      { shape: scaledHead, center: vec(0, height - 0.2 * ratio), headshot: tuning.headshots },
+    ]
+  }
+  return { standing: parts(tuning.standingHeight), crouching: parts(tuning.crouchingHeight) }
+}
+
+function pilotHitboxes(height: number, standingHeight: number): readonly Hitbox[] {
   return [height < standingHeight ? crouchingBody : standingBody,
     { shape: head, center: vec(0, height - 0.2), headshot: true }]
 }
 
 export function motorHitboxes(target: Pilot, pose?: CombatPose): readonly Hitbox[] {
   const { height } = pose ?? target.movement
-  if (target.role === 'mech') return [{ shape: mechBody, center: vec(0, height / 2) }]
-  return pilotHitboxes(height, target.movement.tuning.standingHeight)
+  const { tuning } = target.movement
+  if (tuning.standingHeight === pilotMovement.standingHeight && tuning.headshots) {
+    return pilotHitboxes(height, tuning.standingHeight)
+  }
+  let profile = humanoidProfiles.get(tuning)
+  if (!profile) {
+    profile = scaledHitboxes(tuning)
+    humanoidProfiles.set(tuning, profile)
+  }
+  return height < tuning.standingHeight ? profile.crouching : profile.standing
 }
 
 export function targetPosition(target: CombatTarget) {
@@ -125,6 +150,24 @@ export function sweepTargetContact(shape: RAPIER.Shape, origin: Vec3, direction:
   return sweepHitboxes(shape, origin, direction, targetPosition(target), parts, distance)
 }
 
+/** Motion attacks can contact solid bodies and independent damage geometry. */
+export function contactCandidates(world: CombatWorld, source: Entity) {
+  const { entities } = world
+  return entities.query(transform).flatMap(([id, pose]) => {
+    if (id === source) return []
+    const response = entities.get(id, body)
+    const box = entities.get(id, hurtbox)
+    const target = box?.target
+    if (target && (isDead(target.vitals) || !canDamage(world, source, target))) return []
+    const sphere = entities.get(id, contactSphere)
+    const pushable = Boolean(response && response.available?.(source) !== false)
+    const physical = !pushable ? undefined
+      : entities.get(id, contactGeometry)?.() ?? (sphere ? [{ shape: sphereShape(sphere.radius), center: sphere.center ?? still }] : undefined)
+    const parts = box?.parts() ?? physical
+    return parts?.length ? [{ id, target, pushable, position: pose.position, parts }] : []
+  })
+}
+
 export function bodyContacts(world: CombatWorld, source: Entity, shape: RAPIER.Shape, origin: Vec3, direction: Vec3, limit: number,
   struck: readonly Entity[]) {
   const hits: { id: Entity; time: number }[] = []
@@ -141,7 +184,7 @@ export function bodyContacts(world: CombatWorld, source: Entity, shape: RAPIER.S
   return hits
 }
 
-function sweepHitboxes(shape: RAPIER.Shape, origin: Vec3, direction: Vec3, position: Vec3, parts: readonly Hitbox[], distance: number) {
+export function sweepHitboxes(shape: RAPIER.Shape, origin: Vec3, direction: Vec3, position: Vec3, parts: readonly Hitbox[], distance: number) {
   let nearest: RAPIER.ShapeCastHit | undefined
   const end = plus(origin, scale(direction, distance))
   const padding = shape instanceof RAPIER.Ball ? shape.radius + cut : undefined
@@ -182,7 +225,7 @@ function castHitboxes(ray: RAPIER.Ray, position: Vec3, parts: readonly Hitbox[],
 }
 
 export function castPlayer(entity: Pilot, ray: RAPIER.Ray, { position, height }: CombatPose, limit: number) {
-  return castHitboxes(ray, position, pilotHitboxes(height, entity.movement.tuning.standingHeight), limit)
+  return castHitboxes(ray, position, motorHitboxes(entity, { position, height }), limit)
 }
 
 export function traceShot(entity: Pilot, origin: Vec3, direction: Vec3, range: number, targets: Iterable<CombatTarget>, options?: { ignore?: string; rewind?: boolean }): Trace {

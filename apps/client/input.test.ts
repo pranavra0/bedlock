@@ -141,3 +141,33 @@ it('casts Grapple on key down, sustains it across held commands, and releases on
   windowEvents.dispatchEvent(new Event('blur'))
   expect(decodeInput(sample()).combat).toMatchObject({ grappleHeld: false, abilitySlot: undefined })
 })
+
+it('keeps Titan strike held while charge, slam and Overdrive are press edges', () => {
+  const mouse = (button: number, down = true) =>
+    documentEvents.dispatchEvent(Object.assign(new Event(down ? 'mousedown' : 'mouseup'), { button }))
+  mouse(0)
+  mouse(2)
+  key('ControlLeft')
+  key('KeyR')
+  const packet = encodeInput(4, 0, { movement: input.sample(), aim: input.sampleAim(), combat: input.sampleCombat() }, true, 7)
+  expect(decodeInput(packet).combat).toMatchObject({
+    fire: true, fireHeld: true, chargePressed: true, slamPressed: true, overdrivePressed: true,
+  })
+  expect(decodeInput(packet, true).combat).toMatchObject({
+    fire: false, fireHeld: true, chargePressed: false, slamPressed: false, overdrivePressed: false,
+  })
+
+  mouse(2)
+  key('ControlRight')
+  expect(input.sampleCombat()).toMatchObject({ fireHeld: true, chargePressed: false, slamPressed: false })
+  key('ControlRight', false)
+  key('ControlLeft', false)
+  mouse(2, false)
+  key('ControlRight')
+  mouse(2)
+  expect(input.sampleCombat()).toMatchObject({ chargePressed: true, slamPressed: true })
+
+  documentEvents.pointerLockElement = null
+  documentEvents.dispatchEvent(new Event('pointerlockchange'))
+  expect(input.sampleCombat()).toMatchObject({ fireHeld: false, chargePressed: false, slamPressed: false })
+})

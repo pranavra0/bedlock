@@ -3,8 +3,8 @@ export interface ExplosionDefinition {
   radius: number
   impulse: number
   terrainStress: number
-  cue: 'launcher' | 'mechVolley' | 'mechSlam'
-  delivery?: 'weapon' | 'melee'
+  cue: 'launcher' | 'seismic' | 'cataclysm' | 'overdrive'
+  delivery?: 'weapon' | 'melee' | 'ability'
   selfScale?: number
   operatorsOnly?: boolean
   damageFloor?: number

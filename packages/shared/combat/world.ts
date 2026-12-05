@@ -6,7 +6,10 @@ import { advanceFlights } from './projectiles'
 import { clearBufferedInput, createPilot, type Pilot, type PilotOptions } from './combatant'
 import { receiveImpulse } from './reaction'
 import { movePilot, resolvePilot } from './motion'
-import { collectMelee, mechArmament, resolveMelee, resolveMechCombat } from './weapons'
+import { collectMelee, resolveMelee } from './weapons'
+import { collectSweepingStrike, resolveSweepingStrike } from './sweeping-strike'
+import { collectCharge, resolveCharge, resolveActionImpacts, type ChargeTravel } from './action-motion'
+import { directionalCharge, sweepingStrike } from './operator-actions'
 import type { ArenaInput, CombatEventRecord } from './combat-input'
 import { motorHitboxes, type CombatPose, type CombatTarget } from './hitboxes'
 import type RAPIER from '@dimforge/rapier3d-compat'
@@ -27,6 +30,7 @@ export interface CombatPolicy {
   allowsInfluence?(source: string, target: string): boolean
   respawn(id: string): { spawn: Vec3; yaw: number } | undefined
   respawnTime: number
+  canRespawn?(id: string): boolean
   rewind(source: string, target: Pilot): CombatPose | undefined
   damaged(damage: Damage, amount: number): void
   killed(target: CombatTarget, damage: Damage): void
@@ -134,15 +138,31 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
   stepPracticeTargets(world)
   const ordered = [...turns].sort((a, b) => (a.initiative ?? 0) - (b.initiative ?? 0)
     || compareEntities(a.pilot.id, b.pilot.id))
+  const sweptActions = !world.prediction && ordered.some(({ pilot }) =>
+    world.entities.get(pilot.id, sweepingStrike) || world.entities.get(pilot.id, directionalCharge))
+  const starts = sweptActions ? new Map(ordered.map(({ pilot }) => [pilot.id, pilot.movement.position])) : undefined
+  let travels: Map<string, ChargeTravel> | undefined
   const ready = ordered.filter(({ pilot, input }) => {
     if (input.active === false) clearBufferedInput(pilot)
-    return movePilot(pilot, input)
+    return movePilot(pilot, input, starts && world.entities.get(pilot.id, directionalCharge)
+      ? travel => (travels ??= new Map()).set(pilot.id, travel) : undefined)
   })
 
   // Capture all melee contacts before resolving any. Rotate action initiative for fairness.
   if (rotate && ready.length > 1) ready.push(...ready.splice(0, world.tick % ready.length))
-  const melee = ready.map(({ pilot }) => collectMelee(pilot))
-  for (const contact of melee) if (contact) resolveMelee(contact)
+  const melee = ready.map(({ pilot }) => {
+    return world.entities.get(pilot.id, sweepingStrike)
+      ? collectSweepingStrike(pilot, starts?.get(pilot.id) ?? pilot.movement.position, starts)
+      : collectMelee(pilot)
+  })
+  const charges = travels && ready.map(({ pilot }) => collectCharge(pilot, travels?.get(pilot.id), starts))
+  for (const contact of melee) {
+    if (!contact) continue
+    if ('profile' in contact) resolveSweepingStrike(contact)
+    else resolveMelee(contact)
+  }
+  for (const contact of charges ?? []) if (contact) resolveCharge(contact)
+  for (const { pilot } of ready) resolveActionImpacts(pilot)
   advanceMarks(world)
   for (const { pilot, input } of ready) resolvePilot(pilot, input.combat)
 
@@ -150,11 +170,6 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
   resolveSpatialImpulses(world)
   advanceFreeBodies(world)
   advanceFlights(world)
-  // Volleys have a telegraph. Their first flight segment is sampled on the next tick.
-  if (!world.prediction) for (const { pilot, input } of ordered) {
-    const armament = world.entities.get(pilot.id, mechArmament)
-    if (armament && !isDead(pilot.vitals)) resolveMechCombat(pilot, input, armament)
-  }
   resolveSpatialImpulses(world)
   expireAttachedEffects(world)
   expireSpatial(world)

@@ -203,6 +203,12 @@ export class GameAudio {
         this.play('sword', point, listener, facing, 0.7, 1.75)
         this.play('impact', point, listener, facing, 0.36, 1.42)
         break
+      case 'action':
+        if (event.action === 'seismic' || event.action === 'overdrive' || event.action === 'charge' && event.phase === 'windup') {
+          this.playTones(heavyMeleeTones, point, listener, facing, 0.33, 80, 0.008)
+        } else if (event.action === 'slam') this.play('sword', point, listener, facing, 0.35, 0.57)
+        else if (event.action !== 'strike') this.play('boost', point, listener, facing, 0.35, 0.84)
+        break
       case 'rebound': this.play('impact', point, listener, facing, 0.34, 1.24); break
       case 'launch': this.play('boost', point, listener, facing, 0.26, 1.4); break
       case 'hit':
@@ -215,7 +221,7 @@ export class GameAudio {
         if (!event.authoritative) this.play('impact', point, listener, facing, 0.32)
         break
       case 'death':
-        if (!event.mech) this.play('impact', point, listener, facing, 0.28, 1.3)
+        this.play('impact', point, listener, facing, event.mech ? 0.55 : 0.28, event.mech ? 0.73 : 1.3)
         break
       case 'telegraph':
         if (event.attack === 'heavy') this.playTones(heavyMeleeTones, point, listener, facing, 0.34)

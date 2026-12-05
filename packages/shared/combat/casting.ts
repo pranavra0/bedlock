@@ -1,3 +1,5 @@
+import { cancelActionMotion, directionalCharge, landingAttack } from './operator-actions'
+import { cancelPlunge } from '../movement/plunge'
 import { abilityCue } from './events'
 import { stressTerrain } from './fracture'
 import { stageSurface, cut, hasClearPath, canPlace, groundPosition } from '../physics/stage'
@@ -10,7 +12,7 @@ import { chestPoint, aimPose, directionOf, facingOf, type AimInput, validateAim 
 import { clamp, isDead, seconds, ticks } from './rules'
 import { type Pilot, otherPilots } from './combatant'
 import {
-  type MeteorLanding,
+  type LandingPreview,
   type EasyCastTarget,
   type CastRejection,
   easyCastPoint,
@@ -308,7 +310,7 @@ function planCast(entity: Pilot, ability: Ability, aim: AimInput, candidates?: r
 export function resolveAbilities(entity: Pilot, input: CombatInput) {
   const state = entity.abilities
   const impact = entity.world.entities.get(entity.id, landingImpact)
-  if (impact) {
+  if (impact && 'damage' in impact) {
     meteorImpact(entity, impact)
     entity.world.entities.remove(entity.id, landingImpact)
   }
@@ -389,6 +391,12 @@ function applyKnockdown(entity: Pilot) {
   if (accepted) {
     releaseGrapple(entity)
     entity.defense.recovery.canRebound = false
+    const { entities } = entity.world
+    if (entities.get(entity.id, directionalCharge) || entities.get(entity.id, landingAttack)) {
+      cancelActionMotion(entity)
+      cancelPlunge(entity.movement)
+      setLanding(entity, undefined, vec())
+    }
     entity.world.entities.set(entity.id, forcedDescent, { until: entity.defense.recovery.until })
     const velocity = entity.movement.velocity
     entity.movement.velocity = { ...scale(flat(velocity), 0.22 + resistance * 0.78), y: Math.min(velocity.y, 0) }
@@ -424,7 +432,7 @@ function kickbackArea(entity: Pilot, ability: Ability, definition: { radius: num
   if (!hits) entity.abilities.stats.misses++
 }
 
-function meteorImpact(entity: Pilot, landing: MeteorLanding & { damage: number }) {
+function meteorImpact(entity: Pilot, landing: LandingPreview & { damage: number }) {
   const { point, direction, damage } = landing
   const { radius, waveRange, lift } = pilotAbilities.meteor
   const origin = meteorOrigin(point)

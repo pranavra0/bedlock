@@ -4,6 +4,7 @@ import { type Pilot, clearBufferedInput, clearAbilityEffects } from './combatant
 import { canDamage, strikeOrigin } from './hitboxes'
 import { cancelStrike } from './practice-targets'
 import { health, hurtbox, operatorMotor, practiceMotor } from './components'
+import { gainDamageEnergy } from './operator-actions'
 import type { CombatWorld } from './world'
 
 export function environmentDamage(entity: Pilot, source: string, amount: number) {
@@ -21,6 +22,7 @@ export function applyDamage(world: CombatWorld, damage: Damage) {
   const point = damage.point ?? strikeOrigin(target)
   const amount = damageVitals(vitals, damage.amount, tick)
   if (!amount) return
+  gainDamageEnergy(world, damage, amount, vitals.max)
   policy.damaged(damage, amount)
   const killed = isDead(vitals)
   if (source && source !== victim) {
@@ -34,14 +36,14 @@ export function applyDamage(world: CombatWorld, damage: Damage) {
     if (dummy) cancelStrike(dummy)
     policy.killed(target, damage)
   }
-  if (!victim) return
+  if (!victim) return amount
   const attacker = entities.get(damage.source, hurtbox)?.target
   emitCombat(victim, { type: 'hurt', from: attacker && attacker !== victim ? strikeOrigin(attacker) : point, amount })
   if (killed) {
     clearBufferedInput(victim)
     clearAbilityEffects(victim)
     victim.life.killer = damage.source
-    victim.vitals.respawnAt = tick + ticks(policy.respawnTime)
+    victim.vitals.respawnAt = policy.canRespawn?.(victim.id) === false ? 0 : tick + ticks(policy.respawnTime)
     victim.life.deaths++
     policy.killed(target, damage)
     emitCombat(victim, { type: 'death', point: victim.movement.position, ...(victim.role === 'mech' && { mech: true }) })
@@ -49,4 +51,5 @@ export function applyDamage(world: CombatWorld, damage: Damage) {
     victim.life.impactAt = tick + ticks(0.22)
     emitCombat(victim, { type: 'impact', point })
   }
+  return amount
 }

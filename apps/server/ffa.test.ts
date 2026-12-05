@@ -475,7 +475,7 @@ it('prevents friendly damage among pilots and awards boss damage to the assault 
 })
 
 it('ends on boss timeout or destruction and preserves a disconnected mech as an AI takeover', () => {
-  const timeout = match({ duration: 0.05, transition: 0.05, bossDuration: 0.1, supplyInterval: 1000 })
+  const timeout = match({ duration: 0.05, transition: 0.05, bossMode: 'respawn', bossRespawnDuration: 0.1, supplyInterval: 1000 })
   timeout.arena('a').life.kills = 7
   timeout.advance(16)
   expect(timeout.self().ffa.result?.winner).toBe('mech')
@@ -502,7 +502,7 @@ it('ends on boss timeout or destruction and preserves a disconnected mech as an 
 })
 
 it('respawns pilots during the boss phase and removes a disconnected mech from the rematch roster', () => {
-  const session = match({ duration: 0.05, transition: 0.05, bossDuration: 0.5, respawn: 0.1, supplyInterval: 1000 }, ['a', 'b', 'c'])
+  const session = match({ duration: 0.05, transition: 0.05, bossMode: 'respawn', bossRespawnDuration: 0.5, respawn: 0.1, supplyInterval: 1000 }, ['a', 'b', 'c'])
   session.arena('a').life.kills = 7
   session.advance(8)
   const pilot = session.arena('b')
@@ -553,5 +553,70 @@ it('lets a full Knockdown team contest the mech and preserves a movement window 
   expect(session.act('a', { fire: true }, vec(0, 0, 1))).toBe(true)
   stepMatch(session)
   expect(session.self().events).toContainEqual(expect.objectContaining({ owner: 'a',
-    event: expect.objectContaining({ type: 'shot' }) }))
+    event: expect.objectContaining({ type: 'action', action: 'strike', phase: 'windup' }) }))
+})
+
+it('eliminates pilots without respawn and resolves a mutual wipe after all hits', () => {
+  const session = match({ duration: 0.05, transition: 0.05, bossDuration: 5 }, ['a', 'b', 'c'])
+  session.arena('a').life.kills = 7
+  session.advance(8)
+  const titan = session.arena('a')
+  const first = session.arena('b')
+  const last = session.arena('c')
+  environmentDamage(first, 'fall', first.vitals.max)
+  expect(first.vitals.respawnAt).toBe(0)
+  expect(session.act(first.id, { fire: true })).toBe(false)
+  expect(queuePurchase(session, first.id, { id: 1, revision: first.life.revision, weapon: 'smg' })).toBe(false)
+  expect(session.self().ffa.survivors).toBe(1)
+  expect(joinMatch(session, 'late')).toBe(false)
+
+  // Both live actors have a collected swing on the same fixed tick.
+  resetMovement(titan.movement, vec(0, 0.018, 27))
+  resetMovement(last.movement, vec(0, 0.018, 24.5))
+  titan.vitals.value = last.vitals.value = 1
+  last.life.spawnProtectedUntil = 0
+  session.act(titan.id, { fire: true }, vec(0, 0, -1))
+  stepMatch(session)
+  session.act(last.id, { meleePressed: true }, vec(0, 0.32, Math.sqrt(1 - 0.32 ** 2)))
+  session.advance(1 + ticks(swordTuning.lightWindup))
+  expect(titan.vitals.value).toBe(0)
+  expect(last.vitals.value).toBe(0)
+  expect(session.self().ffa.result?.winner).toBe('draw')
+  const result = session.bossResult
+  session.advance(3)
+  expect(session.bossResult).toBe(result)
+})
+
+it('gives survival to pilots at the deadline and Titan the win on final departure', () => {
+  const timed = match({ duration: 0.05, transition: 0.05, bossDuration: 0.2 })
+  timed.arena('a').life.kills = 7
+  timed.advance(8)
+  timed.advance(timed.endAt - timed.tick - 1)
+  expect(timed.act('a', { fire: true })).toBe(true)
+  stepMatch(timed)
+  const final = timed.self()
+  expect(final.ffa.result?.winner).toBe('pilots')
+  expect(final.events.some(record => record.tick === final.tick && record.event.type === 'action')).toBe(false)
+
+  const departed = match({ duration: 0.05, transition: 0.05, bossDuration: 8 })
+  departed.arena('a').life.kills = 7
+  departed.advance(8)
+  leaveMatch(departed, 'b')
+  expect(departed.self().ffa.result?.winner).toBe('mech')
+  expect(departed.bossMaxHealth).toBe(600)
+})
+
+it('sends a timed last-known position to the Titan seat only', () => {
+  const session = match({ duration: 0.05, transition: 0.05, bossDuration: 20 })
+  session.arena('a').life.kills = 7
+  session.advance(8 + ticks(8))
+  const snapshots = matchSnapshots(session)
+  const marker = snapshots.get('a')!.ffa.survivorReveal?.[0]
+  expect(marker?.id).toBe('b')
+  expect(snapshots.get('b')!.ffa.survivorReveal).toBeUndefined()
+  resetMovement(session.arena('b').movement, vec(5, 0.018, 25))
+  stepMatch(session)
+  expect(session.self().ffa.survivorReveal?.[0].position).toEqual(marker?.position)
+  session.advance(ticks(1.5))
+  expect(session.self().ffa.survivorReveal).toBeUndefined()
 })

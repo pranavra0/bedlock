@@ -3,7 +3,9 @@ export const pilotMovement = {
   propulsionResistance: 0,
   radius: 0.34,
   standingHeight: 1.72,
+  headshots: true,
   crouchingHeight: 1.05,
+  crouchWithoutSlide: false,
   crouchSpeed: 3.2,
   collisionMargin: 0.015,
   groundProbe: 0.13,
@@ -36,6 +38,7 @@ export const pilotMovement = {
   jumpHeight: 49 / 24,
   airAcceleration: 15,
   airMomentumLimit: 55,
+  plungeAcceleration: 0,
   groundSnap: 0.14,
   rocket: {
     capacity: 100,

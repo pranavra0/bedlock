@@ -38,15 +38,6 @@ export const pilotWeapons = {
 
 export type PilotWeapon = keyof typeof pilotWeapons
 export type SecondaryWeapon = Exclude<PilotWeapon, 'rifle'>
-export function mechRocketFlight(range: number, duration: number, radius: number, damage: number): FlightDefinition {
-  return { speed: range / duration, range: range * 2.3, radius: 0.16, fixedTrajectory: true,
-    blast: { radius, damage, impulse: 7, terrainStress: damage * 2, operatorsOnly: true, cue: 'mechVolley' } }
-}
-export const mechSlam = {
-  radius: 9, damage: 78, damageFloor: 0.55, impulse: 12, terrainStress: 156, cue: 'mechSlam',
-  delivery: 'melee', operatorsOnly: true, lift: 0.42, impulseFalloff: true, normalizeImpulse: true, strongThreshold: 0.25,
-} satisfies ExplosionDefinition
-
 export const swordTuning = {
   damage: 30, reach: 2.7, sweepRadius: 0.34, halfArc: 0.94, active: 0.115, buffer: 0.18,
   lunge: 0.17, lungeTicks: 4, repeat: 0.55, lightWindup: 0.10, heavyCue: 0.20, heavyWindup: 0.45,

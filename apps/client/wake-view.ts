@@ -46,17 +46,19 @@ export class WakeView {
         path = { head: 0, count: 0, revision, warps, samples: Array.from({ length: capacity }, () => new Vector3()) }
         this.paths.set(id, path)
       }
-      if (path.revision !== revision || path.warps !== warps || actor.health <= 0 || actor.grounded) {
+      const charge = actor.titan?.phase === 'charge'
+      const grounded = actor.grounded && !charge
+      if (path.revision !== revision || path.warps !== warps || actor.health <= 0 || grounded) {
         path.count = 0
         path.revision = revision
         path.warps = warps
       }
       const speed = Math.hypot(actor.velocity.x, actor.velocity.y, actor.velocity.z)
-      if (actor.role === 'mech' || actor.health <= 0 || actor.grounded || speed < 9) {
+      if (actor.health <= 0 || grounded || speed < 9) {
         path.count = 0
         continue
       }
-      this.point.copy(actor.position).addScaledVector(this.offset.copy(actor.velocity).normalize(), -0.48)
+      this.point.copy(actor.position).addScaledVector(this.offset.copy(actor.velocity).normalize(), actor.role === 'mech' ? -1.2 : -0.48)
       this.point.y += actor.height * 0.35
       const previous = path.samples[path.head]
       if (!path.count || previous.distanceToSquared(this.point) > spacing * spacing) {
@@ -65,7 +67,7 @@ export class WakeView {
         path.samples[path.head].copy(this.point)
         path.count = Math.min(capacity, path.count + 1)
       }
-      const tint = id === own ? white : colors[index % colors.length]
+      const tint = charge || actor.titan?.overdrive ? colors[0] : id === own ? white : colors[index % colors.length]
       const count = Math.min(path.count - 1, this.tier === 'low' ? 13 : capacity - 1)
       for (let segment = 0; segment < count; segment++) {
         const a = path.samples[(path.head - segment + capacity) % capacity]

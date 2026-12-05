@@ -25,7 +25,7 @@ class TestRoom extends PilotRoom {
   private placed = false
 
   protected override createMatch() {
-    testRound = createMatch({ ...ffaRules, countdown: 1, duration: 49, transition: 1.5, bossDuration: 5, respawn: 7, supplyInterval: 7,
+    testRound = createMatch({ ...ffaRules, countdown: 1, duration: 120, transition: 2, bossDuration: 16, respawn: 13, supplyInterval: 7,
       supplyDescent: 1.2, supplyHealth: 25, supplyChipsMin: 4, supplyChipsMax: 4 }, undefined, 1, 47)
     return testRound
   }
@@ -201,40 +201,44 @@ try {
   await locked(page)
   await page.locator('#selection').waitFor({ timeout: 120000 })
   await page.locator('#boss-hud').waitFor({ timeout: 25000 })
-  await waitText(page, '#pilot-phase', 'Mech battle', 25000)
-  await capture(page, 'solo-mech-battle')
+  await waitText(page, '#pilot-phase', 'Titan battle', 25000)
+  await capture(page, 'solo-titan-battle')
   await waitText(page, '#lobby-status', 'win', 25000)
   assert.equal(await page.locator('#lobby-roster li').count(), 8)
   await capture(page, 'solo-results')
   await page.locator('#leave-match').click()
+  await page.locator('#solo-speed').selectOption('1', { force: true })
 
   await page.locator('#practice-side').selectOption('pilot')
   await page.locator('#practice-battle').click()
   await locked(page)
   await page.locator('#boss-hud').waitFor({ timeout: 10000 })
-  await page.keyboard.press('F2')
   await page.waitForTimeout(250)
   await page.keyboard.down('w')
   await page.mouse.down()
   await page.waitForTimeout(1000)
   await page.mouse.up()
   await page.keyboard.up('w')
-  await capture(page, 'practice-mech-pilots')
+  await capture(page, 'practice-titan-pilots')
   await unlocked(page)
   await page.locator('#leave-match').click()
 
-  await page.locator('#practice-side').selectOption('mech')
+  await page.locator('#practice-side').selectOption('squad')
   await page.locator('#practice-battle').click()
   await locked(page)
   await page.locator('#boss-hud').waitFor({ timeout: 10000 })
-  await page.keyboard.press('F2')
   await page.waitForTimeout(250)
-  await waitText(page, '#boss-role', 'Q melee')
+  await waitText(page, '#boss-role', 'Q Strike')
+  await waitText(page, '#boss-survivors', '4 pilots alive')
+  await waitText(page, '#titan-leap', 'Ready')
+  await page.keyboard.press('Space')
+  await page.waitForTimeout(350)
+  await page.mouse.click(size.width / 2, size.height / 2, { button: 'right' })
+  await page.waitForFunction(() => document.querySelector('#titan-charge')?.textContent !== 'Ready')
   await page.mouse.down()
-  await page.waitForTimeout(500)
+  await page.waitForTimeout(750)
   await page.mouse.up()
-  await page.keyboard.press('q')
-  await capture(page, 'practice-mech-control')
+  await capture(page, 'practice-titan-squad')
   await unlocked(page)
   await page.locator('#leave-match').click()
 
@@ -348,7 +352,7 @@ try {
   assert.equal(await cooldowns.isVisible(), false)
   assert.deepEqual(gameRequests, [])
   page.off('request', record)
-  console.log('Chromium solo FFA-to-mech results, bot spectating, both mech practice roles, range abilities and a confirmed sword hit passed offline.')
+  console.log('Chromium solo FFA-to-Titan results, bot spectating, both Titan practice roles, range abilities and a confirmed sword hit passed offline.')
   }
 
   await page.locator('#join-match').click()
@@ -409,7 +413,7 @@ try {
   await capture(page, 'eight-pilots')
   await page.waitForTimeout(2800)
   await page.waitForFunction(() => (window as unknown as { frameReports: unknown[] }).frameReports.length >= 8,
-    undefined, { timeout: 10000 })
+    undefined, { timeout: 30000 })
   const frames = await page.evaluate(() => (window as unknown as { frameReports: { calls: number; ms: number }[] }).frameReports)
   const percentile = (value: number[], p: number) => value.sort((a, b) => a - b)[Math.round((value.length - 1) * p)]
   const peak = Math.max(...frames.map(frame => frame.calls))
@@ -460,13 +464,13 @@ try {
   environmentDamage(airborneTarget, 'fall', 250)
   await page.locator('#death-weapons button:enabled').first().waitFor()
   await waitText(page, '#respawn-time', 'Fall')
-  await capture(page, 'death-shop')
   await page.keyboard.press('1')
   await waitText(page, '#shop-feedback', 'Equipped for next life')
+  await capture(page, 'death-shop')
   await waitText(page, '#death-credits', (balance + 25 - 120) + ' cr')
   const privateMatch = await until(() => supplier.snapshot?.ffa.ranking.find(row => row.id === browserId && row.deaths === 1) && supplier.snapshot)
   assert.equal(privateMatch.credits, 100)
-  await page.locator('#respawn').waitFor({ state: 'hidden' })
+  await page.locator('#respawn').waitFor({ state: 'hidden', timeout: 24000 })
   await page.keyboard.press('e')
   await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent?.startsWith('SMG'))
   await capture(page, 'purchased-smg')
@@ -476,14 +480,42 @@ try {
   const repeatedDeath = await until(() => supplier.snapshot?.ffa.ranking.find(row => row.id === browserId && row.deaths === 2)
     && supplier.snapshot)
   assert.equal(repeatedDeath.ffa.ranking.find(row => row.id === browserId)?.deaths, 2)
-  await page.locator('#respawn').waitFor({ state: 'hidden' })
+  await page.locator('#respawn').waitFor({ state: 'hidden', timeout: 24000 })
   await capture(page, 'repeated-respawn')
+  // Reserve the Titan role for the scripted peer so the browser can verify spectator controls.
+  getOperator(testRound, supplier.room.sessionId)!.progress.chips = ffaRules.chipCap
+  testRound.endAt = Math.min(testRound.endAt, testRound.tick + 120)
   await page.locator('#selection').waitFor({ timeout: 50000 })
-  await waitText(page, '#selection-name', 'earned the mech')
+  await waitText(page, '#selection-name', 'earned the Titan')
   await page.locator('#boss-hud').waitFor({ timeout: 10000 })
   const finale = await until(() => supplier.snapshot?.ffa.status === 'boss' && supplier.snapshot)
-  assert.ok(finale.operators.some(actor => actor.role === 'mech'))
-  await waitText(page, '#lobby-status', 'win', 10000)
+  const titan = finale.operators.find(actor => actor.role === 'mech')
+  assert.ok(titan && titan.standingHeight === 6.4)
+  assert.equal(finale.ffa.survivors, 7)
+  const titanPeer = peers.find(peer => peer.room.sessionId === titan.id)
+  if (titanPeer) {
+    await until(() => titanPeer.snapshot?.self.role === 'mech')
+    const frame = titanPeer.snapshot!
+    titanPeer.room.send('input', encodeInput(++titanPeer.sequence, frame.tick, {
+      aim: { yaw: 0, pitch: 0.42, shoulder: 1, ads: false },
+      movement: { facing: facingOf(0), wish: vec(), jump: true, crouch: false },
+      combat: { fire: false, melee: false, meleePressed: false, reload: false, chargePressed: true },
+    }, true, frame.self.life.revision))
+  } else {
+    await page.mouse.click(size.width / 2, size.height / 2, { button: 'right' })
+  }
+  await until(() => supplier.snapshot?.operators.find(actor => actor.id === titan.id
+    && actor.titan?.charge && actor.titan.charge > 0))
+  await capture(page, 'online-titan')
+  if (titan.id !== browserId) {
+    environmentDamage(getOperator(testRound, browserId)!, 'fall', 1000)
+    await waitText(page, '#death-title', 'Eliminated')
+    await waitText(page, '#respawn-time', 'Spectating until round ends')
+    await page.waitForFunction(() => document.querySelector('#game')?.getAttribute('data-spectating') === 'true')
+    await page.keyboard.press('BracketRight')
+    await capture(page, 'online-elimination-spectator')
+  }
+  await waitText(page, '#lobby-status', 'win', 24000)
   for (const peer of peers) peer.room.send('roundReady', true)
   await page.locator('#round-ready').click()
   await waitText(page, '#network-population', 'Round 2')

@@ -5,7 +5,7 @@ import {
   Mesh, MeshBasicMaterial, Vector3, type Camera, type Scene, type WebGLRenderer,
 } from 'three'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
-import type { BouncePad, CastSolution, GravityField, MeteorLanding, MirrorBarrier, RailCharge } from '../../packages/shared/combat/abilities'
+import type { BouncePad, CastSolution, GravityField, LandingPreview, MirrorBarrier, RailCharge } from '../../packages/shared/combat/abilities'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import type { Pilot } from '../../packages/shared/combat/combatant'
 import { chargeEndpoint } from '../../packages/shared/combat/casting'
@@ -460,7 +460,7 @@ export class AbilityView {
     }
   }
 
-  private drawLanding(arena: Pilot, landing: MeteorLanding) {
+  private drawLanding(arena: Pilot, landing: LandingPreview) {
     const positions = this.footprintPositions
     if (this.landingCount >= landingVertices) return
     this.landingOutline(arena, landing, (a, b) => {
@@ -470,7 +470,7 @@ export class AbilityView {
     })
   }
 
-  private landingOutline(arena: Pilot, { point, direction }: MeteorLanding, segment: (a: Vec3, b: Vec3) => void) {
+  private landingOutline(arena: Pilot, { point, direction, radius: forecastRadius }: LandingPreview, segment: (a: Vec3, b: Vec3) => void) {
     const { radius, hitHeight, waveRange, waveHalfAngle } = pilotAbilities.meteor
     const { terrain } = arena.world
     const origin = meteorOrigin(point)
@@ -500,7 +500,8 @@ export class AbilityView {
         a = b
       }
     }
-    trace(48, progress => edge(progress * 2 * Math.PI, radius))
+    trace(48, progress => edge(progress * 2 * Math.PI, forecastRadius ?? radius))
+    if (forecastRadius !== undefined) return
     trace(24, progress => edge((progress * 2 - 1) * waveHalfAngle, waveRange))
     for (const angle of [-waveHalfAngle, waveHalfAngle]) {
       trace(8, progress => edge(angle, radius + (waveRange - radius) * progress))

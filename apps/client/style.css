@@ -275,11 +275,9 @@ kbd {
 #fuel-fill::-moz-meter-bar { background: currentColor; border: 0; }
 
 #aim-hud { grid-column: 3; width: 100%; max-width: 10.5rem; }
-#mech-combat-hud { display: grid; gap: .3rem; }
-.mech-readout { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .5rem; font-size: .75rem; }
-.mech-readout strong { margin-left: auto; }
-.heat-track { width: 100%; height: .25rem; margin: .1rem 0 .2rem; background: var(--hud-track); }
-.heat-track i { display: block; width: 100%; height: 100%; transform-origin: left; scale: 0 1; background: var(--hud-warning); transition: scale .12s linear; }
+#titan-combat-hud { display: grid; gap: .3rem; min-width: 9rem; }
+#titan-combat-hud > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .5rem; font-size: .75rem; }
+#titan-combat-hud > div strong { margin-left: auto; }
 .ammo-rail { position: relative; width: fit-content; padding-bottom: .25rem; }
 #ammo.low { color: var(--hud-warning); }
 #reload-progress { inset: auto 0 0; height: 2px; background: var(--paper); }
@@ -430,6 +428,8 @@ kbd {
 
 .reticle { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; --spread: 8px; }
 .reticle > i, .reticle > b { position: absolute; background: #f7fafa; box-shadow: 0 0 2px #191d1e; }
+.reticle.titan > i { display: none; }
+.reticle.titan > b { background: #ffca87; }
 .reticle > i:nth-child(1) { width: 1px; height: 5px; left: -.5px; bottom: var(--spread); }
 .reticle > i:nth-child(2) { width: 1px; height: 5px; left: -.5px; top: var(--spread); }
 .reticle > i:nth-child(3) { height: 1px; width: 5px; top: -.5px; right: var(--spread); }
@@ -575,4 +575,11 @@ kbd {
 
 #game.wide-shot :is(#hurt, #respawn) {
   visibility: hidden;
+}
+
+
+#survivor-reveal { position: absolute; inset: 0; pointer-events: none; }
+#survivor-reveal > span {
+  position: absolute; transform: translate(-50%, -50%); color: #ffd080;
+  font-size: .75rem; font-weight: 700; text-shadow: 0 1px 3px #000; white-space: nowrap;
 }

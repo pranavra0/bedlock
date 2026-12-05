@@ -70,7 +70,7 @@ it('matches the practice range trace', () => {
   ])
 }, 15_000)
 
-it('matches the seeded match trace through the mech round', () => {
+it('matches the seeded match trace through the Titan round', () => {
   const match = createMatch({ ...ffaRules, duration: 7, transition: 0.5, bossDuration: 3.5, supplyInterval: 1.3, respawn: 0.5 },
     { seed: 123, bots: 4, difficulty: 'Hard', botMelee: 'mixed', experimentalAbilities: true })
   const run = trace()
@@ -87,11 +87,11 @@ it('matches the seeded match trace through the mech round', () => {
     expect(frame.ffa.status).toBe('finished')
   } finally { disposeMatch(match) }
   expect(run.checkpoints).toEqual([
-    '21588d03a7f49fadecdf7d62be6c5759e70f0461bae80f7a512956991e8f3e70',
-    'f33bcf14aa1d231d5d5850ef60b624d3d69e88267457474b83c0be34038daa6d',
-    '70be7d6728d12a94e9a8a3e3cacbfeddb9389866d4f2805a236e8e5c998a3106',
-    '69777db3599bdfc8707eecaa905f6d6f5bd6954ff4164bcfeff43a0ee6e46f9a',
-    'bcb294ed58cb4f3d2c177cf6b5f471833c9eed985c6b21ceadff91ced44c3519',
-    'bde33739a9a99824341fb596c68a04fee357a82428550159edb5b422cfaae4a3',
+    'c321726bb7c3a2ce4e6fa750fa2ce610f39db59ddb856709d8f48fa968686cdc',
+    '7588af3e3b435c25f45e8709786a79538f69659cb28c99f21af9bba8bd180f42',
+    '5932ab7e30a9893417cf64c86d3fbc78a64c5a1f98886176df9752f4971b2c38',
+    '81299165c36fabc3e2580b15dd4f3b853e7ab032844a79faa321262779182cd6',
+    '0c71af376d48c2b87897d431609527047b126b320990613a1316ffa3473fcc28',
+    '01f0b12d5ae1ad6740ff7893aa7ee6136da73fc8be2fe3bc70eeb2369050fc0a',
   ])
 }, 15_000)

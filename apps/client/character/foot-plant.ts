@@ -33,14 +33,14 @@ class Leg {
     this.corrected = false
   }
 
-  solve(groundAt: GroundAt, floorY: number, range: number, compression: number, weight: number) {
+  solve(groundAt: GroundAt, floorY: number, range: number, compression: number, weight: number, scale: number) {
     this.foot.getWorldPosition(this.c)
     // Let the authored animation own swings, liftoff and walking strides.
     if (this.c.y - floorY > range * 0.86) return
     const surface = groundAt(this.target.set(this.c.x, Math.max(floorY, this.c.y) + range, this.c.z))
     if (!surface) return
-    const adjust = MathUtils.clamp(surface.y - floorY - 0.105 + compression, -range * 0.8, range * 0.8)
-    if (Math.abs(adjust) < 0.018) return
+    const adjust = MathUtils.clamp(surface.y - floorY - 0.105 * scale + compression, -range * 0.8, range * 0.8)
+    if (Math.abs(adjust) < 0.018 * scale) return
     this.target.copy(this.c).addScaledVector(worldUp, adjust * weight)
     this.upper.getWorldPosition(this.a)
     this.lower.getWorldPosition(this.b)
@@ -95,7 +95,7 @@ export class FootPlant {
 
   restore() { this.legs.forEach(leg => leg.restore()) }
 
-  apply(groundAt: GroundAt, floorY: number, range: number, compression: number, weight: number) {
-    this.legs.forEach(leg => leg.solve(groundAt, floorY, range, compression, weight))
+  apply(groundAt: GroundAt, floorY: number, range: number, compression: number, weight: number, scale = 1) {
+    this.legs.forEach(leg => leg.solve(groundAt, floorY, range, compression, weight, scale))
   }
 }

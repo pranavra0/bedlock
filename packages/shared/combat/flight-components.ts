@@ -5,7 +5,7 @@ import type { ProjectileAbility } from './abilities'
 import { ownership } from './components'
 import type { CombatWorld } from './world'
 
-export type FlightStyle = { kind: 'ability'; ability: ProjectileAbility } | { kind: 'launcher' } | { kind: 'mech' }
+export type FlightStyle = { kind: 'ability'; ability: ProjectileAbility } | { kind: 'launcher' }
 
 export interface Flight {
   style: FlightStyle

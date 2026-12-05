@@ -7,6 +7,11 @@ import type { FlightStyle } from './flight-components'
 
 export interface CombatInput {
   fire: boolean
+  fireHeld?: boolean
+  actionSequence?: number
+  chargePressed?: boolean
+  slamPressed?: boolean
+  overdrivePressed?: boolean
   reload: boolean
   melee: boolean
   meleePressed: boolean
@@ -29,10 +34,12 @@ export interface ArenaInput {
 }
 
 export type CombatEvent =
-  | { type: 'shot'; from: Vec3; to: Vec3; source: string; surface: boolean; weapon: PilotWeapon; cannonHit?: true }
-  | { type: 'melee'; from: Vec3; to: Vec3; source: string; heavy: boolean }
+  | { type: 'shot'; from: Vec3; to: Vec3; source: string; surface: boolean; weapon: PilotWeapon }
+  | { type: 'melee'; from: Vec3; to: Vec3; source: string; heavy: boolean; actionId?: number }
   | { type: 'hit'; point: Vec3; headshot: boolean; killed: boolean; amount: number; target: string; melee?: boolean; heavy?: boolean; flightId?: string }
   | { type: 'parry'; point: Vec3; source: string; attacker: string; heavy: boolean; direction: Vec3 }
+  | { type: 'action'; action: 'leap' | 'strike' | 'seismic' | 'charge' | 'slam' | 'overdrive';
+      phase: 'windup' | 'active'; point: Vec3; direction?: Vec3; actionId?: number }
   | { type: 'rebound'; point: Vec3; direction: Vec3 }
   | { type: 'launch'; point: Vec3; target: string; direction: Vec3 }
   | { type: 'hurt'; from: Vec3; amount: number }
@@ -42,7 +49,7 @@ export type CombatEvent =
   | { type: 'footstep'; point: Vec3; heavy?: boolean }
   | { type: 'reload'; phase: 'start' | 'finish'; point: Vec3 }
   | { type: 'area'; point: Vec3; radius: number; authoritative?: boolean;
-      blast?: 'launcher' | 'mechVolley' | 'mechSlam'; normal?: Vec3 }
+      blast?: import('../../content/weapons/projectiles').ExplosionDefinition['cue']; normal?: Vec3 }
   | FlightCue
   | { type: 'ability'; ability: Ability; cue: 'cast' | 'charge' | 'impact' | 'reflect' | 'marked' | 'knockdown' | 'bounce' | 'release';
       source: string; point: Vec3; to?: Vec3; radius?: number; duration?: number }

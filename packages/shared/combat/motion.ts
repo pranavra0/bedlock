@@ -22,9 +22,12 @@ import { resolveAbilities } from './casting'
 import { grappleImpulse, releaseGrapple } from './grapple'
 import { dashOf, dashMotion, landingImpact, setLanding } from './effects'
 import { loadout, practiceMotor, swordControl, weaponControl } from './components'
+import { activeModifiers, cancelActionMotion, directionalCharge, extraJump, landingAttack, sweepingStrike } from './operator-actions'
+import { captureActionLanding, moveCharge, prepareActions, type ChargeTravel } from './action-motion'
+import { strikeLunge } from './sweeping-strike'
 import { redirectContact, redirectedVelocity, takeForce, useRedirect } from './spatial'
 
-export function movePilot(entity: Pilot, input: ArenaInput) {
+export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean }, chargeTravel?: (travel: ChargeTravel) => void) {
   entity.world.entities.remove(entity.id, landingImpact)
   const previousAim = entity.look.aim
   const aim = entity.look.aim = validateAim(input.aim)
@@ -41,16 +44,31 @@ export function movePilot(entity: Pilot, input: ArenaInput) {
   const grounded = m.grounded
   const mode = m.mode
   const movement = { ...input.movement, facing: facingOf(entity.look.aim.yaw), pitch: entity.look.aim.pitch }
+  const strike = entity.world.entities.get(entity.id, sweepingStrike)
   if (entity.world.entities.get(entity.id, swordControl)) {
     if (combat.parryPressed) prepareParry(entity)
-    prepareSword(entity, combat)
+    if (!strike) prepareSword(entity, combat)
   }
+  const jump = entity.world.entities.get(entity.id, extraJump)
+  const charge = entity.world.entities.get(entity.id, directionalCharge)
+  const slam = entity.world.entities.get(entity.id, landingAttack)
+  if (entity.role === 'mech') movement.boost = false
+  if ((jump || charge || slam) && input.active === false) m.jumpBuffer = 0
+  const modifiers = activeModifiers(entity)
+  if (charge || slam || strike || modifiers || combat.overdrivePressed) prepareActions(entity, combat, input.active !== false)
+  if (charge?.active?.direction || slam?.started !== undefined || jump && m.rocket.recovery > 0) {
+    movement.jump = movement.jumpHeld = false
+    m.jumpBuffer = 0
+  }
+  const launched = recovering(entity)
+  const extra = !launched && jump && jump.remaining > 0 && movement.jump && !m.grounded && m.coyoteTime <= TICK
+    && !m.rocket.plunge && m.rocket.recovery <= TICK && !charge?.active?.direction
   const swing = entity.swordControl.swordSwing
   if (swing && !swing.heavy && entity.world.tick === swing.start) swordBrake(m)
   let lunge = swing && entity.world.tick >= swing.start
     && entity.world.tick - swing.start < (swing.heavy ? swordTuning.heavyLungeTicks : swordTuning.lungeTicks)
     ? scale(swing.heavy && !grounded ? swing.direction : unit(flat(swing.direction)), (swing.heavy ? swordTuning.heavyLunge : swordTuning.lunge)
-      * (grounded || swing.heavy ? 1 : 0.72)) : undefined
+      * (grounded || swing.heavy ? 1 : 0.72)) : strikeLunge(entity)
   const dash = dashOf(entity)
   if (dash) {
     const steer = length(movement.wish) ? movement.wish : dash.direction
@@ -69,7 +87,7 @@ export function movePilot(entity: Pilot, input: ArenaInput) {
   // Hold the world-space target between aim changes so the moving camera cannot push it ahead of the dive.
   const aimChanged = aim.yaw !== previousAim.yaw || aim.pitch !== previousAim.pitch
     || aim.shoulder !== previousAim.shoulder || aim.ads !== previousAim.ads
-  const correction = m.rocket.plunge > 0 && !grounded && aimChanged ? meteorPlan(entity, aim) : undefined
+  const correction = !slam && m.rocket.plunge > 0 && !grounded && aimChanged ? meteorPlan(entity, aim) : undefined
   if (correction) {
     m.rocket.plungeTarget = correction.target
     m.rocket.plungeFacing = correction.direction
@@ -80,27 +98,44 @@ export function movePilot(entity: Pilot, input: ArenaInput) {
   const tether = grappleImpulse(entity)
   const field = takeForce(entity.world, entity.id, launchTuning.maximumImpulse)
   const impulse = tether && field ? plus(tether, field) : tether ?? field
-  stepMovement(m, movement, lunge, propulsionScale(entity), recovering(entity) ? launchTuning.steering : 1, impulse, rebound)
+  const travel = charge?.active?.direction ? moveCharge(entity, impulse) : undefined
+  if (!travel) stepMovement(m, movement, lunge, propulsionScale(entity), launched ? launchTuning.steering : 1, impulse, rebound,
+    jump || slam || charge || modifiers ? { airJump: extra ? jump.profile : undefined,
+      acceleration: activeModifiers(entity)?.acceleration, plungeAffected: Boolean(slam) } : undefined)
+  if (jump) {
+    if (extra && !travel) jump.remaining--
+    if (extra || grounded && !m.grounded && m.mode === 'Jump') {
+      emitCombat(entity, { type: 'action', action: 'leap', phase: 'active', point: m.position, actionId: combat.actionSequence || entity.world.tick })
+    }
+  }
   if (m.wallRebound) {
     entity.defense.recovery.canRebound = false
     emitCombat(entity, { type: 'rebound', point: chestPoint(entity.movement), direction: m.wallRebound })
   }
   if (m.position.y < fallDeathY) {
-    applyDamage(entity.world, { source: 'fall', target: entity.id, amount: entity.vitals.max,
+    if (!entity.world.prediction || entity.role === 'pilot') applyDamage(entity.world, { source: 'fall', target: entity.id, amount: entity.vitals.max,
       delivery: 'environment' })
     return false
   }
   movementEvents(entity, before, grounded, mode)
-  tryBouncePad(entity, before)
-  if (m.plunged && entity.role === 'pilot') {
+  const redirected = tryBouncePad(entity, before)
+  if (jump && m.grounded && !redirected) jump.remaining = jump.profile.count
+  if (travel && chargeTravel) {
+    chargeTravel(redirected ? { ...travel, to: plus(travel.from, scale(minus(travel.to, travel.from), redirected.time)),
+      terrainPoint: undefined, endFraction: redirected.time } : travel)
+  }
+  if (!redirected && slam) captureActionLanding(entity, plungeFacing)
+  if (!redirected && m.plunged && !slam && entity.world.entities.get(entity.id, loadout)) {
     entity.world.entities.set(entity.id, landingImpact, { point: m.position, direction: plungeFacing, damage: meteorDamage(m.plungeDrop) })
     if (movement.jumpHeld || movement.jump) {
       m.rocket.recovery = 0
       receiveImpulse(entity, vec(0, 11), false, true)
     }
   }
-  const landing = m.rocket.plunge > 0 ? (correction ? correction.landing?.point : plungeLanding(m)) : undefined
-  setLanding(entity, landing, plungeFacing)
+  if (!slam || !m.rocket.plunge) {
+    const landing = m.rocket.plunge > 0 ? (correction ? correction.landing?.point : plungeLanding(m)) : undefined
+    setLanding(entity, landing, plungeFacing)
+  }
   stepAim(entity.look.aimRig, m, entity.look.aim, entity.look.recoil)
   return true
 }
@@ -137,7 +172,12 @@ function tryBouncePad(entity: Pilot, before: Vec3) {
     normal => vec(0, normal.y > 0.6 ? radius : normal.y < -0.6 ? movement.height - radius : movement.height * 0.62))
   if (!contact) return
   useRedirect(entity.world, entity.id, contact)
+  if (contact.surface.rechargeAirJump) {
+    const jump = entity.world.entities.get(entity.id, extraJump)
+    if (jump) jump.remaining = jump.profile.count
+  }
   cancelPlunge(movement)
+  cancelActionMotion(entity)
   movement.rocket.recovery = 0
   entity.world.entities.remove(entity.id, dashMotion)
   movement.velocity = redirectedVelocity(movement.velocity, contact.surface, mass)
@@ -149,4 +189,5 @@ function tryBouncePad(entity: Pilot, before: Vec3) {
   abilityCue(entity, contact.surface.cue, 'bounce', contact.point, {
     to: plus(contact.point, scale(contact.surface.direction, 1.8)),
   })
+  return contact
 }

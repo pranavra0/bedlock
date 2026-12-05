@@ -14,6 +14,7 @@ export interface RedirectSurface {
   radius: number
   speed: number
   reuse: number
+  rechargeAirJump?: boolean
   cue: Ability
 }
 export interface ReflectSurface { direction: Vec3; radius: number; cue: Ability; anchor?: Vec3 }
@@ -24,7 +25,7 @@ export const reflectSurface = component<ReflectSurface>('reflect surface')
 export const surfaceContacts = component<Map<Entity, number>>('surface contact cooldown')
 export const replica = component<true>('snapshot replica')
 export const effectSlot = component<{ key: string }>('effect slot')
-const pendingImpulse = component<{ delta: Vec3 }>('pending spatial impulse')
+const pendingImpulse = component<{ delta: Vec3; strong: boolean }>('pending spatial impulse')
 
 function placeSpatial<T>(world: CombatWorld, source: Entity, key: string, kind: ReturnType<typeof component<T>>,
   point: Vec3, until: number, effect: T) {
@@ -117,6 +118,15 @@ export function bodyContactPoint(world: CombatWorld, id: Entity, origin: Vec3) {
   return distance < cut ? center : plus(origin, scale(offset, Math.max(0.02, 1 - radius / distance)))
 }
 
+export function queueImpulse(world: CombatWorld, id: Entity, impulse: Vec3, strong = true) {
+  if (!world.entities.get(id, body)) return
+  const pending = world.entities.get(id, pendingImpulse)
+  if (pending) {
+    pending.delta = plus(pending.delta, impulse)
+    pending.strong ||= strong
+  } else world.entities.set(id, pendingImpulse, { delta: impulse, strong })
+}
+
 export function spatialImpulse(world: CombatWorld, source: Entity, origin: Vec3,
   effect: (point: Vec3, offset: Vec3, id: Entity) => Vec3 | undefined, hit?: (point: Vec3) => void) {
   for (const [id, response] of world.entities.query(body, transform)) {
@@ -124,16 +134,14 @@ export function spatialImpulse(world: CombatWorld, source: Entity, origin: Vec3,
     const point = bodyContactPoint(world, id, origin)
     const impulse = effect(point, minus(point, origin), id)
     if (!impulse || !hasClearPath(world.terrain, origin, point)) continue
-    const pending = world.entities.get(id, pendingImpulse)
-    if (pending) pending.delta = plus(pending.delta, impulse)
-    else world.entities.set(id, pendingImpulse, { delta: impulse })
+    queueImpulse(world, id, impulse)
     hit?.(point)
   }
 }
 
 export function resolveSpatialImpulses(world: CombatWorld) {
-  for (const [id, { delta }] of world.entities.query(pendingImpulse)) {
-    impulseBody(world, id, delta, true)
+  for (const [id, { delta, strong }] of world.entities.query(pendingImpulse)) {
+    impulseBody(world, id, delta, strong)
     world.entities.remove(id, pendingImpulse)
   }
 }

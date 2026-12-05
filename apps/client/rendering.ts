@@ -8,6 +8,7 @@ import {
   type AnimationAction, type Object3D, type Scene, type SkinnedMesh,
 } from 'three'
 import { swordTuning, type PilotWeapon } from '../../packages/content/weapons/pilot'
+import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import type { Vec3 } from '../../packages/shared/movement/math'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
@@ -282,6 +283,7 @@ class BoostCloudTrail {
 
 export class Runner {
   private readonly body = new PilotBody()
+  private rigScale = 1
   private readonly lean = new Group()
   private readonly pilot = model('pilot', true)
   private readonly mixer = new AnimationMixer(this.pilot)
@@ -501,6 +503,15 @@ export class Runner {
     this.boostTrail?.clear()
   }
 
+  setScale(scale: number) {
+    if (scale === this.rigScale) return
+    this.resetCombatPose()
+    this.rigScale = scale
+    this.body.scale.setScalar(scale)
+    this.shadow.scale.setScalar(scale)
+    this.body.invalidatePose()
+  }
+
   get ragdollPosition() { return this.ragdoll?.position }
 
   grappleOrigin(target: Vector3) { return this.leftHand.getWorldPosition(target) }
@@ -508,7 +519,7 @@ export class Runner {
   private startRagdoll(velocity: Vec3) {
     // Leaving the mixer untouched preserves all sampled bones, including the
     // ones the ragdoll does not drive. The dead update path never advances it.
-    this.ragdoll = new Ragdoll(this.pilot, this.ragdollWorld, velocity)
+    this.ragdoll = new Ragdoll(this.pilot, this.ragdollWorld, velocity, this.rigScale)
     this.drone.visible = this.shadow.visible = this.blade.visible = this.sheath.visible = false
     this.bladeCharge.root.visible = false
     this.nozzles.forEach(nozzle => { nozzle.visible = false })
@@ -517,9 +528,10 @@ export class Runner {
   }
 
   update(position: Vec3, pose: Pose, yaw: number, direction: Vec3, elapsed: number, alive: boolean,
-    reloading: boolean, windup?: { age: number; heavy: boolean }, ground?: Vec3, aiming = false,
-    groundAt?: (position: Vec3) => Vec3 | undefined) {
+    reloading: boolean, windup?: { age: number; heavy: boolean; duration?: number }, ground?: Vec3, aiming = false,
+    groundAt?: (position: Vec3) => Vec3 | undefined, titan?: PilotViewState['titan']) {
     this.body.invalidatePose()
+    const giant = this.rigScale !== 1
     if (alive && this.ragdoll) this.resetCombatPose()
     if (this.ragdoll) {
       this.ragdoll.update()
@@ -531,7 +543,7 @@ export class Runner {
       this.startRagdoll(velocity)
       return
     }
-    const crouching = height === pilotMovement.crouchingHeight
+    const crouching = height < pilotMovement.standingHeight * this.rigScale - 0.01
     const landed = grounded && this.grounded === false
     this.time += elapsed
     this.jetClock.value = this.time
@@ -551,13 +563,14 @@ export class Runner {
     const strafe = Math.atan2(this.localVelocity.x, Math.abs(this.localVelocity.z) + 0.25)
     const travelTurn = running ? strafe * (reverse ? 0.57 : -0.68) : 0
     const preparing = alive && !plunging && this.gestureFor === 0 ? windup : undefined
-    const heavyCharge = preparing?.heavy && preparing.age >= swordTuning.heavyCue
+    const heavyCharge = preparing?.heavy && (giant || preparing.age >= swordTuning.heavyCue)
     if (landed && this.verticalSpeed < -2.8) this.compression = Math.min(0.22, -this.verticalSpeed * 0.0075)
     this.verticalSpeed = velocity.y
     this.compression = MathUtils.damp(this.compression, 0, 13, elapsed)
     this.impactRecoil = MathUtils.damp(this.impactRecoil, 0, 18, elapsed)
-    this.lean.position.y = grounded ? -this.compression : 0
-    const motion: Motion = plunging ? 'plunge'
+    const crouchOffset = giant && crouching ? 0.12 : 0
+    this.lean.position.y = grounded ? -this.compression - crouchOffset : 0
+    const motion: Motion = plunging || titan?.phase === 'charge' ? 'plunge'
       : this.gestureFor && this.gesture ? this.gesture
         : preparing ? heavyCharge ? 'heavy' : this.side ? 'slashAlt' : 'slash'
           : grounded ? sliding ? 'slide' : crouching ? 'crouch'
@@ -565,7 +578,7 @@ export class Runner {
             : crouching || boosting && speed > 23 ? 'tuck' : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air'
     const sword = swordPose(motion)
     if (plunging && this.motion !== 'plunge') this.trailFor = 0.22
-    const targetRate = MathUtils.clamp(speed / 4.9, 0.42, 1.65) * (reverse ? -1 : 1)
+    const targetRate = MathUtils.clamp(speed / (4.9 * this.rigScale), 0.42, 1.65) * (reverse ? -1 : 1)
     this.strideRate = MathUtils.damp(this.strideRate, targetRate, 15, elapsed)
     this.play(motion)
     this.grounded = grounded
@@ -576,7 +589,7 @@ export class Runner {
     const localThrustZ = -boost.x * Math.sin(yaw) - boost.z * Math.cos(yaw)
     const airPitch = !grounded ? MathUtils.clamp(-velocity.y * 0.014 - localThrustZ * 0.14, -0.24, 0.27) : 0
     this.lean.rotation.x = MathUtils.damp(this.lean.rotation.x, alive
-      ? plunging ? -0.31 : !grounded ? airPitch + MathUtils.clamp(this.localVelocity.z * 0.006, -0.055, 0.055)
+      ? titan?.phase === 'chargeWindup' ? -0.22 : plunging ? -0.31 : !grounded ? airPitch + MathUtils.clamp(this.localVelocity.z * 0.006, -0.055, 0.055)
         : MathUtils.clamp(this.localVelocity.z * 0.014, -0.13, 0.13) : 0, 9, elapsed)
     this.lean.rotation.z = MathUtils.damp(this.lean.rotation.z,
       alive ? MathUtils.clamp(-this.localVelocity.x * (boosting ? 0.035 : 0.013), boosting ? -0.42 : -0.20,
@@ -589,14 +602,15 @@ export class Runner {
       this.spine.quaternion.copy(this.spinePose)
     }
     const chargeProgress = heavyCharge && preparing
-      ? MathUtils.clamp((preparing.age - swordTuning.heavyCue) / (swordTuning.heavyWindup - swordTuning.heavyCue), 0, 1)
+      ? giant ? MathUtils.clamp(preparing.age / (preparing.duration ?? 0.12), 0, 1)
+        : MathUtils.clamp((preparing.age - swordTuning.heavyCue) / (swordTuning.heavyWindup - swordTuning.heavyCue), 0, 1)
       : 0
     if (sword) {
       const action = this.actions.get(motion)!
       action.paused = true
       if (preparing) {
         action.time = heavyCharge ? MathUtils.lerp(0.15, sword.load, MathUtils.smoothstep(chargeProgress, 0, 0.88))
-          : sword.load * MathUtils.smoothstep(preparing.age, 0, swordTuning.lightWindup)
+          : sword.load * MathUtils.smoothstep(preparing.age, 0, preparing.duration ?? swordTuning.lightWindup)
       } else {
         const age = sword.duration - this.gestureFor
         action.time = age < sword.followTime ? MathUtils.lerp(sword.contact, sword.follow, age / sword.followTime)
@@ -612,14 +626,17 @@ export class Runner {
     this.spine.rotateY(this.hipYaw)
     if (!sword) this.spine.rotateX(this.impactRecoil)
     if (alive && groundAt && grounded && speed < 2.5 && !sword) {
-      this.footPlant.apply(groundAt, position.y, 0.32, this.compression, 1 - MathUtils.smoothstep(speed, 0.9, 2.5))
+      this.footPlant.apply(groundAt, position.y, 0.32 * this.rigScale, (this.compression + crouchOffset) * this.rigScale,
+        1 - MathUtils.smoothstep(speed, 0.9, 2.5), this.rigScale)
     }
     if (!alive) {
       this.startRagdoll(velocity)
       return
     }
-    this.blade.visible = Boolean(sword) || motion === 'plunge'
-    if (heavyCharge) this.bladeCharge.update(this.time, chargeProgress)
+    this.blade.visible = giant || Boolean(sword) || motion === 'plunge'
+    if (heavyCharge || titan && (titan.empowered || titan.seismic === 0 || titan.overdrive > 0)) {
+      this.bladeCharge.update(this.time, heavyCharge ? chargeProgress : titan?.overdrive ? 1 : 0.65)
+    }
     else this.bladeCharge.root.visible = false
     this.sheath.visible = !this.blade.visible
     this.body.updatePose()
@@ -643,7 +660,7 @@ export class Runner {
       this.shadow.material.opacity = Math.max(0.025, 0.40 - Math.max(0, position.y - ground.y) * 0.11)
     }
 
-    this.drone.visible = this.companion
+    this.drone.visible = this.companion && !giant
     if (!this.drone.visible) return
     this.droneMixer.update(elapsed)
     this.droneOrbit += elapsed * (1.15 + Math.min(speed * 0.2, 1.15) + (boosting ? 0.7 : 0))

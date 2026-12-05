@@ -1,8 +1,9 @@
+import { actionState } from './operator-actions'
 import { chargeOf, markOf, landingOf, tetherOf } from './effects'
 import type { EntitySnapshot } from './entity-snapshot'
 import { swordTuning, type PilotWeapon } from '../../content/weapons/pilot'
 import type { Vec3 } from '../movement/math'
-import type { BouncePad, Grapple, MeteorLanding, GravityField, KnockdownMark, MirrorBarrier, RailCharge } from './abilities'
+import type { BouncePad, Grapple, LandingPreview, GravityField, KnockdownMark, MirrorBarrier, RailCharge } from './abilities'
 import type { AimInput } from './aim'
 import { mirrorBarrier } from './effects'
 import type { Pilot } from './combatant'
@@ -32,7 +33,6 @@ export interface PilotViewState {
   weapon: PilotWeapon
   rockets: readonly ProjectileFlight[]
   abilities?: readonly Omit<AbilityProjectile, 'struck'>[]
-  mechRockets?: readonly ProjectileFlight[]
   fields: readonly GravityField[]
   pads: readonly BouncePad[]
   rail?: RailCharge
@@ -41,19 +41,54 @@ export interface PilotViewState {
   guarding?: boolean
   recovering?: boolean
   mark?: KnockdownMark
-  landing?: MeteorLanding
+  landing?: LandingPreview
   knockedDown?: boolean
   knockdownAvailableAt?: number
   warps?: number
+  standingHeight?: number
+  titan?: {
+    strike: number
+    charge: number
+    slam: number
+    leap: number
+    seismic: number
+    empowered: boolean
+    energy: number
+    overdrive: number
+    phase?: 'strike' | 'strikeWindup' | 'chargeWindup' | 'charge' | 'slam' | 'recovery'
+    direction?: Vec3
+  }
 }
 
-export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'abilities' | 'mechRockets' | 'pads' | 'fields' | 'mirror'> {
+export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'abilities' | 'pads' | 'fields' | 'mirror'> {
+  const { tick } = arena.world
+  const actions = actionState(arena)
+  const strike = actions?.strike
+  const slash = strike?.swing
+  const charge = actions?.charge?.active
+  const titan: PilotViewState['titan'] = actions && {
+    strike: Math.max(0, (strike?.readyAt ?? 0) - tick, arena.defense.attackLockUntil - tick),
+    charge: (actions.charge?.cooldown ?? 0) / 2,
+    slam: (actions.slam?.cooldown ?? 0) / 2,
+    leap: actions.leap?.remaining ?? 0,
+    seismic: Math.max(0, (strike?.empoweredAt ?? 0) - tick),
+    empowered: Boolean(slash?.empowered),
+    energy: actions.energy?.value ?? 0,
+    overdrive: Math.max(0, (actions.energy?.until ?? 0) - tick),
+    phase: charge ? charge.direction ? 'charge' : 'chargeWindup'
+      : actions.slam?.started !== undefined ? 'slam' : slash ? tick < slash.start ? 'strikeWindup' : 'strike'
+        : arena.movement.rocket.recovery > 0 || arena.defense.attackLockUntil > tick ? 'recovery' : undefined,
+    direction: charge?.direction ?? slash?.direction,
+  }
   const swing = arena.swordControl.swordSwing
-  const meleeWindup = isDead(arena.vitals) || arena.role !== 'pilot' ? undefined
+  const meleeWindup = slash && strike && tick < slash.start
+    ? { from: slash.start - ticks(strike.profile.windup), heavy: slash.empowered }
+    : isDead(arena.vitals) || arena.role !== 'pilot' ? undefined
     : chargingMelee(arena) ? { from: arena.swordControl.meleeSince, heavy: true }
       : swing && arena.world.tick < swing.start ? { from: swing.start - ticks(swordTuning.lightWindup), heavy: false }
         : undefined
   return {
+    ...(arena.role === 'mech' && { standingHeight: arena.movement.tuning.standingHeight, titan }),
     id: arena.id, position: arena.movement.position, velocity: arena.movement.velocity,
     height: arena.movement.height, grounded: arena.movement.grounded,
     ...(arena.movement.sliding && { sliding: true }),
@@ -70,11 +105,11 @@ export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'a
 }
 
 export function pilotView(arena: Pilot): PilotViewState {
-  const { launcher, ability, mech } = projectileGroups(arena)
+  const { launcher, ability } = projectileGroups(arena)
   const pad = ownedSpatial(arena.world, arena.id, redirectSurface)
   const field = ownedSpatial(arena.world, arena.id, radialForce)
   return {
-    ...pilotPoseView(arena), rockets: launcher, abilities: ability, mechRockets: mech,
+    ...pilotPoseView(arena), rockets: launcher, abilities: ability,
     pads: pad.map(([, surface, , pose, life]) => ({ source: arena.id, point: pose.position, until: life.until,
       radius: surface.radius, cue: surface.cue, normal: surface.normal, direction: surface.direction })),
     fields: field.map(([, force, , pose, life]) => ({ point: pose.position, until: life.until, radius: force.radius, cue: force.cue ?? 'gravity' })),
@@ -86,7 +121,6 @@ export function pilotView(arena: Pilot): PilotViewState {
 export function spatialView(id: string, rows: readonly EntitySnapshot[]) {
   const rockets: ProjectileFlight[] = []
   const abilities: AbilityProjectile[] = []
-  const mechRockets: ProjectileFlight[] = []
   const fields: GravityField[] = []
   const pads: BouncePad[] = []
   let mirror: MirrorBarrier | undefined
@@ -99,7 +133,6 @@ export function spatialView(id: string, rows: readonly EntitySnapshot[]) {
         ...state, id: row.id, position: point, owner: row.ownership.credit, velocity: row.motion?.velocity,
       }
       if (style.kind === 'ability') abilities.push({ ...view, ability: style.ability })
-      else if (style.kind === 'mech') mechRockets.push(view)
       else rockets.push(view)
     }
     const until = row.lifetime?.until
@@ -108,5 +141,5 @@ export function spatialView(id: string, rows: readonly EntitySnapshot[]) {
     if (row.redirectSurface) pads.push({ point, source: id, until, ...row.redirectSurface })
     if (row.reflectSurface) mirror = { point, until, direction: row.reflectSurface.direction }
   }
-  return { rockets, abilities, mechRockets, fields, pads, mirror }
+  return { rockets, abilities, fields, pads, mirror }
 }

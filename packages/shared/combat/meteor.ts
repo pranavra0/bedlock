@@ -4,7 +4,7 @@ import { dot, flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../
 import { plungeLanding } from '../movement/plunge'
 import { fallDeathY } from '../movement/tuning'
 import { aimPose, facingOf, type AimInput } from './aim'
-import type { MeteorLanding } from './abilities'
+import type { LandingPreview } from './abilities'
 import type { Pilot } from './combatant'
 
 const tuning = pilotAbilities.meteor
@@ -40,7 +40,7 @@ export function meteorPlan(entity: Pilot, aim: AimInput) {
 
 export const meteorOrigin = (point: Vec3) => plus(point, vec(0, 0.18))
 
-export function meteorContains(landing: MeteorLanding, point: Vec3) {
+export function meteorContains(landing: LandingPreview, point: Vec3) {
   const offset = minus(point, landing.point)
   if (Math.abs(offset.y) > tuning.hitHeight) return false
   const across = flat(offset)

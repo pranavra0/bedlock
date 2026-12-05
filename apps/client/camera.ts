@@ -1,5 +1,5 @@
 import { cameraDistance } from '../../packages/shared/movement/motor'
-import { aimPose, facingOf } from '../../packages/shared/combat/aim'
+import { aimPose, directionOf, facingOf } from '../../packages/shared/combat/aim'
 import type { Pilot } from '../../packages/shared/combat/combatant'
 import { MathUtils, PerspectiveCamera, Vector3 } from 'three'
 import { flat, length, type Vec3, plus, scale, unit, vec } from '../../packages/shared/movement/math'
@@ -18,12 +18,12 @@ export class FollowCamera {
 
   confirmMelee() { this.meleeKick = 4 }
 
-  spectate(operator: Pick<OperatorState, 'position' | 'height' | 'aim'>, arena: Pilot, elapsed: number, ragdoll?: Vec3) {
+  spectate(operator: Pick<OperatorState, 'position' | 'height' | 'aim' | 'role'>, arena: Pilot, elapsed: number, ragdoll?: Vec3) {
     const { position, height, aim } = operator
     const facing = facingOf(aim.yaw)
-    const anchor = ragdoll ? plus(ragdoll, vec(0, 0.2)) : plus(position, vec(0, height * 0.86))
+    const anchor = ragdoll ? plus(ragdoll, vec(0, 0.2)) : plus(position, vec(0, height * (operator.role === 'mech' ? 0.78 : 0.86)))
     const direction = unit(vec(-facing.x + Math.cos(aim.yaw) * 0.13, 0.32, -facing.z - Math.sin(aim.yaw) * 0.13))
-    const available = cameraDistance(arena.movement, anchor, direction, 5.2)
+    const available = cameraDistance(arena.movement, anchor, direction, operator.role === 'mech' ? 11.5 : 5.2)
     this.view.position.copy(plus(anchor, scale(direction, available)))
     this.lookAt.copy(anchor)
     if (!ragdoll) this.lookAt.addScaledVector(new Vector3(facing.x, aim.pitch * 0.62, facing.z), 4)
@@ -44,17 +44,13 @@ export class FollowCamera {
     if (arena.role === 'mech') {
       const facing = facingOf(input.yaw)
       const anchor = plus(position, vec(0, m.height * 0.78, 0))
-      const direction = unit(vec(-facing.x + Math.cos(input.yaw) * 0.12, 0.32, -facing.z - Math.sin(input.yaw) * 0.12))
+      const direction = unit(vec(-facing.x + Math.cos(input.yaw) * 0.12, 0.18, -facing.z - Math.sin(input.yaw) * 0.12))
       const available = cameraDistance(arena.movement, anchor, direction, 11.5)
       this.view.position.copy(plus(anchor, scale(direction, available)))
-      // Aim from the camera along the same ray the server uses for mech attacks.
-      // Looking at a fixed point near the mech made the camera's height and boom
-      // offset add a large angle that was absent from the weapon trajectory.
-      const aim = aimPose(arena.look.aimRig, m, position, input.sampleAim(), arena.look.recoil)
-      this.view.lookAt(this.lookAt.copy(this.view.position).addScaledVector(new Vector3(aim.direction.x,
-        aim.direction.y, aim.direction.z), 50))
-      this.fovToward(this.fov + Math.min(5, length(flat(m.velocity)) * 0.32), elapsed)
-      return aim.direction
+      const aim = directionOf(input.yaw, input.pitch)
+      this.view.lookAt(this.lookAt.copy(this.view.position).add(this.cameraForward.copy(aim)))
+      this.fovToward(this.fov + Math.min(9, length(m.velocity) * 0.18) + this.meleeKick, elapsed)
+      return aim
     }
     const aim = aimPose(arena.look.aimRig, m, position, input.sampleAim(), arena.look.recoil)
     this.cameraForward.set(aim.direction.x, aim.direction.y, aim.direction.z)

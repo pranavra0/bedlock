@@ -11,8 +11,8 @@ import { batchPaintedPanels } from './paint-batches'
 const loader = new GLTFLoader()
 const models = new Map<string, GLTF>()
 const filenames = ['pilot', 'hair', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'capsule', 'credits', 'health',
-  'support', 'mech-george', 'supply-dropship']
-const combatModels = new Set(['pilot', 'drone', 'mech-george', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher'])
+  'support', 'supply-dropship']
+const combatModels = new Set(['pilot', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher'])
 const sceneryRim = new Map([['support', 0.18], ['supply-dropship', 0.63]])
 
 const outlineMaterials = new Map<CelMaterial, ActorOutline>()
@@ -40,7 +40,7 @@ export async function loadModels(names: readonly string[] = filenames) {
             emissive: source.emissive, emissiveIntensity: source.emissiveIntensity, emissiveMap: source.emissiveMap,
           }, surface)
           const outline = name === 'pilot' && typeof surface !== 'number' ? pilotOutline(surface, source)
-            : name === 'drone' || name === 'mech-george' ? companionOutline(name, source) : undefined
+            : name === 'drone' ? companionOutline(source) : undefined
           if (outline) outlineMaterials.set(material, outline)
           palette.set(source, material)
         }
@@ -48,15 +48,11 @@ export async function loadModels(names: readonly string[] = filenames) {
       }
       node.material = Array.isArray(node.material) ? node.material.map(toon) : toon(node.material)
       if (!(node.material instanceof CelMaterial)) return
-      if (name === 'katana' || name === 'mech-george' && outlineMaterials.has(node.material)) {
+      if (name === 'katana') {
         panels.push(node as Mesh<BufferGeometry, CelMaterial>)
       }
     })
-    const batched = batchPaintedPanels(panels, 'gear')
-    if (batched) {
-      const outline = outlineMaterials.get(panels[0].material)
-      if (outline) outlineMaterials.set(batched, outline)
-    }
+    batchPaintedPanels(panels, 'gear')
     asset.scene.traverse(skin => {
       if (!(skin instanceof SkinnedMesh)) return
       skin.computeBoundingSphere()
@@ -66,7 +62,7 @@ export async function loadModels(names: readonly string[] = filenames) {
   }))
 }
 
-export const animationClips = (name: 'pilot' | 'drone' | 'mech-george') => models.get(name)!.animations
+export const animationClips = (name: 'pilot' | 'drone') => models.get(name)!.animations
 
 export function model(name: string, skinned = false) {
   const { scene } = models.get(name)!

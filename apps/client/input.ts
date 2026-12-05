@@ -23,6 +23,8 @@ function isBindableLetter(code: unknown): code is string {
   return typeof code === 'string' && /^Key[A-Z]$/.test(code) && !fixedKeys.has(code)
 }
 
+const isControl = (code: string) => code === 'ControlLeft' || code === 'ControlRight'
+
 export class Input {
   yaw = 0
   pitch = -0.07
@@ -71,7 +73,10 @@ export class Input {
         this.fireHeld = true
         this.edges.add('Mouse0')
       }
-      if (event.button === 2) this.aiming = true
+      if (event.button === 2 && !this.aiming) {
+        this.aiming = true
+        this.edges.add('Mouse2')
+      }
     })
     document.addEventListener('mouseup', event => {
       if (event.button === 0) this.fireHeld = false
@@ -100,6 +105,7 @@ export class Input {
       if (event.code === 'Escape') document.exitPointerLock()
       if (movementKeys.has(event.code) || shortcutKeys.has(event.code)) event.preventDefault()
       if (event.repeat) return
+      if (isControl(event.code) && !this.keys.has('ControlLeft') && !this.keys.has('ControlRight')) this.edges.add('Slam')
       this.keys.add(event.code)
       this.edges.add(event.code)
       if (event.code === 'Space') this.jump = true
@@ -183,6 +189,10 @@ export class Input {
 
   sampleCombat(): CombatInput {
     const input = {
+      fireHeld: this.fireHeld,
+      chargePressed: this.edges.has('Mouse2'),
+      slamPressed: this.edges.has('Slam'),
+      overdrivePressed: this.edges.has('KeyR'),
       fire: this.fireHeld || this.edges.has('Mouse0'),
       reload: this.edges.has('KeyR'),
       melee: this.keys.has(meleeCode),

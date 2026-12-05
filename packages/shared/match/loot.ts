@@ -9,7 +9,6 @@ import { coreAbilityIds, pilotAbilities, abilityIds } from '../../content/abilit
 import { pilotWeapons, secondaryWeapons } from '../../content/weapons/pilot'
 import { setSecondary, equipSecondary } from '../combat/weapons'
 import { equipAbility } from '../combat/casting'
-import { finishBoss } from './boss'
 import { type LootContents, type ProgressEvent, supplyFlight } from './ffa'
 import { sluiceSeats, sluiceContains, sluiceSupplies } from '../../content/maps/sluice'
 import { groundPosition, canPlace, hasClearPath, sweepStage } from '../physics/stage'
@@ -42,8 +41,7 @@ export function streakPayout(match: Match, streak: number) {
 
 export function died(match: Match, id: string, damage: Damage) {
   if (match.status === 'boss') {
-    if (id === match.candidate) finishBoss(match, 'pilots')
-    else if (damage.source === match.candidate) match.mechKills++
+    if (id !== match.candidate && damage.source === match.candidate) match.mechKills++
     return
   }
   const victim = getOperator(match, id)!

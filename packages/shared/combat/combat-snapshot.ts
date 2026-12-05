@@ -1,7 +1,7 @@
 import { movementView, restoreMovement, snapshotMovement, type MovementState } from '../movement/motor'
 import { type Pilot, setRole } from './combatant'
 import { attachedEffects, restoreEffects } from './effects'
-import { mechArmament, type freshMechAttacks } from './weapons'
+import { actionState, restoreActions } from './operator-actions'
 import { surfaceContacts } from './spatial'
 import type { Entity } from '../ecs/world'
 
@@ -9,7 +9,7 @@ export type ArenaState = Pick<Pilot, 'look' | 'life' | 'weaponControl' | 'swordC
   tick: number
   movement: MovementState
   effects: ReturnType<typeof attachedEffects>
-  armament?: ReturnType<typeof freshMechAttacks>
+  actions?: ReturnType<typeof actionState>
   surfaceContacts: [Entity, number][]
 }
 
@@ -21,7 +21,7 @@ export function snapshotPilot(entity: Pilot): ArenaState {
     ...structuredClone({
       look, life, weaponControl, swordControl, defense, abilities, role, vitals,
       effects: attachedEffects(entity),
-      armament: entity.world.entities.get(entity.id, mechArmament),
+      actions: actionState(entity),
       surfaceContacts: [...entity.world.entities.get(entity.id, surfaceContacts) ?? []],
     }),
   }
@@ -33,14 +33,14 @@ export function pilotSnapshotView(entity: Pilot): ArenaState {
   const { tick, entities } = entity.world
   return {
     tick, movement: movementView(entity.movement), look, life, weaponControl, swordControl, defense, abilities, role, vitals,
-    effects: attachedEffects(entity), armament: entities.get(entity.id, mechArmament),
+    effects: attachedEffects(entity), actions: actionState(entity),
     surfaceContacts: [...entities.get(entity.id, surfaceContacts) ?? []],
   }
 }
 
 export function restorePilot(entity: Pilot, snapshot: ArenaState) {
   const { tick, movement, look, life, weaponControl, swordControl, defense, abilities, role, vitals,
-    effects, armament, surfaceContacts: contacts } = structuredClone(snapshot)
+    effects, actions, surfaceContacts: contacts } = structuredClone(snapshot)
   entity.world.tick = tick
   setRole(entity, role)
   restoreMovement(entity.movement, movement)
@@ -53,6 +53,5 @@ export function restorePilot(entity: Pilot, snapshot: ArenaState) {
   Object.assign(entity.abilities, abilities, { rejection: abilities.rejection })
   entity.world.entities.set(entity.id, surfaceContacts, new Map(contacts))
   restoreEffects(entity, effects)
-  if (armament) entity.world.entities.set(entity.id, mechArmament, armament)
-  else entity.world.entities.remove(entity.id, mechArmament)
+  restoreActions(entity, actions)
 }

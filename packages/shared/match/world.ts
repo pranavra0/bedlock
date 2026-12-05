@@ -1,7 +1,7 @@
 import { syncSalvage } from '../combat/salvage'
 import { advanceFractures } from '../combat/fracture'
-import { resizeVitals, ticks } from '../combat/rules'
-import { type Pilot } from '../combat/combatant'
+import { isDead, resizeVitals, ticks } from '../combat/rules'
+import { clearAbilityEffects, type Pilot } from '../combat/combatant'
 import { BotBrain, createBot } from './bot'
 import { type InputCommand, type ShopRequest, type ShopReply, decodeInput, SPAWN_PITCH, idleInput, encodeInput } from './protocol'
 import { type HistoryPose, idleFor, applyCommands, recordHistory, rewindPose } from './commands'
@@ -15,7 +15,8 @@ import { sluiceBounds, createSluiceStage, sluiceSeats } from '../../content/maps
 import { seededRandom } from './random'
 import { beginRound, select, chooseCandidate, checkVotes, prepareRoundTick, canPlay, finishRoundTick, respawnSite } from './round'
 import { breakSupply, died, settleFieldLoot, scatter } from './loot'
-import { beginBoss, finishBoss, recordDamage } from './boss'
+import { beginBoss, recordDamage, resolveBossResult } from './boss'
+import { installTitanActions } from '../combat/operator-actions'
 import { component } from '../ecs/world'
 
 export type Operator = Pilot & {
@@ -83,6 +84,9 @@ export interface Match extends CombatWorld {
   bossDamage: Record<string, number>
   bossResult?: FfaState['result']
   mechKills: number
+  revealAt?: number
+  revealUntil?: number
+  survivorReveal?: FfaState['survivorReveal']
 }
 
 export const operator = component<Operator>('match operator')
@@ -119,6 +123,7 @@ export function createMatch(rules = ffaRules, solo?: SoloOptions, round = 1,
     policy: {
       allowsDamage: isOpponent, allowsInfluence: isOpponent,
       respawn: id => respawnSite(match, id), respawnTime: rules.respawn,
+      canRespawn: () => match.status !== 'boss' || rules.bossMode === 'respawn',
       rewind: (source, target) => rewindPose(match, source, target),
       damaged: (damage, amount) => recordDamage(match, damage, amount),
       killed(target, damage) {
@@ -160,11 +165,17 @@ export function startSolo(match: Match, id: string) {
 
 export function startPracticeBattle(match: Match, id: string, side: 'pilot' | 'mech') {
   if (!match.solo || !joinMatch(match, id, 0)) throw new Error('Practice battle could not start.')
-  const botId = 'bot-7'
-  joinMatch(match, botId, 7)
-  getOperator(match, botId)!.brain = createBot(7, match.seed, 'Normal')
+  const count = Math.max(1, Math.min(sluiceSeats.length - 1, match.solo.bots))
+  let firstBot = ''
+  for (let index = 1; index <= count; index++) {
+    const seat = Math.round(index * (sluiceSeats.length - 1) / count)
+    const botId = 'bot-' + seat
+    firstBot ||= botId
+    joinMatch(match, botId, seat)
+    getOperator(match, botId)!.brain = createBot(seat, match.seed, match.solo.difficulty)
+  }
   match.status = 'transition'
-  match.candidate = side === 'mech' ? id : botId
+  match.candidate = side === 'mech' ? id : firstBot
   match.bossResult = undefined
   beginBoss(match)
 }
@@ -193,8 +204,11 @@ export function joinMatch(match: Match, id: string, assignedSeat?: number) {
 
 export function leaveMatch(match: Match, id: string) {
   if (match.status === 'boss' && match.candidate === id) {
-    const pilot = getOperator(match, id)!
+    const pilot = getOperator(match, id)
+    if (!pilot) return
     pilot.connected = false
+    clearAbilityEffects(pilot)
+    if (!isDead(pilot.vitals)) installTitanActions(pilot)
     pilot.brain = createBot(pilot.seat, match.seed ^ match.round, 'Normal')
     pilot.queue.length = 0
     pilot.lastInput = encodeInput(1, 0, idleFor(pilot), true, pilot.life.revision)
@@ -205,7 +219,7 @@ export function leaveMatch(match: Match, id: string) {
   if (match.status === 'countdown' && operators(match).length < 2) match.status = 'lobby'
   if (match.status === 'live' && operators(match).length < 2) select(match)
   if (match.status === 'transition' && match.candidate === id) chooseCandidate(match)
-  if (match.status === 'boss' && operators(match).length <= 1) finishBoss(match, 'mech')
+  if (match.status === 'boss') resolveBossResult(match)
   checkVotes(match)
 }
 
@@ -215,6 +229,7 @@ export function disposeMatch(match: Match) {
 
 export function stepMatch(match: Match) {
   const tick = match.tick + 1
+  if (match.status === 'boss' && tick >= match.endAt) resolveBossResult(match, tick)
   if (canPlay(match)) {
     const collapsed = advanceFractures(match, tick)
     syncSalvage(match, tick, true)

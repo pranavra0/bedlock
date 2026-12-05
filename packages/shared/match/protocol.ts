@@ -35,10 +35,11 @@ const button = {
   reload: 1 << 5, melee: 1 << 6, meleePressed: 1 << 7, boost: 1 << 8,
   switchWeapon: 1 << 9, dropWeapon: 1 << 10, parryPressed: 1 << 11,
   replaceAbility: 1 << 12, abilitySlot: 1 << 13, crouch: 1 << 16, grappleHeld: 1 << 17, grappleReleased: 1 << 18,
+  fireHeld: 1 << 19, chargePressed: 1 << 20, slamPressed: 1 << 21, overdrivePressed: 1 << 22,
 }
 const abilitySlotShift = 14
 const abilitySlotMask = 0b11
-const maxButtons = (1 << 19) - 1
+const maxButtons = (1 << 23) - 1
 
 export function encodeInput(sequence: number, viewTick: number, input: ArenaInput, active: boolean, revision: number): InputCommand {
   const { movement, combat, aim } = input
@@ -47,7 +48,7 @@ export function encodeInput(sequence: number, viewTick: number, input: ArenaInpu
     buttons = button.active
     const flags = { ...movement, ...combat, ads: aim.ads }
     for (const key of ['jump', 'jumpHeld', 'ads', 'fire', 'reload', 'melee', 'meleePressed',
-      'boost', 'crouch', 'switchWeapon', 'dropWeapon', 'parryPressed', 'replaceAbility', 'grappleHeld', 'grappleReleased'] as const) {
+      'boost', 'crouch', 'switchWeapon', 'dropWeapon', 'parryPressed', 'replaceAbility', 'grappleHeld', 'grappleReleased', 'fireHeld', 'chargePressed', 'slamPressed', 'overdrivePressed'] as const) {
       if (flags[key]) buttons |= button[key]
     }
     if (isAbilitySlot(combat.abilitySlot)) buttons |= button.abilitySlot | (combat.abilitySlot << abilitySlotShift)
@@ -95,7 +96,8 @@ export function decodeInput(command: InputCommand, hold = false): ArenaInput & {
       crouch: pressed(button.crouch), boost: pressed(button.boost),
     },
     combat: {
-      fire: edge(button.fire), reload: edge(button.reload), melee: pressed(button.melee),
+      fire: edge(button.fire), actionSequence: active ? command.sequence : undefined, fireHeld: pressed(button.fireHeld), chargePressed: edge(button.chargePressed),
+      slamPressed: edge(button.slamPressed), overdrivePressed: edge(button.overdrivePressed), reload: edge(button.reload), melee: pressed(button.melee),
       meleePressed: edge(button.meleePressed), switchWeapon: edge(button.switchWeapon), dropWeapon: edge(button.dropWeapon),
       parryPressed: edge(button.parryPressed), replaceAbility: edge(button.replaceAbility),
       grappleHeld: pressed(button.grappleHeld), grappleReleased: edge(button.grappleReleased),
@@ -127,7 +129,7 @@ export function validateShop(value: unknown): ShopRequest | undefined {
   }
 }
 
-export type OperatorState = Omit<PilotViewState, 'rockets' | 'abilities' | 'mechRockets' | 'pads' | 'fields' | 'mirror'> & {
+export type OperatorState = Omit<PilotViewState, 'rockets' | 'abilities' | 'pads' | 'fields' | 'mirror'> & {
   seat: number
   spawnProtectedUntil?: number
 }

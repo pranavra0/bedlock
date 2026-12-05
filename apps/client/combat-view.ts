@@ -290,6 +290,14 @@ export class CombatView {
       case 'area':
         if (!event.authoritative) this.pulse().wave(event.point, event.radius, 0xe5cfa9, 1.14)
         break
+      case 'action':
+        if (event.action === 'leap') this.pulse().wave(event.point, 2.4, 0xffc584, 0.28)
+        if (event.action === 'charge' && event.direction) {
+          const origin = plus(event.point, vec(0, 2.4))
+          this.pulse().line(origin, plus(origin, scale(event.direction, event.phase === 'windup' ? 5 : 8)),
+            0xffb46e, 0.12, 0.2)
+        }
+        break
       case 'ability':
         this.ability(event)
         break
@@ -298,7 +306,7 @@ export class CombatView {
         break
       case 'death':
       case 'respawn':
-        if (phase === 'remote' && (event.type !== 'death' || !event.mech)) this.pulse().flash(event.point, 0xffbf94, 0.36, 0.25)
+        if (phase === 'remote') this.pulse().flash(event.point, 0xffbf94, 0.36, 0.25)
         else if (event.type === 'respawn') for (const pulse of this.pulses) pulse.hide()
         break
     }

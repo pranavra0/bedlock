@@ -3,7 +3,7 @@ import { freshFractures, syncFractures } from '../combat/fracture'
 import { isDead, ticks } from '../combat/rules'
 import { removePilot } from '../combat/world'
 import { type Match, joinMatch } from './world'
-import { deployMech, beginBoss, finishBoss, driveBossBots, assaultSpawn } from './boss'
+import { deployMech, beginBoss, resolveBossResult, driveBossBots, assaultSpawn } from './boss'
 import { advanceSupplies, supplyStates, collectLoot, streakPayout, distance } from './loot'
 import { choosePurchase, botCommand } from './bot'
 import { queuePurchase, queueInput } from './commands'
@@ -28,7 +28,7 @@ export function canPlay(match: Match) { return match.status === 'live' || match.
 export function prepareRoundTick(match: Match, tick: number) {
   if (match.status === 'countdown' && tick >= match.endAt) beginRound(match, tick)
   if (match.status === 'transition' && tick >= match.endAt) beginBoss(match, tick)
-  if (match.status === 'boss' && tick >= match.endAt) finishBoss(match, 'mech', tick)
+  if (match.status === 'boss' && tick >= match.endAt) resolveBossResult(match, tick)
   if (match.status !== 'live' && match.status !== 'boss') return
   if (match.status === 'boss') {
     driveBossBots(match, tick)
@@ -52,7 +52,7 @@ export function prepareRoundTick(match: Match, tick: number) {
 
 export function finishRoundTick(match: Match) {
   if (match.status === 'boss') {
-    if (match.status === 'boss' && match.bossHealth <= 0) finishBoss(match, 'pilots')
+    resolveBossResult(match)
     return
   }
   if (match.status !== 'live') return
@@ -103,6 +103,7 @@ export function beginRound(match: Match, tick = match.tick) {
   match.nextId = 0
   match.candidate = null
   match.bossResult = undefined
+  match.survivorReveal = undefined
   match.bossDamage = {}
   match.bossHealth = match.bossMaxHealth = match.mechKills = 0
   match.random = seededRandom(match.seed ^ Math.imul(match.round, 0x9e3779b9))

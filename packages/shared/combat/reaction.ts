@@ -4,10 +4,11 @@ import { cancelPlunge } from '../movement/plunge'
 import { cut } from '../physics/stage'
 import { chestPoint } from './aim'
 import type { Pilot } from './combatant'
-import { dashMotion, downUntil, markOf, pendingLanding } from './effects'
+import { dashMotion, downUntil, markOf, pendingLanding, landingImpact } from './effects'
 import { emitCombat } from './events'
 import { releaseGrapple } from './grapple'
 import { acceptLaunch, launchTuning } from './recovery'
+import { activeModifiers, cancelActionMotion, sweepingStrike } from './operator-actions'
 import { isDead } from './rules'
 
 export function guarding(entity: Pilot) { return !isDead(entity.vitals) && entity.world.tick < entity.defense.guard.until }
@@ -29,8 +30,9 @@ export function receiveImpulse(entity: Pilot, push: Vec3, strong = false, self =
   }
   const mass = entity.movement.tuning.mass
   const resisted = strong && entity.world.tick < state.resistUntil
+  const resistance = strong && !self ? activeModifiers(entity)?.strongImpulseResistance ?? 1 : 1
   const magnitude = Math.min(launchTuning.maximumImpulse - state.impulseUsed,
-    length(push) / mass * (resisted ? launchTuning.repeatedScale : 1))
+    length(push) / mass * resistance * (resisted ? launchTuning.repeatedScale : 1))
   if (magnitude <= cut) return
   const accepted = strong && acceptLaunch(state, entity.world.tick, launchTuning.recovery / Math.sqrt(mass), launchTuning.resistance)
   if (accepted) state.canRebound = entity.role === 'pilot'
@@ -40,6 +42,10 @@ export function receiveImpulse(entity: Pilot, push: Vec3, strong = false, self =
     releaseGrapple(entity)
     entity.world.entities.remove(entity.id, dashMotion)
     cancelPlunge(entity.movement)
+    cancelActionMotion(entity)
+    entity.world.entities.remove(entity.id, landingImpact)
+    const strike = entity.world.entities.get(entity.id, sweepingStrike)
+    if (strike) strike.swing = undefined
     entity.world.entities.remove(entity.id, pendingLanding)
     entity.swordControl.meleeSince = 0
     entity.swordControl.swordSwing = undefined

@@ -74,7 +74,7 @@ export class Ragdoll {
   private readonly animatedOrigin: Vector3
   readonly position = new Vector3()
 
-  constructor(private readonly root: Object3D, private readonly physics: RagdollWorld, velocity: Vec3) {
+  constructor(private readonly root: Object3D, private readonly physics: RagdollWorld, velocity: Vec3, scale = 1) {
     // Resolve the loaded rig before allocating anything in Rapier.
     const bones = new Map<string, Object3D>()
     for (const { bone, shape } of segments) {
@@ -98,17 +98,18 @@ export class Ragdoll {
         let collider: RAPIER.ColliderDesc
         if ('end' in shape) {
           direction = bones.get(shape.end)!.getWorldPosition(new Vector3()).sub(start)
-          const length = direction.length() + (shape.extension ?? 0)
+          const length = direction.length() + (shape.extension ?? 0) * scale
           direction.normalize()
           center.addScaledVector(direction, length / 2)
-          collider = RAPIER.ColliderDesc.capsule(Math.max(0.01, length / 2 - shape.radius), shape.radius)
+          collider = RAPIER.ColliderDesc.capsule(Math.max(0.01, length / 2 - shape.radius * scale), shape.radius * scale)
             .setRotation(new Quaternion().setFromUnitVectors(up, direction).premultiply(inverse))
         } else if ('halfSize' in shape) {
-          collider = RAPIER.ColliderDesc.roundCuboid(...shape.halfSize, 0.025)
+          const [x, y, z] = shape.halfSize
+          collider = RAPIER.ColliderDesc.roundCuboid(x * scale, y * scale, z * scale, 0.025 * scale)
             .setRotation(boneRotation.clone().premultiply(inverse))
         } else {
-          center.add(new Vector3(...shape.offset).applyQuaternion(boneRotation))
-          collider = RAPIER.ColliderDesc.ball(shape.radius)
+          center.add(new Vector3(...shape.offset).multiplyScalar(scale).applyQuaternion(boneRotation))
+          collider = RAPIER.ColliderDesc.ball(shape.radius * scale)
         }
         const body = physics.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic()
           .setTranslation(center.x, center.y, center.z).setRotation(rotation)
@@ -121,7 +122,7 @@ export class Ragdoll {
           animatedPosition: object.position.clone(),
           animatedRotation: object.quaternion.clone(),
         })
-        physics.world.createCollider(collider.setMass(mass).setCollisionGroups(collisionGroups)
+        physics.world.createCollider(collider.setMass(mass * scale ** 3).setCollisionGroups(collisionGroups)
           .setFriction(0.75).setRestitution(0.02), body)
       }
 

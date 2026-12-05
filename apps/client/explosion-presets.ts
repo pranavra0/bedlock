@@ -2,7 +2,7 @@ import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import { minus, type Vec3 } from '../../packages/shared/movement/math'
 import type { Quality } from './environment/palette'
 
-export type ExplosionKind = 'ballistic' | 'cannon' | 'launcher' | 'mechVolley' | 'mechSlam' | 'mechDeath'
+export type ExplosionKind = 'ballistic' | 'launcher' | 'seismic' | 'cataclysm' | 'overdrive'
   | 'meteor' | 'kickback' | 'rail' | 'capsuleLand' | 'capsuleBreak' | 'collapseGround' | 'collapse' | 'baffle'
 
 export interface ExplosionPreset {
@@ -44,22 +44,14 @@ const rocket: ExplosionPreset = {
 export const explosionPresets = {
   ballistic: { ...rocket, priority: 1, size: 0.16, smoke: 2, smokeTime: 0.38, fire: 0, heat: 0,
     dust: 0.55, debris: 3, trails: 0, sparks: 5, waves: 0, light: 0, shake: 0, sound: 0.10, pitch: 2.2 },
-  cannon: { ...rocket, priority: 2, size: 0.46, smoke: 5, smokeTime: 0.68, fire: 3, fireTime: 0.2,
-    debris: 4, trails: 3, sparks: 9, waves: 1, waveRadius: 1.55, waveTime: 0.24,
-    light: 0.24, lightRange: 4.5, shake: 0.16, sound: 0.29, pitch: 1.52 },
   launcher: rocket,
-  mechVolley: { ...rocket, size: 1.25, referenceRadius: 4.8, smoke: 15, smokeTime: 1.75,
-    trails: 9, sparks: 22, waveRadius: 5.2, light: 0.66, lightRange: 10, shake: 0.58, sound: 0.66, pitch: 0.84 },
-  mechSlam: { ...rocket, priority: 4, size: 1.65, referenceRadius: 9, surface: true, lift: 0.55, spread: 1.42,
+  seismic: { ...rocket, size: 0.85, smoke: 5, fire: 3, waveRadius: 5,
+    waveTime: 0.34, light: 0.45, shake: 0.38, sound: 0.58, pitch: 0.93 },
+  cataclysm: { ...rocket, priority: 4, size: 1.65, referenceRadius: 9, surface: true, lift: 0.55, spread: 1.42,
     smoke: 16, fire: 7, dust: 0.4, debris: 20, trails: 10, waveRadius: 9, waveTime: 0.55,
-    light: 0.72, lightRange: 13, shake: 0.82, sound: 0.82, pitch: 0.73 },
-  mechDeath: { ...rocket, priority: 6, size: 3.05, smoke: 22, smokeTime: 2.45, fire: 14, fireTime: 0.56,
-    debris: 26, trails: 13, trailLength: 1.3, sparks: 32, waves: 3, waveRadius: 16, waveTime: 0.76,
-    light: 1.12, lightRange: 22, shake: 1.15, sound: 1, pitch: 0.55,
-    echoes: [
-      { kind: 'mechVolley', delay: 0.13, offset: { x: -2.1, y: 1.4, z: 0.7 } },
-      { kind: 'mechVolley', delay: 0.31, offset: { x: 2.3, y: -0.65, z: -0.8 } },
-    ] },
+    light: 0.72, lightRange: 13, shake: 0.72, sound: 0.82, pitch: 0.73 },
+  overdrive: { ...rocket, priority: 4, size: 0.88, referenceRadius: 7, smoke: 3, fire: 0,
+    debris: 0, trails: 0, waveRadius: 7, waveTime: 0.45, light: 0.44, shake: 0.24, pitch: 1.1 },
   meteor: { ...rocket, priority: 4, size: 1.65, referenceRadius: 5, surface: true, lift: 0.85,
     spread: 1.14, smoke: 16, fire: 11, debris: 18, trails: 10, trailLength: 1.25,
     waveRadius: 3.9, waveTime: 0.5, light: 0.82, lightRange: 11, shake: 0.85, sound: 0.82, pitch: 0.72 },
@@ -116,15 +108,12 @@ export function combatExplosion(event: CombatEvent): ExplosionCue | undefined {
       if (event.authoritative) return { kind: event.blast ?? 'launcher', point: event.point, radius: event.radius, normal: event.normal }
       break
     case 'shot': {
-      const { weapon, surface, cannonHit, from, to } = event
-      if (surface || cannonHit) return {
-        kind: weapon === 'launcher' ? 'cannon' : 'ballistic', point: to, surfaceShot: surface ? { from } : undefined,
+      const { surface, from, to } = event
+      if (surface) return {
+        kind: 'ballistic', point: to, surfaceShot: { from },
       }
       break
     }
-    case 'death':
-      if (event.mech) return { kind: 'mechDeath', point: { ...event.point, y: event.point.y + 2.7 } }
-      break
     case 'ability': {
       const { ability, cue, point, to, radius } = event
       if (ability === 'meteor' && cue === 'impact' && radius || ability === 'kickback' && cue === 'cast') {

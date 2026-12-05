@@ -51,7 +51,7 @@ interface Handlers {
 }
 
 const predictedEvents = new Set<CombatEvent['type']>([
-  'shot', 'melee', 'reload', 'boost', 'footstep', 'land', 'telegraph', 'area',
+  'shot', 'melee', 'reload', 'boost', 'footstep', 'land', 'telegraph', 'area', 'action',
 ])
 
 function predicts(event: CombatEvent) {
@@ -61,12 +61,18 @@ function predicts(event: CombatEvent) {
     && !(event.type === 'area' && event.authoritative)
 }
 
+function actionCue({ owner, revision, tick, event }: CombatEventRecord) {
+  if (event.type === 'action') return `${owner}/${revision}/${event.actionId ?? tick}/${event.action}/${event.phase}`
+  if (event.type === 'melee' && event.actionId !== undefined) return `${owner}/${revision}/${event.actionId}/melee`
+}
+
 export function knockdownCandidate(actor: OperatorState, status?: FfaState['status']): EasyCastTarget | undefined {
   if (actor.health <= 0 || status === 'boss' && actor.role !== 'mech') return
   return { id: actor.id, point: easyCastPoint(actor.position, actor.height), availableAt: actor.knockdownAvailableAt ?? 0 }
 }
 
 export class MatchConnection {
+  private readonly predictedCues = new Map<string, number>()
   private readonly pending: InputCommand[] = []
   private readonly frames: InterpolationFrame[] = []
   private readonly remoteEvents: CombatEventRecord[] = []
@@ -239,7 +245,7 @@ export class MatchConnection {
       const rows = interpolateEntities(left?.entities.byOwner.get(live.id) ?? [], right?.entities.byId, fraction)
       const spatial = spatialView(live.id, rows)
       if (!a) return { ...(b ?? live), ...spatial }
-      if (!b || a.revision !== b.revision || Boolean(a.health) !== Boolean(b.health)) return { ...a, ...spatial }
+      if (!b || a.revision !== b.revision || a.role !== b.role || Boolean(a.health) !== Boolean(b.health)) return { ...a, ...spatial }
       const turn = b.aim.yaw - a.aim.yaw
       const yaw = a.aim.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * fraction
       const pitch = a.aim.pitch + (b.aim.pitch - a.aim.pitch) * fraction
@@ -258,6 +264,7 @@ export class MatchConnection {
     if (this.leaving || (!resetTick && snapshot.tick <= (this.frames.at(-1)?.tick ?? -1))) return
     if (roundChanged) {
       this.pending.length = this.remoteEvents.length = this.frames.length = 0
+      this.predictedCues.clear()
       this.viewTick = 0
     }
     const { tick, operators, ffa, credits, progression } = snapshot
@@ -329,20 +336,30 @@ export class MatchConnection {
     this.handlers.snapshot(presentation, snapped, correctedFlights)
     for (const reply of snapshot.shop) this.shops.get(reply.id)?.(reply.ok)
     for (const entry of snapshot.events) {
-      if (entry.owner !== this.id) this.remoteEvents.push(entry)
-      else if (entry.event.type === 'shot' || entry.event.type === 'flight' || !predicts(entry.event)
-        || this.arena.role === 'mech' && entry.event.type === 'melee') {
+      if (entry.owner !== this.id) {
+        this.remoteEvents.push(entry)
+        continue
+      }
+      const key = actionCue(entry)
+      if (key ? !this.predictedCues.delete(key) : entry.event.type === 'shot' || entry.event.type === 'flight' || !predicts(entry.event)) {
         this.handlers.event(entry.event, 'confirmed', entry.owner, entry.tick)
       }
     }
+    for (const [key, cueTick] of this.predictedCues) if (cueTick < tick - 120) this.predictedCues.delete(key)
     while (this.remoteEvents.length && this.remoteEvents[0].tick < snapshot.tick - 30) this.remoteEvents.shift()
   }
 
   private predict(command: InputCommand, notify = true) {
     const input = decodeInput(command)
     stepPilot(this.arena!, input)
-    for (const { event, tick } of this.arena!.world.events.splice(0)) {
-      if (notify && predicts(event)) this.handlers.event(event, 'predicted', this.id, tick)
+    for (const entry of this.arena!.world.events.splice(0)) {
+      if (!notify || !predicts(entry.event)) continue
+      const key = actionCue(entry)
+      if (key) {
+        if (this.predictedCues.has(key)) continue
+        this.predictedCues.set(key, entry.tick)
+      }
+      this.handlers.event(entry.event, 'predicted', this.id, entry.tick)
     }
   }
 }

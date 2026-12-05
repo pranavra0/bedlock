@@ -83,6 +83,7 @@ export class Hud {
   private hitTime = 0
   private hitTotal = 0
   private mech = false
+  private readonly revealPoint = new Vector3()
   private active = false
   private frameSampleAt = 0
   private frameCount = 0
@@ -95,14 +96,39 @@ export class Hud {
     this.active = active
     this.mech = mech
     this.reticle.hidden = !active
+    this.reticle.classList.toggle('titan', mech)
     this.scope.hidden = !active
     this.aimHud.hidden = !active
     this.cues.hidden = !active
-    this.fuel.hidden = !active
+    this.fuel.hidden = !active || mech
     this.playerHud.hidden = !active
     this.abilityHud.hidden = !active || mech
     element('pilot-combat-hud').hidden = mech
-    element('mech-combat-hud').hidden = !mech
+    element('titan-combat-hud').hidden = !mech
+  }
+
+  survivorReveal(markers: FfaState['survivorReveal'], camera: PerspectiveCamera) {
+    const panel = element('survivor-reveal')
+    panel.hidden = !markers?.length
+    if (!markers?.length) return
+    camera.updateMatrixWorld()
+    while (panel.children.length < markers.length) {
+      const tag = document.createElement('span')
+      tag.textContent = '◇ Last seen'
+      panel.append(tag)
+    }
+    for (const [index, child] of Array.from(panel.children).entries()) {
+      const tag = child as HTMLElement
+      const marker = markers[index]
+      if (marker) {
+        const point = this.revealPoint.copy(marker.position)
+        point.y += 1.2
+        point.project(camera)
+        tag.hidden = point.z < -1 || point.z > 1 || Math.abs(point.x) > 1 || Math.abs(point.y) > 1
+        tag.style.left = `${50 + point.x * 50}%`
+        tag.style.top = `${50 - point.y * 50}%`
+      } else tag.hidden = true
+    }
   }
 
   showScore(active: boolean) { this.scoreboard.hidden = !active }
@@ -200,7 +226,7 @@ export class Hud {
   match(state: FfaState, credits: number) {
     const remaining = Math.ceil(state.remaining)
     text(element('pilot-time'), `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`)
-    text(element('pilot-phase'), state.status === 'transition' ? 'Transformation' : state.status === 'boss' ? 'Mech battle' : 'Free-for-all')
+    text(element('pilot-phase'), state.status === 'transition' ? 'Transformation' : state.status === 'boss' ? 'Titan battle' : 'Free-for-all')
     const index = state.ranking.findIndex(player => player.id === this.arena.id)
     const rank = state.ranking[index]
     if (!rank) return
@@ -236,7 +262,7 @@ export class Hud {
   animate(now: number, fov: number, height: number, ads: boolean, weapon: string) {
     const offset = weaponSpread(this.arena) * height * 0.5 / Math.tan(fov * Math.PI / 360)
     this.reticle.style.setProperty('--spread', Math.max(4, offset).toFixed(1) + 'px')
-    this.reticle.classList.toggle('ads', ads)
+    this.reticle.classList.toggle('ads', ads && !this.mech)
     const scope = this.active && !this.mech && ads && weapon === 'precision'
     const irons = this.active && !this.mech && ads && !scope
     this.scope.hidden = !scope
@@ -318,6 +344,7 @@ export class Hud {
     text(element('debug-cast-terrain'), `${stats.terrain} / ${stats.expired}`)
     text(element('debug-cast-redirects'), `${stats.reflected} / ${stats.nearMisses}`)
     text(element('debug-cast-travel'), `${stats.travel.toFixed(1)} m`)
+    element('debug-fuel').parentElement!.hidden = a.role === 'mech'
     text(element('debug-fuel'), Math.round(rocket.fuel) + ' / 100')
   }
 }
@@ -366,7 +393,10 @@ export class DeathShop {
     this.list.hidden = credits === undefined
     this.abilities.hidden = credits === undefined
     if (!visible) return
-    text(element('respawn-time'), respawnRemaining(arena).toFixed(1) + ' s' + (killer ? ' · ' + killer : ''))
+    const respawning = arena.vitals.respawnAt > 0
+    text(element('death-title'), respawning ? 'Respawn' : 'Eliminated')
+    const status = respawning ? respawnRemaining(arena).toFixed(1) + ' s' : 'Spectating until round ends · [ / ] to cycle'
+    text(element('respawn-time'), status + (killer ? ' · ' + killer : ''))
     text(element('death-credits'), credits === undefined ? '' : `${credits} cr`)
     this.buttons.forEach((button, index) => {
       const weapon = secondaryWeapons[index]

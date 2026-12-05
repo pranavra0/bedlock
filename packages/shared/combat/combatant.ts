@@ -13,6 +13,7 @@ import { clearEffects, tether } from './effects'
 import { type PilotCombatState, freshArsenal } from './pilot'
 import { type GuardState, type RecoveryState, freshGuard, freshRecovery } from './recovery'
 import { type AbilityState, freshAbilities } from './abilities'
+import { installTitanActions, restoreActions } from './operator-actions'
 import { mechMovement } from '../movement/mech'
 import { cancelStrike } from './practice-targets'
 
@@ -115,6 +116,7 @@ export function respawnRemaining(entity: Pilot) { return seconds(entity.vitals.r
 export function clearAbilityEffects(entity: Pilot) {
   clearSpatial(entity.world, entity.id)
   clearEffects(entity)
+  restoreActions(entity)
   entity.abilities.rejection = undefined
   cancelPlunge(entity.movement)
   Object.assign(entity.defense, freshDefense())
@@ -146,7 +148,10 @@ export function setRole(entity: Pilot, role: 'pilot' | 'mech') {
     entities.remove(id, loadout)
     entities.remove(id, swordControl)
     entities.remove(id, weaponControl)
+    clearBufferedInput(entity)
+    installTitanActions(entity)
   } else {
+    clearAbilityEffects(entity)
     entities.set(id, loadout, entity.abilities)
     entities.set(id, swordControl, entity.swordControl)
     entities.set(id, weaponControl, entity.weaponControl)
@@ -181,6 +186,7 @@ export function respawn(entity: Pilot) {
   resetActionTimers(entity)
   clearBufferedInput(entity)
   clearAbilityEffects(entity)
+  if (entity.role === 'mech') installTitanActions(entity)
   for (const target of entity.world.entities.values(practiceMotor)) cancelStrike(target)
   emitCombat(entity, { type: 'respawn', point: entity.movement.position })
 }

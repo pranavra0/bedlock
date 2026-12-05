@@ -13,6 +13,9 @@ import { vec } from '../../packages/shared/movement/math'
 import { createMatch, disposeMatch, joinMatch, stepMatch } from '../../packages/shared/match/world'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
 import { beginRound } from '../../packages/shared/match/round'
+import { beginBoss } from '../../packages/shared/match/boss'
+import { queueInput } from '../../packages/shared/match/commands'
+import { encodeInput } from '../../packages/shared/match/protocol'
 import { findRoute, routeTopology } from '../../packages/shared/match/navigation'
 
 beforeAll(async () => { await RAPIER.init() })
@@ -133,6 +136,33 @@ it.each([0, 1])('carries a pilot and a mech on a first-failure load from leaf %i
     expect(groundPosition(match.terrain, vec(0, 2, 12), 9)!.y).toBeLessThan(-2)
   } finally {
     disposeCombatWorld(prediction)
+    disposeMatch(match)
+  }
+})
+
+it('warns and collapses the bridge after a physical Cataclysm lands on the leaf', () => {
+  const match = createMatch()
+  try {
+    joinMatch(match, 'titan')
+    joinMatch(match, 'pilot')
+    match.candidate = 'titan'
+    beginBoss(match)
+    const titan = getOperator(match, 'titan')!
+    const { x, z } = sluiceFailures[0].bounds
+    resetMovement(titan.movement, vec(x, 31, z + 2))
+    queueInput(match, titan.id, encodeInput(1, 0, {
+      movement: { wish: vec(), facing: vec(0, 0, -1), jump: false, crouch: false },
+      aim: { yaw: 0, pitch: 0, ads: false, shoulder: 1 },
+      combat: { fire: false, melee: false, meleePressed: false, reload: false, slamPressed: true },
+    }, true, titan.life.revision))
+    for (let step = 0; step < 65 && !match.fractures![0].collapseAt; step++) stepMatch(match)
+    expect(match.fractures![0].collapseAt).toBeGreaterThan(match.tick)
+    expect(match.fractures![0].fallen).toBe(false)
+    expect(match.fractures![1].health).toBe(sluiceFailures[1].health)
+    const deadline = match.fractures![0].collapseAt
+    while (match.tick < deadline) stepMatch(match)
+    expect(match.fractures![0].fallen).toBe(true)
+  } finally {
     disposeMatch(match)
   }
 })
