@@ -5,7 +5,8 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { yardBoxes, pilotRangeSpawn } from '../../content/maps/yard'
 import { ramp } from '../../content/maps/architecture'
 import { pilotMovement } from './pilot'
-import { createStage, type StageBox } from '../physics/stage'
+import { createStage, terrainQueries, upright, type StageBox } from '../physics/stage'
+import { castStageShape } from '../physics/stage-queries'
 import { FixedClock } from './clock'
 import { flat, length, vec } from './math'
 
@@ -252,6 +253,24 @@ describe('movement playground', () => {
     impulseMovement(player, vec(0, 0, -40))
     advance(player, 30, go)
     expect(player.position.z).toBeGreaterThan(-0.65)
+  })
+
+  it('matches native terrain sweeps after reusing vectors and changing a shape', () => {
+    const player = setup()
+    const { world } = player.physics
+    const origin = vec(0, 2, 0)
+    const down = vec(0, -1)
+    const shape = new RAPIER.Ball(0.3)
+    const sweep = () => castStageShape(world, origin, down, shape, 0.01, 8, false)
+    const native = () => world.castShape(origin, upright, down, shape, 0.01, 8, false, undefined, terrainQueries)
+    const first = sweep()
+    const expected = native()
+    expect(first).toEqual(expected)
+    expect(first).not.toBeNull()
+    shape.radius = 0.5
+    expect(sweep()).toEqual(native())
+    expect(castStageShape(world, origin, vec(0, 1), shape, 0, 8, false)).toBeNull()
+    expect(first).toEqual(expected)
   })
 
   it('produces identical movement for the same input ticks at 30, 60, and 144 rendered FPS', () => {

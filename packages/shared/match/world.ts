@@ -11,7 +11,7 @@ import type { Vec3 } from '../movement/math'
 import { type CombatWorld, createCombatWorld, spawnPilot, removePilot, disposeCombatWorld, stepCombat } from '../combat/world'
 import type { Ability } from '../../content/abilities/pilot'
 import type { SecondaryWeapon } from '../../content/weapons/pilot'
-import { sluiceBounds, sluiceSolids, sluiceSeats } from '../../content/maps/sluice'
+import { sluiceBounds, createSluiceStage, sluiceSeats } from '../../content/maps/sluice'
 import { seededRandom } from './random'
 import { beginRound, select, chooseCandidate, checkVotes, prepareRoundTick, canPlay, finishRoundTick, respawnSite } from './round'
 import { breakSupply, died, settleFieldLoot, scatter } from './loot'
@@ -114,7 +114,7 @@ export function clearPickupsAndSupplies(match: Match) {
 
 export function createMatch(rules = ffaRules, solo?: SoloOptions, round = 1,
   seed = solo?.seed ?? Math.floor(Math.random() * 0x100000000)): Match {
-  const combat = createCombatWorld(sluiceSolids, {
+  const combat = createCombatWorld(createSluiceStage, {
     authoritative: true, breakable: 'owned', arenaBounds: sluiceBounds,
     policy: {
       allowsDamage: isOpponent, allowsInfluence: isOpponent,

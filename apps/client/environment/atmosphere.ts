@@ -1,5 +1,5 @@
-import { BackSide, Color, Mesh, ShaderMaterial, SphereGeometry, type Camera, type Scene } from 'three'
-import { makeCloudBanks } from './clouds'
+import { BackSide, Color, Frustum, Matrix4, Mesh, ShaderMaterial, SphereGeometry, type Camera, type Scene } from 'three'
+import { makeCloudBanks, type CloudBankRange } from './clouds'
 import { atmosphereGLSL, type EnvironmentMaterials } from './materials'
 import { palette } from './palette'
 
@@ -84,7 +84,9 @@ export function addAtmosphere(scene: Scene, materials: EnvironmentMaterials) {
   }))
   // The cloud contours live on a second dome, generated from the same billows and
   // distance fields as their interior shading. Only covered pixels run this shader.
-  const clouds = new Mesh(makeCloudBanks(), new ShaderMaterial({
+  const ranges: CloudBankRange[] = []
+  const cloudGeometry = makeCloudBanks(ranges)
+  const clouds = new Mesh(cloudGeometry, new ShaderMaterial({
     depthWrite: false, transparent: true, toneMapped: false,
     uniforms,
     vertexShader: /* glsl */ `
@@ -138,5 +140,29 @@ export function addAtmosphere(scene: Scene, materials: EnvironmentMaterials) {
   clouds.frustumCulled = false
   sky.add(clouds)
   scene.add(sky)
-  return { update(camera: Camera) { sky.position.copy(camera.position) } }
+  const viewClip = new Matrix4()
+  const frustum = new Frustum()
+  return {
+    update(camera: Camera) {
+      sky.position.copy(camera.position)
+      camera.updateWorldMatrix(true, false)
+      sky.updateWorldMatrix(true, false)
+      viewClip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(sky.matrixWorld)
+      frustum.setFromProjectionMatrix(viewClip)
+      // The shader pins the banks to the far plane. Use the screen planes
+      // and submit one contiguous span in the original blending order.
+      let first: number | undefined
+      let end = 0
+      for (const { start, count, bounds } of ranges) {
+        if (frustum.planes[0].distanceToPoint(bounds.center) < -bounds.radius
+          || frustum.planes[1].distanceToPoint(bounds.center) < -bounds.radius
+          || frustum.planes[2].distanceToPoint(bounds.center) < -bounds.radius
+          || frustum.planes[3].distanceToPoint(bounds.center) < -bounds.radius) continue
+        first ??= start
+        end = start + count
+      }
+      clouds.visible = first !== undefined
+      if (first !== undefined) cloudGeometry.setDrawRange(first, end - first)
+    },
+  }
 }

@@ -1,3 +1,4 @@
+import { PilotBody } from './character/pilot-body'
 import { FootPlant } from './character/foot-plant'
 import { Ragdoll } from './character/ragdoll'
 import type { RagdollWorld } from './character/ragdoll-world'
@@ -280,7 +281,7 @@ class BoostCloudTrail {
 }
 
 export class Runner {
-  private readonly body = new Group()
+  private readonly body = new PilotBody()
   private readonly lean = new Group()
   private readonly pilot = model('pilot', true)
   private readonly mixer = new AnimationMixer(this.pilot)
@@ -476,6 +477,7 @@ export class Runner {
   }
 
   resetCombatPose() {
+    this.body.invalidatePose()
     this.ragdoll?.dispose()
     this.ragdoll = undefined
     this.footPlant.restore()
@@ -517,6 +519,7 @@ export class Runner {
   update(position: Vec3, pose: Pose, yaw: number, direction: Vec3, elapsed: number, alive: boolean,
     reloading: boolean, windup?: { age: number; heavy: boolean }, ground?: Vec3, aiming = false,
     groundAt?: (position: Vec3) => Vec3 | undefined) {
+    this.body.invalidatePose()
     if (alive && this.ragdoll) this.resetCombatPose()
     if (this.ragdoll) {
       this.ragdoll.update()
@@ -619,7 +622,7 @@ export class Runner {
     if (heavyCharge) this.bladeCharge.update(this.time, chargeProgress)
     else this.bladeCharge.root.visible = false
     this.sheath.visible = !this.blade.visible
-    this.body.updateMatrixWorld(true)
+    this.body.updatePose()
     if (this.trailFor > 0) {
       if (poseElapsed > 0) this.trail.sample(this.blade, 0.93, this.trailFor)
     } else this.trail.idle()

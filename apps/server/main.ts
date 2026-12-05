@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
-import express from 'express'
+import { staticAssets } from './static-assets'
 import { Server } from '@colyseus/core'
 import { WebSocketTransport } from '@colyseus/ws-transport'
 import RAPIER from '@dimforge/rapier3d-compat'
@@ -19,8 +19,8 @@ if (serveClient && !existsSync(resolve(dist, 'index.html'))) {
 const server = new Server({
   transport: new WebSocketTransport({ maxPayload: 4096 }), greet: false,
   express: serveClient ? app => {
-    app.use('/assets', express.static(resolve(dist, 'assets'), { immutable: true, maxAge: '1y' }))
-    app.use(express.static(dist, { maxAge: 0 }))
+    app.use('/assets', staticAssets(resolve(dist, 'assets'), { immutable: true, maxAge: '1y' }))
+    app.use(staticAssets(dist, { maxAge: 0 }))
   } : undefined,
 })
 server.define(FFA_ROOM, PilotRoom)

@@ -1,4 +1,4 @@
-import { BufferGeometry, Float32BufferAttribute, MathUtils } from 'three'
+import { Box3, BufferGeometry, Float32BufferAttribute, MathUtils, Sphere, Vector3 } from 'three'
 import { style } from './palette'
 
 // Centers, radii, and joins for four silhouettes drawn across the sky dome.
@@ -76,29 +76,54 @@ function lobe(x: number, y: number, cx: number, cy: number, sx: number, sy: numb
   return (1 - Math.hypot((x - cx) / sx, (y - cy) / sy)) * sy
 }
 
-function billow(x: number, y: number, seed: number, shape: keyof typeof shapes) {
+function contour(x: number, y: number, shape: keyof typeof shapes) {
   let edge = -4
   for (const [cx, cy, sx, sy, blend] of shapes[shape]) {
-    const contour = lobe(x, y, cx, cy, sx, sy)
-    const join = Math.max(blend - Math.abs(edge - contour), 0) / blend
-    edge = Math.max(edge, contour) + join * join * blend * .25
+    const lobeEdge = lobe(x, y, cx, cy, sx, sy)
+    const join = Math.max(blend - Math.abs(edge - lobeEdge), 0) / blend
+    edge = Math.max(edge, lobeEdge) + join * join * blend * .25
   }
+  return edge
+}
+
+function frayContour(edge: number, x: number, y: number, seed: number, shape: keyof typeof shapes) {
   const fray = (noise(x * 6.0 + seed, y * 6.0) - .5) * .134
     + (noise(x * 17 + seed, y * 17 + 9.4) - .5) * .037
   return edge + fray * (shape === 'wisp' ? .29 : 1)
 }
 
-export function makeCloudBanks() {
+export interface CloudBankRange {
+  start: number
+  count: number
+  bounds: Sphere
+}
+
+export function makeCloudBanks(ranges?: CloudBankRange[]) {
   const positions: number[] = [], brush: number[] = [], pigment: number[] = [], indices: number[] = []
   const columns = 58, rows = 46, rowSize = columns + 1
+  const gridX = Array.from({ length: rowSize }, (_, column) => MathUtils.lerp(-1.53, 1.53, column / columns))
+  const gridY = Array.from({ length: rows + 1 }, (_, row) => MathUtils.lerp(-.72, 1.15, row / rows))
+  const contours = new Map<keyof typeof shapes, Float64Array>()
+  const box = new Box3()
+  const point = new Vector3()
   for (const [shape, heading, elevation, width, height, seed, haze, light] of banks) {
+    const firstIndex = indices.length
+    const firstCoordinate = positions.length
     const direction = Math.sign(seed)
     const sunAcross = style.sun.direction[0] * Math.cos(heading) + style.sun.direction[2] * Math.sin(heading)
     const rimX = sunAcross * direction * .065
-    const samples = Array.from({ length: rowSize * (rows + 1) }, (_, index) => {
-      const x = MathUtils.lerp(-1.53, 1.53, index % rowSize / columns)
-      const y = MathUtils.lerp(-.72, 1.15, Math.floor(index / rowSize) / rows)
-      return { x, y, edge: billow(x, y, seed, shape), vertex: -1 }
+    // Banks of the same shape share the base silhouette. Each retains its
+    // own seeded fray and sun-facing rim.
+    let base = contours.get(shape)
+    if (!base) {
+      base = Float64Array.from({ length: rowSize * gridY.length }, (_, index) =>
+        contour(gridX[index % rowSize], gridY[Math.floor(index / rowSize)], shape))
+      contours.set(shape, base)
+    }
+    const samples = Array.from(base, (edge, index) => {
+      const x = gridX[index % rowSize]
+      const y = gridY[Math.floor(index / rowSize)]
+      return { x, y, edge: frayContour(edge, x, y, seed, shape), vertex: -1 }
     })
     const vertex = (i: number) => {
       const sample = samples[i]
@@ -106,7 +131,9 @@ export function makeCloudBanks() {
       const { x, y, edge } = sample
       const yaw = heading + direction * x * width
       const pitch = elevation + y * height
-      const inside = billow(x + rimX, y + .054, seed, shape)
+      const insideX = x + rimX
+      const insideY = y + .054
+      const inside = frayContour(contour(insideX, insideY, shape), insideX, insideY, seed, shape)
       const breakInRim = noise(x * 5.7 + seed * 1.7, y * 6.4) * .65 + noise(x * 12.1, y * 10.8 + seed) * .35
       const fold = lobe(x, y, shape === 'cluster' ? .27 : -.14, -.15, .84, .54)
         + .16 * (noise(x * 3.6 + seed, y * 3.3 + seed) - .5)
@@ -133,6 +160,16 @@ export function makeCloudBanks() {
           triangle(i + 1, next, next + 1)
         }
       }
+    }
+    if (ranges && indices.length > firstIndex) {
+      box.makeEmpty()
+      for (let coordinate = firstCoordinate; coordinate < positions.length; coordinate += 3) {
+        box.expandByPoint(point.fromArray(positions, coordinate))
+      }
+      const bounds = box.getBoundingSphere(new Sphere())
+      // The vertex shader can move a unit vertex by up to .013 along XZ.
+      bounds.radius += .014
+      ranges.push({ start: firstIndex, count: indices.length - firstIndex, bounds })
     }
   }
   const geometry = new BufferGeometry()

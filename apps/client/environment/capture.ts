@@ -6,6 +6,7 @@ import type { OperatorState } from '../../../packages/shared/match/protocol'
 import type { Vec3 } from '../../../packages/shared/movement/math'
 
 export interface CaptureSetup {
+  mode?: 'menu' | 'practice'
   seed: number
   bots: number
   spawn: Vec3
@@ -21,6 +22,8 @@ export interface CaptureFrame {
   eye?: Vec3
   focus?: Vec3
   finishGpu?: boolean
+  elapsedMs?: number
+  fixture?: 'collapse' | 'deaths'
 }
 
 export interface CaptureReport {

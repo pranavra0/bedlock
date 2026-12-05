@@ -1,11 +1,11 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { vec, plus, minus, length, unit, type Vec3 } from '../movement/math'
 import { roadMesh } from './road'
+import { castStageShape, stageRays, terrainQueries, upright } from './stage-queries'
+export { terrainQueries, upright } from './stage-queries'
 
 // Pilots use Rapier for terrain queries. Combat hitboxes are swept separately.
-export const terrainQueries = 0x0001_0001
 export const characterGroups = 0x0002_0000
-export const upright = { x: 0, y: 0, z: 0, w: 1 }
 export const cut = 0.002
 
 export type StageTone = 'floor' | 'bank' | 'steel' | 'deck' | 'ramp' | 'ledge' | 'wall' | 'facade' | 'oxide'
@@ -32,12 +32,35 @@ export type StageSolid = StageBox | StageHull | StageRoad
 
 const stageColliders = new WeakMap<RAPIER.World, Map<StageSolid, RAPIER.Collider>>()
 
-export function createStage(solids: readonly StageSolid[]) {
+export type StageSource = readonly StageSolid[] | (() => RAPIER.World)
+
+export function createStage(solids: StageSource): RAPIER.World {
+  if (typeof solids === 'function') return solids()
   const world = new RAPIER.World(vec())
   stageColliders.set(world, new Map())
   for (const solid of solids) addStageCollider(world, solid)
   world.step()
   return world
+}
+
+/** Reuse the initialized broad phase and terrain shapes for an authored map. */
+export function stageTemplate(solids: readonly StageSolid[]): () => RAPIER.World {
+  let template: { bytes: Uint8Array; handles: [StageSolid, number][] } | undefined
+  return () => {
+    if (!template) {
+      const world = createStage(solids)
+      template = {
+        bytes: world.takeSnapshot(),
+        handles: Array.from(stageColliders.get(world)!, ([solid, collider]) => [solid, collider.handle]),
+      }
+      return world
+    }
+
+    // Each restored world owns its colliders, including later fractures and salvage.
+    const world = RAPIER.World.restoreSnapshot(template.bytes)
+    stageColliders.set(world, new Map(template.handles.map(([solid, handle]) => [solid, world.getCollider(handle)])))
+    return world
+  }
 }
 
 export function addStageCollider(world: RAPIER.World, solid: StageSolid) {
@@ -73,15 +96,15 @@ function roadCollider(road: StageRoad) {
 }
 
 export function sweepStage(world: RAPIER.World, origin: Vec3, direction: Vec3, shape: RAPIER.Shape, distance: number) {
-  return world.castShape(origin, upright, direction, shape, 0, distance, true, undefined, terrainQueries)
+  return castStageShape(world, origin, direction, shape, 0, distance, true)
 }
 
 export function stageRay(world: RAPIER.World, ray: RAPIER.Ray, distance: number) {
-  return world.castRay(ray, distance, true, undefined, terrainQueries)
+  return stageRays.cast(world, ray.origin, ray.dir, distance)
 }
 
 export function stageSurface(world: RAPIER.World, origin: Vec3, direction: Vec3, distance: number, solid = true) {
-  return world.castRayAndGetNormal(new RAPIER.Ray(origin, direction), distance, solid, undefined, terrainQueries)
+  return stageRays.castAndGetNormal(world, origin, direction, distance, solid)
 }
 
 export function canPlace(world: RAPIER.World, position: Vec3, radius: number) {
@@ -95,7 +118,7 @@ export function groundPosition(world: RAPIER.World, position: Vec3, depth: numbe
 }
 
 export function distanceToTerrain(world: RAPIER.World, origin: Vec3, direction: Vec3, distance: number) {
-  return stageRay(world, new RAPIER.Ray(origin, direction), distance)?.timeOfImpact ?? distance
+  return stageRays.cast(world, origin, direction, distance)?.timeOfImpact ?? distance
 }
 
 export function hasClearPath(world: RAPIER.World, from: Vec3, to: Vec3) {

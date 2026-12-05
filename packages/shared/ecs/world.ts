@@ -90,13 +90,23 @@ export class Entities {
   query<const Components extends readonly [Component<unknown>, ...Component<unknown>[]]>(
     ...types: Components
   ): [Entity, ...Values<Components>][] {
-    const columns = types.map(type => this.columns.get(type.key))
-    if (columns.some(column => !column?.values.size)) return []
-    const smallest = columns.reduce((left, right) => left!.values.size <= right!.values.size ? left : right)!
+    const columns: Column[] = []
+    let smallest: Column | undefined
+    for (const type of types) {
+      const column = this.columns.get(type.key)
+      if (!column?.values.size) return []
+      if (!smallest || column.values.size < smallest.values.size) smallest = column
+      columns.push(column)
+    }
     const rows: [Entity, ...Values<Components>][] = []
-    for (const id of orderedIds(smallest)) {
-      if (!columns.every(column => column!.values.has(id))) continue
-      rows.push([id, ...columns.map(column => column!.values.get(id))] as [Entity, ...Values<Components>])
+    capture: for (const id of orderedIds(smallest!)) {
+      const row: unknown[] = [id]
+      for (const { values } of columns) {
+        const value = values.get(id)
+        if (value === undefined && !values.has(id)) continue capture
+        row.push(value)
+      }
+      rows.push(row as [Entity, ...Values<Components>])
     }
     return rows
   }

@@ -44,6 +44,10 @@ function replicatedEntities(world: CombatWorld) {
 }
 
 export function snapshotCombatEntities(world: CombatWorld): EntitySnapshot[] {
+  return structuredClone(combatEntitySnapshotView(world))
+}
+
+export function combatEntitySnapshotView(world: CombatWorld): EntitySnapshot[] {
   const rows = replicatedEntities(world).map(([id]) => {
     const row: EntitySnapshot = { id, attachedTo: world.entities.get(id, attachment) }
     for (const codec of codecs) codec.read(world.entities, row)
@@ -60,13 +64,18 @@ export function snapshotCombatEntities(world: CombatWorld): EntitySnapshot[] {
       reflectSurface: { direction: mirror.direction, radius: mirror.radius, cue: mirror.cue, anchor: mirror.anchor },
     })
   }
-  return structuredClone(rows)
+  return rows
 }
 
 export function restoreCombatEntities(world: CombatWorld, snapshot: readonly EntitySnapshot[], predictor?: Entity) {
+  installCombatEntities(world, structuredClone(snapshot), predictor)
+}
+
+/** Installs the rows by reference. Callers give ownership of the mutable components to the world. */
+export function installCombatEntities(world: CombatWorld, rows: readonly EntitySnapshot[], predictor?: Entity) {
   const { entities } = world
   for (const [id] of replicatedEntities(world)) entities.destroy(id)
-  for (const row of structuredClone(snapshot)) {
+  for (const row of rows) {
     // The local attachment follows the replayed motor and aim.
     if (row.attachedTo !== undefined && entities.get(row.attachedTo, operatorMotor)) continue
     entities.create(row.id)
