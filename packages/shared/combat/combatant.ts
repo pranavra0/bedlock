@@ -7,7 +7,7 @@ import { createVitals, resetVitals, seconds, ticks, type Vitals } from './rules'
 import { pilotMovement } from '../movement/pilot'
 import { type Vec3, vec } from '../movement/math'
 import type { CombatWorld } from './world'
-import { destroyOwned, loadout, operatorMotor, practiceMotor, swordControl, weaponControl } from './components'
+import { destroyOwned, grappleControl, loadout, operatorMotor, practiceMotor, swordControl, weaponControl } from './components'
 import { clearSpatial } from './spatial'
 import { clearEffects, tether } from './effects'
 import { type PilotCombatState, freshArsenal } from './pilot'
@@ -116,6 +116,8 @@ export function respawnRemaining(entity: Pilot) { return seconds(entity.vitals.r
 export function clearAbilityEffects(entity: Pilot) {
   clearSpatial(entity.world, entity.id)
   clearEffects(entity)
+  const grapple = entity.world.entities.get(entity.id, grappleControl)
+  if (grapple) grapple.readyAt = 0
   restoreActions(entity)
   entity.abilities.rejection = undefined
   cancelPlunge(entity.movement)
@@ -145,6 +147,7 @@ export function setRole(entity: Pilot, role: 'pilot' | 'mech') {
   if (role === 'mech') {
     entity.look.aim.ads = false
     entities.remove(id, tether)
+    entities.remove(id, grappleControl)
     entities.remove(id, loadout)
     entities.remove(id, swordControl)
     entities.remove(id, weaponControl)
@@ -153,6 +156,7 @@ export function setRole(entity: Pilot, role: 'pilot' | 'mech') {
   } else {
     clearAbilityEffects(entity)
     entities.set(id, loadout, entity.abilities)
+    entities.set(id, grappleControl, { readyAt: 0 })
     entities.set(id, swordControl, entity.swordControl)
     entities.set(id, weaponControl, entity.weaponControl)
   }

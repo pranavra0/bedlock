@@ -15,7 +15,7 @@ Rapier terrain, the game clock, rules, and the event stream are world resources.
 ## Tick phases
 
 1. The match updates terrain and round state, prepares supplies and decodes each seat's input. On an elimination deadline, resolve the completed prior tick before accepting another action. Practice queues input directly, and prediction restores the acknowledged state before replay.
-2. Sample live force fields against pre-motion poses. Prepare action commitments and move each actor using its motor. Record pre-motion actor positions for relative sweeps. A directional charge locks aim at the end of windup and sweeps the motor capsule against terrain. The plunge motor records descent speed before resolving ground contact. Redirect surfaces can cancel charge or plunge before landing impacts are collected.
+2. Sample live force fields against pre-motion poses. Prepare action commitments and move each actor using its motor. Record pre-motion actor positions for relative sweeps. A fresh Grapple press can attach before tether force is sampled. A directional charge locks aim at the end of windup and sweeps the motor capsule against terrain. The plunge motor records descent speed before resolving ground contact. Redirect surfaces can cancel charge or plunge before landing impacts are collected.
 3. Collect ordinary melee, sweeping strikes and charge contacts from the completed movement pass before resolving any of them. Melee uses seat order rotated by the tick, and charge sorts by swept contact time and entity ID. Parrying a sweeping strike cancels its future samples. The contacts already collected on that tick still resolve. Finish the physical landing and Overdrive payloads after those contacts, then resolve marks, casts and weapons.
 4. Apply queued spatial impulses as one vector per body. Damage, impulses and structural stress use separate policies. Advance free bodies and swept flights. Terrain limits flight travel, a reflector wins an exact tie with a redirect surface, and bounce, reflection or redirection ends the segment. Normal casts can launch a flight in the current tick. New fields enter the next force sample.
 5. Clear expired attachments, entities and surface cooldowns. The match records pose history for hitscan rewind, collects pickups in FFA and resolves the boss outcome after the whole tick. Mobility cooldowns spend two half-ticks per normal tick or three during Overdrive, sampled at tick entry. Movement and outgoing impulse modifiers take effect on the activation tick. Accepted hostile damage fills energy once at the shared damage boundary.
@@ -45,6 +45,20 @@ For a new mechanic, add the smallest component that describes its data, install 
 Fresh pilots and respawned pilots receive a full Pistol magazine through `freshArsenal()`. The permanent primary deals 7 base damage, fires every 15 ticks, holds 12 rounds and reloads in 84 ticks with unlimited reserves. Hitscan retains muzzle clearance, deterministic spread, headshots, distance falloff and server rewind. A grounded slide preserves loaded rounds and cancels a tactical reload. An empty magazine must finish reloading before it can fire again.
 
 The pistol provisionally uses the former starting rifle's 100-unit range, 35-unit falloff start, 0.013 base spread and 0.008 recoil. The client uses a compact version of the rifle model and the existing rifle shot cue. The practice drone still fires its rifle. The shop, supply pool and practice secondary picker use an explicit allowlist of SMG, Shotgun, Precision rifle and Rocket launcher. Titan continues to omit the pilot weapon-control component.
+
+## Permanent pilot grapple
+
+Hold T while aiming at terrain to attach, and release T to carry the current velocity into flight. The four equipment slots still use 1–4. Grapple has its own HUD indicator and is available on every living pilot. Titan has no grapple control component. Bot purchases and supply drops use the equippable catalog, and bots continue to navigate without issuing grapple inputs.
+
+The HUD preview and pre-motion attachment both call `solveGrapple`. It checks capability, action restrictions, readiness, range, minimum distance and cable clearance. An invalid press spends no fuel or cooldown. A successful press starts the existing spring-damper and reel step on the same tick, with tuning in `packages/content/abilities/pilot.ts`. The tether checks clearance and the captured terrain surface each tick. Release, obstruction and fracture remove it without altering velocity.
+
+Readiness is an absolute tick. A successful attachment on tick N is ready again on N + 87 (1.45 s). The practice cooldown toggle also governs Grapple and clears its current timer when turned off. Pilot snapshots store readiness with the control capability and store the active cable in the existing attached effects. The client predicts a terrain latch and release and replays the corresponding input edges. Packet-gap hold preserves the hold bit for the normal command window and suppresses both edges. Death, phase resets and role conversion clear the attachment and timer.
+
+### Grapple trace comparison
+
+Compared every tick of the 480-tick practice trace and 720-tick seeded match trace with `387703c`. Both traces leave Grapple unused. Their only differences were the empty fourth starter slot and the new readiness field. Combat state, entities, progression and ordered events matched through the Titan round. The separate Grapple test replays a press from before attachment and a release from an active tether snapshot. It also verifies that the attachment tick applies spring force.
+
+The Chromium suite verified the dedicated Grapple HUD, attachment and release with seven Colyseus peers at 120 ms simulated RTT. The observing peer received the tether and release cue. Swing feel and cooldown tuning remain for hands-on playtesting.
 
 ## Snapshots and replay
 

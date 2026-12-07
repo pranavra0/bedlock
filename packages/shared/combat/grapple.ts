@@ -3,24 +3,38 @@ import { dot, length, minus, plus, scale, unit } from '../movement/math'
 import { TICK } from '../movement/tuning'
 import { cut, hasClearPath, stageSurface } from '../physics/stage'
 import type { CastSolution } from './abilities'
-import { chestPoint, aimPose, type AimInput } from './aim'
+import { chestPoint, aimPose, directionOf, validateAim, type AimInput } from './aim'
 import { type Pilot } from './combatant'
-import { clamp } from './rules'
-import { downUntil, tether, tetherOf, type Tether } from './effects'
+import { clamp, isDead, seconds, ticks } from './rules'
+import { grappleControl } from './components'
+import { pilotAbilities } from '../../content/abilities/pilot'
+import { attacksBlocked } from './weapons'
+import { dashOf, downUntil, tether, tetherOf } from './effects'
 
-type TetherTuning = Pick<Tether, 'minimum' | 'reelSpeed' | 'stiffness' | 'damping' | 'maxPull'> & {
-  range: number
-  preload: number
+const tuning = pilotAbilities.grapple
+
+export function grappleRemaining(entity: Pilot) {
+  const { entities, tick, abilityCooldowns } = entity.world
+  return abilityCooldowns ? seconds((entities.get(entity.id, grappleControl)?.readyAt ?? 0) - tick) : 0
 }
 
-export function aimGrapple(entity: Pilot, aim: AimInput, solution: CastSolution, tuning: TetherTuning) {
-  const { terrain } = entity.world
-  const { from } = solution
+export function solveGrapple(entity: Pilot, aim: AimInput = entity.look.aim): CastSolution {
+  aim = validateAim(aim)
+  const { terrain, entities, tick } = entity.world
+  const from = chestPoint(entity.movement)
+  const solution: CastSolution = { ability: 'grapple', from, to: from, direction: directionOf(aim.yaw, aim.pitch) }
+  const { rocket } = entity.movement
+  if (!entities.get(entity.id, grappleControl) || isDead(entity.vitals) || tetherOf(entity)
+    || rocket.plunge > 0 || rocket.recovery > 0 || dashOf(entity)) solution.reason = 'Action in progress'
+  else if (grappleRemaining(entity)) solution.reason = 'Cooldown'
+  else if (attacksBlocked(entity) || tick < downUntil(entity)) solution.reason = 'Attack recovery'
+  if (solution.reason) return solution
+
   const { origin, direction } = aimPose(entity.look.aimRig, entity.movement, entity.movement.position, aim, entity.look.recoil)
   const hit = stageSurface(terrain, origin, direction, tuning.range + length(minus(origin, from)))
   if (!hit) {
     solution.reason = 'No anchor in range'
-    return
+    return solution
   }
   solution.normal = hit.normal
   solution.to = plus(plus(origin, scale(direction, hit.timeOfImpact)), scale(hit.normal, 0.07))
@@ -30,17 +44,26 @@ export function aimGrapple(entity: Pilot, aim: AimInput, solution: CastSolution,
   if (distance > tuning.range) solution.reason = 'No anchor in range'
   else if (distance < tuning.minimum || dot(offset, direction) <= cut) solution.reason = 'Anchor too close'
   else if (!hasClearPath(terrain, from, solution.to)) solution.reason = 'Blocked by cover'
+  return solution
 }
 
-export function attachGrapple(entity: Pilot, { ability, from, to, normal }: CastSolution, config: TetherTuning) {
+export function tryGrapple(entity: Pilot) {
+  const { entities, tick, abilityCooldowns } = entity.world
+  const control = entities.get(entity.id, grappleControl)
+  if (!control) return
+  const { from, to, normal, reason } = solveGrapple(entity)
+  if (reason || !normal) return
   const distance = length(minus(to, from))
-  const { minimum, preload, reelSpeed, stiffness, damping, maxPull } = config
-  entity.world.entities.set(entity.id, tether, {
-    minimum, reelSpeed, stiffness, damping, maxPull, cue: ability,
-    point: to, normal: normal!, startedAt: entity.world.tick,
+  const { minimum, preload, reelSpeed, stiffness, damping, maxPull, cooldown } = tuning
+  entities.set(entity.id, tether, {
+    minimum, reelSpeed, stiffness, damping, maxPull, cue: 'grapple',
+    point: to, normal, startedAt: tick,
     restLength: Math.max(minimum, distance - Math.min(distance * 0.24, preload)),
   })
-  emitCombat(entity, { type: 'ability', ability, source: entity.id, cue: 'cast', point: from, to })
+  if (abilityCooldowns) control.readyAt = tick + ticks(cooldown)
+  const { casts } = entity.abilities.stats
+  casts.grapple = (casts.grapple ?? 0) + 1
+  emitCombat(entity, { type: 'ability', ability: 'grapple', source: entity.id, cue: 'cast', point: from, to })
 }
 
 export function releaseGrapple(entity: Pilot) {
@@ -58,8 +81,8 @@ export function grappleImpulse(entity: Pilot) {
   const { point, normal } = grapple
   // Check the captured surface too, since fractured terrain can disappear without crossing the cable.
   const anchor = stageSurface(terrain, plus(point, scale(normal, 0.05)), scale(normal, -1), 0.19, false)
-  if (entity.role !== 'pilot' || downUntil(entity) > tick
-    || !entity.abilities.slots.includes(grapple.cue) || !anchor || dot(anchor.normal, normal) < 0.5
+  if (!entity.world.entities.get(entity.id, grappleControl) || downUntil(entity) > tick
+    || !anchor || dot(anchor.normal, normal) < 0.5
     || !hasClearPath(terrain, from, point)) {
     releaseGrapple(entity)
     return

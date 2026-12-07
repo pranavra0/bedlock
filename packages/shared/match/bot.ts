@@ -15,7 +15,7 @@ import { sluicePatrol, sluiceContains } from '../../content/maps/sluice'
 import { easyCastPoint } from '../combat/abilities'
 import { activeSlot } from '../combat/pilot'
 import { pilotWeapons, secondaryWeapons, swordTuning, type SecondaryWeapon } from '../../content/weapons/pilot'
-import { abilityIds, coreAbilityIds, pilotAbilities, type Ability } from '../../content/abilities/pilot'
+import { abilityIds, coreAbilityIds, pilotAbilities, type EquippableAbility } from '../../content/abilities/pilot'
 import type { BotDifficulty, BotMeleeStyle, BotReport, Loot, SupplyState } from './ffa'
 import type { ShopItem } from './protocol'
 import { dot, flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
@@ -40,7 +40,7 @@ export interface BotBrain {
   readonly meleeStyle: BotMeleeStyle
   readonly contacts: Map<string, Contact>
   readonly preference: readonly SecondaryWeapon[]
-  readonly abilityPreference: readonly Ability[]
+  readonly abilityPreference: readonly EquippableAbility[]
   route: RouteStep[]
   target?: Contact
   goal?: Vec3
@@ -91,7 +91,7 @@ export function choosePurchase(bot: BotBrain, arena: Pilot, credits: number): Sh
   if (weapon) return { weapon }
 }
 
-function equipSlot(bot: BotBrain, arena: Pilot, ability: Ability) {
+function equipSlot(bot: BotBrain, arena: Pilot, ability: EquippableAbility) {
   const { slots } = arena.abilities
   if (slots.includes(ability)) return
   const empty = slots.indexOf(null)
@@ -248,10 +248,10 @@ function shouldParry(bot: BotBrain, arena: Pilot, enemy: Pilot | undefined, tick
   return bot.random() < bot.skill.dodge
 }
 
-function chooseAbility(bot: BotBrain, arena: Pilot, rivals: readonly Pilot[], wish: Vec3, enemy?: Pilot, supply?: Vec3): { ability: Ability; point?: Vec3; targetId?: string; aim?: { yaw: number; pitch: number } } | undefined {
+function chooseAbility(bot: BotBrain, arena: Pilot, rivals: readonly Pilot[], wish: Vec3, enemy?: Pilot, supply?: Vec3): { ability: EquippableAbility; point?: Vec3; targetId?: string; aim?: { yaw: number; pitch: number } } | undefined {
   const { movement: m } = arena
   if (m.rocket.plunge > 0) return
-  const ready = (ability: Ability) => arena.abilities.slots.includes(ability) && !abilityRemaining(arena, ability)
+  const ready = (ability: EquippableAbility) => arena.abilities.slots.includes(ability) && !abilityRemaining(arena, ability)
   const center = torso(m.position, m.height)
   if (ready('mirror')) {
     const flights = flightViews(arena.world)
