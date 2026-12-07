@@ -111,7 +111,7 @@ it('keeps movement and ADS available while aiming, and sends parry as a press ed
   key('KeyW')
   key('ShiftLeft')
   documentEvents.dispatchEvent(Object.assign(new Event('mousedown'), { button: 2 }))
-  expect(input.sample()).toMatchObject({ boost: true, wish: { z: -1 } })
+  expect(input.sample()).toMatchObject({ boost: false, boostPressed: true, wish: { z: -1 } })
   expect(input.sampleAim().ads).toBe(true)
   key('KeyF')
   expect(input.sampleCombat()).toMatchObject({ parryPressed: true, melee: false, meleePressed: false })
@@ -119,25 +119,58 @@ it('keeps movement and ADS available while aiming, and sends parry as a press ed
   expect(input.pending?.id).toBe(1)
 })
 
-it('sends a single boost edge for either Shift and suppresses it on packet holds and focus loss', () => {
-  key('ShiftLeft')
-  const wire = validateInput(encodeInput(1, 0, {
-    movement: input.sample(), aim: input.sampleAim(), combat: input.sampleCombat(),
-  }, true, 4))!
-  expect(decodeInput(wire).movement).toMatchObject({ boost: true, boostPressed: true })
-  expect(decodeInput(wire, true).movement).toMatchObject({ boost: true, boostPressed: false })
-  key('ShiftRight')
-  key('ShiftLeft', false)
-  expect(input.sample()).toMatchObject({ boost: true, boostPressed: false })
-  key('ShiftRight', false)
-  key('ShiftRight')
-  expect(input.sample()).toMatchObject({ boost: true, boostPressed: true })
-  key('ShiftRight', false)
-  key('ShiftRight')
-  key('ShiftRight', false)
-  expect(input.sample()).toMatchObject({ boost: false, boostPressed: true })
-  input.clear()
-  expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })
+it('uses a quick Shift tap to dash and engages thrusters only after the hold threshold', () => {
+  vi.useFakeTimers()
+  try {
+    key('ShiftLeft')
+    expect(input.sample()).toMatchObject({ boost: false, boostPressed: true })
+    vi.advanceTimersByTime(119)
+    key('ShiftLeft', false)
+    expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })
+    expect(input.sampleCombat().dashPressed).toBe(true)
+    expect(input.sampleCombat().dashPressed).toBe(false)
+
+    key('ShiftRight')
+    expect(input.sample()).toMatchObject({ boost: false, boostPressed: true })
+    vi.advanceTimersByTime(120)
+    expect(input.sample()).toMatchObject({ boost: true, boostPressed: false })
+    key('ShiftRight', false)
+    expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })
+    expect(input.sampleCombat().dashPressed).toBe(false)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('encodes delayed thrusters, keeps Shift sides continuous, and clears input on focus loss', () => {
+  vi.useFakeTimers()
+  try {
+    key('ShiftLeft')
+    const sample = (active = true) => validateInput(encodeInput(1, 0, {
+      movement: input.sample(), aim: input.sampleAim(), combat: input.sampleCombat(),
+    }, active, 4))!
+    const pressed = sample()
+    expect(decodeInput(pressed).movement).toMatchObject({ boost: false, boostPressed: true })
+    expect(decodeInput(pressed, true).movement).toMatchObject({ boost: false, boostPressed: false })
+
+    key('ShiftRight')
+    key('ShiftLeft', false)
+    expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })
+    vi.advanceTimersByTime(120)
+    expect(decodeInput(sample()).movement).toMatchObject({ boost: true, boostPressed: false })
+    key('ShiftRight', false)
+    expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })
+    expect(input.sampleCombat().dashPressed).toBe(false)
+
+    key('ShiftRight')
+    key('ShiftRight', false)
+    expect(input.sampleCombat().dashPressed).toBe(true)
+    input.clear()
+    expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })
+    expect(input.sampleCombat().dashPressed).toBe(false)
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('samples Q as both a melee press and a hold', () => {
@@ -151,13 +184,14 @@ it('samples Q as both a melee press and a hold', () => {
   expect(input.sampleCombat()).toMatchObject({ melee: false, meleePressed: true })
 })
 
-it('keeps dash on a fresh configurable edge through holds, autorepeat and legacy bindings', () => {
+it('keeps an optional dedicated dash bind edge-triggered and clears it on Escape', () => {
+  expect(input.dashCode).toBeUndefined()
   key('KeyB')
   const sample = (active = true) => validateInput(encodeInput(1, 0, {
     movement: input.sample(), aim: input.sampleAim(), combat: input.sampleCombat(),
   }, active, 4))!
   const wire = sample()
-  expect(decodeInput(wire).combat.dashPressed).toBe(true)
+  expect(decodeInput(wire).combat.dashPressed).toBe(false)
   expect(decodeInput(wire, true).combat.dashPressed).toBe(false)
   key('KeyB', true, true)
   expect(decodeInput(sample()).combat.dashPressed).toBe(false)
@@ -169,7 +203,7 @@ it('keeps dash on a fresh configurable edge through holds, autorepeat and legacy
   input.restoreBindings('KeyB', 'KeyN')
   expect(input.parryCode).toBe('KeyB')
   expect(input.cancelCode).toBe('KeyN')
-  expect(input.dashCode).toBe('KeyJ')
+  expect(input.dashCode).toBeUndefined()
   const done = vi.fn()
   input.bind('dashCode', done)
   key('KeyB')
@@ -183,6 +217,12 @@ it('keeps dash on a fresh configurable edge through holds, autorepeat and legacy
   expect(decodeInput(sample()).combat.dashPressed).toBe(false)
   key('KeyZ')
   expect(decodeInput(sample()).combat.dashPressed).toBe(true)
+
+  const unbind = vi.fn()
+  input.bind('dashCode', unbind)
+  key('Escape')
+  expect(unbind).toHaveBeenCalledWith(undefined)
+  expect(input.dashCode).toBeUndefined()
 })
 
 it.each([

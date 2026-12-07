@@ -794,15 +794,17 @@ async function start() {
     ['dashCode', 'bind-dash', 'dash-key'],
   ] as const) {
     const button = element<HTMLButtonElement>(control)
-    const update = (code: string) => {
-      text(button, code.slice(3))
-      text(element(hint), code.slice(3))
-      if (action === 'parryCode') hud.parryKey = code.slice(3)
-      if (action === 'dashCode') text(element('dash-hud-key'), code.slice(3))
+    const update = (code: string | undefined) => {
+      const label = code?.slice(3) ?? 'Unbound'
+      const dashHint = code ? `${label} / Shift tap` : 'Shift tap'
+      text(button, label)
+      text(element(hint), action === 'dashCode' ? dashHint : label)
+      if (action === 'parryCode' && code) hud.parryKey = label
+      if (action === 'dashCode') text(element('dash-hud-key'), dashHint)
     }
     update(input[action])
     button.onclick = () => {
-      text(button, 'Press an unused letter')
+      text(button, action === 'dashCode' ? 'Letter / Esc unbind' : 'Press unused letter')
       input.bind(action, code => { update(code); saveCasting() })
     }
   }
