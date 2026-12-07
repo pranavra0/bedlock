@@ -17,14 +17,15 @@ import { pilotView } from '../../packages/shared/combat/presentation'
 import { clearBufferedInput, type Pilot } from '../../packages/shared/combat/combatant'
 import { groundPosition, stageSurface } from '../../packages/shared/physics/stage'
 import { practiceEasyCastTargets, resetRange as resetPractice, setPracticeAbility, setPracticeAbilityCooldowns } from '../../packages/shared/combat/practice'
-import { abilityRemaining, solveCast } from '../../packages/shared/combat/casting'
+import { solveCast } from '../../packages/shared/combat/casting'
+import { solveGrapple } from '../../packages/shared/combat/grapple'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { Quaternion, Vector3 } from 'three'
 import { sluiceFailures } from '../../packages/content/maps/failures'
 import { sluiceBounds, sluicePracticeStarts, sluiceRangeSpawn, sluiceRangeTargets, createSluiceStage } from '../../packages/content/maps/sluice'
 import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
-import { abilityIds, isAbility, pilotAbilities } from '../../packages/content/abilities/pilot'
+import { abilityIds, isEquippableAbility, pilotAbilities } from '../../packages/content/abilities/pilot'
 import { facingOf } from '../../packages/shared/combat/aim'
 import { activeSlot } from '../../packages/shared/combat/pilot'
 import { botDifficulties, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
@@ -143,7 +144,7 @@ async function start() {
   const practiceAbilities = slotChoices('practice-abilities',
     [['Empty', ''], ...abilityIds.map(id => [pilotAbilities[id].name, id] as const)], (slot, value) => {
       if (!practice) return
-      setPracticeAbility(range, slot, isAbility(value) ? value : null)
+      setPracticeAbility(range, slot, isEquippableAbility(value) ? value : null)
       syncPracticeAbilities()
       hud.update()
     })
@@ -357,11 +358,15 @@ async function start() {
   const readyCast = () => !isDead(arena.vitals) && arena.role === 'pilot'
     && (practice || connection?.ffa?.status === 'live' || connection?.ffa?.status === 'boss')
   let lifeContext = ''
+  let grappleContext = ''
   const updateCastContext = () => {
     const life = `${arena.life.revision}/${arena.role}/${isDead(arena.vitals)}`
     if (lifeContext && lifeContext !== life) input.clear()
     lifeContext = life
-    input.updateCastContext(`${life}/${readyCast()}/${connection?.ffa?.status}/${arena.abilities.slots.join('/')}`)
+    const actions = `${life}/${readyCast()}/${connection?.ffa?.status}`
+    if (grappleContext !== actions) input.clearGrapple()
+    grappleContext = actions
+    input.updateCastContext(`${actions}/${arena.abilities.slots.join('/')}`)
   }
   const lockCandidates = (actors: readonly OperatorState[]) => [
     ...practiceEasyCastTargets(arena),
@@ -796,21 +801,7 @@ async function start() {
     input.castModes[slot] = mode
     saveCasting()
   })
-  const sustainedChoices = castControls.map(control => {
-    const option = new Option('Hold to sustain', 'sustain')
-    control.add(option)
-    return option
-  })
-  function syncCastControls() {
-    castControls.forEach((control, slot) => {
-      const mode = input.castModeFor(slot, arena.abilities.slots[slot])
-      const sustained = mode === 'sustain'
-      sustainedChoices[slot].hidden = !sustained
-      control.disabled = sustained
-      if (control.value !== mode) control.value = mode
-    })
-  }
-  syncCastControls()
+  castControls.forEach((control, slot) => { control.value = input.castModes[slot] })
   slider('pilot-gravity', value => {
     rangeTuning.gravity = value
     rangeTuning.jumpHeight = 49 / (2 * value)
@@ -845,7 +836,7 @@ async function start() {
     practiceWeapon.dispatchEvent(new Event('change'))
     practiceCooldowns.dispatchEvent(new Event('change'))
     practiceAbilities.forEach((control, slot) => {
-      setPracticeAbility(range, slot, isAbility(control.value) ? control.value : null)
+      setPracticeAbility(range, slot, isEquippableAbility(control.value) ? control.value : null)
     })
     if (practice) {
       syncPracticeAbilities()
@@ -916,7 +907,7 @@ async function start() {
       const recorded = shot?.input
       const command = recorded ? { ...recorded,
         combat: edge ? recorded.combat : { ...recorded.combat, abilitySlot: undefined, meleePressed: false,
-          parryPressed: false, chargePressed: false, slamPressed: false, overdrivePressed: false, reload: false, switchWeapon: false, grappleReleased: false },
+          parryPressed: false, chargePressed: false, slamPressed: false, overdrivePressed: false, reload: false, switchWeapon: false, grapplePressed: false, grappleReleased: false },
         movement: edge ? recorded.movement : { ...recorded.movement, jump: false },
       } : { movement: input.sample(), combat: input.sampleCombat(), aim: input.sampleAim() }
       edge = false
@@ -1005,8 +996,7 @@ async function start() {
     if (pinned && !preview?.target) preview = pending && solveCast(arena, pending.ability, previewAim, targetsInView)
     const shownTarget = hud.abilityTarget(pending?.slot ?? -1, preview?.target, camera.view, preview?.reason)
     input.targetHint = shownTarget?.id
-    const anchor = gameplay && !pending && !local.grapple && !input.grappleHeld && arena.abilities.slots.includes('grapple')
-      && !abilityRemaining(arena, 'grapple') ? solveCast(arena, 'grapple', previewAim) : undefined
+    const anchor = gameplay && !pending && !input.grappleHeld ? solveGrapple(arena, previewAim) : undefined
     abilityView.preview(arena, preview ?? (anchor?.reason ? undefined : anchor))
     const estimate = preview?.damage === undefined ? undefined : `Estimated slam damage · ${preview.damage}`
     hud.casting(pending?.slot, preview?.reason ?? estimate)
@@ -1050,7 +1040,6 @@ async function start() {
     audio.updateBoost(Boolean(engaged && alive && arena.movement.rocket.boosting && !spectating && (live || practice)), length(arena.movement.velocity), arena.movement.velocity.y)
     if (now - lastHud > 42) {
       hud.update(Boolean(local.grapple))
-      syncCastControls()
       hud.abilityPickup(fieldState?.pickups ?? [])
       if (connection && !connection.isSolo) {
         text(element('network-population'), live ? 'Match in progress' : `${connection.operators.length} / 8 · Round ${state?.round ?? 1}`)

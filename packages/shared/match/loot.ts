@@ -5,7 +5,7 @@ import { vec, type Vec3, length, minus, plus } from '../movement/math'
 import { delivery, deliveries, pickup as pickupComponent, pickups, supply as supplyComponent, type Match, type Operator } from './world'
 import { health, hurtbox, lifetime, transform } from '../combat/components'
 import type { ShopRequest } from './protocol'
-import { coreAbilityIds, pilotAbilities, abilityIds } from '../../content/abilities/pilot'
+import { coreAbilityIds, pilotAbilities, abilityIds, isEquippableAbility } from '../../content/abilities/pilot'
 import { pilotWeapons, secondaryWeapons } from '../../content/weapons/pilot'
 import { setSecondary, equipSecondary } from '../combat/weapons'
 import { equipAbility } from '../combat/casting'
@@ -24,7 +24,8 @@ const groundDistance = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z)
 export function transact(match: Match, arena: Operator, request: ShopRequest) {
   if (match.status !== 'live' || !isDead(arena.vitals) || arena.life.revision !== request.revision) return false
   const state = arena.progress
-  if (request.ability && !match.solo?.experimentalAbilities && !coreAbilityIds.includes(request.ability)) return false
+  if (request.ability && (!isEquippableAbility(request.ability)
+    || !match.solo?.experimentalAbilities && !coreAbilityIds.includes(request.ability))) return false
   const cost = request.weapon ? pilotWeapons[request.weapon].price : pilotAbilities[request.ability].price
   if (state.credits < cost) return false
   if (request.weapon) {

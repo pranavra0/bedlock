@@ -1,4 +1,4 @@
-import { pilotAbilities, type Ability, type AbilityOfKind } from '../../content/abilities/pilot'
+import { pilotAbilities, type Ability, type EquippableAbility, type AbilityOfKind } from '../../content/abilities/pilot'
 import { plus, vec, type Vec3 } from '../movement/math'
 
 export type ProjectileAbility = AbilityOfKind<'projectile'>
@@ -41,7 +41,7 @@ export interface Grapple { point: Vec3; normal: Vec3; restLength: number; starte
 export interface CastStats {
   attempts: number; rejected: number; hits: number; misses: number; terrain: number; expired: number
   reflected: number; nearMisses: number; travel: number
-  casts: Partial<Record<Ability, number>>; acquired: Partial<Record<Ability, number>>
+  casts: Partial<Record<Ability, number>>; acquired: Partial<Record<EquippableAbility, number>>
 }
 
 export const freshCastStats = (): CastStats => ({
@@ -49,8 +49,8 @@ export const freshCastStats = (): CastStats => ({
 })
 
 export interface AbilityState {
-  slots: [Ability | null, Ability | null, Ability | null, Ability | null]
-  readyAt: Partial<Record<Ability, number>>
+  slots: [EquippableAbility | null, EquippableAbility | null, EquippableAbility | null, EquippableAbility | null]
+  readyAt: Partial<Record<EquippableAbility, number>>
   projectileSequence: number
   warps: number
   rejection?: { slot: number; reason: CastRejection; at: number }
@@ -58,6 +58,6 @@ export interface AbilityState {
 }
 
 export function freshAbilities(defensiveStarter = false): AbilityState {
-  return { slots: ['kickback', defensiveStarter ? 'mirror' : 'meteor', null, 'grapple'], readyAt: {},
+  return { slots: ['kickback', defensiveStarter ? 'mirror' : 'meteor', null, null], readyAt: {},
     projectileSequence: 0, warps: 0, stats: freshCastStats() }
 }

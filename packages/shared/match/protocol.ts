@@ -4,7 +4,7 @@ import type { ArenaInput, CombatEventRecord } from '../combat/combat-input'
 import type { EntitySnapshot } from '../combat/entity-snapshot'
 import type { ArenaState } from '../combat/combat-snapshot'
 import { isSecondaryWeapon, type SecondaryWeapon } from '../../content/weapons/pilot'
-import { isAbility, isAbilitySlot, type Ability } from '../../content/abilities/pilot'
+import { isEquippableAbility, isAbilitySlot, type EquippableAbility } from '../../content/abilities/pilot'
 import { facingOf, validateAim, type AimInput } from '../combat/aim'
 import { clamp, ticks } from '../combat/rules'
 import type { FfaState, ProgressEvent } from './ffa'
@@ -27,7 +27,7 @@ export interface InputCommand {
   revision: number
   abilityTarget?: string
   abilityAim?: AimInput
-  expectedAbility?: Ability
+  expectedAbility?: EquippableAbility
 }
 
 const button = {
@@ -35,11 +35,11 @@ const button = {
   reload: 1 << 5, melee: 1 << 6, meleePressed: 1 << 7, boost: 1 << 8,
   switchWeapon: 1 << 9, dropWeapon: 1 << 10, parryPressed: 1 << 11,
   replaceAbility: 1 << 12, abilitySlot: 1 << 13, crouch: 1 << 16, grappleHeld: 1 << 17, grappleReleased: 1 << 18,
-  fireHeld: 1 << 19, chargePressed: 1 << 20, slamPressed: 1 << 21, overdrivePressed: 1 << 22,
+  fireHeld: 1 << 19, chargePressed: 1 << 20, slamPressed: 1 << 21, overdrivePressed: 1 << 22, grapplePressed: 1 << 23,
 }
 const abilitySlotShift = 14
 const abilitySlotMask = 0b11
-const maxButtons = (1 << 23) - 1
+const maxButtons = (1 << 24) - 1
 
 export function encodeInput(sequence: number, viewTick: number, input: ArenaInput, active: boolean, revision: number): InputCommand {
   const { movement, combat, aim } = input
@@ -48,7 +48,7 @@ export function encodeInput(sequence: number, viewTick: number, input: ArenaInpu
     buttons = button.active
     const flags = { ...movement, ...combat, ads: aim.ads }
     for (const key of ['jump', 'jumpHeld', 'ads', 'fire', 'reload', 'melee', 'meleePressed',
-      'boost', 'crouch', 'switchWeapon', 'dropWeapon', 'parryPressed', 'replaceAbility', 'grappleHeld', 'grappleReleased', 'fireHeld', 'chargePressed', 'slamPressed', 'overdrivePressed'] as const) {
+      'boost', 'crouch', 'switchWeapon', 'dropWeapon', 'parryPressed', 'replaceAbility', 'grapplePressed', 'grappleHeld', 'grappleReleased', 'fireHeld', 'chargePressed', 'slamPressed', 'overdrivePressed'] as const) {
       if (flags[key]) buttons |= button[key]
     }
     if (isAbilitySlot(combat.abilitySlot)) buttons |= button.abilitySlot | (combat.abilitySlot << abilitySlotShift)
@@ -72,7 +72,7 @@ export function validateInput(value: unknown): InputCommand | undefined {
     || !finite(moveX) || !finite(moveZ) || !finite(yaw) || !finite(pitch) || !finite(shoulder)
     || !integer(buttons) || buttons < 0 || buttons > maxButtons || !integer(revision) || revision < 0
     || (abilityTarget !== undefined && (typeof abilityTarget !== 'string' || !abilityTarget.length || abilityTarget.length > 64))) return
-  if (expectedAbility !== undefined && !isAbility(expectedAbility)) return
+  if (expectedAbility !== undefined && !isEquippableAbility(expectedAbility)) return
   let capturedAim: AimInput | undefined
   if (abilityAim !== undefined) {
     if (!record(abilityAim) || !finite(abilityAim.yaw) || !finite(abilityAim.pitch)
@@ -100,7 +100,7 @@ export function decodeInput(command: InputCommand, hold = false): ArenaInput & {
       slamPressed: edge(button.slamPressed), overdrivePressed: edge(button.overdrivePressed), reload: edge(button.reload), melee: pressed(button.melee),
       meleePressed: edge(button.meleePressed), switchWeapon: edge(button.switchWeapon), dropWeapon: edge(button.dropWeapon),
       parryPressed: edge(button.parryPressed), replaceAbility: edge(button.replaceAbility),
-      grappleHeld: pressed(button.grappleHeld), grappleReleased: edge(button.grappleReleased),
+      grapplePressed: edge(button.grapplePressed), grappleHeld: pressed(button.grappleHeld), grappleReleased: edge(button.grappleReleased),
       abilitySlot: edge(button.abilitySlot) ? (command.buttons >> abilitySlotShift) & abilitySlotMask : undefined,
       abilityTarget: edge(button.abilitySlot) ? command.abilityTarget : undefined,
       abilityAim: edge(button.abilitySlot) ? command.abilityAim : undefined,
@@ -116,7 +116,7 @@ export function idleInput(aim: Pick<AimInput, 'yaw' | 'pitch' | 'shoulder'>, rev
 }
 
 export type ShopItem = { weapon: SecondaryWeapon; ability?: never }
-  | { ability: Ability; slot?: number; weapon?: never }
+  | { ability: EquippableAbility; slot?: number; weapon?: never }
 export type ShopRequest = { id: number; revision: number } & ShopItem
 export interface ShopReply { id: number; ok: boolean }
 
@@ -124,7 +124,7 @@ export function validateShop(value: unknown): ShopRequest | undefined {
   if (!record(value) || !integer(value.id) || value.id < 1 || !integer(value.revision) || value.revision < 0) return
   const { id, revision, weapon, ability, slot } = value
   if (isSecondaryWeapon(weapon) && ability === undefined) return { id, revision, weapon }
-  if (isAbility(ability) && weapon === undefined && (slot === undefined || isAbilitySlot(slot))) {
+  if (isEquippableAbility(ability) && weapon === undefined && (slot === undefined || isAbilitySlot(slot))) {
     return { id, revision, ability, slot }
   }
 }

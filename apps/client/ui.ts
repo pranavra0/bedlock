@@ -1,6 +1,7 @@
 import { chargeOf, markOf, tetherOf } from '../../packages/shared/combat/effects'
 import { isDead, seconds } from '../../packages/shared/combat/rules'
 import { abilityRemaining } from '../../packages/shared/combat/casting'
+import { grappleRemaining } from '../../packages/shared/combat/grapple'
 import { ammoRemaining, currentWeapon, hasSlideAmmo, reloadRemaining, showingHeavyWindup, weaponSpread } from '../../packages/shared/combat/weapons'
 import { guarding, recovering } from '../../packages/shared/combat/reaction'
 import { hasClearPath } from '../../packages/shared/physics/stage'
@@ -60,6 +61,8 @@ export class Hud {
   private readonly hurtDir = element('hurt-dir')
   private readonly scoreboard = element('scoreboard')
   private readonly abilityHud = element('ability-hud')
+  private readonly grapple = element('grapple-action')
+  private readonly grappleStatus = element('grapple-status')
   private readonly pickup = element('ability-pickup')
   private readonly easyCast = element('easy-cast-prompt')
   private readonly easyCastKey = element('easy-cast-key')
@@ -89,6 +92,7 @@ export class Hud {
   private frameCount = 0
 
   constructor(private arena: Pilot) {
+    this.grapple.style.setProperty('--ability-color', '#' + pilotAbilities.grapple.color.toString(16))
     text(element('easy-cast-icon'), pilotAbilities.knockdown.symbol)
   }
 
@@ -309,22 +313,24 @@ export class Hud {
     this.reload.style.scale = (1 - reload / weapon.reload) + ' 1'
     text(element('stats-kills'), String(a.life.kills))
     text(element('stats-deaths'), String(a.life.deaths))
+    const grappleCooldown = grappleRemaining(a)
+    this.grapple.classList.toggle('attached', grappleAttached)
+    this.grapple.classList.toggle('cooling', !grappleAttached && grappleCooldown > 0)
+    text(this.grappleStatus, grappleAttached ? 'Latched' : grappleCooldown > 0 ? (Math.ceil(grappleCooldown * 10) / 10).toFixed(1) + 's' : '')
     this.slots.forEach(({ slot, icon, label, cooldown }, index) => {
       const ability = a.abilities.slots[index]
       const definition = ability && pilotAbilities[ability]
       const remaining = ability ? abilityRemaining(a, ability) : 0
       const charging = ability === chargeOf(a)?.ability
-      const tether = ability === 'grapple' && grappleAttached
-      const cooling = Boolean(remaining) && !tether && !charging
+      const cooling = Boolean(remaining) && !charging
       slot.classList.toggle('empty', !ability)
-      slot.classList.toggle('attached', tether)
       slot.classList.toggle('charging', charging)
       slot.classList.toggle('cooling', cooling)
       if (definition) slot.style.setProperty('--ability-color', '#' + definition.color.toString(16))
       slot.style.setProperty('--cooldown', String(cooling && definition ? 1 - remaining / definition.cooldown : 0))
       text(icon, definition ? definition.symbol : '·')
       text(label, definition?.name ?? 'Empty')
-      const state = tether ? 'Latched' : charging ? 'Charging' : cooling ? (Math.ceil(remaining * 10) / 10).toFixed(1) + 's' : ''
+      const state = charging ? 'Charging' : cooling ? (Math.ceil(remaining * 10) / 10).toFixed(1) + 's' : ''
       cooldown.hidden = !state
       text(cooldown, state)
     })

@@ -273,6 +273,20 @@ kbd {
   width: min(calc(100% - 2 * var(--edge)), 22rem);
   text-align: center;
 }
+#grapple-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  width: fit-content;
+  margin: 0 auto .4rem;
+  padding: .18rem .5rem;
+  background: #192329ed;
+  font-size: .75rem;
+}
+#grapple-status:empty { display: none; }
+#grapple-action.attached { color: var(--ability-color); }
+#grapple-action.cooling small { color: var(--accent); }
 #ability-slots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; }
 #ability-slots > div {
   position: relative;
@@ -322,8 +336,8 @@ kbd {
   scale: var(--cooldown) 1;
   transform-origin: left;
 }
-#ability-slots :is(.aiming, .target-ready, .charging, .attached) { color: var(--ability-color); border-color: currentColor; }
-#ability-slots :is(.aiming, .target-ready, .charging, .attached)::before {
+#ability-slots :is(.aiming, .target-ready, .charging) { color: var(--ability-color); border-color: currentColor; }
+#ability-slots :is(.aiming, .target-ready, .charging)::before {
   background: color-mix(in srgb, var(--ability-color) 20%, #192329);
 }
 #ability-slots .rejected { color: var(--hud-warning); border-top: 2px dashed currentColor; }

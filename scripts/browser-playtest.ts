@@ -3,6 +3,7 @@ import { aimPose, facingOf } from '../packages/shared/combat/aim'
 import { createMatch, getOperator, operators, type Match } from '../packages/shared/match/world'
 import { environmentDamage } from '../packages/shared/combat/damage'
 import { equipAbility } from '../packages/shared/combat/casting'
+import { pilotWeapons } from '../packages/content/weapons/pilot'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -174,12 +175,13 @@ try {
   }
   page.on('request', record)
   await page.goto(origin + '/?quality=' + quality)
-  await page.locator('#play:enabled').waitFor()
+  await page.locator('#practice:enabled').waitFor()
   await page.evaluate(() => localStorage.setItem('bedlock-solo', JSON.stringify({ seed: 44, bots: 7, difficulty: 'Normal', speed: 1 })))
   await page.reload()
-  await page.locator('#play:enabled').waitFor()
+  await page.locator('#practice:enabled').waitFor()
   if (!networkOnly) {
   await capture(page, 'menu')
+  await page.locator('#open-play').click()
   await page.locator('#play').click()
   await locked(page)
   await waitText(page, '#pilot-rank', '/ 8 · 0 chips · 100 cr')
@@ -195,8 +197,9 @@ try {
   await page.waitForFunction(() => document.querySelector('#game')?.getAttribute('data-spectating') === 'true')
   await capture(page, 'solo-bots')
   await unlocked(page)
-  await page.locator('#pause summary').filter({ hasText: 'Settings' }).click()
+  await page.locator('#open-developer').click()
   await page.locator('#solo-speed').selectOption('32')
+  await page.locator('#menu-back').click()
   await page.locator('#restart-solo').click()
   await locked(page)
   await page.locator('#selection').waitFor({ timeout: 120000 })
@@ -207,7 +210,8 @@ try {
   assert.equal(await page.locator('#lobby-roster li').count(), 8)
   await capture(page, 'solo-results')
   await page.locator('#leave-match').click()
-  await page.locator('#solo-speed').selectOption('1', { force: true })
+  await page.locator('#open-developer').click()
+  await page.locator('#solo-speed').selectOption('1')
 
   await page.locator('#practice-side').selectOption('pilot')
   await page.locator('#practice-battle').click()
@@ -223,6 +227,7 @@ try {
   await unlocked(page)
   await page.locator('#leave-match').click()
 
+  await page.locator('#open-developer').click()
   await page.locator('#practice-side').selectOption('squad')
   await page.locator('#practice-battle').click()
   await locked(page)
@@ -250,16 +255,18 @@ try {
   await waitText(page, '#ability-slots', 'Meteor')
   await page.keyboard.press('2')
   await page.locator('#ability-slots > :nth-child(2).cooling').waitFor()
-  assert.equal(await page.locator('#ammo').textContent(), '24')
+  assert.equal(await page.locator('#ammo').textContent(), String(pilotWeapons.pistol.magazine))
   await capture(page, 'practice-ground')
 
   await unlocked(page)
+  await page.locator('#open-developer').click()
   const cooldowns = page.getByRole('checkbox', { name: 'Ability cooldowns' })
   assert.equal(await cooldowns.isChecked(), true)
   await cooldowns.uncheck()
   assert.equal(await page.locator('#ability-slots > :nth-child(2).cooling').count(), 0)
   await page.locator('#reset-range').click()
   assert.equal(await cooldowns.isChecked(), false)
+  await page.locator('#menu-back').click()
   await page.locator('#play').click()
   await locked(page)
   await page.keyboard.press('h')
@@ -270,10 +277,12 @@ try {
   assert.equal(await page.locator('#ability-slots > :nth-child(1).cooling').count(), 0)
   await page.keyboard.press('h')
   await unlocked(page)
+  await page.locator('#open-developer').click()
   await cooldowns.check()
 
   // Give the sword drill its own stationary target. The previous shockwave can move it.
   await page.locator('#reset-range').click()
+  await page.locator('#menu-back').click()
   await page.locator('#play').click()
   await locked(page)
   await page.keyboard.press('h')
@@ -288,14 +297,16 @@ try {
   await waitText(page, '#hit-damage', '30')
   await capture(page, 'melee-contact')
   await unlocked(page)
+  await page.locator('#open-developer').click()
   await page.locator('#reset-range').click()
+  await page.locator('#menu-back').click()
   await page.locator('#play').click()
   await locked(page)
   await page.evaluate(() => document.dispatchEvent(new MouseEvent('mousemove', { movementY: -174 })))
   await capture(page, 'practice-upward')
   await page.evaluate(() => document.dispatchEvent(new MouseEvent('mousemove', { movementY: 174 })))
   await page.mouse.down()
-  try { await page.waitForFunction(() => Number(document.querySelector('#ammo')?.textContent) < 24) }
+  try { await page.waitForFunction(magazine => Number(document.querySelector('#ammo')?.textContent) < magazine, pilotWeapons.pistol.magazine) }
   finally { await page.mouse.up() }
   await page.keyboard.press('q')
   await page.keyboard.press('Space')
@@ -314,10 +325,12 @@ try {
     await capture(page, 'heavy-melee')
   } finally { await page.keyboard.up('q') }
   await unlocked(page)
+  await page.locator('#open-developer').click()
   await page.locator('#practice-secondary').selectOption('launcher')
   await page.locator('#practice-abilities select').nth(2).selectOption('rail')
   await page.locator('#practice-abilities select').nth(3).selectOption('knockdown')
   await page.locator('#reset-range').click()
+  await page.locator('#menu-back').click()
   await page.locator('#play').click()
   await locked(page)
   await page.locator('#aim-hud').waitFor()
@@ -356,9 +369,13 @@ try {
   console.log('Chromium solo FFA-to-Titan results, bot spectating, both Titan practice roles, range abilities and a confirmed sword hit passed offline.')
   }
 
+  await page.locator('#open-play').click()
   await page.locator('#join-match').click()
-  await waitText(page, '#lobby-status', '1 / 8')
-  const code = (await page.locator('#room-code').innerText()).split(' ')[1]
+  await waitText(page, '#network-population', '1 / 8')
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }))
+  await page.locator('#invite-match').click()
+  const code = new URL(await page.locator('#invite-link').inputValue()).searchParams.get('ffa')
+  assert.ok(code)
   for (let index = 0; index < 7; index++) {
     const room = await new Client(endpoint).joinById(code)
     const peer: Peer = { room, sequence: 0, received: new Map() }
@@ -371,7 +388,7 @@ try {
     room.send('ready')
     room.send('roundReady', true)
   }
-  await waitText(page, '#lobby-status', '8 / 8')
+  await waitText(page, '#network-population', '8 / 8')
   await page.locator('#round-ready').click()
   await page.locator('#play').waitFor()
   await page.locator('#play').click()
@@ -388,6 +405,21 @@ try {
   await page.keyboard.up('3')
   await until(() => [...peers[0].received.values()].some(snapshot => snapshot.operators.some(actor => actor.mark?.source === browserId)))
   await until(() => [...peers[0].received.values()].some(snapshot => snapshot.operators.some(actor => actor.knockedDown)))
+  assert.equal(await page.locator('#ability-slots').getByText('Grapple').count(), 0)
+  assert.equal(await page.locator('#grapple-action kbd').textContent(), 'T')
+  placeAt(browserId, vec(4, 0.018, 38))
+  await page.evaluate(() => document.dispatchEvent(new MouseEvent('mousemove', { movementY: 105 })))
+  await page.keyboard.down('t')
+  try {
+    await page.locator('#grapple-action.attached').waitFor()
+    await until(() => peers[0].snapshot?.operators.find(actor => actor.id === browserId)?.grapple)
+  } finally { await page.keyboard.up('t') }
+  await page.locator('#grapple-action.cooling').waitFor()
+  await until(() => [...peers[0].received.values()].some(snapshot => snapshot.events.some(({ owner, event }) =>
+    owner === browserId && event.type === 'ability' && event.ability === 'grapple' && event.cue === 'release')))
+  await until(() => peers[0].snapshot && !peers[0].snapshot.operators.find(actor => actor.id === browserId)?.grapple)
+  await page.evaluate(() => document.dispatchEvent(new MouseEvent('mousemove', { movementY: -105 })))
+  console.log(`Grapple attachment and release replicated at ${rtt} ms simulated RTT.`)
   const parryTarget = atStart.operators.find(player => player.seat === 0)!
   const attacker = peers[0]
   const facing = facingOf(parryTarget.aim.yaw)

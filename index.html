@@ -103,7 +103,7 @@
                 <span><kbd>LMB</kbd> Fire</span><span><kbd>RMB</kbd> Aim</span><span><kbd>R</kbd> Reload</span>
                 <span><kbd>Q</kbd> Tap to slash / hold to charge heavy lunge</span><span><kbd>E</kbd> Switch weapon</span><span><kbd>G</kbd> Drop weapon</span>
                 <span><kbd>1–4</kbd> Hold to aim, release to cast</span><span><kbd>V</kbd> + <kbd>1–4</kbd> Swap ability at a pickup</span>
-                <span><kbd>4</kbd> Hold to grapple, let go to release</span>
+                <span><kbd>T</kbd> Hold to grapple, let go to release</span>
                 <span><kbd id="parry-key">F</kbd> Parry</span><span><kbd id="cancel-key">X</kbd> Cancel ability aim</span>
                 <span><kbd>C</kbd> Shoulder</span><span><kbd>Tab</kbd> Scoreboard</span><span><kbd>Esc</kbd> Menu</span>
                 <span><kbd>H</kbd> Telemetry</span><span><kbd>F2</kbd> Bot debug</span><span><kbd>F3</kbd> Restart solo</span>
@@ -250,6 +250,9 @@
           <div class="ability-prompts">
             <div id="ability-pickup" hidden></div>
             <div id="ability-message" role="status" hidden></div>
+          </div>
+          <div id="grapple-action">
+            <kbd>T</kbd><span>Grapple</span><small id="grapple-status"></small>
           </div>
           <div id="ability-slots"></div>
         </section>

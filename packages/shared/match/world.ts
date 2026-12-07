@@ -9,7 +9,7 @@ import { type Loot, type ProgressEvent, ffaRules, type SoloOptions, type RoundSt
 import type { StructureTarget } from '../combat/hitboxes'
 import type { Vec3 } from '../movement/math'
 import { type CombatWorld, createCombatWorld, spawnPilot, removePilot, disposeCombatWorld, stepCombat } from '../combat/world'
-import type { Ability } from '../../content/abilities/pilot'
+import type { EquippableAbility } from '../../content/abilities/pilot'
 import type { SecondaryWeapon } from '../../content/weapons/pilot'
 import { sluiceBounds, createSluiceStage, sluiceSeats } from '../../content/maps/sluice'
 import { seededRandom } from './random'
@@ -65,7 +65,7 @@ export interface Match extends CombatWorld {
   readonly votes: Set<string>
   readonly notices: { owner?: string; event: ProgressEvent }[]
   readonly tieOrder: number[]
-  readonly abilityPool: Ability[]
+  readonly abilityPool: EquippableAbility[]
   readonly weaponPool: SecondaryWeapon[]
   readonly rules: typeof ffaRules
   readonly seed: number

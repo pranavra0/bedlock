@@ -5,7 +5,7 @@ import { clamp, isDead, combatTuning as t, ticks } from './rules'
 import { type Pilot, clearAbilityEffects, respawn } from './combatant'
 import { canParry, deflectMelee } from './weapons'
 import { swordTuning } from '../../content/weapons/pilot'
-import { type Ability, isAbilitySlot } from '../../content/abilities/pilot'
+import { type EquippableAbility, isAbilitySlot, isEquippableAbility } from '../../content/abilities/pilot'
 import { freshCastStats, type EasyCastTarget } from './abilities'
 import { dot, minus, length, plus, scale, unit, flat, vec, type Vec3 } from '../movement/math'
 import { distanceToTerrain, hasClearPath, cut } from '../physics/stage'
@@ -13,24 +13,22 @@ import { receiveImpulse } from './reaction'
 import { applyDamage } from './damage'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { traceShot, castPlayer } from './hitboxes'
-import { downUntil, markOf, tetherOf } from './effects'
-import { releaseGrapple } from './grapple'
-import { destroyOwned, loadout, practiceMotor } from './components'
+import { downUntil, markOf } from './effects'
+import { destroyOwned, grappleControl, loadout, practiceMotor } from './components'
 import { cancelStrike, dummyBehavior, dummyStrikeOrigin, resetDummy, slideDummy, type Dummy } from './practice-targets'
 import type { CombatWorld } from './world'
 
-export function setPracticeAbility(entity: Pilot, slot: number, ability: Ability | null) {
-  if (!isAbilitySlot(slot)) return
+export function setPracticeAbility(entity: Pilot, slot: number, ability: EquippableAbility | null) {
+  if (!isAbilitySlot(slot) || ability !== null && !isEquippableAbility(ability)) return
   const previous = ability && entity.abilities.slots.indexOf(ability)
   if (typeof previous === 'number' && previous >= 0) entity.abilities.slots[previous] = entity.abilities.slots[slot]
   entity.abilities.slots[slot] = ability
-  const activeTether = tetherOf(entity)
-  if (activeTether && !entity.abilities.slots.includes(activeTether.cue)) releaseGrapple(entity)
 }
 
 export function setPracticeAbilityCooldowns(world: CombatWorld, enabled: boolean) {
   world.abilityCooldowns = enabled
   if (enabled) return
+  for (const grapple of world.entities.values(grappleControl)) grapple.readyAt = 0
   for (const abilities of world.entities.values(loadout)) {
     abilities.readyAt = {}
     if (abilities.rejection?.reason === 'Cooldown') abilities.rejection = undefined

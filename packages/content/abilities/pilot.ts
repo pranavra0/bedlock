@@ -7,13 +7,14 @@ type Behavior =
   | { kind: 'field'; range: number; radius: number; duration: number; strength: number }
   | { kind: 'impulse'; radius: number; halfAngle: number; strength: number; recoil: number }
   | { kind: 'dash'; range: number; minimum: number; duration: number; exitSpeed: number }
-  | { kind: 'grapple'; castMode: 'sustain'; range: number; minimum: number; preload: number; reelSpeed: number;
-      stiffness: number; damping: number; maxPull: number }
   | { kind: 'plunge'; range: number; radius: number; waveRange: number; waveHalfAngle: number; hitHeight: number; damage: number; damagePerMeter: number; maxDamage: number; lift: number }
   | { kind: 'easyCast'; range: number; halfAngle: number; delay: number; coverTime: number;
       duration: number; groundDuration: number; strength: number }
 
-type Definition = Behavior & { name: string; symbol: string; description: string; color: number; cooldown: number; price: number }
+type Action = { name: string; symbol: string; description: string; color: number; cooldown: number }
+type Equipment = Behavior & Action & { price: number }
+type Grapple = Action & { kind: 'grapple'; range: number; minimum: number; preload: number; reelSpeed: number;
+  stiffness: number; damping: number; maxPull: number }
 
 export const pilotAbilities = {
   kickback: { name: 'Kickback', symbol: '◎', description: 'Blast away and recoil', color: 0xffa05e, cooldown: 5, price: 75,
@@ -44,17 +45,19 @@ export const pilotAbilities = {
   dodgeball: { name: 'Dodgeball', symbol: '◉', description: 'Throw a 10-meter rubber dodgeball that ricochets around the arena and launches enemies', color: 0xff5446, cooldown: 14, price: 105,
     kind: 'projectile', placement: 'clearance', windup: 0, lockTime: 0, radius: 5, speed: 29, gravity: 25, duration: 9, arenaBounded: true,
     launch: { strength: 29, lift: 0.26 }, bounce: { restitution: 0.94, minimumLift: 9.5 } },
-  grapple: { name: 'Grapple', symbol: '⚓', description: 'Hold to latch onto terrain and swing. Let go to carry your speed into flight', color: 0x65ddff, cooldown: 1.45, price: 90,
-    kind: 'grapple', castMode: 'sustain', range: 48, minimum: 2.5, preload: 4.5, reelSpeed: 5.5, stiffness: 19, damping: 3.2, maxPull: 100 },
-} as const satisfies Record<string, Definition>
+  grapple: { name: 'Grapple', symbol: '⚓', description: 'Hold to latch onto terrain and swing. Let go to carry your speed into flight', color: 0x65ddff, cooldown: 1.45,
+    kind: 'grapple', range: 48, minimum: 2.5, preload: 4.5, reelSpeed: 5.5, stiffness: 19, damping: 3.2, maxPull: 100 },
+} as const satisfies Record<string, Equipment | Grapple>
 
 export type Ability = keyof typeof pilotAbilities
-export type AbilityOfKind<Kind extends Behavior['kind']> = {
+export type AbilityOfKind<Kind extends (Equipment | Grapple)['kind']> = {
   [Id in Ability]: typeof pilotAbilities[Id]['kind'] extends Kind ? Id : never
 }[Ability]
-export const abilityIds = Object.keys(pilotAbilities) as Ability[]
-export const coreAbilityIds: readonly Ability[] = abilityIds.filter(ability => ability !== 'arcShot')
+export type EquippableAbility = AbilityOfKind<Behavior['kind']>
+export const isEquippableAbility = (value: unknown): value is EquippableAbility => typeof value === 'string'
+  && Object.hasOwn(pilotAbilities, value) && pilotAbilities[value as Ability].kind !== 'grapple'
+export const abilityIds = Object.keys(pilotAbilities).filter(isEquippableAbility)
+export const coreAbilityIds: readonly EquippableAbility[] = abilityIds.filter(ability => ability !== 'arcShot')
 export const abilitySlotCount = 4
-export const isAbility = (value: unknown): value is Ability => typeof value === 'string' && Object.hasOwn(pilotAbilities, value)
 export const isAbilitySlot = (value: unknown): value is number => typeof value === 'number'
   && Number.isInteger(value) && value >= 0 && value < abilitySlotCount

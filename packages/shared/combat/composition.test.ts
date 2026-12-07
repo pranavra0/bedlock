@@ -45,9 +45,9 @@ function testBody(world: CombatWorld, id: string, position: Vec3, mass = 1) {
   return world.entities.get(id, motion)!
 }
 
-function cast(pilot: ReturnType<typeof spawnPilot>, ability: keyof typeof pilotAbilities, pitch = 0) {
+function cast(pilot: ReturnType<typeof spawnPilot>, ability: Exclude<keyof typeof pilotAbilities, 'grapple'>, pitch = 0) {
   if (!pilot.abilities.slots.includes(ability)) expect(equipAbility(pilot, ability)).toBe(true)
-  stepPilot(pilot, { ...idle, aim: { ...idle.aim, pitch }, combat: { ...idle.combat, abilitySlot: pilot.abilities.slots.indexOf(ability), grappleHeld: ability === 'grapple' } })
+  stepPilot(pilot, { ...idle, aim: { ...idle.aim, pitch }, combat: { ...idle.combat, abilitySlot: pilot.abilities.slots.indexOf(ability) } })
   expect(pilot.abilities.rejection).toBeUndefined()
 }
 
@@ -239,7 +239,7 @@ it('combines an active tether, steering, a remote field, and an external impulse
   const wall: StageBox = { center: vec(0, 10, -16), size: vec(20, 8, 1), tone: 'wall' }
   const world = arena(undefined, [wall])
   const pilot = spawnPilot(world, vec(0, 9))
-  cast(pilot, 'grapple')
+  stepPilot(pilot, { ...idle, combat: { ...idle.combat, grapplePressed: true, grappleHeld: true } })
   expect(tetherOf(pilot)).toBeDefined()
 
   const control = arena(undefined, [wall])

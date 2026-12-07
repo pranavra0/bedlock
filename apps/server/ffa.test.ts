@@ -162,8 +162,9 @@ it('breaks a descending capsule with pilot weapons and awards contested chips on
 it('drops labeled abilities alongside guns and requires a swap command for a full loadout', () => {
   const session = match({ supplyInterval: 0.15, supplyDescent: 0.1, supplyLimit: 1, supplyHealth: 20, supplyWeaponChance: 1 })
   const a = session.arena('a')
-  expect(a.abilities.slots).toEqual(['kickback', 'meteor', null, 'grapple'])
+  expect(a.abilities.slots).toEqual(['kickback', 'meteor', null, null])
   equipAbility(a, 'mirror')
+  equipAbility(a, 'rail')
   setSecondary(a, 'precision')
   const opened = openSupply(session)
   const pickup = opened.ffa.pickups.find(item => item.kind === 'ability')
@@ -189,6 +190,7 @@ it('buys abilities into empty slots during respawn and respects cooldowns, dupli
   a.abilities.readyAt.rift = session.tick + 240
   environmentDamage(a, 'fall', 100)
   const revision = a.life.revision
+  expect(queuePurchase(session, 'a', { id: 1, revision, ability: 'grapple' })).toBe(false)
   expect(queuePurchase(session, 'a', { id: 1, revision, ability: 'rift', slot: 4 })).toBe(false)
   expect(queuePurchase(session, 'a', { id: 1, revision, ability: 'rift', slot: 0 })).toBe(true)
   expect(queuePurchase(session, 'a', { id: 2, revision, ability: 'rift', slot: 1 })).toBe(true)
@@ -196,7 +198,7 @@ it('buys abilities into empty slots during respawn and respects cooldowns, dupli
   const state = session.self()
   expect(state.shop).toEqual([{ id: 1, ok: true }, { id: 2, ok: false }])
   expect(state.credits).toBe(525 - pilotAbilities.rift.price)
-  expect(a.abilities.slots).toEqual(['kickback', 'meteor', 'rift', 'grapple'])
+  expect(a.abilities.slots).toEqual(['kickback', 'meteor', 'rift', null])
   expect(a.weaponControl.arsenal.secondary?.weapon).toBe('launcher')
   session.advance(14)
   expect(isDead(a.vitals)).toBe(false)
@@ -209,7 +211,7 @@ it('replicates the Grapple anchor while held and releases once when the key goes
   const pilot = session.arena('a')
   resetMovement(pilot.movement, vec(4, 0.018, 38))
   const aim = unit(vec(0, -0.14, -1))
-  expect(session.act('a', { abilitySlot: 3, expectedAbility: 'grapple', grappleHeld: true }, aim)).toBe(true)
+  expect(session.act('a', { grapplePressed: true, grappleHeld: true }, aim)).toBe(true)
   session.advance(2)
   const active = matchSnapshots(session)
   const tether = active.get('a')!.self.effects.tether

@@ -19,7 +19,7 @@ import { launchTuning } from './recovery'
 import { applyDamage } from './damage'
 import { meteorDamage } from './abilities'
 import { resolveAbilities } from './casting'
-import { grappleImpulse, releaseGrapple } from './grapple'
+import { grappleImpulse, releaseGrapple, tryGrapple } from './grapple'
 import { dashOf, dashMotion, landingImpact, setLanding } from './effects'
 import { loadout, practiceMotor, swordControl, weaponControl } from './components'
 import { activeModifiers, cancelActionMotion, directionalCharge, extraJump, landingAttack, sweepingStrike } from './operator-actions'
@@ -39,7 +39,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   }
 
   const { combat } = input
-  if (!combat.grappleHeld || combat.grappleReleased) releaseGrapple(entity)
+  if (input.active === false || !combat.grappleHeld || combat.grappleReleased) releaseGrapple(entity)
   const m = entity.movement
   const grounded = m.grounded
   const mode = m.mode
@@ -60,6 +60,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
     movement.jump = movement.jumpHeld = false
     m.jumpBuffer = 0
   }
+  if (input.active !== false && combat.grapplePressed && combat.grappleHeld) tryGrapple(entity)
   const launched = recovering(entity)
   const extra = !launched && jump && jump.remaining > 0 && movement.jump && !m.grounded && m.coyoteTime <= TICK
     && !m.rocket.plunge && m.rocket.recovery <= TICK && !charge?.active?.direction

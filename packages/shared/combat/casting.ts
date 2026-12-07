@@ -22,7 +22,7 @@ import {
   type ProjectileAbility,
 } from './abilities'
 import { plus, scale, type Vec3, length, minus, dot, unit, reject, vec, flat } from '../movement/math'
-import { pilotAbilities, type Ability, isAbilitySlot } from '../../content/abilities/pilot'
+import { pilotAbilities, type EquippableAbility, isAbilitySlot, isEquippableAbility } from '../../content/abilities/pilot'
 import type { CombatInput } from './combat-input'
 import { traceShot, combatTargets, areaTargetPoint, canAffect, strikeOrigin, sphereShape } from './hitboxes'
 import { knockdownAvailableAt, receiveImpulse } from './reaction'
@@ -31,24 +31,23 @@ import { forecastBallistic } from './trajectory'
 import { attacksBlocked, showingHeavyWindup } from './weapons'
 import { launchTuning, acceptLaunch } from './recovery'
 import { applyDamage } from './damage'
-import { aimGrapple, attachGrapple, releaseGrapple } from './grapple'
+import { releaseGrapple } from './grapple'
 import { aimTarget, loadout, operatorMotor, practiceMotor } from './components'
-import { attachedReflector, chargeOf, chargedShot, dashMotion, dashOf, descentMark, forcedDescent, landingImpact, setLanding, tetherOf } from './effects'
+import { attachedReflector, chargeOf, chargedShot, dashMotion, dashOf, descentMark, forcedDescent, landingImpact, setLanding } from './effects'
 import type { CombatWorld } from './world'
 import { spawnForceField, spawnRedirectSurface, spatialImpulse } from './spatial'
 import type { FlightDefinition } from '../../content/weapons/projectiles'
 import { TICK } from '../movement/tuning'
 
-export function abilityRemaining(entity: Pilot, ability: Ability) {
+export function abilityRemaining(entity: Pilot, ability: EquippableAbility) {
   return entity.world.abilityCooldowns ? seconds((entity.abilities.readyAt[ability] ?? 0) - entity.world.tick) : 0
 }
 
-export function equipAbility(entity: Pilot, ability: Ability, replace?: number) {
-  if (!entity.world.entities.get(entity.id, loadout) || entity.abilities.slots.includes(ability)) return false
+export function equipAbility(entity: Pilot, ability: EquippableAbility, replace?: number) {
+  if (!isEquippableAbility(ability) || !entity.world.entities.get(entity.id, loadout) || entity.abilities.slots.includes(ability)) return false
   const empty = entity.abilities.slots.indexOf(null)
   const slot = empty >= 0 ? empty : replace
   if (!isAbilitySlot(slot)) return false
-  if (tetherOf(entity)?.cue === entity.abilities.slots[slot]) releaseGrapple(entity)
   entity.abilities.slots[slot] = ability
   const { acquired } = entity.abilities.stats
   acquired[ability] = (acquired[ability] ?? 0) + 1
@@ -147,7 +146,7 @@ function throwablePlacement(entity: Pilot, aim: AimInput, result: CastSolution, 
   else result.reason = 'Blocked by cover'
 }
 
-type Definition = (typeof pilotAbilities)[Ability]
+type Definition = (typeof pilotAbilities)[EquippableAbility]
 type AbilityDefinition<Kind extends Definition['kind']> = Extract<Definition, { kind: Kind }>
 
 function planProjectile(entity: Pilot, aim: AimInput, result: CastSolution, definition: AbilityDefinition<'projectile'>, preview: boolean) {
@@ -211,11 +210,11 @@ function planPlacement(entity: Pilot, aim: AimInput, result: CastSolution, defin
   }
 }
 
-export function solveCast(entity: Pilot, ability: Ability, aim = entity.look.aim, candidates?: readonly EasyCastTarget[], requestedId?: string) {
+export function solveCast(entity: Pilot, ability: EquippableAbility, aim = entity.look.aim, candidates?: readonly EasyCastTarget[], requestedId?: string) {
   return planCast(entity, ability, aim, candidates, requestedId, true).solution
 }
 
-function planCast(entity: Pilot, ability: Ability, aim: AimInput, candidates?: readonly EasyCastTarget[], requestedId?: string, preview = false) {
+function planCast(entity: Pilot, ability: EquippableAbility, aim: AimInput, candidates?: readonly EasyCastTarget[], requestedId?: string, preview = false) {
   aim = validateAim(aim)
   const m = entity.movement
   const from = chestPoint(entity.movement)
@@ -261,11 +260,6 @@ function planCast(entity: Pilot, ability: Ability, aim: AimInput, candidates?: r
     case 'pad':
     case 'field':
       apply = planPlacement(entity, aim, result, definition)
-      break
-    case 'grapple':
-      if (tetherOf(entity)) result.reason = 'Action in progress'
-      else aimGrapple(entity, aim, result, definition)
-      apply = () => attachGrapple(entity, result, definition)
       break
     case 'dash': {
       const dashDirection = m.grounded && dot(direction, m.surfaceNormal) <= 0
@@ -329,9 +323,8 @@ export function resolveAbilities(entity: Pilot, input: CombatInput) {
   }
   if (!isAbilitySlot(input.abilitySlot) || input.replaceAbility) return
   const ability = state.slots[input.abilitySlot]
-  if (ability && 'castMode' in pilotAbilities[ability] && !input.grappleHeld) return
   state.stats.attempts++
-  const plan = ability && (!input.expectedAbility || ability === input.expectedAbility)
+  const plan = isEquippableAbility(ability) && (!input.expectedAbility || ability === input.expectedAbility)
     && planCast(entity, ability, input.abilityAim ?? entity.look.aim, undefined, input.abilityTarget)
   const reason = !plan ? 'Slot changed' : plan.solution.reason
   if (!plan || !ability || reason) {
@@ -416,7 +409,7 @@ function launchAbility(entity: Pilot, ability: ProjectileAbility, point: Vec3, d
   if (!definition.reportFlight) abilityCue(entity, ability, 'cast', point, placement ? undefined : { to: plus(point, scale(direction, 0.7)) })
 }
 
-function kickbackArea(entity: Pilot, ability: Ability, definition: { radius: number; halfAngle: number; strength: number },
+function kickbackArea(entity: Pilot, ability: EquippableAbility, definition: { radius: number; halfAngle: number; strength: number },
   point: Vec3, direction: Vec3) {
   const { radius, halfAngle, strength } = definition
   abilityCue(entity, ability, 'cast', point, { radius, to: plus(point, scale(direction, radius)) })
