@@ -1,7 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { pilotAbilities } from '../../content/abilities/pilot'
-import { launchTuning } from '../../content/combat/pilot'
+import { launchTuning, pilotLaunch, pilotMovementCancel } from '../../content/combat/pilot'
 import type { FlightDefinition } from '../../content/weapons/projectiles'
 import { launcherFlight, swordMomentum, swordTuning } from '../../content/weapons/pilot'
 import { length, plus, unit, vec, type Vec3 } from '../movement/math'
@@ -22,7 +22,7 @@ import { pilotView } from './presentation'
 import { createVitals, isDead, ticks } from './rules'
 import { addPropHurtbox, sphereShape } from './hitboxes'
 import { tetherOf } from './effects'
-import { freshRecovery, healthImpulseMultiplier } from './recovery'
+import { freshRecovery, healthImpulseMultiplier, movementCancelAvailable } from './recovery'
 import { applyDamage } from './damage'
 import { detonate } from './impacts'
 import { resetForPhase, respawn, setRole } from './combatant'
@@ -76,6 +76,9 @@ it.each([false, true])('uses one sword sample across prop and pilot contacts (he
   const push = (heavy ? swordTuning.heavyPush : swordTuning.lightPush) * (1 + 0.5 * impulseBonus)
   expect(propVitals.value).toBe(100 - damage)
   expect(length(prop.velocity)).toBeCloseTo(push / 2)
+  const grant = pilot.defense.movementCommitment?.cancel
+  expect(grant).toMatchObject({ grantedAt: world.tick, consumed: false })
+  expect(movementCancelAvailable(pilot)).toBe(false)
 
   pilot.movement.velocity = vec()
   resetMovement(victim.movement, plus(pilot.movement.position, vec(0, 0, -2)))
@@ -83,8 +86,120 @@ it.each([false, true])('uses one sword sample across prop and pilot contacts (he
   expect(pilot.swordControl.swordSwing?.momentum).toBeCloseTo(0.5)
   expect(propVitals.value).toBe(100 - damage)
   expect(victim.vitals.value).toBe(100 - damage)
-  expect(length(victim.movement.velocity)).toBeCloseTo(push * (1 + 0.6 * damage / 100) / victim.movement.tuning.mass)
+  expect(pilot.defense.movementCommitment?.cancel).toBe(grant)
+  expect(length(victim.movement.velocity)).toBeCloseTo(Math.min(launchTuning.maximumImpulse,
+    push * (1 + 0.6 * damage / 100) / victim.movement.tuning.mass))
   expect(victim.defense.recovery.until > world.tick).toBe(heavy)
+})
+
+it('spends an authoritative prop-hit cancel once on a fresh jet press and replays the transaction', () => {
+  const world = arena()
+  const prediction = arena({ prediction: true })
+  const pilot = spawnPilot(world, vec(0, 10))
+  const copy = spawnPilot(prediction, pilot.spawn.position)
+  for (const [combatWorld, actor] of [[world, pilot], [prediction, copy]] as const) {
+    testBody(combatWorld, 'hinged prop', plus(chestPoint(actor.movement), vec(0, 0, -2)))
+    addPropHurtbox(combatWorld, 'hinged prop', [{ center: vec(), shape: sphereShape(0.45) }], createVitals(15))
+    stepPilot(actor, { ...idle, combat: { ...idle.combat, meleePressed: true } })
+    for (let i = 0; i < ticks(swordTuning.lightWindup); i++) stepPilot(actor, idle)
+  }
+  expect(pilot.defense.movementCommitment?.cancel).toBeDefined()
+  expect(copy.defense.movementCommitment?.cancel).toBeUndefined()
+  expect(prediction.entities.get('hinged prop', health)?.value).toBe(15)
+  const surcharge = pilot.movement.tuning.rocket.capacity * pilotMovementCancel.jetFuelFraction
+  const boostCost = pilot.movement.tuning.rocket.consumption * TICK
+  const rocket = pilot.movement.rocket
+  const boost = { ...idle, movement: { ...idle.movement, boost: true, boostPressed: true } }
+  rocket.fuel = surcharge + boostCost / 2
+  rocket.refuelIn = 1
+  stepPilot(pilot, boost)
+  expect(rocket.fuel).toBeCloseTo(surcharge + boostCost / 2)
+  expect(pilot.defense.movementCommitment?.cancel?.consumed).toBe(false)
+  const hold = { ...boost, movement: { ...boost.movement, boostPressed: false } }
+  rocket.fuel = 100
+  stepPilot(pilot, hold)
+  expect(rocket.fuel).toBe(100)
+  const cooldown = pilot.swordControl.meleeAt
+  restorePilot(copy, snapshotPilot(pilot))
+
+  const tap = { ...boost, movement: { ...boost.movement, boost: false } }
+  stepPilot(pilot, tap)
+  stepPilot(copy, tap)
+  expect(rocket.boosting).toBe(true)
+  expect(rocket.fuel).toBeCloseTo(100 - surcharge - boostCost)
+  expect(pilot.swordControl.swordSwing).toBeUndefined()
+  expect(pilot.swordControl.meleeAt).toBe(cooldown)
+  expect(pilot.defense.movementCommitment?.cancel?.consumed).toBe(true)
+  expect(snapshotPilot(copy)).toEqual(snapshotPilot(pilot))
+
+  restorePilot(copy, snapshotPilot(pilot))
+  stepPilot(pilot, hold)
+  stepPilot(copy, hold)
+  expect(rocket.fuel).toBeCloseTo(100 - surcharge - 2 * boostCost)
+  expect(snapshotPilot(copy)).toEqual(snapshotPilot(pilot))
+})
+
+it('keeps the first grant through later heavy hits and expires it during movement recovery', () => {
+  const world = arena()
+  const pilot = spawnPilot(world, vec(0, 10))
+  const heavy = { ...idle, combat: { ...idle.combat, melee: true } }
+  stepPilot(pilot, { ...heavy, combat: { ...heavy.combat, meleePressed: true } })
+  for (let i = 1; i < ticks(swordTuning.heavyWindup); i++) stepPilot(pilot, heavy)
+  testBody(world, 'first prop', plus(chestPoint(pilot.movement), vec(0, 0, -2)))
+  addPropHurtbox(world, 'first prop', [{ center: vec(), shape: sphereShape(0.4) }], createVitals())
+  stepPilot(pilot, heavy)
+  const grant = pilot.defense.movementCommitment!.cancel!
+  expect(grant).toBeDefined()
+  for (let i = 0; i < ticks(swordTuning.heavyActive) - 2; i++) stepPilot(pilot, idle)
+
+  testBody(world, 'late prop', plus(chestPoint(pilot.movement), vec(0, 0, -2)))
+  const vitals = createVitals()
+  addPropHurtbox(world, 'late prop', [{ center: vec(), shape: sphereShape(0.4) }], vitals)
+  stepPilot(pilot, idle)
+  expect(vitals.value).toBe(100 - swordTuning.heavyDamage)
+  expect(pilot.defense.movementCommitment?.cancel).toBe(grant)
+  expect(movementCancelAvailable(pilot)).toBe(true)
+  while (world.tick < grant.expiresAt) stepPilot(pilot, idle)
+  expect(pilot.defense.movementCommitment?.cancel).toBe(grant)
+  expect(movementCancelAvailable(pilot)).toBe(false)
+  const beforeRoleChange = snapshotPilot(pilot)
+  setRole(pilot, 'mech')
+  expect(pilot.defense.movementCommitment).toBeUndefined()
+  expect(pilot.defense.movementActionSequence).toBeUndefined()
+  restorePilot(pilot, beforeRoleChange)
+  expect(pilot.defense.movementCommitment?.id).toBe(beforeRoleChange.defense.movementCommitment?.id)
+  resetForPhase(pilot)
+  expect(pilot.defense.movementActionSequence).toBeUndefined()
+  expect(pilot.defense.movementCommitment).toBeUndefined()
+})
+
+it.each([true, false])('buffers an anticipatory Shift tap with a jet payoff only on a confirmed hit (%s)', hit => {
+  const world = arena()
+  const pilot = spawnPilot(world, vec(0, 10))
+  if (hit) {
+    testBody(world, 'practice plate', plus(chestPoint(pilot.movement), vec(0, 0, -2)))
+    addPropHurtbox(world, 'practice plate', [{ center: vec(), shape: sphereShape(0.4) }], createVitals())
+  }
+  stepPilot(pilot, { ...idle, combat: { ...idle.combat, meleePressed: true } })
+  const boostTap = { ...idle, movement: { ...idle.movement, boostPressed: true } }
+  stepPilot(pilot, boostTap)
+  for (let i = 1; i < ticks(swordTuning.lightWindup); i++) stepPilot(pilot, idle)
+  expect(pilot.movement.rocket.boosting).toBe(false)
+  expect(pilot.movement.rocket.fuel).toBe(pilot.movement.tuning.rocket.capacity)
+  const control = spawnPilot(arena(), pilot.spawn.position)
+  restorePilot(control, snapshotPilot(pilot))
+  resetForPhase(control)
+  stepPilot(control, { ...idle, movement: { ...idle.movement, boost: true } })
+  stepPilot(pilot, idle)
+  expect(pilot.movement.rocket.boosting).toBe(hit)
+  if (hit) {
+    expect(pilot.defense.movementCommitment?.cancel?.consumed).toBe(true)
+    expect(control.movement.velocity.z - pilot.movement.velocity.z).toBeGreaterThan(4)
+  } else {
+    for (let i = 0; i < pilotMovementCancel.jetInputBufferTicks; i++) stepPilot(pilot, idle)
+    expect(pilot.defense.movementCommitment?.jetInputUntil).toBeUndefined()
+    expect(pilot.movement.rocket.fuel).toBe(pilot.movement.tuning.rocket.capacity)
+  }
 })
 
 it('keeps a capped heavy lunge clipped by cover and keeps the blade inside its authored reach', () => {
@@ -233,7 +348,7 @@ it('accepts a hostile launch in a mixed batch and shares the budget across both 
   queueImpulse(world, pilot.id, self)
   queueImpulse(world, pilot.id, hostile)
   resolveSpatialImpulses(world)
-  expect(pilot.defense.recovery.reboundUntil).toBe(world.tick + ticks(launchTuning.reboundWindow))
+  expect(pilot.defense.recovery.reboundUntil).toBe(world.tick + ticks(pilotLaunch.reboundWindow))
   impulseBody(world, pilot.id, { vector: vec(0, 0, 10), strong: false, cause: { kind: 'environment' } })
   queueImpulse(world, pilot.id, { ...self, vector: vec(12) })
   resolveSpatialImpulses(world)
@@ -299,8 +414,8 @@ it('keeps steering, resistance and rebound independent across replay and life ch
   const initial = snapshotPilot(pilot)
   expect(pilot.movement.velocity.x).toBeCloseTo(8.5)
   expect(initial.defense.recovery).toMatchObject({
-    until: 1 + ticks(launchTuning.recovery), resistUntil: 1 + ticks(launchTuning.resistance),
-    reboundUntil: 1 + ticks(launchTuning.reboundWindow),
+    until: 1 + ticks(pilotLaunch.recovery), resistUntil: 1 + ticks(launchTuning.resistance),
+    reboundUntil: 1 + ticks(pilotLaunch.reboundWindow),
   })
   const replay = arena({ prediction: true })
   const copy = spawnPilot(replay, vec(0, 3))

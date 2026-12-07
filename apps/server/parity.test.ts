@@ -42,7 +42,7 @@ function command(tick: number): ArenaInput {
   return {
     aim: { yaw: Math.sin(tick / 85) * 0.6, pitch: -0.1, ads: cycle < 90, shoulder: cycle < 100 ? 1 : -1 },
     movement: { wish: vec(0, 0, cycle < 140 ? -1 : 1), facing: vec(0, 0, -1),
-      jump: cycle === 22, jumpHeld: cycle >= 22 && cycle < 32, boost: cycle >= 32 && cycle < 64, crouch: false },
+      jump: cycle === 22, jumpHeld: cycle >= 22 && cycle < 32, boost: cycle >= 32 && cycle < 64, boostPressed: cycle === 32, crouch: false },
     combat: { fire: cycle < 105, reload: cycle === 121, melee: cycle >= 104 && cycle < 133,
       meleePressed: cycle === 104, parryPressed: cycle === 146, switchWeapon: cycle === 72,
       abilitySlot: cycle === 35 ? 0 : cycle === 92 ? 1 : cycle === 156 ? 2 : undefined },
@@ -64,9 +64,9 @@ it('matches the practice range trace', () => {
   } finally { disposeCombatWorld(arena.world) }
   expect(run.checkpoints).toEqual([
     '21e6842b33aec7baaa7e3330be9531be8d28140c85476601b7d43e44df56f26a',
-    '578d401c12e5f8fd027be905796f6363cfccc9eb6dae1e5d2cc698024ce1de6e',
-    '342e8d9aafc1cc3addf5cbff43db50e6e705d4607f119a32cb4a517b78404b08',
-    'e97a52cb0c69abc94c3cd125c09901cbf33919ee42c2daabe34f18a534e3bd34',
+    'aa158f50814c5b927cc251e42d399666f1ab06caed79035f90383d3e015393d1',
+    '044d118e40e8bb29bed49edd186ab1144de4928dba8ecbdf89b96747e9dfe881',
+    '1fc1166a9aef3e06f68c7d192d1ed8e7a5ff4e590dc83a6d791e7ca94e19f312',
   ])
 }, 15_000)
 
@@ -88,10 +88,10 @@ it('matches the seeded match trace through the Titan round', () => {
   } finally { disposeMatch(match) }
   expect(run.checkpoints).toEqual([
     'd957adca84145709bc00820ca3896482a285f33a19cf3eea695ba23ae70c08f3',
-    '753e77995d9478ec8dac6c77e298344058186bc3d1dd4b19128de0e09176c207',
-    '0a13a8d07c9f915e6c64c68e8ce85d9a075ce0c191a577bdcc1b37c601f334e7',
-    'ba5f0ed44b960892b09d1f2be00d6130ed3ab7ff16de9edb6704928e21375dd4',
-    '4240fe9f5721533b1604c98d4c8742dce421eb55399fa45f4104ee3736f3a1b2',
-    '9856488154e68e892bd3098b420ae6064e0a848abf1dc1d702aa6ad146d83df4',
+    '8e387d23aceeb46bf892c8128c7ed883d2ae2d5a7d3c3a8f1a8225ac7826a353',
+    'b6d22543ad58faba8a7aa7fe9c89381d0234a0d84fe3cd9fc18b4fdeb8701fa3',
+    'ba603c36367c0d2474a43283bfe440419213c068d9bf536c8eb73674a06dfe2b',
+    'ee28c8ac99a89cc5186b324fbcef030db601d8e0a596c58e1b93bf02039ba9ad',
+    '1ec5d25ab996755a1c84cfb9ec20e9c92330c9fb8e257fbc1482203dcc0ef781',
   ])
 }, 15_000)

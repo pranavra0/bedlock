@@ -1,6 +1,6 @@
 import { emitCombat, abilityCue } from './events'
 import { displacementDistance, type MovementMotor, impulseMovement } from '../movement/motor'
-import { stepMovement } from '../movement/locomotion'
+import { spendFuel, stepMovement, type MovementInput } from '../movement/locomotion'
 import { plungeLanding, cancelPlunge } from '../movement/plunge'
 import { meteorPlan } from './meteor'
 import { enemyCombat } from './practice'
@@ -13,12 +13,13 @@ import { fallDeathY, TICK } from '../movement/tuning'
 import { prepareParry, prepareSword, resolvePilotCombat, swordLunge } from './weapons'
 import { scale, unit, flat, length, plus, vec, type Vec3, minus } from '../movement/math'
 import { cut } from '../physics/stage'
-import { propulsionScale, recovering } from './reaction'
-import { launchTuning } from '../../content/combat/pilot'
+import { knockedDown, launchSteering, propulsionScale, recovering } from './reaction'
+import { launchTuning, pilotMovementCancel } from '../../content/combat/pilot'
+import { consumeMovementCancel, movementCancelAvailable, movementCommitment, prepareWallRebound } from './recovery'
 import { applyDamage } from './damage'
 import { meteorDamage } from './abilities'
 import { resolveAbilities } from './casting'
-import { grappleImpulse, releaseGrapple, tryGrapple } from './grapple'
+import { attachGrapple, grappleImpulse, releaseGrapple, solveGrapple } from './grapple'
 import { dashOf, dashMotion, landingImpact, setLanding } from './effects'
 import { loadout, practiceMotor, swordControl, weaponControl } from './components'
 import { activeModifiers, cancelActionMotion, directionalCharge, extraJump, landingAttack, sweepingStrike } from './operator-actions'
@@ -46,6 +47,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const strike = entity.world.entities.get(entity.id, sweepingStrike)
   const sword = entity.world.entities.get(entity.id, swordControl)
   if (sword) {
+    if (entity.world.tick >= (entity.defense.movementCommitment?.until ?? Infinity)) delete entity.defense.movementCommitment
     if (combat.parryPressed) prepareParry(entity)
     if (!strike) prepareSword(entity, combat)
   }
@@ -60,13 +62,14 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
     movement.jump = movement.jumpHeld = false
     m.jumpBuffer = 0
   }
-  if (input.active !== false && combat.grapplePressed && combat.grappleHeld) tryGrapple(entity)
+  const rebound = prepareWallRebound(entity, movement)
+  const boost = prepareMovementRequests(entity, movement, combat, input.active !== false)
+  const dash = dashOf(entity)
   const launched = recovering(entity)
   const extra = !launched && jump && jump.remaining > 0 && movement.jump && !m.grounded && m.coyoteTime <= TICK
     && !m.rocket.plunge && m.rocket.recovery <= TICK && !charge?.active?.direction
   const swing = sword?.swordSwing
   let lunge = (swing && swordLunge(swing, m, entity.world.tick)) ?? strikeLunge(entity)
-  const dash = dashOf(entity)
   if (dash) {
     const steer = length(movement.wish) ? movement.wish : dash.direction
     dash.direction = unit(plus(dash.direction, scale(steer, 0.035)))
@@ -93,22 +96,23 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   }
   const plungeFacing = m.rocket.plungeFacing ?? facing
   const before = m.position
-  const rebound = entity.experimentalCombat && entity.world.tick < (entity.defense.recovery.reboundUntil ?? 0)
   const tether = grappleImpulse(entity)
   const field = takeForce(entity.world, entity.id, launchTuning.maximumImpulse)
   const impulse = tether && field ? plus(tether, field) : tether ?? field
   const travel = charge?.active?.direction ? moveCharge(entity, impulse) : undefined
-  if (!travel) stepMovement(m, movement, lunge, propulsionScale(entity), launched ? launchTuning.steering : 1, impulse, rebound,
-    jump || slam || charge || modifiers ? { airJump: extra ? jump.profile : undefined,
-      acceleration: activeModifiers(entity)?.acceleration, plungeAffected: Boolean(slam) } : undefined)
+  if (!travel) stepMovement(m, movement, lunge, propulsionScale(entity), launchSteering(entity), impulse, rebound,
+    { airJump: extra ? jump.profile : undefined,
+      acceleration: activeModifiers(entity)?.acceleration, plungeAffected: Boolean(slam),
+      ...boost })
   if (jump) {
     if (extra && !travel) jump.remaining--
     if (extra || grounded && !m.grounded && m.mode === 'Jump') {
       emitCombat(entity, { type: 'action', action: 'leap', phase: 'active', point: m.position, actionId: combat.actionSequence || entity.world.tick })
     }
   }
-  if (m.wallRebound) {
+  if (!travel && m.wallRebound) {
     delete entity.defense.recovery.reboundUntil
+    delete entity.defense.recovery.reboundInputUntil
     emitCombat(entity, { type: 'rebound', point: chestPoint(entity.movement), direction: m.wallRebound })
   }
   if (m.position.y < fallDeathY) {
@@ -137,6 +141,55 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   }
   stepAim(entity.look.aimRig, m, entity.look.aim, entity.look.recoil)
   return true
+}
+
+function prepareMovementRequests(entity: Pilot, movement: MovementInput, combat: CombatInput, active: boolean) {
+  if (entity.role !== 'pilot') return
+  const commitment = movementCommitment(entity)
+  if (commitment) releaseGrapple(entity)
+  if (!active) {
+    if (commitment) delete commitment.jetInputUntil
+    return { boostBlocked: Boolean(commitment) }
+  }
+
+  const m = entity.movement
+  const capacity = m.tuning.rocket.capacity
+  const boostPressed = movement.boostPressed
+  const mobile = !knockedDown(entity) && !dashOf(entity) && !m.mantle
+    && m.rocket.plunge <= 0 && m.rocket.recovery === 0
+  if (!commitment && mobile && recovering(entity) && boostPressed
+    && length(unit(flat(movement.wish))) > 0
+    && spendFuel(m, capacity * pilotMovementCancel.emergencyFuelFraction)) {
+    entity.defense.recovery.until = entity.world.tick
+    // The recovery press restores steering on this step. A held jet can boost from the next step.
+    return { boostBlocked: true }
+  }
+
+  if (combat.grapplePressed && combat.grappleHeld && !combat.grappleReleased) {
+    const anchor = solveGrapple(entity)
+    if (!anchor.reason && anchor.normal) {
+      if (!commitment) attachGrapple(entity, anchor)
+      else if (spendFuel(m, capacity * pilotMovementCancel.grappleFuelFraction)) {
+        consumeMovementCancel(entity, commitment)
+        attachGrapple(entity, anchor)
+        return { boostBlocked: true }
+      }
+    }
+  }
+
+  if (!commitment) return
+  const tick = entity.world.tick
+  // Contact resolves after movement, so the oldest buffered tap needs the following step.
+  if (boostPressed && !commitment.cancel) commitment.jetInputUntil = tick + 2 + pilotMovementCancel.jetInputBufferTicks
+  const available = movementCancelAvailable(entity)
+  const buffered = tick < (commitment.jetInputUntil ?? 0)
+  if (available || !buffered) delete commitment.jetInputUntil
+  const boostCancel = available && (boostPressed || buffered) && mobile ? {
+    surcharge: capacity * pilotMovementCancel.jetFuelFraction,
+      burstSpeed: pilotMovementCancel.jetBurstSpeed,
+    commit: () => consumeMovementCancel(entity, commitment),
+  } : undefined
+  return { boostBlocked: true, boostCancel }
 }
 
 export function resolvePilot(entity: Pilot, combat: CombatInput) {

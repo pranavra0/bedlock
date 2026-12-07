@@ -412,9 +412,12 @@ async function start() {
       ownView.resetPose()
     }
     if (own && sourceIsSelf && (phase !== 'confirmed' || event.type === 'melee')) ownView.attack(event, arena.role)
-    if (own && phase !== 'predicted' && event.type === 'hit' && (event.heavy || event.melee && arena.role === 'mech')) {
-      ownView.confirmMelee()
-      if (input.locked && !spectating && (!input.aiming || arena.role === 'mech')) camera.confirmMelee()
+    if (own && phase !== 'predicted' && event.type === 'hit' && event.melee) {
+      const heavy = event.heavy || arena.role === 'mech'
+      if (heavy) ownView.confirmMelee()
+      if (input.locked && !spectating && (!input.aiming || arena.role === 'mech') && !reducedMotion.matches) {
+        camera.confirmMelee(heavy ? 4 : 1.5)
+      }
     }
     if (own && event.type === 'hurt') ownView.hurt()
     if (event.type === 'parry') {
@@ -908,7 +911,7 @@ async function start() {
       const command = recorded ? { ...recorded,
         combat: edge ? recorded.combat : { ...recorded.combat, abilitySlot: undefined, meleePressed: false,
           parryPressed: false, chargePressed: false, slamPressed: false, overdrivePressed: false, reload: false, switchWeapon: false, grapplePressed: false, grappleReleased: false },
-        movement: edge ? recorded.movement : { ...recorded.movement, jump: false },
+        movement: edge ? recorded.movement : { ...recorded.movement, jump: false, boostPressed: false },
       } : { movement: input.sample(), combat: input.sampleCombat(), aim: input.sampleAim() }
       edge = false
       arcShots.samplePreviousTick(arena.world, arena.id)

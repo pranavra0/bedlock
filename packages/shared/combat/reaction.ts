@@ -1,4 +1,4 @@
-import { launchTuning } from '../../content/combat/pilot'
+import { launchTuning, pilotLaunch } from '../../content/combat/pilot'
 import { dot, length, plus, scale, unit, vec } from '../movement/math'
 import { impulseMovement } from '../movement/motor'
 import { cancelPlunge } from '../movement/plunge'
@@ -22,8 +22,13 @@ export function knockedDown(entity: Pilot) { return entity.world.tick < downUnti
 
 export function knockdownAvailableAt(entity: Pilot) { return Math.max(entity.life.spawnProtectedUntil, entity.defense.recovery.resistUntil, (markOf(entity)?.at ?? -1) + 1) }
 
-export function propulsionScale(entity: Pilot) { return knockedDown(entity) ? entity.movement.tuning.propulsionResistance
-  : recovering(entity) ? launchTuning.steering : 1 }
+export function launchSteering(entity: Pilot) {
+  return recovering(entity) ? (entity.role === 'pilot' && !knockedDown(entity) ? pilotLaunch : launchTuning).steering : 1
+}
+
+export function propulsionScale(entity: Pilot) {
+  return knockedDown(entity) ? entity.movement.tuning.propulsionResistance : launchSteering(entity)
+}
 
 export function isHostileImpulse({ id, life, vitals, world: { policy, tick } }: Pilot, cause: ImpulseCause) {
   return cause.kind === 'actor' && cause.source !== id && !isDead(vitals) && life.spawnProtectedUntil <= tick
@@ -63,11 +68,12 @@ export function receiveImpulses(entity: Pilot, contributions: readonly Submitted
   // A pilot's resultant push must still carry a meaningful part of the hostile launch.
   const hostileMagnitude = entity.role === 'pilot' ? dot(hostileLaunch, direction) : length(hostileLaunch)
   const accepted = !isDead(entity.vitals) && hostileMagnitude / mass * resistance > cut
-    && beginRecovery(state, tick, launchTuning.recovery / Math.sqrt(mass), launchTuning.resistance,
-      entity.role === 'pilot' ? launchTuning.reboundWindow : 0)
+    && beginRecovery(state, tick, (entity.role === 'pilot' ? pilotLaunch : launchTuning).recovery / Math.sqrt(mass),
+      launchTuning.resistance, entity.role === 'pilot' ? pilotLaunch.reboundWindow : 0)
   state.impulseUsed += magnitude
   impulseMovement(entity.movement, scale(direction, magnitude))
   if (accepted) {
+    delete entity.defense.movementCommitment
     releaseGrapple(entity)
     entity.world.entities.remove(entity.id, dashMotion)
     cancelPlunge(entity.movement)

@@ -188,7 +188,7 @@ export function joinMatch(match: Match, id: string, assignedSeat?: number) {
   const { spawn, yaw } = sluiceSeats[seat]
   const pilot = spawnPilot(match, spawn, {
     seed: match.seed ^ Math.imul(seat + 1, 0x4e5b361d),
-    id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, experimentalCombat: match.solo?.experimentalAbilities, defensiveStarter: match.solo?.defensiveStarter,
+    id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, defensiveStarter: match.solo?.defensiveStarter,
   })
   const initial = idleInput(pilot.look.aim, pilot.life.revision)
   match.entities.set(id, operator, Object.assign(pilot, {

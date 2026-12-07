@@ -179,7 +179,15 @@ export function cameraDistance(motor: MovementMotor, origin: Vec3, direction: Ve
   return hit ? hit.time_of_impact : distance
 }
 
-export function slideAgainstTerrain(motor: MovementMotor, delta: Vec3, snap: boolean, detectGround = true, allowWallRebound = false) {
+export interface WallReboundPolicy {
+  normalYLimit: number
+  minimumInwardSpeed: number
+  tangentialRetention: number
+  restitution: number
+  maximumOutwardSpeed: number
+}
+
+export function slideAgainstTerrain(motor: MovementMotor, delta: Vec3, snap: boolean, detectGround = true, rebound?: WallReboundPolicy) {
   const t = motor.tuning
   // A small downward component allows Rapier to snap to a descending slope.
   if (snap) {
@@ -207,9 +215,10 @@ export function slideAgainstTerrain(motor: MovementMotor, delta: Vec3, snap: boo
     const inward = dot(motor.velocity, normal)
     if (inward >= 0) continue
     const tangent = reject(motor.velocity, normal)
-    if (allowWallRebound && !motor.wallRebound && Math.abs(normal.y) < 0.25 && inward < -14) {
+    if (rebound && !motor.wallRebound && Math.abs(normal.y) < rebound.normalYLimit && inward < -rebound.minimumInwardSpeed) {
       motor.wallRebound = normal
-      motor.velocity = plus(scale(tangent, 0.72), scale(normal, Math.min(12, -inward * 0.58)))
+      motor.velocity = plus(scale(tangent, rebound.tangentialRetention),
+        scale(normal, Math.min(rebound.maximumOutwardSpeed, -inward * rebound.restitution)))
     } else {
       motor.velocity = tangent
     }
