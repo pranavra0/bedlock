@@ -3,7 +3,7 @@ import { component, type Entity } from '../ecs/world'
 import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { TICK } from '../movement/tuning'
 import { cut, hasClearPath } from '../physics/stage'
-import { body, contactSphere, force, lifetime, motion, motionController, ownership, sphere, transform, type Body, type Impulse, type Transform } from './components'
+import { body, contactSphere, force, lifetime, motion, motionController, ownership, sphere, transform, type Body, type Impulse, type SubmittedImpulse, type Transform } from './components'
 import { clamp } from './rules'
 import type { CombatWorld } from './world'
 
@@ -25,7 +25,7 @@ export const reflectSurface = component<ReflectSurface>('reflect surface')
 export const surfaceContacts = component<Map<Entity, number>>('surface contact cooldown')
 export const replica = component<true>('snapshot replica')
 export const effectSlot = component<{ key: string }>('effect slot')
-const pendingImpulse = component<Impulse[]>('pending spatial impulse')
+const pendingImpulse = component<SubmittedImpulse[]>('pending spatial impulse')
 
 function placeSpatial<T>(world: CombatWorld, source: Entity, key: string, kind: ReturnType<typeof component<T>>,
   point: Vec3, until: number, effect: T) {
@@ -102,12 +102,11 @@ export function sumImpulses(contributions: readonly Impulse[]) {
 }
 
 export function impulseBody(world: CombatWorld, id: Entity, impulse: Impulse) {
-  deliverImpulses(world, id, [impulse])
+  const response = world.entities.get(id, body)
+  if (response) deliverImpulses(world, id, response, [response.prepareImpulse?.(impulse) ?? impulse])
 }
 
-function deliverImpulses(world: CombatWorld, id: Entity, contributions: readonly Impulse[]) {
-  const response = world.entities.get(id, body)
-  if (!response) return
+function deliverImpulses(world: CombatWorld, id: Entity, response: Body, contributions: readonly SubmittedImpulse[]) {
   if (response.impulse) response.impulse(contributions)
   else {
     const velocity = world.entities.get(id, motion)
@@ -129,10 +128,12 @@ export function bodyContactPoint(world: CombatWorld, id: Entity, origin: Vec3) {
 }
 
 export function queueImpulse(world: CombatWorld, id: Entity, impulse: Impulse) {
-  if (!world.entities.get(id, body)) return
+  const response = world.entities.get(id, body)
+  if (!response) return
+  const contribution = response.prepareImpulse?.(impulse) ?? impulse
   const pending = world.entities.get(id, pendingImpulse)
-  if (pending) pending.push(impulse)
-  else world.entities.set(id, pendingImpulse, [impulse])
+  if (pending) pending.push(contribution)
+  else world.entities.set(id, pendingImpulse, [contribution])
 }
 
 export function spatialImpulse(world: CombatWorld, source: Entity, origin: Vec3,
@@ -149,7 +150,8 @@ export function spatialImpulse(world: CombatWorld, source: Entity, origin: Vec3,
 
 export function resolveSpatialImpulses(world: CombatWorld) {
   for (const [id, contributions] of world.entities.query(pendingImpulse)) {
-    deliverImpulses(world, id, contributions)
+    const response = world.entities.get(id, body)
+    if (response) deliverImpulses(world, id, response, contributions)
     world.entities.remove(id, pendingImpulse)
   }
 }

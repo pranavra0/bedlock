@@ -1,14 +1,15 @@
-import { length, plus, scale, unit, vec } from '../movement/math'
+import { launchTuning } from '../../content/combat/pilot'
+import { dot, length, plus, scale, unit, vec } from '../movement/math'
 import { impulseMovement } from '../movement/motor'
 import { cancelPlunge } from '../movement/plunge'
 import { cut } from '../physics/stage'
 import { chestPoint } from './aim'
-import type { Pilot } from './combatant'
-import type { Impulse, ImpulseCause } from './components'
+import { interruptSword, type Pilot } from './combatant'
+import type { Impulse, ImpulseCause, SubmittedImpulse } from './components'
 import { dashMotion, downUntil, markOf, pendingLanding, landingImpact } from './effects'
 import { emitCombat } from './events'
 import { releaseGrapple } from './grapple'
-import { acceptLaunch, launchTuning } from './recovery'
+import { beginRecovery, healthImpulseMultiplier } from './recovery'
 import { activeModifiers, cancelActionMotion, sweepingStrike } from './operator-actions'
 import { isDead } from './rules'
 import { sumImpulses } from './spatial'
@@ -24,17 +25,22 @@ export function knockdownAvailableAt(entity: Pilot) { return Math.max(entity.lif
 export function propulsionScale(entity: Pilot) { return knockedDown(entity) ? entity.movement.tuning.propulsionResistance
   : recovering(entity) ? launchTuning.steering : 1 }
 
-function impulseRelation({ id, life, world: { policy, tick } }: Pilot, cause: ImpulseCause) {
-  if (cause.kind === 'environment') return 'environment'
-  if (cause.source === id) return 'self'
-  return life.spawnProtectedUntil <= tick &&
-    (policy.allowsInfluence?.(cause.source, id) ?? policy.allowsDamage(cause.source, id)) ? 'hostile' : 'other actor'
+export function isHostileImpulse({ id, life, vitals, world: { policy, tick } }: Pilot, cause: ImpulseCause) {
+  return cause.kind === 'actor' && cause.source !== id && !isDead(vitals) && life.spawnProtectedUntil <= tick
+    && (policy.allowsInfluence?.(cause.source, id) ?? policy.allowsDamage(cause.source, id))
 }
 
-export function receiveImpulses(entity: Pilot, contributions: readonly Impulse[]) {
+export function prepareCharacterImpulse(entity: Pilot, impulse: Impulse): SubmittedImpulse {
+  if (!isHostileImpulse(entity, impulse.cause)) return impulse
+  const multiplier = entity.role === 'pilot' ? healthImpulseMultiplier(entity.vitals) : 1
+  return { ...impulse, hostile: true, vector: multiplier === 1 ? impulse.vector : scale(impulse.vector, multiplier) }
+}
+
+export function receiveImpulses(entity: Pilot, contributions: readonly SubmittedImpulse[]) {
   const state = entity.defense.recovery
-  if (state.impulseTick !== entity.world.tick) {
-    state.impulseTick = entity.world.tick
+  const { tick } = entity.world
+  if (state.impulseTick !== tick) {
+    state.impulseTick = tick
     state.impulseUsed = 0
   }
   let strong = false
@@ -43,22 +49,24 @@ export function receiveImpulses(entity: Pilot, contributions: readonly Impulse[]
   for (const impulse of contributions) {
     if (!impulse.strong) continue
     strong = true
-    const relation = impulseRelation(entity, impulse.cause)
-    strongExternal ||= relation !== 'self'
-    if (relation === 'hostile') hostileLaunch = plus(hostileLaunch, impulse.vector)
+    strongExternal ||= impulse.cause.kind === 'environment' || impulse.cause.source !== entity.id
+    if (impulse.hostile) hostileLaunch = plus(hostileLaunch, impulse.vector)
   }
   const push = sumImpulses(contributions)
   const mass = entity.movement.tuning.mass
-  const resisted = strong && entity.world.tick < state.resistUntil
+  const resisted = strong && tick < state.resistUntil
   const resistance = strongExternal ? activeModifiers(entity)?.strongImpulseResistance ?? 1 : 1
   const magnitude = Math.min(launchTuning.maximumImpulse - state.impulseUsed,
     length(push) / mass * resistance * (resisted ? launchTuning.repeatedScale : 1))
   if (magnitude <= cut) return
-  const accepted = length(hostileLaunch) / mass * resistance > cut
-    && acceptLaunch(state, entity.world.tick, launchTuning.recovery / Math.sqrt(mass), launchTuning.resistance)
-  if (accepted) state.canRebound = entity.role === 'pilot'
+  const direction = unit(push)
+  // A pilot's resultant push must still carry a meaningful part of the hostile launch.
+  const hostileMagnitude = entity.role === 'pilot' ? dot(hostileLaunch, direction) : length(hostileLaunch)
+  const accepted = !isDead(entity.vitals) && hostileMagnitude / mass * resistance > cut
+    && beginRecovery(state, tick, launchTuning.recovery / Math.sqrt(mass), launchTuning.resistance,
+      entity.role === 'pilot' ? launchTuning.reboundWindow : 0)
   state.impulseUsed += magnitude
-  impulseMovement(entity.movement, scale(unit(push), magnitude))
+  impulseMovement(entity.movement, scale(direction, magnitude))
   if (accepted) {
     releaseGrapple(entity)
     entity.world.entities.remove(entity.id, dashMotion)
@@ -68,8 +76,7 @@ export function receiveImpulses(entity: Pilot, contributions: readonly Impulse[]
     const strike = entity.world.entities.get(entity.id, sweepingStrike)
     if (strike) strike.swing = undefined
     entity.world.entities.remove(entity.id, pendingLanding)
-    entity.swordControl.meleeSince = 0
-    entity.swordControl.swordSwing = undefined
-    emitCombat(entity, { type: 'launch', point: chestPoint(entity.movement), target: entity.id, direction: unit(push) })
+    interruptSword(entity)
+    emitCombat(entity, { type: 'launch', point: chestPoint(entity.movement), target: entity.id, direction })
   }
 }

@@ -7,7 +7,7 @@ import { chestPoint, aimPose, directionOf } from './aim'
 import { isDead, ticks, seconds, clamp, combatTuning as t } from './rules'
 import { launchFlight } from './projectiles'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { type Pilot } from './combatant'
+import { interruptSword, type Pilot } from './combatant'
 import { combatTargets, traceShot, sweepTarget, canAffect, strikeOrigin, targetPosition, type CombatTarget } from './hitboxes'
 import { unit, vec, plus, scale, minus, length, dot, type Vec3, flat } from '../movement/math'
 import { applyDamage } from './damage'
@@ -226,10 +226,13 @@ export function resolveMelee({ entity, swing, origin, contacts }: NonNullable<Re
   for (const { target, point, guarding } of contacts) {
     if (guarding || isDead(target.vitals)) continue
     swing.struck.push(target.id)
-    applyDamage(entity.world, { source: entity.id, target: target.id, point,
+    const damage = applyDamage(entity.world, { source: entity.id, target: target.id, point,
       amount: swing.heavy ? swordTuning.heavyDamage : swordTuning.damage,
       delivery: 'melee', heavy: swing.heavy })
     if (isDead(target.vitals)) continue
+    if (damage && !swing.heavy && target.kind === 'pilot' && target.role === 'pilot' && showingHeavyWindup(target)) {
+      interruptSword(target)
+    }
     const away = swing.heavy ? swing.direction : unit(flat(minus(strikeOrigin(target), origin)))
     const launch = unit(plus(away, vec(0, swing.heavy ? 0.66 : 0.17)))
     impulseBody(entity.world, target.id, {

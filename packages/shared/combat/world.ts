@@ -4,7 +4,7 @@ import { disposeMotor } from '../movement/motor'
 import { spawnDummy, stepPracticeTargets, type TargetDefinition } from './practice-targets'
 import { advanceFlights } from './projectiles'
 import { clearBufferedInput, createPilot, type Pilot, type PilotOptions } from './combatant'
-import { receiveImpulses } from './reaction'
+import { prepareCharacterImpulse, receiveImpulses } from './reaction'
 import { movePilot, resolvePilot } from './motion'
 import { collectMelee, resolveMelee } from './weapons'
 import { collectSweepingStrike, resolveSweepingStrike } from './sweeping-strike'
@@ -106,6 +106,7 @@ export function spawnPilot(world: CombatWorld, spawn: Vec3, options?: PilotOptio
     areaCenter: point => pilot.role === 'mech' ? contactPoint(point) : chestPoint(pilot.movement),
     available: source => !isDead(pilot.vitals) && (source === id || (
       pilot.life.spawnProtectedUntil <= world.tick && world.policy.allowsInfluence?.(source, id) !== false)),
+    prepareImpulse: impulse => prepareCharacterImpulse(pilot, impulse),
     impulse: contributions => receiveImpulses(pilot, contributions),
   })
   return pilot

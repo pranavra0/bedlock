@@ -33,6 +33,11 @@ export interface Impulse {
   cause: ImpulseCause
 }
 
+export interface SubmittedImpulse extends Impulse {
+  /** Target eligibility captured when this contribution is submitted. */
+  hostile?: boolean
+}
+
 export interface Body {
   /** Defaults to one. Bodies without this component are unaffected by spatial forces. */
   mass?: number
@@ -40,8 +45,9 @@ export interface Body {
   contactPoint?: (origin: Vec3) => Vec3
   areaCenter?: (origin: Vec3) => Vec3
   available?: (source: Entity) => boolean
+  prepareImpulse?: (impulse: Impulse) => SubmittedImpulse
   /** Custom motors retain control of grounding and launch recovery. */
-  impulse?: (contributions: readonly Impulse[]) => void
+  impulse?: (contributions: readonly SubmittedImpulse[]) => void
 }
 export const body = component<Body>('force response')
 export const sphere = component<Pick<FlightDefinition, 'radius' | 'arenaBounded' | 'reflectable'>>('swept sphere')

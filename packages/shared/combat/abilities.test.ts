@@ -458,6 +458,7 @@ it('marks a target before forcing a bounded descent, and blocks overlapping mark
   impulseMovement(b.movement, vec(9, 5))
   step()
   expect(knockedDown(b)).toBe(true)
+  expect(b.defense.recovery.reboundUntil).toBeUndefined()
   expect(b.movement.velocity.y).toBeLessThan(-10)
   expect(b.movement.velocity.x).toBeLessThan(3)
   step({}, ticks(pilotAbilities.knockdown.duration))
@@ -753,6 +754,43 @@ it('keeps a whiffed parry punishable after its active window', () => {
   expect(ammoRemaining(defender)).toBeLessThan(currentWeapon(defender).magazine)
 })
 
+it('interrupts a telegraphed heavy windup on a light sword hit without starting launch recovery', () => {
+  const { make, step, events } = stage()
+  const attacker = make('attacker', vec())
+  const target = make('target', vec(0, 0, -2.5))
+  const hold = { combat: { melee: true } }
+  step({ target: hold }, ticks(swordTuning.heavyCue) + 1)
+  expect(events()).toContainEqual(expect.objectContaining({ type: 'telegraph', source: target.id, attack: 'heavy' }))
+  const windup = target.swordControl.meleeSince
+  step({ attacker: { combat: { fire: true } }, target: hold })
+  expect(target.vitals.value).toBeLessThan(100)
+  expect(target.swordControl.meleeSince).toBe(windup)
+  const afterShot = target.vitals.value
+  step({ attacker: { combat: { meleePressed: true } }, target: hold })
+  step({ target: hold }, ticks(swordTuning.lightWindup))
+  expect(target.vitals.value).toBeCloseTo(afterShot - swordTuning.damage)
+  expect(target.swordControl.meleeSince).toBe(0)
+  expect(target.defense.attackLockUntil).toBe(0)
+  expect(target.defense.recovery.resistUntil).toBe(0)
+  expect(recovering(target)).toBe(false)
+  step({ target: hold }, ticks(swordTuning.heavyWindup))
+  expect(events()).not.toContainEqual(expect.objectContaining({ type: 'melee', source: target.id }))
+  expect(attacker.vitals.value).toBe(100)
+})
+
+it('resolves both captured sword contacts even when one launch stops the other swing', () => {
+  const { make, step } = stage()
+  const light = make('light', vec(0, 0, -2.6), Math.PI)
+  const heavy = make('heavy', vec())
+  const hold = { combat: { melee: true } }
+  step({ heavy: hold }, ticks(swordTuning.heavyWindup) - ticks(swordTuning.lightWindup))
+  step({ heavy: hold, light: { combat: { meleePressed: true } } })
+  step({ heavy: hold }, ticks(swordTuning.lightWindup))
+  expect(light.vitals.value).toBe(100 - swordTuning.heavyDamage)
+  expect(heavy.vitals.value).toBe(100 - swordTuning.damage)
+  expect(light.swordControl.swordSwing).toBeUndefined()
+})
+
 it('stops a parried heavy from hitting on later active ticks and delays its gunfire', () => {
   const { make, step, events } = stage()
   const a = make('a', vec())
@@ -872,7 +910,7 @@ it('allows one experimental rebound during a launch and keeps the pilot steerabl
   cast(caster, 'kickback')
   step({}, 5)
   expect(target.movement.velocity.z).toBeGreaterThan(6)
-  expect(target.defense.recovery.canRebound).toBe(false)
+  expect(target.defense.recovery.reboundUntil).toBeUndefined()
   expect(events().filter(event => event.type === 'rebound')).toHaveLength(1)
   step({ target: { movement: { boost: true, wish: vec(1) } } }, 17)
   expect(recovering(target)).toBe(false)

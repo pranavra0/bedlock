@@ -59,6 +59,10 @@ export function restorePilot(entity: Pilot, snapshot: ArenaState) {
   Object.assign(entity.life, life, { killer: life.killer })
   Object.assign(entity.weaponControl, weaponControl)
   Object.assign(entity.swordControl, swordControl, { swordSwing: swordControl.swordSwing })
+  const { canRebound, ...recovery } = defense.recovery as typeof defense.recovery & { canRebound?: boolean }
+  if (role === 'mech') delete recovery.reboundUntil
+  else if (canRebound && recovery.reboundUntil === undefined) recovery.reboundUntil = recovery.resistUntil
+  defense.recovery = recovery
   Object.assign(entity.defense, defense)
   Object.assign(entity.vitals, vitals)
   // Older snapshots used the fourth slot for Grapple. Clear any obsolete equipment entry.

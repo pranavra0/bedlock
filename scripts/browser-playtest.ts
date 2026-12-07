@@ -3,6 +3,7 @@ import { aimPose, facingOf } from '../packages/shared/combat/aim'
 import { createMatch, getOperator, operators, type Match } from '../packages/shared/match/world'
 import { environmentDamage } from '../packages/shared/combat/damage'
 import { equipAbility } from '../packages/shared/combat/casting'
+import { parryTuning } from '../packages/shared/combat/recovery'
 import { pilotWeapons } from '../packages/content/weapons/pilot'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
@@ -428,10 +429,16 @@ try {
   placeAt(attacker.room.sessionId, plus(guardPosition, vec(facing.x * -2.15, 0, facing.z * -2.15)))
   await page.keyboard.press('f')
   await until(() => attacker.snapshot?.operators.some(actor => actor.id === browserId && actor.guarding))
+  const attackerPilot = getOperator(testRound, attacker.room.sessionId)!
+  const attackerHealth = attackerPilot.vitals.value
+  attackerPilot.vitals.value = attackerPilot.vitals.max * 0.75
   send(attacker, parryTarget.aim.yaw, 0, vec(), false, false, true)
   await until(() => [...attacker.received.values()].some(snapshot => snapshot.events.some(({ event }) =>
     event.type === 'parry' && event.source === browserId && event.attacker === attacker.room.sessionId)))
-  await until(() => attacker.snapshot?.self.defense.recovery?.resistUntil && attacker.snapshot.self.defense.recovery.resistUntil > attacker.snapshot.tick)
+  const launch = await until(() => [...attacker.received.values()].find(({ self, tick }) =>
+    self.defense.recovery.resistUntil > tick && self.defense.recovery.reboundUntil !== undefined))
+  assert.ok(Math.abs(launch.self.defense.recovery.impulseUsed - parryTuning.lightLaunch * 1.15) < 1e-8)
+  attackerPilot.vitals.value = attackerHealth
 
   drive = setInterval(() => {
     for (const [index, peer] of peers.entries()) {
