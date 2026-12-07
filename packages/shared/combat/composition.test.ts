@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { pilotAbilities } from '../../content/abilities/pilot'
+import { launchTuning } from '../../content/combat/pilot'
 import type { FlightDefinition } from '../../content/weapons/projectiles'
 import { launcherFlight } from '../../content/weapons/pilot'
 import { unit, vec, type Vec3 } from '../movement/math'
@@ -17,10 +18,14 @@ import { restorePilot, snapshotPilot } from './combat-snapshot'
 import type { ArenaInput } from './combat-input'
 import { equipAbility } from './casting'
 import { pilotView } from './presentation'
-import { createVitals, isDead } from './rules'
+import { createVitals, isDead, ticks } from './rules'
 import { addPropHurtbox, sphereShape } from './hitboxes'
 import { tetherOf } from './effects'
-import { launchTuning } from './recovery'
+import { freshRecovery, healthImpulseMultiplier } from './recovery'
+import { applyDamage } from './damage'
+import { detonate } from './impacts'
+import { resetForPhase, respawn, setRole } from './combatant'
+import { chestPoint } from './aim'
 
 const floor: StageBox = { center: vec(0, -0.5, 0), size: vec(120, 1, 120), tone: 'floor' }
 const forward = vec(0, 0, -1)
@@ -174,7 +179,7 @@ it('accepts a hostile launch in a mixed batch and shares the budget across both 
   queueImpulse(world, pilot.id, self)
   queueImpulse(world, pilot.id, hostile)
   resolveSpatialImpulses(world)
-  expect(pilot.defense.recovery.canRebound).toBe(true)
+  expect(pilot.defense.recovery.reboundUntil).toBe(world.tick + ticks(launchTuning.reboundWindow))
   impulseBody(world, pilot.id, { vector: vec(0, 0, 10), strong: false, cause: { kind: 'environment' } })
   queueImpulse(world, pilot.id, { ...self, vector: vec(12) })
   resolveSpatialImpulses(world)
@@ -183,9 +188,144 @@ it('accepts a hostile launch in a mixed batch and shares the budget across both 
   expect(world.events.filter(({ event }) => event.type === 'launch')).toHaveLength(1)
 })
 
+it('uses the continuous normalized health curve and clamps its endpoints', () => {
+  for (const [value, expected] of [[240, 1], [180, 1.15], [120, 1.3], [60, 1.45], [0, 1.6], [100, 1.35]]) {
+    expect(healthImpulseMultiplier({ value, max: 240 })).toBeCloseTo(expected, 12)
+  }
+  expect(healthImpulseMultiplier({ value: -10, max: 100 })).toBe(1.6)
+  expect(healthImpulseMultiplier({ value: 120, max: 100 })).toBe(1)
+  expect(healthImpulseMultiplier({ value: 0, max: 0 })).toBe(1)
+})
+
+it('samples post-damage health for each contribution before either delivery path aggregates', () => {
+  const world = arena({ allowsDamage: source => source !== 'ally' })
+  const pilot = spawnPilot(world, vec(0, 3))
+  pilot.vitals.max = pilot.vitals.value = 200
+  pilot.movement.velocity = vec(0, 0, 3)
+  const from = (source: string, vector: Vec3, strong = false) => ({ vector, strong, cause: { kind: 'actor' as const, source } })
+  const damage = (amount: number) => applyDamage(world, { source: 'attacker', target: pilot.id, delivery: 'ability', amount })
+  damage(50)
+  queueImpulse(world, pilot.id, from('attacker', vec(4)))
+  damage(50)
+  impulseBody(world, pilot.id, from('attacker', vec(0, 0, 5)))
+  queueImpulse(world, pilot.id, from('attacker', vec(0, 4)))
+  damage(50)
+  queueImpulse(world, pilot.id, from(pilot.id, vec(-2), true))
+  queueImpulse(world, pilot.id, from('ally', vec(0, 0, 2), true))
+  queueImpulse(world, pilot.id, { vector: vec(0, 0, -1), strong: true, cause: { kind: 'environment' } })
+  resolveSpatialImpulses(world)
+  expect(pilot.movement.velocity).toEqual({ x: expect.closeTo(2.6), y: expect.closeTo(5.2), z: expect.closeTo(10.5) })
+  expect(pilot.defense.recovery.resistUntil).toBe(0)
+  expect(pilot.defense.recovery.reboundUntil).toBeUndefined()
+  expect(world.events.some(({ event }) => event.type === 'launch')).toBe(false)
+})
+
+it.each([[-5.2, 0], [-5.2, 8], [-10, 0]])('rejects recovery when the hostile contribution cancels or opposes the resultant (self x: %s, z: %s)', (selfX, selfZ) => {
+  const world = arena()
+  const pilot = spawnPilot(world, vec(0, 3))
+  pilot.movement.velocity = vec()
+  pilot.vitals.value = 50
+  queueImpulse(world, pilot.id, { vector: vec(4), strong: true, cause: { kind: 'actor', source: 'opponent' } })
+  queueImpulse(world, pilot.id, { vector: vec(selfX, 0, selfZ), strong: false,
+    cause: { kind: 'actor', source: pilot.id } })
+  resolveSpatialImpulses(world)
+  expect(pilot.defense.recovery.resistUntil).toBe(0)
+  expect(pilot.movement.velocity.x).toBeCloseTo(selfX + 5.2)
+  expect(pilot.movement.velocity.z).toBeCloseTo(selfZ)
+})
+
+it('keeps steering, resistance and rebound independent across replay and life changes', () => {
+  const world = arena()
+  const pilot = spawnPilot(world, vec(0, 3))
+  const from = { vector: vec(5), strong: true, cause: { kind: 'actor', source: 'opponent' } } as const
+  world.tick = 1
+  pilot.vitals.value = 50
+  pilot.movement.velocity = vec(2)
+  impulseBody(world, pilot.id, from)
+  const initial = snapshotPilot(pilot)
+  expect(pilot.movement.velocity.x).toBeCloseTo(8.5)
+  expect(initial.defense.recovery).toMatchObject({
+    until: 1 + ticks(launchTuning.recovery), resistUntil: 1 + ticks(launchTuning.resistance),
+    reboundUntil: 1 + ticks(launchTuning.reboundWindow),
+  })
+  const replay = arena({ prediction: true })
+  const copy = spawnPilot(replay, vec(0, 3))
+  restorePilot(copy, JSON.parse(JSON.stringify(initial)))
+  for (const target of [pilot, copy]) {
+    target.world.tick = initial.defense.recovery.until
+    impulseBody(target.world, target.id, from)
+    expect(target.movement.velocity.x).toBeCloseTo(8.5 + 6.5 * launchTuning.repeatedScale)
+    expect(target.defense.recovery).toMatchObject({
+      until: initial.defense.recovery.until,
+      resistUntil: initial.defense.recovery.resistUntil,
+      reboundUntil: initial.defense.recovery.reboundUntil,
+    })
+  }
+  expect(snapshotPilot(copy)).toEqual(snapshotPilot(pilot))
+  restorePilot(copy, { ...initial, defense: { ...initial.defense, recovery: freshRecovery() } })
+  expect(copy.defense.recovery).toEqual(freshRecovery())
+
+  for (const reset of [resetForPhase, respawn, () => setRole(pilot, 'mech'),
+    () => applyDamage(world, { source: 'opponent', target: pilot.id, delivery: 'weapon', amount: 100 })]) {
+    setRole(pilot, 'pilot')
+    pilot.life.spawnProtectedUntil = 0
+    world.tick += ticks(launchTuning.resistance)
+    impulseBody(world, pilot.id, from)
+    expect(pilot.defense.recovery.reboundUntil).toBeGreaterThan(world.tick)
+    reset(pilot)
+    expect(pilot.defense.recovery).toEqual(freshRecovery())
+  }
+  impulseBody(world, pilot.id, from)
+  expect(pilot.defense.recovery.reboundUntil).toBeUndefined()
+  expect(pilot.defense.recovery.until).toBe(0)
+})
+
+it('preserves self-explosion response and Titan impulse at low health', () => {
+  for (const health of [50, 100]) {
+    const world = arena()
+    const pilot = spawnPilot(world, vec(0, 3))
+    pilot.vitals.value = health
+    pilot.movement.velocity = vec()
+    detonate(world, pilot.id, { kind: 'actor', source: pilot.id }, vec(-2, chestPoint(pilot.movement).y), {
+      radius: 6, damage: 10, selfScale: 0.5, impulse: 8, strongThreshold: 0, terrainStress: 0, cue: 'launcher',
+    })
+    expect(pilot.vitals.value).toBeLessThan(health)
+    expect(pilot.movement.velocity.x).toBeCloseTo(8)
+    expect(pilot.defense.recovery.resistUntil).toBe(0)
+
+    setRole(pilot, 'mech')
+    pilot.movement.velocity = vec()
+    impulseBody(world, pilot.id, { vector: vec(14), strong: true, cause: { kind: 'actor', source: 'opponent' } })
+    expect(pilot.movement.velocity.x).toBeCloseTo(14 / pilot.movement.tuning.mass)
+    expect(pilot.defense.recovery.resistUntil).toBeGreaterThan(world.tick)
+    expect(pilot.defense.recovery.reboundUntil).toBeUndefined()
+  }
+})
+
+it('keeps continuous fields independent of health and respects spawn protection', () => {
+  const healthy = run(100)
+  expect(healthy.z).toBeLessThan(0)
+  expect(run(20)).toEqual(healthy)
+
+  function run(health: number) {
+    const world = arena()
+    const target = spawnPilot(world, vec(0, 3))
+    const source = spawnPilot(world, vec(0, 3, -4), { id: 'source' })
+    target.vitals.value = health
+    target.life.spawnProtectedUntil = 3
+    spawnForceField(world, source.id, chestPoint(source.movement), 60, pilotAbilities.gravity)
+    stepPilot(target, idle)
+    expect(target.movement.velocity.z).toBe(0)
+    for (let tick = 0; tick < 3; tick++) stepPilot(target, idle)
+    expect(target.defense.recovery).toEqual(freshRecovery())
+    return target.movement.velocity
+  }
+})
+
 it.each([true, false])('uses the current reflection credit for a flight with no damage (credited: %s)', credited => {
   const world = arena()
   const thrower = spawnPilot(world, vec(0, 2), { id: 'thrower' })
+  thrower.vitals.value = 50
   testBody(world, 'reflector', vec(0, 3, -3))
   world.entities.set('reflector', reflectSurface, { direction: vec(0, 0, 1), radius: 2, cue: 'mirror' })
   world.entities.set('reflector', lifetime, { until: 6 })
@@ -196,8 +336,33 @@ it.each([true, false])('uses the current reflection credit for a flight with no 
   for (let tick = 0; tick < 3; tick++) stepCombat(world, [])
   expect(world.entities.get(shot, flight)?.reflections).toBe(1)
   expect(thrower.movement.velocity.z).toBeGreaterThan(0)
-  expect(thrower.vitals.value).toBe(thrower.vitals.max)
+  expect(thrower.vitals.value).toBe(50)
+  expect(thrower.defense.recovery.impulseUsed).toBeCloseTo(credited ? 20.8 : 16)
   expect(world.events.some(({ event }) => event.type === 'launch')).toBe(credited)
+})
+
+it('replays a remote launch flight against props while the server resolves character recovery', () => {
+  const server = arena({ authoritative: true })
+  const client = arena({ prediction: true })
+  const pilot = spawnPilot(server, vec(0, 2), { id: 'local' })
+  const predicted = spawnPilot(client, vec(0, 2), { id: 'local' })
+  const remote = spawnPilot(server, vec(10, 2), { id: 'remote' })
+  pilot.vitals.value = 50
+  restorePilot(predicted, snapshotPilot(pilot))
+  const prop = testBody(server, 'prop', vec(0, 3, 0.7))
+  server.entities.set('prop', contactSphere, { radius: 0.2 })
+  spawnFlight(server, 'remote shot', vec(0, 3, 2), forward, {
+    radius: 0.3, speed: 120, launch: { strength: 10, lift: 0.35 },
+  }, { kind: 'launcher' }, { origin: remote.id, credit: remote.id })
+  restoreCombatEntities(client, snapshotCombatEntities(server), predicted.id)
+  stepCombat(server, [])
+  stepCombat(client, [])
+  expect(prop.velocity.z).toBeLessThan(0)
+  expect(client.entities.get('prop', motion)?.velocity).toEqual(prop.velocity)
+  expect(pilot.defense.recovery.impulseUsed).toBeCloseTo(13)
+  expect(predicted.defense.recovery).toEqual(freshRecovery())
+  restorePilot(predicted, snapshotPilot(pilot))
+  expect(predicted.defense.recovery).toEqual(pilot.defense.recovery)
 })
 
 it('reflects a bouncing ball, preserving its network identity and lifecycle owner', () => {

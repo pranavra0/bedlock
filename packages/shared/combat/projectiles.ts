@@ -266,6 +266,8 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
     const previous = contacts.struck
     contacts.struck = []
     for (const hit of bodyHits) {
+      if (world.prediction && remote && cause.kind === 'actor'
+        && entities.get(hit.id, motionController) === 'character') continue
       if (previous.includes(hit.id)) {
         contacts.struck.push(hit.id)
         continue

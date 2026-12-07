@@ -15,7 +15,7 @@ import { swordTuning } from '../../content/weapons/pilot'
 import { scale, unit, flat, length, plus, vec, type Vec3, minus } from '../movement/math'
 import { cut } from '../physics/stage'
 import { propulsionScale, recovering } from './reaction'
-import { launchTuning } from './recovery'
+import { launchTuning } from '../../content/combat/pilot'
 import { applyDamage } from './damage'
 import { meteorDamage } from './abilities'
 import { resolveAbilities } from './casting'
@@ -97,7 +97,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   }
   const plungeFacing = m.rocket.plungeFacing ?? facing
   const before = m.position
-  const rebound = entity.experimentalCombat && entity.defense.recovery.canRebound && entity.world.tick < entity.defense.recovery.resistUntil
+  const rebound = entity.experimentalCombat && entity.world.tick < (entity.defense.recovery.reboundUntil ?? 0)
   const tether = grappleImpulse(entity)
   const field = takeForce(entity.world, entity.id, launchTuning.maximumImpulse)
   const impulse = tether && field ? plus(tether, field) : tether ?? field
@@ -112,7 +112,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
     }
   }
   if (m.wallRebound) {
-    entity.defense.recovery.canRebound = false
+    delete entity.defense.recovery.reboundUntil
     emitCombat(entity, { type: 'rebound', point: chestPoint(entity.movement), direction: m.wallRebound })
   }
   if (m.position.y < fallDeathY) {

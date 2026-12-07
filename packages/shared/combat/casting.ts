@@ -10,7 +10,7 @@ import { practiceEasyCastTargets } from './practice'
 import type { Dummy } from './practice-targets'
 import { chestPoint, aimPose, directionOf, facingOf, type AimInput, validateAim } from './aim'
 import { clamp, isDead, seconds, ticks } from './rules'
-import { type Pilot, otherPilots } from './combatant'
+import { type Pilot, interruptSword, otherPilots } from './combatant'
 import {
   type LandingPreview,
   type EasyCastTarget,
@@ -25,11 +25,12 @@ import { plus, scale, type Vec3, length, minus, dot, unit, reject, vec, flat } f
 import { pilotAbilities, type EquippableAbility, isAbilitySlot, isEquippableAbility } from '../../content/abilities/pilot'
 import type { CombatInput } from './combat-input'
 import { traceShot, combatTargets, areaTargetPoint, canAffect, strikeOrigin, sphereShape } from './hitboxes'
-import { knockdownAvailableAt } from './reaction'
+import { isHostileImpulse, knockdownAvailableAt } from './reaction'
 import { projectileWall, launchFlight } from './projectiles'
 import { forecastBallistic } from './trajectory'
 import { attacksBlocked, showingHeavyWindup } from './weapons'
-import { launchTuning, acceptLaunch } from './recovery'
+import { beginRecovery } from './recovery'
+import { launchTuning } from '../../content/combat/pilot'
 import { applyDamage } from './damage'
 import { releaseGrapple } from './grapple'
 import { aimTarget, loadout, operatorMotor, practiceMotor, type ImpulseCause } from './components'
@@ -356,7 +357,9 @@ function advanceKnockdown(target: Pilot | Dummy, source: Pilot | undefined, mark
     return
   }
   const point = strikeOrigin(target)
+  const cause = { kind: 'actor', source: mark.source } as const
   const invalid = isDead(source.vitals) || source.life.revision !== mark.revision || isDead(target.vitals)
+    || target.kind === 'pilot' && !isHostileImpulse(target, cause)
   const exposed = !invalid && hasClearPath(terrain, chestPoint(source.movement), point)
   if (exposed) mark.hiddenSince = undefined
   else if (!invalid) mark.hiddenSince ??= tick
@@ -366,7 +369,6 @@ function advanceKnockdown(target: Pilot | Dummy, source: Pilot | undefined, mark
   } else if (tick >= mark.at) {
     entities.remove(target.id, descentMark)
     source.abilities.stats.hits++
-    const cause: ImpulseCause = { kind: 'actor', source: mark.source }
     if (target.kind === 'pilot') applyKnockdown(target, cause)
     else {
       entities.set(target.id, forcedDescent, { until: tick + ticks(launchTuning.resistance) })
@@ -385,10 +387,9 @@ function applyKnockdown(entity: Pilot, cause: ImpulseCause) {
   const resistance = entity.movement.tuning.propulsionResistance
   const grounded = entity.movement.grounded
   const duration = grounded ? knockdown.groundDuration : knockdown.duration
-  const accepted = acceptLaunch(entity.defense.recovery, entity.world.tick, duration, launchTuning.resistance + resistance * 1.7)
+  const accepted = beginRecovery(entity.defense.recovery, entity.world.tick, duration, launchTuning.resistance + resistance * 1.7)
   if (accepted) {
     releaseGrapple(entity)
-    entity.defense.recovery.canRebound = false
     const { entities } = entity.world
     if (entities.get(entity.id, directionalCharge) || entities.get(entity.id, landingAttack)) {
       cancelActionMotion(entity)
@@ -400,8 +401,7 @@ function applyKnockdown(entity: Pilot, cause: ImpulseCause) {
     entity.movement.velocity = { ...scale(flat(velocity), 0.22 + resistance * 0.78), y: Math.min(velocity.y, 0) }
     if (entity.role === 'pilot') {
       entity.defense.attackLockUntil = Math.max(entity.defense.attackLockUntil, entity.defense.recovery.until)
-      entity.swordControl.meleeSince = 0
-      entity.swordControl.swordSwing = undefined
+      interruptSword(entity)
     }
   }
   if (!grounded) impulseBody(entity.world, entity.id, {

@@ -152,6 +152,7 @@ export function setRole(entity: Pilot, role: 'pilot' | 'mech') {
     entities.remove(id, swordControl)
     entities.remove(id, weaponControl)
     clearBufferedInput(entity)
+    entity.defense.recovery = freshRecovery()
     installTitanActions(entity)
   } else {
     clearAbilityEffects(entity)
@@ -173,6 +174,13 @@ export function clearBufferedInput(entity: Pilot) {
   entity.swordControl.meleeSince = entity.swordControl.meleeBufferedUntil = entity.weaponControl.fireBufferedUntil = 0
   entity.swordControl.meleeConsumed = false
   entity.swordControl.swordSwing = undefined
+}
+
+export function interruptSword({ swordControl }: Pilot) {
+  if (swordControl.meleeSince) swordControl.meleeConsumed = true
+  if (swordControl.meleeSince || swordControl.swordSwing) swordControl.meleeBufferedUntil = 0
+  swordControl.meleeSince = 0
+  swordControl.swordSwing = undefined
 }
 
 export function respawn(entity: Pilot) {
