@@ -7,11 +7,13 @@ import { chestPoint, aimPose, directionOf } from './aim'
 import { isDead, ticks, seconds, clamp, combatTuning as t } from './rules'
 import { launchFlight } from './projectiles'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { interruptSword, type Pilot } from './combatant'
+import { interruptSword, type Pilot, type SwordSwing } from './combatant'
 import { combatTargets, traceShot, sweepTarget, canAffect, strikeOrigin, targetPosition, type CombatTarget } from './hitboxes'
 import { unit, vec, plus, scale, minus, length, dot, type Vec3, flat } from '../movement/math'
 import { applyDamage } from './damage'
-import { swordTuning, pilotWeapons, type SecondaryWeapon } from '../../content/weapons/pilot'
+import { swordMomentum, swordTuning, pilotWeapons, type SecondaryWeapon } from '../../content/weapons/pilot'
+import { swordBrake } from '../movement/locomotion'
+import type { MovementMotor } from '../movement/motor'
 import { activeSlot, loadedSlot, type PilotCombatState, switchSlot, droneMuzzle } from './pilot'
 import { parryTuning } from './recovery'
 import { guarding } from './reaction'
@@ -122,6 +124,23 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
   const { yaw, pitch } = entity.look.aim
   entity.swordControl.swordSwing = { start, direction: directionOf(yaw, clamp(pitch, -verticalLimit, verticalLimit)), struck: [],
     ...(heavy && { heavy }) }
+}
+
+export function swordLunge(swing: SwordSwing, motor: MovementMotor, now: number) {
+  const elapsed = now - swing.start
+  if (elapsed < 0) return
+  const { heavy } = swing
+  const direction = heavy && !motor.grounded ? swing.direction : unit(flat(swing.direction))
+  if (elapsed === 0 && swing.momentum === undefined) {
+    const approach = Math.max(0, dot(motor.velocity, direction))
+    const { minimumSpeed, fullBonusSpeed } = swordMomentum
+    swing.momentum = clamp((approach - minimumSpeed) / (fullBonusSpeed - minimumSpeed), 0, 1)
+    if (!heavy) swordBrake(motor)
+  }
+  if (elapsed >= (heavy ? swordTuning.heavyLungeTicks : swordTuning.lungeTicks)) return
+  const { lungeBonus } = heavy ? swordMomentum.heavy : swordMomentum.light
+  const distance = (heavy ? swordTuning.heavyLunge : swordTuning.lunge) * (motor.grounded || heavy ? 1 : 0.72)
+  return scale(direction, distance * (1 + (swing.momentum ?? 0) * lungeBonus))
 }
 
 export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: PilotCombatState) {
@@ -235,8 +254,10 @@ export function resolveMelee({ entity, swing, origin, contacts }: NonNullable<Re
     }
     const away = swing.heavy ? swing.direction : unit(flat(minus(strikeOrigin(target), origin)))
     const launch = unit(plus(away, vec(0, swing.heavy ? 0.66 : 0.17)))
+    const { impulseBonus } = swing.heavy ? swordMomentum.heavy : swordMomentum.light
+    const push = (swing.heavy ? swordTuning.heavyPush : swordTuning.lightPush) * (1 + (swing.momentum ?? 0) * impulseBonus)
     impulseBody(entity.world, target.id, {
-      vector: scale(launch, swing.heavy ? swordTuning.heavyPush : swordTuning.lightPush),
+      vector: scale(launch, push),
       strong: Boolean(swing.heavy), cause: { kind: 'actor', source: entity.id },
     })
   }

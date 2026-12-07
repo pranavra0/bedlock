@@ -4,7 +4,7 @@ import { arcPath, clearFlights } from './flight-components'
 import { flightViews, launchFlight } from './projectiles'
 import { restoreCombatEntities, snapshotCombatEntities } from './entity-snapshot'
 import { grappleControl, loadout, operatorMotor } from './components'
-import { disposeCombatWorld, createCombatWorld, spawnPilot, stepCombat } from './world'
+import { disposeCombatWorld, createCombatWorld, spawnPilot, stepCombat, stepPilot } from './world'
 import { impulseMovement, resetMovement } from '../movement/motor'
 import { abilityRemaining, equipAbility, solveCast } from './casting'
 import { grappleRemaining, solveGrapple } from './grapple'
@@ -14,7 +14,7 @@ import { ammoRemaining, currentWeapon, setSecondary } from './weapons'
 import { resetForPhase, setRole, type Pilot } from './combatant'
 import { environmentDamage } from './damage'
 import { knockedDown, propulsionScale, recovering } from './reaction'
-import { restorePilot, snapshotPilot } from './combat-snapshot'
+import { pilotSnapshotView, restorePilot, snapshotPilot } from './combat-snapshot'
 import { resetRange, setPracticeAbility, setPracticeAbilityCooldowns } from './practice'
 import type { ArenaInput } from './combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
@@ -24,7 +24,7 @@ import { dot, flat, length, minus, plus, reject, scale, unit, vec, type Vec3 } f
 import { addStageCollider, removeStageCollider, stageSurface, type StageBox } from '../physics/stage'
 import { ticks } from './rules'
 import { TICK } from '../movement/tuning'
-import { swordTuning } from '../../content/weapons/pilot'
+import { swordMomentum, swordTuning } from '../../content/weapons/pilot'
 import { parryTuning } from './recovery'
 
 const arenas: Pilot[] = []
@@ -900,6 +900,71 @@ it('commits an unobstructed aerial heavy lunge over the same distance as on the 
   step({ ground: hold, air: hold }, ticks(swordTuning.heavyWindup) + 17)
   expect(ground.movement.position.z).toBeCloseTo(-8.1, 1)
   expect(air.movement.position.z).toBeCloseTo(ground.movement.position.z, 1)
+})
+
+it.each([
+  ['stationary', vec(), 0],
+  ['sideways', vec(24), 0],
+  ['backwards', vec(0, 0, 24), 0],
+  ['at threshold', vec(0, 0, -4), 0],
+  ['partway to cap', vec(0, 0, -14), 0.5],
+  ['at cap', vec(0, 0, -24), 1],
+  ['above cap', vec(0, 0, -30), 1],
+] as const)('scales light lunge displacement with %s approach before braking', (_, velocity, momentum) => {
+  const { make, step } = stage()
+  const pilot = make('pilot', vec(0, 10))
+  step({ pilot: { combat: { meleePressed: true }, aim: { pitch: 0.5 } } })
+  step({}, ticks(swordTuning.lightWindup) - 1)
+  expect(pilot.swordControl.swordSwing?.momentum).toBeUndefined()
+  const before = pilot.movement.position
+  pilot.movement.velocity = velocity
+  step()
+  expect(pilot.swordControl.swordSwing?.momentum).toBeCloseTo(momentum)
+  expect(pilot.movement.velocity.z).toBeCloseTo(velocity.z * pilot.movement.tuning.rocket.swordBrake)
+  expect(before.z - pilot.movement.position.z + pilot.movement.velocity.z * TICK)
+    .toBeCloseTo(swordTuning.lunge * 0.72 * (1 + momentum * swordMomentum.light.lungeBonus))
+})
+
+it('captures grapple release speed at heavy activation and replays the lunge across snapshots', () => {
+  const anchor: StageBox = { center: vec(0, 10, -32), size: vec(20, 18, 1), tone: 'wall' }
+  const live = stage([floor, anchor])
+  const pilot = live.make('pilot', vec(0, 10))
+  const copy = spawnPilot(createCombatWorld([floor, anchor], { prediction: true }), pilot.spawn.position, { id: pilot.id })
+  arenas.push(copy)
+  const hold = { combat: { melee: true, grappleHeld: true } }
+  live.step({ pilot: { combat: { ...hold.combat, meleePressed: true, grapplePressed: true } } })
+  live.step({ pilot: hold }, ticks(swordTuning.heavyWindup) - 1)
+  expect(tetherOf(pilot)).toBeDefined()
+  expect(pilot.swordControl.swordSwing).toBeUndefined()
+  restorePilot(copy, JSON.parse(JSON.stringify(pilotSnapshotView(pilot))))
+
+  const pitch = 0.3
+  const direction = vec(0, Math.sin(pitch), -Math.cos(pitch))
+  const velocity = pilot.movement.velocity
+  const expected = (dot(direction, velocity) - swordMomentum.minimumSpeed)
+    / (swordMomentum.fullBonusSpeed - swordMomentum.minimumSpeed)
+  expect(expected).toBeGreaterThan(0)
+  expect(expected).toBeLessThan(1)
+  const release = { aim: { ...idle.aim, pitch }, movement: { ...idle.movement, boost: true },
+    combat: { ...idle.combat, melee: true, grappleReleased: true } }
+  const before = pilot.movement.position
+  stepPilot(pilot, release)
+  stepPilot(copy, release)
+  expect(tetherOf(pilot)).toBeUndefined()
+  expect(pilot.movement.rocket.boosting).toBe(true)
+  expect(pilot.swordControl.swordSwing?.momentum).toBeCloseTo(expected)
+  const lunge = minus(minus(pilot.movement.position, before), scale(pilot.movement.velocity, TICK))
+  expect(dot(lunge, direction)).toBeCloseTo(swordTuning.heavyLunge * (1 + expected * swordMomentum.heavy.lungeBonus))
+  expect(snapshotPilot(copy)).toEqual(snapshotPilot(pilot))
+
+  restorePilot(copy, JSON.parse(JSON.stringify(pilotSnapshotView(pilot))))
+  const turn = { ...idle, aim: { ...idle.aim, yaw: 1 } }
+  for (let i = 1; i < swordTuning.heavyLungeTicks; i++) {
+    stepPilot(pilot, turn)
+    stepPilot(copy, turn)
+    expect(pilot.swordControl.swordSwing?.momentum).toBeCloseTo(expected)
+    expect(snapshotPilot(copy)).toEqual(snapshotPilot(pilot))
+  }
 })
 
 it('allows one experimental rebound during a launch and keeps the pilot steerable at exit', () => {

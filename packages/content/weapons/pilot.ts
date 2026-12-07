@@ -51,5 +51,16 @@ export const swordTuning = {
   lightPush: 4, heavyPush: 14,
 }
 
+// Provisional approach-speed bonuses for the pilot sword.
+export const swordMomentum = {
+  minimumSpeed: 4, fullBonusSpeed: 24,
+  light: { lungeBonus: 0.25, impulseBonus: 0.35 },
+  heavy: { lungeBonus: 0.40, impulseBonus: 0.50 },
+}
+const momentumSpeedRange = swordMomentum.fullBonusSpeed - swordMomentum.minimumSpeed
+if (!Number.isFinite(momentumSpeedRange) || momentumSpeedRange <= 0) {
+  throw new RangeError('Sword full bonus speed must exceed minimum approach speed by a finite amount')
+}
+
 export const isSecondaryWeapon = (weapon: unknown): weapon is SecondaryWeapon =>
   secondaryWeapons.some(candidate => candidate === weapon)

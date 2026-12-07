@@ -32,6 +32,7 @@ export interface SwordSwing {
   direction: Vec3
   struck: string[]
   heavy?: boolean
+  momentum?: number
 }
 
 export interface LookState {
