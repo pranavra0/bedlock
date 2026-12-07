@@ -9,6 +9,7 @@ export const castModes = ['release', 'instant', 'toggle'] as const
 export type CastMode = typeof castModes[number]
 type CastEdge = Pick<CombatInput, 'castCard' | 'cardId' | 'abilityTarget' | 'abilityAim'>
 
+export const shiftHoldThresholdMs = 180
 export const castKey = 'KeyG'
 const equipmentKeys = Array.from({ length: 10 }, (_, index) => 'Digit' + index)
 const grappleCode = 'KeyT'
@@ -20,7 +21,6 @@ const movementKeys = new Set([
 export const meleeCode = 'KeyQ'
 const defaultParryCode = 'KeyF'
 const defaultCancelCode = 'KeyX'
-const defaultDashCode = 'KeyB'
 type Binding = 'parryCode' | 'cancelCode' | 'dashCode'
 const fixedKeys = new Set([...movementKeys, ...shortcutKeys, 'KeyR', meleeCode, 'KeyG', 'KeyC', 'KeyH'])
 
@@ -41,15 +41,18 @@ export class Input {
   private readonly edges = new Set<string>()
   private jump = false
   private boostPressed = false
+  private shiftStartedAt?: number
+  private shiftThrustersEngaged = false
+  private dashPressed = false
   private fireHeld = false
   parryCode = defaultParryCode
   cancelCode = defaultCancelCode
-  dashCode = defaultDashCode
+  dashCode?: string
   castMode: CastMode = 'release'
   private castEdge?: CastEdge
   private selectCardId?: number
   private binding?: Binding
-  private onBinding?: (code: string) => void
+  private onBinding?: (code: string | undefined) => void
   private castContext?: string
   private grappleReleased = false
   pending?: { id: number; ability: EquippableAbility; mode: CastMode }
@@ -102,7 +105,10 @@ export class Input {
       if (this.binding) {
         event.preventDefault()
         const binding = this.binding
-        if (event.code === 'Escape') this.onBinding?.(this[binding])
+        if (event.code === 'Escape' && binding === 'dashCode') {
+          this.dashCode = undefined
+          this.onBinding?.(undefined)
+        } else if (event.code === 'Escape') this.onBinding?.(this[binding])
         else {
           const bindings: Binding[] = ['parryCode', 'cancelCode', 'dashCode']
           if (!isBindableLetter(event.code) || bindings.some(action => action !== binding && this[action] === event.code)) return
@@ -116,10 +122,14 @@ export class Input {
       if (event.code === 'Escape') document.exitPointerLock()
       if (movementKeys.has(event.code) || shortcutKeys.has(event.code) || event.code === this.dashCode) event.preventDefault()
       if (event.repeat) return
-      if (event.code === this.dashCode && this.keys.has(event.code)) return
+      if (this.dashCode && event.code === this.dashCode && this.keys.has(event.code)) return
       if (event.code === grappleCode) this.beforeAbility()
       if ((event.code === 'ShiftLeft' || event.code === 'ShiftRight')
-        && !this.keys.has('ShiftLeft') && !this.keys.has('ShiftRight')) this.boostPressed = true
+        && !this.keys.has('ShiftLeft') && !this.keys.has('ShiftRight')) {
+        this.shiftStartedAt = performance.now()
+        this.shiftThrustersEngaged = false
+        this.boostPressed = true
+      }
       if (isControl(event.code) && !this.keys.has('ControlLeft') && !this.keys.has('ControlRight')) this.edges.add('Slam')
       this.keys.add(event.code)
       this.edges.add(event.code)
@@ -133,7 +143,14 @@ export class Input {
     })
     window.addEventListener('keyup', (event) => {
       if (event.code === grappleCode) this.clearGrapple()
-      this.keys.delete(event.code)
+      const shiftKey = event.code === 'ShiftLeft' || event.code === 'ShiftRight'
+      const wasDown = this.keys.delete(event.code)
+      if (shiftKey && wasDown && !this.keys.has('ShiftLeft') && !this.keys.has('ShiftRight')) {
+        const heldFor = performance.now() - (this.shiftStartedAt ?? performance.now())
+        if (!this.shiftThrustersEngaged && heldFor < shiftHoldThresholdMs) this.dashPressed = true
+        this.shiftStartedAt = undefined
+        this.shiftThrustersEngaged = false
+      }
       if (event.code === castKey) this.beforeAbility()
       const pending = this.pending
       if (this.locked && pending?.mode === 'release' && event.code === castKey) this.commit(pending)
@@ -191,10 +208,10 @@ export class Input {
     this.cancelCode = this.parryCode === defaultCancelCode ? defaultParryCode : defaultCancelCode
     if (isBindableLetter(cancel) && cancel !== this.parryCode) this.cancelCode = cancel
     const available = (code: unknown): code is string => isBindableLetter(code) && code !== this.parryCode && code !== this.cancelCode
-    this.dashCode = available(dash) ? dash : [defaultDashCode, 'KeyN', 'KeyJ'].find(available)!
+    this.dashCode = available(dash) ? dash : undefined
   }
 
-  bind(action: Binding, done: (code: string) => void) {
+  bind(action: Binding, done: (code: string | undefined) => void) {
     this.binding = action
     this.onBinding = done
   }
@@ -223,13 +240,14 @@ export class Input {
       cardId: selected || undefined,
       selectCard: this.selectCardId,
       parryPressed: this.edges.has(this.parryCode),
-      dashPressed: this.edges.has(this.dashCode),
+      dashPressed: this.dashPressed || Boolean(this.dashCode && this.edges.has(this.dashCode)),
       grapplePressed: this.edges.has(grappleCode),
       grappleHeld: this.grappleHeld,
       grappleReleased: this.grappleReleased,
       ...(this.selectCardId === undefined && this.castEdge),
     }
     this.edges.clear()
+    this.dashPressed = false
     this.castEdge = undefined
     this.selectCardId = undefined
     this.grappleReleased = false
@@ -245,12 +263,16 @@ export class Input {
     const right = vec(Math.cos(this.yaw), 0, -Math.sin(this.yaw))
     const ahead = Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS'))
     const across = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA'))
+    const shiftHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
+    const boost = shiftHeld && this.shiftStartedAt !== undefined
+      && performance.now() - this.shiftStartedAt >= shiftHoldThresholdMs
+    if (boost) this.shiftThrustersEngaged = true
     const input = {
       facing,
       wish: unit(plus(scale(facing, ahead), scale(right, across))),
       jump: this.jump,
       jumpHeld: this.keys.has('Space'),
-      boost: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
+      boost,
       boostPressed: this.boostPressed,
       crouch: this.keys.has('ControlLeft') || this.keys.has('ControlRight'),
     }
@@ -264,6 +286,9 @@ export class Input {
     this.clearGrapple()
     this.keys.clear()
     this.jump = this.boostPressed = false
+    this.shiftStartedAt = undefined
+    this.shiftThrustersEngaged = false
+    this.dashPressed = false
     this.fireHeld = this.aiming = false
     this.edges.clear()
     this.castEdge = undefined

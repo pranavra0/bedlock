@@ -94,7 +94,7 @@ Compared 480 practice ticks and 720 seeded match ticks with `af05334`. With bonu
 
 ## Pilot dash, pursuit and recovery inputs
 
-Press B for a short dash and hold Shift for sustained jet thrust. B can be rebound in Input settings. Existing custom parry and ability-cancel bindings keep their keys. WASD supplies the camera-relative dash heading. Forward and backward lean with pitch in flight, strafe stays lateral, and diagonals normalize. A press from rest follows camera aim. Grounded headings follow the terrain tangent.
+Tap Shift to dash, or hold it for 120 ms to engage sustained jet thrust; releasing after thrust engages does not dash. The threshold is configured by `shiftHoldThresholdMs` in `apps/client/input.ts`. An optional dedicated dash bind can be assigned in Input settings and is unbound by default. Existing custom parry and ability-cancel bindings keep their keys. WASD supplies the camera-relative dash heading. Forward and backward lean with pitch in flight, strafe stays lateral, and diagonals normalize. A press from rest follows camera aim. Grounded headings follow the terrain tangent.
 
 The living pilot spends dash fuel before the jet checks its own per-tick cost. The motor applies the burst after ordinary acceleration and steering, then applies tether and field forces, gravity, the speed cap and terrain collision. The burst retains lateral velocity and reduces velocity aimed against the dash. An active Wrong Way blocks the pilot dash, and a pilot burst takes priority if both are requested on the same tick. Pilot dash readiness is independent of the practice equipment cooldown toggle.
 
@@ -104,7 +104,7 @@ An accepted heavy sword hit on an opposing combatant or practice target and a su
 
 The provisional values are in `packages/content/combat/pilot.ts`. Normal dash adds 18 units/s for 15% of base fuel capacity. Pursuit adds 32 units/s for 7% and can bypass the nine-tick normal rearm once. Both retain 25% of opposing speed and use the existing 55-unit/s momentum cap. The profile also contains the seven-tick press buffer and 24-tick pursuit window.
 
-During hostile steering recovery, a fresh directional Shift press spends 8% of base fuel and restores steering that tick. A held jet can apply thrust on the following tick. Emergency recovery leaves launch resistance, attack lock and rebound permission intact. Forced descent, plunge, mantle, Wrong Way and heavy or parry movement commitments still prevent this spend.
+During hostile steering recovery, a fresh directional Shift press spends 8% of base fuel and restores steering that tick. Once the hold threshold is reached, the jet can apply thrust. Emergency recovery leaves launch resistance, attack lock and rebound permission intact. Forced descent, plunge, mantle, Wrong Way and heavy or parry movement commitments still prevent this spend.
 
 During the pilot launch window, a fresh Space press arms the next nine movement steps, including the press tick. The press is routed to rebound and its hold cannot turn into a mantle after expiration or consumption. A wall qualifies at `abs(normal.y) < 0.25` with inward speed strictly above 11. The motor carries 80% of tangential velocity and returns 82% of inward velocity outward, capped at 16. One qualifying collision consumes the launch right and emits the rebound cue.
 
