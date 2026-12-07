@@ -2,6 +2,7 @@ import { chargeOf, markOf, tetherOf } from '../../packages/shared/combat/effects
 import { isDead, seconds } from '../../packages/shared/combat/rules'
 import { abilityRemaining } from '../../packages/shared/combat/casting'
 import { grappleRemaining } from '../../packages/shared/combat/grapple'
+import { dashState } from '../../packages/shared/combat/recovery'
 import { ammoRemaining, currentWeapon, hasSlideAmmo, reloadRemaining, showingHeavyWindup, weaponSpread } from '../../packages/shared/combat/weapons'
 import { guarding, recovering } from '../../packages/shared/combat/reaction'
 import { hasClearPath } from '../../packages/shared/physics/stage'
@@ -63,6 +64,8 @@ export class Hud {
   private readonly abilityHud = element('ability-hud')
   private readonly grapple = element('grapple-action')
   private readonly grappleStatus = element('grapple-status')
+  private readonly dash = element('dash-action')
+  private readonly dashStatus = element('dash-status')
   private readonly pickup = element('ability-pickup')
   private readonly easyCast = element('easy-cast-prompt')
   private readonly easyCastKey = element('easy-cast-key')
@@ -314,6 +317,10 @@ export class Hud {
     text(element('stats-kills'), String(a.life.kills))
     text(element('stats-deaths'), String(a.life.deaths))
     const grappleCooldown = grappleRemaining(a)
+    const pursuit = dashState(a)?.pursuit
+    const pursuitRemaining = pursuit ? seconds(pursuit.expiresAt - a.world.tick - 1) : 0
+    this.dash.classList.toggle('empowered', pursuitRemaining > 0)
+    text(this.dashStatus, pursuitRemaining > 0 ? `Pursuit · ${(Math.ceil(pursuitRemaining * 10) / 10).toFixed(1)}s` : '')
     this.grapple.classList.toggle('attached', grappleAttached)
     this.grapple.classList.toggle('cooling', !grappleAttached && grappleCooldown > 0)
     text(this.grappleStatus, grappleAttached ? 'Latched' : grappleCooldown > 0 ? (Math.ceil(grappleCooldown * 10) / 10).toFixed(1) + 's' : '')

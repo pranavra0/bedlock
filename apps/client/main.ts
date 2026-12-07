@@ -254,6 +254,7 @@ async function start() {
     previous.copy(current)
     skipElapsed = true
     if (!connection || connection.isSolo) clearBufferedInput(arena)
+    if (!locked) connection?.clearSoloDashInput()
     if (locked) {
       if (!forwardKeyLocked) window.addEventListener('beforeunload', confirmLeave)
       entered = true
@@ -412,6 +413,10 @@ async function start() {
       ownView.resetPose()
     }
     if (own && sourceIsSelf && (phase !== 'confirmed' || event.type === 'melee')) ownView.attack(event, arena.role)
+    if (own && event.type === 'dash') {
+      ownView.attack(event, arena.role)
+      if (input.locked && !spectating && !reducedMotion.matches) camera.dash(event.empowered)
+    }
     if (own && phase !== 'predicted' && event.type === 'hit' && event.melee) {
       const heavy = event.heavy || arena.role === 'mech'
       if (heavy) ownView.confirmMelee()
@@ -597,7 +602,7 @@ async function start() {
     snapshot: receive,
     event(event, phase, owner, tick) {
       const played = handleEvent(event, capture ? captureNow : performance.now(), phase, owner, tick)
-      if (played && capture && (phase !== 'predicted' || event.type === 'ability' || event.type === 'melee' || event.type === 'flight')) captureEvents.push(event)
+      if (played && capture && (phase !== 'predicted' || event.type === 'ability' || event.type === 'melee' || event.type === 'flight' || event.type === 'dash')) captureEvents.push(event)
     },
     closed() { exit(true) },
   }
@@ -768,7 +773,7 @@ async function start() {
   const castSettingsKey = 'bedlock-casting'
   try {
     const saved = JSON.parse(localStorage.getItem(castSettingsKey) ?? '{}')
-    input.restoreBindings(saved.parry, saved.cancel)
+    input.restoreBindings(saved.parry, saved.cancel, saved.dash)
     input.castModes.forEach((_, index) => {
       if (castModes.includes(saved.modes?.[index])) input.castModes[index] = saved.modes[index]
     })
@@ -776,18 +781,20 @@ async function start() {
   function saveCasting() {
     try {
       localStorage.setItem(castSettingsKey, JSON.stringify({
-        parry: input.parryCode, cancel: input.cancelCode, modes: input.castModes,
+        parry: input.parryCode, cancel: input.cancelCode, dash: input.dashCode, modes: input.castModes,
       }))
     } catch { /* The bindings still apply to this session. */ }
   }
   for (const [action, control, hint] of [
     ['parryCode', 'bind-parry', 'parry-key'], ['cancelCode', 'bind-cancel', 'cancel-key'],
+    ['dashCode', 'bind-dash', 'dash-key'],
   ] as const) {
     const button = element<HTMLButtonElement>(control)
     const update = (code: string) => {
       text(button, code.slice(3))
       text(element(hint), code.slice(3))
       if (action === 'parryCode') hud.parryKey = code.slice(3)
+      if (action === 'dashCode') text(element('dash-hud-key'), code.slice(3))
     }
     update(input[action])
     button.onclick = () => {
@@ -910,7 +917,7 @@ async function start() {
       const recorded = shot?.input
       const command = recorded ? { ...recorded,
         combat: edge ? recorded.combat : { ...recorded.combat, abilitySlot: undefined, meleePressed: false,
-          parryPressed: false, chargePressed: false, slamPressed: false, overdrivePressed: false, reload: false, switchWeapon: false, grapplePressed: false, grappleReleased: false },
+          parryPressed: false, dashPressed: false, chargePressed: false, slamPressed: false, overdrivePressed: false, reload: false, switchWeapon: false, grapplePressed: false, grappleReleased: false },
         movement: edge ? recorded.movement : { ...recorded.movement, jump: false, boostPressed: false },
       } : { movement: input.sample(), combat: input.sampleCombat(), aim: input.sampleAim() }
       edge = false

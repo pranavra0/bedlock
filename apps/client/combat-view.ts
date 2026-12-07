@@ -286,6 +286,13 @@ export class CombatView {
         this.pulse().wave(event.point, 1.65, 0xbbf5ff, 0.22)
         this.pulse().line(event.point, plus(event.point, scale(event.direction, 2)), 0xbbf5ff, 0.11, 0.21)
         break
+      case 'dash': {
+        const origin = plus(event.point, vec(0, -0.68))
+        const end = plus(origin, scale(event.direction, event.empowered ? -2.5 : -1.25))
+        this.pulse().line(origin, end, event.empowered ? 0xffcc81 : 0xb9ecff, event.empowered ? 0.13 : 0.075,
+          event.empowered ? 0.18 : 0.11)
+        break
+      }
       case 'launch':
         this.pulse().line(event.point, plus(event.point, scale(event.direction, 1.75)), 0xf0ba83, 0.11, 0.19)
         break

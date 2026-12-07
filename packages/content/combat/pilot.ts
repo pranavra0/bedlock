@@ -1,15 +1,20 @@
 export const pilotLaunchHealthBonus = 0.6
 
-export const pilotMovementCancel = {
-  windowTicks: 20,
-  jetInputBufferTicks: 7,
-  swordRecoveryTicks: 20,
+export const pilotDash = {
+  burstSpeed: 18,
+  pursuitBurstSpeed: 32,
+  fuelFraction: 0.15,
+  pursuitFuelFraction: 0.07,
+  rearmTicks: 9,
+  pursuitTicks: 24,
+  bufferTicks: 7,
+  opposingRetention: 0.25,
+}
+
+export const pilotAttackMovement = {
+  heavyRecoveryTicks: 20,
   heavyWhiffRecoveryTicks: 24,
   parryRecoveryTicks: 21,
-  jetBurstSpeed: 5,
-  jetFuelFraction: 0.10,
-  grappleFuelFraction: 0.10,
-  emergencyFuelFraction: 0.08,
 }
 
 export const launchTuning = {
@@ -24,6 +29,7 @@ export const pilotLaunch = {
   recovery: 0.27,
   steering: 0.18,
   reboundWindow: 0.65,
+  emergencyFuelFraction: 0.08,
 }
 
 export const pilotWallRebound = {

@@ -8,11 +8,12 @@ import { syncSalvage } from '../../packages/shared/combat/salvage'
 import { freshFractures, syncFractures } from '../../packages/shared/combat/fracture'
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
 import { isDead, clamp } from '../../packages/shared/combat/rules'
-import { createMatch, disposeMatch, startPracticeBattle, startSolo, stepMatch, type Match } from '../../packages/shared/match/world'
+import { createMatch, disposeMatch, getOperator, startPracticeBattle, startSolo, stepMatch, type Match } from '../../packages/shared/match/world'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
 import { queueInput, queuePurchase } from '../../packages/shared/match/commands'
 import type { Pilot } from '../../packages/shared/combat/combatant'
 import { restorePilot } from '../../packages/shared/combat/combat-snapshot'
+import { dashState } from '../../packages/shared/combat/recovery'
 import type { ArenaInput, CombatEvent, CombatEventRecord } from '../../packages/shared/combat/combat-input'
 import type { Room } from '@colyseus/sdk'
 import { Vector3 } from 'three'
@@ -51,7 +52,7 @@ interface Handlers {
 }
 
 const predictedEvents = new Set<CombatEvent['type']>([
-  'shot', 'melee', 'reload', 'boost', 'footstep', 'land', 'telegraph', 'area', 'action',
+  'shot', 'melee', 'reload', 'boost', 'footstep', 'land', 'telegraph', 'area', 'action', 'dash',
 ])
 
 function predicts(event: CombatEvent) {
@@ -64,6 +65,7 @@ function predicts(event: CombatEvent) {
 function actionCue({ owner, revision, tick, event }: CombatEventRecord) {
   if (event.type === 'action') return `${owner}/${revision}/${event.actionId ?? tick}/${event.action}/${event.phase}`
   if (event.type === 'melee' && event.actionId !== undefined) return `${owner}/${revision}/${event.actionId}/melee`
+  if (event.type === 'dash') return `${owner}/${revision}/${event.actionId}/dash`
 }
 
 export function knockdownCandidate(actor: OperatorState, status?: FfaState['status']): EasyCastTarget | undefined {
@@ -164,6 +166,12 @@ export class MatchConnection {
   }
 
   ready(value: boolean) { this.room?.send('roundReady', value) }
+
+  clearSoloDashInput() {
+    const pilot = this.local && getOperator(this.local, this.id)
+    const dash = pilot && dashState(pilot)
+    if (dash) delete dash.pending
+  }
 
   step(input: ArenaInput, active: boolean) {
     if (this.local?.status === 'transition') {

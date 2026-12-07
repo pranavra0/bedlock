@@ -52,7 +52,6 @@ export const pilotMovement = {
     softSpeed: 35,
     maxSpeed: 55,
     aimedFlight: true,
-    swordBrake: 0.76,
     plungeDescent: 48,
     plungeGlideDescent: 14,
     plungeForwardSpeed: 42,

@@ -13,10 +13,12 @@ export class FollowCamera {
   private readonly lookAt = new Vector3()
   private readonly cameraForward = new Vector3()
   private meleeKick = 0
+  private dashKick = 0
   private bank = 0
   private boom = 0
 
   confirmMelee(strength = 4) { this.meleeKick = Math.max(this.meleeKick, strength) }
+  dash(empowered: boolean) { this.dashKick = empowered ? 8 : 4 }
 
   spectate(operator: Pick<OperatorState, 'position' | 'height' | 'aim' | 'role'>, arena: Pilot, elapsed: number, ragdoll?: Vec3) {
     const { position, height, aim } = operator
@@ -41,6 +43,7 @@ export class FollowCamera {
   update(position: Vec3, arena: Pilot, input: Input, elapsed: number, weapon?: PilotWeapon) {
     const m = arena.movement
     this.meleeKick = MathUtils.damp(this.meleeKick, 0, 17, elapsed)
+    this.dashKick = MathUtils.damp(this.dashKick, 0, 14, elapsed)
     if (arena.role === 'mech') {
       const facing = facingOf(input.yaw)
       const anchor = plus(position, vec(0, m.height * 0.78, 0))
@@ -68,7 +71,8 @@ export class FollowCamera {
     this.view.rotateZ(this.bank)
     const boost = rush * 13
     const aimedFov = weapon === 'precision' ? 22 : 52
-    this.fovToward(this.fov + (boost + this.meleeKick) * (1 - ads) + (aimedFov - this.fov) * ads, elapsed)
+    this.fovToward(this.fov + (boost + this.meleeKick) * (1 - ads) + this.dashKick * (1 - ads * 0.75)
+      + (aimedFov - this.fov) * ads, elapsed)
     return aim.direction
   }
 }

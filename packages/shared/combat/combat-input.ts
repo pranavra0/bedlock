@@ -16,6 +16,7 @@ export interface CombatInput {
   melee: boolean
   meleePressed: boolean
   parryPressed?: boolean
+  dashPressed?: boolean
   switchWeapon?: boolean
   dropWeapon?: boolean
   grapplePressed?: boolean
@@ -42,6 +43,7 @@ export type CombatEvent =
   | { type: 'action'; action: 'leap' | 'strike' | 'seismic' | 'charge' | 'slam' | 'overdrive';
       phase: 'windup' | 'active'; point: Vec3; direction?: Vec3; actionId?: number }
   | { type: 'rebound'; point: Vec3; direction: Vec3 }
+  | { type: 'dash'; point: Vec3; direction: Vec3; empowered: boolean; actionId: number }
   | { type: 'launch'; point: Vec3; target: string; direction: Vec3 }
   | { type: 'hurt'; from: Vec3; amount: number }
   | { type: 'telegraph'; from: Vec3; source: string; attack: 'rifle' | 'melee' | 'heavy' }

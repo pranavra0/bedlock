@@ -25,8 +25,8 @@ import { addStageCollider, removeStageCollider, stageSurface, type StageBox } fr
 import { ticks } from './rules'
 import { TICK } from '../movement/tuning'
 import { swordMomentum, swordTuning } from '../../content/weapons/pilot'
-import { launchTuning, pilotLaunch, pilotMovementCancel, pilotWallRebound } from '../../content/combat/pilot'
-import { movementCancelAvailable, parryTuning } from './recovery'
+import { launchTuning, pilotDash, pilotLaunch, pilotWallRebound } from '../../content/combat/pilot'
+import { dashState, parryTuning } from './recovery'
 import { impulseBody } from './spatial'
 
 const arenas: Pilot[] = []
@@ -769,12 +769,14 @@ it('interrupts a telegraphed heavy windup on a light sword hit without starting 
   expect(target.swordControl.meleeSince).toBe(windup)
   const afterShot = target.vitals.value
   step({ attacker: { combat: { meleePressed: true } }, target: hold })
-  step({ target: hold }, ticks(swordTuning.lightWindup))
+  step({ target: hold }, ticks(swordTuning.lightWindup) - 1)
+  step({ target: { combat: { melee: true, dashPressed: true } } })
   expect(target.vitals.value).toBeCloseTo(afterShot - swordTuning.damage)
   expect(target.swordControl.meleeSince).toBe(0)
   expect(target.defense.attackLockUntil).toBe(0)
   expect(target.defense.recovery.resistUntil).toBe(0)
   expect(recovering(target)).toBe(false)
+  expect(dashState(target)).toEqual({ readyAt: 0 })
   step({ target: hold }, ticks(swordTuning.heavyWindup))
   expect(events()).not.toContainEqual(expect.objectContaining({ type: 'melee', source: target.id }))
   expect(attacker.vitals.value).toBe(100)
@@ -912,7 +914,7 @@ it.each([
   ['partway to cap', vec(0, 0, -14), 0.5],
   ['at cap', vec(0, 0, -24), 1],
   ['above cap', vec(0, 0, -30), 1],
-] as const)('scales light lunge displacement with %s approach before braking', (_, velocity, momentum) => {
+] as const)('scales light lunge displacement with %s approach while carrying velocity', (_, velocity, momentum) => {
   const { make, step } = stage()
   const pilot = make('pilot', vec(0, 10))
   step({ pilot: { combat: { meleePressed: true }, aim: { pitch: 0.5 } } })
@@ -922,7 +924,7 @@ it.each([
   pilot.movement.velocity = velocity
   step()
   expect(pilot.swordControl.swordSwing?.momentum).toBeCloseTo(momentum)
-  expect(pilot.movement.velocity.z).toBeCloseTo(velocity.z * pilot.movement.tuning.rocket.swordBrake)
+  expect(pilot.movement.velocity.z).toBeCloseTo(velocity.z)
   expect(before.z - pilot.movement.position.z + pilot.movement.velocity.z * TICK)
     .toBeCloseTo(swordTuning.lunge * 0.72 * (1 + momentum * swordMomentum.light.lungeBonus))
 })
@@ -938,18 +940,18 @@ it('captures grapple release speed at heavy activation and replays the lunge acr
   expect(tetherOf(pilot)).toBeDefined()
   const hold = { combat: { melee: true, grappleHeld: true } }
   live.step({ pilot: { combat: { ...hold.combat, meleePressed: true } } })
-  expect(tetherOf(pilot)).toBeUndefined()
+  expect(tetherOf(pilot)).toBeDefined()
   live.step({ pilot: hold }, ticks(swordTuning.heavyWindup) - 1)
+  expect(tetherOf(pilot)).toBeDefined()
   expect(pilot.swordControl.swordSwing).toBeUndefined()
   restorePilot(copy, JSON.parse(JSON.stringify(pilotSnapshotView(pilot))))
 
   const pitch = 0.3
   const direction = vec(0, Math.sin(pitch), -Math.cos(pitch))
   const velocity = pilot.movement.velocity
-  const expected = (dot(direction, velocity) - swordMomentum.minimumSpeed)
-    / (swordMomentum.fullBonusSpeed - swordMomentum.minimumSpeed)
+  const expected = Math.min(1, Math.max(0, (dot(direction, velocity) - swordMomentum.minimumSpeed)
+    / (swordMomentum.fullBonusSpeed - swordMomentum.minimumSpeed)))
   expect(expected).toBeGreaterThan(0)
-  expect(expected).toBeLessThan(1)
   const release = { aim: { ...idle.aim, pitch }, movement: { ...idle.movement, boost: true },
     combat: { ...idle.combat, melee: true, grappleReleased: true } }
   const before = pilot.movement.position
@@ -989,54 +991,198 @@ it('allows one timed rebound during a launch and keeps the pilot steerable at ex
   expect(events().filter(event => event.type === 'rebound')).toHaveLength(1)
 })
 
-it('grants one parry cancel for two captures and prioritizes a valid grapple over jet', () => {
+it.each([
+  ['grounded with no direction', true, vec(), vec(0, 0, -1)],
+  ['airborne with no direction', false, vec(), vec(0, Math.sin(0.6), -Math.cos(0.6))],
+  ['airborne strafe', false, vec(1), vec(1)],
+  ['airborne reverse', false, vec(0, 0, 1), vec(0, -Math.sin(0.6), Math.cos(0.6))],
+  ['airborne diagonal', false, vec(1, 0, -1), unit(vec(1, Math.sin(0.6), -Math.cos(0.6)))],
+] as const)('applies a normalized ordinary burst %s', (_, grounded, wish, heading) => {
+  const { make, step, events } = stage()
+  const pilot = make('pilot', vec(0, grounded ? 0 : 12))
+  const control = make('control', vec(8, grounded ? 0 : 12))
+  pilot.movement.velocity = control.movement.velocity = vec()
+  const input = { aim: { pitch: 0.6 }, movement: { wish } }
+  const { capacity, refuelDelay } = pilot.movement.tuning.rocket
+  const before = pilot.movement.position
+  step({ pilot: { ...input, combat: { dashPressed: true } }, control: input })
+  const dash = events().find(event => event.type === 'dash')!
+  expect(dash.empowered).toBe(false)
+  expect(dot(dash.direction, heading)).toBeCloseTo(1)
+  expect(dot(minus(pilot.movement.position, before), heading)).toBeGreaterThan(0.23)
+  const delta = minus(pilot.movement.velocity, control.movement.velocity)
+  expect(dot(delta, heading)).toBeCloseTo(pilotDash.burstSpeed)
+  expect(pilot.movement.rocket.fuel).toBeCloseTo(capacity * (1 - pilotDash.fuelFraction))
+  expect(pilot.movement.rocket.refuelIn).toBe(refuelDelay)
+})
+
+it('retains lateral momentum and accounts for dash fuel before sustained jet fuel', () => {
+  const { make, step, events } = stage()
+  const pilot = make('pilot', vec(0, 20))
+  const control = make('control', vec(15, 20))
+  const dash = dashState(pilot)!
+  const { capacity, consumption } = pilot.movement.tuning.rocket
+  pilot.movement.velocity = control.movement.velocity = vec(10, 0, 12)
+  const boost = { movement: { boost: true } }
+  step({ pilot: { ...boost, combat: { dashPressed: true } }, control: boost })
+  expect(pilot.movement.velocity.x).toBeCloseTo(control.movement.velocity.x)
+  expect(pilot.movement.velocity.z).toBeCloseTo(control.movement.velocity.z * pilotDash.opposingRetention - pilotDash.burstSpeed)
+  expect(pilot.movement.rocket.fuel).toBeCloseTo(capacity * (1 - pilotDash.fuelFraction) - TICK * consumption)
+  const readyAt = dash.readyAt
+  expect(readyAt).toBe(pilot.world.tick + pilotDash.rearmTicks)
+  step({ pilot: { combat: { dashPressed: true } } })
+  expect(dash.readyAt).toBe(readyAt)
+  expect(events().filter(event => event.type === 'dash')).toHaveLength(1)
+
+  step({}, readyAt - pilot.world.tick - 1)
+  pilot.movement.rocket.fuel = capacity * pilotDash.fuelFraction - 0.01
+  step({ pilot: { combat: { dashPressed: true } } })
+  expect(dash.readyAt).toBe(readyAt)
+  expect(pilot.movement.rocket.fuel).toBeCloseTo(capacity * pilotDash.fuelFraction - 0.01)
+  expect(events().filter(event => event.type === 'dash')).toHaveLength(1)
+  pilot.movement.rocket.fuel = capacity * pilotDash.fuelFraction
+  step({ pilot: { ...boost, combat: { dashPressed: true } } })
+  expect(pilot.movement.rocket.fuel).toBe(0)
+  expect(pilot.movement.rocket.boosting).toBe(false)
+  expect(events().filter(event => event.type === 'dash')).toHaveLength(2)
+})
+
+it('clips an ordinary dash against terrain and keeps Wrong Way a separate movement action', () => {
+  const cover = { ...wall, center: vec(0, 2, -0.72), size: vec(12, 6, 0.1) }
+  const { make, step, cast, events } = stage([floor, cover])
+  const pilot = make('pilot', vec())
+  expect(equipAbility(pilot, 'rift', 0)).toBe(true)
+  const slot = pilot.abilities.slots.indexOf('rift')
+  step({ pilot: { combat: { dashPressed: true, abilitySlot: slot }, aim: { yaw: Math.PI / 2 } } })
+  expect(dashOf(pilot)).toBeUndefined()
+  expect(pilot.abilities.rejection?.reason).toBe('Action in progress')
+  expect(abilityRemaining(pilot, 'rift')).toBe(0)
+  step({}, pilotDash.rearmTicks)
+  resetMovement(pilot.movement, pilot.spawn.position)
+  pilot.movement.velocity = vec(0, 0, -45)
+  step({ pilot: { combat: { dashPressed: true } } })
+  expect(pilot.movement.position.z - pilot.movement.tuning.radius).toBeGreaterThan(cover.center.z + 0.05 - 0.01)
+  expect(pilot.movement.velocity.z).toBeGreaterThan(-1)
+  resetMovement(pilot.movement, vec(-12, 1, 0))
+  cast(pilot, 'rift', { yaw: Math.PI / 2 })
+  expect(dashOf(pilot)).toBeDefined()
+  step({}, pilotDash.rearmTicks)
+  expect(dashOf(pilot)).toBeDefined()
+  const fuel = pilot.movement.rocket.fuel
+  step({ pilot: { combat: { dashPressed: true } } })
+  expect(dashOf(pilot)).toBeDefined()
+  expect(pilot.movement.rocket.fuel).toBe(fuel)
+  expect(events().filter(event => event.type === 'dash')).toHaveLength(2)
+})
+
+it('keeps a light swing active through jet, Grapple, dash and sliding', () => {
+  const { make, step, events } = stage([floor, { ...wall, center: vec(0, 4, -25) }])
+  const pilot = make('pilot', vec(0, 3))
+  const slider = make('slider', vec(10))
+  slider.movement.velocity = vec(0, 0, -18)
+  const held = { movement: { boost: true }, combat: { grappleHeld: true } }
+  const slide = { movement: { crouch: true } }
+  step({ pilot: { ...held, combat: { ...held.combat, meleePressed: true, grapplePressed: true } },
+    slider: { ...slide, combat: { meleePressed: true } } })
+  step({ pilot: held, slider: slide }, ticks(swordTuning.lightWindup))
+  expect(tetherOf(pilot)).toBeDefined()
+  expect(pilot.movement.rocket.boosting).toBe(true)
+  const swing = pilot.swordControl.swordSwing
+  expect(swing?.momentum).toBeDefined()
+  expect(slider.swordControl.swordSwing?.momentum).toBeGreaterThan(0)
+  expect(slider.movement.sliding).toBe(true)
+  step({ pilot: { ...held, combat: { ...held.combat, dashPressed: true } } })
+  expect(tetherOf(pilot)).toBeDefined()
+  expect(pilot.movement.rocket.boosting).toBe(true)
+  expect(pilot.swordControl.swordSwing).toBe(swing)
+  expect(events().filter(event => event.type === 'dash')).toHaveLength(1)
+})
+
+it('grants one pursuit for simultaneous parries and lets Grapple attach during recovery', () => {
   const { make, step, events } = stage([floor, { ...wall, center: vec(0, 2, -16) }])
   const pilot = make('pilot', vec())
   const first = make('first', vec(-0.3, 0, -2), Math.PI)
   const second = make('second', vec(0.3, 0, -2), Math.PI)
   step({}, 10)
   step({ first: { combat: { meleePressed: true } }, second: { combat: { meleePressed: true } } })
-  step({}, ticks(swordTuning.lightWindup) - 1)
+  step({}, ticks(swordTuning.lightWindup) - 2)
+  step({ pilot: { combat: { dashPressed: true }, movement: { wish: vec(0, 0, 1) } } })
   step({ pilot: { combat: { parryPressed: true }, movement: { boost: true } } })
   expect(events().filter(event => event.type === 'parry')).toHaveLength(2)
-  const grant = pilot.defense.movementCommitment?.cancel
-  expect(grant).toMatchObject({ grantedAt: pilot.world.tick, consumed: false })
-  expect(first.defense.movementCommitment).toBeUndefined()
-  expect(second.defense.movementCommitment).toBeUndefined()
+  const dash = dashState(pilot)!
+  expect(dash.pursuit).toMatchObject({ grantedAt: pilot.world.tick })
   expect(pilot.movement.rocket.boosting).toBe(false)
   const guard = { ...pilot.defense.guard }
   const fuel = pilot.movement.rocket.fuel
   const grapple = { grappleHeld: true, grapplePressed: true }
-  step({ pilot: { aim: { pitch: 1.15 }, combat: grapple } })
-  expect(pilot.movement.rocket.fuel).toBe(fuel)
-  expect(tetherOf(pilot)).toBeUndefined()
-  expect(grant?.consumed).toBe(false)
-  step({ pilot: { combat: grapple, movement: { boost: true, boostPressed: true } } })
+  step({ pilot: { combat: grapple } })
   expect(tetherOf(pilot)).toBeDefined()
-  expect(grant?.consumed).toBe(true)
-  expect(pilot.movement.rocket.boosting).toBe(false)
-  expect(pilot.movement.rocket.fuel).toBeCloseTo(fuel - pilot.movement.tuning.rocket.capacity * pilotMovementCancel.grappleFuelFraction)
+  expect(pilot.movement.rocket.fuel).toBe(fuel)
+  expect(pilot.world.tick).toBeLessThan(dash.readyAt)
+  pilot.movement.rocket.fuel = 0
+  step({ pilot: { combat: { grappleHeld: true, dashPressed: true } } })
+  expect(dash.pursuit).toBeDefined()
+  expect(events().filter(event => event.type === 'dash')).toHaveLength(1)
+
+  pilot.movement.rocket.fuel = fuel
+  step({ pilot: { combat: { grappleHeld: true, dashPressed: true }, movement: { wish: vec(0, 0, 1) } } })
+  expect(tetherOf(pilot)).toBeDefined()
+  expect(dash.pursuit).toBeUndefined()
+  expect(dash.commitment).toBeUndefined()
+  expect(pilot.movement.rocket.fuel).toBeCloseTo(fuel - pilot.movement.tuning.rocket.capacity * pilotDash.pursuitFuelFraction)
   expect(pilot.defense.guard).toEqual(guard)
+  const bursts = events().filter(event => event.type === 'dash')
+  expect(bursts).toMatchObject([{ empowered: false }, { empowered: true }])
+  expect(bursts[1].direction.z).toBeCloseTo(1)
+  expect(pilot.movement.velocity.z).toBeGreaterThan(pilotDash.pursuitBurstSpeed)
 })
 
-it('blocks a heavy whiff and held boost until its movement commitment ends', () => {
-  const { make, step } = stage()
+it('keeps a parry pursuit after movement recovery and clears it when another guard starts', () => {
+  for (const newGuard of [false, true]) {
+    const { make, step, events } = stage()
+    const pilot = make('pilot', vec())
+    make('attacker', vec(0, 0, -2), Math.PI)
+    step({ pilot: { combat: { parryPressed: true } }, attacker: { combat: { meleePressed: true } } })
+    step({}, ticks(swordTuning.lightWindup))
+    const dash = dashState(pilot)!
+    expect(dash.pursuit).toBeDefined()
+    step({}, dash.commitment!.until - pilot.world.tick)
+    expect(dash.commitment).toBeUndefined()
+    expect(dash.pursuit).toBeDefined()
+    step({ pilot: { combat: { dashPressed: true, parryPressed: newGuard } } })
+    expect(dash.pursuit).toBeUndefined()
+    expect(events().filter(event => event.type === 'dash')).toHaveLength(newGuard ? 0 : 1)
+    if (!newGuard) continue
+
+    const fuel = pilot.movement.rocket.fuel
+    step({ pilot: { movement: { boost: true }, combat: { dashPressed: true } } })
+    expect(pilot.movement.rocket.boosting).toBe(false)
+    expect(pilot.movement.rocket.fuel).toBe(fuel)
+    step({ pilot: { movement: { boost: true } } }, dash.commitment!.until - pilot.world.tick)
+    expect(pilot.movement.rocket.boosting).toBe(true)
+    expect(events().some(event => event.type === 'dash')).toBe(false)
+  }
+})
+
+it('blocks dash and jet at heavy commitment and through the whiff while Grapple stays attached', () => {
+  const { make, step, events } = stage([floor, { ...wall, center: vec(0, 2, -45) }])
   const pilot = make('pilot', vec())
   step({}, 10)
-  step({ pilot: { movement: { boost: true, boostPressed: true } } })
-  expect(pilot.movement.rocket.boosting).toBe(true)
-  const hold = { movement: { boost: true }, combat: { melee: true } }
+  const hold = { movement: { boost: true }, combat: { melee: true, grappleHeld: true } }
   step({ pilot: { ...hold, combat: { ...hold.combat, meleePressed: true } } })
-  expect(pilot.movement.rocket.boosting).toBe(false)
-  step({ pilot: hold }, ticks(swordTuning.heavyWindup) + ticks(swordTuning.heavyActive) + 1)
-  expect(pilot.swordControl.swordSwing).toBeUndefined()
-  expect(movementCancelAvailable(pilot)).toBe(false)
-  const fuel = pilot.movement.rocket.fuel
-  step({ pilot: { movement: { boost: true, boostPressed: true } } })
-  expect(pilot.movement.rocket.boosting).toBe(false)
-  expect(pilot.movement.rocket.fuel).toBeGreaterThanOrEqual(fuel)
-  step({ pilot: { movement: { boost: true } } }, pilot.defense.movementCommitment!.until - pilot.world.tick)
   expect(pilot.movement.rocket.boosting).toBe(true)
+  step({ pilot: hold }, ticks(swordTuning.heavyCue))
+  expect(pilot.movement.rocket.boosting).toBe(false)
+  step({ pilot: { ...hold, combat: { ...hold.combat, dashPressed: true } } })
+  step({ pilot: hold }, ticks(swordTuning.heavyWindup) + ticks(swordTuning.heavyActive) - ticks(swordTuning.heavyCue) - 1)
+  expect(pilot.swordControl.swordSwing).toBeUndefined()
+  expect(dashState(pilot)?.pursuit).toBeUndefined()
+  const fuel = pilot.movement.rocket.fuel
+  step({ pilot: { combat: { dashPressed: true, grapplePressed: true, grappleHeld: true }, movement: { boost: true } } })
+  expect(pilot.movement.rocket.boosting).toBe(false)
+  expect(tetherOf(pilot)).toBeDefined()
+  expect(pilot.movement.rocket.fuel).toBeGreaterThanOrEqual(fuel)
+  expect(events().some(event => event.type === 'dash')).toBe(false)
 })
 
 it('restores steering for fuel while leaving launch velocity, resistance and rebound eligibility', () => {
@@ -1047,14 +1193,16 @@ it('restores steering for fuel while leaving launch velocity, resistance and reb
   impulseBody(pilot.world, pilot.id, { vector: vec(0, 2, -18), strong: true, cause })
   const { until, resistUntil, reboundUntil } = pilot.defense.recovery
   const wish = vec(1)
-  step({ pilot: { movement: { wish, boost: true } } })
+  step({ pilot: { movement: { wish, boost: true }, combat: { dashPressed: true } } })
   expect(pilot.defense.recovery.until).toBe(until)
+  expect(dashState(pilot)?.readyAt).toBe(0)
   const fuel = pilot.movement.rocket.fuel
   const carried = pilot.movement.velocity
-  step({ pilot: { movement: { wish, boost: true, boostPressed: true } } })
+  step({ pilot: { movement: { wish, boost: true, boostPressed: true }, combat: { dashPressed: true } } })
   expect(recovering(pilot)).toBe(false)
   expect(pilot.movement.rocket.boosting).toBe(false)
-  expect(pilot.movement.rocket.fuel).toBeCloseTo(fuel - pilot.movement.tuning.rocket.capacity * pilotMovementCancel.emergencyFuelFraction)
+  expect(dashState(pilot)?.readyAt).toBe(0)
+  expect(pilot.movement.rocket.fuel).toBeCloseTo(fuel - pilot.movement.tuning.rocket.capacity * pilotLaunch.emergencyFuelFraction)
   const accelerated = plus(flat(carried), scale(wish, pilot.movement.tuning.airAcceleration * TICK))
   const expected = scale(unit(accelerated), length(flat(carried)))
   expect(pilot.movement.velocity.z).toBeCloseTo(expected.z)

@@ -1,7 +1,8 @@
 import { clamp, isDead, ticks, type Vitals } from './rules'
-import { pilotLaunchHealthBonus, pilotMovementCancel, pilotWallRebound } from '../../content/combat/pilot'
+import { pilotDash, pilotLaunchHealthBonus, pilotWallRebound } from '../../content/combat/pilot'
 import type { Pilot } from './combatant'
 import type { MovementInput } from '../movement/locomotion'
+import { dashControl } from './components'
 
 export const parryTuning = {
   active: 0.75,
@@ -33,42 +34,39 @@ export interface GuardState {
 
 export interface MovementCommitment {
   id: number
-  kind: 'sword' | 'parry'
+  kind: 'heavy' | 'parry'
   until: number
-  jetInputUntil?: number
-  cancel?: { grantedAt: number; expiresAt: number; consumed: boolean }
 }
+
+export interface DashControl {
+  readyAt: number
+  commitment?: MovementCommitment
+  pursuit?: { actionId: number; grantedAt: number; expiresAt: number }
+  pending?: { actionId: number; sequence: number; expiresAt: number }
+}
+
+export const dashState = ({ world, id }: Pilot) => world.entities.get(id, dashControl)
 
 export function startMovementCommitment(entity: Pilot, kind: MovementCommitment['kind'], until: number) {
-  const id = (entity.defense.movementActionSequence ?? 0) + 1
-  entity.defense.movementActionSequence = id
-  return entity.defense.movementCommitment = { id, kind, until }
+  const dash = dashState(entity)
+  if (!dash) return
+  delete dash.pursuit
+  delete dash.pending
+  dash.commitment = { id: entity.world.tick, kind, until }
 }
 
-export function movementCommitment(entity: Pilot) {
-  const action = entity.defense.movementCommitment
-  if (action && entity.world.tick < action.until && !action.cancel?.consumed) return action
+export function grantPursuit(entity: Pilot, actionId: number | undefined) {
+  const dash = dashState(entity)
+  const { tick, prediction } = entity.world
+  if (prediction || !dash?.commitment || dash.commitment.id !== actionId || dash.pursuit || isDead(entity.vitals)) return
+  dash.pursuit = { actionId, grantedAt: tick, expiresAt: tick + 1 + pilotDash.pursuitTicks }
 }
 
-export function grantMovementCancel(entity: Pilot, actionId: number | undefined) {
-  const action = movementCommitment(entity)
-  if (entity.world.prediction || !action || action.id !== actionId || action.cancel || isDead(entity.vitals)) return
-  const tick = entity.world.tick
-  action.cancel = { grantedAt: tick, expiresAt: tick + 1 + pilotMovementCancel.windowTicks, consumed: false }
-}
-
-export function movementCancelAvailable(entity: Pilot) {
-  const tick = entity.world.tick
-  const action = movementCommitment(entity)
-  const cancel = action?.cancel
-  return Boolean(cancel && cancel.grantedAt < tick && tick < cancel.expiresAt
-    && tick >= entity.defense.recovery.until && tick >= entity.defense.attackLockUntil)
-}
-
-export function consumeMovementCancel(entity: Pilot, action: MovementCommitment) {
-  action.cancel!.consumed = true
-  delete action.jetInputUntil
-  if (action.kind === 'sword') entity.swordControl.swordSwing = undefined
+export function clearPursuit(entity: Pilot) {
+  const dash = dashState(entity)
+  if (!dash) return
+  delete dash.pursuit
+  delete dash.pending
 }
 
 export function prepareWallRebound(entity: Pilot, input: MovementInput) {

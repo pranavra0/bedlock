@@ -1,6 +1,6 @@
 import { createMotor, resetMovement, restoreMovement, snapshotMovement, MovementMotor } from './motor'
 import { startPlunge } from './plunge'
-import { stepMovement, swordBrake, type MovementInput } from './locomotion'
+import { stepMovement, type MovementInput } from './locomotion'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { yardBoxes } from '../../content/maps/yard'
@@ -81,14 +81,9 @@ it('launches from the labeled ramp, climbs a wall, and can reverse in the air', 
   expect(air.velocity.z).toBeGreaterThan(6)
 })
 
-it('replays fuel, sword brake and plunge state through the same fixed ticks', () => {
+it('replays fuel and plunge state through the same fixed ticks', () => {
   const original = pilot(vec(0, 12, 28))
   step(original, 24, { wish: forward, boost: true })
-  const speed = length(original.velocity)
-  swordBrake(original)
-  expect(length(original.velocity)).toBeCloseTo(speed * pilotMovement.rocket.swordBrake)
-  swordBrake(original)
-  expect(length(original.velocity)).toBeCloseTo(speed * pilotMovement.rocket.swordBrake)
   startPlunge(original, vec(original.position.x, 0, original.position.z), forward)
   const replay = pilot()
   restoreMovement(replay, snapshotMovement(original))

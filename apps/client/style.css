@@ -273,18 +273,24 @@ kbd {
   width: min(calc(100% - 2 * var(--edge)), 22rem);
   text-align: center;
 }
-#grapple-action {
+.permanent-actions {
+  display: flex;
+  justify-content: center;
+  gap: .3rem;
+  margin-bottom: .4rem;
+}
+.permanent-actions > div {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: .4rem;
   width: fit-content;
-  margin: 0 auto .4rem;
   padding: .18rem .5rem;
   background: #192329ed;
   font-size: .75rem;
 }
-#grapple-status:empty { display: none; }
+.permanent-actions small:empty { display: none; }
+#dash-action.empowered { color: #ffcc81; }
 #grapple-action.attached { color: var(--ability-color); }
 #grapple-action.cooling small { color: var(--accent); }
 #ability-slots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; }

@@ -12,11 +12,10 @@ import { combatTargets, traceShot, sweepTarget, canAffect, strikeOrigin, targetP
 import { unit, vec, plus, scale, minus, length, dot, type Vec3, flat } from '../movement/math'
 import { applyDamage } from './damage'
 import { swordMomentum, swordTuning, pilotWeapons, type SecondaryWeapon } from '../../content/weapons/pilot'
-import { pilotMovementCancel } from '../../content/combat/pilot'
-import { swordBrake } from '../movement/locomotion'
+import { pilotAttackMovement } from '../../content/combat/pilot'
 import type { MovementMotor } from '../movement/motor'
 import { activeSlot, loadedSlot, type PilotCombatState, switchSlot, droneMuzzle } from './pilot'
-import { grantMovementCancel, parryTuning, startMovementCommitment } from './recovery'
+import { clearPursuit, dashState, grantPursuit, parryTuning, startMovementCommitment } from './recovery'
 import { guarding } from './reaction'
 import type { CombatInput } from './combat-input'
 import { impulseBody } from './spatial'
@@ -88,10 +87,10 @@ export function parrySuccess(entity: Pilot) {
   const startedAt = entity.defense.guard.until - ticks(parryTuning.active)
   entity.defense.guard = { until: now, readyAt: Math.max(now, startedAt + ticks(parryTuning.repeatDelay)),
     attackAt: now + ticks(parryTuning.successRecovery), successTick: now }
-  const action = entity.defense.movementCommitment
+  const action = dashState(entity)?.commitment
   if (action?.kind === 'parry') {
-    action.until = now + pilotMovementCancel.parryRecoveryTicks
-    grantMovementCancel(entity, action.id)
+    action.until = now + pilotAttackMovement.parryRecoveryTicks
+    grantPursuit(entity, action.id)
   }
 }
 
@@ -102,13 +101,15 @@ export function attacksBlocked(entity: Pilot) {
 export function prepareSword(entity: Pilot, input: CombatInput) {
   const m = entity.movement
   const now = entity.world.tick
+  const dash = dashState(entity)
   if (entity.swordControl.swordSwing && entity.world.tick >= entity.swordControl.swordSwing.start
     + ticks(entity.swordControl.swordSwing.heavy ? swordTuning.heavyActive : swordTuning.active)) {
     if (entity.swordControl.swordSwing.heavy && !entity.swordControl.swordSwing.struck.length) {
       entity.defense.attackLockUntil = entity.world.tick + ticks(swordTuning.heavyWhiff)
-      const action = entity.defense.movementCommitment
-      if (action && action.id === entity.swordControl.swordSwing.actionId) {
-        action.until = now + pilotMovementCancel.heavyWhiffRecoveryTicks
+      const action = dash?.commitment
+      if (dash && action && action.id === entity.swordControl.swordSwing.actionId) {
+        action.until = now + pilotAttackMovement.heavyWhiffRecoveryTicks
+        delete dash.pending
       }
     }
     entity.swordControl.swordSwing = undefined
@@ -120,12 +121,13 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
     if (entity.swordControl.meleeBufferedUntil < entity.world.tick && !(input.melee && !entity.swordControl.meleeConsumed)) return
     entity.swordControl.meleeBufferedUntil = 0
     entity.swordControl.meleeSince = entity.world.tick
-    startMovementCommitment(entity, 'sword', now + ticks(swordTuning.heavyWindup) + 1)
   }
   const held = now - entity.swordControl.meleeSince
   const heavy = input.melee || showingHeavyWindup(entity)
   if (heavy && held === ticks(swordTuning.heavyCue)) {
     emitCombat(entity, { type: 'telegraph', from: chestPoint(entity.movement), source: entity.id, attack: 'heavy' })
+    const activeAt = entity.swordControl.meleeSince + ticks(swordTuning.heavyWindup)
+    startMovementCommitment(entity, 'heavy', activeAt + ticks(swordTuning.heavyActive) + pilotAttackMovement.heavyRecoveryTicks)
   }
   if (heavy && held < ticks(swordTuning.heavyWindup)) return
   const start = heavy ? now : Math.max(now, entity.swordControl.meleeSince + ticks(swordTuning.lightWindup))
@@ -134,12 +136,8 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
   entity.swordControl.meleeConsumed = heavy && input.melee
   const verticalLimit = heavy ? 0.35 : m.grounded ? 0.42 : 0.92
   const { yaw, pitch } = entity.look.aim
-  const until = start + ticks(heavy ? swordTuning.heavyActive : swordTuning.active) + pilotMovementCancel.swordRecoveryTicks
-  const previous = entity.defense.movementCommitment
-  const action = previous?.kind === 'sword' ? previous : startMovementCommitment(entity, 'sword', until)
-  action.until = until
-  entity.swordControl.swordSwing = { actionId: action.id, start, direction: directionOf(yaw, clamp(pitch, -verticalLimit, verticalLimit)), struck: [],
-    ...(heavy && { heavy }) }
+  entity.swordControl.swordSwing = { start, direction: directionOf(yaw, clamp(pitch, -verticalLimit, verticalLimit)), struck: [],
+    ...(heavy && { heavy, actionId: dash?.commitment?.id }) }
 }
 
 export function swordLunge(swing: SwordSwing, motor: MovementMotor, now: number) {
@@ -151,7 +149,6 @@ export function swordLunge(swing: SwordSwing, motor: MovementMotor, now: number)
     const approach = Math.max(0, dot(motor.velocity, direction))
     const { minimumSpeed, fullBonusSpeed } = swordMomentum
     swing.momentum = clamp((approach - minimumSpeed) / (fullBonusSpeed - minimumSpeed), 0, 1)
-    if (!heavy) swordBrake(motor)
   }
   if (elapsed >= (heavy ? swordTuning.heavyLungeTicks : swordTuning.lungeTicks)) return
   const { lungeBonus } = heavy ? swordMomentum.heavy : swordMomentum.light
@@ -264,7 +261,8 @@ export function resolveMelee({ entity, swing, origin, contacts }: NonNullable<Re
     const damage = applyDamage(entity.world, { source: entity.id, target: target.id, point,
       amount: swing.heavy ? swordTuning.heavyDamage : swordTuning.damage,
       delivery: 'melee', heavy: swing.heavy })
-    if (damage && !countered && entity.swordControl.swordSwing === swing) grantMovementCancel(entity, swing.actionId)
+    if (damage && swing.heavy && !countered && entity.swordControl.swordSwing === swing
+      && (target.kind === 'pilot' || target.kind === 'dummy')) grantPursuit(entity, swing.actionId)
     if (isDead(target.vitals)) continue
     if (damage && !swing.heavy && target.kind === 'pilot' && target.role === 'pilot' && showingHeavyWindup(target)) {
       interruptSword(target)
@@ -287,7 +285,9 @@ export function deflectMelee(attacker: Pilot | Dummy, defender: Pilot, origin: V
   const lockUntil = defender.world.tick + ticks(lockout)
   if (attacker.kind === 'pilot') {
     attacker.swordControl.swordSwing = undefined
-    if (attacker.defense.movementCommitment?.kind === 'sword') delete attacker.defense.movementCommitment
+    const dash = dashState(attacker)
+    if (dash?.commitment?.kind === 'heavy') delete dash.commitment
+    clearPursuit(attacker)
     const strike = attacker.world.entities.get(attacker.id, sweepingStrike)
     if (strike) strike.swing = undefined
     attacker.defense.attackLockUntil = Math.max(attacker.defense.attackLockUntil, lockUntil)

@@ -311,6 +311,9 @@ export class Runner {
   private readonly boostTrail?: BoostCloudTrail
   private readonly facing = new Vector3()
   private readonly exhaust = new Vector3()
+  private readonly dashDirection = new Vector3()
+  private dashFor = 0
+  private dashStrength = 0
   private readonly aim = new Vector3()
   private readonly barrel = new Vector3()
   private readonly localVelocity = new Vector3()
@@ -467,6 +470,13 @@ export class Runner {
     this.gestureFor = 0.23
   }
 
+  dash(direction: Vec3, empowered: boolean) {
+    this.dashDirection.copy(direction)
+    this.dashFor = empowered ? 0.17 : 0.12
+    this.dashStrength = empowered ? 1.8 : 1.15
+    if (empowered && this.gesture === 'heavy') this.gestureFor = this.hitHold = this.trailFor = 0
+  }
+
   confirmMelee() {
     if (this.ragdoll) return
     if ((this.gestureFor > 0 && this.gesture !== 'impact') || this.motion === 'plunge') this.hitHold = 0.095
@@ -496,6 +506,7 @@ export class Runner {
     this.dronePlaced = false
     this.droneBounce = this.droneBounceVelocity = 0
     this.compression = this.verticalSpeed = this.impactRecoil = 0
+    this.dashFor = 0
     this.lean.position.y = 0
     this.lean.rotation.set(0, 0, 0, 'YXZ')
     this.bladeCharge.root.visible = false
@@ -559,6 +570,9 @@ export class Runner {
     this.gestureFor = Math.max(0, this.gestureFor - poseElapsed)
     this.trailFor = Math.max(0, this.trailFor - poseElapsed)
     const boosting = boost.x !== 0 || boost.y !== 0 || boost.z !== 0
+    const dashing = this.dashFor > 0
+    this.dashFor = Math.max(0, this.dashFor - elapsed)
+    const thrust = dashing ? this.dashDirection : boost
     const speed = Math.hypot(velocity.x, velocity.z)
     this.facing.set(-Math.sin(yaw), 0, -Math.cos(yaw))
     this.localVelocity.copy(velocity).applyAxisAngle(up, -yaw)
@@ -579,7 +593,7 @@ export class Runner {
         : preparing ? heavyCharge ? 'heavy' : this.side ? 'slashAlt' : 'slash'
           : grounded ? sliding ? 'slide' : crouching ? 'crouch'
             : landed || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
-            : crouching || boosting && speed > 23 ? 'tuck' : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air'
+            : crouching || dashing || boosting && speed > 23 ? 'tuck' : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air'
     const sword = swordPose(motion)
     if (plunging && this.motion !== 'plunge') this.trailFor = 0.22
     const targetRate = MathUtils.clamp(speed / (4.9 * this.rigScale), 0.42, 1.65) * (reverse ? -1 : 1)
@@ -590,7 +604,7 @@ export class Runner {
     this.hipYaw = MathUtils.damp(this.hipYaw, motion === 'run' ? -travelTurn * 0.55 : 0, 12, elapsed)
     this.body.position.copy(position)
     this.body.rotation.y = yaw + this.yawOffset
-    const localThrustZ = -boost.x * Math.sin(yaw) - boost.z * Math.cos(yaw)
+    const localThrustZ = -thrust.x * Math.sin(yaw) - thrust.z * Math.cos(yaw)
     const airPitch = !grounded ? MathUtils.clamp(-velocity.y * 0.014 - localThrustZ * 0.14, -0.24, 0.27) : 0
     this.lean.rotation.x = MathUtils.damp(this.lean.rotation.x, alive
       ? titan?.phase === 'chargeWindup' ? -0.22 : plunging ? -0.31 : !grounded ? airPitch + MathUtils.clamp(this.localVelocity.z * 0.006, -0.055, 0.055)
@@ -648,15 +662,16 @@ export class Runner {
       if (poseElapsed > 0) this.trail.sample(this.blade, 0.93, this.trailFor)
     } else this.trail.idle()
     for (const [index, nozzle] of this.nozzles.entries()) {
-      nozzle.visible = boosting
+      nozzle.visible = boosting || dashing
       if (!nozzle.visible) continue
       this.feet[index].localToWorld(nozzle.position.set(0, 0.075, 0))
-      this.exhaust.copy(boost).normalize()
+      this.exhaust.copy(thrust).normalize()
       nozzle.quaternion.setFromUnitVectors(up, this.exhaust)
-      const length = 0.45 + 0.14 * Math.sin(this.time * 70 + index * 2.5)
-      nozzle.scale.set(0.043, length, 0.043)
+      const length = dashing ? this.dashStrength * (0.34 + this.dashFor * 4) : 0.45 + 0.14 * Math.sin(this.time * 70 + index * 2.5)
+      const width = dashing ? 0.052 * this.dashStrength : 0.043
+      nozzle.scale.set(width, length, width)
     }
-    this.boostTrail?.update(this.body.position, boost, boosting, elapsed, ground, groundAt)
+    this.boostTrail?.update(this.body.position, thrust, boosting || dashing, elapsed, ground, groundAt)
 
     this.shadow.visible = Boolean(ground && position.y - ground.y < 3)
     if (ground && this.shadow.visible) {

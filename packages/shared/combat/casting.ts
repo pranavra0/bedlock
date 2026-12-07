@@ -29,8 +29,8 @@ import { isHostileImpulse, knockdownAvailableAt } from './reaction'
 import { projectileWall, launchFlight } from './projectiles'
 import { forecastBallistic } from './trajectory'
 import { attacksBlocked, showingHeavyWindup } from './weapons'
-import { beginRecovery } from './recovery'
-import { launchTuning } from '../../content/combat/pilot'
+import { beginRecovery, clearPursuit, dashState } from './recovery'
+import { launchTuning, pilotDash } from '../../content/combat/pilot'
 import { applyDamage } from './damage'
 import { releaseGrapple } from './grapple'
 import { aimTarget, loadout, operatorMotor, practiceMotor, type ImpulseCause } from './components'
@@ -299,7 +299,10 @@ function planCast(entity: Pilot, ability: EquippableAbility, aim: AimInput, cand
   if (abilityRemaining(entity, ability)) result.reason = 'Cooldown'
   else if (attacksBlocked(entity)) result.reason = 'Attack recovery'
   else if (m.rocket.plunge > 0 || m.rocket.recovery > 0 || dashOf(entity)) result.reason = 'Action in progress'
-  else if ((definition.kind === 'dash' || definition.kind === 'plunge')
+  else if (definition.kind === 'dash' && dashState(entity)?.readyAt === tick + pilotDash.rearmTicks) {
+    // The pilot burst resolves in pre-motion, ahead of equipment activation.
+    result.reason = 'Action in progress'
+  } else if ((definition.kind === 'dash' || definition.kind === 'plunge')
     && (showingHeavyWindup(entity) || entity.swordControl.swordSwing?.heavy)) result.reason = 'Action in progress'
   return { solution: result, apply }
 }
@@ -389,7 +392,9 @@ function applyKnockdown(entity: Pilot, cause: ImpulseCause) {
   const duration = grounded ? knockdown.groundDuration : knockdown.duration
   const accepted = beginRecovery(entity.defense.recovery, entity.world.tick, duration, launchTuning.resistance + resistance * 1.7)
   if (accepted) {
-    delete entity.defense.movementCommitment
+    const dash = dashState(entity)
+    if (dash) delete dash.commitment
+    clearPursuit(entity)
     releaseGrapple(entity)
     const { entities } = entity.world
     if (entities.get(entity.id, directionalCharge) || entities.get(entity.id, landingAttack)) {
