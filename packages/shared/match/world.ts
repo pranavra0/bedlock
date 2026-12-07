@@ -1,20 +1,19 @@
+import type { EquipmentId } from '../../content/combat/equipment'
 import { syncSalvage } from '../combat/salvage'
 import { advanceFractures } from '../combat/fracture'
-import { isDead, resizeVitals, ticks } from '../combat/rules'
+import { isDead, ticks } from '../combat/rules'
 import { clearAbilityEffects, type Pilot } from '../combat/combatant'
 import { BotBrain, createBot } from './bot'
-import { type InputCommand, type ShopRequest, type ShopReply, decodeInput, SPAWN_PITCH, idleInput, encodeInput } from './protocol'
+import { type InputCommand, type ShopRequest, type ShopReply, SPAWN_PITCH, idleInput, encodeInput } from './protocol'
 import { type HistoryPose, idleFor, applyCommands, recordHistory, rewindPose } from './commands'
 import { type Loot, type ProgressEvent, ffaRules, type SoloOptions, type RoundStatus, type FfaState } from './ffa'
 import type { StructureTarget } from '../combat/hitboxes'
 import type { Vec3 } from '../movement/math'
 import { type CombatWorld, createCombatWorld, spawnPilot, removePilot, disposeCombatWorld, stepCombat } from '../combat/world'
-import type { EquippableAbility } from '../../content/abilities/pilot'
-import type { SecondaryWeapon } from '../../content/weapons/pilot'
 import { sluiceBounds, createSluiceStage, sluiceSeats } from '../../content/maps/sluice'
 import { seededRandom } from './random'
 import { beginRound, select, chooseCandidate, checkVotes, prepareRoundTick, canPlay, finishRoundTick, respawnSite } from './round'
-import { breakSupply, died, settleFieldLoot, scatter } from './loot'
+import { breakSupply, died, refillPilotEquipment, settleFieldLoot } from './loot'
 import { beginBoss, recordDamage, resolveBossResult } from './boss'
 import { installTitanActions } from '../combat/operator-actions'
 import { component } from '../ecs/world'
@@ -25,18 +24,18 @@ export type Operator = Pilot & {
   connected: boolean
   brain?: BotBrain
   queue: InputCommand[]
+  shops: ShopRequest[]
+  replies: ShopReply[]
+  lastShop: number
+  nextLife: EquipmentId[]
   lastInput: InputCommand
   lastInputAt: number
   lastSequence: number
   ack: number
-  shops: ShopRequest[]
-  lastShop: number
-  replies: ShopReply[]
   history: Map<number, HistoryPose>
-  currentInput: ReturnType<typeof decodeInput>
 }
 
-export type FieldLoot = Loot & { owner?: string; lockedUntil: number }
+export type FieldLoot = Loot & { site?: number }
 
 export type Supply = StructureTarget & {
   ground: Vec3
@@ -55,8 +54,8 @@ export interface Delivery {
 }
 
 interface Progress {
-  credits: number
   chips: number
+  credits: number
   streak: number
   lastGround?: Vec3
 }
@@ -65,8 +64,8 @@ export interface Match extends CombatWorld {
   readonly votes: Set<string>
   readonly notices: { owner?: string; event: ProgressEvent }[]
   readonly tieOrder: number[]
-  readonly abilityPool: EquippableAbility[]
-  readonly weaponPool: SecondaryWeapon[]
+  readonly cardPool: EquipmentId[]
+  readonly cardSites: number[]
   readonly rules: typeof ffaRules
   readonly seed: number
   readonly solo?: SoloOptions
@@ -74,8 +73,8 @@ export interface Match extends CombatWorld {
   status: RoundStatus
   debugBots: boolean
   random: () => number
-  abilityRandom: () => number
   nextId: number
+  nextCardId: number
   supplyAt: number
   endAt: number
   candidate: string | null
@@ -122,7 +121,8 @@ export function createMatch(rules = ffaRules, solo?: SoloOptions, round = 1,
     authoritative: true, breakable: 'owned', arenaBounds: sluiceBounds,
     policy: {
       allowsDamage: isOpponent, allowsInfluence: isOpponent,
-      respawn: id => respawnSite(match, id), respawnTime: rules.respawn,
+      respawn: id => respawnSite(match, id), respawnTime: () => match.status === 'boss' ? rules.bossRespawn : rules.respawn,
+      refillEquipment: id => refillPilotEquipment(match, getOperator(match, id)!),
       canRespawn: () => match.status !== 'boss' || rules.bossMode === 'respawn',
       rewind: (source, target) => rewindPose(match, source, target),
       damaged: (damage, amount) => recordDamage(match, damage, amount),
@@ -130,7 +130,6 @@ export function createMatch(rules = ffaRules, solo?: SoloOptions, round = 1,
         if (match.entities.get(target.id, supply)) breakSupply(match, target.id, damage.source)
         else if (getOperator(match, target.id)) died(match, target.id, damage)
       },
-      dropWeapon: (pilot, weapon) => scatter(match, getOperator(match, pilot.id)!, pilot.movement.position, { kind: 'weapon', weapon }, pilot.id),
     },
   })
   const random = seededRandom(seed)
@@ -138,9 +137,9 @@ export function createMatch(rules = ffaRules, solo?: SoloOptions, round = 1,
   const match: Match = {
     ...combat, rules, solo, seed, round, status: 'lobby', debugBots: false,
     votes: new Set(), notices: [],
-    abilityPool: [], weaponPool: [], random, abilityRandom: seededRandom(seed ^ 0x27d4eb2d),
+    cardPool: [], cardSites: [], random,
     tieOrder: sluiceSeats.map((_, index) => index).sort((a, b) => ties[a] - ties[b] || a - b),
-    nextId: 0, supplyAt: 0, endAt: 0, candidate: null,
+    nextId: 0, nextCardId: 0, supplyAt: 0, endAt: 0, candidate: null,
     bossHealth: 0, bossMaxHealth: 0, bossDamage: {}, mechKills: 0,
   }
   return match
@@ -158,7 +157,7 @@ export function startSolo(match: Match, id: string) {
     const id = 'bot-' + seat
     joinMatch(match, id, seat)
     const pilot = getOperator(match, id)
-    if (pilot) pilot.brain = createBot(seat, seed, difficulty, match.solo.botMelee, match.solo.experimentalAbilities)
+    if (pilot) pilot.brain = createBot(seat, seed, difficulty, match.solo.botMelee)
   }
   beginRound(match)
 }
@@ -188,17 +187,20 @@ export function joinMatch(match: Match, id: string, assignedSeat?: number) {
   const { spawn, yaw } = sluiceSeats[seat]
   const pilot = spawnPilot(match, spawn, {
     seed: match.seed ^ Math.imul(seat + 1, 0x4e5b361d),
-    id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, defensiveStarter: match.solo?.defensiveStarter,
+    id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, emptyCards: true, baseHealth: match.rules.baseHealth,
   })
   const initial = idleInput(pilot.look.aim, pilot.life.revision)
   match.entities.set(id, operator, Object.assign(pilot, {
-    seat, connected: true, progress: { credits: match.rules.startingCredits, chips: 0, streak: 0 },
+    seat, connected: true, progress: { chips: 0, credits: match.rules.startingCredits, streak: 0 },
+    shops: [], replies: [], lastShop: 0, nextLife: [],
     queue: [], lastInput: initial, lastInputAt: match.tick, lastSequence: 0,
-    ack: 0, shops: [], lastShop: 0, replies: [], history: new Map(), currentInput: decodeInput(initial),
+    ack: 0, history: new Map(),
   }))
   pilot.life.revision = match.round * 65536
-  resizeVitals(pilot.vitals, match.rules.baseHealth)
-  if (match.status === 'live') pilot.life.spawnProtectedUntil = match.tick + ticks(1.5)
+  if (match.status === 'live') {
+    refillPilotEquipment(match, getOperator(match, id)!)
+    pilot.life.spawnProtectedUntil = match.tick + ticks(1.5)
+  }
   return true
 }
 
@@ -237,7 +239,7 @@ export function stepMatch(match: Match) {
   }
   prepareRoundTick(match, tick)
   const active = canPlay(match)
-  stepCombat(match, applyCommands(match, tick, active), active)
+  stepCombat(match, applyCommands(match, tick), active)
   if (active) recordHistory(match)
   finishRoundTick(match)
 }

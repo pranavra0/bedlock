@@ -4,16 +4,14 @@ import { swordTuning } from '../../content/weapons/pilot'
 import type { CombatPose } from '../combat/hitboxes'
 import type { Pilot } from '../combat/combatant'
 import { vec, plus, scale, minus } from '../movement/math'
-import type { Match } from './world'
-import { validateInput, validateShop, decodeInput, idleInput, MAX_REWIND_TICKS } from './protocol'
+import { equipment } from '../../content/combat/equipment'
+import type { Match, Operator } from './world'
+import { validateInput, validateShop, shopReceipt, type ShopFailure, type ShopReply, type ShopRequest, decodeInput, idleInput, MAX_REWIND_TICKS } from './protocol'
 import { canPlay } from './round'
-import { transact } from './loot'
 
 const inputLimit = 12
 
 const inputHoldTicks = Math.max(5, ticks(swordTuning.lightWindup))
-
-const shopLimit = 6
 
 export interface HistoryPose extends CombatPose { revision: number; warps: number }
 
@@ -32,18 +30,44 @@ export function queueInput(match: Match, id: string, message: unknown) {
   return true
 }
 
-export function queuePurchase(match: Match, id: string, message: unknown) {
-  const player = getOperator(match, id)
-  const request = validateShop(message)
-  if (match.status !== 'live' || !player || !isDead(player.vitals) || !request || request.revision !== player.life.revision
-    || request.id <= player.lastShop || player.shops.length >= shopLimit) return false
-  player.lastShop = request.id
-  player.shops.push(request)
-  return true
+function shopFailure(match: Match, player: Operator, request: ShopRequest, tick: number): ShopFailure | undefined {
+  if (player.life.revision !== request.revision) return 'stale'
+  if (match.status !== 'live' || player.role !== 'pilot' || !isDead(player.vitals)) return 'closed'
+  if (tick >= Math.min(player.vitals.respawnAt, match.endAt) || player.vitals.respawnAt > match.endAt) return 'late'
+  if (!equipment[request.equipment].available) return 'invalid'
 }
 
-export function applyCommands(match: Match, tick: number, active: boolean) {
+export function queuePurchase(match: Match, id: string, message: unknown): ShopReply | undefined {
+  const receipt = shopReceipt(message)
+  if (!receipt) return
+  const player = getOperator(match, id)
+  const request = validateShop(message)
+  if (!request) return { ...receipt, ok: false, reason: 'invalid' }
+  if (!player) return { ...receipt, ok: false, reason: 'closed' }
+  if (request.id <= player.lastShop) return { ...receipt, ok: false, reason: 'stale' }
+  const reason = shopFailure(match, player, request, match.tick + 1)
+  if (reason) return { ...receipt, ok: false, reason }
+  player.lastShop = request.id
+  player.shops.push(request)
+}
+
+function commitPurchases(match: Match, player: Operator, tick: number) {
+  for (const { id, revision, equipment: choice } of player.shops.splice(0)) {
+    const cost = equipment[choice].price
+    const reason = shopFailure(match, player, { id, revision, equipment: choice }, tick)
+      ?? (player.progress.credits < cost ? 'funds' : undefined)
+    if (reason) player.replies.push({ id, revision, ok: false, reason })
+    else {
+      player.progress.credits -= cost
+      player.nextLife.push(choice)
+      player.replies.push({ id, revision, ok: true })
+    }
+  }
+}
+
+export function applyCommands(match: Match, tick: number) {
   return operators(match).map(player => {
+    commitPurchases(match, player, tick)
     const command = player.queue.shift()
     if (command) {
       player.ack = command.sequence
@@ -53,10 +77,6 @@ export function applyCommands(match: Match, tick: number, active: boolean) {
     const currentLife = player.lastInput.revision === player.life.revision
     const input = decodeInput(currentLife && tick - player.lastInputAt <= inputHoldTicks ? player.lastInput
       : idleInput(currentLife ? player.lastInput : player.look.aim, player.life.revision), !command)
-    player.currentInput = input
-    for (const request of player.shops.splice(0)) {
-      player.replies.push({ id: request.id, ok: active && match.status === 'live' && transact(match, player, request) })
-    }
     return { pilot: player, input, initiative: player.seat }
   })
 }

@@ -106,7 +106,7 @@ kbd {
 .speed dd { color: var(--accent); font-size: 1.125rem; }
 .speed small { color: var(--muted); }
 
-#game:has(.launch:not([hidden])) :is(.combat-hud, #combat-cues, .telemetry, .scoreboard, .respawn) {
+#game:has(.launch:not([hidden])) :is(.combat-hud, #combat-cues, .telemetry, .scoreboard) {
   display: none;
 }
 .combat-hud {
@@ -211,9 +211,9 @@ kbd {
 .ammo-rail { position: relative; width: fit-content; padding-bottom: .25rem; }
 #ammo.low { color: var(--hud-warning); }
 #reload-progress { inset: auto 0 0; height: 2px; background: var(--paper); }
-#stowed-weapon, #weapon-state { margin-top: .2rem; font-size: .75rem; }
+#weapon-state { margin-top: .2rem; font-size: .75rem; }
 #weapon-state { color: var(--hud-warning); }
-#weapon-state:empty, #stowed-weapon:empty { display: none; }
+#weapon-state:empty { display: none; }
 
 #combat-cues {
   position: absolute;
@@ -252,9 +252,24 @@ kbd {
   text-shadow: var(--hud-shadow);
 }
 #pilot-phase, #pilot-bounty { grid-column: 1 / -1; }
+#pilot-bounty { color: #ffbd94; }
+#pilot-bounty:empty { display: none; }
 #pilot-time { font-size: clamp(1.25rem, 2.4vw, 1.75rem); font-weight: 700; font-style: italic; }
 #practice-weapon { display: flex; gap: .55rem; align-items: center; margin: .65rem 0; }
 [data-mode="ffa"] .telemetry { top: 4.25rem; }
+.respawn.armory-open { top: 50%; z-index: 12; width: min(52rem, calc(100% - 2rem)); text-align: left; }
+#death-credits { float: right; color: var(--accent); font: 700 1rem var(--ui); }
+#shop-catalog { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; margin: .65rem 0; }
+.shop-card { display: grid; border-top: 2px solid var(--card-accent); align-content: start; gap: .2rem; min-width: 0; padding: .4rem .55rem; text-align: left; }
+.shop-card strong { color: var(--paper); font-size: .84rem; }
+.shop-card span, .shop-card small { font: .71rem/1.2 var(--ui); }
+.shop-card small { color: var(--muted); }
+.shop-card .shop-price { color: var(--accent); font-weight: 700; }
+.shop-card[data-affordable="false"] { opacity: .65; }
+#shop-orders { display: flex; gap: .75rem; font: .75rem/1.3 var(--ui); }
+#shop-inventory { display: flex; gap: 1.8rem; padding-left: 1.3rem; margin: 0; overflow: auto; white-space: nowrap; }
+#shop-feedback { min-height: 1em; color: var(--accent); }
+@media (max-width: 650px) { #shop-catalog { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 [data-mode="ffa"] .scoreboard { width: min(25rem, calc(100% - 2rem)); }
 
 .ability-prompts {
@@ -270,7 +285,7 @@ kbd {
   bottom: var(--edge);
   left: 50%;
   translate: -50% 0;
-  width: min(calc(100% - 2 * var(--edge)), 22rem);
+  width: calc(100% - 2 * var(--edge));
   text-align: center;
 }
 .permanent-actions {
@@ -293,65 +308,50 @@ kbd {
 #dash-action.empowered { color: #ffcc81; }
 #grapple-action.attached { color: var(--ability-color); }
 #grapple-action.cooling small { color: var(--accent); }
-#ability-slots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; }
-#ability-slots > div {
-  position: relative;
-  isolation: isolate;
-  display: grid;
-  gap: .16rem;
-  padding: .42rem .17rem .32rem;
-  border-top: 2px solid color-mix(in srgb, var(--ability-color, #a5b7b9) 72%, #20282c);
+#equipment-hud { position: absolute; right: 0; bottom: 0; text-align: right; }
+#equipment-stack { display: flex; justify-content: end; align-items: end; padding-right: .25rem; }
+.hud-card {
+  position: relative; display: grid; gap: .2rem; width: clamp(6.75rem, 12vw, 9rem);
+  min-height: 5.5rem; align-content: center; padding: .4rem .6rem; text-align: left;
+  border-top: 2px solid var(--card-accent); background: #18252af2; clip-path: var(--hud-cut);
+  font-variant-numeric: tabular-nums;
 }
-#ability-slots > div::before {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  background: #192329ed;
-  clip-path: var(--hud-cut);
+.hud-card.selected {
+  z-index: 1; min-height: 6.5rem; margin-bottom: .45rem;
+  background: color-mix(in srgb, var(--card-accent) 18%, #152126);
 }
-#ability-slots kbd {
-  position: absolute;
-  inset: .3rem auto auto .35rem;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--accent);
-  font: 600 .6875rem/1 var(--ui);
+.hud-card.previous, .hud-card.next { opacity: .82; }
+.hud-card.previous { margin-right: -.35rem; }
+.hud-card.next { margin-left: -.35rem; padding-left: .68rem; }
+.hud-card strong { font: 700 clamp(.72rem, 1.2vw, .92rem)/1.04 var(--ui); }
+.hud-card span { font: 700 .82rem/1 var(--ui); }
+.hud-card small { color: var(--card-accent); font: 600 .65rem/1.2 var(--ui); }
+.hud-card.reloading span::after { content: ' · R'; color: var(--accent); }
+.hud-card.empty span, .hud-card.rejected { color: var(--hud-warning); }
+.hud-card.aiming { background: color-mix(in srgb, var(--card-accent) 36%, #152126); }
+.equipment-controls { display: flex; justify-content: end; align-items: center; gap: .45rem; margin-top: .3rem; color: var(--muted); font-size: .68rem; }
+.equipment-controls > :empty { display: none; }
+#equipment-pistol.active { color: var(--paper); }
+.weapon-silhouette {
+  display: block; width: 3.2rem; height: .83rem; background: var(--card-accent);
+  clip-path: polygon(0 38%, 20% 38%, 20% 20%, 49% 20%, 51% 9%, 67% 9%, 67% 23%, 100% 23%, 100% 58%, 74% 58%, 67% 94%, 53% 94%, 57% 58%, 40% 58%, 34% 80%, 22% 80%, 21% 60%, 0 60%);
 }
-#ability-slots b { color: var(--ability-color); font: 600 1.25rem/1 system-ui, sans-serif; }
-#ability-slots span { font-size: .75rem; }
-#ability-slots small {
-  position: absolute;
-  bottom: calc(100% + .15rem);
-  left: 50%;
-  translate: -50% 0;
-  font-size: .6875rem;
-  white-space: nowrap;
+[data-weapon="smg"] .weapon-silhouette, [data-weapon="revolver"] .weapon-silhouette {
+  width: 2.25rem; clip-path: polygon(0 24%, 31% 24%, 41% 10%, 95% 10%, 95% 56%, 64% 56%, 63% 95%, 36% 95%, 41% 55%, 0 55%);
 }
-#ability-slots .empty { color: var(--accent); border-top: 2px dotted #a5b7b99c; }
-#ability-slots .empty b { color: inherit; }
-#ability-slots .empty b, #ability-slots .cooling b { opacity: .65; }
-#ability-slots .cooling { border-top-color: var(--hud-track); }
-#ability-slots .cooling::after {
-  content: '';
-  position: absolute;
-  inset: -2px 0 auto;
-  height: 2px;
-  background: var(--paper);
-  scale: var(--cooldown) 1;
-  transform-origin: left;
+[data-weapon="launcher"] .weapon-silhouette, [data-weapon="pipe"] .weapon-silhouette {
+  clip-path: polygon(0 18%, 17% 18%, 17% 5%, 92% 5%, 100% 26%, 100% 66%, 72% 66%, 64% 92%, 43% 92%, 49% 66%, 0 66%);
 }
-#ability-slots :is(.aiming, .target-ready, .charging) { color: var(--ability-color); border-color: currentColor; }
-#ability-slots :is(.aiming, .target-ready, .charging)::before {
-  background: color-mix(in srgb, var(--ability-color) 20%, #192329);
+@media (max-width: 900px) {
+  #ability-hud .permanent-actions { justify-content: start; }
+  #ability-hud .ability-prompts { justify-items: start; }
 }
-#ability-slots .rejected { color: var(--hud-warning); border-top: 2px dashed currentColor; }
 @media (max-height: 430px) {
   .combat-readouts { top: calc(50% + 1.9rem); grid-template-columns: minmax(0, 1fr) 4.25rem minmax(0, 1fr); }
   #player-hud, #aim-hud { margin-top: .2rem; }
   .hud-number { font-size: 1.65rem; }
-  #ability-slots > div { padding-top: .25rem; }
+  .hud-card { min-height: 4.15rem; padding-block: .25rem; }
+  .hud-card.selected { min-height: 5.1rem; }
 }
 #easy-cast-prompt {
   position: absolute;
@@ -442,7 +442,6 @@ kbd {
 #bot-debug p { color: var(--muted); }
 #game:has(#bot-debug:not([hidden])) .telemetry { top: calc(var(--edge) + 23rem); }
 
-#pilot-bounty { color: #ffbd94; }
 #boss-hud {
   position: absolute;
   z-index: 2;
@@ -469,7 +468,6 @@ kbd {
 }
 #practice-side-label { display: flex; align-items: center; gap: .35rem; padding: .4rem .75rem; background: transparent; font: .75rem var(--ui); color: var(--muted); }
 #practice-side { max-width: 8rem; padding: .3rem; color: var(--paper); background: var(--ink); border: 1px solid var(--line); }
-#pilot-bounty:empty, #death-credits:empty, #shop-feedback:empty { display: none; }
 #selection {
   position: absolute;
   left: 50%;
@@ -478,22 +476,12 @@ kbd {
   padding: .85rem 1.15rem;
   text-align: center;
 }
-#death-weapons, #death-ability-items {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: .35rem;
-  margin-top: .6rem;
-}
-#death-weapons button, #death-ability-items button { text-align: left; font-variant-numeric: tabular-nums; }
-#death-abilities { margin-top: .55rem; border-top: 1px solid var(--line); padding-top: .5rem; font: .78rem var(--ui); }
-#death-ability-slot { margin-left: .4rem; }
-#death-credits, #shop-feedback { color: #efd4b1; }
+
 
 #easy-cast-prompt.invalid b { border-style: dashed; }
 #easy-cast-prompt.invalid kbd { color: #ffb3a7; border-color: #ffb3a7; }
-#death-ability-items button small { display: block; margin-top: 0.25rem; color: var(--muted); }
 
-#game.wide-shot :is(#hurt, #respawn) {
+#game.wide-shot :is(#hurt, #respawn:not(.armory-open)) {
   visibility: hidden;
 }
 

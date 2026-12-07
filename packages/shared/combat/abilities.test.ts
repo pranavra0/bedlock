@@ -1,3 +1,4 @@
+import { equipment, equipmentIds } from '../../content/combat/equipment'
 import { chargeOf, dashOf, markOf, landingOf, tetherOf } from './effects'
 import { pilotView } from './presentation'
 import { arcPath, clearFlights } from './flight-components'
@@ -6,16 +7,17 @@ import { restoreCombatEntities, snapshotCombatEntities } from './entity-snapshot
 import { grappleControl, loadout, operatorMotor } from './components'
 import { disposeCombatWorld, createCombatWorld, spawnPilot, stepCombat, stepPilot } from './world'
 import { impulseMovement, resetMovement } from '../movement/motor'
-import { abilityRemaining, equipAbility, solveCast } from './casting'
+import { solveCast } from './casting'
 import { grappleRemaining, solveGrapple } from './grapple'
 import { chestPoint, aimPose } from './aim'
 import { decodeInput, encodeInput } from '../match/protocol'
-import { ammoRemaining, currentWeapon, setSecondary } from './weapons'
+import { ammoRemaining, currentWeapon } from './weapons'
 import { resetForPhase, setRole, type Pilot } from './combatant'
 import { environmentDamage } from './damage'
 import { knockedDown, propulsionScale, recovering } from './reaction'
 import { pilotSnapshotView, restorePilot, snapshotPilot } from './combat-snapshot'
-import { resetRange, setPracticeAbility, setPracticeAbilityCooldowns } from './practice'
+import { setPracticeCards, setPracticeGrappleCooldown } from './practice'
+import { cardAbility, selectedCard } from './pilot'
 import type { ArenaInput } from './combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
@@ -63,7 +65,7 @@ function stage(solids = [floor], arenaBounds?: { x: number; z: number }) {
     }
   }
   const cast = (arena: Pilot, ability: EquippableAbility, aim?: Controls['aim'], abilityTarget?: string) => {
-    step({ [arena.id]: { combat: { abilitySlot: arena.abilities.slots.indexOf(ability), abilityTarget }, aim } })
+    step({ [arena.id]: { combat: { ...cardIntent(arena, ability), abilityTarget }, aim } })
   }
   const grapple = (pilot: Pilot, aim?: Controls['aim']) => step({
     [pilot.id]: { aim, combat: { grapplePressed: true, grappleHeld: true } },
@@ -71,69 +73,55 @@ function stage(solids = [floor], arenaBounds?: { x: number; z: number }) {
   return { make, step, cast, grapple, events: () => world.events.map(({ event }) => event) }
 }
 
-it('keeps Kickback cooldown across slot swaps and restore, independently of gun ammo', () => {
-  const { make, step, cast } = stage()
+function cardIntent(pilot: Pilot, ability: EquippableAbility) {
+  const arsenal = pilot.weaponControl.arsenal
+  const card = selectedCard(arsenal)
+  if (!card || cardAbility(card) !== ability) setPracticeCards(pilot, [equipmentIds.find(id => equipment[id].sacrifice === ability)!])
+  return { castCard: true, cardId: arsenal.selected }
+}
+
+it('consumes one card, preserves an identical queued card, and rejects the stale identity after replay', () => {
+  const { make, step } = stage()
   const a = make('a', vec())
   const b = make('b', vec(0, 0, -4))
+  setPracticeCards(a, ['shotgun', 'shotgun'])
+  const [first, next] = a.weaponControl.arsenal.cards
   step({}, 90)
-  cast(a, 'kickback')
+  const command = { castCard: true, cardId: first.id }
+  step({ a: { combat: command } })
   expect(ammoRemaining(a)).toBe(currentWeapon(a).magazine)
-  expect(abilityRemaining(a, 'kickback')).toBe(pilotAbilities.kickback.cooldown)
   expect(a.movement.velocity.z).toBeGreaterThan(10)
   expect(b.movement.velocity.z).toBeLessThan(-10)
   expect(b.vitals.value).toBe(100)
-  expect(equipAbility(a, 'meteor')).toBe(false)
-  expect(equipAbility(a, 'knockdown', 0)).toBe(true)
-  expect(equipAbility(a, 'rail', 3)).toBe(true)
-  expect(a.abilities.slots).toEqual(['kickback', 'meteor', 'knockdown', 'rail'])
-  expect(equipAbility(a, 'rift', 0)).toBe(true)
-  expect(equipAbility(a, 'kickback', 3)).toBe(true)
+  expect(a.weaponControl.arsenal.cards[0]).toEqual(next)
   restorePilot(a, snapshotPilot(a))
-  cast(a, 'kickback')
-  expect(a.abilities.rejection?.reason).toBe('Cooldown')
-  expect(a.abilities.slots[3]).toBe('kickback')
+  step({ a: { combat: command } })
+  expect(a.weaponControl.arsenal.cards[0].id).toBe(next.id)
+  step({ a: { combat: { ...command, cardId: next.id } } })
+  expect(a.abilities.stats.casts.kickback).toBe(2)
+  expect(a.weaponControl.arsenal.cards).toHaveLength(0)
 })
 
-it('clears existing practice cooldowns and allows repeated casts until re-enabled', () => {
-  const { make, cast } = stage()
-  const pilot = make('player', vec())
-  cast(pilot, 'kickback')
-  cast(pilot, 'kickback')
-  expect(pilot.abilities.rejection?.reason).toBe('Cooldown')
-
-  setPracticeAbilityCooldowns(pilot.world, false)
-  expect(abilityRemaining(pilot, 'kickback')).toBe(0)
-  expect(pilot.abilities.rejection).toBeUndefined()
-  expect(solveCast(pilot, 'kickback').reason).toBeUndefined()
-  resetRange(pilot)
-  cast(pilot, 'kickback')
-  cast(pilot, 'kickback')
-  expect(pilot.abilities.stats.casts.kickback).toBe(2)
-  expect(abilityRemaining(pilot, 'kickback')).toBe(0)
-
-  setPracticeAbilityCooldowns(pilot.world, true)
-  expect(abilityRemaining(pilot, 'kickback')).toBe(0)
-  cast(pilot, 'kickback')
-  expect(abilityRemaining(pilot, 'kickback')).toBe(pilotAbilities.kickback.cooldown)
-  cast(pilot, 'kickback')
-  expect(pilot.abilities.rejection?.reason).toBe('Cooldown')
-})
-
-it('completes a Rail charge when the cast is retried with practice cooldowns disabled', () => {
+it('consumes Rail when commitment starts, preserves a rejected next card, and never refunds interruption', () => {
   const { make, step, cast } = stage()
   const pilot = make('player', vec())
-  setPracticeAbility(pilot, 2, 'rail')
-  setPracticeAbilityCooldowns(pilot.world, false)
+  const enemy = make('enemy', vec(12, 0, 0))
+  setPracticeCards(pilot, ['precision', 'precision'])
   cast(pilot, 'rail')
   const charge = chargeOf(pilot)
   expect(charge).toBeDefined()
+  const next = pilot.weaponControl.arsenal.cards[0]
   cast(pilot, 'rail')
   expect(pilot.abilities.rejection?.reason).toBe('Action in progress')
   expect(chargeOf(pilot)?.at).toBe(charge?.at)
+  expect(pilot.weaponControl.arsenal.cards[0]).toEqual(next)
+  impulseBody(pilot.world, pilot.id, { vector: vec(14), strong: true, cause: { kind: 'actor', source: enemy.id } })
+  step({}, ticks(pilotAbilities.rail.windup))
+  expect(flightViews(pilot.world)).toHaveLength(0)
+  expect(pilot.weaponControl.arsenal.cards).toEqual([next])
+  cast(pilot, 'rail')
   step({}, ticks(pilotAbilities.rail.windup))
   expect(flightViews(pilot.world)).toHaveLength(1)
-  cast(pilot, 'rail')
-  expect(pilot.abilities.stats.casts.rail).toBe(2)
 })
 
 it('laces a rocket jump into a spring swing, replays the tether, and releases at speed', () => {
@@ -142,12 +130,11 @@ it('laces a rocket jump into a spring swing, replays the tether, and releases at
   const replay = stage([floor, anchorWall])
   const pilot = server.make('pilot', vec())
   const predicted = replay.make('pilot', vec())
-  setSecondary(pilot, 'launcher')
-  expect(pilot.abilities.slots[3]).toBeNull()
+  setPracticeCards(pilot, ['launcher'])
+  const cardId = pilot.weaponControl.arsenal.cards[0].id
   const down = { aim: { pitch: -1.22 } }
-  server.step({ pilot: { ...down, combat: { switchWeapon: true } } })
   server.step({ pilot: down }, 15)
-  server.step({ pilot: { ...down, combat: { fire: true } } })
+  server.step({ pilot: { ...down, combat: { fire: true, cardId } } })
   server.step({ pilot: down }, 8)
   expect(server.events()).toContainEqual(expect.objectContaining({ type: 'area', blast: 'launcher' }))
   expect(pilot.movement.velocity.y).toBeGreaterThan(5)
@@ -248,7 +235,7 @@ it('keeps the permanent grapple independent of equipment and rejects invalid or 
   const { make, step, grapple: latch } = stage([floor, wall])
   const pilot = make('pilot', vec())
   const aim = idle.aim
-  pilot.abilities.slots = [null, null, null, null]
+  setPracticeCards(pilot, [])
   pilot.world.entities.remove(pilot.id, loadout)
 
   const fuel = pilot.movement.rocket.fuel
@@ -264,19 +251,15 @@ it('keeps the permanent grapple independent of equipment and rejects invalid or 
   expect(anchor).toBeDefined()
   expect(grappleRemaining(pilot)).toBe(1.45)
   pilot.world.entities.set(pilot.id, loadout, pilot.abilities)
-  pilot.abilities.slots = ['kickback', 'meteor', 'rail', 'mirror']
-  expect(equipAbility(pilot, 'rift', 3)).toBe(true)
-  setPracticeAbility(pilot, 3, 'dodgeball')
-  setPracticeAbility(pilot, 3, 'grapple' as never)
-  expect(equipAbility(pilot, 'grapple' as never, 3)).toBe(false)
-  expect(pilot.abilities.slots[3]).toBe('dodgeball')
+  setPracticeCards(pilot, ['smg', 'pipe'])
+  expect(pilot.weaponControl.arsenal.cards).toHaveLength(2)
   step({ pilot: { aim, combat: { grappleHeld: true } } })
   expect(tetherOf(pilot)?.point).toEqual(anchor)
   step()
   expect(solveGrapple(pilot, aim).reason).toBe('Cooldown')
   latch(pilot, aim)
   expect(tetherOf(pilot)).toBeUndefined()
-  setPracticeAbilityCooldowns(pilot.world, false)
+  setPracticeGrappleCooldown(pilot.world, false)
   latch(pilot, aim)
   expect(tetherOf(pilot)).toBeDefined()
   expect(grappleRemaining(pilot)).toBe(0)
@@ -291,8 +274,7 @@ it('clears grapple readiness and tether on phase changes, death and Titan conver
   expect(active.effects.tether).toBeDefined()
   const legacy = structuredClone(active)
   delete legacy.grapple
-  legacy.abilities.slots[3] = 'grapple' as never
-  Object.assign(legacy.abilities.readyAt, { grapple: active.grapple?.readyAt })
+  Object.assign(legacy.abilities, { slots: [null, null, null, 'grapple'], readyAt: { grapple: active.grapple?.readyAt } })
   restorePilot(pilot, legacy)
   expect(snapshotPilot(pilot)).toEqual(active)
 
@@ -325,7 +307,6 @@ it('telegraphs Rail, pierces multiple targets once, and stops at terrain', () =>
   const first = make('first', vec(0, 0, -8))
   const second = make('second', vec(0, 0, -16))
   const hidden = make('hidden', vec(0, 0, -24))
-  equipAbility(shooter, 'rail')
   step({}, 90)
   cast(shooter, 'rail')
   expect(events()).toContainEqual(expect.objectContaining({ type: 'ability', ability: 'rail', cue: 'charge' }))
@@ -340,13 +321,13 @@ it('redirects Rail at full strength and permits another Mirror to send it back',
     const { make, step, cast, events } = stage()
     const shooter = make('shooter', vec())
     const reflector = make('reflector', vec(0, 0, -12), Math.PI)
-    equipAbility(shooter, 'rail')
-    setPracticeAbility(shooter, 1, 'mirror')
-    setPracticeAbility(reflector, 1, 'mirror')
+    setPracticeCards(shooter, ['precision', 'revolver'])
+    setPracticeCards(reflector, ['revolver'])
     step({}, 90)
     cast(shooter, 'rail')
     step({}, ticks(pilotAbilities.rail.windup) - 1)
-    step({ shooter: { combat: { abilitySlot: double ? 1 : undefined } }, reflector: { combat: { abilitySlot: 1 } } })
+    cast(reflector, 'mirror')
+    if (double) cast(shooter, 'mirror')
     step({}, 24)
     return { shooter, reflector, events }
   }
@@ -386,7 +367,6 @@ it('launches enemies with a giant dodgeball that survives repeated bounces and s
   const { make, step, cast, events } = stage([floor, reboundWall], { x: 18, z: 22 })
   const caster = make('caster', vec())
   const enemy = make('enemy', vec(0, 0, -10))
-  equipAbility(caster, 'dodgeball')
   step({}, 90)
   cast(caster, 'dodgeball', { pitch: -0.12 })
   const first = snapshotPilot(caster)
@@ -416,18 +396,16 @@ it('rejects Giant Dodgeball when nearby cover leaves no space for the sphere', (
   const ceiling: StageBox = { center: vec(0, 3.5, 0), size: vec(28, 1, 28), tone: 'deck' }
   const { make, cast } = stage([floor, ceiling])
   const caster = make('caster', vec())
-  equipAbility(caster, 'dodgeball')
   cast(caster, 'dodgeball')
   expect(caster.abilities.rejection?.reason).toBe('Blocked by cover')
   expect(flightViews(caster.world, caster.id)).toHaveLength(0)
-  expect(abilityRemaining(caster, 'dodgeball')).toBe(0)
+  expect(caster.weaponControl.arsenal.cards).toHaveLength(1)
 })
 
 it('pulls its caster and a grounded pilot toward the well for two seconds', () => {
   const { make, step, cast } = stage()
   const caster = make('caster', vec())
   const enemy = make('enemy', vec(0, 0, -6))
-  equipAbility(caster, 'gravity')
   step({}, 90)
   cast(caster, 'gravity', { pitch: -0.27 })
   const field = pilotView(caster).fields[0]
@@ -446,8 +424,6 @@ it('marks a target before forcing a bounded descent, and blocks overlapping mark
   const a = make('a', vec())
   const rival = make('rival', vec(0.6, 0, 0))
   const b = make('b', vec(0, 0, -9))
-  equipAbility(a, 'knockdown')
-  equipAbility(rival, 'knockdown')
   step({}, 90)
   cast(a, 'knockdown')
   expect(knockedDown(b)).toBe(false)
@@ -477,28 +453,25 @@ it('locks Knockdown to the aim and honors the prompted enemy without retargeting
   const offCenter = make('off-center', vec(-2, 0, -8))
   const behindWall = make('covered', vec(3.2, 0, -8))
   const tooFar = make('far', vec(0, 0, -20))
-  equipAbility(a, 'knockdown')
   step({}, 90)
   for (const id of [behindWall.id, tooFar.id, 'gone']) {
     cast(a, 'knockdown', undefined, id)
-    expect(abilityRemaining(a, 'knockdown')).toBe(0)
+    expect(a.weaponControl.arsenal.cards).toHaveLength(1)
     expect(knockedDown(centered)).toBe(false)
   }
   cast(a, 'knockdown', { yaw: Math.PI })
-  expect(abilityRemaining(a, 'knockdown')).toBe(0)
+  expect(a.weaponControl.arsenal.cards).toHaveLength(1)
   cast(a, 'knockdown', undefined, offCenter.id)
   expect(markOf(offCenter)?.source).toBe(a.id)
   expect(knockedDown(centered)).toBe(false)
-  a.abilities.readyAt.knockdown = 0
   cast(a, 'knockdown')
   expect(markOf(centered)?.source).toBe(a.id)
-  expect(abilityRemaining(a, 'knockdown')).toBe(pilotAbilities.knockdown.cooldown)
+  expect(a.weaponControl.arsenal.cards).toHaveLength(0)
 })
 
 it('commits Rift on the ground even when aiming down and ends it at cover', () => {
   const { make, step, cast } = stage([floor, wall])
   const caster = make('caster', vec())
-  equipAbility(caster, 'rift')
   step({}, 90)
   expect(caster.movement.grounded).toBe(true)
   const aim = { ...idle.aim, pitch: -0.9 }
@@ -526,7 +499,7 @@ it('slams at the pilot’s feet at base damage when Meteor is cast on the ground
   cast(caster, 'meteor')
   step()
   expect(enemy.vitals.value).toBe(100 - pilotAbilities.meteor.damage)
-  expect(abilityRemaining(caster, 'meteor')).toBeGreaterThan(0)
+  expect(caster.weaponControl.arsenal.cards).toHaveLength(0)
 })
 
 it('damages visible enemies when a Meteor dive lands', () => {
@@ -673,7 +646,6 @@ it('reflects a scripted flight and assigns the redirected shot to the defending 
   const { make, step, cast, events } = stage()
   const pilot = make('pilot', vec())
   const mech = make('mech', vec(0, 0, -12), Math.PI, true)
-  equipAbility(pilot, 'mirror')
   step({}, 90)
   const from = vec(0, 0.8, -12)
   const to = vec(0, 0.9, 0)
@@ -696,20 +668,17 @@ it('breaks a mark after sustained cover or caster death and gives the mech thrus
   const a = make('a', vec())
   const b = make('b', vec(0, 0, -8))
   const mech = make('mech', vec(0.9, 0, -9), 0, true)
-  equipAbility(a, 'knockdown')
   step({}, 90)
   cast(a, 'knockdown', undefined, b.id)
   resetMovement(b.movement, vec(3.2, 0.018, -8))
   step({}, ticks(pilotAbilities.knockdown.coverTime))
   expect(markOf(b)).toBeUndefined()
-  a.abilities.readyAt.knockdown = 0
   cast(a, 'knockdown', undefined, mech.id)
   step({}, ticks(pilotAbilities.knockdown.delay))
   expect(propulsionScale(mech)).toBeGreaterThan(0)
   expect(propulsionScale(mech)).toBeLessThan(1)
   step({}, ticks(pilotAbilities.knockdown.groundDuration))
   expect(propulsionScale(mech)).toBe(1)
-  a.abilities.readyAt.knockdown = 0
   cast(a, 'knockdown', undefined, mech.id)
   expect(a.abilities.rejection?.reason).toBe('Target recovering')
   resetMovement(b.movement, vec(-1, 0.018, -8))
@@ -817,12 +786,11 @@ it('limits total displacement impulse and preserves the first recovery window ne
   const b = make('b', vec(0, 0, 1.5))
   const c = make('c', vec(0.7, 0, 1))
   const d = make('d', vec(0, 0, -2.65))
-  const burst = { combat: { abilitySlot: 0 } }
-  step({ a: burst, b: burst, c: burst })
+  const burst = (pilot: Pilot) => ({ combat: cardIntent(pilot, 'kickback') })
+  step({ a: burst(a), b: burst(b), c: burst(c) })
   expect(d.defense.recovery.impulseUsed).toBeCloseTo(24)
   const recoveredAt = d.defense.recovery.until
-  a.abilities.readyAt.kickback = 0
-  step({ a: burst })
+  step({ a: burst(a) })
   expect(d.defense.recovery.until).toBe(recoveredAt)
   step({ d: { movement: { boost: true, wish: vec(1) } } }, 17)
   expect(recovering(d)).toBe(false)
@@ -833,7 +801,6 @@ it('limits total displacement impulse and preserves the first recovery window ne
 it('shares Rail terrain sweep with preview and locks the lane before firing', () => {
   const { make, step, cast } = stage([floor, wall])
   const a = make('a', vec())
-  equipAbility(a, 'rail')
   step({}, 60)
   for (const shoulder of [-1, 1]) {
     step({ a: { aim: { shoulder } } }, 20)
@@ -858,7 +825,6 @@ it('casts Arc Shot along a terrain-clipped preview and confirms one world impact
   const cover = { ...wall, center: vec(0, 2, -18) }
   const { make, step, cast, events } = stage([floor, cover])
   const caster = make('caster', vec())
-  equipAbility(caster, 'arcShot')
   step({}, 60)
   const aim = { ...idle.aim, pitch: -0.19 }
   step({ caster: { aim } }, 15)
@@ -878,7 +844,6 @@ it('places a visible pad on a floor, redirects a second pilot, and expires', () 
   const { make, step, cast, events } = stage()
   const caster = make('caster', vec())
   const rider = make('rider', vec(20, 0, 0))
-  equipAbility(caster, 'bouncePad')
   step({}, 60)
   cast(caster, 'bouncePad', { pitch: 0 })
   expect(caster.abilities.rejection?.reason).toBe('No placement surface')
@@ -1051,12 +1016,11 @@ it('clips an ordinary dash against terrain and keeps Wrong Way a separate moveme
   const cover = { ...wall, center: vec(0, 2, -0.72), size: vec(12, 6, 0.1) }
   const { make, step, cast, events } = stage([floor, cover])
   const pilot = make('pilot', vec())
-  expect(equipAbility(pilot, 'rift', 0)).toBe(true)
-  const slot = pilot.abilities.slots.indexOf('rift')
-  step({ pilot: { combat: { dashPressed: true, abilitySlot: slot }, aim: { yaw: Math.PI / 2 } } })
+  const rift = cardIntent(pilot, 'rift')
+  step({ pilot: { combat: { dashPressed: true, ...rift }, aim: { yaw: Math.PI / 2 } } })
   expect(dashOf(pilot)).toBeUndefined()
   expect(pilot.abilities.rejection?.reason).toBe('Action in progress')
-  expect(abilityRemaining(pilot, 'rift')).toBe(0)
+  expect(pilot.weaponControl.arsenal.cards[0].id).toBe(rift.cardId)
   step({}, pilotDash.rearmTicks)
   resetMovement(pilot.movement, pilot.spawn.position)
   pilot.movement.velocity = vec(0, 0, -45)

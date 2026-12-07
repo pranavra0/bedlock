@@ -1,5 +1,5 @@
 import { practiceMotor } from './components'
-import { setSecondary } from './weapons'
+import { setPracticeCards } from './practice'
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from './world'
 import type { Pilot } from './combatant'
 import { snapshotPilot } from './combat-snapshot'
@@ -77,13 +77,15 @@ describe('fixed-tick combat', () => {
   it('replays practice combat identically at different render rates', () => {
     const replay = (fps: number) => {
       const { arena, events, step } = yard(pilotRangeTargets, yardBoxes, pilotRangeSpawn)
-      setSecondary(arena, 'launcher')
+      setPracticeCards(arena, ['launcher'])
+      arena.weaponControl.arsenal.selected = 0
       const clock = new FixedClock()
       for (let frame = 0; frame < fps * 5; frame++) clock.advance(1 / fps, () => {
         const now = arena.world.tick
         step({
           movement: { wish: vec(0, 0, -1), boost: now > 24 && now < 60, jump: now === 12 },
-          combat: { fire: now < 100, reload: now === 125, switchWeapon: now === 38, meleePressed: now === 72 },
+          combat: { fire: now < 100, reload: now === 125, selectCard: now === 38 ? arena.weaponControl.arsenal.cards[0]?.id : undefined,
+            cardId: arena.weaponControl.arsenal.selected || undefined, meleePressed: now === 72 },
           aim: { pitch: -0.07, ads: true },
         })
       })

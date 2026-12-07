@@ -1,3 +1,4 @@
+import type { EquipmentId } from '../../packages/content/combat/equipment'
 import { aimTarget, guidanceTarget, transform } from '../../packages/shared/combat/components'
 import { chestPoint } from '../../packages/shared/combat/aim'
 import { installCombatEntities } from '../../packages/shared/combat/entity-snapshot'
@@ -32,13 +33,13 @@ import {
   type InputCommand,
   type OperatorState,
   type MatchSnapshot,
-  type ShopItem,
   type ShopReply,
+  type ShopFailure,
 } from '../../packages/shared/match/protocol'
 
 export type EventPhase = 'predicted' | 'confirmed' | 'remote'
 
-export type PresentedMatch = Pick<MatchSnapshot, 'tick' | 'operators' | 'ffa' | 'credits' | 'progression'>
+export type PresentedMatch = Pick<MatchSnapshot, 'tick' | 'operators' | 'ffa' | 'credits' | 'nextLife' | 'progression'>
 
 interface InterpolationFrame extends Pick<MatchSnapshot, 'tick' | 'operators'> {
   entities: ReturnType<typeof captureEntityPresentation>
@@ -84,9 +85,10 @@ export class MatchConnection {
   get presentationTick() { return this.viewTick }
   private sequence = 0
   private shopSequence = 0
+  private purchases = new Map<number, { revision: number; finish: (reply: ShopReply) => void }>()
+  private confirmedLife?: Pick<MatchSnapshot['self'], 'life' | 'vitals' | 'role'>
   private lastPingAt = -Infinity
   private leaving = false
-  private readonly shops = new Map<number, (ok: boolean) => void>()
   private startupTimer?: number
   private local?: Match
   private debug = false
@@ -97,7 +99,12 @@ export class MatchConnection {
   private snapshot?: PresentedMatch
   get operators() { return this.snapshot?.operators ?? [] }
   get ffa() { return this.snapshot?.ffa }
-  get credits() { return this.snapshot?.credits ?? 0 }
+  get deathStore() {
+    const state = this.confirmedLife
+    if (!state || this.snapshot?.ffa.status !== 'live' || state.role !== 'pilot' || !isDead(state.vitals)) return
+    return { revision: state.life.revision, respawnAt: state.vitals.respawnAt, credits: this.snapshot.credits,
+      nextLife: this.snapshot.nextLife, tick: this.snapshot.tick }
+  }
 
   private constructor(private readonly handlers: Handlers, private readonly room?: Room,
     private readonly now = () => performance.now()) {
@@ -105,13 +112,13 @@ export class MatchConnection {
     room.reconnection.enabled = false
     this.startupTimer = window.setTimeout(() => { void this.leave() }, 6000)
     room.onMessage<MatchSnapshot>('snapshot', snapshot => this.receive(snapshot))
-    room.onMessage<ShopReply>('purchase', reply => this.shops.get(reply.id)?.(reply.ok))
+    room.onMessage<ShopReply>('purchase', reply => this.finishPurchase(reply))
     room.onLeave(() => {
+      this.cancelPurchases('disconnected')
       window.clearTimeout(this.startupTimer)
       this.handlers.closed()
       if (this.arena) disposeCombatWorld(this.arena.world)
       this.arena = undefined
-      this.cancelShops()
     })
     queueMicrotask(() => room.send('ready'))
   }
@@ -136,7 +143,7 @@ export class MatchConnection {
 
   restart(options: SoloOptions, practiceSide?: 'pilot' | 'mech', configure?: (match: Match) => void) {
     if (!this.isSolo) return
-    this.cancelShops()
+    this.cancelPurchases('closed')
     if (this.local) disposeMatch(this.local)
     this.local = createMatch(undefined, options, (this.ffa?.round ?? 0) + 1)
     this.local.debugBots = this.debug
@@ -153,17 +160,14 @@ export class MatchConnection {
 
   leave() {
     this.leaving = true
+    this.cancelPurchases('disconnected')
     if (this.room) return this.room.leave()
     if (this.local) disposeMatch(this.local)
     this.local = undefined
     if (this.arena) disposeCombatWorld(this.arena.world)
     this.arena = undefined
-    this.cancelShops()
   }
 
-  private cancelShops() {
-    for (const finish of this.shops.values()) finish(false)
-  }
 
   ready(value: boolean) { this.room?.send('roundReady', value) }
 
@@ -199,19 +203,39 @@ export class MatchConnection {
     }
   }
 
-  shop(item: ShopItem): Promise<boolean> {
-    if (!this.arena || !isDead(this.arena.vitals) || this.ffa?.status !== 'live') return Promise.resolve(false)
-    const request = { id: ++this.shopSequence, ...item, revision: this.arena.life.revision }
-    if (this.local && !queuePurchase(this.local, this.id, request)) return Promise.resolve(false)
+  shop(equipment: EquipmentId): Promise<ShopReply> {
+    const store = this.deathStore
+    const revision = store?.revision ?? -1
+    const id = ++this.shopSequence
+    if (!store || this.leaving) return Promise.resolve({ id, revision, ok: false, reason: 'closed' })
+    const request = { id, revision, equipment }
     return new Promise(resolve => {
-      const timeout = window.setTimeout(() => this.shops.get(request.id)?.(false), 3000)
-      this.shops.set(request.id, ok => {
+      const timeout = window.setTimeout(() => this.finishPurchase({ id, revision, ok: false, reason: 'timeout' }), 3000)
+      this.purchases.set(id, { revision, finish: reply => {
         window.clearTimeout(timeout)
-        this.shops.delete(request.id)
-        resolve(ok)
-      })
-      this.room?.send('shop', request)
+        this.purchases.delete(id)
+        resolve(reply)
+      } })
+      if (this.local) {
+        const reply = queuePurchase(this.local, this.id, request)
+        if (reply) this.finishPurchase(reply)
+      } else {
+        try {
+          this.room?.send('shop', request)
+        } catch {
+          this.finishPurchase({ id, revision, ok: false, reason: 'disconnected' })
+        }
+      }
     })
+  }
+
+  private finishPurchase(reply: ShopReply) {
+    const pending = this.purchases.get(reply.id)
+    if (pending?.revision === reply.revision) pending.finish(reply)
+  }
+
+  private cancelPurchases(reason: ShopFailure) {
+    for (const [id, { revision, finish }] of this.purchases) finish({ id, revision, ok: false, reason })
   }
 
   applyCorrection(position: Vector3, elapsed: number) {
@@ -275,8 +299,13 @@ export class MatchConnection {
       this.predictedCues.clear()
       this.viewTick = 0
     }
-    const { tick, operators, ffa, credits, progression } = snapshot
-    const presentation = this.snapshot = { tick, operators, ffa, credits, progression }
+    const previousStore = this.deathStore
+    const { tick, operators, ffa, progression, credits, nextLife } = snapshot
+    const presentation = this.snapshot = { tick, operators, ffa, progression, credits, nextLife }
+    const { life, vitals, role } = snapshot.self
+    this.confirmedLife = { life, vitals, role }
+    for (const reply of snapshot.shop) this.finishPurchase(reply)
+    if (previousStore && previousStore.revision !== this.deathStore?.revision) this.cancelPurchases('closed')
     this.receivedAt = this.now()
     this.frames.push({ tick, operators, entities: captureEntityPresentation(snapshot.entities) })
     if (this.frames.length > 12) this.frames.shift()
@@ -342,7 +371,6 @@ export class MatchConnection {
       if (changed && prior.discontinuity?.index === state.discontinuity?.index) correctedFlights.push(prior.id)
     }
     this.handlers.snapshot(presentation, snapped, correctedFlights)
-    for (const reply of snapshot.shop) this.shops.get(reply.id)?.(reply.ok)
     for (const entry of snapshot.events) {
       if (entry.owner !== this.id) {
         this.remoteEvents.push(entry)

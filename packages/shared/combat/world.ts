@@ -15,7 +15,6 @@ import { motorHitboxes, type CombatPose, type CombatTarget } from './hitboxes'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import { createStage, type StageSource } from '../physics/stage'
 import { plus, vec, type Vec3 } from '../movement/math'
-import type { SecondaryWeapon } from '../../content/weapons/pilot'
 import { advanceFractures, freshFractures, type FractureState } from './fracture'
 import { syncSalvage, type SalvageRuntime } from './salvage'
 import { clamp, combatTuning, isDead, type Damage } from './rules'
@@ -29,17 +28,17 @@ export interface CombatPolicy {
   allowsDamage(source: string, target: string): boolean
   allowsInfluence?(source: string, target: string): boolean
   respawn(id: string): { spawn: Vec3; yaw: number } | undefined
-  respawnTime: number
+  refillEquipment?(id: string): void
+  respawnTime(id: string): number
   canRespawn?(id: string): boolean
   rewind(source: string, target: Pilot): CombatPose | undefined
   damaged(damage: Damage, amount: number): void
   killed(target: CombatTarget, damage: Damage): void
-  dropWeapon(pilot: Pilot, weapon: SecondaryWeapon): void
 }
 
 const practicePolicy: CombatPolicy = {
-  allowsDamage: () => true, respawn: () => undefined, respawnTime: combatTuning.respawnTime,
-  rewind: () => undefined, damaged() {}, killed() {}, dropWeapon() {},
+  allowsDamage: () => true, respawn: () => undefined, respawnTime: () => combatTuning.respawnTime,
+  rewind: () => undefined, damaged() {}, killed() {},
 }
 
 export interface CombatWorld {
@@ -52,7 +51,7 @@ export interface CombatWorld {
   readonly prediction: boolean
   readonly mutableTerrain: boolean
   readonly fractures?: FractureState[]
-  abilityCooldowns: boolean
+  grappleCooldown: boolean
   tick: number
   salvage?: SalvageRuntime
 }
@@ -69,7 +68,7 @@ export function createCombatWorld(solids: StageSource, options: {
   const world: CombatWorld = {
     policy: options.policy ?? { ...practicePolicy, allowsDamage: options.allowsDamage ?? practicePolicy.allowsDamage,
       allowsInfluence: options.allowsDamage }, terrain: createStage(solids), authoritative: options.authoritative ?? false, tick: 0,
-    arenaBounds: options.arenaBounds, entities: new Entities(), events: [], abilityCooldowns: true,
+    arenaBounds: options.arenaBounds, entities: new Entities(), events: [], grappleCooldown: true,
     prediction: options.prediction ?? false, mutableTerrain: options.breakable === 'owned', fractures: options.breakable ? freshFractures() : undefined,
   }
   for (const definition of options.targets ?? []) spawnDummy(world, definition)

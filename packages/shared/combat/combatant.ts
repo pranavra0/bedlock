@@ -1,7 +1,7 @@
 import { emitCombat } from './events'
 import { stepMovement } from '../movement/locomotion'
 import { cancelPlunge } from '../movement/plunge'
-import { createMotor, resetMovement, setMovementProfile, type MovementMotor } from '../movement/motor'
+import { createMotor, resetMovement, type MovementMotor } from '../movement/motor'
 import { createAimRig, resetAim, type AimInput, type AimState, facingOf, validateAim } from './aim'
 import { createVitals, resetVitals, seconds, ticks, type Vitals } from './rules'
 import { pilotMovement } from '../movement/pilot'
@@ -10,18 +10,20 @@ import type { CombatWorld } from './world'
 import { dashControl, destroyOwned, grappleControl, loadout, operatorMotor, practiceMotor, swordControl, weaponControl } from './components'
 import { clearSpatial } from './spatial'
 import { clearEffects, tether } from './effects'
-import { type PilotCombatState, freshArsenal } from './pilot'
+import { type PilotCombatState, enqueueCard, freshArsenal, weaponCard } from './pilot'
 import { type GuardState, type RecoveryState, clearPursuit, dashState, freshGuard, freshRecovery } from './recovery'
 import { type AbilityState, freshAbilities } from './abilities'
 import { installTitanActions, restoreActions } from './operator-actions'
-import { mechMovement } from '../movement/mech'
+import { applyPilotBuild, freshBuild, type PilotBuild } from './modifications'
+import { starterEquipment } from '../../content/combat/equipment'
 import { cancelStrike } from './practice-targets'
 
 export interface PilotOptions {
   id?: string
   spawnYaw?: number
   spawnPitch?: number
-  defensiveStarter?: boolean
+  emptyCards?: boolean
+  baseHealth?: number
   seed?: number
   pilotTuning?: typeof pilotMovement
 }
@@ -78,6 +80,8 @@ export interface Pilot {
   readonly world: CombatWorld
   readonly movement: MovementMotor
   readonly vitals: Vitals
+  readonly baseline: { movement: typeof pilotMovement; health: number }
+  build: PilotBuild
   readonly spawn: { position: Vec3; yaw: number; pitch: number }
   readonly weaponSeed: number
   readonly look: LookState
@@ -93,16 +97,19 @@ export const freshDefense = () => ({ guard: freshGuard(), recovery: freshRecover
 
 export function createPilot(world: CombatWorld, position: Vec3, options: PilotOptions = {}): Pilot {
   const { id = 'player', spawnYaw: yaw = 0, spawnPitch: pitch = -0.07, seed = 0x4b39a221 } = options
-  const movement = createMotor(world.terrain, position, options.pilotTuning ?? pilotMovement)
+  const arsenal = freshArsenal()
+  if (!options.emptyCards) enqueueCard(arsenal, weaponCard(starterEquipment), undefined, true)
+  const baseline = { movement: options.pilotTuning ?? pilotMovement, health: options.baseHealth ?? createVitals().max }
+  const movement = createMotor(world.terrain, position, baseline.movement)
   stepMovement(movement, { wish: vec(), facing: facingOf(yaw), jump: false, crouch: false })
   return {
     kind: 'pilot', id, world, movement, spawn: { position, yaw, pitch },
-    vitals: createVitals(),
+    vitals: createVitals(baseline.health), baseline, build: freshBuild(),
     weaponSeed: seed, role: 'pilot',
-    abilities: freshAbilities(options.defensiveStarter),
+    abilities: freshAbilities(),
     look: { aim: { yaw, pitch, ads: false, shoulder: 1 }, aimRig: createAimRig(), recoil: 0, stride: 0 },
     life: { kills: 0, deaths: 0, revision: 0, spawnProtectedUntil: 0, impactAt: 0 },
-    weaponControl: { fireAt: 0, fireBufferedUntil: 0, shots: 0, arsenal: freshArsenal() },
+    weaponControl: { fireAt: 0, fireBufferedUntil: 0, shots: 0, arsenal },
     swordControl: { meleeAt: 0, meleeBufferedUntil: 0, meleeSince: 0, meleeConsumed: false },
     defense: freshDefense(),
   }
@@ -115,6 +122,8 @@ export function respawnRemaining(entity: Pilot) { return seconds(entity.vitals.r
 
 export function clearAbilityEffects(entity: Pilot) {
   clearSpatial(entity.world, entity.id)
+  delete entity.build.slipstreamUntil
+  delete entity.build.overclockArmed
   clearEffects(entity)
   const grapple = entity.world.entities.get(entity.id, grappleControl)
   if (grapple) grapple.readyAt = 0
@@ -128,11 +137,12 @@ export function clearAbilityEffects(entity: Pilot) {
 export function resetForPhase(entity: Pilot) {
   clearBufferedInput(entity)
   clearAbilityEffects(entity)
-  entity.abilities.readyAt = {}
   destroyOwned(entity.world.entities, entity.id)
   entity.weaponControl.arsenal.switchUntil = 0
-  entity.weaponControl.arsenal.primary.fireAt = entity.weaponControl.arsenal.primary.reloadAt = 0
-  if (entity.weaponControl.arsenal.secondary) entity.weaponControl.arsenal.secondary.fireAt = entity.weaponControl.arsenal.secondary.reloadAt = 0
+  entity.weaponControl.arsenal.primary.reloadAt = 0
+  for (const card of entity.weaponControl.arsenal.cards) {
+    card.reloadAt = 0
+  }
   resetActionTimers(entity)
 }
 
@@ -164,7 +174,7 @@ export function setRole(entity: Pilot, role: 'pilot' | 'mech') {
     entities.set(id, swordControl, entity.swordControl)
     entities.set(id, weaponControl, entity.weaponControl)
   }
-  setMovementProfile(entity.movement, role === 'mech' ? mechMovement : pilotMovement)
+  applyPilotBuild(entity)
 }
 
 export function setAim(entity: Pilot, aim: AimInput) {
@@ -202,8 +212,11 @@ export function respawn(entity: Pilot) {
   entity.look.aim.yaw = site?.yaw ?? entity.spawn.yaw
   entity.look.aim.pitch = entity.spawn.pitch
   resetAim(entity.look.aimRig, entity.look.aim.shoulder)
-  entity.weaponControl.arsenal = { ...freshArsenal(entity.weaponControl.arsenal.secondary?.weapon),
-    projectileSequence: entity.weaponControl.arsenal.projectileSequence }
+  const arsenal = entity.weaponControl.arsenal
+  arsenal.primary = freshArsenal().primary
+  arsenal.switchUntil = 0
+  for (const card of arsenal.cards) card.reloadAt = 0
+  entity.world.policy.refillEquipment?.(entity.id)
   entity.life.spawnProtectedUntil = entity.world.tick + ticks(0.8)
   entity.life.killer = undefined
   resetActionTimers(entity)

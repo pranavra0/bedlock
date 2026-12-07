@@ -1,6 +1,8 @@
+import { equipment, equipmentAmmo, fieldEquipment, isEquipment, type EquipmentId } from '../../packages/content/combat/equipment'
+import type { ShopReply, ShopFailure } from '../../packages/shared/match/protocol'
 import { chargeOf, markOf, tetherOf } from '../../packages/shared/combat/effects'
 import { isDead, seconds } from '../../packages/shared/combat/rules'
-import { abilityRemaining } from '../../packages/shared/combat/casting'
+import { cardAbility, cardWeapon } from '../../packages/shared/combat/pilot'
 import { grappleRemaining } from '../../packages/shared/combat/grapple'
 import { dashState } from '../../packages/shared/combat/recovery'
 import { ammoRemaining, currentWeapon, hasSlideAmmo, reloadRemaining, showingHeavyWindup, weaponSpread } from '../../packages/shared/combat/weapons'
@@ -10,11 +12,11 @@ import { respawnRemaining, type Pilot } from '../../packages/shared/combat/comba
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import type { EasyCastTarget } from '../../packages/shared/combat/abilities'
 import { Vector3, type PerspectiveCamera } from 'three'
-import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
-import { abilityIds, coreAbilityIds, abilitySlotCount, pilotAbilities } from '../../packages/content/abilities/pilot'
+import { pilotWeapons } from '../../packages/content/weapons/pilot'
+import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import { ffaRules, type BotReport, type FfaState, type Loot, type Rank } from '../../packages/shared/match/ffa'
 import { dot, flat, length, minus, plus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
-import type { OperatorState, ShopItem } from '../../packages/shared/match/protocol'
+import type { OperatorState } from '../../packages/shared/match/protocol'
 import { pilotName, pilots } from './pilots'
 
 export function element<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -24,15 +26,21 @@ export const text = (node: HTMLElement, value: string) => {
   if (node.textContent !== value) node.textContent = value
 }
 
-export function slotChoices(id: string, choices: readonly (readonly [string, string])[], change: (slot: number, value: string) => void) {
+export function cardChoices(id: string, choices: readonly (readonly [string, string])[], change: (slot: number, value: string) => void) {
   const container = element(id)
-  return Array.from({ length: abilitySlotCount }, (_, slot) => {
+  return Array.from({ length: 2 }, (_, slot) => {
     const label = document.createElement('label')
-    label.textContent = `Slot ${slot + 1}`
+    label.textContent = 'Card ' + (slot + 1)
     const select = document.createElement('select')
     for (const [name, value] of choices) select.add(new Option(name, value))
+    const detail = document.createElement('small')
+    const showDetails = () => {
+      const choice = select.value
+      text(detail, isEquipment(choice) ? pilotAbilities[equipment[choice].sacrifice].description : '')
+    }
+    select.addEventListener('change', showDetails)
     select.onchange = () => change(slot, select.value)
-    label.append(select)
+    label.append(select, detail)
     container.append(label)
     return select
   })
@@ -70,17 +78,12 @@ export class Hud {
   private readonly easyCast = element('easy-cast-prompt')
   private readonly easyCastKey = element('easy-cast-key')
   private readonly screenPoint = new Vector3()
-  private readonly slots = Array.from({ length: abilitySlotCount }, (_, index) => {
+  private readonly slots = ['previous', 'selected', 'next'].map(position => {
     const slot = document.createElement('div')
-    const key = document.createElement('kbd')
-    const icon = document.createElement('b')
-    const label = document.createElement('span')
-    const cooldown = document.createElement('small')
-    text(key, String(index + 1))
-    icon.setAttribute('aria-hidden', 'true')
-    slot.append(key, icon, label, cooldown)
-    element('ability-slots').append(slot)
-    return { slot, icon, label, cooldown }
+    slot.className = 'hud-card ' + position
+    slot.innerHTML = '<i class="weapon-silhouette" aria-hidden="true"></i><strong></strong><span></span><small></small>'
+    element('equipment-stack').append(slot)
+    return { slot, label: slot.querySelector('strong')!, ammo: slot.querySelector('span')!, sacrifice: slot.querySelector('small')! }
   })
   private readonly rows = element<HTMLTableElement>('match-score').tBodies[0]
   private noticeUntil = 0
@@ -151,20 +154,18 @@ export class Hud {
 
   parryKey = 'F'
 
-  casting(aimingSlot?: number, reason?: string) {
+  casting(aiming: boolean, reason?: string) {
     const rejection = this.arena.abilities.rejection
     const rejected = rejection && this.arena.world.tick - rejection.at < 90 ? rejection : undefined
-    this.slots.forEach(({ slot }, index) => {
-      slot.classList.toggle('aiming', index === aimingSlot)
-      slot.classList.toggle('rejected', index === rejected?.slot)
-    })
+    this.slots[1].slot.classList.toggle('aiming', aiming)
+    this.slots[1].slot.classList.toggle('rejected', Boolean(rejected))
     const message = element('ability-message')
-    const hint = aimingSlot === undefined ? rejected?.reason : reason
+    const hint = aiming ? reason : rejected?.reason
     message.hidden = !hint
     if (hint) text(message, hint)
   }
 
-  abilityTarget(slot: number, target: EasyCastTarget | undefined, camera: PerspectiveCamera, reason?: string) {
+  abilityTarget(target: EasyCastTarget | undefined, camera: PerspectiveCamera, reason?: string) {
     if (target) {
       camera.updateMatrixWorld()
       this.screenPoint.copy(target.point).project(camera)
@@ -173,30 +174,24 @@ export class Hud {
     const visible = Boolean(target && z >= -1 && z <= 1 && Math.abs(x) <= 0.97 && Math.abs(y) <= 0.97)
     this.easyCast.hidden = !visible
     this.easyCast.classList.toggle('invalid', Boolean(reason))
-    this.slots.forEach(({ slot: indicator }, index) => indicator.classList.toggle('target-ready', visible && index === slot))
+    this.slots.forEach(({ slot: indicator }, index) => indicator.classList.toggle('target-ready', visible && index === 0))
     if (!visible || !target) return
-    text(this.easyCastKey, String(slot + 1))
+    text(this.easyCastKey, 'G')
     this.easyCast.style.left = (50 + x * 50) + '%'
     this.easyCast.style.top = (50 - y * 50) + '%'
     this.easyCast.classList.toggle('left', x > 0.8)
     this.easyCast.hidden = false
-    return { slot, id: target.id }
+    return target.id
   }
 
-  abilityPickup(pickups: readonly Loot[]) {
+  nearbyPickup(pickups: readonly Loot[]) {
     const arena = this.arena
-    const { slots } = arena.abilities
-    if (this.abilityHud.hidden) {
-      this.pickup.hidden = true
-      return
-    }
-    const nearby = pickups.find(pickup => pickup.kind === 'ability' && !slots.includes(pickup.ability)
-      && length(minus(pickup.position, arena.movement.position)) <= ffaRules.pickupRadius
+    const nearby = !this.abilityHud.hidden && pickups.find(pickup => pickup.kind === 'card'
+      && length(minus(pickup.position, arena.movement.position)) <= ffaRules.pickupRadius * 2
       && hasClearPath(arena.world.terrain, plus(arena.movement.position, vec(0, 0.5)), pickup.position))
     this.pickup.hidden = !nearby
-    if (nearby?.kind === 'ability') {
-      const { name, description } = pilotAbilities[nearby.ability]
-      text(this.pickup, `${name} · ${description} · ${slots.every(Boolean) ? 'V + 1–4 to equip' : 'Move closer to equip'}`)
+    if (nearby && nearby.kind === 'card') {
+      text(this.pickup, pilotWeapons[cardWeapon(nearby)].name + ' · ' + pilotAbilities[cardAbility(nearby)].name)
     }
   }
 
@@ -238,7 +233,7 @@ export class Hud {
     const rank = state.ranking[index]
     if (!rank) return
     text(element('pilot-rank'), `${index + 1} / ${state.ranking.length} · ${rank.chips} chips · ${credits} cr`)
-    text(element('pilot-bounty'), rank.bounty ? `Bounty ${rank.bounty} cr · ${rank.streak} streak` : '')
+    text(element('pilot-bounty'), rank.streak >= ffaRules.bountyThreshold ? `Bounty ${rank.bounty} cr · ${rank.streak} streak` : '')
   }
 
   event(event: CombatEvent, facing: Vec3, now: number) {
@@ -290,13 +285,16 @@ export class Hud {
     const reload = reloadRemaining(a)
     const lowFuel = rocket.fuel < this.fuelMeter.low
     const health = a.vitals.value / a.vitals.max
+    this.fuelMeter.max = m.tuning.rocket.capacity
     this.fuelMeter.value = rocket.fuel
     this.fuel.classList.toggle('low', lowFuel)
     this.fuel.classList.toggle('boosting', rocket.boosting)
     text(this.fuelLabel, lowFuel ? 'Low fuel' : 'Fuel')
     text(element('pilot-weapon'), weapon.name)
-    const stowed = arsenal.active === 'secondary' ? arsenal.primary : arsenal.secondary
-    text(element('stowed-weapon'), stowed ? 'E · ' + pilotWeapons[stowed.weapon].name : '')
+    const selected = arsenal.cards.findIndex(card => card.id === arsenal.selected)
+    const count = arsenal.cards.length
+    element('pilot-weapon').hidden = selected >= 0
+    this.ammo.parentElement!.hidden = selected >= 0
     text(element('ammo-capacity'), slideAmmo ? '' : ' / ' + weapon.magazine)
     this.health.style.scale = health + ' 1'
     this.playerHud.classList.toggle('critical', health <= 0.25)
@@ -304,12 +302,13 @@ export class Hud {
     text(this.healthMax, ' / ' + a.vitals.max)
     text(this.ammo, slideAmmo ? '∞' : String(ammo).padStart(2, '0'))
     this.ammo.classList.toggle('low', !slideAmmo && ammo <= Math.max(1, Math.min(5, Math.floor(weapon.magazine / 4))))
+    const charge = chargeOf(a)
     const mark = markOf(a)
     const parry = a.defense.guard.readyAt - a.world.tick
     text(this.warning, mark ? `Knockdown · ${seconds(mark.at - a.world.tick).toFixed(1)}s · Break line of sight` : '')
     text(this.state, guarding(a) ? 'Parrying' : a.world.tick < a.defense.guard.attackAt ? 'Parry recovery'
       : recovering(a) ? 'Recovering' : a.world.tick < a.defense.attackLockUntil ? 'Attack recovery'
-      : reload ? 'Reloading · ' + reload.toFixed(1) + ' s'
+      : charge ? pilotAbilities[charge.ability].name + ' charging' : reload ? 'Reloading · ' + reload.toFixed(1) + ' s'
       : showingHeavyWindup(a) ? 'Heavy melee charge' : !slideAmmo && ammo === 0 ? 'R · Reload'
         : parry > 0 ? `${this.parryKey} Parry · ${seconds(parry).toFixed(1)}s` : '')
     this.reload.hidden = !reload
@@ -324,23 +323,40 @@ export class Hud {
     this.grapple.classList.toggle('attached', grappleAttached)
     this.grapple.classList.toggle('cooling', !grappleAttached && grappleCooldown > 0)
     text(this.grappleStatus, grappleAttached ? 'Latched' : grappleCooldown > 0 ? (Math.ceil(grappleCooldown * 10) / 10).toFixed(1) + 's' : '')
-    this.slots.forEach(({ slot, icon, label, cooldown }, index) => {
-      const ability = a.abilities.slots[index]
-      const definition = ability && pilotAbilities[ability]
-      const remaining = ability ? abilityRemaining(a, ability) : 0
-      const charging = ability === chargeOf(a)?.ability
-      const cooling = Boolean(remaining) && !charging
-      slot.classList.toggle('empty', !ability)
-      slot.classList.toggle('charging', charging)
-      slot.classList.toggle('cooling', cooling)
-      if (definition) slot.style.setProperty('--ability-color', '#' + definition.color.toString(16))
-      slot.style.setProperty('--cooldown', String(cooling && definition ? 1 - remaining / definition.cooldown : 0))
-      text(icon, definition ? definition.symbol : '·')
-      text(label, definition?.name ?? 'Empty')
-      const state = charging ? 'Charging' : cooling ? (Math.ceil(remaining * 10) / 10).toFixed(1) + 's' : ''
-      cooldown.hidden = !state
-      text(cooldown, state)
+    const preview = selected < 0 ? [undefined, undefined, arsenal.cards[0]] : [
+      count > 2 ? arsenal.cards[(selected + count - 1) % count] : undefined,
+      arsenal.cards[selected], count > 1 ? arsenal.cards[(selected + 1) % count] : undefined,
+    ]
+    this.slots.forEach(({ slot, label, ammo: rounds, sacrifice }, index) => {
+      const card = preview[index]
+      slot.hidden = !card
+      if (!card) {
+        delete slot.dataset.instance
+        return
+      }
+      const definition = pilotAbilities[cardAbility(card)]
+      const gun = cardWeapon(card)
+      slot.dataset.weapon = gun
+      slot.style.setProperty('--card-accent', '#' + definition.color.toString(16).padStart(6, '0'))
+      text(label, pilotWeapons[gun].name)
+      text(rounds, (index === 1 && slideAmmo ? '∞' : card.ammo) + ' / ' + card.reserve)
+      text(sacrifice, (index === 1 ? 'G · ' : '') + definition.symbol + ' ' + definition.name)
+      slot.classList.toggle('reloading', card.reloadAt > a.world.tick)
+      slot.classList.toggle('empty', card.ammo === 0)
+      if (slot.dataset.instance !== String(card.id)) {
+        slot.dataset.instance = String(card.id)
+        if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          slot.getAnimations().forEach(animation => animation.cancel())
+          slot.animate([{ opacity: .45, translate: '0 .35rem' }, { opacity: 1, translate: '0 0' }], { duration: 110 })
+        }
+      }
     })
+    const hidden = count - preview.filter(Boolean).length
+    text(element('equipment-count'), count ? (selected < 0 ? String(count) : (selected + 1) + ' / ' + count)
+      + (hidden > 0 ? ' · +' + hidden : '') : '')
+    text(element('equipment-cycle'), count ? 'E / Wheel' : '')
+    text(element('equipment-pistol-ammo'), String(arsenal.primary.ammo))
+    element('equipment-pistol').classList.toggle('active', !arsenal.selected)
 
     if (element('telemetry').hidden) return
     const { x, y, z } = m.velocity
@@ -358,93 +374,116 @@ export class Hud {
     text(element('debug-cast-redirects'), `${stats.reflected} / ${stats.nearMisses}`)
     text(element('debug-cast-travel'), `${stats.travel.toFixed(1)} m`)
     element('debug-fuel').parentElement!.hidden = a.role === 'mech'
-    text(element('debug-fuel'), Math.round(rocket.fuel) + ' / 100')
+    text(element('debug-fuel'), Math.round(rocket.fuel) + ' / ' + m.tuning.rocket.capacity)
   }
 }
 
+interface DeathStoreState {
+  revision: number
+  respawnAt: number
+  tick: number
+  credits: number
+  nextLife: readonly EquipmentId[]
+}
+
+const shopFeedback: Record<ShopFailure, string> = {
+  invalid: 'That card is unavailable.', closed: 'The armory has closed.',
+  stale: 'This order has already been handled.', late: 'The purchase window has ended.',
+  funds: 'You need more credits.', timeout: 'No reply received. Check your next-life inventory.',
+  disconnected: 'Connection lost.',
+}
+
 export class DeathShop {
-  readonly panel = element('respawn')
-  private readonly list = element('death-weapons')
+  private readonly panel = element('death-store')
+  private readonly catalog = new Map<EquipmentId, HTMLButtonElement>()
   private readonly feedback = element('shop-feedback')
-  private readonly abilities = element('death-abilities')
-  private readonly replacement = element<HTMLSelectElement>('death-ability-slot')
-  private readonly buttons: HTMLButtonElement[]
-  private readonly abilityButtons: HTMLButtonElement[]
+  private readonly inventory = element('shop-inventory')
+  private state?: DeathStoreState
   private pending = false
 
-  constructor(private readonly buy: (item: ShopItem) => Promise<boolean>) {
-    this.buttons = secondaryWeapons.map((weapon, index) => {
+  constructor(private readonly buy: (id: EquipmentId) => Promise<ShopReply | undefined>) {
+    for (const id of fieldEquipment) {
+      const { weapon, sacrifice, price } = equipment[id]
+      const ability = pilotAbilities[sacrifice]
+      const { ammo, reserve } = equipmentAmmo(id)
       const button = document.createElement('button')
       button.type = 'button'
-      button.className = 'subtle'
-      button.textContent = `${index + 1}  ${pilotWeapons[weapon].name} · ${pilotWeapons[weapon].price} cr`
-      button.onclick = () => this.choose(index)
-      this.list.append(button)
-      return button
-    })
-    for (let index = 0; index < abilitySlotCount; index++) this.replacement.add(new Option(String(index + 1), String(index)))
-    this.abilityButtons = abilityIds.map(ability => {
-      const definition = pilotAbilities[ability]
-      const button = document.createElement('button')
-      button.type = 'button'
-      button.className = 'subtle'
-      button.textContent = `${definition.symbol}  ${definition.name} · ${definition.price} cr`
-      const description = document.createElement('small')
-      description.textContent = definition.description
-      button.append(description)
-      button.title = definition.description
-      button.onclick = () => this.purchase({ ability, slot: Number(this.replacement.value) }, button)
-      element('death-ability-items').append(button)
-      return button
-    })
-  }
-
-  update(arena: Pilot, live: boolean, credits?: number, killer?: string, experimental = false) {
-    const visible = live && isDead(arena.vitals)
-    if (!visible || this.panel.hidden) this.feedback.textContent = ''
-    this.panel.hidden = !visible
-    this.list.hidden = credits === undefined
-    this.abilities.hidden = credits === undefined
-    if (!visible) return
-    const respawning = arena.vitals.respawnAt > 0
-    text(element('death-title'), respawning ? 'Respawn' : 'Eliminated')
-    const status = respawning ? respawnRemaining(arena).toFixed(1) + ' s' : 'Spectating until round ends · [ / ] to cycle'
-    text(element('respawn-time'), status + (killer ? ' · ' + killer : ''))
-    text(element('death-credits'), credits === undefined ? '' : `${credits} cr`)
-    this.buttons.forEach((button, index) => {
-      const weapon = secondaryWeapons[index]
-      button.disabled = this.pending || credits === undefined || credits < pilotWeapons[weapon].price
-        || weapon === arena.weaponControl.arsenal.secondary?.weapon
-    })
-    const { slots } = arena.abilities
-    const empty = slots.indexOf(null)
-    if (empty >= 0) this.replacement.value = String(empty)
-    this.replacement.disabled = empty >= 0
-    for (const [index, option] of [...this.replacement.options].entries()) {
-      const ability = slots[index]
-      text(option, `${index + 1} · ${ability ? pilotAbilities[ability].name : 'Empty'}`)
+      button.className = 'shop-card'
+      button.dataset.equipment = id
+      button.dataset.weapon = weapon
+      button.style.setProperty('--card-accent', '#' + ability.color.toString(16).padStart(6, '0'))
+      button.innerHTML = '<i class="weapon-silhouette" aria-hidden="true"></i><strong></strong><span></span><small></small><span class="shop-price"></span>'
+      text(button.querySelector('strong')!, pilotWeapons[weapon].name)
+      text(button.querySelector('span')!, ability.symbol + ' ' + ability.name + ' · ' + ammo + ' / ' + reserve)
+      text(button.querySelector('small')!, ability.description)
+      text(button.querySelector('.shop-price')!, price + ' cr')
+      button.onclick = () => { void this.purchase(id) }
+      this.catalog.set(id, button)
+      element('shop-catalog').append(button)
     }
-    this.abilityButtons.forEach((button, index) => {
-      const ability = abilityIds[index]
-      button.hidden = !experimental && !coreAbilityIds.includes(ability)
-      button.disabled = this.pending || credits === undefined || credits < pilotAbilities[ability].price || slots.includes(ability)
-    })
   }
 
-  choose(index: number) {
-    const weapon: SecondaryWeapon | undefined = secondaryWeapons[index]
-    if (weapon) this.purchase({ weapon }, this.buttons[index])
-  }
-
-  private purchase(item: ShopItem, button: HTMLButtonElement) {
-    if (this.panel.hidden || !button || button.disabled || this.pending) return
-    this.pending = true
-    for (const choice of [...this.buttons, ...this.abilityButtons]) choice.disabled = true
-    void this.buy(item).then(ok => {
+  update(state?: DeathStoreState) {
+    const previous = this.state
+    this.state = state
+    this.panel.hidden = !state
+    element('respawn').classList.toggle('armory-open', Boolean(state))
+    text(element('death-credits'), state ? state.credits + ' cr' : '')
+    if (!state || previous?.revision !== state.revision) {
       this.pending = false
-      if (!this.panel.hidden) text(this.feedback, ok ? 'Equipped for next life' : 'Purchase unavailable')
-    })
+      text(this.feedback, '')
+    }
+    if (!state) return
+    text(element('death-title'), 'Round armory')
+    if (previous?.revision !== state.revision || previous.nextLife.length !== state.nextLife.length) {
+      this.inventory.replaceChildren(...state.nextLife.map(id => {
+        const item = document.createElement('li')
+        item.textContent = pilotWeapons[equipment[id].weapon].name + ' / ' + pilotAbilities[equipment[id].sacrifice].name
+        return item
+      }))
+    }
+    this.refreshButtons()
+    if (previous?.revision !== state.revision) {
+      const first = [...this.catalog.values()].find(button => !button.disabled)
+      if (first) first.focus()
+      else element('respawn').focus()
+    }
   }
+
+  private refreshButtons() {
+    if (!this.state) return
+    for (const [id, button] of this.catalog) {
+      const affordable = this.state.credits >= equipment[id].price
+      button.dataset.affordable = String(affordable)
+      button.disabled = !affordable || this.pending || this.state.tick + 1 >= this.state.respawnAt
+    }
+  }
+
+  private async purchase(id: EquipmentId) {
+    const revision = this.state?.revision
+    if (revision === undefined || this.pending) return
+    const button = this.catalog.get(id)!
+    const keyboardFocus = document.activeElement === button
+    this.pending = true
+    text(this.feedback, 'Placing order…')
+    this.refreshButtons()
+    const reply = await this.buy(id)
+    if (this.state?.revision !== revision) return
+    this.pending = false
+    text(this.feedback, reply?.ok ? 'Card ordered for next life.' : shopFeedback[reply?.reason ?? 'closed'])
+    this.refreshButtons()
+    if (keyboardFocus) (button.disabled ? [...this.catalog.values()].find(item => !item.disabled) : button)?.focus()
+  }
+}
+
+export function showDeathStatus(arena: Pilot, live: boolean, killer?: string, countdown?: number) {
+  const panel = element('respawn')
+  panel.hidden = !live || countdown === undefined && !isDead(arena.vitals)
+  if (panel.hidden) return
+  const respawning = countdown !== undefined || arena.vitals.respawnAt > 0
+  text(element('death-title'), respawning ? 'Respawn' : 'Eliminated')
+  const status = respawning ? (countdown ?? respawnRemaining(arena)).toFixed(1) + ' s' : 'Spectating until round ends · [ / ] to cycle'
+  text(element('respawn-time'), status + (killer ? ' · ' + killer : ''))
 }
 
 export function botTable(bots: readonly BotReport[]) {

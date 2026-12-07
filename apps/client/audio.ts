@@ -192,7 +192,7 @@ export class GameAudio {
         const at = performance.now()
         if (this.lastShot?.source === event.source && at - this.lastShot.at < 30) return
         this.lastShot = { source: event.source, at }
-        this.play(event.weapon === 'pistol' ? 'rifle' : event.weapon, point, listener, facing, 0.42)
+        this.play(event.weapon === 'pistol' ? 'rifle' : event.weapon === 'revolver' ? 'precision' : event.weapon === 'pipe' ? 'launcher' : event.weapon, point, listener, facing, 0.42)
         break
       }
       case 'reload':

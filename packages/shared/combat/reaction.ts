@@ -6,12 +6,14 @@ import { cut } from '../physics/stage'
 import { chestPoint } from './aim'
 import { interruptSword, type Pilot } from './combatant'
 import type { Impulse, ImpulseCause, SubmittedImpulse } from './components'
-import { dashMotion, downUntil, markOf, pendingLanding, landingImpact } from './effects'
+import { chargedShot, dashMotion, downUntil, markOf, pendingLanding, landingImpact } from './effects'
 import { emitCombat } from './events'
 import { releaseGrapple } from './grapple'
 import { beginRecovery, clearPursuit, dashState, healthImpulseMultiplier } from './recovery'
 import { activeModifiers, cancelActionMotion, sweepingStrike } from './operator-actions'
 import { isDead } from './rules'
+import { hardware } from '../../content/combat/modifications'
+import { hardwareLevel } from './modifications'
 import { sumImpulses } from './spatial'
 
 export function guarding(entity: Pilot) { return !isDead(entity.vitals) && entity.world.tick < entity.defense.guard.until }
@@ -37,7 +39,8 @@ export function isHostileImpulse({ id, life, vitals, world: { policy, tick } }: 
 
 export function prepareCharacterImpulse(entity: Pilot, impulse: Impulse): SubmittedImpulse {
   if (!isHostileImpulse(entity, impulse.cause)) return impulse
-  const multiplier = entity.role === 'pilot' ? healthImpulseMultiplier(entity.vitals) : 1
+  const multiplier = entity.role === 'pilot' ? healthImpulseMultiplier(entity.vitals)
+    * (impulse.strong ? 1 - hardware.dampers.resistance * hardwareLevel(entity, 'dampers') : 1) : 1
   return { ...impulse, hostile: true, vector: multiplier === 1 ? impulse.vector : scale(impulse.vector, multiplier) }
 }
 
@@ -78,6 +81,8 @@ export function receiveImpulses(entity: Pilot, contributions: readonly Submitted
     clearPursuit(entity)
     releaseGrapple(entity)
     entity.world.entities.remove(entity.id, dashMotion)
+    entity.world.entities.remove(entity.id, chargedShot)
+    delete entity.build.slipstreamUntil
     cancelPlunge(entity.movement)
     cancelActionMotion(entity)
     entity.world.entities.remove(entity.id, landingImpact)

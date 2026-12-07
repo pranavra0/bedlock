@@ -4,7 +4,7 @@ import { warnedSpan } from '../combat/fracture'
 import { meteorContains, meteorOrigin, meteorPlan } from '../combat/meteor'
 import { aimPose, chestPoint, directionOf, facingOf, validateAim } from '../combat/aim'
 import { isDead, ticks } from '../combat/rules'
-import { abilityRemaining, solveCast } from '../combat/casting'
+import { solveCast } from '../combat/casting'
 import { chargingMelee, currentWeapon, showingHeavyWindup } from '../combat/weapons'
 import { parryTuning } from '../combat/recovery'
 import { groundPosition, hasClearPath } from '../physics/stage'
@@ -13,11 +13,10 @@ import type { ArenaInput } from '../combat/combat-input'
 import type { Pilot } from '../combat/combatant'
 import { sluicePatrol, sluiceContains } from '../../content/maps/sluice'
 import { easyCastPoint } from '../combat/abilities'
-import { activeSlot } from '../combat/pilot'
-import { pilotWeapons, secondaryWeapons, swordTuning, type SecondaryWeapon } from '../../content/weapons/pilot'
-import { abilityIds, coreAbilityIds, pilotAbilities, type EquippableAbility } from '../../content/abilities/pilot'
+import { activeSlot, cardAbility, cardWeapon, selectedCard } from '../combat/pilot'
+import { pilotWeapons, swordTuning } from '../../content/weapons/pilot'
+import { pilotAbilities, type EquippableAbility } from '../../content/abilities/pilot'
 import type { BotDifficulty, BotMeleeStyle, BotReport, Loot, SupplyState } from './ffa'
-import type { ShopItem } from './protocol'
 import { dot, flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { seededRandom } from './random'
 import { findRoute, routeTopology, type RouteStep } from './navigation'
@@ -39,14 +38,11 @@ export interface BotBrain {
   readonly skill: typeof profiles[BotDifficulty]
   readonly meleeStyle: BotMeleeStyle
   readonly contacts: Map<string, Contact>
-  readonly preference: readonly SecondaryWeapon[]
-  readonly abilityPreference: readonly EquippableAbility[]
   route: RouteStep[]
   target?: Contact
   goal?: Vec3
   supply?: SupplyState
   objective?: number | string
-  attemptedPurchase: number
   patrol?: Vec3
   side: number
   aimError: number
@@ -64,48 +60,22 @@ export interface BotBrain {
   intent: string
 }
 
-export function createBot(seat: number, seed: number, difficulty: BotDifficulty, meleeStyle: BotMeleeStyle = 'mixed', experimental = false): BotBrain {
+export function createBot(seat: number, seed: number, difficulty: BotDifficulty, meleeStyle: BotMeleeStyle = 'mixed'): BotBrain {
   const random = seededRandom(seed ^ Math.imul(seat + 1, 0x4e5b361d))
-  const abilities = seededRandom(seed ^ Math.imul(seat + 1, 0x27d4eb2d))
   return {
     seat, random, skill: profiles[difficulty], meleeStyle, contacts: new Map(),
-    preference: secondaryWeapons.map(weapon => ({ weapon, weight: random() })).sort((a, b) => a.weight - b.weight).map(({ weapon }) => weapon),
-    abilityPreference: (experimental ? abilityIds : coreAbilityIds).map(ability => ({ ability, weight: abilities() }))
-      .sort((a, b) => a.weight - b.weight).map(({ ability }) => ability),
-    route: [], attemptedPurchase: -1, side: 1, aimError: 0, pitchError: 0, boostUntil: 0,
+    route: [], side: 1, aimError: 0, pitchError: 0, boostUntil: 0,
     plannedAt: 0, revision: -1, recoveries: 0, heavyUntil: 0, parryAt: 0, intent: 'Patrol',
   }
-}
-
-export function choosePurchase(bot: BotBrain, arena: Pilot, credits: number): ShopItem | undefined {
-  if (bot.attemptedPurchase === arena.life.revision) return
-  bot.attemptedPurchase = arena.life.revision
-  const current = arena.weaponControl.arsenal.secondary?.weapon
-  const weapon = bot.preference.find(weapon => pilotWeapons[weapon].price <= credits
-    && (!current || bot.preference.indexOf(weapon) < bot.preference.indexOf(current)))
-  if (weapon && !current) return { weapon }
-  for (const ability of bot.abilityPreference) {
-    if (pilotAbilities[ability].price > credits) continue
-    const slot = equipSlot(bot, arena, ability)
-    if (slot !== undefined) return { ability, slot }
-  }
-  if (weapon) return { weapon }
-}
-
-function equipSlot(bot: BotBrain, arena: Pilot, ability: EquippableAbility) {
-  const { slots } = arena.abilities
-  if (slots.includes(ability)) return
-  const empty = slots.indexOf(null)
-  if (empty >= 0) return empty
-  const scores = slots.map(item => bot.abilityPreference.indexOf(item!))
-  const worst = Math.max(...scores)
-  if (bot.abilityPreference.indexOf(ability) < worst) return scores.indexOf(worst)
 }
 
 export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pilot & { seat: number })[], pickups: readonly Loot[], supplies: readonly SupplyState[], canCollectChips: boolean): ArenaInput {
   const m = arena.movement
   const at = m.position
   const origin = torso(at, m.height)
+  const arsenal = arena.weaponControl.arsenal
+  const card = selectedCard(arsenal)
+  const selectedAbility = card && cardAbility(card)
   if (bot.revision !== arena.life.revision) {
     bot.contacts.clear()
     bot.target = bot.goal = bot.patrol = undefined
@@ -139,7 +109,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   if (canFight && (bot.intent === 'Pursue' && distance < 22 || bot.intent === 'Disengage')) {
     const forward = unit(flat(minus(target.point, at)))
     const side = vec(-forward.z * bot.side, 0, forward.x * bot.side)
-    const ideal = arena.weaponControl.arsenal?.secondary?.weapon === 'shotgun' ? 8 : 19
+    const ideal = card && cardWeapon(card) === 'shotgun' ? 8 : 19
     wish = unit(plus(side, scale(forward, bot.intent === 'Disengage' ? -1.4 : (distance - ideal) / 11)))
     if (!hasClearPath(arena.world.terrain, origin, plus(origin, scale(wish, 2.2)))) wish = scale(side, -1)
   }
@@ -151,14 +121,22 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     && !(canFight && distance < 8)
   const fire = Boolean((shootSupply || canFight && tick - target.first >= bot.skill.reaction)
     && (tick + bot.seat * 13) % (bot.skill.burst + 13) < bot.skill.burst)
-  const weapon = activeSlot(arena.weaponControl.arsenal!)
-  const secondary = arena.weaponControl.arsenal?.secondary?.weapon
-  const preferSecondary = secondary === 'smg' && distance < 22 || secondary === 'shotgun' && distance < 13
-    || secondary === 'precision' && distance > 24 || secondary === 'launcher' && distance > 9 && distance < 34
+  const weapon = activeSlot(arsenal)
+  let preferred = card
+  let best = -Infinity
+  for (const held of arsenal.cards) {
+    const profile = pilotWeapons[cardWeapon(held)]
+    const targetRange = shootSupply ? range(at, capsuleCenter) : distance
+    const score = profile.rate * profile.damage * Math.min(profile.pellets, 4)
+      / (1 + Math.max(0, targetRange - profile.falloff) / 12)
+      + (held === card ? 9 : 0) - (held.ammo === 0 ? 22 : 0)
+    if (score <= best) continue
+    best = score
+    preferred = held
+  }
   const enemy = canFight && rivals.find(arena => arena.id === target.id)
   const reactionReady = canFight && tick - target.first >= bot.skill.reaction
-  if (reactionReady && m.grounded && distance < 6 && arena.abilities.slots.includes('meteor')
-    && !abilityRemaining(arena, 'meteor') && m.rocket.fuel > bot.skill.fuel) {
+  if (reactionReady && m.grounded && distance < 6 && selectedAbility === 'meteor' && m.rocket.fuel > bot.skill.fuel) {
     bot.boostUntil = Math.max(bot.boostUntil, tick + 26)
   }
   if (markOf(arena) || recovering(arena)) {
@@ -167,9 +145,6 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   }
   const highPursuit = Boolean(canFight && target.point.y > at.y + 3.6 && distance < 49 && bot.intent === 'Pursue')
   let boosting = m.rocket.fuel > bot.skill.fuel && (pathBoost || highPursuit || tick < bot.boostUntil || Boolean(markOf(arena)))
-  const nearbyLoot = pickups.find(loot => loot.id === bot.objective && loot.kind === 'ability'
-    && arena.abilities.slots.every(Boolean) && range(at, loot.position) < 1.25)
-  const replace = nearbyLoot?.kind === 'ability' ? equipSlot(bot, arena, nearbyLoot.ability) : undefined
   const cautions = rivals.filter(rival => rival !== arena && !isDead(rival.vitals)
     && (chargingMelee(rival) || chargeOf(rival)) && range(origin, torso(rival.movement.position, rival.movement.height)) < 24)
   for (const rival of cautions) {
@@ -184,7 +159,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     wish = length(dodge) ? dodge : unit(vec(lane.direction.z, 0, -lane.direction.x))
     break
   }
-  const move = replace === undefined && chooseAbility(bot, arena, rivals, wish, reactionReady && enemy || undefined, shootSupply ? capsuleCenter : undefined)
+  const move = chooseAbility(bot, arena, selectedAbility, rivals, wish, reactionReady && enemy || undefined, shootSupply ? capsuleCenter : undefined)
   const charged = chargeOf(arena)
   const railTarget = charged && enemy && tick <= charged.lockAt
     ? plus(torso(enemy.movement.position, enemy.movement.height),
@@ -219,9 +194,8 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     aim: { yaw, pitch, ads: Boolean(shootSupply || canFight && distance > 8), shoulder: 1 },
     combat: { fire: fire && !melee && !parry && !(move && move.ability === 'rift'), reload: weapon.ammo === 0 || !fire && !canFight && weapon.ammo < 4,
       melee: heavy, meleePressed: melee, parryPressed: parry,
-      abilitySlot: replace ?? (move ? arena.abilities.slots.indexOf(move.ability) : undefined),
-      abilityTarget: move ? move.targetId : undefined, replaceAbility: replace !== undefined,
-      switchWeapon: Boolean(secondary && preferSecondary !== (arena.weaponControl.arsenal!.active === 'secondary')) },
+      castCard: Boolean(move), cardId: card?.id, abilityTarget: move?.targetId,
+      selectCard: !move && preferred && preferred !== card && tick >= arsenal.switchUntil ? preferred.id : undefined },
   }
 }
 
@@ -252,10 +226,10 @@ function shouldParry(bot: BotBrain, arena: Pilot, enemy: Pilot | undefined, tick
   return bot.random() < bot.skill.dodge
 }
 
-function chooseAbility(bot: BotBrain, arena: Pilot, rivals: readonly Pilot[], wish: Vec3, enemy?: Pilot, supply?: Vec3): { ability: EquippableAbility; point?: Vec3; targetId?: string; aim?: { yaw: number; pitch: number } } | undefined {
+function chooseAbility(bot: BotBrain, arena: Pilot, available: EquippableAbility | undefined, rivals: readonly Pilot[], wish: Vec3, enemy?: Pilot, supply?: Vec3): { ability: EquippableAbility; point?: Vec3; targetId?: string; aim?: { yaw: number; pitch: number } } | undefined {
   const { movement: m } = arena
   if (m.rocket.plunge > 0) return
-  const ready = (ability: EquippableAbility) => arena.abilities.slots.includes(ability) && !abilityRemaining(arena, ability)
+  const ready = (ability: EquippableAbility) => available === ability
   const center = torso(m.position, m.height)
   if (ready('mirror')) {
     const flights = flightViews(arena.world)
@@ -388,10 +362,10 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
   for (const loot of pickups) {
     const dist = range(at, loot.position)
     if (dist > 27 || !hasClearPath(arena.world.terrain, from, loot.position)) continue
-    const value = loot.kind === 'weapon' ? (arena.weaponControl.arsenal.secondary ? 0 : 53)
-      : loot.kind === 'ability' ? (equipSlot(bot, arena, loot.ability) !== undefined ? 55 : 0)
+    const value = loot.kind === 'card' ? 55
       : loot.kind === 'health' ? (arena.vitals.value < arena.vitals.max * 0.75 ? 64 : 0)
-        : loot.kind === 'chip' ? (canCollectChips ? 57 : 0) : 38
+      : loot.kind === 'chip' ? (canCollectChips ? 57 : 0)
+      : loot.kind === 'credits' ? 34 : 0
     if (value) goals.push({ point: loot.position, score: value - dist * 1.1, intent: 'Collect ' + loot.kind, id: loot.id })
   }
   for (const supply of supplies) {

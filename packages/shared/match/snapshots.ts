@@ -31,8 +31,7 @@ function captureSnapshots(match: Match, detach: boolean) {
     bossHealth: match.bossHealth, bossMaxHealth: match.bossMaxHealth, bossDamage: { ...match.bossDamage },
     ...(match.status === 'boss' && match.rules.bossMode === 'elimination' && { survivors: livingOpponents(match).length }),
     ...(match.bossResult && { result: match.bossResult }),
-    experimentalAbilities: match.solo?.experimentalAbilities,
-    pickups: pickups(match).map(({ owner: _owner, lockedUntil: _lock, ...pickup }) => pickup),
+    pickups: pickups(match).map(({ site: _site, ...pickup }) => pickup),
     supplies: supplyStates(match),
     deliveries: deliveries(match).map(({ id, release, releaseAt, approach, released }) => ({
       id, release, approach, time: (match.tick - releaseAt) * TICK, released,
@@ -57,14 +56,14 @@ function buildSnapshots(match: Match, ffa: FfaState, roster: ReturnType<typeof o
   const snapshots = new Map<string, MatchSnapshot>()
   for (const player of roster) {
     const { id } = player
-    const shop = player.replies.splice(0)
     if (player.brain) continue
     snapshots.set(id, {
       tick: match.tick, ack: player.ack, self: detach ? snapshotPilot(player) : pilotSnapshotView(player), operators: actors,
-      entities, fractures, events: events.filter(({ owner, event }) => owner === id || event.type !== 'hurt' && event.type !== 'hit'), shop,
+      entities, fractures, events: events.filter(({ owner, event }) => owner === id || event.type !== 'hurt' && event.type !== 'hit'),
       ffa: id === match.candidate && !isDead(player.vitals) && match.survivorReveal
         ? { ...ffa, survivorReveal: match.survivorReveal.filter(marker => roster.some(actor => actor.id === marker.id && !isDead(actor.vitals))) }
-        : ffa, credits: player.progress.credits,
+        : ffa,
+      credits: player.progress.credits, nextLife: [...player.nextLife], shop: player.replies.splice(0),
       progression: match.notices.filter(notice => !notice.owner || notice.owner === id).map(notice => notice.event),
     })
   }

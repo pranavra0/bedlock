@@ -1,13 +1,14 @@
-import { getOperator, operators } from './world'
+import { getOperator, operators, pickups } from './world'
 import { clearFlights } from '../combat/flight-components'
-import { resetMovement, setMovementProfile } from '../movement/motor'
+import { resetMovement } from '../movement/motor'
 import { facingOf } from '../combat/aim'
 import { isDead, resetVitals, resizeVitals, type Damage, ticks } from '../combat/rules'
 import type { Match, Operator } from './world'
 import { chooseCandidate } from './round'
 import { resetForPhase, setRole, setAim, clearBufferedInput, clearAbilityEffects } from '../combat/combatant'
 import { mechSpawn, sluiceSeats, assaultSpawns } from '../../content/maps/sluice'
-import { pilotMovement } from '../movement/pilot'
+import { refillPilotEquipment } from './loot'
+import { applyPilotBuild } from '../combat/modifications'
 import { encodeInput } from './protocol'
 import { idleFor, queueInput } from './commands'
 import { groundPosition } from '../physics/stage'
@@ -61,12 +62,15 @@ export function beginBoss(match: Match, tick = match.tick) {
     if (arena === mech) deployMech(match, arena, tick)
     else {
       setRole(arena, 'pilot')
-      setMovementProfile(arena.movement, pilotMovement)
+      applyPilotBuild(arena)
       const { spawn, yaw } = assaultSpawn(match, arena.id)
+      arena.progress.lastGround = spawn
       resetMovement(arena.movement, spawn)
       setAim(arena, { yaw, pitch: 0, ads: false, shoulder: 1 })
       resizeVitals(arena.vitals, match.rules.baseHealth + arena.progress.chips * match.rules.chipHealth)
+      refillPilotEquipment(match, arena)
       arena.vitals.value = arena.vitals.max
+      arena.movement.rocket.fuel = arena.movement.tuning.rocket.capacity
       arena.vitals.respawnAt = 0
       arena.life.killer = undefined
       arena.life.spawnProtectedUntil = tick + ticks(1.2)
@@ -75,7 +79,6 @@ export function beginBoss(match: Match, tick = match.tick) {
     arena.lastInput = encodeInput(arena.lastSequence + 1, 0, idleFor(arena), true, arena.life.revision)
     arena.lastInputAt = tick
     arena.history.clear()
-    arena.shops.length = 0
   }
   match.bossHealth = match.bossMaxHealth
 
@@ -133,6 +136,7 @@ export function driveBossBots(match: Match, tick: number) {
   const titan = match.candidate && getOperator(match, match.candidate)
   if (!titan) return
   const rivals = livingOpponents(match)
+  const loot = pickups(match)
   for (const arena of operators(match)) {
     const { id, brain: bot, lastSequence, movement: m } = arena
     if (!bot || isDead(arena.vitals)) continue
@@ -164,7 +168,7 @@ export function driveBossBots(match: Match, tick: number) {
           overdrivePressed: state?.energy?.value === 100 && separation < 18 },
       }
     } else {
-      command = botCommand(bot, arena, tick, [titan], [], [], false)
+      command = botCommand(bot, arena, tick, [titan], loot, [], false)
       const away = flat(minus(m.position, titan.movement.position))
       if (length(away) < 7) command.movement.wish = unit(away)
     }

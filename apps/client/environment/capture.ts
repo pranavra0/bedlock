@@ -1,5 +1,4 @@
-import type { EquippableAbility } from '../../../packages/content/abilities/pilot'
-import type { SecondaryWeapon } from '../../../packages/content/weapons/pilot'
+import type { EquipmentId } from '../../../packages/content/combat/equipment'
 import type { ArenaInput, CombatEvent } from '../../../packages/shared/combat/combat-input'
 import type { FractureState } from '../../../packages/shared/combat/fracture'
 import type { OperatorState } from '../../../packages/shared/match/protocol'
@@ -11,8 +10,7 @@ export interface CaptureSetup {
   bots: number
   spawn: Vec3
   yaw: number
-  abilities: EquippableAbility[]
-  secondary: SecondaryWeapon
+  cards: EquipmentId[]
   seats?: Vec3[]
   mech?: boolean
 }

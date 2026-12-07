@@ -1,3 +1,7 @@
+import { pilotWeapons } from '../../content/weapons/pilot'
+import { firmware } from '../../content/combat/modifications'
+import { hasFirmware, refundSacrifice } from './modifications'
+import { cardAbility, cardWeapon, consumeCard, selectedCard } from './pilot'
 import { cancelActionMotion, directionalCharge, landingAttack } from './operator-actions'
 import { cancelPlunge } from '../movement/plunge'
 import { abilityCue } from './events'
@@ -9,7 +13,7 @@ import { meteorContains, meteorOrigin, meteorPlan } from './meteor'
 import { practiceEasyCastTargets } from './practice'
 import type { Dummy } from './practice-targets'
 import { chestPoint, aimPose, directionOf, facingOf, type AimInput, validateAim } from './aim'
-import { clamp, isDead, seconds, ticks } from './rules'
+import { clamp, isDead, ticks } from './rules'
 import { type Pilot, interruptSword, otherPilots } from './combatant'
 import {
   type LandingPreview,
@@ -22,7 +26,7 @@ import {
   type ProjectileAbility,
 } from './abilities'
 import { plus, scale, type Vec3, length, minus, dot, unit, reject, vec, flat } from '../movement/math'
-import { pilotAbilities, type EquippableAbility, isAbilitySlot, isEquippableAbility } from '../../content/abilities/pilot'
+import { pilotAbilities, type EquippableAbility } from '../../content/abilities/pilot'
 import type { CombatInput } from './combat-input'
 import { traceShot, combatTargets, areaTargetPoint, canAffect, strikeOrigin, sphereShape } from './hitboxes'
 import { isHostileImpulse, knockdownAvailableAt } from './reaction'
@@ -33,28 +37,12 @@ import { beginRecovery, clearPursuit, dashState } from './recovery'
 import { launchTuning, pilotDash } from '../../content/combat/pilot'
 import { applyDamage } from './damage'
 import { releaseGrapple } from './grapple'
-import { aimTarget, loadout, operatorMotor, practiceMotor, type ImpulseCause } from './components'
+import { aimTarget, operatorMotor, practiceMotor, type ImpulseCause } from './components'
 import { attachedReflector, chargeOf, chargedShot, dashMotion, dashOf, descentMark, forcedDescent, landingImpact, setLanding } from './effects'
 import type { CombatWorld } from './world'
 import { impulseBody, spawnForceField, spawnRedirectSurface, spatialImpulse } from './spatial'
 import type { FlightDefinition } from '../../content/weapons/projectiles'
 import { TICK } from '../movement/tuning'
-
-export function abilityRemaining(entity: Pilot, ability: EquippableAbility) {
-  return entity.world.abilityCooldowns ? seconds((entity.abilities.readyAt[ability] ?? 0) - entity.world.tick) : 0
-}
-
-export function equipAbility(entity: Pilot, ability: EquippableAbility, replace?: number) {
-  if (!isEquippableAbility(ability) || !entity.world.entities.get(entity.id, loadout) || entity.abilities.slots.includes(ability)) return false
-  const empty = entity.abilities.slots.indexOf(null)
-  const slot = empty >= 0 ? empty : replace
-  if (!isAbilitySlot(slot)) return false
-  entity.abilities.slots[slot] = ability
-  const { acquired } = entity.abilities.stats
-  acquired[ability] = (acquired[ability] ?? 0) + 1
-  return true
-}
-
 
 function abilityAim(entity: Pilot, range: number, aim: AimInput, from: Vec3, aimAtTarget: boolean) {
   const { origin, direction } = aimPose(entity.look.aimRig, entity.movement, entity.movement.position, aim, 0)
@@ -160,7 +148,6 @@ function planProjectile(entity: Pilot, aim: AimInput, result: CastSolution, defi
   }
   const lane = projectileLane(entity, aim, definition, definition.windup > 0)
   Object.assign(result, lane)
-  if (definition.windup && chargeOf(entity)) result.reason = 'Action in progress'
   if (preview) Object.assign(result, 'gravity' in definition
     ? ballisticPath(entity, lane.from, lane.direction, definition)
     : flightEndpoint(entity, lane.from, lane.direction, definition))
@@ -169,9 +156,11 @@ function planProjectile(entity: Pilot, aim: AimInput, result: CastSolution, defi
       launchAbility(entity, ability, lane.from, lane.direction)
       return
     }
-    entity.world.entities.set(entity.id, chargedShot, { ...lane, ability, at: tick + ticks(definition.windup),
-      lockAt: tick + ticks(definition.windup - definition.lockTime) })
-    abilityCue(entity, ability, 'charge', lane.from, { duration: definition.windup })
+    const scale = entity.build.overclockArmed ? firmware.overclock.startupScale : 1
+    const windup = definition.windup * scale
+    entity.world.entities.set(entity.id, chargedShot, { ...lane, ability, at: tick + ticks(windup),
+      lockAt: tick + ticks(Math.max(0, windup - definition.lockTime)) })
+    abilityCue(entity, ability, 'charge', lane.from, { duration: windup })
   }
 }
 
@@ -296,9 +285,8 @@ function planCast(entity: Pilot, ability: EquippableAbility, aim: AimInput, cand
       break
     }
   }
-  if (abilityRemaining(entity, ability)) result.reason = 'Cooldown'
-  else if (attacksBlocked(entity)) result.reason = 'Attack recovery'
-  else if (m.rocket.plunge > 0 || m.rocket.recovery > 0 || dashOf(entity)) result.reason = 'Action in progress'
+  if (attacksBlocked(entity)) result.reason = 'Attack recovery'
+  else if (m.rocket.plunge > 0 || m.rocket.recovery > 0 || dashOf(entity) || chargeOf(entity)) result.reason = 'Action in progress'
   else if (definition.kind === 'dash' && dashState(entity)?.readyAt === tick + pilotDash.rearmTicks) {
     // The pilot burst resolves in pre-motion, ahead of equipment activation.
     result.reason = 'Action in progress'
@@ -312,6 +300,16 @@ export function resolveAbilities(entity: Pilot, input: CombatInput) {
   const impact = entity.world.entities.get(entity.id, landingImpact)
   if (impact && 'damage' in impact) {
     meteorImpact(entity, impact)
+    const { speed, minimumDrop, radius, strength } = firmware.aftershock
+    if (!entity.world.prediction && entity.movement.plungeImpactSpeed >= speed
+      && entity.movement.plungeDrop >= minimumDrop && hasFirmware(entity, 'aftershock')) {
+      spatialImpulse(entity.world, entity.id, impact.point, (_, offset) => {
+        const distance = length(offset)
+        if (distance >= radius) return
+        return scale(unit(plus(offset, vec(0, 0.5))), strength * (1 - distance / radius))
+      })
+      abilityCue(entity, 'meteor', 'bounce', impact.point, { radius })
+    }
     entity.world.entities.remove(entity.id, landingImpact)
   }
   const rail = chargeOf(entity)
@@ -325,23 +323,29 @@ export function resolveAbilities(entity: Pilot, input: CombatInput) {
         abilityCue(entity, rail.ability, 'impact', chestPoint(entity.movement))
       }
       entity.world.entities.remove(entity.id, chargedShot)
+      return true
     }
   }
-  if (!isAbilitySlot(input.abilitySlot) || input.replaceAbility) return
-  const ability = state.slots[input.abilitySlot]
+  const arsenal = entity.weaponControl.arsenal
+  const card = selectedCard(arsenal)
+  if (input.selectCard !== undefined || !input.castCard || !card || card.id !== input.cardId) return false
+  const ability = cardAbility(card)
   state.stats.attempts++
-  const plan = isEquippableAbility(ability) && (!input.expectedAbility || ability === input.expectedAbility)
-    && planCast(entity, ability, input.abilityAim ?? entity.look.aim, undefined, input.abilityTarget)
-  const reason = !plan ? 'Slot changed' : plan.solution.reason
-  if (!plan || !ability || reason) {
+  const plan = planCast(entity, ability, input.abilityAim ?? entity.look.aim, undefined, input.abilityTarget)
+  const reason = plan.solution.reason
+  if (reason) {
     state.stats.rejected++
-    state.rejection = { slot: input.abilitySlot, reason: reason ?? 'Slot changed', at: entity.world.tick }
-    return
+    state.rejection = { reason, at: entity.world.tick }
+    return false
   }
   state.rejection = undefined
   plan.apply()
-  if (entity.world.abilityCooldowns) state.readyAt[ability] = entity.world.tick + ticks(pilotAbilities[ability].cooldown)
+  delete entity.build.overclockArmed
+  refundSacrifice(entity, card.ammo + card.reserve, pilotWeapons[cardWeapon(card)].magazine)
+  if (hasFirmware(entity, 'overclock')) entity.build.overclockArmed = true
+  consumeCard(arsenal, card)
   state.stats.casts[ability] = (state.stats.casts[ability] ?? 0) + 1
+  return true
 }
 
 export function advanceMarks(world: CombatWorld) {

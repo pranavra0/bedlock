@@ -1,24 +1,30 @@
+import { firmware } from '../../content/combat/modifications'
+import { hasFirmware } from './modifications'
+import { cardWeaponSwitchSeconds } from '../../content/combat/equipment'
 import { emitCombat } from './events'
 import { sweepingStrike } from './operator-actions'
-import { dashOf } from './effects'
+import { chargeOf, dashOf } from './effects'
 import { stressTerrain } from './fracture'
 import { sweepStage, cut, hasClearPath, distanceToTerrain } from '../physics/stage'
 import { chestPoint, aimPose, directionOf } from './aim'
 import { isDead, ticks, seconds, clamp, combatTuning as t } from './rules'
-import { launchFlight } from './projectiles'
+import { deflectFlight, launchFlight } from './projectiles'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { interruptSword, type Pilot, type SwordSwing } from './combatant'
-import { combatTargets, traceShot, sweepTarget, canAffect, strikeOrigin, targetPosition, type CombatTarget } from './hitboxes'
+import { combatTargets, traceShot, sweepTarget, sweepHitboxes, sphereShape, canAffect, strikeOrigin, targetPosition, type CombatTarget } from './hitboxes'
 import { unit, vec, plus, scale, minus, length, dot, type Vec3, flat } from '../movement/math'
 import { applyDamage } from './damage'
-import { swordMomentum, swordTuning, pilotWeapons, type SecondaryWeapon } from '../../content/weapons/pilot'
-import { pilotAttackMovement } from '../../content/combat/pilot'
+import { swordMomentum, swordTuning, pilotWeapons, permanentWeapon } from '../../content/weapons/pilot'
+import { pilotAttackMovement, swordDeflection } from '../../content/combat/pilot'
 import type { MovementMotor } from '../movement/motor'
-import { activeSlot, loadedSlot, type PilotCombatState, switchSlot, droneMuzzle } from './pilot'
+import { activeSlot, activeWeapon, cardWeapon, consumeCard, selectedCard, type PilotCombatState, droneMuzzle } from './pilot'
 import { clearPursuit, dashState, grantPursuit, parryTuning, startMovementCommitment } from './recovery'
 import { guarding } from './reaction'
 import type { CombatInput } from './combat-input'
-import { impulseBody } from './spatial'
+import { impulseBody, swordResponse } from './spatial'
+import { body, contactGeometry, contactSphere, lifetime, sphere, transform } from './components'
+import { flight } from './flight-components'
+import { compareEntities } from '../ecs/world'
 import type { Dummy } from './practice-targets'
 
 const swordShape = new RAPIER.Ball(swordTuning.sweepRadius)
@@ -26,7 +32,7 @@ const swordShape = new RAPIER.Ball(swordTuning.sweepRadius)
 const slashAngles = Array.from({ length: 9 }, (_, index) => (index / 4 - 1) * swordTuning.halfArc)
   .map(angle => ({ sin: Math.sin(angle), cos: Math.cos(angle) }))
 
-export function currentWeapon(entity: Pilot) { return pilotWeapons[activeSlot(entity.weaponControl.arsenal).weapon] }
+export function currentWeapon(entity: Pilot) { return pilotWeapons[activeWeapon(entity.weaponControl.arsenal)] }
 
 export function ammoRemaining(entity: Pilot) { return activeSlot(entity.weaponControl.arsenal).ammo }
 
@@ -52,17 +58,6 @@ export function weaponSpread(entity: Pilot) {
   const movementSpread = clamp((speed - 1) / 16, 0, 1) * (entity.look.aim.ads ? 0.004 : 0.011)
   const base = currentWeapon(entity).spread * (entity.look.aim.ads ? 0.46 : 1)
   return base + movementSpread + entity.look.recoil * 0.3
-}
-
-export function equipSecondary(entity: Pilot, weapon: SecondaryWeapon) {
-  if (isDead(entity.vitals) || entity.weaponControl.arsenal.secondary) return false
-  entity.weaponControl.arsenal.secondary = loadedSlot(weapon)
-  return true
-}
-
-export function setSecondary(entity: Pilot, weapon?: SecondaryWeapon) {
-  entity.weaponControl.arsenal.secondary = weapon && loadedSlot(weapon)
-  entity.weaponControl.arsenal.active = 'primary'
 }
 
 export function prepareParry(entity: Pilot) {
@@ -156,47 +151,58 @@ export function swordLunge(swing: SwordSwing, motor: MovementMotor, now: number)
   return scale(direction, distance * (1 + (swing.momentum ?? 0) * lungeBonus))
 }
 
-export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: PilotCombatState) {
+export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: PilotCombatState, equipmentAction = false) {
   const point = chestPoint(entity.movement)
   const now = entity.world.tick
   const sliding = inGroundedSlide(entity)
-  let slot = activeSlot(arsenal)
-  // A slide can interrupt a tactical reload while the weapon still has a round.
-  if (sliding && slot.ammo > 0) slot.reloadAt = 0
-  else if (slot.reloadAt && now >= slot.reloadAt) {
-    slot.ammo = pilotWeapons[slot.weapon].magazine
-    slot.reloadAt = 0
-    emitCombat(entity, { type: 'reload', phase: 'finish', point })
+  const control = entity.weaponControl
+  const card = selectedCard(arsenal)
+  const slot = card ?? arsenal.primary
+  const weapon = pilotWeapons[card ? cardWeapon(card) : permanentWeapon]
+  for (const pending of [arsenal.primary, ...arsenal.cards]) {
+    if (!pending.reloadAt) continue
+    if (pending === slot && sliding && pending.ammo > 0) pending.reloadAt = 0
+    else if (now >= pending.reloadAt) {
+      const missing = pilotWeapons['equipment' in pending ? cardWeapon(pending) : permanentWeapon].magazine - pending.ammo
+      const rounds = 'reserve' in pending ? Math.min(missing, pending.reserve) : missing
+      pending.ammo += rounds
+      if ('reserve' in pending) pending.reserve -= rounds
+      pending.reloadAt = 0
+      if (pending === slot) emitCombat(entity, { type: 'reload', phase: 'finish', point })
+    }
   }
-  if (input.dropWeapon && arsenal.secondary) {
-    const weapon = arsenal.secondary.weapon
-    arsenal.secondary = undefined
-    arsenal.active = 'primary'
-    arsenal.switchUntil = now + ticks(0.2)
-    entity.world.policy.dropWeapon(entity, weapon)
-  } else if (input.switchWeapon) switchSlot(arsenal, now)
-  slot = activeSlot(arsenal)
-  // Slashes and melee windup can overlap gunfire. A heavy lunge briefly owns
-  // the attack animation, but does not pause the authoritative simulation.
+  if (equipmentAction || input.castCard || input.selectCard !== undefined) {
+    control.fireBufferedUntil = 0
+    const requested = input.selectCard
+    if (!equipmentAction && !input.castCard && requested !== undefined && requested !== arsenal.selected
+      && (requested === 0 || arsenal.cards.some(held => held.id === requested))) {
+      arsenal.selected = requested
+      arsenal.switchUntil = now + ticks(cardWeaponSwitchSeconds)
+    }
+    return
+  }
+  if ((card?.id ?? 0) !== (input.cardId ?? 0)) {
+    control.fireBufferedUntil = 0
+    return
+  }
+  if (input.fire) control.fireBufferedUntil = now + ticks(0.08)
+  const firing = !attacksBlocked(entity) && !chargeOf(entity) && control.fireBufferedUntil >= now
+  const reserve = 'reserve' in slot ? slot.reserve : Infinity
+  const wantsReload = input.reload || firing && slot.ammo === 0
+  if (wantsReload && (!sliding || slot.ammo === 0) && slot.ammo < weapon.magazine && !slot.reloadAt && reserve > 0) startReload()
+  if (!firing || slot.ammo === 0 || slot.reloadAt || now < Math.max(control.fireAt, arsenal.switchUntil)) return
 
-  if (input.fire) entity.weaponControl.fireBufferedUntil = now + ticks(0.08)
-  const firing = !attacksBlocked(entity) && entity.weaponControl.fireBufferedUntil >= now
-  const weapon = pilotWeapons[slot.weapon]
-  const wantsReload = input.reload || firing && slot.ammo === 0 && now >= slot.fireAt
-  if (wantsReload && (!sliding || slot.ammo === 0) && slot.ammo < weapon.magazine && !slot.reloadAt) {
+  if (!sliding) slot.ammo--
+  control.fireAt = now + ticks(1 / weapon.rate)
+  control.fireBufferedUntil = 0
+  pilotFire(entity, arsenal)
+  if (slot.ammo > 0) return
+  if (reserve > 0) startReload()
+  else if (card) consumeCard(arsenal, card)
+
+  function startReload() {
     slot.reloadAt = now + ticks(weapon.reload)
     emitCombat(entity, { type: 'reload', phase: 'start', point })
-  }
-  if (firing && slot.ammo > 0 && !slot.reloadAt && now >= slot.fireAt && now >= arsenal.switchUntil) {
-    if (!sliding) slot.ammo--
-    slot.fireAt = now + ticks(1 / weapon.rate)
-    entity.weaponControl.fireAt = slot.fireAt
-    entity.weaponControl.fireBufferedUntil = 0
-    pilotFire(entity, arsenal)
-    if (slot.ammo === 0 && !slot.reloadAt) {
-      slot.reloadAt = now + ticks(weapon.reload)
-      emitCombat(entity, { type: 'reload', phase: 'start', point })
-    }
   }
 }
 
@@ -226,7 +232,19 @@ export function collectMelee(entity: Pilot) {
     emitCombat(entity, { type: 'melee', from: origin, to: plus(origin, scale(direction, distanceToTerrain(entity.world.terrain, origin, direction, reach))),
       source: entity.id, heavy: Boolean(swing.heavy) })
   }
-  if (!targets.length) return
+  const { entities, terrain, tick, prediction } = entity.world
+  const bodies = prediction ? [] : entities.query(swordResponse, transform).flatMap(([id, , pose]) => {
+    const contact = entities.get(id, contactSphere)
+    const collider = contact ?? entities.get(id, sphere)
+    const response = entities.get(id, body)
+    if (id === entity.id || swing.struck.includes(id) || (entities.get(id, lifetime)?.until ?? Infinity) <= tick
+      || response?.available?.(entity.id) === false || !response && !entities.get(id, flight)) return []
+    const parts = entities.get(id, contactGeometry)?.()
+      ?? (collider && [{ shape: sphereShape(collider.radius), center: contact?.center ?? vec() }])
+    return parts?.length ? [{ id, position: pose.position, parts }] : []
+  })
+  if (!targets.length && !bodies.length) return
+  const physical = new Map<string, Vec3>()
   const contacts = new Map<CombatTarget, Vec3>()
   const verticalTangent = unit(vec(-direction.x * direction.y, dot(flat(direction), flat(direction)), -direction.z * direction.y))
   for (const { sin, cos } of slashAngles) {
@@ -240,15 +258,22 @@ export function collectMelee(entity: Pilot) {
       if (impact === undefined || wall && impact >= wall.time_of_impact) continue
       contacts.set(target, plus(origin, scale(ray, impact)))
     }
+    for (const { id, position, parts } of bodies) {
+      if (physical.has(id)) continue
+      const impact = sweepHitboxes(swordShape, origin, ray, position, parts, reach)?.time_of_impact
+      if (impact === undefined || wall && impact >= wall.time_of_impact) continue
+      const point = plus(origin, scale(ray, impact))
+      if (hasClearPath(terrain, origin, point)) physical.set(id, point)
+    }
   }
   return {
-    entity, swing, origin,
+    entity, swing, origin, physical,
     contacts: [...contacts].sort(([a], [b]) => a.id.localeCompare(b.id))
       .map(([target, point]) => ({ target, point, guarding: target.kind === 'pilot' && canParry(target) ? target : undefined })),
   }
 }
 
-export function resolveMelee({ entity, swing, origin, contacts }: NonNullable<ReturnType<typeof collectMelee>>) {
+export function resolveMelee({ entity, swing, origin, contacts, physical }: NonNullable<ReturnType<typeof collectMelee>>) {
   let countered = false
   for (const { point, guarding } of contacts) {
     if (!guarding || countered) continue
@@ -271,10 +296,26 @@ export function resolveMelee({ entity, swing, origin, contacts }: NonNullable<Re
     const launch = unit(plus(away, vec(0, swing.heavy ? 0.66 : 0.17)))
     const { impulseBonus } = swing.heavy ? swordMomentum.heavy : swordMomentum.light
     const push = (swing.heavy ? swordTuning.heavyPush : swordTuning.lightPush) * (1 + (swing.momentum ?? 0) * impulseBonus)
-    impulseBody(entity.world, target.id, {
+    if (!physical.has(target.id)) impulseBody(entity.world, target.id, {
       vector: scale(launch, push),
       strong: Boolean(swing.heavy), cause: { kind: 'actor', source: entity.id },
     })
+  }
+  const { world } = entity
+  for (const [id, point] of [...physical].sort(([a], [b]) => compareEntities(a, b))) {
+    const response = world.entities.get(id, swordResponse)
+    if (!response) continue
+    if (!swing.struck.includes(id)) swing.struck.push(id)
+    if (response.lastHitAt === world.tick) continue
+    if (world.entities.get(id, flight)) {
+      const boost = hasFirmware(entity, 'resonance') ? firmware.resonance.speedScale : 1
+      if (!deflectFlight(world, id, entity.id, swing.direction, boost)) continue
+    } else {
+      impulseBody(world, id, { vector: scale(swing.direction, swordDeflection.propImpulse),
+        strong: false, cause: { kind: 'actor', source: entity.id } })
+    }
+    response.lastHitAt = world.tick
+    emitCombat(entity, { type: 'impact', point })
   }
 }
 
@@ -300,12 +341,12 @@ export function deflectMelee(attacker: Pilot | Dummy, defender: Pilot, origin: V
 }
 
 function pilotFire(entity: Pilot, arsenal: PilotCombatState) {
-  const weaponId = activeSlot(arsenal).weapon
+  const weaponId = activeWeapon(arsenal)
   const weapon = pilotWeapons[weaponId]
   const { from, direction, blocked, clearance, targets, options } = weaponLane(entity, weapon.range, weapon.delivery === 'hitscan')
   const spread = weaponSpread(entity)
   entity.look.recoil = Math.min(t.recoilLimit, entity.look.recoil + weapon.recoil * (entity.look.aim.ads ? 0.68 : 1))
-  if (weapon.delivery === 'rocket') {
+  if (weapon.delivery === 'projectile') {
     const heading = blocked ? direction : spreadDirection(entity, direction, spread)
     launchFlight(entity, from, heading, weapon.flight, { kind: 'launcher' })
     emitCombat(entity, { type: 'shot', from, to: plus(from, scale(heading, 0.7)), source: entity.id, surface: false, weapon: weaponId })

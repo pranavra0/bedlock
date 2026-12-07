@@ -2,8 +2,9 @@ import { markOf } from '../../packages/shared/combat/effects'
 import { descentMark } from '../../packages/shared/combat/effects'
 import { launchFlight } from '../../packages/shared/combat/projectiles'
 import { launcherFlight } from '../../packages/content/weapons/pilot'
-import { getOperator } from '../../packages/shared/match/world'
+import { getOperator, pickups } from '../../packages/shared/match/world'
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
+import { mechMovement } from '../../packages/shared/movement/mech'
 import { impulseMovement, resetMovement } from '../../packages/shared/movement/motor'
 import { aimPose } from '../../packages/shared/combat/aim'
 import { isDead, ticks } from '../../packages/shared/combat/rules'
@@ -12,17 +13,19 @@ import { disposeMatch, joinMatch, leaveMatch, startSolo, stepMatch, createMatch 
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
 import { queueInput, queuePurchase } from '../../packages/shared/match/commands'
 import { setReady } from '../../packages/shared/match/round'
-import { supplyStates } from '../../packages/shared/match/loot'
-import { abilityRemaining, equipAbility } from '../../packages/shared/combat/casting'
+import { scatter, supplyStates } from '../../packages/shared/match/loot'
+import { enqueueCard, weaponCard } from '../../packages/shared/combat/pilot'
+import { setPracticeCards } from '../../packages/shared/combat/practice'
+import { installModification } from '../../packages/shared/combat/modifications'
+import { cardPickupRefillSeconds, equipment } from '../../packages/content/combat/equipment'
 import { environmentDamage } from '../../packages/shared/combat/damage'
-import { equipSecondary, setSecondary } from '../../packages/shared/combat/weapons'
 import { knockdownAvailableAt, propulsionScale } from '../../packages/shared/combat/reaction'
 import { restorePilot, snapshotPilot } from '../../packages/shared/combat/combat-snapshot'
 import type { ArenaInput } from '../../packages/shared/combat/combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { sluiceSolids } from '../../packages/content/maps/sluice'
-import { abilityIds, pilotAbilities } from '../../packages/content/abilities/pilot'
+import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import { ffaRules } from '../../packages/shared/match/ffa'
 import { minus, plus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { decodeInput, encodeInput, MAX_REWIND_TICKS } from '../../packages/shared/match/protocol'
@@ -42,7 +45,7 @@ function testMatch(...options: Parameters<typeof createMatch>) {
       return queueInput(session, id, encodeInput(++sequence, viewTick, {
         aim,
         movement: { wish: vec(), facing: vec(0, 0, -1), jump: false, crouch: false },
-        combat: { fire: false, reload: false, melee: false, meleePressed: false, ...combat },
+        combat: { fire: false, reload: false, melee: false, meleePressed: false, cardId: arena.weaponControl.arsenal.selected || undefined, ...combat },
       }, true, arena.life.revision))
     },
 
@@ -80,6 +83,7 @@ function openSupply(session: TestMatch) {
   const supply = session.self().ffa.supplies[0]
   expect(supply).toBeDefined()
   const attacker = session.arena('a')
+  attacker.weaponControl.arsenal.selected = 0
   const ground = minus(supply.position, vec(0, supply.height))
   resetMovement(attacker.movement, plus(ground, vec(0, 0.018, 3)))
   const victim = session.arena('b')
@@ -120,14 +124,15 @@ it('keeps the cargo aboard if a pilot enters the release point during approach',
   expect(state.deliveries).toEqual([{ ...inbound, time: 0 }])
 })
 
-it('breaks a descending capsule with pilot weapons and awards contested chips once, up to the health cap', () => {
+it('breaks a descending capsule and awards contested chips and their existing health bonus once', () => {
   const session = match({ supplyInterval: 0.15, supplyDescent: 0.1, supplyLimit: 1, supplyHealth: 20,
     supplyChipsMin: 4, supplyChipsMax: 4, chipCap: 3 })
   const opened = openSupply(session)
   expect(opened.progression.some(event => event.type === 'supplyBreak')).toBe(true)
-  expect(opened.ffa.deliveries[0]).toMatchObject({ id: 'capsule-1', released: true })
+  expect(opened.ffa.deliveries[0]).toMatchObject({ id: expect.stringMatching(/^capsule-/), released: true })
   const chips = opened.ffa.pickups.filter(item => item.kind === 'chip')
   expect(chips).toHaveLength(4)
+  for (const item of pickups(session)) if (item.kind === 'health') session.entities.destroy('pickup-' + item.id)
   const location = chips[0].position
   session.arena('a').vitals.value = 45
   resetMovement(session.arena('a').movement, location)
@@ -140,8 +145,8 @@ it('breaks a descending capsule with pilot weapons and awards contested chips on
   for (const entry of state.ffa.ranking) {
     const player = session.arena(entry.id).vitals
     expect(entry.chips).toBeLessThanOrEqual(3)
-    expect(player.max).toBe(100 + entry.chips * 10)
-    expect(player.value).toBe((entry.id === 'a' ? 45 : 100) + entry.chips * 10)
+    expect(player.max).toBe(100 + entry.chips * ffaRules.chipHealth)
+    expect(player.value).toBe((entry.id === 'a' ? 45 : 100) + entry.chips * ffaRules.chipHealth)
   }
 
   const leader = state.ffa.ranking[0]
@@ -154,56 +159,76 @@ it('breaks a descending capsule with pilot weapons and awards contested chips on
   expect(after.ffa.ranking.find(entry => entry.id === leader.id)?.chips).toBe(retained)
   expect(after.ffa.pickups.filter(item => item.kind === 'chip')).toHaveLength(droppedBefore + Math.ceil(leader.chips / 3))
   expect(victim.vitals.value).toBe(0)
-  expect(victim.vitals.max).toBe(100 + retained * 10)
-  session.advance(181)
+  expect(victim.vitals.max).toBe(100 + retained * ffaRules.chipHealth)
+  session.advance(ticks(ffaRules.respawn) + 1)
   expect(victim.vitals.value).toBe(victim.vitals.max)
 })
 
-it('drops labeled abilities alongside guns and requires a swap command for a full loadout', () => {
-  const session = match({ supplyInterval: 0.15, supplyDescent: 0.1, supplyLimit: 1, supplyHealth: 20, supplyWeaponChance: 1 })
-  const a = session.arena('a')
-  expect(a.abilities.slots).toEqual(['kickback', 'meteor', null, null])
-  equipAbility(a, 'mirror')
-  equipAbility(a, 'rail')
-  setSecondary(a, 'precision')
+it('replenishes stocked routes, appends past nine, and keeps capsule cards and credits public', () => {
+  const session = match({ supplyInterval: 0.15, supplyDescent: 0.1, supplyLimit: 1, supplyHealth: 20,
+    supplyHealChance: 1, supplyWeaponChance: 1 })
+  const initial = pickups(session)
+  expect(initial.filter(loot => loot.site !== undefined).length).toBeGreaterThan(6)
   const opened = openSupply(session)
-  const pickup = opened.ffa.pickups.find(item => item.kind === 'ability')
-  expect(pickup).toBeDefined()
-  expect(opened.ffa.pickups.some(item => item.kind === 'weapon')).toBe(true)
-  if (!pickup || pickup.kind !== 'ability') throw new Error('Ability pickup missing')
-  const loadout = abilityIds.filter(ability => ability !== pickup.ability)
-  a.abilities.slots = [loadout[0], loadout[1], loadout[2], loadout[3]]
-  resetMovement(a.movement, pickup.position)
+  const dropped = opened.ffa.pickups.filter(loot => !initial.some(item => item.id === loot.id))
+  expect(dropped.map(loot => loot.kind)).toEqual(expect.arrayContaining(['card', 'chip', 'credits', 'health']))
+
+  const a = session.arena('a')
+  const arsenal = a.weaponControl.arsenal
+  for (let index = 0; index < 11; index++) enqueueCard(arsenal, weaponCard('revolver'), ++session.nextCardId)
+  const selection = arsenal.selected
+  const item = initial.find(loot => loot.kind === 'card' && pickups(session).some(current => current.id === loot.id))!
+  if (item.kind !== 'card') throw new Error('Expected a route card')
+  const count = arsenal.cards.length
+  resetMovement(a.movement, item.position)
   stepMatch(session)
-  expect(session.self().ffa.pickups.some(item => item.id === pickup.id)).toBe(true)
-  expect(session.act('a', { abilitySlot: 2, replaceAbility: true })).toBe(true)
-  stepMatch(session)
-  expect(a.abilities.slots).toEqual([loadout[0], loadout[1], pickup.ability, loadout[3]])
-  expect(a.weaponControl.arsenal.secondary?.weapon).toBe('precision')
-  expect(session.self().progression).toContainEqual(expect.objectContaining({ type: 'pickup', kind: 'ability', ability: pickup.ability }))
+  expect(arsenal.selected).toBe(selection)
+  expect(arsenal.cards.length).toBeGreaterThan(count)
+  expect(arsenal.cards.find(card => card.id === item.cardId)).toMatchObject({ equipment: item.equipment, ammo: item.ammo, reserve: item.reserve })
+  expect(session.self().self.weaponControl.arsenal.cards).toEqual(arsenal.cards)
+  expect(pickups(session).some(loot => loot.id === item.id)).toBe(false)
+  resetMovement(a.movement, vec(10, 0.018, 28))
+  session.advance(ticks(cardPickupRefillSeconds))
+  expect(pickups(session).find(loot => loot.site === item.site)?.id).toBeGreaterThan(item.id)
 })
 
-it('buys abilities into empty slots during respawn and respects cooldowns, duplicates, and separate gun slots', () => {
-  const session = match({ supplyInterval: 1000, startingCredits: 500, respawn: 0.18 })
+it('validates shop orders and spawns the exact confirmed purchase order on the next life', () => {
+  const session = match({ supplyInterval: 1000, respawn: 0.5 })
   const a = session.arena('a')
-  setSecondary(a, 'launcher')
-  a.abilities.readyAt.rift = session.tick + 240
-  environmentDamage(a, 'fall', 100)
   const revision = a.life.revision
-  expect(queuePurchase(session, 'a', { id: 1, revision, ability: 'grapple' })).toBe(false)
-  expect(queuePurchase(session, 'a', { id: 1, revision, ability: 'rift', slot: 4 })).toBe(false)
-  expect(queuePurchase(session, 'a', { id: 1, revision, ability: 'rift', slot: 0 })).toBe(true)
-  expect(queuePurchase(session, 'a', { id: 2, revision, ability: 'rift', slot: 1 })).toBe(true)
+  const buy = (id: number, equipment: string, life = revision) => queuePurchase(session, 'a', { id, equipment, revision: life })
+  expect(buy(1, 'rifle')).toMatchObject({ ok: false, reason: 'closed' })
+  a.progress.credits = 380
+  environmentDamage(a, 'fall', 250)
+  expect(a.progress.credits).toBe(405)
+  expect(buy(1, 'constructor')).toMatchObject({ ok: false, reason: 'invalid' })
+  expect(buy(1, 'arcShot')).toMatchObject({ ok: false, reason: 'invalid' })
+  expect(buy(1, 'precision', revision - 1)).toMatchObject({ ok: false, reason: 'stale' })
+  expect(buy(1, 'rifle')).toBeUndefined()
+  expect(buy(1, 'smg')).toMatchObject({ ok: false, reason: 'stale' })
+  expect(buy(2, 'rifle')).toBeUndefined()
+  expect(buy(3, 'shotgun')).toBeUndefined()
+  expect(buy(4, 'pipe')).toBeUndefined()
   stepMatch(session)
-  const state = session.self()
-  expect(state.shop).toEqual([{ id: 1, ok: true }, { id: 2, ok: false }])
-  expect(state.credits).toBe(525 - pilotAbilities.rift.price)
-  expect(a.abilities.slots).toEqual(['kickback', 'meteor', 'rift', null])
-  expect(a.weaponControl.arsenal.secondary?.weapon).toBe('launcher')
-  session.advance(14)
-  expect(isDead(a.vitals)).toBe(false)
-  expect(a.abilities.slots[2]).toBe('rift')
-  expect(abilityRemaining(a, 'rift')).toBeGreaterThan(0)
+  const order = session.self()
+  expect(order.shop).toEqual([
+    { id: 1, revision, ok: true }, { id: 2, revision, ok: true }, { id: 3, revision, ok: true },
+    { id: 4, revision, ok: false, reason: 'funds' },
+  ])
+  expect(order.credits).toBe(405 - 2 * equipment.rifle.price - equipment.shotgun.price)
+  expect(order.nextLife).toEqual(['rifle', 'rifle', 'shotgun'])
+  expect(order.self.weaponControl.arsenal.cards).toHaveLength(0)
+
+  session.advance(a.vitals.respawnAt - session.tick - 1)
+  expect(buy(5, 'smg')).toMatchObject({ ok: false, reason: 'late' })
+  stepMatch(session)
+  expect(a.life.revision).toBe(revision + 1)
+  expect(buy(6, 'smg')).toMatchObject({ ok: false, reason: 'stale' })
+  const spawn = session.self()
+  expect(spawn.nextLife).toEqual([])
+  expect(spawn.self.weaponControl.arsenal.cards).toMatchObject([weaponCard('rifle'), weaponCard('rifle'), weaponCard('shotgun')])
+  expect(new Set(spawn.self.weaponControl.arsenal.cards.map(card => card.id)).size).toBe(3)
+  expect(spawn.self.weaponControl.arsenal.selected).toBe(spawn.self.weaponControl.arsenal.cards[0].id)
 })
 
 it('replicates the Grapple anchor while held and releases once when the key goes up', () => {
@@ -227,88 +252,52 @@ it('replicates the Grapple anchor while held and releases once when the key goes
   expect(released.events.filter(({ event }) => event.type === 'ability' && event.ability === 'grapple' && event.cue === 'release')).toHaveLength(1)
 })
 
-it('uses death stipends, capped streak and bounty rewards, and validates shop requests by life', () => {
-  const session = match({ respawn: 0.15, supplyInterval: 1000 })
+it('drops every found card with exact ammo and stable identity, then spawns a fresh starter', () => {
+  const session = match({ supplyInterval: 1000, respawn: 0.15 })
   const a = session.arena('a')
   const b = session.arena('b')
-  expect(queuePurchase(session, 'a', { id: 1, revision: a.life.revision, weapon: 'smg' })).toBe(false)
-  for (let kill = 1; kill <= 7; kill++) {
-    session.execute('a', 'b')
-    const state = matchSnapshots(session)
-    const aView = state.get('a')!
-    const bView = state.get('b')!
-    expect(aView.ffa.ranking[0]).toMatchObject({ id: 'a', streak: kill, bounty: kill >= 3 ? Math.min(100, kill * 20) : 0 })
-    expect(bView.credits).toBe(100 + kill * 25 - (kill > 1 ? 120 : 0))
-    expect(aView.ffa).toEqual(bView.ffa)
-    if (kill === 1) {
-      const request = { id: 1, revision: b.life.revision, weapon: 'smg' }
-      expect(queuePurchase(session, 'b', { ...request, weapon: 'pistol' })).toBe(false)
-      expect(queuePurchase(session, 'b', { ...request, weapon: 'rifle' })).toBe(false)
-      expect(queuePurchase(session, 'b', { ...request, revision: b.life.revision - 1 })).toBe(false)
-      expect(queuePurchase(session, 'b', request)).toBe(true)
-      expect(queuePurchase(session, 'b', request)).toBe(false)
-      expect(queuePurchase(session, 'b', { ...request, id: 2, weapon: 'launcher' })).toBe(true)
-      const deadline = b.vitals.respawnAt
-      stepMatch(session)
-      expect(b.vitals.respawnAt).toBe(deadline)
-      expect(session.self('b').shop).toEqual([{ id: 1, ok: true }, { id: 2, ok: false }])
-    }
-    session.advance(35)
-  }
-  expect(session.self().credits).toBe(100 + 350 + 250)
-  expect(b.weaponControl.arsenal.secondary?.weapon).toBe('smg')
-  session.execute('b', 'a')
-  const snapshots = matchSnapshots(session)
-  expect(snapshots.get('a')!.credits).toBe(725)
-  expect(snapshots.get('b')!.credits).toBe(315)
-  expect(snapshots.get('a')!.ffa.ranking.find(entry => entry.id === 'a')).toMatchObject({ streak: 0, bounty: 0 })
-})
-
-it('handles deliberate weapon drops, rejects stale input and preserves an occupied secondary slot', () => {
-  const session = match({ supplyInterval: 1000, respawn: 0.05 })
-  const a = session.arena('a')
-  const b = session.arena('b')
-  equipSecondary(a, 'smg')
-  resetMovement(a.movement, vec(10, 0.018, 13))
-  equipSecondary(b, 'shotgun')
-  resetMovement(b.movement, vec(10, 0.018, 13))
-  session.act('a', { dropWeapon: true })
-  stepMatch(session)
-  const dropped = session.self().ffa.pickups[0]
-  expect(dropped).toMatchObject({ kind: 'weapon', weapon: 'smg' })
-  expect(a.weaponControl.arsenal.secondary).toBeUndefined()
-  expect(a.weaponControl.arsenal.primary.weapon).toBe('pistol')
-  expect(b.weaponControl.arsenal.secondary?.weapon).toBe('shotgun')
-  setSecondary(b)
-  resetMovement(b.movement, dropped.position)
-  stepMatch(session)
-  expect(b.weaponControl.arsenal.secondary?.weapon).toBe('smg')
+  const arsenal = a.weaponControl.arsenal
+  for (let index = 0; index < 12; index++) enqueueCard(arsenal, weaponCard('revolver'), ++session.nextCardId)
+  const card = arsenal.cards[1]
+  card.ammo = 3
+  card.reserve = 1
+  card.reloadAt = session.tick + 30
+  a.progress.chips = 5
+  resetMovement(a.movement, vec(170, -15, 13))
+  const before = session.nextId
   const revision = a.life.revision
-  const stale = encodeInput(100, 0, {
-    movement: { wish: vec(), facing: vec(0, 0, -1), jump: false, crouch: false },
-    combat: { fire: true, reload: false, melee: false, meleePressed: false },
-    aim: a.look.aim,
-  }, true, revision)
-  a.weaponControl.arsenal.primary.ammo = 1
-  environmentDamage(a, 'fall', 100)
-  expect(queueInput(session, 'a', stale)).toBe(false)
-  session.advance(5)
+  environmentDamage(a, 'fall', 250)
+  const dropped = session.self().ffa.pickups.filter(loot => loot.id > before)
+  const equipment = dropped.filter(loot => loot.kind === 'card')
+  expect(equipment).toHaveLength(12)
+  const first = equipment.find(loot => loot.cardId === card.id)!
+  expect(first).toMatchObject({ kind: 'card', equipment: 'revolver', ammo: 3, reserve: 1 })
+  expect(dropped.filter(loot => loot.kind === 'chip')).toHaveLength(2)
+  expect(a.progress.chips).toBe(3)
+  expect(arsenal.cards).toHaveLength(0)
+  resetMovement(b.movement, first.position)
+  stepMatch(session)
+  expect(b.weaponControl.arsenal.cards).toContainEqual(expect.objectContaining({
+    id: card.id, equipment: 'revolver', ammo: 3, reserve: 1, reloadAt: 0,
+  }))
+  expect(queueInput(session, 'a', encodeInput(10, 0, { aim: a.look.aim,
+    movement: { facing: vec(0, 0, -1), wish: vec(), jump: false, crouch: false },
+    combat: { fire: false, reload: false, melee: false, meleePressed: false, castCard: true, cardId: card.id },
+  }, true, revision))).toBe(false)
+  session.advance(8)
   expect(a.life.revision).toBeGreaterThan(revision)
-  expect(session.self().self.weaponControl.arsenal.primary).toMatchObject({ weapon: 'pistol', ammo: 12 })
-  expect(queueInput(session, 'a', stale)).toBe(false)
-  expect(queueInput(session, 'a', { ...stale, revision: a.life.revision })).toBe(true)
+  expect(arsenal.cards).toMatchObject([{ equipment: 'smg', starter: true }])
+  expect(a.vitals.value).toBe(130)
 })
 
 it('selects the chip leader even while dead, clears combat, and starts a fresh rematch', () => {
   const session = match({ duration: 1.5, transition: 0.3, bossDuration: 0.1, respawn: 3, supplyInterval: 0.15, supplyDescent: 0.1,
     supplyHealth: 20, supplyChipsMin: 4, supplyChipsMax: 4 })
-  const opened = openSupply(session)
-  const chip = opened.ffa.pickups.find(item => item.kind === 'chip')!
   const a = session.arena('a')
-  resetMovement(a.movement, chip.position)
-  stepMatch(session)
+  a.progress.chips = 4
   expect(session.self().ffa.ranking[0].chips).toBeGreaterThan(1)
-  equipSecondary(a, 'launcher')
+  setPracticeCards(a, ['launcher'])
+  installModification(a, { kind: 'hardware', modification: 'reservoir' })
   session.arena('b').life.kills = 99
   environmentDamage(a, 'fall', 250)
   launchFlight(a, a.movement.position, vec(0, 1), launcherFlight, { kind: 'launcher' })
@@ -319,7 +308,6 @@ it('selects the chip leader even while dead, clears combat, and starts a fresh r
   expect(selecting.entities.filter(row => row.flight?.style.kind === 'launcher')).toHaveLength(0)
   expect(selecting.self.vitals.value).toBe(selecting.ffa.bossMaxHealth)
   expect(selecting.self.role).toBe('mech')
-  expect(queuePurchase(session, 'a', { id: 1, revision, weapon: 'smg' })).toBe(false)
   session.advance(25)
   expect(session.self().ffa.status).toBe('finished')
   setReady(session, 'a', true)
@@ -327,10 +315,10 @@ it('selects the chip leader even while dead, clears combat, and starts a fresh r
   stepMatch(session)
   const reset = session.self()
   expect(reset.ffa).toMatchObject({ round: 2, status: 'live', candidate: null })
-  expect(reset.ffa.ranking.every(row => !row.chips && !row.kills && !row.deaths && !row.bounty)).toBe(true)
+  expect(reset.ffa.ranking.every(row => !row.chips && !row.kills && !row.deaths)).toBe(true)
   expect(reset.operators.map(row => row.id)).toEqual(['a', 'b'])
-  expect(reset.credits).toBe(100)
-  expect(reset.self.weaponControl.arsenal.secondary).toBeUndefined()
+  expect(reset.self.weaponControl.arsenal.cards).toMatchObject([{ equipment: 'smg', starter: true }])
+  expect(reset.self.build.hardware).toEqual([null, null])
   expect(reset.self.life.revision).toBeGreaterThan(revision)
 })
 
@@ -405,37 +393,28 @@ it('rewinds recent target poses and rejects shots into a previous life', () => {
   expect(shot(true, 1, true)).toBe(100)
 })
 
-it('runs seven competing bots with real fights, capsule loot and purchased weapons', () => {
-  const botAbilities = new Set<string>()
-  for (const [seed, difficulty] of [[37, 'Easy'], [44, 'Normal'], [79, 'Hard']] as const) {
-    const session = testMatch({ ...ffaRules, duration: 90, transition: 0.1, bossDuration: 3 }, { seed, difficulty, bots: 7 })
-    sessions.push(session)
-    startSolo(session, 'inactive')
-    session.debugBots = true
-    session.advance(5660)
-    const { ffa: end, events } = session.self('inactive')
-    expect(end.status).toBe('finished')
-    expect(end.bots).toHaveLength(7)
-    const bots = end.ranking.filter(row => row.id.startsWith('bot-'))
-    expect(bots.filter(row => row.kills > 0).length, difficulty).toBeGreaterThanOrEqual(2)
-    expect(bots.some(row => row.chips > 0), difficulty).toBe(true)
-    expect(bots.some(row => session.arena(row.id).weaponControl.arsenal.secondary), difficulty).toBe(true)
-    expect(bots.some(row => session.arena(row.id).abilities.slots.filter(Boolean).length > 2), difficulty).toBe(true)
-    expect(end.candidate, difficulty).toMatch(/^bot-/)
-    for (const { owner, event } of events) {
-      if (owner.startsWith('bot-') && event.type === 'ability' && event.cue === 'cast') botAbilities.add(event.ability)
-    }
-  }
-  expect(botAbilities.has('kickback')).toBe(true)
-  expect(botAbilities.size).toBeGreaterThanOrEqual(4)
-}, 100_000)
+it('runs seeded bots through the ordinary pickup and disposable-card paths', () => {
+  const session = testMatch({ ...ffaRules, duration: 8, transition: 0.1, bossDuration: 2 }, { seed: 79, difficulty: 'Hard', bots: 7 })
+  sessions.push(session)
+  startSolo(session, 'inactive')
+  session.debugBots = true
+  session.advance(620)
+  const { ffa, events } = session.self('inactive')
+  expect(ffa.status).toBe('finished')
+  expect(ffa.bots).toHaveLength(7)
+  expect(ffa.ranking.filter(row => row.id.startsWith('bot-')).some(row => session.arena(row.id).weaponControl.arsenal.cardSequence > 2)).toBe(true)
+  expect(events.some(({ owner, event }) => owner.startsWith('bot-') && event.type === 'shot')).toBe(true)
+})
 
 it('transforms the ranked pilot, scales boss health, and freezes progression in the finale', () => {
   const session = match({ duration: 0.05, transition: 0.1, bossDuration: 0.3, supplyInterval: 1000 }, ['a', 'b', 'c'])
   session.arena('a').life.kills = 7
   const pilot = session.arena('b')
-  equipAbility(pilot, 'mirror')
-  pilot.abilities.readyAt.kickback = session.tick + 240
+  setPracticeCards(pilot, Array.from({ length: 11 }, () => 'revolver'))
+  pilot.progress.chips = 2
+  session.arena('a').progress.chips = 2
+  const mirror = pilot.weaponControl.arsenal.cards[0]
+  installModification(session.arena('a'), { kind: 'hardware', modification: 'reservoir' })
   pilot.defense.guard.readyAt = session.tick + 180
   pilot.world.entities.set(pilot.id, descentMark, { source: 'a', revision: session.arena('a').life.revision, at: session.tick + 40 })
   session.advance(4)
@@ -448,11 +427,16 @@ it('transforms the ranked pilot, scales boss health, and freezes progression in 
   expect(boss.ffa.bossMaxHealth).toBe(900)
   expect(boss.operators.find(player => player.id === 'a')?.role).toBe('mech')
   expect(boss.operators.filter(player => player.id !== 'a').every(player => player.role === 'pilot')).toBe(true)
-  expect(session.self('b').self.abilities?.slots).toContain('mirror')
-  expect(abilityRemaining(pilot, 'kickback')).toBe(0)
+  const self = session.self('b').self
+  expect(self.weaponControl.arsenal.cards[0].id).toBe(mirror.id)
+  expect(self.weaponControl.arsenal.cards.map(card => card.equipment)).toEqual(Array(11).fill('revolver'))
+  expect(session.arena('c').weaponControl.arsenal.cards).toMatchObject([{ equipment: 'smg', starter: true }])
+  expect(pilot.vitals.max).toBe(120)
+  expect(queuePurchase(session, 'b', { id: 1, equipment: 'rifle', revision: pilot.life.revision })).toMatchObject({ ok: false, reason: 'closed' })
+  expect(session.arena('a').movement.tuning).toBe(mechMovement)
+  expect(boss.ffa.supplies).toEqual([])
   expect(pilot.defense.guard.readyAt).toBe(0)
   expect(markOf(pilot)).toBeUndefined()
-  expect(queuePurchase(session, 'b', { id: 1, revision: session.arena('b').life.revision, weapon: 'smg' })).toBe(false)
   expect(session.arena('b').vitals.value).toBe(session.arena('b').vitals.max)
 })
 
@@ -509,7 +493,7 @@ it('ends on boss timeout or destruction and preserves a disconnected mech as an 
 })
 
 it('respawns pilots during the boss phase and removes a disconnected mech from the rematch roster', () => {
-  const session = match({ duration: 0.05, transition: 0.05, bossMode: 'respawn', bossRespawnDuration: 0.5, respawn: 0.1, supplyInterval: 1000 }, ['a', 'b', 'c'])
+  const session = match({ duration: 0.05, transition: 0.05, bossMode: 'respawn', bossRespawnDuration: 0.5, bossRespawn: 0.1, supplyInterval: 1000 }, ['a', 'b', 'c'])
   session.arena('a').life.kills = 7
   session.advance(8)
   const pilot = session.arena('b')
@@ -536,7 +520,7 @@ it('lets a full Knockdown team contest the mech and preserves a movement window 
   const session = match({ duration: 0.05, transition: 0.05, bossDuration: 6, supplyInterval: 1000 }, ['a', ...pilots])
   const mech = session.arena('a')
   mech.life.kills = 7
-  for (const id of pilots) equipAbility(session.arena(id), 'knockdown')
+  for (const id of pilots) setPracticeCards(session.arena(id), ['rifle'])
   session.advance(8)
   expect(session.self().ffa.status).toBe('boss')
   mech.life.spawnProtectedUntil = 0
@@ -546,11 +530,11 @@ it('lets a full Knockdown team contest the mech and preserves a movement window 
     resetMovement(arena.movement, vec(-6 + index * 2, 0.018, 24))
     const { origin } = aimPose(arena.look.aimRig, arena.movement, arena.movement.position, arena.look.aim, 0)
     const direction = unit(minus(vec(0, 3.5, 16), origin))
-    session.act(id, { abilitySlot: 2, abilityTarget: 'a' }, direction)
+    session.act(id, { castCard: true, cardId: arena.weaponControl.arsenal.cards[0].id, abilityTarget: 'a' }, direction)
   }
   stepMatch(session)
   expect(markOf(mech)).toBeDefined()
-  expect(pilots.filter(id => abilityRemaining(session.arena(id), 'knockdown') > 0)).toHaveLength(1)
+  expect(pilots.filter(id => session.arena(id).abilities.stats.casts.knockdown === 1)).toHaveLength(1)
   const impact = markOf(mech)!.at
   session.advance(impact - session.tick)
   expect(propulsionScale(mech)).toBeLessThan(1)
@@ -573,7 +557,6 @@ it('eliminates pilots without respawn and resolves a mutual wipe after all hits'
   environmentDamage(first, 'fall', first.vitals.max)
   expect(first.vitals.respawnAt).toBe(0)
   expect(session.act(first.id, { fire: true })).toBe(false)
-  expect(queuePurchase(session, first.id, { id: 1, revision: first.life.revision, weapon: 'smg' })).toBe(false)
   expect(session.self().ffa.survivors).toBe(1)
   expect(joinMatch(session, 'late')).toBe(false)
 

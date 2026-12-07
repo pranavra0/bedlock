@@ -7,7 +7,7 @@ import type { BouncePad, Grapple, LandingPreview, GravityField, KnockdownMark, M
 import type { AimInput } from './aim'
 import { mirrorBarrier } from './effects'
 import type { Pilot } from './combatant'
-import { activeSlot } from './pilot'
+import { activeWeapon } from './pilot'
 import { isDead, ticks } from './rules'
 import { guarding, recovering, knockedDown, knockdownAvailableAt } from './reaction'
 import { chargingMelee, reloadRemaining } from './weapons'
@@ -95,7 +95,7 @@ export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'a
     aim: arena.look.aim, meleeWindup, reloading: reloadRemaining(arena) > 0,
     boost: arena.movement.rocket.direction, plunging: arena.movement.rocket.plunge > 0,
     health: arena.vitals.value, maxHealth: arena.vitals.max, revision: arena.life.revision,
-    weapon: activeSlot(arena.weaponControl.arsenal).weapon, role: arena.role,
+    weapon: activeWeapon(arena.weaponControl.arsenal), role: arena.role,
     rail: isDead(arena.vitals) ? undefined : chargeOf(arena),
     ...(tetherOf(arena) && !isDead(arena.vitals) && { grapple: tetherOf(arena) }),
     guarding: guarding(arena), recovering: recovering(arena), mark: markOf(arena),

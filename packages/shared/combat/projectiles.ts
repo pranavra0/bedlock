@@ -1,5 +1,8 @@
 import { abilityCue } from './events'
 import type RAPIER from '@dimforge/rapier3d-compat'
+import { firmware } from '../../content/combat/modifications'
+import { hasFirmware } from './modifications'
+import { swordDeflection } from '../../content/combat/pilot'
 import type { FlightDefinition } from '../../content/weapons/projectiles'
 import { compareEntities, type Entity } from '../ecs/world'
 import { stressTerrain } from './fracture'
@@ -17,7 +20,7 @@ import { detonate } from './impacts'
 import { captureGuidanceTargets, guideFlight, stopGuidance } from './guidance'
 import type { FlightCue } from './combat-input'
 import { body, hurtbox, lifetime, motion, motionController, operatorMotor, ownership, sphere, transform, type ImpulseCause, type Motion, type Ownership, type Transform } from './components'
-import { addBody, bodyContactPoint, impulseBody, redirectContact, redirectedVelocity, reflectSurface, replica, takeForce, useRedirect } from './spatial'
+import { addBody, bodyContactPoint, impulseBody, swordResponse, redirectContact, redirectedVelocity, reflectSurface, replica, takeForce, useRedirect } from './spatial'
 import {
   arcPath, contactLaunch, explosion, flight, flightContacts, piercing, restitution, terminalGuidance, trajectory,
   type Arc, type Collider, type Flight, type FlightStyle, type Trajectory,
@@ -52,8 +55,10 @@ export function spawnFlight(world: CombatWorld, id: Entity, position: Vec3, dire
   }
   entities.set(id, ownership, owner)
   entities.set(id, motionController, 'flight')
-  const state: Flight = { style, direction, distance: 0, ...(definition.reportFlight && { report: true }) }
+  const state: Flight = { style, direction, distance: 0, ...(definition.reportFlight && { report: true }),
+    ...(definition.detonateOnExpiry && { detonateOnExpiry: true }) }
   entities.set(id, flight, state)
+  if (definition.swordDeflectable) entities.set(id, swordResponse, {})
   entities.set(id, sphere, { radius, arenaBounded, reflectable })
   entities.set(id, trajectory, { gravity, range, speed, fixedTrajectory })
   if (duration !== undefined) entities.set(id, lifetime, { until: world.tick + ticks(duration) })
@@ -70,11 +75,40 @@ export function spawnFlight(world: CombatWorld, id: Entity, position: Vec3, dire
   return id
 }
 
+export function deflectFlight(world: CombatWorld, id: Entity, source: Entity, direction: Vec3, speedScale = 1) {
+  const { entities } = world
+  const state = entities.get(id, flight)
+  const owner = entities.get(id, ownership)
+  const pose = entities.get(id, transform)
+  const speed = entities.get(id, motion)
+  if (!state || !owner || !pose || !speed || (state.reflections ?? 0) >= swordDeflection.flightLimit) return false
+  breakFlight(state, pose.position, true)
+  stopGuidance(entities.get(id, terminalGuidance))
+  entities.remove(id, arcPath)
+  const contacts = entities.get(id, flightContacts)
+  if (contacts) contacts.struck = []
+  owner.credit = source
+  state.reflections = (state.reflections ?? 0) + 1
+  state.direction = direction
+  const burst = Math.min(swordDeflection.maximumSpeed, Math.max(swordDeflection.minimumSpeed, length(speed.velocity) * speedScale))
+  speed.velocity = scale(direction, burst)
+  return true
+}
+
+function breakFlight(state: Flight, point: Vec3, deliberate = false) {
+  if (state.report || deliberate) state.discontinuity = { index: (state.discontinuity?.index ?? 0) + 1, point, distance: state.distance }
+}
+
 export function launchFlight(pilot: Pilot, position: Vec3, direction: Vec3, definition: FlightDefinition, style: FlightStyle, arc?: Arc) {
   const sequence = style.kind === 'ability' ? ++pilot.abilities.projectileSequence : ++pilot.weaponControl.arsenal.projectileSequence
   const id = JSON.stringify(['flight', pilot.id, pilot.life.revision, style.kind, sequence])
-  return spawnFlight(pilot.world, id, position, direction, definition, style,
+  const world = pilot.world
+  spawnFlight(world, id, position, direction, definition, style,
     { origin: pilot.id, credit: pilot.id, lifecycle: pilot.id }, arc)
+  if (definition.firmwareRicochet && hasFirmware(pilot, 'ricochet')) {
+    world.entities.get(id, flight)!.extraBounceUntil = world.tick + firmware.ricochet.maximumAgeTicks
+  }
+  return id
 }
 
 export function flightViews(world: CombatWorld, origin?: Entity) {
@@ -173,9 +207,14 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
   const { position } = pose
   const contacts = entities.get(id, flightContacts)
   const life = entities.get(id, lifetime)
+  const blast = entities.get(id, explosion)
+  const source = owner.credit ?? id
+  const cause: ImpulseCause = owner.credit === undefined
+    ? { kind: 'environment' } : { kind: 'actor', source: owner.credit }
   if (life && life.until <= tick) {
     if (stats) stats.expired++
     if (stats && !contacts?.hit) stats.misses++
+    if (state.detonateOnExpiry && blast && !remote && !world.prediction) detonate(world, source, cause, position, blast)
     return end('expire', position)
   }
 
@@ -185,7 +224,6 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
   const guidance = entities.get(id, terminalGuidance)
   const { gravity } = trajectoryState
   const range = trajectoryState.range ?? Infinity
-  const source = owner.credit ?? id
   let finishedArc = false
   let step: number
   if (arc) {
@@ -224,15 +262,12 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
   const shape = sphereShape(collider.radius)
   const terrain = flightTerrain(world, position, direction, collider, travel)
   const limit = terrain?.time ?? travel
-  const cause: ImpulseCause = owner.credit === undefined
-    ? { kind: 'environment' } : { kind: 'actor', source: owner.credit }
   const launch = entities.get(id, contactLaunch)
-  const blast = entities.get(id, explosion)
   const actor = credited ?? origin
   const targets = confirmsContact && (pierce || blast) ? targetsIn(world, source).filter(target => canDamage(world, source, target)) : []
   const hits = targets.length ? targetContacts(path, shape, targets, limit, contacts?.struck ?? []) : []
   const stop = blast ? hits[0]?.time ?? limit : limit
-  const reflection = collider.reflectable !== false && (state.reflections ?? 0) < 2
+  const reflection = collider.reflectable !== false && (state.reflections ?? 0) < swordDeflection.flightLimit
     ? reflectionContact(world, path, collider.radius, stop, owner) : undefined
   const redirect = redirectContact(world, id, position, plus(position, scale(direction, travel)), collider.radius,
     false, undefined, (reflection?.time ?? stop) / travel)
@@ -290,7 +325,7 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
   if (redirect && redirectTime < (reflection?.time ?? Infinity)) {
     const { surface } = redirect
     move(redirectTime)
-    breakFlight(pose.position)
+    breakFlight(state, pose.position)
     stopGuidance(guidance)
     useRedirect(world, id, redirect)
     entities.remove(id, arcPath)
@@ -305,7 +340,7 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
     const { time, normal, source, cue } = reflection
     move(time)
     const point = pose.position
-    breakFlight(point)
+    breakFlight(state, point)
     stopGuidance(guidance)
     owner.credit = source
     state.reflections = (state.reflections ?? 0) + 1
@@ -330,9 +365,13 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
   move(stop)
   const direct = blast ? hits[0]?.target : undefined
   const surface = direct ? undefined : terrain
-  const response = entities.get(id, restitution)
-  if (surface && response && (response.remaining ?? Infinity) > 0 && state.distance + 0.025 < range) {
-    breakFlight(pose.position)
+  const authored = entities.get(id, restitution)
+  const extra: FlightDefinition['bounce'] = (state.extraBounceUntil ?? 0) > tick ? { restitution: firmware.ricochet.restitution } : undefined
+  const response = authored && (authored.remaining ?? Infinity) > 0 ? authored : extra
+  if (state.extraBounceUntil !== undefined && state.extraBounceUntil <= tick) delete state.extraBounceUntil
+  if (surface && response && state.distance + (response === extra ? 0.04 : 0.025) < range) {
+    if (response === extra) delete state.extraBounceUntil
+    breakFlight(state, pose.position)
     if (response.remaining !== undefined) response.remaining--
     const shift = response.tangentialLoss ? 0.025 : 0.04
     pose.position = plus(pose.position, scale(surface.normal, shift))
@@ -353,7 +392,7 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
   }
   if (!terrain && !direct && travel === step && !finishedArc && (blast || state.distance < range - cut)) return true
   if (confirmsContact) {
-    if (blast) detonate(world, source, cause, pose.position, blast, direct, surface?.normal)
+    if (blast && (!state.detonateOnExpiry || !world.prediction)) detonate(world, source, cause, pose.position, blast, direct, surface?.normal)
     if (pierce && terrain) {
       stressTerrain(world, pose.position, pierce.terrainStress, 0.8)
       if (actor && ability && !state.report) abilityCue(actor, ability, 'impact', pose.position)
@@ -374,10 +413,6 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
   function end(beat: FlightCue['beat'], point: Vec3, normal?: Vec3, head?: Vec3) {
     if (state.report && !remote && !world.prediction) emitFlightCue(world, id, state, owner, beat, point, normal, head)
     return false
-  }
-
-  function breakFlight(point: Vec3) {
-    if (state.report) state.discontinuity = { index: (state.discontinuity?.index ?? 0) + 1, point, distance: state.distance }
   }
 
   function move(distance: number) {

@@ -4,9 +4,9 @@ import { isDead, ticks } from '../combat/rules'
 import { removePilot } from '../combat/world'
 import { type Match, joinMatch } from './world'
 import { deployMech, beginBoss, resolveBossResult, driveBossBots, assaultSpawn } from './boss'
-import { advanceSupplies, supplyStates, collectLoot, streakPayout, distance } from './loot'
-import { choosePurchase, botCommand } from './bot'
-import { queuePurchase, queueInput } from './commands'
+import { advanceCardSites, advanceSupplies, resetCardSites, supplyStates, collectLoot, distance, streakPayout, refillPilotEquipment } from './loot'
+import { botCommand } from './bot'
+import { queueInput } from './commands'
 import { encodeInput } from './protocol'
 import { sluiceContains, sluiceSeats } from '../../content/maps/sluice'
 import type { Rank } from './ffa'
@@ -34,35 +34,28 @@ export function prepareRoundTick(match: Match, tick: number) {
     driveBossBots(match, tick)
     return
   }
+  advanceCardSites(match, tick)
   advanceSupplies(match, tick)
   const rivals = operators(match)
   const fieldLoot = pickups(match)
   const supplies = supplyStates(match)
   for (const arena of rivals) {
-    const { id, brain: bot, lastSequence, lastShop } = arena
-    if (!bot) continue
-    if (isDead(arena.vitals)) {
-      const item = choosePurchase(bot, arena, arena.progress.credits)
-      if (item) queuePurchase(match, id, { id: lastShop + 1, ...item, revision: arena.life.revision })
-      continue
-    }
+    const { id, brain: bot, lastSequence } = arena
+    if (!bot || isDead(arena.vitals)) continue
     queueInput(match, id, encodeInput(lastSequence + 1, 0, botCommand(bot, arena, tick, rivals, fieldLoot, supplies, arena.progress.chips < match.rules.chipCap), true, arena.life.revision))
   }
 }
 
 export function finishRoundTick(match: Match) {
-  if (match.status === 'boss') {
-    resolveBossResult(match)
-    return
-  }
-  if (match.status !== 'live') return
+  if (!canPlay(match)) return
   for (const arena of operators(match)) {
     if (!isDead(arena.vitals) && arena.movement.grounded && sluiceContains(arena.movement.position)) {
       arena.progress.lastGround = arena.movement.position
     }
   }
   collectLoot(match)
-  if (match.tick >= match.endAt) select(match)
+  if (match.status === 'boss') resolveBossResult(match)
+  else if (match.tick >= match.endAt) select(match)
 }
 
 export function ranking(match: Match): Rank[] {
@@ -71,10 +64,8 @@ export function ranking(match: Match): Rank[] {
     const right = b.progress
     return right.chips - left.chips || b.life.kills - a.life.kills || a.life.deaths - b.life.deaths
       || match.tieOrder.indexOf(a.seat) - match.tieOrder.indexOf(b.seat)
-  }).map(arena => {
-    const { chips, streak } = arena.progress
-    return { id: arena.id, chips, kills: arena.life.kills, deaths: arena.life.deaths, streak, bounty: streak >= match.rules.bountyThreshold ? streakPayout(match, streak) : 0 }
-  })
+  }).map(arena => ({ id: arena.id, chips: arena.progress.chips, kills: arena.life.kills, deaths: arena.life.deaths,
+    streak: arena.progress.streak, bounty: streakPayout(match, arena.progress.streak) }))
 }
 
 export function checkVotes(match: Match) {
@@ -107,9 +98,10 @@ export function beginRound(match: Match, tick = match.tick) {
   match.bossDamage = {}
   match.bossHealth = match.bossMaxHealth = match.mechKills = 0
   match.random = seededRandom(match.seed ^ Math.imul(match.round, 0x9e3779b9))
-  match.abilityRandom = seededRandom(match.seed ^ Math.imul(match.round, 0x27d4eb2d))
-  match.abilityPool.length = match.weaponPool.length = 0
+  match.cardPool.length = 0
+  resetCardSites(match, tick)
   match.status = 'live'
+  for (const arena of operators(match)) refillPilotEquipment(match, arena)
   match.endAt = tick + ticks(match.rules.duration)
   match.supplyAt = tick + ticks(match.rules.supplyInterval)
 }

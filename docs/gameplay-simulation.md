@@ -16,9 +16,9 @@ Rapier terrain, the game clock, rules, and the event stream are world resources.
 
 1. The match updates terrain and round state, prepares supplies and decodes each seat's input. On an elimination deadline, resolve the completed prior tick before accepting another action. Practice queues input directly, and prediction restores the acknowledged state before replay.
 2. Sample live force fields against pre-motion poses. Prepare action commitments and move each actor using its motor. Record pre-motion actor positions for relative sweeps. A fresh Grapple press can attach before tether force is sampled. A directional charge locks aim at the end of windup and sweeps the motor capsule against terrain. The plunge motor records descent speed before resolving ground contact. Redirect surfaces can cancel charge or plunge before landing impacts are collected.
-3. Collect ordinary melee, sweeping strikes and charge contacts from the completed movement pass before resolving any of them. Melee uses seat order rotated by the tick, and charge sorts by swept contact time and entity ID. Parrying a sweeping strike cancels its future samples. The contacts already collected on that tick still resolve. Finish the physical landing and Overdrive payloads after those contacts, then resolve marks, casts and weapons.
+3. Collect ordinary melee, sweeping strikes and charge contacts from the completed movement pass before resolving any of them. Ordinary melee captures both damage and sword-responsive body contacts. Melee uses seat order rotated by the tick, and charge sorts by swept contact time and entity ID. Parrying a sweeping strike cancels its future samples. The contacts already collected on that tick still resolve. Finish the physical landing and Overdrive payloads after those contacts, then resolve marks, queued card actions and weapons.
 4. Apply queued spatial impulses as one vector per body. Advance free bodies and swept flights, then flush any remaining queued impulses against the same per-tick response budget. Terrain limits flight travel, a reflector wins an exact tie with a redirect surface, and bounce, reflection or redirection ends the segment. Normal casts can launch a flight in the current tick. New fields enter the next force sample.
-5. Clear expired attachments, entities and surface cooldowns. The match records pose history for hitscan rewind, collects pickups in FFA and resolves the boss outcome after the whole tick. Mobility cooldowns spend two half-ticks per normal tick or three during Overdrive, sampled at tick entry. Movement and outgoing impulse modifiers take effect on the activation tick. Accepted hostile damage fills energy once at the shared damage boundary.
+5. Clear expired attachments, entities and surface cooldowns. The match records pose history for hitscan rewind, collects field loot and resolves the boss outcome after the whole tick. Mobility cooldowns spend two half-ticks per normal tick or three during Overdrive, sampled at tick entry. Movement and outgoing impulse modifiers take effect on the activation tick. Accepted hostile damage fills energy once at the shared damage boundary.
 
 ## Author an ability or physical entity
 
@@ -27,7 +27,7 @@ Start with Skyhook and Dodgeball in `packages/content/abilities/pilot.ts`. A new
 ```ts
 springOrb: {
   name: 'Spring Orb', symbol: '●', description: 'Lobs a bouncing orb',
-  color: 0xffaa66, cooldown: 6, price: 75,
+  color: 0xffaa66,
   kind: 'projectile', placement: 'clearance', windup: 0, lockTime: 0,
   radius: 0.5, speed: 20, gravity: 18, duration: 5,
   bounce: { restitution: 0.8, minimumLift: 3 },
@@ -36,7 +36,7 @@ springOrb: {
 
 Set `launch` to add a contact impulse, `pierce` for direct damage, or `blast` for an explosion. See `launcherFlight` in `packages/content/weapons/pilot.ts` for a weapon using the same flight bundle. `spawnFlight` also accepts the bundle directly for traps and fixtures. Use `fixedTrajectory` for a flight whose path ignores spatial forces, and `reflectable: false` when a particular collider should ignore reflectors.
 
-For a free-moving prop, create an ID and call `addBody(world, id, { position }, { velocity }, { mass: 2 })`. It can receive fields, impulse volumes, and redirect surfaces. Add `contactSphere` to give it geometry for body contacts such as Dodgeball's launch. Use `addPropHurtbox` independently for health and damage geometry. Ordinary projectile spheres sweep terrain and their configured contact targets. Shot-to-shot collision requires an explicit body-contact capability.
+For a free-moving prop, create an ID and call `addBody(world, id, { position }, { velocity }, { mass: 2 })`. It can receive fields, impulse volumes, and redirect surfaces. Add `contactSphere` to give it geometry for body contacts such as Dodgeball's launch. Add `swordResponse` to let a sword impart an impulse to it. Use `addPropHurtbox` independently for health and damage geometry. Ordinary projectile spheres sweep terrain and their configured contact targets. Shot-to-shot collision requires an explicit body-contact capability.
 
 For a new mechanic, add the smallest component that describes its data, install it from the factory or activation plan, and consume it in the appropriate phase. Use one reusable effect with configuration for cover, eligibility, strength, timing, and collision. Keep event cues and asset selection at the presentation boundary.
 
@@ -44,15 +44,15 @@ For a new mechanic, add the smallest component that describes its data, install 
 
 Fresh pilots and respawned pilots receive a full Pistol magazine through `freshArsenal()`. The permanent primary deals 7 base damage, fires every 15 ticks, holds 12 rounds and reloads in 84 ticks with unlimited reserves. Hitscan retains muzzle clearance, deterministic spread, headshots, distance falloff and server rewind. A grounded slide preserves loaded rounds and cancels a tactical reload. An empty magazine must finish reloading before it can fire again.
 
-The pistol provisionally uses the former starting rifle's 100-unit range, 35-unit falloff start, 0.013 base spread and 0.008 recoil. The client uses a compact version of the rifle model and the existing rifle shot cue. The practice drone still fires its rifle. The shop, supply pool and practice secondary picker use an explicit allowlist of SMG, Shotgun, Precision rifle and Rocket launcher. Titan continues to omit the pilot weapon-control component.
+The pistol provisionally uses the former starting rifle's 100-unit range, 35-unit falloff start, 0.013 base spread and 0.008 recoil. The client uses a compact version of the rifle model and the existing rifle shot cue. The practice drone still fires its rifle. Weapon cards and the practice picker use SMG, Shotgun, Precision rifle and Rocket launcher. Titan continues to omit the pilot weapon-control component.
 
 ## Permanent pilot grapple
 
-Hold T while aiming at terrain to attach, and release T to carry the current velocity into flight. The four equipment slots still use 1–4. Grapple has its own HUD indicator and is available on every living pilot. Titan has no grapple control component. Bot purchases and supply drops use the equippable catalog, and bots continue to navigate without issuing grapple inputs.
+Hold T while aiming at terrain to attach, and release T to carry the current velocity into flight. Grapple has its own HUD indicator and is available on every living pilot. Titan has no grapple control component. Bots continue to navigate without issuing Grapple inputs.
 
 The HUD preview and pre-motion attachment both call `solveGrapple`. It checks capability, action restrictions, readiness, range, minimum distance and cable clearance. An invalid press spends no fuel or cooldown. A successful press starts the existing spring-damper and reel step on the same tick, with tuning in `packages/content/abilities/pilot.ts`. The tether checks clearance and the captured terrain surface each tick. Release, obstruction and fracture remove it without altering velocity. Sword and parry allow a latch and a held tether through their movement commitments. An accepted hostile launch still detaches it.
 
-Readiness is an absolute tick. A successful attachment on tick N is ready again on N + 87 (1.45 s). The practice cooldown toggle also governs Grapple and clears its current timer when turned off. Pilot snapshots store readiness with the control capability and store the active cable in the existing attached effects. The client predicts a terrain latch and release and replays the corresponding input edges. Packet-gap hold preserves the hold bit for the normal command window and suppresses both edges. Death, phase resets and role conversion clear the attachment and timer.
+Readiness is an absolute tick. A successful attachment on tick N is ready again on N + 87 (1.45 s). The practice Grapple cooldown toggle clears its current timer when turned off. Pilot snapshots store readiness with the control capability and store the active cable in the existing attached effects. The client predicts a terrain latch and release and replays the corresponding input edges. Packet-gap hold preserves the hold bit for the normal command window and suppresses both edges. Death, phase resets and role conversion clear the attachment and timer.
 
 ### Grapple trace comparison
 
@@ -80,7 +80,7 @@ A confirmed light sword hit interrupts a surviving pilot's telegraphed heavy win
 
 Compared with `c40dda3`, all 480 practice ticks matched. The 720-tick match trace differed only in the local recovery snapshot on ticks 277–419. Kickback at tick 277 affected a full-health pilot, preserving its 16-unit impulse and ordered launch event while replacing `canRebound: true` with `reboundUntil: 299`. The match state and ordered events matched throughout, after normalizing that field. Focused fixtures exercise damaged pilots, mixed vectors, replay and reset, reflected flights, and simultaneous sword contacts.
 
-The eight-pilot browser fixture checks the actual server response to a parry at 120 ms simulated RTT. The scripted attacker starts at 75% health and receives a 1.15× impulse with an independent rebound deadline in its snapshot.
+The eight-pilot browser fixture checks the server response to a parry at 120 ms simulated RTT. The scripted attacker starts at 75% health and receives a 1.15× impulse with an independent rebound deadline in its snapshot.
 
 ## Pilot sword momentum
 
@@ -111,6 +111,28 @@ During the pilot launch window, a fresh Space press arms the next nine movement 
 The server owns pursuit grants. Snapshots carry dash readiness, the originating heavy or guard commitment, grant expiry and pending input. Replay restores these before processing unacknowledged input. A command gap suppresses fresh dash presses. Accepted dash cues carry the simulated direction, life revision and press sequence, so an authoritative confirmation can match an already played local cue. Remote players receive the cue with the regular event stream.
 
 The comparison with `3f7c45e` first changes snapshot fields at tick 1. Practice first drops an obsolete sword commitment at tick 122. The seeded match first records a guard commitment in the dash capability at tick 146, preserving its tick-206 deadline. After normalizing those action fields and the obsolete sword brake flag, the 480 practice and 720 seeded match ticks match in state and ordered events, including the Titan round.
+
+## Shared sword contacts
+
+The pilot sword sweeps terrain, combat hurtboxes and bodies with the sword response component. Body membership and geometry are captured before any melee resolves. Contacts use stable entity IDs within each swing. If two pilots hit the same body that tick, the first in the existing rotating melee initiative supplies the response, and both swings record contact. Free bodies receive a bounded impulse. Health and the sword response are independent capabilities.
+
+The rocket launcher, Dodgeball and Arc Shot install the flight response in their content definitions. A deflection follows the swing's locked direction, disengages scripted guidance, and clears active flight contact history. It retains the remaining range, lifetime, payload, original creator and lifecycle owner. Damage and launch credit follow the striker. Mirror uses its existing interception window and shares the two-redirection limit. Skyhook, Kickback and Courtesy Launch still select physical capabilities for fields, impulses and redirect surfaces.
+
+## Equipment cards and death store
+
+Pilots in FFA start with a limited-ammo SMG card and have permanent access to the pistol. The inventory holds cards in acquisition order and accepts duplicate types. Pickups append without changing the active weapon. Press E or scroll to cycle all held cards. Use 1–9 to select a card directly and 0 to select the pistol. Hold and release G to aim and sacrifice the selected card. The input settings also offer instant and toggle casting. The practice picker uses the same catalog and refills its two chosen presets on demand.
+
+Each card contains one gun profile, finite loaded and reserve ammunition, and one sacrifice. Reloads transfer rounds from reserve, and a grounded slide preserves a loaded round. Spending the final round without reserve or committing a sacrifice consumes the card. Selection advances to the next surviving card in acquisition order, wraps at the end, and returns to the pistol when the inventory is empty. Card selection preserves the shared fire deadline. A card command identifies the selected instance, so delayed fire, reload, or sacrifice input cannot act on a different card. Rail uses its own charge state after its card has been consumed.
+
+The death store opens from a confirmed local pilot death in live FFA. The match schedules an automatic respawn after eight seconds and the client releases pointer lock. The server validates each order against the current life revision, phase, deadline and credit balance before charging. Confirmed purchases append to the next-life inventory and spawn in purchase order with full ammo. The first purchased card is selected on spawn. A pilot with no purchases receives a free starter. A card earned in the field or bought in the store drops on death with its exact ammo and instance ID. Free starter cards expire on death.
+
+Sluice's seeded pickup routes and supplies draw from `packages/content/combat/equipment.ts`. The catalog holds the sacrifices, magazine counts, prices and field eligibility. Combat handling lives in `packages/content/weapons/pilot.ts`. The revolver uses hitscan and the pipe launcher uses the existing ballistic sweep, bounce and explosion capabilities. Its opt-in fuse uses the flight lifetime, survives redirects, and detonates at most once. Prediction advances the shell and waits for confirmed pipe damage and explosion events.
+
+Live FFA keeps the credit payouts, chip health and chip-based Titan ranking. Supply units can drop equipment, credits, health and chips. At Titan deployment, surviving pilots keep their entire inventory and empty inventories receive a starter. The finale retains its existing objectives, role tuning, chip health and respawn duration.
+
+### Equipment and economy trace comparison
+
+The 480-tick practice and 720-tick seeded match traces were compared against the incoming two-card implementation before updating checkpoints. The incoming practice script opened with the pistol. The new script fired its selected Kickback shotgun on tick 1. Practice movement first changed at tick 106 after the changed weapon sequence. The match opened with the starter SMG and first changed local movement at tick 36 after the added card cast. Both match traces selected `bot-3` on tick 420, deployed Titan on tick 450 and awarded the pilots the win on tick 660.
 
 ## Snapshots and replay
 

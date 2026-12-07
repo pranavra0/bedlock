@@ -43,7 +43,7 @@ export function applyDamage(world: CombatWorld, damage: Damage) {
     clearBufferedInput(victim)
     clearAbilityEffects(victim)
     victim.life.killer = damage.source
-    victim.vitals.respawnAt = policy.canRespawn?.(victim.id) === false ? 0 : tick + ticks(policy.respawnTime)
+    victim.vitals.respawnAt = policy.canRespawn?.(victim.id) === false ? 0 : tick + ticks(policy.respawnTime(victim.id))
     victim.life.deaths++
     policy.killed(target, damage)
     emitCombat(victim, { type: 'death', point: victim.movement.position, ...(victim.role === 'mech' && { mech: true }) })

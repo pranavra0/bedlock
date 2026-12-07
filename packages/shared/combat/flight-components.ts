@@ -12,6 +12,8 @@ export interface Flight {
   direction: Vec3
   distance: number
   reflections?: number
+  detonateOnExpiry?: true
+  extraBounceUntil?: number
   report?: true
   discontinuity?: { index: number; point: Vec3; distance: number }
 }

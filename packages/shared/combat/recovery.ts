@@ -1,5 +1,7 @@
 import { clamp, isDead, ticks, type Vitals } from './rules'
 import { pilotDash, pilotLaunchHealthBonus, pilotWallRebound } from '../../content/combat/pilot'
+import { firmware } from '../../content/combat/modifications'
+import { hasFirmware } from './modifications'
 import type { Pilot } from './combatant'
 import type { MovementInput } from '../movement/locomotion'
 import { dashControl } from './components'
@@ -85,7 +87,10 @@ export function prepareWallRebound(entity: Pilot, input: MovementInput) {
     input.jump = input.jumpHeld = false
     entity.movement.jumpBuffer = 0
   }
-  if (recovery.reboundInputUntil !== undefined) return pilotWallRebound
+  if (recovery.reboundInputUntil !== undefined) {
+    const { tangentialRetention, restitution } = firmware.elastic
+    return hasFirmware(entity, 'elastic') ? { ...pilotWallRebound, tangentialRetention, restitution } : pilotWallRebound
+  }
 }
 
 export const freshRecovery = (): RecoveryState => ({ until: 0, resistUntil: 0, impulseTick: 0, impulseUsed: 0 })
