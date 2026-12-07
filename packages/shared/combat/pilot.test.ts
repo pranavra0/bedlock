@@ -1,10 +1,15 @@
-import { flightViews } from './projectiles'
+import { installModification } from './modifications'
+import { chargeOf } from './effects'
+import { pilotAbilities } from '../../content/abilities/pilot'
+import { firmware } from '../../content/combat/modifications'
+import { flightViews, spawnFlight } from './projectiles'
+import { restoreCombatEntities, snapshotCombatEntities } from './entity-snapshot'
 import { practiceMotor } from './components'
 import { addPropHurtbox, sphereShape } from './hitboxes'
 import { addBody } from './spatial'
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from './world'
 import { impulseMovement } from '../movement/motor'
-import { ammoRemaining, chargingMelee, equipSecondary, hasSlideAmmo, reloadRemaining } from './weapons'
+import { ammoRemaining, chargingMelee, hasSlideAmmo, reloadRemaining } from './weapons'
 import type { Pilot } from './combatant'
 import { restorePilot, snapshotPilot } from './combat-snapshot'
 import type { ArenaInput } from './combat-input'
@@ -12,6 +17,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { vec } from '../movement/math'
 import type { StageBox } from '../physics/stage'
+import { setPracticeCards } from './practice'
 import { droneMuzzle } from './pilot'
 import { createVitals, ticks } from './rules'
 import { pilotWeapons, swordTuning } from '../../content/weapons/pilot'
@@ -86,25 +92,76 @@ it('fires twelve pistol rounds fifteen ticks apart and reloads in eighty-four ti
   expect(ammoRemaining(arena)).toBe(11)
 })
 
-it('tracks independent ammunition, cancels reload when switching, and clears a dropped slot', () => {
+it('preserves a shared fire deadline and transfers only remaining reserve after a switch', () => {
+  const { arena, events, step } = pilot()
+  const { arsenal } = arena.weaponControl
+  setPracticeCards(arena, ['smg', 'shotgun'])
+  arsenal.selected = 0
+  const [first, next] = arsenal.cards
+  first.ammo = 10
+  first.reserve = 2
+  step({ fire: true })
+  step({ reload: true })
+  step({ selectCard: first.id, fire: true })
+  step({ fire: true, cardId: first.id }, 12)
+  expect(events().filter(event => event.type === 'shot')).toHaveLength(1)
+  step({ fire: true, cardId: first.id })
+  expect(first.ammo).toBe(9)
+  step({ reload: true, cardId: first.id })
+  step({ selectCard: next.id })
+  step({ reload: true, cardId: first.id }, ticks(pilotWeapons.smg.reload))
+  expect(first.ammo).toBe(11)
+  expect(first.reserve).toBe(0)
+  expect(next.reloadAt).toBe(0)
+  expect(arsenal.primary.ammo).toBe(12)
+})
+
+it('selects any of twelve independent cards and preserves their order and identity through replay', () => {
   const { arena, step } = pilot()
-  expect(equipSecondary(arena, 'smg')).toBe(true)
-  expect(equipSecondary(arena, 'shotgun')).toBe(false)
-  step({ fire: true })
-  step({ reload: true })
-  expect(reloadRemaining(arena)).toBeGreaterThan(0)
-  step({ switchWeapon: true })
-  expect(arena.weaponControl.arsenal?.primary.reloadAt).toBe(0)
-  step({}, 12)
-  step({ fire: true })
-  expect(ammoRemaining(arena)).toBe(31)
-  expect(arena.weaponControl.arsenal.primary.ammo).toBe(11)
-  step({ reload: true })
-  step({}, ticks(1.5))
-  expect(ammoRemaining(arena)).toBe(32)
-  step({ dropWeapon: true })
-  expect(arena.weaponControl.arsenal?.secondary).toBeUndefined()
-  expect(ammoRemaining(arena)).toBe(11)
+  setPracticeCards(arena, Array.from({ length: 12 }, () => 'shotgun'))
+  const { arsenal } = arena.weaponControl
+  const original = arsenal.cards.map(({ id }) => id)
+  const last = arsenal.cards[11]
+  step({ selectCard: last.id })
+  expect(arsenal.selected).toBe(last.id)
+  const before = snapshotPilot(arena)
+  step({ castCard: true, cardId: last.id })
+  expect(arsenal.cards.map(({ id }) => id)).toEqual(original.slice(0, -1))
+  expect(arsenal.selected).toBe(original[0])
+  step({ selectCard: last.id })
+  step({ castCard: true, reload: true, fire: true, cardId: last.id })
+  expect(arsenal.cards.map(({ id }) => id)).toEqual(original.slice(0, -1))
+  step({ selectCard: 0 })
+  expect(arsenal.selected).toBe(0)
+  const expected = snapshotPilot(arena)
+  restorePilot(arena, JSON.parse(JSON.stringify(before)))
+  step({ castCard: true, cardId: last.id })
+  step({ selectCard: last.id })
+  step({ castCard: true, reload: true, fire: true, cardId: last.id })
+  step({ selectCard: 0 })
+  expect(snapshotPilot(arena)).toEqual(expected)
+})
+
+it('uses the last loaded shot on the ground without carrying stale firing into the next card', () => {
+  const { arena, events, step } = pilot()
+  const { arsenal } = arena.weaponControl
+  setPracticeCards(arena, ['precision', 'precision'])
+  const [first, next] = arsenal.cards
+  first.ammo = 1
+  const cardId = first.id
+  impulseMovement(arena.movement, vec(0, 0, -15))
+  const shot = { ...idle.combat, fire: true, cardId }
+  stepPilot(arena, { ...idle, movement: { ...idle.movement, crouch: true }, combat: shot })
+  expect(arena.movement.sliding).toBe(true)
+  expect(first.ammo).toBe(1)
+  expect(arsenal.cards[0].id).toBe(cardId)
+  step(shot, ticks(1 / pilotWeapons.precision.rate))
+  expect(arsenal.cards[0].id).toBe(next.id)
+  expect(arsenal.selected).toBe(next.id)
+  step(shot, 60)
+  expect(events().filter(event => event.type === 'shot')).toHaveLength(2)
+  expect(arsenal.primary.ammo).toBe(12)
+  expect(arsenal.cards[0]).toEqual(next)
 })
 
 it('preserves loaded ammunition and fire cadence during a slide', () => {
@@ -166,20 +223,22 @@ it.each([false, true])('requires an empty magazine to finish reloading during a 
 
 it('uses the active magazine and respects weapon switching during a slide', () => {
   const { arena, events } = pilot()
-  equipSecondary(arena, 'smg')
+  setPracticeCards(arena, ['smg'])
   const { arsenal } = arena.weaponControl
   arsenal.primary.ammo = 1
-  arsenal.secondary!.ammo = 1
-  const fire = (switchWeapon = false) => stepPilot(arena, {
-    ...idle, movement: { ...idle.movement, crouch: true }, combat: { ...idle.combat, fire: true, switchWeapon },
+  const card = arsenal.cards[0]
+  card.ammo = 1
+  arsenal.selected = 0
+  const fire = (selectCard?: number) => stepPilot(arena, {
+    ...idle, movement: { ...idle.movement, crouch: true }, combat: { ...idle.combat, fire: true, selectCard, cardId: card.id },
   })
   impulseMovement(arena.movement, vec(0, 0, -15))
 
-  fire(true)
+  fire(card.id)
   expect(arena.movement.sliding).toBe(true)
-  expect(arsenal.active).toBe('secondary')
+  expect(arsenal.selected).toBe(card.id)
   expect(events().filter(event => event.type === 'shot')).toHaveLength(0)
-  arsenal.secondary!.ammo = 0
+  card.ammo = 0
   expect(hasSlideAmmo(arena)).toBe(false)
   while (arena.world.tick < arsenal.switchUntil) fire()
   expect(events().filter(event => event.type === 'shot')).toHaveLength(0)
@@ -234,16 +293,65 @@ it('commits to the heavy strike once the charge cue plays', () => {
 
 it('sweeps a finite-speed rocket and caps direct damage at 55 including splash', () => {
   const { arena, events, step } = pilot()
-  equipSecondary(arena, 'launcher')
-  step({ switchWeapon: true })
-  step({}, 12)
-  step({ fire: true })
+  setPracticeCards(arena, ['launcher'])
+  const cardId = arena.weaponControl.arsenal.cards[0].id
+  step({ fire: true, cardId })
   expect(flightViews(arena.world, arena.id).filter(projectile => projectile.kind === 'launcher')).toHaveLength(1)
   expect(arena.world.entities.get('target', practiceMotor)!.vitals.value).toBe(100)
   step({}, 35)
   expect(flightViews(arena.world, arena.id).filter(projectile => projectile.kind === 'launcher')).toHaveLength(0)
   expect(arena.world.entities.get('target', practiceMotor)!.vitals.value).toBe(45)
   expect(events().filter(event => event.type === 'area')).toHaveLength(1)
+})
+
+it('detonates a pipe on direct contact once and cancels its fuse', () => {
+  const { arena, events, step } = pilot(vec(0.65, 0, -5))
+  setPracticeCards(arena, ['pipe'])
+  step({ fire: true, cardId: arena.weaponControl.arsenal.selected })
+  expect(flightViews(arena.world)).toHaveLength(1)
+  step({}, 28)
+  expect(arena.world.entities.get('target', practiceMotor)!.vitals.value).toBe(54)
+  expect(flightViews(arena.world)).toHaveLength(0)
+  step({}, ticks(pilotWeapons.pipe.flight.duration))
+  expect(events().filter(event => event.type === 'area')).toHaveLength(1)
+})
+
+it('preserves a bouncing pipe and its deadline through snapshots, and detonates only on the authority', () => {
+  const wall: StageBox = { center: vec(5, 3, 0), size: vec(0.5, 6, 8), tone: 'wall' }
+  const server = pilot(vec(40, 0, -8), [wall])
+  const replay = pilot(vec(40, 0, -8), [wall])
+  const { world, id } = server.arena
+  const definition = pilotWeapons.pipe.flight
+  spawnFlight(world, 'short-fused-flight', vec(1, 1.3), vec(1), definition, { kind: 'launcher' },
+    { origin: id, credit: id, lifecycle: id })
+  server.step({}, 19)
+  const entities = snapshotCombatEntities(world)
+  expect(entities).toContainEqual(expect.objectContaining({ id: 'short-fused-flight',
+    flight: expect.objectContaining({ detonateOnExpiry: true, discontinuity: expect.anything() }),
+    lifetime: { until: ticks(definition.duration) }, ownership: { origin: id, credit: id, lifecycle: id },
+  }))
+  restorePilot(replay.arena, JSON.parse(JSON.stringify(snapshotPilot(server.arena))))
+  restoreCombatEntities(replay.arena.world, JSON.parse(JSON.stringify(entities)))
+  server.step({}, ticks(definition.duration) - world.tick - 1)
+  replay.step({}, server.arena.world.tick - replay.arena.world.tick)
+  expect(server.events().filter(event => event.type === 'area')).toHaveLength(0)
+  expect(snapshotCombatEntities(replay.arena.world)).toEqual(snapshotCombatEntities(world))
+  server.step()
+  replay.step()
+  const explosions = (stage: typeof server) => stage.events().filter(event => event.type === 'area')
+  expect(explosions(server)).toHaveLength(1)
+  expect(explosions(replay)).toEqual(explosions(server))
+  expect(flightViews(world)).toHaveLength(0)
+  expect(flightViews(replay.arena.world)).toHaveLength(0)
+
+  const prediction = createCombatWorld([floor, wall], { prediction: true })
+  const predicted = spawnPilot(prediction, vec())
+  arenas.push(predicted)
+  restoreCombatEntities(prediction, entities, predicted.id)
+  prediction.tick = ticks(definition.duration) - 1
+  stepPilot(predicted, idle)
+  expect(flightViews(prediction)).toHaveLength(0)
+  expect(prediction.events.some(({ event }) => event.type === 'area')).toBe(false)
 })
 
 it('connects after a high-speed approach enters reach and retains hit history through reconciliation', () => {
@@ -285,4 +393,38 @@ it('charges a deliberately held lunge after slash recovery, even if the tap buff
   step({ melee: true }, ticks(swordTuning.repeat + swordTuning.heavyWindup))
   expect(events().filter(event => event.type === 'melee' && event.heavy)).toHaveLength(1)
   expect(events().filter(event => event.type === 'telegraph' && event.attack === 'heavy')).toHaveLength(1)
+})
+
+it('sacrifices a weapon only on a valid commitment and replays Reclaimer and Overclock', () => {
+  const { arena, events, step } = pilot(vec(20, 0, -20))
+  const { arsenal } = arena.weaponControl
+  setPracticeCards(arena, ['shotgun', 'precision'])
+  installModification(arena, { kind: 'firmware', modification: 'reclaimer' })
+  installModification(arena, { kind: 'firmware', modification: 'overclock' })
+  const cardId = arsenal.cards[0].id
+  const railId = arsenal.cards[1].id
+  const rounds = ammoRemaining(arena)
+  arena.defense.attackLockUntil = arena.world.tick + 3
+  step({ fire: true, castCard: true, cardId })
+  expect(ammoRemaining(arena)).toBe(rounds)
+  expect(arsenal.cards[0].id).toBe(cardId)
+  expect(arena.abilities.rejection?.reason).toBe('Attack recovery')
+  step({}, 3)
+  arena.movement.rocket.fuel = 40
+  arena.movement.rocket.refuelIn = 0.5
+  const before = snapshotPilot(arena)
+  step({ castCard: true, cardId })
+  expect(arena.movement.rocket.fuel).toBe(65)
+  expect(arena.build.overclockArmed).toBe(true)
+  expect(arsenal.cards[0].id).toBe(railId)
+  step({ castCard: true, cardId: railId })
+  expect(chargeOf(arena)?.at).toBe(arena.world.tick + ticks(pilotAbilities.rail.windup * firmware.overclock.startupScale))
+  expect(arena.build.overclockArmed).toBe(true)
+  expect(arena.weaponControl.arsenal.cards).toHaveLength(0)
+  const expected = snapshotPilot(arena)
+  restorePilot(arena, before)
+  step({ castCard: true, cardId })
+  step({ castCard: true, cardId: railId })
+  expect(snapshotPilot(arena)).toEqual(expected)
+  expect(events().filter(event => event.type === 'shot')).toHaveLength(0)
 })

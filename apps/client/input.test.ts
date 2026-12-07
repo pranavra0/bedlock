@@ -1,8 +1,10 @@
+import { enqueueCard, freshArsenal, weaponCard, type PilotCombatState } from '../../packages/shared/combat/pilot'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { decodeInput, encodeInput, validateInput } from '../../packages/shared/match/protocol'
 import { Input } from './input'
 
 let input: Input
+let arsenal: PilotCombatState
 let windowEvents: EventTarget
 let documentEvents: EventTarget & { pointerLockElement: unknown }
 let canvas: HTMLCanvasElement
@@ -18,7 +20,9 @@ beforeEach(() => {
   vi.stubGlobal('window', windowEvents)
   vi.stubGlobal('document', documentEvents)
   input = new Input(canvas, () => {}, () => {})
-  input.abilityAt = slot => slot === 0 ? 'kickback' : 'knockdown'
+  arsenal = freshArsenal()
+  arsenal.selected = enqueueCard(arsenal, weaponCard('shotgun')).id
+  input.inventory = () => arsenal
   input.targetAt = () => 'aimed-target'
   documentEvents.dispatchEvent(new Event('pointerlockchange'))
 })
@@ -26,67 +30,84 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 it('captures a quick tap at the release edge and sends it once across the protocol', () => {
-  key('Digit1')
-  expect(input.pending?.slot).toBe(0)
+  key('KeyG')
+  expect(input.pending?.id).toBe(1)
   input.yaw = 0.5
   input.aiming = true
-  key('Digit1', false)
+  key('KeyG', false)
   input.yaw = 0.8
   input.aiming = false
   const wire = validateInput(encodeInput(1, 0, {
     movement: input.sample(), aim: input.sampleAim(), combat: input.sampleCombat(),
   }, true, 4))!
-  expect(decodeInput(wire).combat).toMatchObject({ abilitySlot: 0, expectedAbility: 'kickback',
+  expect(decodeInput(wire).combat).toMatchObject({ castCard: true, cardId: 1,
     abilityAim: { yaw: 0.5, ads: true } })
   expect(decodeInput(wire, true).combat.abilityAim).toBeUndefined()
-  expect(input.sampleCombat().abilitySlot).toBeUndefined()
+  expect(input.sampleCombat().castCard).toBeUndefined()
 })
 
-it('supports instant and toggle, superseding old aim without submitting its release', () => {
-  input.castModes[1] = 'toggle'
-  key('Digit1')
-  key('Digit2')
-  key('Digit1', false)
-  key('Digit2', false)
-  expect(input.sampleCombat().abilitySlot).toBeUndefined()
+it('supports instant and toggle casting of the same active card', () => {
+  arsenal.selected = enqueueCard(arsenal, weaponCard('rifle'), 8).id
+  input.castMode = 'toggle'
+  key('KeyG')
+  key('KeyG', false)
+  expect(input.sampleCombat().castCard).toBeUndefined()
   input.targetHint = 'displayed-target'
-  key('Digit2')
-  expect(input.sampleCombat()).toMatchObject({ abilitySlot: 1, abilityTarget: 'displayed-target' })
-  input.castModes[0] = 'instant'
-  key('Digit1')
-  expect(input.sampleCombat().abilitySlot).toBe(0)
-  key('Digit1', false)
-  expect(input.sampleCombat().abilitySlot).toBeUndefined()
+  key('KeyG')
+  expect(input.sampleCombat()).toMatchObject({ castCard: true, cardId: 8, abilityTarget: 'displayed-target' })
+  key('KeyG', false)
+  input.castMode = 'instant'
+  key('KeyG')
+  expect(input.sampleCombat().castCard).toBe(true)
+  key('KeyG', false)
+  expect(input.sampleCombat().castCard).toBeUndefined()
+})
+
+it('sends instance-based direct selection, cycles beyond nine, and preserves pistol selection as an edge', () => {
+  for (let index = 2; index <= 12; index++) enqueueCard(arsenal, weaponCard('shotgun'), index * 10)
+  const sample = () => encodeInput(1, 0, { movement: input.sample(), aim: input.sampleAim(), combat: input.sampleCombat() }, true, 4)
+  key('Digit9')
+  expect(decodeInput(sample()).combat).toMatchObject({ cardId: 1, selectCard: 90 })
+  arsenal.selected = 90
+  key('KeyE')
+  expect(decodeInput(sample()).combat.selectCard).toBe(100)
+  arsenal.selected = 100
+  canvas.dispatchEvent(Object.assign(new Event('wheel', { cancelable: true }), { deltaY: 1 }))
+  expect(decodeInput(sample()).combat.selectCard).toBe(110)
+  key('Digit0')
+  const packet = sample()
+  expect(decodeInput(packet).combat.selectCard).toBe(0)
+  expect(decodeInput(packet, true).combat.selectCard).toBeUndefined()
+  expect(validateInput({ ...packet, cardId: -1 })).toBeUndefined()
+  expect(validateInput({ ...packet, selectCard: -1 })).toBeUndefined()
 })
 
 it('clears pending aim on cancel, pickup, context change, focus loss and unlock', () => {
-  key('Digit1')
+  key('KeyG')
   key('KeyX')
-  key('Digit1', false)
-  expect(input.sampleCombat().abilitySlot).toBeUndefined()
-  key('Digit1')
-  key('KeyV')
-  key('Digit2')
-  key('Digit1', false)
-  expect(input.sampleCombat()).toMatchObject({ abilitySlot: 1, replaceAbility: true })
-  key('KeyV', false)
-  key('Digit1')
+  key('KeyG', false)
+  expect(input.sampleCombat().castCard).toBeUndefined()
+  key('KeyG')
+  key('Digit0')
+  key('KeyG', false)
+  expect(input.sampleCombat().selectCard).toBe(0)
+  key('KeyG')
   input.updateCastContext('slot-changed')
-  key('Digit1', false)
-  expect(input.sampleCombat().abilitySlot).toBeUndefined()
-  key('Digit1')
+  key('KeyG', false)
+  expect(input.sampleCombat().castCard).toBeUndefined()
+  key('KeyG')
   windowEvents.dispatchEvent(new Event('blur'))
-  key('Digit1', false)
-  expect(input.sampleCombat().abilitySlot).toBeUndefined()
-  key('Digit1')
+  key('KeyG', false)
+  expect(input.sampleCombat().castCard).toBeUndefined()
+  key('KeyG')
   documentEvents.pointerLockElement = null
   documentEvents.dispatchEvent(new Event('pointerlockchange'))
-  key('Digit1', false)
-  expect(input.sampleCombat().abilitySlot).toBeUndefined()
+  key('KeyG', false)
+  expect(input.sampleCombat().castCard).toBeUndefined()
 })
 
 it('keeps movement and ADS available while aiming, and sends parry as a press edge', () => {
-  key('Digit1')
+  key('KeyG')
   key('KeyW')
   key('ShiftLeft')
   documentEvents.dispatchEvent(Object.assign(new Event('mousedown'), { button: 2 }))
@@ -95,7 +116,7 @@ it('keeps movement and ADS available while aiming, and sends parry as a press ed
   key('KeyF')
   expect(input.sampleCombat()).toMatchObject({ parryPressed: true, melee: false, meleePressed: false })
   expect(input.sampleCombat().parryPressed).toBe(false)
-  expect(input.pending?.slot).toBe(0)
+  expect(input.pending?.id).toBe(1)
 })
 
 it('sends a single boost edge for either Shift and suppresses it on packet holds and focus loss', () => {
@@ -181,16 +202,15 @@ it('casts Grapple on key down, sustains it across held commands, and releases on
     movement: input.sample(), aim: input.sampleAim(), combat: input.sampleCombat(),
   }, true, 4))!
   const launch = sample()
-  expect(decodeInput(launch).combat).toMatchObject({ grapplePressed: true, grappleHeld: true, abilitySlot: undefined })
+  expect(decodeInput(launch).combat).toMatchObject({ grapplePressed: true, grappleHeld: true, castCard: false })
   expect(decodeInput(launch, true).combat).toMatchObject({ grapplePressed: false, grappleHeld: true })
-  expect(validateInput({ ...launch, expectedAbility: 'grapple' })).toBeUndefined()
   input.updateCastContext('equipment changed')
   windowEvents.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyT', repeat: true }))
   expect(decodeInput(sample()).combat).toMatchObject({ grapplePressed: false, grappleHeld: true })
-  key('Digit4')
-  expect(input.pending?.slot).toBe(3)
-  key('Digit4', false)
-  expect(decodeInput(sample()).combat).toMatchObject({ grapplePressed: false, grappleHeld: true, abilitySlot: 3 })
+  key('KeyG')
+  expect(input.pending?.id).toBe(1)
+  key('KeyG', false)
+  expect(decodeInput(sample()).combat).toMatchObject({ grapplePressed: false, grappleHeld: true, castCard: true, cardId: 1 })
   key('KeyT', false)
   expect(decodeInput(sample()).combat).toMatchObject({ grapplePressed: false, grappleHeld: false, grappleReleased: true })
   key('KeyT')

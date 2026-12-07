@@ -15,6 +15,8 @@ import { scale, unit, flat, length, plus, vec, type Vec3, minus, dot, reject } f
 import { cut } from '../physics/stage'
 import { guarding, knockedDown, launchSteering, propulsionScale, recovering } from './reaction'
 import { launchTuning, pilotDash, pilotLaunch } from '../../content/combat/pilot'
+import { firmware } from '../../content/combat/modifications'
+import { hasFirmware } from './modifications'
 import { dashState, prepareWallRebound, type DashControl } from './recovery'
 import { applyDamage } from './damage'
 import { meteorDamage } from './abilities'
@@ -39,9 +41,10 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   }
 
   const { combat } = input
-  if (input.active === false || !combat.grappleHeld || combat.grappleReleased) releaseGrapple(entity)
+  if (input.active === false || !combat.grappleHeld || combat.grappleReleased) releaseGrapple(entity, input.active !== false && Boolean(combat.grappleReleased))
   const m = entity.movement
   const grounded = m.grounded
+  if (grounded || (entity.build.slipstreamUntil ?? 0) <= entity.world.tick) delete entity.build.slipstreamUntil
   const mode = m.mode
   const movement = { ...input.movement, facing: facingOf(entity.look.aim.yaw), pitch: entity.look.aim.pitch }
   const strike = entity.world.entities.get(entity.id, sweepingStrike)
@@ -102,7 +105,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   if (!travel) stepMovement(m, movement, lunge, propulsionScale(entity), launchSteering(entity), impulse, rebound,
     { airJump: extra ? jump.profile : undefined,
       acceleration: activeModifiers(entity)?.acceleration, plungeAffected: Boolean(slam),
-      ...requests })
+      airSpeedRetention: entity.build.slipstreamUntil ? firmware.slipstream.retention : undefined, ...requests })
   if (jump) {
     if (extra && !travel) jump.remaining--
     if (extra || grounded && !m.grounded && m.mode === 'Jump') {
@@ -154,7 +157,7 @@ function prepareMovementRequests(entity: Pilot, movement: MovementInput, combat:
     && m.rocket.plunge <= 0 && m.rocket.recovery === 0
   if (!dash.commitment && mobile && recovering(entity) && movement.boostPressed
     && length(unit(flat(movement.wish))) > 0
-    && spendFuel(m, m.tuning.rocket.capacity * pilotLaunch.emergencyFuelFraction)) {
+    && spendFuel(m, entity.baseline.movement.rocket.capacity * pilotLaunch.emergencyFuelFraction)) {
     entity.defense.recovery.until = tick
     // The recovery press restores steering on this step. A held jet can boost from the next step.
     return { boostBlocked: true }
@@ -202,7 +205,8 @@ function prepareDash(entity: Pilot, dash: DashControl, movement: MovementInput, 
   const magnitude = length(direction)
   if (!Number.isFinite(magnitude) || magnitude <= cut) return
   const fuelFraction = grant ? pilotDash.pursuitFuelFraction : pilotDash.fuelFraction
-  if (!spendFuel(m, m.tuning.rocket.capacity * fuelFraction)) return
+  const discount = grant && hasFirmware(entity, 'pursuit') ? firmware.pursuit.fuelScale : 1
+  if (!spendFuel(m, entity.baseline.movement.rocket.capacity * fuelFraction * discount)) return
 
   dash.readyAt = tick + pilotDash.rearmTicks
   if (grant) {
@@ -219,10 +223,10 @@ function prepareDash(entity: Pilot, dash: DashControl, movement: MovementInput, 
 
 export function resolvePilot(entity: Pilot, combat: CombatInput) {
   if (isDead(entity.vitals)) return
-  if (entity.world.entities.get(entity.id, loadout)) resolveAbilities(entity, combat)
+  const equipmentAction = entity.world.entities.get(entity.id, loadout) && resolveAbilities(entity, combat)
   const weapons = entity.world.entities.get(entity.id, weaponControl)
   if (!weapons) return
-  resolvePilotCombat(entity, combat, weapons.arsenal)
+  resolvePilotCombat(entity, combat, weapons.arsenal, equipmentAction)
   for (const target of entity.world.entities.values(practiceMotor)) {
     if (isDead(entity.vitals)) break
     if (!isDead(target.vitals) && dummyBehavior(target) !== 'static') enemyCombat(entity, target)

@@ -92,6 +92,7 @@
             <input id="sensitivity" type="range" min="0.3" max="2.5" step="0.1" value="1" />
             <fieldset id="cast-settings">
               <legend>Ability casting</legend>
+              <label>Card cast <select id="cast-mode"><option value="release">Hold and release</option><option value="instant">Instant cast</option><option value="toggle">Press twice</option></select></label>
             </fieldset>
             <label>Parry <button id="bind-parry" type="button" class="subtle">F</button></label>
             <label>Dash <button id="bind-dash" type="button" class="subtle">B</button></label>
@@ -102,8 +103,8 @@
                 <span><kbd>WASD</kbd> Move</span><span><kbd>Space</kbd> Jump</span><span><kbd>Shift</kbd> Boost · look up to climb or down to dive</span>
                 <span><kbd>Ctrl</kbd> Hold to crouch · slide at speed</span>
                 <span><kbd>LMB</kbd> Fire</span><span><kbd>RMB</kbd> Aim</span><span><kbd>R</kbd> Reload</span>
-                <span><kbd>Q</kbd> Tap to slash / hold to charge heavy lunge</span><span><kbd>E</kbd> Switch weapon</span><span><kbd>G</kbd> Drop weapon</span>
-                <span><kbd>1–4</kbd> Hold to aim, release to cast</span><span><kbd>V</kbd> + <kbd>1–4</kbd> Swap ability at a pickup</span>
+                <span><kbd>Q</kbd> Tap to slash / hold to charge heavy lunge</span><span><kbd>E</kbd> / wheel Cycle equipment</span><span><kbd>1–9</kbd> Select card · <kbd>0</kbd> Pistol</span>
+                <span><kbd>G</kbd> Hold to aim, release to sacrifice</span>
                 <span><kbd>T</kbd> Hold to grapple, let go to release</span>
                 <span><kbd id="dash-key">B</kbd> Directional dash · heavy hit or parry empowers the next dash</span>
                 <span><kbd id="parry-key">F</kbd> Parry</span><span><kbd id="cancel-key">X</kbd> Cancel ability aim</span>
@@ -129,8 +130,6 @@
           </fieldset>
           <fieldset>
             <legend>Combat</legend>
-            <label>Starter loadout <select id="solo-starter"><option value="meteor">Kickback + Meteor</option><option value="mirror">Kickback + Mirror</option></select></label>
-            <label class="check"><input id="solo-experimental" type="checkbox" /> Arc Shot and wall rebound prototypes</label>
             <label>Bot melee <select id="solo-bot-melee"><option value="mixed">Slash, lunge, and parry</option>
                 <option value="light">Light slashes</option><option value="off">Off</option></select></label>
             <p>Changes apply on restart.</p>
@@ -151,12 +150,10 @@
             <label id="practice-sparring-control">Range target
               <select id="practice-sparring"><option value="static">Stationary</option><option value="sparring">Sword sparring</option></select>
             </label>
-            <label id="practice-weapon">Practice secondary
-              <select id="practice-secondary"><option value="">Empty</option></select>
-            </label>
-            <fieldset id="practice-abilities">
-              <legend>Practice abilities</legend>
-              <label class="check"><input id="practice-ability-cooldowns" type="checkbox" checked /> Ability cooldowns</label>
+            <fieldset id="practice-cards">
+              <legend>Practice cards</legend>
+              <label class="check"><input id="practice-grapple-cooldown" type="checkbox" checked /> Grapple cooldown</label>
+              <button id="refill-practice-cards" type="button" class="subtle">Refill selected cards</button>
             </fieldset>
             <button id="reset-range" type="button" class="subtle">Reset practice</button>
           </fieldset>
@@ -197,15 +194,13 @@
       <section id="selection" class="panel" aria-live="polite" hidden>
         <strong id="selection-name"></strong>
       </section>
-      <section id="respawn" class="panel respawn" aria-label="Death status" hidden>
-        <strong id="death-title">Respawn</strong><p id="respawn-time"></p>
-        <div id="death-weapons"></div>
-        <div id="death-abilities" hidden>
-          <label for="death-ability-slot">Ability slot</label>
-          <select id="death-ability-slot"></select>
-          <div id="death-ability-items"></div>
+      <section id="respawn" tabindex="-1" class="panel respawn" aria-label="Death status" hidden>
+        <header><strong id="death-title">Respawn</strong><span id="death-credits"></span><p id="respawn-time"></p></header>
+        <div id="death-store" hidden>
+          <div id="shop-catalog" aria-label="Equipment catalog"></div>
+          <div id="shop-orders"><span>Next life</span><ol id="shop-inventory" aria-label="Next-life equipment"></ol></div>
+          <p id="shop-feedback" role="status"></p>
         </div>
-        <p id="death-credits"></p><p id="shop-feedback" role="status"></p>
       </section>
       <section id="scoreboard" class="panel scoreboard" aria-labelledby="scoreboard-title" hidden>
         <h2 id="scoreboard-title">Practice results</h2>
@@ -244,11 +239,10 @@
                 <i id="reload-progress" aria-hidden="true" hidden></i>
               </div>
               <div id="weapon-state"></div>
-              <div id="stowed-weapon"></div>
             </div>
           </section>
         </div>
-        <section id="ability-hud" aria-label="Ability loadout" hidden>
+        <section id="ability-hud" aria-label="Pilot equipment" hidden>
           <div class="ability-prompts">
             <div id="ability-pickup" hidden></div>
             <div id="ability-message" role="status" hidden></div>
@@ -261,7 +255,13 @@
               <kbd>T</kbd><span>Grapple</span><small id="grapple-status"></small>
             </div>
           </div>
-          <div id="ability-slots"></div>
+          <div id="equipment-hud">
+            <div id="equipment-stack"></div>
+            <div class="equipment-controls">
+              <span id="equipment-pistol"><kbd>0</kbd> Pistol <b id="equipment-pistol-ammo"></b></span>
+              <span id="equipment-cycle"></span><span id="equipment-count"></span>
+            </div>
+          </div>
         </section>
       </div>
       <div id="combat-cues" hidden>

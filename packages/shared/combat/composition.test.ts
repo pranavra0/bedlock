@@ -1,6 +1,9 @@
+import { equipment, equipmentIds } from '../../content/combat/equipment'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { pilotAbilities } from '../../content/abilities/pilot'
+import { firmware, hardware } from '../../content/combat/modifications'
+import { pilotMovement } from '../movement/pilot'
 import { launchTuning, pilotLaunch, pilotDash } from '../../content/combat/pilot'
 import type { FlightDefinition } from '../../content/weapons/projectiles'
 import { launcherFlight, swordMomentum, swordTuning } from '../../content/weapons/pilot'
@@ -10,24 +13,26 @@ import { TICK } from '../movement/tuning'
 import { type StageBox } from '../physics/stage'
 import { contactSphere, health, lifetime, motion, ownership, transform } from './components'
 import { createCombatWorld, disposeCombatWorld, removePilot, spawnPilot, stepCombat, stepPilot, type CombatWorld } from './world'
-import { addBody, impulseBody, queueImpulse, reflectSurface, resolveSpatialImpulses, spawnForceField } from './spatial'
+import { addBody, impulseBody, queueImpulse, reflectSurface, resolveSpatialImpulses, spawnForceField, swordResponse } from './spatial'
 import { flight, terminalGuidance } from './flight-components'
 import { advanceFlights, launchFlight, spawnFlight } from './projectiles'
 import { addGuidanceTarget } from './guidance'
 import { restoreCombatEntities, snapshotCombatEntities } from './entity-snapshot'
 import { restorePilot, snapshotPilot } from './combat-snapshot'
 import type { ArenaInput } from './combat-input'
-import { equipAbility } from './casting'
+import { setPracticeCards } from './practice'
 import { pilotView } from './presentation'
 import { createVitals, isDead, ticks } from './rules'
 import { addPropHurtbox, sphereShape } from './hitboxes'
 import { tetherOf } from './effects'
-import { freshRecovery, dashState, healthImpulseMultiplier } from './recovery'
+import { freshRecovery, dashState, healthImpulseMultiplier, prepareWallRebound } from './recovery'
 import { applyDamage } from './damage'
 import { detonate } from './impacts'
 import { resetForPhase, respawn, setRole } from './combatant'
 import { chestPoint } from './aim'
 import { spawnDummy } from './practice-targets'
+import { installModification } from './modifications'
+import { solveCast } from './casting'
 
 const floor: StageBox = { center: vec(0, -0.5, 0), size: vec(120, 1, 120), tone: 'floor' }
 const forward = vec(0, 0, -1)
@@ -54,8 +59,8 @@ function testBody(world: CombatWorld, id: string, position: Vec3, mass = 1) {
 }
 
 function cast(pilot: ReturnType<typeof spawnPilot>, ability: Exclude<keyof typeof pilotAbilities, 'grapple'>, pitch = 0) {
-  if (!pilot.abilities.slots.includes(ability)) expect(equipAbility(pilot, ability)).toBe(true)
-  stepPilot(pilot, { ...idle, aim: { ...idle.aim, pitch }, combat: { ...idle.combat, abilitySlot: pilot.abilities.slots.indexOf(ability) } })
+  setPracticeCards(pilot, [equipmentIds.find(id => equipment[id].sacrifice === ability)!])
+  stepPilot(pilot, { ...idle, aim: { ...idle.aim, pitch }, combat: { ...idle.combat, castCard: true, cardId: pilot.weaponControl.arsenal.cards[0].id } })
   expect(pilot.abilities.rejection).toBeUndefined()
 }
 
@@ -641,4 +646,181 @@ it('applies damage and momentum from an unowned explosive flight to independent 
   expect(world.entities.get(wall, motion)).toBeUndefined()
   expect(prop.velocity.z).toBeLessThan(0)
   expect(world.entities.get('loose-prop', health)).toBeUndefined()
+})
+
+it('bats a rocket into its original shooter while preserving its flight identity and payload', () => {
+  const world = arena({ authoritative: true })
+  const striker = spawnPilot(world, vec(0, 0.018), { id: 'striker' })
+  const shooter = spawnPilot(world, vec(0, 0.018, -8), { id: 'shooter' })
+  const id = launchFlight(shooter, plus(chestPoint(striker.movement), vec(0, 0, -1.8)), vec(0, 0, 1),
+    { ...launcherFlight, duration: 2 }, { kind: 'launcher' })
+  const expires = world.entities.get(id, lifetime)!.until
+  striker.swordControl.swordSwing = { start: 1, direction: forward, struck: [] }
+
+  stepCombat(world, [{ pilot: striker, input: idle }, { pilot: shooter, input: idle }])
+  expect(world.entities.get(id, ownership)).toEqual({ origin: shooter.id, lifecycle: shooter.id, credit: striker.id })
+  expect(world.entities.get(id, lifetime)?.until).toBe(expires)
+  expect(world.entities.get(id, flight)).toMatchObject({ reflections: 1, direction: forward, discontinuity: { index: 1 } })
+  const replay = arena({ prediction: true })
+  restoreCombatEntities(replay, snapshotCombatEntities(world), striker.id)
+  expect(replay.entities.get(id, swordResponse)?.lastHitAt).toBe(world.tick)
+
+  for (let i = 0; i < 20; i++) stepPilot(striker, idle)
+  expect(shooter.vitals.value).toBe(45)
+  expect(world.events).toContainEqual(expect.objectContaining({ owner: striker.id,
+    event: expect.objectContaining({ type: 'hit', target: shooter.id, amount: 55 }) }))
+})
+
+it.each(['launcher', 'dodgeball', 'arcShot', 'rail'] as const)('selects sword response from %s flight capabilities', kind => {
+  const world = arena()
+  const striker = spawnPilot(world, vec(0, 8), { id: 'striker' })
+  const profile = kind === 'launcher' ? launcherFlight : pilotAbilities[kind]
+  const outgoing = plus(chestPoint(striker.movement), vec(0, 0, -profile.radius - 1.1))
+  const id = spawnFlight(world, 'incoming', outgoing, vec(1), profile,
+    kind === 'launcher' ? { kind } : { kind: 'ability', ability: kind }, { origin: 'other', credit: 'other' })
+  striker.swordControl.swordSwing = { start: 1, direction: forward, struck: [] }
+  stepPilot(striker, idle)
+  expect(world.entities.get(id, ownership)?.credit).toBe(kind === 'rail' ? 'other' : striker.id)
+  if (kind === 'arcShot') expect(world.entities.get(id, terminalGuidance)?.stopped).toBe(true)
+})
+
+it('clips a sword against cover and gives one simultaneous redirection to an unfamiliar body', () => {
+  const wall: StageBox = { center: vec(0, 1.4, -0.9), size: vec(2, 3, 0.2), tone: 'wall' }
+  const covered = arena({}, [wall])
+  const attacker = spawnPilot(covered, vec(0, 0.018), { id: 'attacker' })
+  const prop = testBody(covered, 'covered-body', plus(chestPoint(attacker.movement), vec(0, 0, -1.8)))
+  covered.entities.set('covered-body', swordResponse, {})
+  covered.entities.set('covered-body', contactSphere, { radius: 0.2 })
+  attacker.swordControl.swordSwing = { start: 1, direction: forward, struck: [] }
+  stepPilot(attacker, idle)
+  expect(prop.velocity).toEqual(vec())
+
+  const world = arena({ authoritative: true })
+  const b = spawnPilot(world, vec(0, 0.018, -4), { id: 'b', spawnYaw: Math.PI })
+  const a = spawnPilot(world, vec(0, 0.018), { id: 'a' })
+  const free = testBody(world, 'test-only-body', plus(chestPoint(a.movement), vec(0, 0, -2)), 2)
+  world.entities.set('test-only-body', swordResponse, {})
+  world.entities.set('test-only-body', contactSphere, { radius: 0.22 })
+  a.swordControl.swordSwing = { start: 1, direction: forward, struck: [] }
+  b.swordControl.swordSwing = { start: 1, direction: vec(0, 0, 1), struck: [] }
+  const turns = [{ pilot: b, input: { ...idle, aim: { ...idle.aim, yaw: Math.PI } } }, { pilot: a, input: idle }]
+  stepCombat(world, turns)
+  expect(free.velocity).toEqual(vec(0, 0, 6))
+  expect(world.events.filter(({ event }) => event.type === 'impact')).toMatchObject([{ owner: 'b' }])
+  stepCombat(world, turns)
+  expect(free.velocity).toEqual(vec(0, 0, 6))
+})
+
+it('caps repeated deliberate redirection and gives an eligible firmware flight one ricochet', () => {
+  const world = arena()
+  const striker = spawnPilot(world, vec(0, 8), { id: 'striker' })
+  installModification(striker, { kind: 'firmware', modification: 'resonance' })
+  installModification(striker, { kind: 'firmware', modification: 'ricochet' })
+  const id = launchFlight(striker, vec(4, 1), vec(0, -1), launcherFlight, { kind: 'launcher' })
+  const state = world.entities.get(id, flight)!
+  expect(state.extraBounceUntil).toBeGreaterThan(world.tick)
+  for (let i = 0; i < 4; i++) stepPilot(striker, idle)
+  expect(world.entities.get(id, flight)).toBe(state)
+  expect(state.extraBounceUntil).toBeUndefined()
+  expect(state.direction.y).toBeGreaterThan(0)
+  const free = world.entities.get(id, motion)!
+  const point = world.entities.get(id, transform)!
+  for (let i = 0; i < 3; i++) {
+    point.position = plus(chestPoint(striker.movement), vec(0, 0, -1.8))
+    free.velocity = vec(0, 0, 59)
+    striker.swordControl.swordSwing = { start: world.tick + 1, direction: forward, struck: [] }
+    stepPilot(striker, idle)
+    expect(state.reflections).toBe(Math.min(i + 1, 2))
+    if (i < 2) expect(length(free.velocity)).toBeCloseTo(60)
+  }
+})
+
+it('derives hardware from baseline after restore and scales only the eligible hostile impulses', () => {
+  const world = arena()
+  const source = spawnPilot(world, vec(0, 8), { id: 'source' })
+  const receiver = spawnPilot(world, vec(-6, 8), { id: 'receiver' })
+  installModification(source, { kind: 'hardware', modification: 'actuators' })
+  installModification(source, { kind: 'hardware', modification: 'actuators' })
+  installModification(receiver, { kind: 'hardware', modification: 'dampers' })
+  installModification(receiver, { kind: 'hardware', modification: 'chassis' })
+  expect(receiver.vitals.max).toBe(110)
+  expect(receiver.vitals.value).toBe(100)
+  receiver.vitals.value = receiver.vitals.max
+  const saved = snapshotPilot(receiver)
+  const push = { vector: vec(12), strong: true, cause: { kind: 'actor', source: source.id } } as const
+  impulseBody(world, receiver.id, push)
+  expect(receiver.movement.velocity.x).toBeCloseTo(12 * (1 - hardware.dampers.resistance) * (1 + 2 * hardware.actuators.impulse))
+  restorePilot(receiver, saved)
+  impulseBody(world, receiver.id, { ...push, cause: { kind: 'environment' } })
+  expect(receiver.movement.velocity.x).toBeCloseTo(12)
+  restorePilot(receiver, saved)
+  expect(receiver.vitals.value).toBe(110)
+  expect(installModification(receiver, { kind: 'hardware', modification: 'thrusters' }, 1)).toBe(true)
+  expect(receiver.movement.tuning.rocket.acceleration).toBeCloseTo(pilotMovement.rocket.acceleration * (1 + hardware.thrusters.acceleration))
+  expect(source.movement.tuning.rocket.acceleration).toBe(pilotMovement.rocket.acceleration)
+  expect(installModification(receiver, { kind: 'hardware', modification: 'capacitor' }, 0)).toBe(true)
+  expect(receiver.movement.tuning.rocket.groundRefuel).toBeCloseTo(pilotMovement.rocket.groundRefuel * (1 + hardware.capacitor.recovery))
+  expect(receiver.vitals.max).toBe(100)
+})
+
+it('applies Pursuit to the base dash price and Elastic only after a timed rebound press', () => {
+  const world = arena()
+  const pilot = spawnPilot(world, vec(0, 8))
+  installModification(pilot, { kind: 'hardware', modification: 'reservoir' })
+  installModification(pilot, { kind: 'firmware', modification: 'pursuit' })
+  installModification(pilot, { kind: 'firmware', modification: 'elastic' })
+  const dash = dashState(pilot)!
+  dash.pursuit = { actionId: 1, grantedAt: 0, expiresAt: 24 }
+  stepPilot(pilot, { ...idle, combat: { ...idle.combat, dashPressed: true } })
+  expect(pilot.movement.rocket.fuel).toBeCloseTo(100 - 100 * pilotDash.pursuitFuelFraction * firmware.pursuit.fuelScale)
+  expect(dash.pursuit).toBeUndefined()
+  pilot.defense.recovery.reboundUntil = world.tick + 3
+  expect(prepareWallRebound(pilot, { ...idle.movement })).toBeUndefined()
+  expect(prepareWallRebound(pilot, { ...idle.movement, jump: true })).toMatchObject({
+    tangentialRetention: firmware.elastic.tangentialRetention, restitution: firmware.elastic.restitution,
+  })
+})
+
+it('replays Slipstream from a voluntary release and expires it before later turns', () => {
+  const wall: StageBox = { center: vec(0, 7, -12), size: vec(12, 12, 0.6), tone: 'wall' }
+  const world = arena({}, [wall])
+  const pilot = spawnPilot(world, vec(0, 5))
+  installModification(pilot, { kind: 'firmware', modification: 'slipstream' })
+  stepPilot(pilot, { ...idle, combat: { ...idle.combat, grapplePressed: true, grappleHeld: true } })
+  expect(tetherOf(pilot)).toBeDefined()
+  pilot.movement.velocity = vec(0, 0, -20)
+  const backward = { ...idle, movement: { ...idle.movement, wish: vec(0, 0, 1) },
+    combat: { ...idle.combat, grappleReleased: true } }
+  stepPilot(pilot, backward)
+  expect(pilot.build.slipstreamUntil).toBe(world.tick + firmware.slipstream.durationTicks)
+  const saved = snapshotPilot(pilot)
+  const boostedCarry = -pilot.movement.velocity.z
+  const comparison = spawnPilot(arena({}, [wall]), vec(0, 5))
+  restorePilot(comparison, saved)
+  stepPilot(pilot, backward)
+  stepPilot(comparison, backward)
+  expect(snapshotPilot(comparison)).toEqual(snapshotPilot(pilot))
+  expect(-pilot.movement.velocity.z).toBeGreaterThan(boostedCarry - 0.1)
+  for (let i = 0; i < firmware.slipstream.durationTicks; i++) stepPilot(pilot, idle)
+  expect(pilot.build.slipstreamUntil).toBeUndefined()
+})
+
+it('adds Aftershock only to a high-speed committed landing', () => {
+  const run = (height: number, equipped: boolean) => {
+    const world = arena({ authoritative: true })
+    const pilot = spawnPilot(world, vec(0, height))
+    if (equipped) installModification(pilot, { kind: 'firmware', modification: 'aftershock' })
+    const aim = { ...idle.aim, pitch: -1.25 }
+    const landing = solveCast(pilot, 'meteor', aim).landing!.point
+    const prop = testBody(world, 'shock-sample', plus(landing, vec(2, 0.35)), 2)
+    setPracticeCards(pilot, ['meteor'])
+    stepPilot(pilot, { ...idle, aim, combat: { ...idle.combat, castCard: true, cardId: pilot.weaponControl.arsenal.cards[0].id } })
+    for (let i = 0; i < 120 && !pilot.movement.plunged; i++) stepPilot(pilot, { ...idle, aim })
+    return { speed: pilot.movement.plungeImpactSpeed, velocity: prop.velocity }
+  }
+  const ordinary = run(16, false)
+  const upgraded = run(16, true)
+  expect(upgraded.speed).toBeGreaterThanOrEqual(firmware.aftershock.speed)
+  expect(length(upgraded.velocity)).toBeGreaterThan(length(ordinary.velocity))
+  expect(run(0.018, true)).toEqual(run(0.018, false))
 })

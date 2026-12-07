@@ -23,6 +23,7 @@ export interface FlightDefinition {
   mass?: number
   duration?: number
   arenaBounded?: boolean
+  detonateOnExpiry?: true
   bounce?: { restitution: number; remaining?: number; minimumLift?: number; tangentialLoss?: boolean }
   pierce?: { damage: number; push: number; hits: number; terrainStress: number; nearMargin: number; confirmedOnly?: true }
   launch?: { strength: number; lift: number }
@@ -30,6 +31,8 @@ export interface FlightDefinition {
   /** Scripted paths and shots that should retain their authored trajectory can opt out. */
   fixedTrajectory?: boolean
   reflectable?: boolean
+  swordDeflectable?: true
+  firmwareRicochet?: true
   reportFlight?: true
   terminalGuidance?: {
     minimumAge: number

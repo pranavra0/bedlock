@@ -18,10 +18,8 @@ export class PilotRoom extends Room {
     this.onMessage('ready', client => { this.subscribed.add(client.sessionId) })
     this.onMessage('input', (client, message: unknown) => { queueInput(this.session, client.sessionId, message) })
     this.onMessage('shop', (client, message: unknown) => {
-      if (queuePurchase(this.session, client.sessionId, message)) return
-      if (typeof message === 'object' && message && 'id' in message && Number.isSafeInteger(message.id)) {
-        client.send('purchase', { id: message.id, ok: false })
-      }
+      const reply = queuePurchase(this.session, client.sessionId, message)
+      if (reply) client.send('purchase', reply)
     })
     this.onMessage('roundReady', (client, ready: unknown) => {
       if (typeof ready !== 'boolean') return

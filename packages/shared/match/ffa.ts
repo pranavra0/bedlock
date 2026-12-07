@@ -1,26 +1,26 @@
-import type { SecondaryWeapon } from '../../content/weapons/pilot'
-import type { EquippableAbility } from '../../content/abilities/pilot'
+import type { CardPayload } from '../combat/pilot'
 import type { Vec3 } from '../movement/math'
 
 export const FFA_ROOM = 'bedlock_ffa'
 export type BossMode = 'elimination' | 'respawn'
 export const ffaRules = {
   duration: 240, countdown: 3, transition: 5, bossDuration: 180, bossRespawnDuration: 120, bossMode: 'elimination' as BossMode, resultDuration: 8,
-  bossHealthFloor: 600, bossHealthPerPilot: 450, respawn: 3,
-  pickupRadius: 1.35, lootLifetime: 24, pickupGrace: 0.9,
+  bossHealthFloor: 600, bossHealthPerPilot: 450, respawn: 8, bossRespawn: 3,
+  pickupRadius: 1.35, lootLifetime: 24,
   baseHealth: 100, chipHealth: 10, chipCap: 15,
   startingCredits: 100, killCredits: 50, deathCredits: 25,
   streakCredits: 10, streakCap: 50, bountyThreshold: 3, bountyCredits: 20, bountyCap: 100,
   supplyInterval: 12, supplyLimit: 3, supplyHealth: 60, supplyDescent: 2.5, supplyHeight: 13,
   supplyChipsMin: 2, supplyChipsMax: 4, supplyWeaponChance: 0.65,
-  supplyCreditsMin: 25, supplyCreditsMax: 50, supplyHealChance: 0.35, supplyHeal: 40,
+  supplyCreditsMin: 25, supplyCreditsMax: 50,
+  supplyHealChance: 0.35, supplyHeal: 40,
 }
 
 export type RoundStatus = 'lobby' | 'countdown' | 'live' | 'transition' | 'boss' | 'finished'
 export const botDifficulties = ['Easy', 'Normal', 'Hard'] as const
 export type BotDifficulty = typeof botDifficulties[number]
 export type BotMeleeStyle = 'off' | 'light' | 'mixed'
-export interface SoloOptions { seed: number; bots: number; difficulty: BotDifficulty; defensiveStarter?: boolean; botMelee?: BotMeleeStyle; experimentalAbilities?: boolean }
+export interface SoloOptions { seed: number; bots: number; difficulty: BotDifficulty; botMelee?: BotMeleeStyle }
 
 export interface BotReport {
   seat: number
@@ -33,9 +33,7 @@ export interface BotReport {
   recoveries: number
 }
 
-export type LootContents = { kind: 'weapon'; weapon: SecondaryWeapon }
-  | { kind: 'ability'; ability: EquippableAbility }
-  | { kind: 'chip' | 'credits' | 'health'; amount: number }
+export type LootContents = ({ kind: 'card'; cardId: number } & CardPayload) | { kind: 'chip' | 'health' | 'credits'; amount: number }
 export type Loot = { id: number; position: Vec3 } & LootContents
 
 export interface SupplyState {
@@ -67,7 +65,6 @@ export interface Rank {
 }
 
 export interface FfaState {
-  experimentalAbilities?: boolean
   round: number
   status: RoundStatus
   remaining: number
@@ -87,8 +84,6 @@ export interface FfaState {
 }
 
 export type ProgressEvent =
-  | { type: 'pickup'; kind: Exclude<Loot['kind'], 'ability'>; position: Vec3 }
-  | { type: 'pickup'; kind: 'ability'; ability: EquippableAbility; position: Vec3 }
-  | { type: 'supplyArrival' | 'supplyBreak'; position: Vec3 }
-  | { type: 'bounty'; position: Vec3 }
+  | ({ type: 'pickup'; position: Vec3 } & LootContents)
+  | { type: 'supplyArrival' | 'supplyBreak' | 'bounty'; position: Vec3 }
   | { type: 'selection' }

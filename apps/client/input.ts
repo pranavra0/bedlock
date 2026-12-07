@@ -1,16 +1,18 @@
 import type { MovementInput } from '../../packages/shared/movement/locomotion'
 import type { CombatInput } from '../../packages/shared/combat/combat-input'
 import { plus, scale, unit, vec } from '../../packages/shared/movement/math'
+import { cardAbility, selectedCard, type PilotCombatState } from '../../packages/shared/combat/pilot'
 import type { EquippableAbility } from '../../packages/content/abilities/pilot'
 import { facingOf, type AimInput } from '../../packages/shared/combat/aim'
 
 export const castModes = ['release', 'instant', 'toggle'] as const
 export type CastMode = typeof castModes[number]
-type AbilityEdge = Pick<CombatInput, 'abilitySlot' | 'replaceAbility' | 'abilityTarget' | 'abilityAim' | 'expectedAbility'>
+type CastEdge = Pick<CombatInput, 'castCard' | 'cardId' | 'abilityTarget' | 'abilityAim'>
 
-const abilityKeys = ['Digit1', 'Digit2', 'Digit3', 'Digit4']
+export const castKey = 'KeyG'
+const equipmentKeys = Array.from({ length: 10 }, (_, index) => 'Digit' + index)
 const grappleCode = 'KeyT'
-const shortcutKeys = new Set(['Tab', 'KeyE', 'KeyM', 'KeyV', grappleCode, ...abilityKeys, 'BracketLeft', 'BracketRight', 'F2', 'F3', 'F4'])
+const shortcutKeys = new Set(['Tab', 'KeyE', 'KeyM', grappleCode, castKey, ...equipmentKeys, 'BracketLeft', 'BracketRight', 'F2', 'F3', 'F4'])
 
 const movementKeys = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight',
@@ -20,7 +22,7 @@ const defaultParryCode = 'KeyF'
 const defaultCancelCode = 'KeyX'
 const defaultDashCode = 'KeyB'
 type Binding = 'parryCode' | 'cancelCode' | 'dashCode'
-const fixedKeys = new Set([...movementKeys, ...shortcutKeys, 'KeyR', meleeCode, 'KeyG', 'KeyC', 'KeyH', 'Backquote'])
+const fixedKeys = new Set([...movementKeys, ...shortcutKeys, 'KeyR', meleeCode, 'KeyG', 'KeyC', 'KeyH'])
 
 function isBindableLetter(code: unknown): code is string {
   return typeof code === 'string' && /^Key[A-Z]$/.test(code) && !fixedKeys.has(code)
@@ -43,15 +45,16 @@ export class Input {
   parryCode = defaultParryCode
   cancelCode = defaultCancelCode
   dashCode = defaultDashCode
-  readonly castModes: CastMode[] = abilityKeys.map(() => 'release')
-  private readonly abilityEdges: AbilityEdge[] = []
+  castMode: CastMode = 'release'
+  private castEdge?: CastEdge
+  private selectCardId?: number
   private binding?: Binding
   private onBinding?: (code: string) => void
   private castContext?: string
   private grappleReleased = false
-  pending?: { slot: number; ability: EquippableAbility; mode: CastMode }
+  pending?: { id: number; ability: EquippableAbility; mode: CastMode }
   targetHint?: string
-  abilityAt: (slot: number) => EquippableAbility | null = () => null
+  inventory: () => PilotCombatState | undefined = () => undefined
   beforeAbility = () => {}
   targetAt: (aim: AimInput) => string | undefined = () => undefined
 
@@ -91,6 +94,10 @@ export class Input {
       this.yaw -= event.movementX * 0.0022 * this.sensitivity
       this.pitch = Math.max(-1.25, Math.min(1.15, this.pitch - event.movementY * 0.0022 * this.sensitivity))
     })
+    canvas.addEventListener('wheel', event => {
+      if (!this.locked || event.deltaY === 0 || !this.cycleCard(Math.sign(event.deltaY))) return
+      event.preventDefault()
+    }, { passive: false })
     window.addEventListener('keydown', (event) => {
       if (this.binding) {
         event.preventDefault()
@@ -118,42 +125,57 @@ export class Input {
       this.edges.add(event.code)
       if (event.code === 'Space') this.jump = true
       if (event.code === this.cancelCode) this.clearAim()
-      const slot = abilityKeys.indexOf(event.code)
-      if (slot >= 0) this.pressAbility(slot)
+      const index = equipmentKeys.indexOf(event.code)
+      if (index >= 0) this.selectCard(index === 0 ? 0 : this.inventory()?.cards[index - 1]?.id)
+      else if (event.code === 'KeyE') this.cycleCard(1)
+      else if (event.code === castKey) this.pressAbility()
       onShortcut(event.code)
     })
     window.addEventListener('keyup', (event) => {
       if (event.code === grappleCode) this.clearGrapple()
       this.keys.delete(event.code)
-      if (abilityKeys.includes(event.code)) this.beforeAbility()
+      if (event.code === castKey) this.beforeAbility()
       const pending = this.pending
-      if (this.locked && pending?.mode === 'release' && abilityKeys[pending.slot] === event.code) this.commit(pending)
+      if (this.locked && pending?.mode === 'release' && event.code === castKey) this.commit(pending)
     })
   }
 
-  private pressAbility(slot: number) {
+  private selectCard(id?: number) {
+    if (id === undefined || !this.inventory()) return
     this.beforeAbility()
-    if (this.keys.has('KeyV')) {
-      this.clearAim()
-      this.abilityEdges.push({ abilitySlot: slot, replaceAbility: true })
-      return
-    }
-    const ability = this.abilityAt(slot)
-    if (this.pending?.slot === slot && this.pending.mode === 'toggle') {
+    this.clearAim()
+    this.castEdge = undefined
+    this.selectCardId = id
+  }
+
+  private cycleCard(direction: number) {
+    const arsenal = this.inventory()
+    if (!arsenal?.cards.length) return false
+    const { cards, selected } = arsenal
+    const current = cards.findIndex(card => card.id === (this.selectCardId ?? selected))
+    const next = current < 0 ? (direction > 0 ? 0 : cards.length - 1) : (current + direction + cards.length) % cards.length
+    this.selectCard(cards[next].id)
+    return true
+  }
+
+  private pressAbility() {
+    this.beforeAbility()
+    const arsenal = this.inventory()
+    const card = arsenal && selectedCard(arsenal)
+    if (card && this.pending?.id === card.id && this.pending.mode === 'toggle') {
       this.commit(this.pending)
       return
     }
     this.clearAim()
-    if (!ability) return
-    const mode = this.castModes[slot]
-    this.pending = { slot, ability, mode }
-    if (mode === 'instant') this.commit(this.pending)
+    if (!card || this.selectCardId !== undefined) return
+    this.pending = { id: card.id, ability: cardAbility(card), mode: this.castMode }
+    if (this.castMode === 'instant') this.commit(this.pending)
   }
 
-  private commit({ slot, ability }: { slot: number; ability: EquippableAbility }) {
+  private commit({ id, ability }: { id: number; ability: EquippableAbility }) {
     const aim = this.sampleAim()
-    this.abilityEdges.push({ abilitySlot: slot, expectedAbility: ability, abilityAim: aim,
-      abilityTarget: ability === 'knockdown' ? this.targetHint ?? this.targetAt(aim) : undefined })
+    this.castEdge = { castCard: true, cardId: id, abilityAim: aim,
+      abilityTarget: ability === 'knockdown' ? this.targetHint ?? this.targetAt(aim) : undefined }
     this.clearAim()
   }
 
@@ -181,12 +203,14 @@ export class Input {
     if (context === this.castContext) return
     this.castContext = context
     this.clearAim()
-    this.abilityEdges.length = 0
+    this.castEdge = undefined
+    this.selectCardId = undefined
   }
 
   clearAim() { this.pending = undefined; this.targetHint = undefined }
 
   sampleCombat(): CombatInput {
+    const selected = this.inventory()?.selected
     const input = {
       fireHeld: this.fireHeld,
       chargePressed: this.edges.has('Mouse2'),
@@ -196,16 +220,18 @@ export class Input {
       reload: this.edges.has('KeyR'),
       melee: this.keys.has(meleeCode),
       meleePressed: this.edges.has(meleeCode),
-      switchWeapon: this.edges.has('KeyE'),
-      dropWeapon: this.edges.has('KeyG') || this.edges.has('Backquote'),
+      cardId: selected || undefined,
+      selectCard: this.selectCardId,
       parryPressed: this.edges.has(this.parryCode),
       dashPressed: this.edges.has(this.dashCode),
       grapplePressed: this.edges.has(grappleCode),
       grappleHeld: this.grappleHeld,
       grappleReleased: this.grappleReleased,
-      ...this.abilityEdges.shift(),
+      ...(this.selectCardId === undefined && this.castEdge),
     }
     this.edges.clear()
+    this.castEdge = undefined
+    this.selectCardId = undefined
     this.grappleReleased = false
     return input
   }
@@ -240,7 +266,8 @@ export class Input {
     this.jump = this.boostPressed = false
     this.fireHeld = this.aiming = false
     this.edges.clear()
-    this.abilityEdges.length = 0
+    this.castEdge = undefined
+    this.selectCardId = undefined
     this.clearAim()
   }
 }

@@ -10,13 +10,14 @@ import { resetMovement } from '../../packages/shared/movement/motor'
 import { setAim } from '../../packages/shared/combat/combatant'
 import { WakeView } from './wake-view'
 import { FailureView } from './environment/failure-view'
-import { setSecondary } from '../../packages/shared/combat/weapons'
+import { equipment, equipmentIds, isEquipment } from '../../packages/content/combat/equipment'
+import { applyPilotBuild } from '../../packages/shared/combat/modifications'
 import { stepPilot, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
-import { isDead, clamp } from '../../packages/shared/combat/rules'
+import { isDead, clamp, seconds } from '../../packages/shared/combat/rules'
 import { pilotView } from '../../packages/shared/combat/presentation'
 import { clearBufferedInput, type Pilot } from '../../packages/shared/combat/combatant'
 import { groundPosition, stageSurface } from '../../packages/shared/physics/stage'
-import { practiceEasyCastTargets, resetRange as resetPractice, setPracticeAbility, setPracticeAbilityCooldowns } from '../../packages/shared/combat/practice'
+import { practiceEasyCastTargets, resetRange as resetPractice, setPracticeCards, setPracticeGrappleCooldown } from '../../packages/shared/combat/practice'
 import { solveCast } from '../../packages/shared/combat/casting'
 import { solveGrapple } from '../../packages/shared/combat/grapple'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
@@ -24,10 +25,10 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { Quaternion, Vector3 } from 'three'
 import { sluiceFailures } from '../../packages/content/maps/failures'
 import { sluiceBounds, sluicePracticeStarts, sluiceRangeSpawn, sluiceRangeTargets, createSluiceStage } from '../../packages/content/maps/sluice'
-import { pilotWeapons, secondaryWeapons, type SecondaryWeapon } from '../../packages/content/weapons/pilot'
-import { abilityIds, isEquippableAbility, pilotAbilities } from '../../packages/content/abilities/pilot'
+import { pilotWeapons } from '../../packages/content/weapons/pilot'
+import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import { facingOf } from '../../packages/shared/combat/aim'
-import { activeSlot } from '../../packages/shared/combat/pilot'
+import { activeWeapon } from '../../packages/shared/combat/pilot'
 import { botDifficulties, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
 import { FixedClock } from '../../packages/shared/movement/clock'
 import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
@@ -53,7 +54,7 @@ import { PilotView } from './pilot-view'
 import { RagdollWorld } from './character/ragdoll-world'
 import { OpponentViews } from './opponent-view'
 import { knockdownCandidate, MatchConnection, type EventPhase, type PresentedMatch } from './connection'
-import { botTable, DeathShop, element, Hud, slotChoices, text } from './ui'
+import { botTable, cardChoices, DeathShop, element, Hud, showDeathStatus, text } from './ui'
 import { persistControls } from './developer-ui'
 import { Menu } from './menu'
 import { createMenuCamera } from './menu-scene'
@@ -100,6 +101,7 @@ async function start() {
   const rangeWorld = createCombatWorld(createSluiceStage, { targets: sluiceRangeTargets, breakable: 'owned', arenaBounds: sluiceBounds })
   const rangeTuning = { ...pilotMovement, rocket: { ...pilotMovement.rocket } }
   const range = spawnPilot(rangeWorld, sluiceRangeSpawn, { pilotTuning: rangeTuning })
+  setPracticeCards(range, ['shotgun', 'meteor'])
   let arena = range
   let connection: MatchConnection | undefined
   const ownView = new PilotView(scene, ragdollWorld)
@@ -138,31 +140,27 @@ async function start() {
   const practiceButton = element<HTMLButtonElement>('practice')
   const practiceBattle = element<HTMLButtonElement>('practice-battle')
   const practiceSide = element<HTMLSelectElement>('practice-side')
-  const practiceWeapon = element<HTMLSelectElement>('practice-secondary')
-  const practiceCooldowns = element<HTMLInputElement>('practice-ability-cooldowns')
-  for (const id of secondaryWeapons) practiceWeapon.add(new Option(pilotWeapons[id].name, id))
-  const practiceAbilities = slotChoices('practice-abilities',
-    [['Empty', ''], ...abilityIds.map(id => [pilotAbilities[id].name, id] as const)], (slot, value) => {
-      if (!practice) return
-      setPracticeAbility(range, slot, isEquippableAbility(value) ? value : null)
-      syncPracticeAbilities()
-      hud.update()
-    })
-  function syncPracticeAbilities() {
-    practiceAbilities.forEach((control, slot) => { control.value = arena.abilities.slots[slot] ?? '' })
+  const practiceCooldowns = element<HTMLInputElement>('practice-grapple-cooldown')
+  const practiceCards = cardChoices('practice-cards', [
+    ['Empty', ''], ...equipmentIds.map(id => {
+      const { weapon, sacrifice, available } = equipment[id]
+      return [pilotWeapons[weapon].name + ' / ' + pilotAbilities[sacrifice].name + (available ? '' : ' (experimental)'), id] as const
+    }),
+  ], () => { applyPracticeCards(); if (practice) hud.update() })
+  const practiceCardChoices = () => practiceCards.map(({ value }) => isEquipment(value) ? value : undefined)
+  function applyPracticeCards() { setPracticeCards(range, practiceCardChoices()) }
+  function syncPracticeCards() {
+    practiceCards.forEach((control, slot) => { control.value = range.weaponControl.arsenal.cards[slot]?.equipment ?? '' })
   }
   const restart = element<HTMLButtonElement>('restart-solo')
   const seed = element<HTMLInputElement>('solo-seed')
-  const experimental = element<HTMLInputElement>('solo-experimental')
   const botMelee = element<HTMLSelectElement>('solo-bot-melee')
-  const starter = element<HTMLSelectElement>('solo-starter')
   const botCount = element<HTMLInputElement>('solo-count')
   const difficulty = element<HTMLSelectElement>('solo-difficulty')
   const speed = element<HTMLSelectElement>('solo-speed')
   const debug = element<HTMLInputElement>('solo-debug')
   const ready = element<HTMLButtonElement>('round-ready')
   const netStatus = element('network-status')
-  const death = new DeathShop(item => connection?.shop(item) ?? Promise.resolve(false))
   const pilotInvite = search.get('ffa')
   const newSeed = () => String(crypto.getRandomValues(new Uint32Array(1))[0])
   const settingsKey = 'bedlock-solo'
@@ -186,6 +184,9 @@ async function start() {
   let round = 0
   let rosterSignature = ''
   let deathKiller: string | undefined
+  let shopRevision: number | undefined
+  let focusResume = false
+  const deathShop = new DeathShop(id => connection?.shop(id) ?? Promise.resolve(undefined))
 
   seed.value = newSeed()
   try {
@@ -195,15 +196,11 @@ async function start() {
     if (botDifficulties.includes(saved.difficulty)) difficulty.value = saved.difficulty
     if ([0.5, 1, 2, 4, 8, 16, 32].includes(saved.speed)) speed.value = saved.speed
     debug.checked = saved.debug === true
-    experimental.checked = saved.experimentalAbilities === true
-    starter.value = saved.defensiveStarter ? 'mirror' : 'meteor'
     if (['off', 'light', 'mixed'].includes(saved.botMelee)) botMelee.value = saved.botMelee
   } catch { /* Settings are optional. */ }
 
   function readOptions(): SoloOptions {
     const selected: SoloOptions = {
-      experimentalAbilities: experimental.checked,
-      defensiveStarter: starter.value === 'mirror',
       botMelee: botMelee.value === 'off' || botMelee.value === 'light' ? botMelee.value : 'mixed' as const,
       seed: Math.trunc(clamp(seed.valueAsNumber || 0, 0, 0xffffffff)),
       bots: Math.trunc(clamp(botCount.valueAsNumber || 7, 1, 7)),
@@ -279,7 +276,6 @@ async function start() {
       devPreferences.save()
     }
     if (code === 'Tab' && priorStatus !== 'finished') hud.showScore(true)
-    if (/^Digit[1-4]$/.test(code)) death.choose(Number(code.at(-1)) - 1)
     if ((watching || eliminatedInFinale()) && (code === 'BracketLeft' || code === 'BracketRight')) {
       const players = availableSpectators()
       if (!players.length) return
@@ -329,7 +325,7 @@ async function start() {
   })
 
   async function lock() {
-    if (input.locked || capturePending) return
+    if (input.locked || capturePending || connection?.deathStore) return
     audio.resume()
     capturePending = true
     try {
@@ -367,13 +363,13 @@ async function start() {
     const actions = `${life}/${readyCast()}/${connection?.ffa?.status}`
     if (grappleContext !== actions) input.clearGrapple()
     grappleContext = actions
-    input.updateCastContext(`${actions}/${arena.abilities.slots.join('/')}`)
+    input.updateCastContext(`${actions}/${arena.weaponControl.arsenal.selected}`)
   }
   const lockCandidates = (actors: readonly OperatorState[]) => [
     ...practiceEasyCastTargets(arena),
     ...actors.flatMap(actor => knockdownCandidate(actor, connection?.ffa?.status) ?? []),
   ]
-  input.abilityAt = slot => readyCast() ? arena.abilities.slots[slot] : null
+  input.inventory = () => readyCast() ? arena.weaponControl.arsenal : undefined
   input.targetAt = aim => solveCast(arena, 'knockdown', aim, lockCandidates(connection?.remoteOperators() ?? [])).target?.id
   input.beforeAbility = updateCastContext
 
@@ -461,6 +457,8 @@ async function start() {
     priorStatus = undefined
     round = 0
     deathKiller = undefined
+    shopRevision = undefined
+    focusResume = false
     spectating = followed = undefined
     previous.copy(next.movement.position)
     current.copy(previous)
@@ -475,7 +473,8 @@ async function start() {
     fractures.clearCues()
     hud.setArena(next, Boolean(connection))
     hud.survivorReveal(undefined, camera.view)
-    death.update(arena, false)
+    showDeathStatus(arena, false)
+    deathShop.update()
     element('game').dataset.mode = connection ? 'ffa' : practice ? 'practice' : 'menu'
     menu.session(online ? 'lobby' : connection || practice ? 'pause' : 'home', true)
     element('room-tools').hidden = !online
@@ -490,7 +489,6 @@ async function start() {
     text(element('dev-restart'), practice ? 'Restart practice' : connection ? 'Restart match' : 'Start solo')
     text(leave, online ? 'Leave' : 'Return to menu')
     element('pilot-tuning').hidden = !practice
-    if (practice) syncPracticeAbilities()
     restart.hidden = !connection?.isSolo && !practice
     leave.hidden = !connection && !practice
     netStatus.hidden = !online
@@ -570,6 +568,16 @@ async function start() {
     if (debug.checked && state.bots) botTable(state.bots)
     deathKiller = arena.life.killer === 'fall' ? 'Fall' : arena.life.killer === arena.id ? 'Self damage'
       : arena.life.killer ? playerLabel(arena.life.killer) ?? 'Opponent' : undefined
+    const store = connection?.deathStore
+    if (store && shopRevision !== store.revision) {
+      menu.session('pause', true)
+      input.clear()
+      hud.showScore(false)
+      if (input.locked) document.exitPointerLock()
+      text(playLabel, 'Resume')
+    }
+    if (!store && shopRevision !== undefined && state.status === 'live') focusResume = true
+    shopRevision = store?.revision
     for (const event of snapshot.progression) {
       if (event.type === 'supplyArrival' || event.type === 'supplyBreak') {
         const landed = event.type === 'supplyArrival'
@@ -578,9 +586,9 @@ async function start() {
       }
       audio.progression(event, spectating?.position ?? arena.movement.position, input.facing())
       if (event.type === 'pickup') {
-        hud.showNotice(event.kind === 'chip' ? 'Upgrade chip collected' : event.kind === 'credits' ? 'Credits collected'
-          : event.kind === 'health' ? 'Health restored' : event.kind === 'ability'
-            ? pilotAbilities[event.ability].name + ' equipped' : 'Secondary equipped', performance.now())
+        const notice = event.kind === 'chip' ? 'Chip collected' : event.kind === 'credits' ? 'Credits collected' : event.kind === 'health' ? 'Health restored'
+          : event.kind === 'card' ? pilotWeapons[equipment[event.equipment].weapon].name + ' acquired' : ''
+        hud.showNotice(notice, performance.now())
       }
     }
     syncLobby(state, snapshot.operators)
@@ -674,16 +682,13 @@ async function start() {
     enterPracticeBattle(side, bots)
     void lock()
   }
-  practiceWeapon.onchange = () => {
-    setSecondary(range, practiceWeapon.value ? practiceWeapon.value as SecondaryWeapon : undefined)
-    if (practice) hud.update()
-  }
+  element('refill-practice-cards').onclick = () => { applyPracticeCards(); if (practice) hud.update() }
   practiceCooldowns.onchange = () => {
-    setPracticeAbilityCooldowns(rangeWorld, practiceCooldowns.checked)
+    setPracticeGrappleCooldown(rangeWorld, practiceCooldowns.checked)
     if (practice) hud.update()
   }
   const resetRange = () => {
-    resetPractice(range)
+    resetPractice(range, practiceCardChoices())
     input.clear()
     input.yaw = range.look.aim.yaw
     input.pitch = range.look.aim.pitch
@@ -720,7 +725,7 @@ async function start() {
     else play.click()
   }
   element('new-seed').onclick = () => { seed.value = newSeed(); updateSettings() }
-  for (const control of [seed, starter, experimental, botCount, botMelee, difficulty, speed, debug]) control.onchange = updateSettings
+  for (const control of [seed, botCount, botMelee, difficulty, speed, debug]) control.onchange = updateSettings
   ready.onclick = () => { if (connection?.ffa) connection.ready(!connection.ffa.ready.includes(arena.id)) }
   leave.onclick = () => exit(false)
 
@@ -774,14 +779,13 @@ async function start() {
   try {
     const saved = JSON.parse(localStorage.getItem(castSettingsKey) ?? '{}')
     input.restoreBindings(saved.parry, saved.cancel, saved.dash)
-    input.castModes.forEach((_, index) => {
-      if (castModes.includes(saved.modes?.[index])) input.castModes[index] = saved.modes[index]
-    })
+    const mode = saved.mode ?? saved.modes?.[0]
+    if (castModes.includes(mode)) input.castMode = mode
   } catch { /* Use defaults when settings cannot be read. */ }
   function saveCasting() {
     try {
       localStorage.setItem(castSettingsKey, JSON.stringify({
-        parry: input.parryCode, cancel: input.cancelCode, dash: input.dashCode, modes: input.castModes,
+        parry: input.parryCode, cancel: input.cancelCode, dash: input.dashCode, mode: input.castMode,
       }))
     } catch { /* The bindings still apply to this session. */ }
   }
@@ -802,23 +806,24 @@ async function start() {
       input.bind(action, code => { update(code); saveCasting() })
     }
   }
-  const castControls = slotChoices('cast-settings', [
-    ['Hold and release', 'release'], ['Instant cast', 'instant'], ['Press twice', 'toggle'],
-  ], (slot, selected) => {
-    const mode = castModes.find(value => value === selected)
+  const castControl = element<HTMLSelectElement>('cast-mode')
+  castControl.value = input.castMode
+  castControl.onchange = () => {
+    const mode = castModes.find(value => value === castControl.value)
     if (!mode) return
     input.clearAim()
-    input.castModes[slot] = mode
+    input.castMode = mode
     saveCasting()
-  })
-  castControls.forEach((control, slot) => { control.value = input.castModes[slot] })
+  }
   slider('pilot-gravity', value => {
     rangeTuning.gravity = value
     rangeTuning.jumpHeight = 49 / (2 * value)
+    applyPilotBuild(range)
     return `${value} m/s²`
   })
   slider('pilot-thrust', value => {
     rangeTuning.rocket.acceleration = value
+    applyPilotBuild(range)
     return `${value} m/s²`
   })
 
@@ -835,33 +840,25 @@ async function start() {
   })
   telemetry.onchange = routes.onchange = syncDebug
 
-  practiceWeapon.value = range.weaponControl.arsenal.secondary?.weapon ?? ''
-  practiceCooldowns.checked = rangeWorld.abilityCooldowns
-  practiceAbilities.forEach((control, slot) => { control.value = range.abilities.slots[slot] ?? '' })
-  const practicePreferences = persistControls('bedlock-practice-settings', [
-    practiceDrill, practiceSparring, practiceWeapon, practiceCooldowns, ...practiceAbilities,
+  practiceCooldowns.checked = rangeWorld.grappleCooldown
+  syncPracticeCards()
+  const practicePreferences = persistControls('bedlock-card-practice-settings', [
+    practiceDrill, practiceSparring, practiceCooldowns, ...practiceCards,
   ], () => {
     practiceDrill.dispatchEvent(new Event('change'))
     practiceSparring.dispatchEvent(new Event('change'))
-    practiceWeapon.dispatchEvent(new Event('change'))
     practiceCooldowns.dispatchEvent(new Event('change'))
-    practiceAbilities.forEach((control, slot) => {
-      setPracticeAbility(range, slot, isEquippableAbility(control.value) ? control.value : null)
-    })
-    if (practice) {
-      syncPracticeAbilities()
-      hud.update()
-    }
+    applyPracticeCards()
+    if (practice) hud.update()
   })
 
   element('dev-defaults').onclick = () => {
     seed.value = newSeed()
     botCount.value = botCount.defaultValue
     difficulty.value = 'Normal'
-    starter.value = 'meteor'
     botMelee.value = 'mixed'
     speed.value = '1'
-    debug.checked = experimental.checked = false
+    debug.checked = false
     updateSettings()
     devPreferences.reset()
     practicePreferences.reset()
@@ -915,9 +912,12 @@ async function start() {
       const warps = arena.abilities.warps
       updateCastContext()
       const recorded = shot?.input
+      const arsenal = arena.weaponControl.arsenal
       const command = recorded ? { ...recorded,
-        combat: edge ? recorded.combat : { ...recorded.combat, abilitySlot: undefined, meleePressed: false,
-          parryPressed: false, dashPressed: false, chargePressed: false, slamPressed: false, overdrivePressed: false, reload: false, switchWeapon: false, grapplePressed: false, grappleReleased: false },
+        combat: edge ? { ...recorded.combat, cardId: arsenal.selected || undefined }
+          : { ...recorded.combat, cardId: arsenal.selected || undefined, castCard: false, selectCard: undefined, meleePressed: false,
+            parryPressed: false, dashPressed: false, chargePressed: false, slamPressed: false, overdrivePressed: false, reload: false,
+            grapplePressed: false, grappleReleased: false },
         movement: edge ? recorded.movement : { ...recorded.movement, jump: false, boostPressed: false },
       } : { movement: input.sample(), combat: input.sampleCombat(), aim: input.sampleAim() }
       edge = false
@@ -940,7 +940,7 @@ async function start() {
     const target = candidates.find(player => player.id === followed) ?? candidates[0]
     followed = target?.id
     spectating = target && (remote.find(player => player.id === target.id && player.health > 0) ?? target)
-    const weapon = activeSlot(arena.weaponControl.arsenal).weapon
+    const weapon = activeWeapon(arena.weaponControl.arsenal)
     const aim = camera.update(rendered, arena, input, elapsed, weapon)
 
     if (spectating) camera.spectate(spectating, arena, elapsed)
@@ -1004,12 +1004,12 @@ async function start() {
     const pinned = input.targetHint
     let preview = pending && solveCast(arena, pending.ability, previewAim, targetsInView, pinned)
     if (pinned && !preview?.target) preview = pending && solveCast(arena, pending.ability, previewAim, targetsInView)
-    const shownTarget = hud.abilityTarget(pending?.slot ?? -1, preview?.target, camera.view, preview?.reason)
-    input.targetHint = shownTarget?.id
+    const shownTarget = hud.abilityTarget(preview?.target, camera.view, preview?.reason)
+    input.targetHint = shownTarget
     const anchor = gameplay && !pending && !input.grappleHeld ? solveGrapple(arena, previewAim) : undefined
     abilityView.preview(arena, preview ?? (anchor?.reason ? undefined : anchor))
     const estimate = preview?.damage === undefined ? undefined : `Estimated slam damage · ${preview.damage}`
-    hud.casting(pending?.slot, preview?.reason ?? estimate)
+    hud.casting(Boolean(pending), preview?.reason ?? estimate)
     element('game').dataset.spectating = String(Boolean(spectating))
     element('pilot-round').hidden = !(live || selecting) || (!engaged && !dead && !selecting) || Boolean(shot?.eye)
     element('boss-hud').hidden = !boss || Boolean(review || shot?.eye)
@@ -1043,14 +1043,21 @@ async function start() {
       text(element('boss-label'), mech ? `${pilotName(mech.seat, mech.id, arena.id)} · TITAN` : 'TITAN')
     }
     hud.survivorReveal(boss && gameplay ? state?.survivorReveal : undefined, camera.view)
-    death.update(arena, Boolean(live || boss || practice), live ? connection?.credits : undefined, deathKiller, state?.experimentalAbilities)
-    pause.hidden = capture || Boolean(review) || !menu.developerOpen
-      && (input.locked || !death.panel.hidden) && priorStatus !== 'finished'
+    const store = connection?.deathStore
+    showDeathStatus(arena, Boolean(store || boss || practice), deathKiller,
+      store && seconds(store.respawnAt - store.tick))
+    pause.hidden = capture || Boolean(review) || Boolean(store) || !menu.developerOpen
+      && (input.locked || !element('respawn').hidden) && priorStatus !== 'finished'
+    deathShop.update(store)
+    if (focusResume && !pause.hidden && !play.hidden) {
+      focusResume = false
+      play.focus()
+    }
     hud.animate(now, camera.view.fov, canvas.clientHeight, input.aiming, weapon)
     audio.updateBoost(Boolean(engaged && alive && arena.movement.rocket.boosting && !spectating && (live || practice)), length(arena.movement.velocity), arena.movement.velocity.y)
     if (now - lastHud > 42) {
       hud.update(Boolean(local.grapple))
-      hud.abilityPickup(fieldState?.pickups ?? [])
+      hud.nearbyPickup(fieldState?.pickups ?? [])
       if (connection && !connection.isSolo) {
         text(element('network-population'), live ? 'Match in progress' : `${connection.operators.length} / 8 · Round ${state?.round ?? 1}`)
         netStatus.dataset.ready = String(Boolean(live))
@@ -1098,8 +1105,7 @@ async function start() {
             if (mark) resetMovement(pilot.movement, mark)
             if (pilot.brain) continue
             setAim(pilot, { yaw: setup.yaw, pitch: 0, ads: false, shoulder: 1 })
-            setSecondary(pilot, setup.secondary)
-            setup.abilities.forEach((ability, slot) => { pilot.abilities.slots[slot] = ability })
+            setPracticeCards(pilot, setup.cards)
           }
         })
         clock.reset()

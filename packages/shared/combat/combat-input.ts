@@ -1,6 +1,6 @@
 import type { MovementInput } from '../movement/locomotion'
 import type { AimInput } from './aim'
-import type { Ability, EquippableAbility } from '../../content/abilities/pilot'
+import type { Ability } from '../../content/abilities/pilot'
 import type { Vec3 } from '../movement/math'
 import type { PilotWeapon } from '../../content/weapons/pilot'
 import type { FlightStyle } from './flight-components'
@@ -17,16 +17,14 @@ export interface CombatInput {
   meleePressed: boolean
   parryPressed?: boolean
   dashPressed?: boolean
-  switchWeapon?: boolean
-  dropWeapon?: boolean
+  selectCard?: number
+  castCard?: boolean
+  cardId?: number
   grapplePressed?: boolean
   grappleHeld?: boolean
   grappleReleased?: boolean
-  abilitySlot?: number
   abilityTarget?: string
   abilityAim?: AimInput
-  expectedAbility?: EquippableAbility
-  replaceAbility?: boolean
 }
 
 export interface ArenaInput {

@@ -1,4 +1,5 @@
 import {
+  BoxGeometry,
   BufferGeometry,
   CanvasTexture,
   ConeGeometry,
@@ -17,11 +18,13 @@ import {
   Vector3,
   type Scene,
 } from 'three'
-import { pilotAbilities, type Ability } from '../../packages/content/abilities/pilot'
+import { cardAbility, cardWeapon } from '../../packages/shared/combat/pilot'
+import { pilotWeapons } from '../../packages/content/weapons/pilot'
+import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import type { ProjectileFlight } from '../../packages/shared/combat/projectiles'
 import type { BotReport, Loot, SupplyDelivery, SupplyState } from '../../packages/shared/match/ffa'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
-import { fitModel, model, weaponModel } from './assets/models'
+import { fitModel, model } from './assets/models'
 import { DropshipView, supplyCapsuleModel } from './dropship-view'
 
 const ring = new RingGeometry(0.48, 0.51, 32)
@@ -32,19 +35,19 @@ const exhaustShape = new ConeGeometry(0.12, 0.68, 7)
 const rocketShell = new MeshBasicMaterial({ color: 0xffdfb0 })
 const rocketTrail = new MeshBasicMaterial({ color: 0xff8149, transparent: true, opacity: 0.64, depthWrite: false })
 const chip = new OctahedronGeometry(0.20)
-const chipMaterial = new MeshBasicMaterial({ color: 0x8bdee9 })
+const cardShape = new BoxGeometry(0.34, 0.48, 0.055)
 const colors = {
-  chip: new MeshBasicMaterial({ color: 0x77cbe6 }), credits: new MeshBasicMaterial({ color: 0xd9ad64 }),
-  health: new MeshBasicMaterial({ color: 0x8bb778 }), weapon: new MeshBasicMaterial({ color: 0xddaa7e }),
+  chip: new MeshBasicMaterial({ color: 0x77cbe6 }),
+  credits: new MeshBasicMaterial({ color: 0xffc65c }),
+  health: new MeshBasicMaterial({ color: 0x8bb778 }), card: new MeshBasicMaterial({ color: 0xddaa7e }),
 }
 const capsuleMaterial = new MeshBasicMaterial({ color: 0xd6b67c })
 const rangeMaterial = new MeshBasicMaterial({ color: 0x413f38 })
-const abilityLoot = new Map<Ability, { jewel: MeshBasicMaterial; label: SpriteMaterial }>()
+const pickupLabels = new Map<string, { jewel: MeshBasicMaterial; label: SpriteMaterial }>()
 
-function abilityTag(ability: Ability) {
-  const existing = abilityLoot.get(ability)
+function pickupTag(name: string, color: number, symbol: string) {
+  const existing = pickupLabels.get(name)
   if (existing) return existing
-  const { name, color, symbol } = pilotAbilities[ability]
   const canvas = document.createElement('canvas')
   canvas.width = 384
   canvas.height = 88
@@ -60,11 +63,11 @@ function abilityTag(ability: Ability) {
   ctx.font = '700 41px system-ui'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText(symbol + '  ' + name, 192, 44)
+  ctx.fillText(symbol + '  ' + name, 192, 44, 345)
   const map = new CanvasTexture(canvas)
   map.colorSpace = SRGBColorSpace
   const item = { jewel: new MeshBasicMaterial({ color }), label: new SpriteMaterial({ map, depthWrite: false }) }
-  abilityLoot.set(ability, item)
+  pickupLabels.set(name, item)
   return item
 }
 
@@ -121,8 +124,9 @@ export class FlightView {
 
   update(pickups: readonly Loot[], supplies: readonly SupplyState[], actors: readonly PilotViewState[],
     now: number, elapsed: number, camera: Scene['quaternion']) {
+    const visiblePickups = new Set(pickups.map(pickup => pickup.id))
     for (const [id, item] of this.loot) {
-      if (pickups.some(pickup => pickup.id === id)) continue
+      if (visiblePickups.has(id)) continue
       item.root.removeFromParent()
       this.loot.delete(id)
     }
@@ -130,17 +134,18 @@ export class FlightView {
       let item = this.loot.get(pickup.id)
       if (!item) {
         const root = new Group()
-        const ability = pickup.kind === 'ability' ? abilityTag(pickup.ability) : undefined
-        const base = new Mesh(ring, pickup.kind === 'ability' ? ability!.jewel : colors[pickup.kind])
-        const display = pickup.kind === 'ability' ? new Mesh(chip, ability!.jewel)
-          : pickup.kind === 'weapon' ? weaponModel(pickup.weapon) : pickup.kind === 'chip'
-            ? new Mesh(chip, chipMaterial) : fitModel(model(pickup.kind), pickup.kind === 'credits' ? 0.28 : 0.36)
+        const weapon = pickup.kind === 'card' ? cardWeapon(pickup) : undefined
+        const tag = pickup.kind === 'card' ? pilotAbilities[cardAbility(pickup)] : undefined
+        const labelMaterial = tag && weapon && pickupTag(pilotWeapons[weapon].name + ' / ' + tag.name, tag.color, tag.symbol)
+        const material = labelMaterial?.jewel ?? colors[pickup.kind]
+        const base = new Mesh(ring, material)
+        const display = pickup.kind === 'health' ? fitModel(model('health'), 0.36)
+          : new Mesh(pickup.kind === 'card' ? cardShape : chip, material)
         const pivot = new Group()
-        if (pickup.kind === 'weapon') display.position.z = -0.36
         pivot.add(display)
         root.add(base, pivot)
-        if (ability) {
-          const label = new Sprite(ability.label)
+        if (labelMaterial) {
+          const label = new Sprite(labelMaterial.label)
           label.position.y = 1.16
           label.scale.set(2.55, 0.59, 1)
           root.add(label)

@@ -49,7 +49,7 @@ export interface MovementBurst {
 
 export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?: Vec3, thrustScale = 1, steering = 1, externalImpulse?: Vec3, rebound?: WallReboundPolicy,
   options?: { airJump?: { lift: number; push: number }; acceleration?: number; plungeAffected?: boolean;
-    boostBlocked?: boolean; burst?: MovementBurst }) {
+    boostBlocked?: boolean; burst?: MovementBurst; airSpeedRetention?: number }) {
   input = validatedInput(input)
   const tuning = motor.tuning.rocket
   const rocket = motor.rocket
@@ -126,7 +126,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     }
     if (!diving) {
       if (motor.grounded) accelerateOnGround(motor, input.wish, steering, options?.acceleration)
-      else accelerateInAir(motor, scale(input.wish, steering), options?.acceleration)
+      else accelerateInAir(motor, scale(input.wish, steering), options?.acceleration, options?.airSpeedRetention)
     }
   }
 
@@ -236,14 +236,15 @@ function accelerateOnGround(motor: MovementMotor, wish: Vec3, steering = 1, acce
   motor.velocity = plus(carried, scale(unit(difference), Math.min(length(difference), rate * TICK * steering)))
 }
 
-function accelerateInAir(motor: MovementMotor, wish: Vec3, acceleration = 1) {
+function accelerateInAir(motor: MovementMotor, wish: Vec3, acceleration = 1, retention = 0) {
   const t = motor.tuning
   const horizontal = flat(motor.velocity)
   const added = Math.min(t.airAcceleration * acceleration * TICK, Math.max(0, t.airSpeed - dot(horizontal, wish)))
   const next = plus(horizontal, scale(wish, added))
   const limit = Math.max(t.airSpeed, Math.min(t.airMomentumLimit, length(horizontal)))
   const speed = length(next)
-  motor.velocity = { ...scale(next, speed > limit ? limit / speed : 1), y: motor.velocity.y }
+  const retained = retention && speed > 1e-6 ? Math.max(speed, speed + (length(horizontal) - speed) * retention) : speed
+  motor.velocity = { ...scale(next, speed > limit ? limit / speed : retained > speed ? retained / speed : 1), y: motor.velocity.y }
 }
 
 function jumpWithSpeed(motor: MovementMotor, height: number, mode: MovementMode) {

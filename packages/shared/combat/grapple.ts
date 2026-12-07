@@ -1,3 +1,5 @@
+import { firmware } from '../../content/combat/modifications'
+import { hasFirmware } from './modifications'
 import { emitCombat } from './events'
 import { dot, length, minus, plus, scale, unit } from '../movement/math'
 import { TICK } from '../movement/tuning'
@@ -13,8 +15,8 @@ import { dashOf, downUntil, tether, tetherOf } from './effects'
 const tuning = pilotAbilities.grapple
 
 export function grappleRemaining(entity: Pilot) {
-  const { entities, tick, abilityCooldowns } = entity.world
-  return abilityCooldowns ? seconds((entities.get(entity.id, grappleControl)?.readyAt ?? 0) - tick) : 0
+  const { entities, tick, grappleCooldown } = entity.world
+  return grappleCooldown ? seconds((entities.get(entity.id, grappleControl)?.readyAt ?? 0) - tick) : 0
 }
 
 export function solveGrapple(entity: Pilot, aim: AimInput = entity.look.aim): CastSolution {
@@ -47,7 +49,7 @@ export function solveGrapple(entity: Pilot, aim: AimInput = entity.look.aim): Ca
 }
 
 export function attachGrapple(entity: Pilot, solution: CastSolution) {
-  const { entities, tick, abilityCooldowns } = entity.world
+  const { entities, tick, grappleCooldown } = entity.world
   const control = entities.get(entity.id, grappleControl)
   if (!control) return
   const { from, to, normal, reason } = solution
@@ -59,16 +61,19 @@ export function attachGrapple(entity: Pilot, solution: CastSolution) {
     point: to, normal, startedAt: tick,
     restLength: Math.max(minimum, distance - Math.min(distance * 0.24, preload)),
   })
-  if (abilityCooldowns) control.readyAt = tick + ticks(cooldown)
+  if (grappleCooldown) control.readyAt = tick + ticks(cooldown)
   const { casts } = entity.abilities.stats
   casts.grapple = (casts.grapple ?? 0) + 1
   emitCombat(entity, { type: 'ability', ability: 'grapple', source: entity.id, cue: 'cast', point: from, to })
 }
 
-export function releaseGrapple(entity: Pilot) {
+export function releaseGrapple(entity: Pilot, deliberate = false) {
   const grapple = tetherOf(entity)
   if (!grapple) return
   entity.world.entities.remove(entity.id, tether)
+  if (deliberate && !entity.movement.grounded && hasFirmware(entity, 'slipstream')) {
+    entity.build.slipstreamUntil = entity.world.tick + firmware.slipstream.durationTicks
+  }
   emitCombat(entity, { type: 'ability', ability: grapple.cue, source: entity.id, cue: 'release', point: chestPoint(entity.movement), to: grapple.point })
 }
 

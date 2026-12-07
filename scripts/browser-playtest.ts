@@ -1,9 +1,10 @@
 import { resetMovement } from '../packages/shared/movement/motor'
 import { aimPose, facingOf } from '../packages/shared/combat/aim'
 import { impulseBody } from '../packages/shared/combat/spatial'
-import { createMatch, getOperator, operators, type Match } from '../packages/shared/match/world'
+import { createMatch, getOperator, operators, pickups, type Match } from '../packages/shared/match/world'
 import { environmentDamage } from '../packages/shared/combat/damage'
-import { equipAbility } from '../packages/shared/combat/casting'
+import { setPracticeCards } from '../packages/shared/combat/practice'
+import { scatter } from '../packages/shared/match/loot'
 import { parryTuning } from '../packages/shared/combat/recovery'
 import { pilotDash } from '../packages/content/combat/pilot'
 import { pilotWeapons } from '../packages/content/weapons/pilot'
@@ -29,7 +30,7 @@ class TestRoom extends PilotRoom {
   private placed = false
 
   protected override createMatch() {
-    testRound = createMatch({ ...ffaRules, countdown: 1, duration: 120, transition: 2, bossDuration: 16, respawn: 13, supplyInterval: 7,
+    testRound = createMatch({ ...ffaRules, countdown: 1, duration: 120, transition: 2, bossDuration: 16, supplyInterval: 7,
       supplyDescent: 1.2, supplyHealth: 25, supplyChipsMin: 4, supplyChipsMax: 4 }, undefined, 1, 47)
     return testRound
   }
@@ -46,8 +47,7 @@ class TestRoom extends PilotRoom {
     for (const arena of operators(this.session)) {
       resetMovement(arena.movement, marks[arena.seat])
       if (arena.seat === 0) {
-        equipAbility(arena, 'knockdown')
-        equipAbility(arena, 'mirror', 3)
+        setPracticeCards(arena, ['revolver', 'rifle'])
       }
     }
     super.stepMatch()
@@ -94,6 +94,29 @@ const unlocked = async (page: Page) => {
   await page.locator('#pause').waitFor()
 }
 
+async function buyAndResume(page: Page, equipment: string, weapon: string, withKeyboard = false) {
+  await page.locator('#respawn.armory-open').waitFor()
+  await waitText(page, '#respawn-time', 'Fall')
+  await page.waitForFunction(() => document.pointerLockElement === null)
+  await page.locator('#pause').waitFor({ state: 'hidden' })
+  const button = page.locator(`.shop-card[data-equipment="${equipment}"]`)
+  assert.equal(await button.isEnabled(), true)
+  const unaffordable = page.locator('.shop-card[data-affordable="false"]').first()
+  assert.equal(await unaffordable.isDisabled(), true)
+  if (withKeyboard) {
+    await button.focus()
+    await page.keyboard.press('Enter')
+  } else await button.click()
+  await waitText(page, '#shop-feedback', 'Card ordered for next life.')
+  await waitText(page, '#shop-inventory', weapon)
+  await page.locator('#respawn').waitFor({ state: 'hidden', timeout: 24000 })
+  await waitText(page, '#play-label', 'Resume')
+  assert.equal(await page.evaluate(() => document.pointerLockElement), null)
+  await page.locator('#play').click()
+  await locked(page)
+  await waitText(page, '.hud-card.selected strong', weapon)
+}
+
 async function until<T>(read: () => T | undefined | false, timeout = 12000): Promise<T> {
   const start = Date.now()
   do {
@@ -111,7 +134,7 @@ function send(peer: Peer, yaw: number, pitch: number, wish = vec(),
   peer.room.send('input', encodeInput(++peer.sequence, peer.snapshot.tick - 5, {
     aim: { yaw, pitch, shoulder: 1, ads: fire },
     movement: { facing: facingOf(yaw), wish, jump, jumpHeld: jump, crouch: false },
-    combat: { fire, melee: false, meleePressed: slash, parryPressed: parry, dashPressed: dash, reload: false },
+    combat: { fire, cardId: peer.snapshot.self.weaponControl.arsenal.selected || undefined, melee: false, meleePressed: slash, parryPressed: parry, dashPressed: dash, reload: false },
   }, true, peer.snapshot.self.life.revision))
 }
 
@@ -186,14 +209,35 @@ try {
   await page.locator('#practice:enabled').waitFor()
   if (!networkOnly) {
   await capture(page, 'menu')
+  await page.evaluate(async paths => {
+    const { MatchConnection } = await import(paths.connection) as typeof import('../apps/client/connection')
+    const { getOperator } = await import(paths.world) as typeof import('../packages/shared/match/world')
+    const { environmentDamage } = await import(paths.damage) as typeof import('../packages/shared/combat/damage')
+    const restart = MatchConnection.prototype.restart
+    let ffaStarts = 0
+    MatchConnection.prototype.restart = function (options, side, configure) {
+      return restart.call(this, options, side, match => {
+        configure?.(match)
+        if (side) return
+        const pilot = getOperator(match, this.id)!
+        if (++ffaStarts === 1) {
+          window.addEventListener('bedlock-test-death', () => environmentDamage(pilot, 'fall', 1000), { once: true })
+        } else {
+          MatchConnection.prototype.restart = restart
+          // The accelerated fixture measures transition and result UI. The earlier life tests death.
+          pilot.life.spawnProtectedUntil = match.endAt + 1
+        }
+      })
+    }
+  }, { connection: '/apps/client/connection.ts', world: '/packages/shared/match/world.ts', damage: '/packages/shared/combat/damage.ts' })
   await page.locator('#open-play').click()
   await page.locator('#play').click()
   await locked(page)
-  await waitText(page, '#pilot-rank', '/ 8 · 0 chips · 100 cr')
+  await waitText(page, '#pilot-rank', '/ 8 · 0 chips')
   await waitText(page, '#pilot-time', '0:3')
   await page.keyboard.down('Tab')
   try {
-    await page.getByRole('columnheader', { name: 'Bounty' }).waitFor()
+    await page.getByRole('columnheader', { name: 'Chips' }).waitFor()
     assert.equal(await page.locator('#match-score tbody th').filter({ hasText: '· Bot' }).count(), 7)
   } finally { await page.keyboard.up('Tab') }
   await page.keyboard.press('F2')
@@ -201,6 +245,10 @@ try {
   await page.keyboard.press('F4')
   await page.waitForFunction(() => document.querySelector('#game')?.getAttribute('data-spectating') === 'true')
   await capture(page, 'solo-bots')
+  await page.keyboard.press('F4')
+  await page.evaluate(() => window.dispatchEvent(new Event('bedlock-test-death')))
+  await buyAndResume(page, 'rifle', 'Rifle', true)
+  console.log('Local FFA armory purchase, pointer release and click-to-resume passed.')
   await unlocked(page)
   await page.locator('#open-developer').click()
   await page.locator('#solo-speed').selectOption('32')
@@ -254,32 +302,35 @@ try {
 
   await page.locator('#practice').click()
   await locked(page)
-  await page.locator('#aim-hud').waitFor()
+  await page.locator('#equipment-hud').waitFor()
   await page.waitForTimeout(350)
-  await waitText(page, '#ability-slots', 'Kickback')
-  await waitText(page, '#ability-slots', 'Meteor')
-  await page.keyboard.press('2')
-  await page.locator('#ability-slots > :nth-child(2).cooling').waitFor()
+  await waitText(page, '#equipment-stack', 'Kickback')
+  await waitText(page, '#equipment-stack', 'Meteor')
+  await page.keyboard.press('g')
+  await waitText(page, '.hud-card.selected', 'Meteor')
+  await page.keyboard.press('0')
+  await waitText(page, '#pilot-weapon', 'Pistol')
   assert.equal(await page.locator('#ammo').textContent(), String(pilotWeapons.pistol.magazine))
   await capture(page, 'practice-ground')
 
   await unlocked(page)
   await page.locator('#open-developer').click()
-  const cooldowns = page.getByRole('checkbox', { name: 'Ability cooldowns' })
+  const cooldowns = page.getByRole('checkbox', { name: 'Grapple cooldown' })
   assert.equal(await cooldowns.isChecked(), true)
   await cooldowns.uncheck()
-  assert.equal(await page.locator('#ability-slots > :nth-child(2).cooling').count(), 0)
+  await page.locator('#practice-cards select').nth(0).selectOption('shotgun')
+  await page.locator('#practice-cards select').nth(1).selectOption('shotgun')
   await page.locator('#reset-range').click()
   assert.equal(await cooldowns.isChecked(), false)
   await page.locator('#menu-back').click()
   await page.locator('#play').click()
   await locked(page)
   await page.keyboard.press('h')
-  await page.keyboard.press('1')
+  await page.keyboard.press('g')
   await waitText(page, '#debug-casts', '1 / 0')
-  await page.keyboard.press('1')
+  await page.keyboard.press('g')
   await waitText(page, '#debug-casts', '2 / 0')
-  assert.equal(await page.locator('#ability-slots > :nth-child(1).cooling').count(), 0)
+  await page.locator('.hud-card.selected').waitFor({ state: 'hidden' })
   await page.keyboard.press('h')
   await unlocked(page)
   await page.locator('#open-developer').click()
@@ -310,6 +361,7 @@ try {
   await page.evaluate(() => document.dispatchEvent(new MouseEvent('mousemove', { movementY: -174 })))
   await capture(page, 'practice-upward')
   await page.evaluate(() => document.dispatchEvent(new MouseEvent('mousemove', { movementY: 174 })))
+  await page.keyboard.press('0')
   await page.mouse.down()
   try { await page.waitForFunction(magazine => Number(document.querySelector('#ammo')?.textContent) < magazine, pilotWeapons.pistol.magazine) }
   finally { await page.mouse.up() }
@@ -331,39 +383,32 @@ try {
   } finally { await page.keyboard.up('q') }
   await unlocked(page)
   await page.locator('#open-developer').click()
-  await page.locator('#practice-secondary').selectOption('launcher')
-  await page.locator('#practice-abilities select').nth(2).selectOption('rail')
-  await page.locator('#practice-abilities select').nth(3).selectOption('knockdown')
+  await page.locator('#practice-cards select').nth(0).selectOption('rifle')
+  await page.locator('#practice-cards select').nth(1).selectOption('launcher')
   await page.locator('#reset-range').click()
   await page.locator('#menu-back').click()
   await page.locator('#play').click()
   await locked(page)
-  await page.locator('#aim-hud').waitFor()
-  await page.keyboard.down('4')
+  await page.locator('#equipment-hud').waitFor()
+  await page.keyboard.down('g')
   await page.locator('#easy-cast-prompt').waitFor()
-  assert.equal(await page.locator('#easy-cast-key').textContent(), '4')
-  await page.keyboard.up('4')
-  await page.locator('#ability-slots > :nth-child(4).cooling').waitFor()
-  await page.locator('#easy-cast-prompt').waitFor({ state: 'hidden' })
-  await page.keyboard.down('3')
-  await page.locator('#ability-slots > :nth-child(3).aiming').waitFor()
+  assert.equal(await page.locator('#easy-cast-key').textContent(), 'G')
   await page.keyboard.press('x')
-  await page.keyboard.up('3')
-  assert.equal(await page.locator('#ability-slots > :nth-child(3).cooling').count(), 0)
-  await page.evaluate(() => {
-    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit1' }))
-    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Digit1' }))
-  })
-  await page.locator('#ability-slots > :nth-child(1).cooling').waitFor()
-  await capture(page, 'practice-kickback')
-  await page.keyboard.press('e')
-  await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent?.startsWith('Rocket launcher'))
-  await waitText(page, '#ammo-capacity', '/ 3')
+  await page.keyboard.up('g')
+  await waitText(page, '.hud-card.selected', 'Knockdown')
+  await page.keyboard.down('g')
+  await page.locator('#easy-cast-prompt').waitFor()
+  await page.keyboard.up('g')
+  await waitText(page, '.hud-card.selected', 'Rocket launcher')
+  await page.locator('#easy-cast-prompt').waitFor({ state: 'hidden' })
+  await waitText(page, '.hud-card.selected span', '3 / 0')
   await capture(page, 'practice-launcher')
   await page.mouse.down()
-  try { await page.waitForFunction(() => Number(document.querySelector('#ammo')?.textContent) < 3) }
+  try { await page.waitForFunction(() => Number(document.querySelector('.hud-card.selected span')?.textContent?.split('/')[0]) < 3) }
   finally { await page.mouse.up() }
-  await page.keyboard.press('g')
+  await page.mouse.down()
+  try { await page.locator('.hud-card.selected').waitFor({ state: 'hidden', timeout: 30000 }) }
+  finally { await page.mouse.up() }
   await waitText(page, '#pilot-weapon', 'Pistol')
   await waitText(page, '#ammo-capacity', '/ 12')
   await unlocked(page)
@@ -401,16 +446,18 @@ try {
   await waitText(page, '#network-population', 'Match in progress')
   const atStart = await until(() => peers[0].snapshot?.ffa.status === 'live' && peers[0].snapshot)
   const browserId = atStart.operators.find(player => player.seat === 0)!.id
-  await page.keyboard.press('4')
+  await waitText(page, '.hud-card.selected', 'Mirror')
+  await page.keyboard.press('g')
   await until(() => [...peers[0].received.values()].some(snapshot => snapshot.events.some(({ owner, event }) =>
     owner === browserId && event.type === 'ability' && event.ability === 'mirror' && event.cue === 'cast')))
-  await page.keyboard.down('3')
+  await waitText(page, '.hud-card.selected', 'Knockdown')
+  await page.keyboard.down('g')
   await page.locator('#easy-cast-prompt').waitFor()
-  assert.equal(await page.locator('#easy-cast-key').textContent(), '3')
-  await page.keyboard.up('3')
+  assert.equal(await page.locator('#easy-cast-key').textContent(), 'G')
+  await page.keyboard.up('g')
   await until(() => [...peers[0].received.values()].some(snapshot => snapshot.operators.some(actor => actor.mark?.source === browserId)))
   await until(() => [...peers[0].received.values()].some(snapshot => snapshot.operators.some(actor => actor.knockedDown)))
-  assert.equal(await page.locator('#ability-slots').getByText('Grapple').count(), 0)
+  assert.equal(await page.locator('#equipment-stack').getByText('Grapple').count(), 0)
   assert.equal(await page.locator('#grapple-action kbd').textContent(), 'T')
   placeAt(browserId, vec(4, 0.018, 38))
   await page.evaluate(() => document.dispatchEvent(new MouseEvent('mousemove', { movementY: 105 })))
@@ -479,6 +526,35 @@ try {
   const dashEvent = dashed.events.find(({ owner, event }) => owner === defender.room.sessionId && event.type === 'dash')!
   console.log(`Parry-to-dash confirmed at ${rtt} ms RTT in ${dashEvent.tick - confirmedAt} simulation ticks.`)
 
+  const armoryPeer = peers[0]
+  const airborneTarget = getOperator(testRound, browserId)!
+  const knownLoot = { kind: 'card', equipment: 'smg', cardId: ++testRound.nextCardId, ammo: 7, reserve: 18 } as const
+  scatter(testRound, airborneTarget, vec(10, 0.018, 28), knownLoot)
+  const drop = await until(() => armoryPeer.snapshot?.ffa.pickups.find(item => item.kind === 'card' && item.cardId === knownLoot.cardId))
+  placeAt(browserId, drop.position)
+  await until(() => airborneTarget.weaponControl.arsenal.cards.some(card => card.id === knownLoot.cardId))
+  await waitText(page, '#combat-notice', 'SMG acquired')
+  const index = airborneTarget.weaponControl.arsenal.cards.findIndex(card => card.id === knownLoot.cardId)
+  assert.ok(index < 9)
+  await page.keyboard.press(String(index + 1))
+  await waitText(page, '.hud-card.selected span', '7 / 18').catch(async error => {
+    const preview = await page.locator('#equipment-hud').innerText()
+    throw new Error('The replicated SMG was not selected. HUD: ' + preview, { cause: error })
+  })
+  airborneTarget.progress.credits = 160
+  airborneTarget.movement.position = vec(46, 9, 40)
+  airborneTarget.movement.velocity = vec(0, 13, -25)
+  airborneTarget.movement.grounded = false
+  environmentDamage(airborneTarget, 'fall', 250)
+  const dropped = pickups(testRound).find(item => item.kind === 'card' && item.cardId === knownLoot.cardId)
+  assert.ok(dropped?.kind === 'card')
+  assert.deepEqual([dropped.equipment, dropped.ammo, dropped.reserve], ['smg', 7, 18])
+  await until(() => [...armoryPeer.received.values()].some(frame => frame.ffa.pickups.some(item => item.id === dropped.id)))
+  await buyAndResume(page, 'pipe', 'Pipe launcher')
+  assert.equal(airborneTarget.weaponControl.arsenal.cards[0].equipment, 'pipe')
+  assert.equal(airborneTarget.progress.credits, 5)
+  console.log('Online FFA armory purchase, exact-ammo drop and click-to-resume passed.')
+
   const reboundPeer = peers[3]
   const reboundPilot = getOperator(testRound, reboundPeer.room.sessionId)!
   // The west face of the east perimeter wall is about 15 launch ticks away.
@@ -488,17 +564,25 @@ try {
   const launchCause = { kind: 'actor', source: striker.room.sessionId } as const
   impulseBody(reboundPilot.world, reboundPilot.id, { vector: vec(20), strong: true, cause: launchCause })
   const { resistUntil, reboundUntil } = reboundPilot.defense.recovery
+  assert.ok(reboundUntil && reboundUntil > launchedAt, 'The launch fixture must grant a rebound window')
   impulseBody(reboundPilot.world, reboundPilot.id, { vector: vec(1), strong: true, cause: launchCause })
   assert.equal(reboundPilot.defense.recovery.reboundUntil, reboundUntil)
   assert.equal(reboundPilot.defense.recovery.resistUntil, resistUntil)
   let jumpSent = false
+  const reboundSamples: unknown[] = []
   const stopRebound = reboundPeer.room.onMessage<MatchSnapshot>('snapshot', frame => {
+    if (frame.tick >= launchedAt && frame.tick < launchedAt + 28) {
+      reboundSamples.push({ tick: frame.tick - launchedAt, ack: frame.ack, x: frame.self.movement.position.x,
+        vx: frame.self.movement.velocity.x, armed: frame.self.defense.recovery.reboundInputUntil })
+    }
     if (jumpSent || frame.tick < launchedAt + pressOffset) return
     jumpSent = true
     send(reboundPeer, -Math.PI / 2, 0, vec(), { jump: true })
   })
   const rebound = await until(() => [...reboundPeer.received.values()].flatMap(frame => frame.events).find(
-    ({ owner, event, tick }) => owner === reboundPilot.id && event.type === 'rebound' && tick > launchedAt)).finally(stopRebound)
+    ({ owner, event, tick }) => owner === reboundPilot.id && event.type === 'rebound' && tick > launchedAt))
+    .catch(error => { throw new Error('Rebound fixture did not reach the wall with a buffered jump. ' + JSON.stringify(reboundSamples), { cause: error }) })
+    .finally(stopRebound)
   assert.equal(reboundPilot.defense.recovery.reboundUntil, undefined)
   console.log(`Timed jump rebounded from the perimeter wall ${rebound.tick - launchedAt} ticks after launch at ${rtt} ms RTT.`)
 
@@ -552,45 +636,9 @@ try {
   assert.deepEqual(broken.ffa, duplicate.ffa)
   assert.deepEqual(broken.operators, duplicate.operators)
   placeAt(browserId, chip.position)
-  await waitText(page, '#pilot-rank', 'chips ·')
-  await page.waitForFunction(() => Number(document.querySelector('#health-number')?.textContent?.split('/')[1]) > 100)
+  await waitText(page, '#pilot-rank', 'chips')
   const progressed = await until(() => supplier.snapshot?.ffa.ranking.find(row => row.id === browserId && row.chips > 0))
   assert.equal(progressed.id, browserId)
-  await capture(page, 'loot-and-health')
-  const balance = Number((await page.locator('#pilot-rank').innerText()).match(/(\d+) cr/)![1])
-  if ((await page.locator('#stowed-weapon').textContent())?.startsWith('E · ')) {
-    await page.keyboard.press('g')
-    await waitText(page, '#pilot-weapon', 'Pistol')
-    await until(() => !getOperator(testRound, browserId)!.weaponControl.arsenal.secondary)
-    placeAt(browserId, plus(chip.position, vec(0, 0.018, 6)))
-  }
-  const airborneTarget = getOperator(testRound, browserId)!
-  airborneTarget.movement.position = vec(chip.position.x, 9, chip.position.z)
-  airborneTarget.movement.velocity = vec(0, 13, -25)
-  airborneTarget.movement.grounded = false
-  environmentDamage(airborneTarget, 'fall', 250)
-  await page.locator('#death-weapons button:enabled').first().waitFor()
-  await waitText(page, '#respawn-time', 'Fall')
-  await page.keyboard.press('1')
-  await waitText(page, '#shop-feedback', 'Equipped for next life')
-  await capture(page, 'death-shop')
-  await waitText(page, '#death-credits', (balance + 25 - 120) + ' cr')
-  const privateMatch = await until(() => supplier.snapshot?.ffa.ranking.find(row => row.id === browserId && row.deaths === 1) && supplier.snapshot)
-  assert.equal(privateMatch.credits, 100)
-  await page.locator('#respawn').waitFor({ state: 'hidden', timeout: 24000 })
-  await waitText(page, '#pilot-weapon', 'Pistol')
-  await waitText(page, '#ammo-capacity', '/ 12')
-  await page.keyboard.press('e')
-  await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent?.startsWith('SMG'))
-  await capture(page, 'purchased-smg')
-  const groundedTarget = getOperator(testRound, browserId)!
-  resetMovement(groundedTarget.movement, vec(0, 0.018, 29))
-  environmentDamage(groundedTarget, 'fall', 250)
-  const repeatedDeath = await until(() => supplier.snapshot?.ffa.ranking.find(row => row.id === browserId && row.deaths === 2)
-    && supplier.snapshot)
-  assert.equal(repeatedDeath.ffa.ranking.find(row => row.id === browserId)?.deaths, 2)
-  await page.locator('#respawn').waitFor({ state: 'hidden', timeout: 24000 })
-  await capture(page, 'repeated-respawn')
   // Reserve the Titan role for the scripted peer so the browser can verify spectator controls.
   getOperator(testRound, supplier.room.sessionId)!.progress.chips = ffaRules.chipCap
   testRound.endAt = Math.min(testRound.endAt, testRound.tick + 120)
@@ -629,11 +677,12 @@ try {
   await page.locator('#round-ready').click()
   await waitText(page, '#network-population', 'Round 2')
   const rematch = await until(() => supplier.snapshot?.ffa.round === 2 && supplier.snapshot)
-  assert.equal(rematch.credits, 100)
+  assert.deepEqual(rematch.self.build.hardware, [null, null])
+  assert.ok(rematch.self.weaponControl.arsenal.cards.every(card => card.starter))
   assert.equal(rematch.ffa.candidate, null)
   assert.ok(rematch.ffa.ranking.every(row => !row.chips && !row.kills && !row.deaths))
   assert.deepEqual(errors, [])
-  console.log(`Chromium plus seven Colyseus peers passed at ${rtt} ms simulated RTT. Hold/release casting, Knockdown, parry, loot, shop, respawn, selection and rematch agreed.`)
+  console.log(`Chromium plus seven Colyseus peers passed at ${rtt} ms simulated RTT. Hold/release casting, Knockdown, parry, equipment, armory purchases, respawn, selection and rematch agreed.`)
 } finally {
   if (drive) clearInterval(drive)
   await context.close()

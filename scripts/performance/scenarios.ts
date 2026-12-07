@@ -6,10 +6,10 @@ import { vec } from '../../packages/shared/movement/math'
 const apron = [vec(-5.8, 0.018, 21), vec(-3.5, 0.018, 22.5), vec(-1.7, 0.018, 24),
   vec(0.9, 0.018, 22.4), vec(2.9, 0.018, 23.6), vec(5.1, 0.018, 22.5), vec(7.1, 0.018, 21)]
 const base: CaptureSetup = { seed: 147, bots: 0, spawn: sluiceRangeSpawn, yaw: 0,
-  secondary: 'launcher', abilities: ['gravity', 'mirror', 'meteor', 'bouncePad'] }
+  cards: ['skyhook', 'revolver'] }
 const battle = { ...base, bots: sluiceSeats.length - 1, spawn: vec(0, 0.018, 29), seats: apron }
 const fixtureAt = 36
-const castSlots: Partial<Record<number, number>> = { 8: 0, 25: 1, 49: 2, 63: 3 }
+const castFrames = new Set([8, 25])
 
 export interface Scenario {
   name: string
@@ -28,7 +28,7 @@ function input(index: number, options: { move?: boolean; boost?: boolean; fire?:
       movement: { facing, wish: options.move ? facing : vec(), boost: Boolean(options.boost),
         jump: Boolean(options.move && phase === 28), jumpHeld: Boolean(options.move && phase >= 28 && phase < 37), crouch: false },
       combat: { fire: Boolean(options.fire), melee: false, meleePressed: false, reload: phase === 155,
-        abilitySlot: options.cast ? castSlots[phase] : undefined },
+        castCard: Boolean(options.cast && castFrames.has(phase)) },
     },
   }
 }

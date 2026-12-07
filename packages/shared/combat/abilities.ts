@@ -1,10 +1,10 @@
-import { pilotAbilities, type Ability, type EquippableAbility, type AbilityOfKind } from '../../content/abilities/pilot'
+import { pilotAbilities, type Ability, type AbilityOfKind } from '../../content/abilities/pilot'
 import { plus, vec, type Vec3 } from '../movement/math'
 
 export type ProjectileAbility = AbilityOfKind<'projectile'>
 export interface EasyCastTarget { id: string; point: Vec3; availableAt: number }
 export const easyCastPoint = (position: Vec3, height: number) => plus(position, vec(0, height * 0.55))
-export type CastRejection = 'Slot changed' | 'Cooldown' | 'Attack recovery' | 'Blocked by cover'
+export type CastRejection = 'Cooldown' | 'Attack recovery' | 'Blocked by cover'
   | 'Out of range' | 'Target recovering' | 'No target' | 'No placement surface' | 'Action in progress' | 'No anchor in range' | 'Anchor too close'
 
 export interface CastSolution {
@@ -41,23 +41,20 @@ export interface Grapple { point: Vec3; normal: Vec3; restLength: number; starte
 export interface CastStats {
   attempts: number; rejected: number; hits: number; misses: number; terrain: number; expired: number
   reflected: number; nearMisses: number; travel: number
-  casts: Partial<Record<Ability, number>>; acquired: Partial<Record<EquippableAbility, number>>
+  casts: Partial<Record<Ability, number>>
 }
 
 export const freshCastStats = (): CastStats => ({
-  attempts: 0, rejected: 0, hits: 0, misses: 0, terrain: 0, expired: 0, reflected: 0, nearMisses: 0, travel: 0, casts: {}, acquired: {},
+  attempts: 0, rejected: 0, hits: 0, misses: 0, terrain: 0, expired: 0, reflected: 0, nearMisses: 0, travel: 0, casts: {},
 })
 
 export interface AbilityState {
-  slots: [EquippableAbility | null, EquippableAbility | null, EquippableAbility | null, EquippableAbility | null]
-  readyAt: Partial<Record<EquippableAbility, number>>
   projectileSequence: number
   warps: number
-  rejection?: { slot: number; reason: CastRejection; at: number }
+  rejection?: { reason: CastRejection; at: number }
   stats: CastStats
 }
 
-export function freshAbilities(defensiveStarter = false): AbilityState {
-  return { slots: ['kickback', defensiveStarter ? 'mirror' : 'meteor', null, null], readyAt: {},
-    projectileSequence: 0, warps: 0, stats: freshCastStats() }
+export function freshAbilities(): AbilityState {
+  return { projectileSequence: 0, warps: 0, stats: freshCastStats() }
 }

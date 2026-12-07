@@ -1,3 +1,5 @@
+export const swordDeflection = { minimumSpeed: 18, maximumSpeed: 60, flightLimit: 2, propImpulse: 12 }
+
 export const pilotLaunchHealthBonus = 0.6
 
 export const pilotDash = {

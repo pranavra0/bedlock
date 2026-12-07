@@ -1,16 +1,13 @@
 import { getOperator, operators } from './world'
-import { createVitals, healVitals, isDead, resizeVitals, type Damage, ticks, seconds } from '../combat/rules'
+import { createVitals, healVitals, resizeVitals, isDead, type Damage, ticks, seconds } from '../combat/rules'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { vec, type Vec3, length, minus, plus } from '../movement/math'
 import { delivery, deliveries, pickup as pickupComponent, pickups, supply as supplyComponent, type Match, type Operator } from './world'
 import { health, hurtbox, lifetime, transform } from '../combat/components'
-import type { ShopRequest } from './protocol'
-import { coreAbilityIds, pilotAbilities, abilityIds, isEquippableAbility } from '../../content/abilities/pilot'
-import { pilotWeapons, secondaryWeapons } from '../../content/weapons/pilot'
-import { setSecondary, equipSecondary } from '../combat/weapons'
-import { equipAbility } from '../combat/casting'
-import { type LootContents, type ProgressEvent, supplyFlight } from './ffa'
-import { sluiceSeats, sluiceContains, sluiceSupplies } from '../../content/maps/sluice'
+import { cardPickupRefillSeconds, fieldEquipment, starterEquipment } from '../../content/combat/equipment'
+import { enqueueCard, weaponCard } from '../combat/pilot'
+import { type LootContents, supplyFlight } from './ffa'
+import { sluiceSeats, sluiceContains, sluiceSupplies, sluiceCardSites } from '../../content/maps/sluice'
 import { groundPosition, canPlace, hasClearPath, sweepStage } from '../physics/stage'
 
 const capsuleShape = new RAPIER.Ball(0.66)
@@ -21,108 +18,119 @@ export const distance = (a: Vec3, b: Vec3) => length(minus(a, b))
 
 const groundDistance = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z)
 
-export function transact(match: Match, arena: Operator, request: ShopRequest) {
-  if (match.status !== 'live' || !isDead(arena.vitals) || arena.life.revision !== request.revision) return false
-  const state = arena.progress
-  if (request.ability && (!isEquippableAbility(request.ability)
-    || !match.solo?.experimentalAbilities && !coreAbilityIds.includes(request.ability))) return false
-  const cost = request.weapon ? pilotWeapons[request.weapon].price : pilotAbilities[request.ability].price
-  if (state.credits < cost) return false
-  if (request.weapon) {
-    if (arena.weaponControl.arsenal.secondary?.weapon === request.weapon) return false
-    setSecondary(arena, request.weapon)
-  } else if (!equipAbility(arena, request.ability, request.slot)) return false
-  state.credits -= cost
-  return true
-}
-
 export function streakPayout(match: Match, streak: number) {
   return Math.min(match.rules.bountyCap, streak * match.rules.bountyCredits)
 }
 
+export function refillPilotEquipment(match: Match, arena: Operator) {
+  if (arena.role !== 'pilot') return
+  const arsenal = arena.weaponControl.arsenal
+  const wasEmpty = !arsenal.cards.length
+  for (const choice of arena.nextLife.splice(0)) enqueueCard(arsenal, weaponCard(choice), ++match.nextCardId)
+  if (!arsenal.cards.length) enqueueCard(arsenal, weaponCard(starterEquipment), ++match.nextCardId, true)
+  if (wasEmpty) arsenal.selected = arsenal.cards[0].id
+}
+
 export function died(match: Match, id: string, damage: Damage) {
-  if (match.status === 'boss') {
-    if (id !== match.candidate && damage.source === match.candidate) match.mechKills++
-    return
-  }
   const victim = getOperator(match, id)!
+  if (match.status === 'boss' && id !== match.candidate && damage.source === match.candidate) match.mechKills++
+  if (victim.role !== 'pilot' || match.status !== 'live' && match.status !== 'boss') return
+  const at = victim.movement.position
+  const arsenal = victim.weaponControl.arsenal
+  for (const { id: cardId, equipment, ammo, reserve, starter } of arsenal.cards) {
+    if (!starter && ammo + reserve > 0) scatter(match, victim, at, { kind: 'card', cardId, equipment, ammo, reserve })
+  }
+  arsenal.cards.length = 0
+  arsenal.selected = 0
+  if (match.status !== 'live') return
   const state = victim.progress
-  const killer = damage.source !== id ? getOperator(match, damage.source)?.progress : undefined
-  if (killer) {
+  const attacker = damage.source !== id ? getOperator(match, damage.source) : undefined
+  if (attacker) {
+    const killer = attacker.progress
     killer.streak++
     killer.credits += match.rules.killCredits + Math.min(match.rules.streakCap, killer.streak * match.rules.streakCredits)
       + streakPayout(match, state.streak)
     if (killer.streak === match.rules.bountyThreshold) {
-      match.notices.push({ event: { type: 'bounty', position: getOperator(match, damage.source)!.movement.position } })
+      match.notices.push({ event: { type: 'bounty', position: attacker.movement.position } })
     }
   }
   state.streak = 0
   state.credits += match.rules.deathCredits
-  const drop = Math.ceil(state.chips / 3)
+  const drop = Math.ceil(victim.progress.chips / 3)
   state.chips -= drop
   resizeVitals(victim.vitals, match.rules.baseHealth + state.chips * match.rules.chipHealth)
-  const at = victim.movement.position
   for (let index = 0; index < drop; index++) scatter(match, victim, at, { kind: 'chip', amount: 1 })
 }
 
-export function scatter(match: Match, arena: Operator, at: Vec3, contents: LootContents, owner?: string) {
-  const random = contents.kind === 'ability' ? match.abilityRandom : match.random
-  const angle = random() * Math.PI * 2
-  const radius = contents.kind === 'ability' ? 1.85 + random() * 0.55 : 0.65 + random() * 1.03
+function spawnPickup(match: Match, position: Vec3, contents: LootContents, site?: number) {
+  const id = ++match.nextId
+  const entity = match.entities.create('pickup-' + id)
+  const pickup = match.entities.set(entity, pickupComponent, { id, position, ...contents, site })
+  match.entities.set(entity, transform, pickup)
+  if (site === undefined) match.entities.set(entity, lifetime, { until: match.tick + ticks(match.rules.lootLifetime) })
+}
+
+export function scatter(match: Match, arena: Operator, at: Vec3, contents: LootContents) {
+  const angle = match.random() * Math.PI * 2
+  const radius = 0.65 + match.random() * 1.35
   const offset = vec(Math.cos(angle) * radius, 0, Math.sin(angle) * radius)
   const lastGround = arena.progress.lastGround
   const attempts = [plus(at, offset), at]
-  if (!owner && contents.kind === 'chip') {
-    if (lastGround) attempts.push(plus(lastGround, offset), lastGround)
-    attempts.push(sluiceSeats[arena.seat].spawn)
-  }
+  if (lastGround) attempts.push(plus(lastGround, offset), lastGround)
+  attempts.push(sluiceSeats[arena.seat].spawn, ...sluiceSeats.map(site => site.spawn))
   for (const probe of attempts) {
     if (!sluiceContains(probe)) continue
-    const position = groundPosition(arena.world.terrain, probe, 44)
-    if (!position || !canPlace(arena.world.terrain, position, 0.1)) continue
-    const id = ++match.nextId
-    const entity = match.entities.create('pickup-' + id)
-    const pickup = match.entities.set(entity, pickupComponent, { id, position, ...contents, owner,
-      lockedUntil: match.tick + ticks(match.rules.pickupGrace) })
-    match.entities.set(entity, transform, pickup)
-    match.entities.set(entity, lifetime, { until: match.tick + ticks(match.rules.lootLifetime) })
+    const position = groundPosition(match.terrain, probe, 44)
+    if (!position || !canPlace(match.terrain, position, 0.1)) continue
+    spawnPickup(match, position, contents)
     return
   }
 }
 
+export function resetCardSites(match: Match, tick: number) {
+  match.cardSites.splice(0, match.cardSites.length, ...sluiceCardSites.map(() => tick))
+}
+
+export function advanceCardSites(match: Match, tick: number) {
+  for (const [site, availableAt] of match.cardSites.entries()) {
+    if (tick < availableAt) continue
+    const position = groundPosition(match.terrain, sluiceCardSites[site], 14)
+    if (!position || !canPlace(match.terrain, position, 0.1)) continue
+    spawnPickup(match, position, drawCard(match), site)
+    match.cardSites[site] = Infinity
+  }
+}
+
+function drawCard(match: Match): LootContents {
+  if (!match.cardPool.length) match.cardPool.push(...fieldEquipment)
+  const choice = match.cardPool.splice(Math.floor(match.random() * match.cardPool.length), 1)[0]
+  return { kind: 'card', cardId: ++match.nextCardId, ...weaponCard(choice) }
+}
+
 export function collectLoot(match: Match) {
   const players = operators(match)
-  const swapped = new Set<string>()
   for (const pickup of pickups(match)) {
-    const id = 'pickup-' + pickup.id
     for (let index = 0; index < players.length; index++) {
       const arena = players[(match.tick + index) % players.length]
-      const { currentInput } = arena
       const at = arena.movement.position
-      if (isDead(arena.vitals) || pickup.owner === arena.id && match.tick < pickup.lockedUntil
+      if (arena.role !== 'pilot' || isDead(arena.vitals)
         || distance(at, pickup.position) > match.rules.pickupRadius
         || !hasClearPath(arena.world.terrain, plus(at, vec(0, 0.5)), pickup.position)) continue
-      const state = arena.progress
-      if (pickup.kind === 'weapon') {
-        if (!equipSecondary(arena, pickup.weapon)) continue
-      } else if (pickup.kind === 'ability') {
-        const replace = currentInput.combat.replaceAbility && !swapped.has(arena.id) ? currentInput.combat.abilitySlot : undefined
-        if (!equipAbility(arena, pickup.ability, replace)) continue
-        if (replace !== undefined) swapped.add(arena.id)
+      if (pickup.kind === 'card') {
+        enqueueCard(arena.weaponControl.arsenal, pickup, pickup.cardId)
       } else if (pickup.kind === 'chip') {
-        if (state.chips >= match.rules.chipCap) continue
-        state.chips = Math.min(match.rules.chipCap, state.chips + pickup.amount)
-        resizeVitals(arena.vitals, match.rules.baseHealth + state.chips * match.rules.chipHealth)
-      } else if (pickup.kind === 'credits') state.credits += pickup.amount
+        if (arena.progress.chips >= match.rules.chipCap) continue
+        arena.progress.chips = Math.min(match.rules.chipCap, arena.progress.chips + pickup.amount)
+        resizeVitals(arena.vitals, match.rules.baseHealth + arena.progress.chips * match.rules.chipHealth)
+      } else if (pickup.kind === 'credits') arena.progress.credits += pickup.amount
       else {
         if (arena.vitals.value >= arena.vitals.max) continue
         healVitals(arena.vitals, pickup.amount)
       }
-      match.entities.destroy(id)
-      const event: ProgressEvent = pickup.kind === 'ability'
-        ? { type: 'pickup', kind: 'ability', ability: pickup.ability, position: pickup.position }
-        : { type: 'pickup', kind: pickup.kind, position: pickup.position }
-      match.notices.push({ owner: arena.id, event })
+      match.entities.destroy('pickup-' + pickup.id)
+      if (pickup.site !== undefined) match.cardSites[pickup.site] = match.tick + ticks(cardPickupRefillSeconds)
+      const { id: _id, site: _site, ...contents } = pickup
+      match.notices.push({ owner: arena.id, event: { type: 'pickup', ...contents } })
       break
     }
   }
@@ -225,19 +233,11 @@ export function breakSupply(match: Match, id: string, attacker: string) {
   match.entities.destroy(id)
   if (!player) return
   const { ground, position } = supply
-  const { supplyChipsMin, supplyChipsMax, supplyWeaponChance, supplyHealChance, supplyHeal,
-    supplyCreditsMin, supplyCreditsMax } = match.rules
+  const { supplyChipsMin, supplyChipsMax, supplyHealChance, supplyHeal } = match.rules
   const roll = (min: number, max: number) => min + Math.floor(match.random() * (max - min + 1))
   match.notices.push({ event: { type: 'supplyBreak', position } })
   for (let index = roll(supplyChipsMin, supplyChipsMax); index > 0; index--) scatter(match, player, ground, { kind: 'chip', amount: 1 })
-  if (match.random() < supplyWeaponChance) {
-    if (!match.weaponPool.length) match.weaponPool.push(...secondaryWeapons)
-    const weapon = match.weaponPool.splice(roll(0, match.weaponPool.length - 1), 1)[0]
-    scatter(match, player, ground, { kind: 'weapon', weapon })
-  }
-  scatter(match, player, ground, match.random() < supplyHealChance ? { kind: 'health', amount: supplyHeal }
-    : { kind: 'credits', amount: roll(supplyCreditsMin, supplyCreditsMax) })
-  if (!match.abilityPool.length) match.abilityPool.push(...(match.solo?.experimentalAbilities ? abilityIds : coreAbilityIds))
-  const ability = match.abilityPool.splice(Math.floor(match.abilityRandom() * match.abilityPool.length), 1)[0]
-  scatter(match, player, ground, { kind: 'ability', ability })
+  if (match.random() < match.rules.supplyWeaponChance) scatter(match, player, ground, drawCard(match))
+  scatter(match, player, ground, { kind: 'credits', amount: roll(match.rules.supplyCreditsMin, match.rules.supplyCreditsMax) })
+  if (match.random() < supplyHealChance) scatter(match, player, ground, { kind: 'health', amount: supplyHeal })
 }
