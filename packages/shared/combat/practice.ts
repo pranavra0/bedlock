@@ -9,7 +9,7 @@ import { type EquippableAbility, isAbilitySlot, isEquippableAbility } from '../.
 import { freshCastStats, type EasyCastTarget } from './abilities'
 import { dot, minus, length, plus, scale, unit, flat, vec, type Vec3 } from '../movement/math'
 import { distanceToTerrain, hasClearPath, cut } from '../physics/stage'
-import { receiveImpulse } from './reaction'
+import { impulseBody } from './spatial'
 import { applyDamage } from './damage'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { traceShot, castPlayer } from './hitboxes'
@@ -123,7 +123,10 @@ function sparringLunge(entity: Pilot, target: Dummy, chest: Vec3, delta: Vec3) {
   }
   applyDamage(entity.world, { source: target.id, target: entity.id, amount: swordTuning.heavyDamage,
     delivery: 'melee', heavy: true, point: chest })
-  if (!isDead(entity.vitals)) receiveImpulse(entity, scale(unit(plus(direction, vec(0, 0.42))), swordTuning.heavyPush), true)
+  if (!isDead(entity.vitals)) impulseBody(entity.world, entity.id, {
+    vector: scale(unit(plus(direction, vec(0, 0.42))), swordTuning.heavyPush),
+    strong: true, cause: { kind: 'actor', source: target.id },
+  })
 }
 
 function enemyShot(entity: Pilot, target: Dummy, aim: Vec3) {

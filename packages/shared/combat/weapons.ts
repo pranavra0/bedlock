@@ -8,7 +8,7 @@ import { isDead, ticks, seconds, clamp, combatTuning as t } from './rules'
 import { launchFlight } from './projectiles'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { type Pilot } from './combatant'
-import { combatTargets, traceShot, sweepTarget, canAffect, strikeOrigin, targetPosition, abilityImpulse, type CombatTarget } from './hitboxes'
+import { combatTargets, traceShot, sweepTarget, canAffect, strikeOrigin, targetPosition, type CombatTarget } from './hitboxes'
 import { unit, vec, plus, scale, minus, length, dot, type Vec3, flat } from '../movement/math'
 import { applyDamage } from './damage'
 import { swordTuning, pilotWeapons, type SecondaryWeapon } from '../../content/weapons/pilot'
@@ -16,6 +16,7 @@ import { activeSlot, loadedSlot, type PilotCombatState, switchSlot, droneMuzzle 
 import { parryTuning } from './recovery'
 import { guarding } from './reaction'
 import type { CombatInput } from './combat-input'
+import { impulseBody } from './spatial'
 import type { Dummy } from './practice-targets'
 
 const swordShape = new RAPIER.Ball(swordTuning.sweepRadius)
@@ -231,7 +232,10 @@ export function resolveMelee({ entity, swing, origin, contacts }: NonNullable<Re
     if (isDead(target.vitals)) continue
     const away = swing.heavy ? swing.direction : unit(flat(minus(strikeOrigin(target), origin)))
     const launch = unit(plus(away, vec(0, swing.heavy ? 0.66 : 0.17)))
-    abilityImpulse(target, scale(launch, swing.heavy ? swordTuning.heavyPush : swordTuning.lightPush), Boolean(swing.heavy))
+    impulseBody(entity.world, target.id, {
+      vector: scale(launch, swing.heavy ? swordTuning.heavyPush : swordTuning.lightPush),
+      strong: Boolean(swing.heavy), cause: { kind: 'actor', source: entity.id },
+    })
   }
 }
 
@@ -246,7 +250,10 @@ export function deflectMelee(attacker: Pilot | Dummy, defender: Pilot, origin: V
     if (strike) strike.swing = undefined
     attacker.defense.attackLockUntil = Math.max(attacker.defense.attackLockUntil, lockUntil)
   } else attacker.readyAt = lockUntil
-  abilityImpulse(attacker, scale(direction, heavy ? parryTuning.heavyShove : parryTuning.lightLaunch), true)
+  impulseBody(defender.world, attacker.id, {
+    vector: scale(direction, heavy ? parryTuning.heavyShove : parryTuning.lightLaunch),
+    strong: true, cause: { kind: 'actor', source: defender.id },
+  })
   emitCombat(defender, { type: 'parry', point, source: defender.id, attacker: attacker.id, heavy, direction })
 }
 

@@ -7,7 +7,6 @@ import { pilotMovement } from '../movement/pilot'
 import { body, contactGeometry, contactSphere, health, hurtbox, transform } from './components'
 import type { CombatWorld } from './world'
 import type { Entity } from '../ecs/world'
-import { impulseBody } from './spatial'
 import { type Dummy } from './practice-targets'
 const still = vec()
 
@@ -125,10 +124,6 @@ export function areaContact(world: CombatWorld, source: Entity, target: CombatTa
   const distance = length(offset)
   if (!direct && (distance > radius || !hasClearPath(world.terrain, point, center))) return
   return { offset, strength: direct ? 1 : 1 - distance / radius }
-}
-
-export function abilityImpulse(target: CombatTarget, push: Vec3, strong = false) {
-  impulseBody(target.world, target.id, push, strong)
 }
 
 const spheres = new Map<number, RAPIER.Ball>()

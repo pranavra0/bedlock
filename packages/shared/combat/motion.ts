@@ -14,7 +14,7 @@ import { prepareParry, prepareSword, resolvePilotCombat } from './weapons'
 import { swordTuning } from '../../content/weapons/pilot'
 import { scale, unit, flat, length, plus, vec, type Vec3, minus } from '../movement/math'
 import { cut } from '../physics/stage'
-import { propulsionScale, recovering, receiveImpulse } from './reaction'
+import { propulsionScale, recovering } from './reaction'
 import { launchTuning } from './recovery'
 import { applyDamage } from './damage'
 import { meteorDamage } from './abilities'
@@ -25,7 +25,7 @@ import { loadout, practiceMotor, swordControl, weaponControl } from './component
 import { activeModifiers, cancelActionMotion, directionalCharge, extraJump, landingAttack, sweepingStrike } from './operator-actions'
 import { captureActionLanding, moveCharge, prepareActions, type ChargeTravel } from './action-motion'
 import { strikeLunge } from './sweeping-strike'
-import { redirectContact, redirectedVelocity, takeForce, useRedirect } from './spatial'
+import { impulseBody, redirectContact, redirectedVelocity, takeForce, useRedirect } from './spatial'
 
 export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean }, chargeTravel?: (travel: ChargeTravel) => void) {
   entity.world.entities.remove(entity.id, landingImpact)
@@ -81,7 +81,9 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
     movement.boost = false
     if (available < distance - cut || dash.distance < cut || entity.world.tick >= dash.until) {
       entity.world.entities.remove(entity.id, dashMotion)
-      if (available >= distance - cut) receiveImpulse(entity, scale(dash.direction, dash.exitSpeed))
+      if (available >= distance - cut) impulseBody(entity.world, entity.id, {
+        vector: scale(dash.direction, dash.exitSpeed), strong: false, cause: { kind: 'actor', source: entity.id },
+      })
     }
   }
   const facing = movement.facing
@@ -130,7 +132,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
     entity.world.entities.set(entity.id, landingImpact, { point: m.position, direction: plungeFacing, damage: meteorDamage(m.plungeDrop) })
     if (movement.jumpHeld || movement.jump) {
       m.rocket.recovery = 0
-      receiveImpulse(entity, vec(0, 11), false, true)
+      impulseBody(entity.world, entity.id, { vector: vec(0, 11), strong: false, cause: { kind: 'actor', source: entity.id } })
     }
   }
   if (!slam || !m.rocket.plunge) {

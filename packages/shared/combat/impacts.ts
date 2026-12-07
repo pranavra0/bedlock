@@ -3,14 +3,14 @@ import type { Entity } from '../ecs/world'
 import { length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { hasClearPath } from '../physics/stage'
 import { applyDamage } from './damage'
-import { body, hurtbox, operatorMotor } from './components'
+import { body, hurtbox, operatorMotor, type ImpulseCause } from './components'
 import { emitCombat } from './events'
 import { stressTerrain } from './fracture'
 import { areaContact, strikeOrigin, targetsIn, type CombatTarget } from './hitboxes'
 import { bodyContactPoint, impulseBody, queueImpulse } from './spatial'
 import type { CombatWorld } from './world'
 
-export function detonate(world: CombatWorld, source: Entity, point: Vec3, blast: ExplosionDefinition,
+export function detonate(world: CombatWorld, source: Entity, cause: ImpulseCause, point: Vec3, blast: ExplosionDefinition,
   direct?: CombatTarget, normal?: Vec3, options?: { exclude?: readonly Entity[]; damaged?: Entity[]; closest?: boolean }) {
   if (options && world.prediction) return
   const { radius, selfScale, impulse } = blast
@@ -53,7 +53,8 @@ export function detonate(world: CombatWorld, source: Entity, point: Vec3, blast:
     const direction = plus(unit(offset), vec(0, blast.lift ?? 0))
     const strong = fraction > (blast.strongThreshold ?? Infinity)
     const push = scale(blast.normalizeImpulse ? unit(direction) : direction, impulse * (blast.impulseFalloff ? fraction : 1))
-    if (options) queueImpulse(world, id, push, strong)
-    else impulseBody(world, id, push, strong)
+    const contribution = { vector: push, strong, cause }
+    if (options) queueImpulse(world, id, contribution)
+    else impulseBody(world, id, contribution)
   }
 }

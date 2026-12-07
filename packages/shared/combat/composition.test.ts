@@ -8,7 +8,7 @@ import { TICK } from '../movement/tuning'
 import { type StageBox } from '../physics/stage'
 import { contactSphere, health, lifetime, motion, ownership, transform } from './components'
 import { createCombatWorld, disposeCombatWorld, removePilot, spawnPilot, stepCombat, stepPilot, type CombatWorld } from './world'
-import { addBody, impulseBody, reflectSurface, spawnForceField } from './spatial'
+import { addBody, impulseBody, queueImpulse, reflectSurface, resolveSpatialImpulses, spawnForceField } from './spatial'
 import { flight, terminalGuidance } from './flight-components'
 import { advanceFlights, launchFlight, spawnFlight } from './projectiles'
 import { addGuidanceTarget } from './guidance'
@@ -20,6 +20,7 @@ import { pilotView } from './presentation'
 import { createVitals, isDead } from './rules'
 import { addPropHurtbox, sphereShape } from './hitboxes'
 import { tetherOf } from './effects'
+import { launchTuning } from './recovery'
 
 const floor: StageBox = { center: vec(0, -0.5, 0), size: vec(120, 1, 120), tone: 'floor' }
 const forward = vec(0, 0, -1)
@@ -139,6 +140,66 @@ it('redirects Dodgeball with the Kickback impulse and launches a prop that has n
   expect(prop.velocity.z).toBeLessThan(-1)
 })
 
+it('combines self, environmental and hostile vectors without borrowing strong launch eligibility', () => {
+  const world = arena({ allowsDamage: source => source !== 'ally' })
+  const pilot = spawnPilot(world, vec(0, 3))
+  pilot.movement.velocity = vec()
+  const prop = testBody(world, 'ballast', vec(4, 3), 2)
+  const opponent = spawnPilot(world, vec(-4, 3), { id: 'opponent' })
+  const ally = spawnPilot(world, vec(-8, 3), { id: 'ally' })
+  const self = { vector: vec(8), strong: true, cause: { kind: 'actor', source: pilot.id } } as const
+  const environment = { vector: vec(0, 6), strong: true, cause: { kind: 'environment' } } as const
+  const hostile = { vector: vec(0, 0, 4), strong: false, cause: { kind: 'actor', source: opponent.id } } as const
+  const friendly = { ...hostile, vector: vec(0, 0, 2), strong: true, cause: { kind: 'actor', source: ally.id } } as const
+  for (const impulse of [self, environment, hostile, friendly]) {
+    queueImpulse(world, pilot.id, impulse)
+    queueImpulse(world, 'ballast', impulse)
+  }
+  expect(pilot.movement.velocity).toEqual(vec())
+  expect(prop.velocity).toEqual(vec())
+  resolveSpatialImpulses(world)
+  expect(pilot.movement.velocity).toEqual({ x: expect.closeTo(8), y: expect.closeTo(6), z: expect.closeTo(6) })
+  expect(prop.velocity).toEqual(vec(4, 3, 3))
+  expect(pilot.defense.recovery.resistUntil).toBe(0)
+  expect(world.events).toHaveLength(0)
+})
+
+it('accepts a hostile launch in a mixed batch and shares the budget across both flushes', () => {
+  const world = arena()
+  const pilot = spawnPilot(world, vec(0, 3))
+  pilot.movement.velocity = vec()
+  const attacker = spawnPilot(world, vec(-4, 3), { id: 'attacker' })
+  const self = { vector: vec(6), strong: false, cause: { kind: 'actor', source: pilot.id } } as const
+  const hostile = { vector: vec(0, 8), strong: true, cause: { kind: 'actor', source: attacker.id } } as const
+  queueImpulse(world, pilot.id, self)
+  queueImpulse(world, pilot.id, hostile)
+  resolveSpatialImpulses(world)
+  expect(pilot.defense.recovery.canRebound).toBe(true)
+  impulseBody(world, pilot.id, { vector: vec(0, 0, 10), strong: false, cause: { kind: 'environment' } })
+  queueImpulse(world, pilot.id, { ...self, vector: vec(12) })
+  resolveSpatialImpulses(world)
+  expect(pilot.movement.velocity).toEqual(vec(10, 8, 10))
+  expect(pilot.defense.recovery.impulseUsed).toBe(launchTuning.maximumImpulse)
+  expect(world.events.filter(({ event }) => event.type === 'launch')).toHaveLength(1)
+})
+
+it.each([true, false])('uses the current reflection credit for a flight with no damage (credited: %s)', credited => {
+  const world = arena()
+  const thrower = spawnPilot(world, vec(0, 2), { id: 'thrower' })
+  testBody(world, 'reflector', vec(0, 3, -3))
+  world.entities.set('reflector', reflectSurface, { direction: vec(0, 0, 1), radius: 2, cue: 'mirror' })
+  world.entities.set('reflector', lifetime, { until: 6 })
+  world.entities.set('reflector', ownership, credited ? { credit: 'reflector' } : {})
+  const shot = spawnFlight(world, 'test shot', vec(0, 3, -2), forward, {
+    radius: 0.2, speed: 120, launch: { strength: 16, lift: 0.35 },
+  }, { kind: 'launcher' }, { origin: thrower.id, credit: thrower.id })
+  for (let tick = 0; tick < 3; tick++) stepCombat(world, [])
+  expect(world.entities.get(shot, flight)?.reflections).toBe(1)
+  expect(thrower.movement.velocity.z).toBeGreaterThan(0)
+  expect(thrower.vitals.value).toBe(thrower.vitals.max)
+  expect(world.events.some(({ event }) => event.type === 'launch')).toBe(credited)
+})
+
 it('reflects a bouncing ball, preserving its network identity and lifecycle owner', () => {
   const world = arena()
   const opponent = spawnPilot(world, vec(15, 0.018), { id: 'thrower' })
@@ -248,7 +309,7 @@ it('combines an active tether, steering, a remote field, and an external impulse
   const input = { ...idle, movement: { ...idle.movement, wish: vec(1) },
     combat: { ...idle.combat, grappleHeld: true } }
   spawnForceField(world, 'remote', vec(4, 10, 0), 30, pilotAbilities.gravity)
-  impulseBody(world, pilot.id, vec(0, 2, 0))
+  impulseBody(world, pilot.id, { vector: vec(0, 2, 0), strong: false, cause: { kind: 'environment' } })
   stepPilot(pilot, input)
   stepPilot(reference, input)
 

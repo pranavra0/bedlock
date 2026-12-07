@@ -7,7 +7,7 @@ import { displacementDistance } from '../movement/motor'
 import { startPlunge } from '../movement/plunge'
 import { meteorContains, meteorOrigin, meteorPlan } from './meteor'
 import { practiceEasyCastTargets } from './practice'
-import { pushDummy, type Dummy } from './practice-targets'
+import type { Dummy } from './practice-targets'
 import { chestPoint, aimPose, directionOf, facingOf, type AimInput, validateAim } from './aim'
 import { clamp, isDead, seconds, ticks } from './rules'
 import { type Pilot, otherPilots } from './combatant'
@@ -25,17 +25,17 @@ import { plus, scale, type Vec3, length, minus, dot, unit, reject, vec, flat } f
 import { pilotAbilities, type EquippableAbility, isAbilitySlot, isEquippableAbility } from '../../content/abilities/pilot'
 import type { CombatInput } from './combat-input'
 import { traceShot, combatTargets, areaTargetPoint, canAffect, strikeOrigin, sphereShape } from './hitboxes'
-import { knockdownAvailableAt, receiveImpulse } from './reaction'
+import { knockdownAvailableAt } from './reaction'
 import { projectileWall, launchFlight } from './projectiles'
 import { forecastBallistic } from './trajectory'
 import { attacksBlocked, showingHeavyWindup } from './weapons'
 import { launchTuning, acceptLaunch } from './recovery'
 import { applyDamage } from './damage'
 import { releaseGrapple } from './grapple'
-import { aimTarget, loadout, operatorMotor, practiceMotor } from './components'
+import { aimTarget, loadout, operatorMotor, practiceMotor, type ImpulseCause } from './components'
 import { attachedReflector, chargeOf, chargedShot, dashMotion, dashOf, descentMark, forcedDescent, landingImpact, setLanding } from './effects'
 import type { CombatWorld } from './world'
-import { spawnForceField, spawnRedirectSurface, spatialImpulse } from './spatial'
+import { impulseBody, spawnForceField, spawnRedirectSurface, spatialImpulse } from './spatial'
 import type { FlightDefinition } from '../../content/weapons/projectiles'
 import { TICK } from '../movement/tuning'
 
@@ -240,7 +240,9 @@ function planCast(entity: Pilot, ability: EquippableAbility, aim: AimInput, cand
       result.to = plus(from, scale(direction, definition.radius))
       result.radius = definition.radius
       apply = () => {
-        receiveImpulse(entity, scale(direction, -definition.recoil), false, true)
+        impulseBody(entity.world, entity.id, {
+          vector: scale(direction, -definition.recoil), strong: false, cause: { kind: 'actor', source: entity.id },
+        })
         kickbackArea(entity, ability, definition, from, direction)
       }
       break
@@ -364,18 +366,21 @@ function advanceKnockdown(target: Pilot | Dummy, source: Pilot | undefined, mark
   } else if (tick >= mark.at) {
     entities.remove(target.id, descentMark)
     source.abilities.stats.hits++
-    if (target.kind === 'pilot') applyKnockdown(target)
+    const cause: ImpulseCause = { kind: 'actor', source: mark.source }
+    if (target.kind === 'pilot') applyKnockdown(target, cause)
     else {
       entities.set(target.id, forcedDescent, { until: tick + ticks(launchTuning.resistance) })
       const airborne = !groundPosition(terrain, target.position, 0.5)
       target.velocity = scale(flat(target.velocity), 0.22)
-      if (airborne) pushDummy(target, vec(0, -pilotAbilities.knockdown.strength))
+      if (airborne) impulseBody(target.world, target.id, {
+        vector: vec(0, -pilotAbilities.knockdown.strength), strong: false, cause,
+      })
       abilityCue(source, 'knockdown', 'knockdown', point)
     }
   }
 }
 
-function applyKnockdown(entity: Pilot) {
+function applyKnockdown(entity: Pilot, cause: ImpulseCause) {
   const { knockdown } = pilotAbilities
   const resistance = entity.movement.tuning.propulsionResistance
   const grounded = entity.movement.grounded
@@ -399,7 +404,9 @@ function applyKnockdown(entity: Pilot) {
       entity.swordControl.swordSwing = undefined
     }
   }
-  if (!grounded) receiveImpulse(entity, vec(0, -knockdown.strength * (accepted ? 1 : launchTuning.repeatedScale)))
+  if (!grounded) impulseBody(entity.world, entity.id, {
+    vector: vec(0, -knockdown.strength * (accepted ? 1 : launchTuning.repeatedScale)), strong: false, cause,
+  })
   abilityCue(entity, 'knockdown', 'knockdown', chestPoint(entity.movement))
 }
 

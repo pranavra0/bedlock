@@ -7,7 +7,7 @@ import { sweepStage, cut, hasClearPath } from '../physics/stage'
 import { isDead, ticks } from './rules'
 import { type Pilot } from './combatant'
 import { TICK } from '../movement/tuning'
-import { targetsIn, canDamage, type CombatTarget, sweepTarget, sweepTargetContact, strikeOrigin, abilityImpulse, bodyContacts, sphereShape } from './hitboxes'
+import { targetsIn, canDamage, type CombatTarget, sweepTarget, sweepTargetContact, strikeOrigin, bodyContacts, sphereShape } from './hitboxes'
 import { plus, scale, type Vec3, dot, flat, minus, length, unit, vec } from '../movement/math'
 import { mirrorBarrier } from './effects'
 import { reflect, ballisticStep, bounce, flightTerrain } from './trajectory'
@@ -16,7 +16,7 @@ import { applyDamage } from './damage'
 import { detonate } from './impacts'
 import { captureGuidanceTargets, guideFlight, stopGuidance } from './guidance'
 import type { FlightCue } from './combat-input'
-import { body, hurtbox, lifetime, motion, motionController, operatorMotor, ownership, sphere, transform, type Motion, type Ownership, type Transform } from './components'
+import { body, hurtbox, lifetime, motion, motionController, operatorMotor, ownership, sphere, transform, type ImpulseCause, type Motion, type Ownership, type Transform } from './components'
 import { addBody, bodyContactPoint, impulseBody, redirectContact, redirectedVelocity, reflectSurface, replica, takeForce, useRedirect } from './spatial'
 import {
   arcPath, contactLaunch, explosion, flight, flightContacts, piercing, restitution, terminalGuidance, trajectory,
@@ -224,6 +224,8 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
   const shape = sphereShape(collider.radius)
   const terrain = flightTerrain(world, position, direction, collider, travel)
   const limit = terrain?.time ?? travel
+  const cause: ImpulseCause = owner.credit === undefined
+    ? { kind: 'environment' } : { kind: 'actor', source: owner.credit }
   const launch = entities.get(id, contactLaunch)
   const blast = entities.get(id, explosion)
   const actor = credited ?? origin
@@ -242,7 +244,7 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
     const point = plus(position, scale(direction, time))
     applyDamage(world, { source, target: target.id, point, amount: pierce.damage, delivery: 'ability',
       ...(state.report && { flightId: id }) })
-    if (!isDead(target.vitals)) abilityImpulse(target, scale(direction, pierce.push))
+    if (!isDead(target.vitals)) impulseBody(world, target.id, { vector: scale(direction, pierce.push), strong: false, cause })
     if (actor && ability && !state.report) abilityCue(actor, ability, 'impact', point)
     contacts.struck.push(target.id)
     contacts.hit = true
@@ -273,7 +275,9 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
       if (!hasClearPath(world.terrain, center, point)) continue
       const offset = flat(minus(point, center))
       const away = length(offset) > cut ? unit(offset) : unit(flat(direction))
-      impulseBody(world, hit.id, scale(unit(plus(away, vec(0, launch.lift))), launch.strength), true)
+      impulseBody(world, hit.id, {
+        vector: scale(unit(plus(away, vec(0, launch.lift))), launch.strength), strong: true, cause,
+      })
       if (actor && ability && !remote) abilityCue(actor, ability, 'impact', point)
       contacts.struck.push(hit.id)
       contacts.hit = true
@@ -347,7 +351,7 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
   }
   if (!terrain && !direct && travel === step && !finishedArc && (blast || state.distance < range - cut)) return true
   if (confirmsContact) {
-    if (blast) detonate(world, source, pose.position, blast, direct, surface?.normal)
+    if (blast) detonate(world, source, cause, pose.position, blast, direct, surface?.normal)
     if (pierce && terrain) {
       stressTerrain(world, pose.position, pierce.terrainStress, 0.8)
       if (actor && ability && !state.report) abilityCue(actor, ability, 'impact', pose.position)

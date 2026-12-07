@@ -156,7 +156,9 @@ export function resolveCharge({ entity, charge, travel, hits }: NonNullable<Retu
   for (const hit of hits) {
     travel.action.struck.push(hit.id)
     if (hit.target) applyDamage(world, { source: id, target: hit.id, point: hit.point, amount: charge.profile.damage, delivery: 'ability' })
-    if (hit.pushable) queueImpulse(world, hit.id, scale(push, bonus * charge.profile.impulse))
+    if (hit.pushable) queueImpulse(world, hit.id, {
+      vector: scale(push, bonus * charge.profile.impulse), strong: true, cause: { kind: 'actor', source: id },
+    })
   }
   if (travel.terrainPoint) stressTerrain(world, travel.terrainPoint, charge.profile.terrainStress)
 }
@@ -184,12 +186,12 @@ export function resolveActionImpacts(entity: Pilot) {
   const bonus = activeModifiers(entity)?.outgoingImpulse ?? 1
   if (impact && 'blast' in impact) {
     world.entities.remove(id, landingImpact)
-    detonate(world, id, plus(impact.point, vec(0, 0.18)), { ...impact.blast, impulse: impact.blast.impulse * bonus },
+    detonate(world, id, { kind: 'actor', source: id }, plus(impact.point, vec(0, 0.18)), { ...impact.blast, impulse: impact.blast.impulse * bonus },
       undefined, movement.surfaceNormal, { closest: true })
   }
   if (energy && world.tick === energy.until - ticks(energy.profile.duration)) {
     const blast = energy.profile.blast
-    detonate(world, id, plus(movement.position, vec(0, 0.25)), { ...blast, impulse: blast.impulse * bonus },
+    detonate(world, id, { kind: 'actor', source: id }, plus(movement.position, vec(0, 0.25)), { ...blast, impulse: blast.impulse * bonus },
       undefined, undefined, { closest: true })
   }
 }
