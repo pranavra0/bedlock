@@ -3,7 +3,7 @@ import { component, type Entity } from '../ecs/world'
 import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { TICK } from '../movement/tuning'
 import { cut, hasClearPath } from '../physics/stage'
-import { body, contactSphere, force, lifetime, motion, motionController, ownership, sphere, transform, type Body, type Transform } from './components'
+import { body, contactSphere, force, lifetime, motion, motionController, ownership, sphere, transform, type Body, type Impulse, type Transform } from './components'
 import { clamp } from './rules'
 import type { CombatWorld } from './world'
 
@@ -25,7 +25,7 @@ export const reflectSurface = component<ReflectSurface>('reflect surface')
 export const surfaceContacts = component<Map<Entity, number>>('surface contact cooldown')
 export const replica = component<true>('snapshot replica')
 export const effectSlot = component<{ key: string }>('effect slot')
-const pendingImpulse = component<{ delta: Vec3; strong: boolean }>('pending spatial impulse')
+const pendingImpulse = component<Impulse[]>('pending spatial impulse')
 
 function placeSpatial<T>(world: CombatWorld, source: Entity, key: string, kind: ReturnType<typeof component<T>>,
   point: Vec3, until: number, effect: T) {
@@ -95,13 +95,23 @@ export function addBody(world: CombatWorld, id: Entity, pose: Transform, velocit
   world.entities.set(id, surfaceContacts, new Map())
 }
 
-export function impulseBody(world: CombatWorld, id: Entity, impulse: Vec3, strong = false) {
+export function sumImpulses(contributions: readonly Impulse[]) {
+  let sum = contributions[0]?.vector ?? vec()
+  for (let index = 1; index < contributions.length; index++) sum = plus(sum, contributions[index].vector)
+  return sum
+}
+
+export function impulseBody(world: CombatWorld, id: Entity, impulse: Impulse) {
+  deliverImpulses(world, id, [impulse])
+}
+
+function deliverImpulses(world: CombatWorld, id: Entity, contributions: readonly Impulse[]) {
   const response = world.entities.get(id, body)
   if (!response) return
-  if (response.impulse) response.impulse(impulse, strong)
+  if (response.impulse) response.impulse(contributions)
   else {
     const velocity = world.entities.get(id, motion)
-    if (velocity) velocity.velocity = plus(velocity.velocity, scale(impulse, 1 / (response.mass ?? 1)))
+    if (velocity) velocity.velocity = plus(velocity.velocity, scale(sumImpulses(contributions), 1 / (response.mass ?? 1)))
   }
 }
 
@@ -118,13 +128,11 @@ export function bodyContactPoint(world: CombatWorld, id: Entity, origin: Vec3) {
   return distance < cut ? center : plus(origin, scale(offset, Math.max(0.02, 1 - radius / distance)))
 }
 
-export function queueImpulse(world: CombatWorld, id: Entity, impulse: Vec3, strong = true) {
+export function queueImpulse(world: CombatWorld, id: Entity, impulse: Impulse) {
   if (!world.entities.get(id, body)) return
   const pending = world.entities.get(id, pendingImpulse)
-  if (pending) {
-    pending.delta = plus(pending.delta, impulse)
-    pending.strong ||= strong
-  } else world.entities.set(id, pendingImpulse, { delta: impulse, strong })
+  if (pending) pending.push(impulse)
+  else world.entities.set(id, pendingImpulse, [impulse])
 }
 
 export function spatialImpulse(world: CombatWorld, source: Entity, origin: Vec3,
@@ -134,14 +142,14 @@ export function spatialImpulse(world: CombatWorld, source: Entity, origin: Vec3,
     const point = bodyContactPoint(world, id, origin)
     const impulse = effect(point, minus(point, origin), id)
     if (!impulse || !hasClearPath(world.terrain, origin, point)) continue
-    queueImpulse(world, id, impulse)
+    queueImpulse(world, id, { vector: impulse, strong: true, cause: { kind: 'actor', source } })
     hit?.(point)
   }
 }
 
 export function resolveSpatialImpulses(world: CombatWorld) {
-  for (const [id, { delta, strong }] of world.entities.query(pendingImpulse)) {
-    impulseBody(world, id, delta, strong)
+  for (const [id, contributions] of world.entities.query(pendingImpulse)) {
+    deliverImpulses(world, id, contributions)
     world.entities.remove(id, pendingImpulse)
   }
 }

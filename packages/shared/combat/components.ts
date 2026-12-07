@@ -25,6 +25,14 @@ export interface Motion { velocity: Vec3 }
 export const transform = component<Transform>('transform')
 export const motion = component<Motion>('velocity')
 
+export type ImpulseCause = { kind: 'actor'; source: Entity } | { kind: 'environment' }
+
+export interface Impulse {
+  vector: Vec3
+  strong: boolean
+  cause: ImpulseCause
+}
+
 export interface Body {
   /** Defaults to one. Bodies without this component are unaffected by spatial forces. */
   mass?: number
@@ -33,7 +41,7 @@ export interface Body {
   areaCenter?: (origin: Vec3) => Vec3
   available?: (source: Entity) => boolean
   /** Custom motors retain control of grounding and launch recovery. */
-  impulse?: (push: Vec3, strong: boolean) => void
+  impulse?: (contributions: readonly Impulse[]) => void
 }
 export const body = component<Body>('force response')
 export const sphere = component<Pick<FlightDefinition, 'radius' | 'arenaBounded' | 'reflectable'>>('swept sphere')

@@ -88,12 +88,15 @@ export function resolveSweepingStrike({ entity, origin, swing, profile, contacts
         delivery: 'melee', heavy: swing.empowered })
     }
     const away = unit(flat(minus(contact.position, origin)))
-    if (contact.pushable) queueImpulse(world, contact.id, scale(unit(plus(away, vec(0, 0.35))), profile.impulse * bonus))
+    if (contact.pushable) queueImpulse(world, contact.id, {
+      vector: scale(unit(plus(away, vec(0, 0.35))), profile.impulse * bonus),
+      strong: true, cause: { kind: 'actor', source: id },
+    })
     first ??= point
   }
   if (first && empowered && !swing.blasted) {
     swing.blasted = true
-    detonate(world, id, first, { ...empowered.blast, impulse: empowered.blast.impulse * bonus },
+    detonate(world, id, { kind: 'actor', source: id }, first, { ...empowered.blast, impulse: empowered.blast.impulse * bonus },
       undefined, undefined, { exclude: swing.struck, damaged: swing.splashed, closest: true })
   }
 }

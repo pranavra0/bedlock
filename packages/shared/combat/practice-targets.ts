@@ -6,7 +6,7 @@ import { contactGeometry, health, hurtbox, motionController, practiceMotor } fro
 import { addGuidanceTarget } from './guidance'
 import { descentMark, downUntil, forcedDescent } from './effects'
 import { createVitals, isDead, resetVitals, type Vitals } from './rules'
-import { addBody, takeForce } from './spatial'
+import { addBody, sumImpulses, takeForce } from './spatial'
 import type { CombatWorld } from './world'
 
 export function cancelStrike(target: Dummy) {
@@ -63,7 +63,7 @@ export function spawnDummy(world: CombatWorld, definition: TargetDefinition): Du
   addBody(world, id, dummy, dummy, {
     center: () => dummyStrikeOrigin(dummy),
     available: source => !isDead(dummy.vitals) && world.policy.allowsInfluence?.(source, id) !== false,
-    impulse: push => pushDummy(dummy, push),
+    impulse: contributions => pushDummy(dummy, sumImpulses(contributions)),
   })
   return dummy
 }

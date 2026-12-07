@@ -12,9 +12,8 @@ import { setRole } from './combatant'
 import { applyDamage } from './damage'
 import { landingOf } from './effects'
 import { damageEnergy, directionalCharge, extraJump, landingAttack, sweepingStrike } from './operator-actions'
-import { receiveImpulse } from './reaction'
 import { createVitals, ticks } from './rules'
-import { addBody, spawnForceField, spawnRedirectSurface } from './spatial'
+import { addBody, impulseBody, spawnForceField, spawnRedirectSurface } from './spatial'
 import { addPropHurtbox, castPlayer } from './hitboxes'
 import { createCombatWorld, disposeCombatWorld, spawnPilot, stepCombat, type CombatWorld } from './world'
 
@@ -173,11 +172,12 @@ it('uses the physical landing, scales Cataclysm with descent speed and respects 
 })
 
 it('clears commitments on an accepted launch and keeps the consumed cooldown', () => {
-  const { titan, step, at, events } = setup()
+  const { world, titan, step, addPilot, at, events } = setup()
+  const attacker = addPilot('attacker', vec(5, 0.018))
   resetMovement(titan.movement, vec(0, 19))
   step({ slamPressed: true })
   expect(at.slam().started).toBeDefined()
-  receiveImpulse(titan, vec(35, 20), true)
+  impulseBody(world, titan.id, { vector: vec(35, 20), strong: true, cause: { kind: 'actor', source: attacker.id } })
   expect(titan.movement.rocket.plunge).toBe(0)
   expect(at.slam().started).toBeUndefined()
   expect(at.slam().cooldown).toBeGreaterThan(0)
