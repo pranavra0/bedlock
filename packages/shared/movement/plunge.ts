@@ -8,7 +8,6 @@ export function startPlunge(motor: MovementMotor, target: Vec3, facing: Vec3) {
   rocket.plungeStartY = motor.position.y
   rocket.plungeTarget = target
   rocket.plungeFacing = facing
-  rocket.braked = true
   rocket.boosting = false
   rocket.direction = vec()
   motor.mode = 'Plunge'

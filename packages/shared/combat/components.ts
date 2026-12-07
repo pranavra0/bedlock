@@ -6,6 +6,7 @@ import type { Dummy } from './practice-targets'
 import type { CombatTarget, CombatPose, Hitbox } from './hitboxes'
 import type { Vitals } from './rules'
 import type { AbilityState, EasyCastTarget } from './abilities'
+import type { DashControl } from './recovery'
 
 export const operatorMotor = component<Pilot>('controlled motor')
 export const look = component<LookState>('aim rig')
@@ -14,6 +15,7 @@ export const weaponControl = component<WeaponControl>('weapon control')
 export const swordControl = component<SwordControl>('melee control')
 export const defense = component<Defense>('defense')
 export const grappleControl = component<{ readyAt: number }>('grapple control')
+export const dashControl = component<DashControl>('pilot dash control')
 export const loadout = component<AbilityState>('ability loadout')
 export const practiceMotor = component<Dummy>('practice motor')
 export const aimTarget = component<EasyCastTarget>('observed aim target')

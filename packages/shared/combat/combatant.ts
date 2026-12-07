@@ -7,11 +7,11 @@ import { createVitals, resetVitals, seconds, ticks, type Vitals } from './rules'
 import { pilotMovement } from '../movement/pilot'
 import { type Vec3, vec } from '../movement/math'
 import type { CombatWorld } from './world'
-import { destroyOwned, grappleControl, loadout, operatorMotor, practiceMotor, swordControl, weaponControl } from './components'
+import { dashControl, destroyOwned, grappleControl, loadout, operatorMotor, practiceMotor, swordControl, weaponControl } from './components'
 import { clearSpatial } from './spatial'
 import { clearEffects, tether } from './effects'
 import { type PilotCombatState, freshArsenal } from './pilot'
-import { type GuardState, type MovementCommitment, type RecoveryState, freshGuard, freshRecovery } from './recovery'
+import { type GuardState, type RecoveryState, clearPursuit, dashState, freshGuard, freshRecovery } from './recovery'
 import { type AbilityState, freshAbilities } from './abilities'
 import { installTitanActions, restoreActions } from './operator-actions'
 import { mechMovement } from '../movement/mech'
@@ -70,8 +70,6 @@ export interface Defense {
   guard: GuardState
   recovery: RecoveryState
   attackLockUntil: number
-  movementCommitment?: MovementCommitment
-  movementActionSequence?: number
 }
 
 export interface Pilot {
@@ -123,7 +121,7 @@ export function clearAbilityEffects(entity: Pilot) {
   restoreActions(entity)
   entity.abilities.rejection = undefined
   cancelPlunge(entity.movement)
-  clearMovementActions(entity)
+  if (dashState(entity)) entity.world.entities.set(entity.id, dashControl, { readyAt: 0 })
   Object.assign(entity.defense, freshDefense())
 }
 
@@ -151,17 +149,18 @@ export function setRole(entity: Pilot, role: 'pilot' | 'mech') {
     entity.look.aim.ads = false
     entities.remove(id, tether)
     entities.remove(id, grappleControl)
+    entities.remove(id, dashControl)
     entities.remove(id, loadout)
     entities.remove(id, swordControl)
     entities.remove(id, weaponControl)
     clearBufferedInput(entity)
-    clearMovementActions(entity)
     entity.defense.recovery = freshRecovery()
     installTitanActions(entity)
   } else {
     clearAbilityEffects(entity)
     entities.set(id, loadout, entity.abilities)
     entities.set(id, grappleControl, { readyAt: 0 })
+    entities.set(id, dashControl, { readyAt: 0 })
     entities.set(id, swordControl, entity.swordControl)
     entities.set(id, weaponControl, entity.weaponControl)
   }
@@ -178,19 +177,21 @@ export function clearBufferedInput(entity: Pilot) {
   entity.swordControl.meleeSince = entity.swordControl.meleeBufferedUntil = entity.weaponControl.fireBufferedUntil = 0
   entity.swordControl.meleeConsumed = false
   entity.swordControl.swordSwing = undefined
+  const dash = dashState(entity)
+  if (dash) delete dash.pending
 }
 
-function clearMovementActions({ defense }: Pilot) {
-  delete defense.movementCommitment
-  delete defense.movementActionSequence
-}
-
-export function interruptSword({ swordControl, defense }: Pilot) {
+export function interruptSword(entity: Pilot) {
+  const { swordControl } = entity
   if (swordControl.meleeSince) swordControl.meleeConsumed = true
   if (swordControl.meleeSince || swordControl.swordSwing) swordControl.meleeBufferedUntil = 0
   swordControl.meleeSince = 0
   swordControl.swordSwing = undefined
-  if (defense.movementCommitment?.kind === 'sword') delete defense.movementCommitment
+  const dash = dashState(entity)
+  if (dash?.commitment?.kind === 'heavy') {
+    delete dash.commitment
+    clearPursuit(entity)
+  }
 }
 
 export function respawn(entity: Pilot) {

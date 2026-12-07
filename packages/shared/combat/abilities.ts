@@ -4,7 +4,7 @@ import { plus, vec, type Vec3 } from '../movement/math'
 export type ProjectileAbility = AbilityOfKind<'projectile'>
 export interface EasyCastTarget { id: string; point: Vec3; availableAt: number }
 export const easyCastPoint = (position: Vec3, height: number) => plus(position, vec(0, height * 0.55))
-export type CastRejection = 'Slot changed' | 'Cooldown' | 'Attack recovery' | 'Blocked by cover' | 'Insufficient fuel'
+export type CastRejection = 'Slot changed' | 'Cooldown' | 'Attack recovery' | 'Blocked by cover'
   | 'Out of range' | 'Target recovering' | 'No target' | 'No placement surface' | 'Action in progress' | 'No anchor in range' | 'Anchor too close'
 
 export interface CastSolution {

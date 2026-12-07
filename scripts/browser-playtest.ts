@@ -5,7 +5,7 @@ import { createMatch, getOperator, operators, type Match } from '../packages/sha
 import { environmentDamage } from '../packages/shared/combat/damage'
 import { equipAbility } from '../packages/shared/combat/casting'
 import { parryTuning } from '../packages/shared/combat/recovery'
-import { pilotMovementCancel } from '../packages/content/combat/pilot'
+import { pilotDash } from '../packages/content/combat/pilot'
 import { pilotWeapons } from '../packages/content/weapons/pilot'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
@@ -105,13 +105,13 @@ async function until<T>(read: () => T | undefined | false, timeout = 12000): Pro
 }
 
 function send(peer: Peer, yaw: number, pitch: number, wish = vec(),
-  controls: { fire?: boolean; boostPressed?: boolean; jump?: boolean; slash?: boolean; parry?: boolean } = {}) {
+  controls: { fire?: boolean; dash?: boolean; jump?: boolean; slash?: boolean; parry?: boolean } = {}) {
   if (!peer.snapshot) return
-  const { fire = false, boostPressed = false, jump = false, slash = false, parry = false } = controls
+  const { fire = false, dash = false, jump = false, slash = false, parry = false } = controls
   peer.room.send('input', encodeInput(++peer.sequence, peer.snapshot.tick - 5, {
     aim: { yaw, pitch, shoulder: 1, ads: fire },
-    movement: { facing: facingOf(yaw), wish, boost: boostPressed, boostPressed, jump, jumpHeld: jump, crouch: false },
-    combat: { fire, melee: false, meleePressed: slash, parryPressed: parry, reload: false },
+    movement: { facing: facingOf(yaw), wish, jump, jumpHeld: jump, crouch: false },
+    combat: { fire, melee: false, meleePressed: slash, parryPressed: parry, dashPressed: dash, reload: false },
   }, true, peer.snapshot.self.life.revision))
 }
 
@@ -425,6 +425,16 @@ try {
   await until(() => peers[0].snapshot && !peers[0].snapshot.operators.find(actor => actor.id === browserId)?.grapple)
   await page.evaluate(() => document.dispatchEvent(new MouseEvent('mousemove', { movementY: -105 })))
   console.log(`Grapple attachment and release replicated at ${rtt} ms simulated RTT.`)
+  assert.equal(await page.locator('#dash-hud-key').textContent(), 'B')
+  await page.keyboard.down('b')
+  try {
+    const dashEvents = () => [...peers[0].received.values()].flatMap(frame => frame.events)
+      .filter(({ owner, event }) => owner === browserId && event.type === 'dash')
+    const firstDash = await until(() => dashEvents()[0])
+    assert.equal(firstDash.event.type === 'dash' && firstDash.event.empowered, false)
+    await until(() => peers[0].snapshot && peers[0].snapshot.tick > firstDash.tick + pilotDash.rearmTicks + 3)
+    assert.equal(dashEvents().length, 1)
+  } finally { await page.keyboard.up('b') }
   const parryTarget = atStart.operators.find(player => player.seat === 0)!
   const attacker = peers[0]
   const facing = facingOf(parryTarget.aim.yaw)
@@ -454,20 +464,20 @@ try {
   await until(() => defender.snapshot?.operators.some(actor => actor.id === defender.room.sessionId && actor.guarding))
   let confirmedAt = -1
   const stopWatching = defender.room.onMessage<MatchSnapshot>('snapshot', frame => {
-    const cancel = frame.self.defense.movementCommitment?.cancel
-    if (confirmedAt >= 0 || !cancel || cancel.consumed) return
-    confirmedAt = cancel.grantedAt
-    send(defender, Math.PI, 0, vec(), { boostPressed: true })
+    const pursuit = frame.self.dash?.pursuit
+    if (confirmedAt >= 0 || !pursuit) return
+    confirmedAt = pursuit.grantedAt
+    send(defender, Math.PI, 0, vec(), { dash: true })
   })
   send(striker, 0, 0, vec(), { slash: true })
-  const cancelled = await until(() => [...defender.received.values()].find(frame =>
-    frame.self.defense.movementCommitment?.cancel?.consumed)).finally(stopWatching)
-  const cancelPilot = getOperator(testRound, defender.room.sessionId)!
-  assert.ok(cancelled.self.movement.rocket.fuel <= cancelPilot.movement.tuning.rocket.capacity * (1 - pilotMovementCancel.jetFuelFraction))
-  assert.ok(cancelled.self.defense.guard.attackAt > cancelled.tick)
-  const boostEvent = cancelled.events.find(({ owner, event }) => owner === defender.room.sessionId && event.type === 'boost')
-  assert.ok(boostEvent)
-  console.log(`Parry-to-jet confirmed at ${rtt} ms RTT in ${boostEvent.tick - confirmedAt} simulation ticks.`)
+  const dashed = await until(() => [...defender.received.values()].find(frame => frame.events.some(
+    ({ owner, event }) => owner === defender.room.sessionId && event.type === 'dash' && event.empowered))).finally(stopWatching)
+  const defenderPilot = getOperator(testRound, defender.room.sessionId)!
+  assert.ok(dashed.self.movement.rocket.fuel <= defenderPilot.movement.tuning.rocket.capacity * (1 - pilotDash.pursuitFuelFraction))
+  assert.equal(dashed.self.dash?.pursuit, undefined)
+  assert.ok(dashed.self.defense.guard.attackAt > dashed.tick)
+  const dashEvent = dashed.events.find(({ owner, event }) => owner === defender.room.sessionId && event.type === 'dash')!
+  console.log(`Parry-to-dash confirmed at ${rtt} ms RTT in ${dashEvent.tick - confirmedAt} simulation ticks.`)
 
   const reboundPeer = peers[3]
   const reboundPilot = getOperator(testRound, reboundPeer.room.sessionId)!

@@ -1,21 +1,21 @@
 import { emitCombat, abilityCue } from './events'
 import { displacementDistance, type MovementMotor, impulseMovement } from '../movement/motor'
-import { spendFuel, stepMovement, type MovementInput } from '../movement/locomotion'
+import { spendFuel, stepMovement, type MovementBurst, type MovementInput } from '../movement/locomotion'
 import { plungeLanding, cancelPlunge } from '../movement/plunge'
 import { meteorPlan } from './meteor'
 import { enemyCombat } from './practice'
 import { dummyBehavior } from './practice-targets'
-import { chestPoint, stepAim, validateAim, facingOf } from './aim'
+import { chestPoint, directionOf, stepAim, validateAim, facingOf } from './aim'
 import { isDead, ticks, combatTuning as t } from './rules'
 import { type Pilot, respawn } from './combatant'
 import type { ArenaInput, CombatInput } from './combat-input'
 import { fallDeathY, TICK } from '../movement/tuning'
-import { prepareParry, prepareSword, resolvePilotCombat, swordLunge } from './weapons'
-import { scale, unit, flat, length, plus, vec, type Vec3, minus } from '../movement/math'
+import { prepareParry, prepareSword, resolvePilotCombat, showingHeavyWindup, swordLunge } from './weapons'
+import { scale, unit, flat, length, plus, vec, type Vec3, minus, dot, reject } from '../movement/math'
 import { cut } from '../physics/stage'
-import { knockedDown, launchSteering, propulsionScale, recovering } from './reaction'
-import { launchTuning, pilotMovementCancel } from '../../content/combat/pilot'
-import { consumeMovementCancel, movementCancelAvailable, movementCommitment, prepareWallRebound } from './recovery'
+import { guarding, knockedDown, launchSteering, propulsionScale, recovering } from './reaction'
+import { launchTuning, pilotDash, pilotLaunch } from '../../content/combat/pilot'
+import { dashState, prepareWallRebound, type DashControl } from './recovery'
 import { applyDamage } from './damage'
 import { meteorDamage } from './abilities'
 import { resolveAbilities } from './casting'
@@ -47,7 +47,6 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const strike = entity.world.entities.get(entity.id, sweepingStrike)
   const sword = entity.world.entities.get(entity.id, swordControl)
   if (sword) {
-    if (entity.world.tick >= (entity.defense.movementCommitment?.until ?? Infinity)) delete entity.defense.movementCommitment
     if (combat.parryPressed) prepareParry(entity)
     if (!strike) prepareSword(entity, combat)
   }
@@ -63,7 +62,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
     m.jumpBuffer = 0
   }
   const rebound = prepareWallRebound(entity, movement)
-  const boost = prepareMovementRequests(entity, movement, combat, input.active !== false)
+  const requests = prepareMovementRequests(entity, movement, combat, input.active !== false)
   const dash = dashOf(entity)
   const launched = recovering(entity)
   const extra = !launched && jump && jump.remaining > 0 && movement.jump && !m.grounded && m.coyoteTime <= TICK
@@ -103,7 +102,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   if (!travel) stepMovement(m, movement, lunge, propulsionScale(entity), launchSteering(entity), impulse, rebound,
     { airJump: extra ? jump.profile : undefined,
       acceleration: activeModifiers(entity)?.acceleration, plungeAffected: Boolean(slam),
-      ...boost })
+      ...requests })
   if (jump) {
     if (extra && !travel) jump.remaining--
     if (extra || grounded && !m.grounded && m.mode === 'Jump') {
@@ -144,52 +143,78 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
 }
 
 function prepareMovementRequests(entity: Pilot, movement: MovementInput, combat: CombatInput, active: boolean) {
-  if (entity.role !== 'pilot') return
-  const commitment = movementCommitment(entity)
-  if (commitment) releaseGrapple(entity)
-  if (!active) {
-    if (commitment) delete commitment.jetInputUntil
-    return { boostBlocked: Boolean(commitment) }
-  }
-
+  const dash = dashState(entity)
+  if (!dash || entity.role !== 'pilot') return
+  const { tick } = entity.world
+  if (dash.commitment && tick >= dash.commitment.until) delete dash.commitment
+  if (dash.pursuit && tick >= dash.pursuit.expiresAt) delete dash.pursuit
+  if (!active) return { boostBlocked: Boolean(dash.commitment) }
   const m = entity.movement
-  const capacity = m.tuning.rocket.capacity
-  const boostPressed = movement.boostPressed
   const mobile = !knockedDown(entity) && !dashOf(entity) && !m.mantle
     && m.rocket.plunge <= 0 && m.rocket.recovery === 0
-  if (!commitment && mobile && recovering(entity) && boostPressed
+  if (!dash.commitment && mobile && recovering(entity) && movement.boostPressed
     && length(unit(flat(movement.wish))) > 0
-    && spendFuel(m, capacity * pilotMovementCancel.emergencyFuelFraction)) {
-    entity.defense.recovery.until = entity.world.tick
+    && spendFuel(m, m.tuning.rocket.capacity * pilotLaunch.emergencyFuelFraction)) {
+    entity.defense.recovery.until = tick
     // The recovery press restores steering on this step. A held jet can boost from the next step.
     return { boostBlocked: true }
   }
 
   if (combat.grapplePressed && combat.grappleHeld && !combat.grappleReleased) {
-    const anchor = solveGrapple(entity)
-    if (!anchor.reason && anchor.normal) {
-      if (!commitment) attachGrapple(entity, anchor)
-      else if (spendFuel(m, capacity * pilotMovementCancel.grappleFuelFraction)) {
-        consumeMovementCancel(entity, commitment)
-        attachGrapple(entity, anchor)
-        return { boostBlocked: true }
-      }
-    }
+    attachGrapple(entity, solveGrapple(entity))
   }
+  const burst = prepareDash(entity, dash, movement, combat, mobile && !recovering(entity))
+  return { boostBlocked: Boolean(dash.commitment), burst }
+}
 
-  if (!commitment) return
-  const tick = entity.world.tick
-  // Contact resolves after movement, so the oldest buffered tap needs the following step.
-  if (boostPressed && !commitment.cancel) commitment.jetInputUntil = tick + 2 + pilotMovementCancel.jetInputBufferTicks
-  const available = movementCancelAvailable(entity)
-  const buffered = tick < (commitment.jetInputUntil ?? 0)
-  if (available || !buffered) delete commitment.jetInputUntil
-  const boostCancel = available && (boostPressed || buffered) && mobile ? {
-    surcharge: capacity * pilotMovementCancel.jetFuelFraction,
-      burstSpeed: pilotMovementCancel.jetBurstSpeed,
-    commit: () => consumeMovementCancel(entity, commitment),
-  } : undefined
-  return { boostBlocked: true, boostCancel }
+function prepareDash(entity: Pilot, dash: DashControl, movement: MovementInput, combat: CombatInput, mobile: boolean): MovementBurst | undefined {
+  const { tick } = entity.world
+  const { commitment, pursuit } = dash
+  const swing = entity.swordControl.swordSwing
+  const canConfirm = commitment?.kind === 'parry' ? guarding(entity)
+    : commitment?.kind === 'heavy' && (showingHeavyWindup(entity) || swing?.actionId === commitment.id)
+  if (dash.pending && (tick >= dash.pending.expiresAt || !pursuit && !canConfirm)) delete dash.pending
+  if (!mobile) return
+
+  const grant = pursuit && pursuit.grantedAt < tick && (!commitment || pursuit.actionId === commitment.id) ? pursuit : undefined
+  const sequence = combat.dashPressed ? combat.actionSequence ?? tick
+    : grant && dash.pending?.actionId === grant.actionId ? dash.pending.sequence : undefined
+  if (sequence === undefined) return
+  if (commitment && !grant) {
+    // Movement comes before contact. Include the step after the last confirmable tick.
+    if (canConfirm && !pursuit) dash.pending = { actionId: commitment.id, sequence, expiresAt: tick + pilotDash.bufferTicks + 2 }
+    return
+  }
+  delete dash.pending
+  if (!grant && tick < dash.readyAt) return
+
+  const m = entity.movement
+  const { yaw, pitch } = entity.look.aim
+  const facing = movement.facing
+  if (!Number.isFinite(movement.wish.x) || !Number.isFinite(movement.wish.z)) return
+  const wish = unit(flat(movement.wish))
+  const hasWish = length(wish) > 0
+  const aim = directionOf(yaw, pitch)
+  const right = vec(-facing.z, 0, facing.x)
+  const direction = m.grounded
+    ? unit(reject(hasWish ? wish : facing, m.surfaceNormal))
+    : hasWish ? unit(plus(scale(aim, dot(wish, facing)), scale(right, dot(wish, right)))) : aim
+  const magnitude = length(direction)
+  if (!Number.isFinite(magnitude) || magnitude <= cut) return
+  const fuelFraction = grant ? pilotDash.pursuitFuelFraction : pilotDash.fuelFraction
+  if (!spendFuel(m, m.tuning.rocket.capacity * fuelFraction)) return
+
+  dash.readyAt = tick + pilotDash.rearmTicks
+  if (grant) {
+    delete dash.pursuit
+    if (commitment?.id === grant.actionId) delete dash.commitment
+    if (swing?.actionId === grant.actionId) entity.swordControl.swordSwing = undefined
+  }
+  emitCombat(entity, { type: 'dash', point: chestPoint(m), direction, empowered: Boolean(grant), actionId: sequence })
+  return {
+    direction, speed: grant ? pilotDash.pursuitBurstSpeed : pilotDash.burstSpeed,
+    opposingRetention: pilotDash.opposingRetention,
+  }
 }
 
 export function resolvePilot(entity: Pilot, combat: CombatInput) {

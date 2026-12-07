@@ -3,7 +3,8 @@ import { type Pilot, setRole } from './combatant'
 import { attachedEffects, restoreEffects } from './effects'
 import { actionState, restoreActions } from './operator-actions'
 import { surfaceContacts } from './spatial'
-import { grappleControl } from './components'
+import { dashControl, grappleControl } from './components'
+import type { DashControl } from './recovery'
 import { isEquippableAbility } from '../../content/abilities/pilot'
 import type { Entity } from '../ecs/world'
 
@@ -12,6 +13,7 @@ export type ArenaState = Pick<Pilot, 'look' | 'life' | 'weaponControl' | 'swordC
   movement: MovementState
   effects: ReturnType<typeof attachedEffects>
   grapple?: { readyAt: number }
+  dash?: DashControl
   actions?: ReturnType<typeof actionState>
   surfaceContacts: [Entity, number][]
 }
@@ -19,12 +21,14 @@ export type ArenaState = Pick<Pilot, 'look' | 'life' | 'weaponControl' | 'swordC
 export function snapshotPilot(entity: Pilot): ArenaState {
   const { look, life, weaponControl, swordControl, defense, abilities, role, vitals } = entity
   const grapple = entity.world.entities.get(entity.id, grappleControl)
+  const dash = entity.world.entities.get(entity.id, dashControl)
   return {
     tick: entity.world.tick,
     movement: snapshotMovement(entity.movement),
     ...structuredClone({
       look, life, weaponControl, swordControl, defense, abilities, role, vitals,
       ...(grapple && { grapple }),
+      ...(dash && { dash }),
       effects: attachedEffects(entity),
       actions: actionState(entity),
       surfaceContacts: [...entity.world.entities.get(entity.id, surfaceContacts) ?? []],
@@ -37,9 +41,11 @@ export function pilotSnapshotView(entity: Pilot): ArenaState {
   const { look, life, weaponControl, swordControl, defense, abilities, role, vitals } = entity
   const { tick, entities } = entity.world
   const grapple = entities.get(entity.id, grappleControl)
+  const dash = entities.get(entity.id, dashControl)
   return {
     tick, movement: movementView(entity.movement), look, life, weaponControl, swordControl, defense, abilities, role, vitals,
     ...(grapple && { grapple }),
+    ...(dash && { dash }),
     effects: attachedEffects(entity), actions: actionState(entity),
     surfaceContacts: [...entities.get(entity.id, surfaceContacts) ?? []],
   }
@@ -47,13 +53,14 @@ export function pilotSnapshotView(entity: Pilot): ArenaState {
 
 export function restorePilot(entity: Pilot, snapshot: ArenaState) {
   const { tick, movement, look, life, weaponControl, swordControl, defense, abilities, role, vitals,
-    effects, actions, grapple, surfaceContacts: contacts } = structuredClone(snapshot)
+    effects, actions, grapple, dash, surfaceContacts: contacts } = structuredClone(snapshot)
   entity.world.tick = tick
   setRole(entity, role)
   const control = entity.world.entities.get(entity.id, grappleControl)
   const { grapple: legacyGrappleReadyAt, ...readyAt } = abilities.readyAt as typeof abilities.readyAt & { grapple?: number }
   if (control) control.readyAt = grapple?.readyAt ?? legacyGrappleReadyAt ?? 0
   if (!control) effects.tether = undefined
+  if (role === 'pilot') entity.world.entities.set(entity.id, dashControl, dash ?? { readyAt: 0 })
   restoreMovement(entity.movement, movement)
   Object.assign(entity.look, look)
   Object.assign(entity.life, life, { killer: life.killer })
@@ -66,14 +73,7 @@ export function restorePilot(entity: Pilot, snapshot: ArenaState) {
     delete recovery.reboundJumpHeld
   }
   else if (canRebound && recovery.reboundUntil === undefined) recovery.reboundUntil = recovery.resistUntil
-  defense.recovery = recovery
-  if (role === 'mech') {
-    delete defense.movementCommitment
-    delete defense.movementActionSequence
-  }
-  if (defense.movementCommitment === undefined) delete entity.defense.movementCommitment
-  if (defense.movementActionSequence === undefined) delete entity.defense.movementActionSequence
-  Object.assign(entity.defense, defense)
+  Object.assign(entity.defense, { guard: defense.guard, recovery, attackLockUntil: defense.attackLockUntil })
   Object.assign(entity.vitals, vitals)
   // Older snapshots used the fourth slot for Grapple. Clear any obsolete equipment entry.
   for (const [index, ability] of abilities.slots.entries()) {

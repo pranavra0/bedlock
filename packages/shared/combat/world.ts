@@ -20,7 +20,7 @@ import { advanceFractures, freshFractures, type FractureState } from './fracture
 import { syncSalvage, type SalvageRuntime } from './salvage'
 import { clamp, combatTuning, isDead, type Damage } from './rules'
 import { compareEntities, Entities } from '../ecs/world'
-import { contactGeometry, defense, destroyOwned, grappleControl, health, hurtbox, life, loadout, look, motionController, operatorMotor, swordControl, weaponControl } from './components'
+import { contactGeometry, dashControl, defense, destroyOwned, grappleControl, health, hurtbox, life, loadout, look, motionController, operatorMotor, swordControl, weaponControl } from './components'
 import { clearEffects, expireAttachedEffects } from './effects'
 import { advanceMarks } from './casting'
 import { accumulateFields, addBody, advanceFreeBodies, expireSpatial, resolveSpatialImpulses } from './spatial'
@@ -92,6 +92,7 @@ export function spawnPilot(world: CombatWorld, spawn: Vec3, options?: PilotOptio
   world.entities.set(id, weaponControl, pilot.weaponControl)
   world.entities.set(id, loadout, pilot.abilities)
   world.entities.set(id, grappleControl, { readyAt: 0 })
+  world.entities.set(id, dashControl, { readyAt: 0 })
   world.entities.set(id, motionController, 'character')
   world.entities.set(id, health, pilot.vitals)
   world.entities.set(id, hurtbox, { target: pilot, parts: pose => motorHitboxes(pilot, pose),
@@ -178,6 +179,6 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
   expireSpatial(world)
 }
 
-export function stepPilot(pilot: Pilot, input: ArenaInput) {
+export function stepPilot(pilot: Pilot, input: ArenaInput & { active?: boolean }) {
   stepCombat(pilot.world, [{ pilot, input }])
 }

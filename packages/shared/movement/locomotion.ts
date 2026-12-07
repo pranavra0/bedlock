@@ -30,7 +30,7 @@ export interface MovementInput {
   pitch?: number
 }
 
-export function canSpendFuel(motor: MovementMotor, amount: number) {
+function canSpendFuel(motor: MovementMotor, amount: number) {
   return motor.rocket.fuel + 1e-8 >= amount
 }
 
@@ -41,15 +41,15 @@ export function spendFuel(motor: MovementMotor, amount: number) {
   return true
 }
 
-export function swordBrake(motor: MovementMotor) {
-  if (motor.grounded || motor.rocket.braked || motor.rocket.plunge > 0) return
-  motor.rocket.braked = true
-  motor.velocity = scale(motor.velocity, motor.tuning.rocket.swordBrake)
+export interface MovementBurst {
+  direction: Vec3
+  speed: number
+  opposingRetention: number
 }
 
 export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?: Vec3, thrustScale = 1, steering = 1, externalImpulse?: Vec3, rebound?: WallReboundPolicy,
   options?: { airJump?: { lift: number; push: number }; acceleration?: number; plungeAffected?: boolean;
-    boostBlocked?: boolean; boostCancel?: { surcharge: number; burstSpeed: number; commit: () => void } }) {
+    boostBlocked?: boolean; burst?: MovementBurst }) {
   input = validatedInput(input)
   const tuning = motor.tuning.rocket
   const rocket = motor.rocket
@@ -61,7 +61,8 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
   const diving = rocket.plunge > 0
   motor.jumpBuffer = input.jump ? motor.tuning.jumpBuffer : Math.max(0, motor.jumpBuffer - TICK)
   motor.coyoteTime = motor.grounded ? motor.tuning.coyoteTime : Math.max(0, motor.coyoteTime - TICK)
-  if (motor.mantle || tuning.mantle && !diving && !motor.grounded && (motor.jumpBuffer > 0 || input.jumpHeld) && tryMantle(motor, input)) {
+  const burst = options?.burst
+  if (motor.mantle || tuning.mantle && !burst && !diving && !motor.grounded && (motor.jumpBuffer > 0 || input.jumpHeld) && tryMantle(motor, input)) {
     rocket.boosting = false
     rocket.direction = vec()
     advanceMantle(motor, before, input)
@@ -85,10 +86,9 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
 
   if (!input.boost) rocket.depleted = false
   const fuelPerTick = tuning.consumption * TICK
-  const boostCancel = options?.boostCancel
-  rocket.boosting = Boolean((boostCancel || input.boost && !options?.boostBlocked)
+  rocket.boosting = Boolean(input.boost && !options?.boostBlocked
     && thrustScale > 0 && !motor.sliding && !rocket.depleted && !diving && rocket.recovery === 0
-    && spendFuel(motor, fuelPerTick + (boostCancel?.surcharge ?? 0)))
+    && spendFuel(motor, fuelPerTick))
   rocket.direction = vec()
   const hasWish = length(input.wish) > 0
   const steer = hasWish ? input.wish : input.facing
@@ -96,10 +96,6 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
   const pitch = input.pitch ?? 0
   const ridingRamp = motor.grounded && hasWish && tangent.y > 0.08 && pitch < 0.45
   if (rocket.boosting) {
-    if (boostCancel) {
-      boostCancel.commit()
-      lunge = undefined
-    }
     rocket.depleted = !canSpendFuel(motor, fuelPerTick)
     if (!motor.grounded) steerBoostInAir(motor, flat(steer), tuning.airTurnRate * thrustScale)
     const lift = hasWish ? 0.46 : 0.78
@@ -115,10 +111,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     const ceiling = tuning.aimedFlight && direction.y > 0 ? Math.max(0, 1 - Math.max(0, motor.position.y - 49) / 24) : 1
     const thrust = scale(plus(scale(horizontal, diveDrive), vec(0, direction.y * (ridingRamp ? diveDrive : ceiling))),
       (ridingRamp ? tuning.rampAcceleration : tuning.acceleration) * TICK * thrustScale)
-    const combined = boostCancel
-      ? plus(thrust, scale(vec(horizontal.x, direction.y * ceiling, horizontal.z), boostCancel.burstSpeed))
-      : thrust
-    const applied = ridingRamp ? reject(combined, motor.surfaceNormal) : combined
+    const applied = ridingRamp ? reject(thrust, motor.surfaceNormal) : thrust
     rocket.direction = unit(applied)
     motor.velocity = plus(motor.velocity, applied)
     if (motor.grounded && !ridingRamp && motor.velocity.y > 0.08) {
@@ -126,7 +119,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
       motor.coyoteTime = 0
     }
   } else {
-    rocket.refuelIn = Math.max(0, rocket.refuelIn - TICK)
+    if (!burst) rocket.refuelIn = Math.max(0, rocket.refuelIn - TICK)
     if (rocket.refuelIn <= 1e-8) {
       const rate = motor.grounded ? tuning.groundRefuel : tuning.airRefuel
       rocket.fuel = Math.min(tuning.capacity, rocket.fuel + rate * TICK)
@@ -140,6 +133,11 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
   if (diving) {
     if (!motor.grounded) advancePlunge(motor, options?.plungeAffected ? externalImpulse : undefined)
   } else {
+    // Apply after locomotion so ground friction and jet steering leave the new burst intact.
+    if (burst) {
+      const opposing = Math.min(0, dot(motor.velocity, burst.direction))
+      motor.velocity = plus(motor.velocity, scale(burst.direction, burst.speed - opposing * (1 - burst.opposingRetention)))
+    }
     if (externalImpulse) impulseMovement(motor, externalImpulse)
     if (!motor.grounded) motor.velocity = plus(motor.velocity, vec(0, -motor.tuning.gravity * TICK))
     capSpeed(motor, tuning.maxSpeed)
@@ -156,7 +154,6 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     cancelPlunge(motor)
     rocket.recovery = tuning.recoverySeconds
   }
-  if (motor.grounded) rocket.braked = false
   motor.acceleration = scale(minus(motor.velocity, before), 1 / TICK)
   motor.mode = rocket.plunge > 0 ? 'Plunge' : rocket.boosting ? 'Boost' : motor.grounded ? groundMode(motor) : motor.airMode
 }

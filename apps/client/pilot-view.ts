@@ -55,11 +55,11 @@ export class PilotView {
   }
 
   attack(event: CombatEvent, role: PilotViewState['role']) {
-    if (event.type !== 'shot' && event.type !== 'melee') return
     if (event.type === 'shot') {
       if (role === 'pilot') this.runner.fire()
     }
-    else this.runner.melee(event.heavy)
+    else if (event.type === 'melee') this.runner.melee(event.heavy)
+    else if (event.type === 'dash') this.runner.dash(event.direction, event.empowered)
   }
 
   resetPose() {

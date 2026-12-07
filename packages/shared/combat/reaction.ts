@@ -9,7 +9,7 @@ import type { Impulse, ImpulseCause, SubmittedImpulse } from './components'
 import { dashMotion, downUntil, markOf, pendingLanding, landingImpact } from './effects'
 import { emitCombat } from './events'
 import { releaseGrapple } from './grapple'
-import { beginRecovery, healthImpulseMultiplier } from './recovery'
+import { beginRecovery, clearPursuit, dashState, healthImpulseMultiplier } from './recovery'
 import { activeModifiers, cancelActionMotion, sweepingStrike } from './operator-actions'
 import { isDead } from './rules'
 import { sumImpulses } from './spatial'
@@ -73,7 +73,9 @@ export function receiveImpulses(entity: Pilot, contributions: readonly Submitted
   state.impulseUsed += magnitude
   impulseMovement(entity.movement, scale(direction, magnitude))
   if (accepted) {
-    delete entity.defense.movementCommitment
+    const dash = dashState(entity)
+    if (dash) delete dash.commitment
+    clearPursuit(entity)
     releaseGrapple(entity)
     entity.world.entities.remove(entity.id, dashMotion)
     cancelPlunge(entity.movement)

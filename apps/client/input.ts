@@ -18,6 +18,8 @@ const movementKeys = new Set([
 export const meleeCode = 'KeyQ'
 const defaultParryCode = 'KeyF'
 const defaultCancelCode = 'KeyX'
+const defaultDashCode = 'KeyB'
+type Binding = 'parryCode' | 'cancelCode' | 'dashCode'
 const fixedKeys = new Set([...movementKeys, ...shortcutKeys, 'KeyR', meleeCode, 'KeyG', 'KeyC', 'KeyH', 'Backquote'])
 
 function isBindableLetter(code: unknown): code is string {
@@ -40,9 +42,10 @@ export class Input {
   private fireHeld = false
   parryCode = defaultParryCode
   cancelCode = defaultCancelCode
+  dashCode = defaultDashCode
   readonly castModes: CastMode[] = abilityKeys.map(() => 'release')
   private readonly abilityEdges: AbilityEdge[] = []
-  private binding?: 'parryCode' | 'cancelCode'
+  private binding?: Binding
   private onBinding?: (code: string) => void
   private castContext?: string
   private grappleReleased = false
@@ -94,8 +97,8 @@ export class Input {
         const binding = this.binding
         if (event.code === 'Escape') this.onBinding?.(this[binding])
         else {
-          const otherCode = this[binding === 'parryCode' ? 'cancelCode' : 'parryCode']
-          if (!isBindableLetter(event.code) || event.code === otherCode) return
+          const bindings: Binding[] = ['parryCode', 'cancelCode', 'dashCode']
+          if (!isBindableLetter(event.code) || bindings.some(action => action !== binding && this[action] === event.code)) return
           this[binding] = event.code
           this.onBinding?.(event.code)
         }
@@ -104,8 +107,9 @@ export class Input {
       }
       if (!this.locked) return
       if (event.code === 'Escape') document.exitPointerLock()
-      if (movementKeys.has(event.code) || shortcutKeys.has(event.code)) event.preventDefault()
+      if (movementKeys.has(event.code) || shortcutKeys.has(event.code) || event.code === this.dashCode) event.preventDefault()
       if (event.repeat) return
+      if (event.code === this.dashCode && this.keys.has(event.code)) return
       if (event.code === grappleCode) this.beforeAbility()
       if ((event.code === 'ShiftLeft' || event.code === 'ShiftRight')
         && !this.keys.has('ShiftLeft') && !this.keys.has('ShiftRight')) this.boostPressed = true
@@ -160,13 +164,15 @@ export class Input {
     this.edges.delete(grappleCode)
   }
 
-  restoreBindings(parry: unknown, cancel: unknown) {
+  restoreBindings(parry: unknown, cancel: unknown, dash?: unknown) {
     this.parryCode = isBindableLetter(parry) ? parry : defaultParryCode
     this.cancelCode = this.parryCode === defaultCancelCode ? defaultParryCode : defaultCancelCode
     if (isBindableLetter(cancel) && cancel !== this.parryCode) this.cancelCode = cancel
+    const available = (code: unknown): code is string => isBindableLetter(code) && code !== this.parryCode && code !== this.cancelCode
+    this.dashCode = available(dash) ? dash : [defaultDashCode, 'KeyN', 'KeyJ'].find(available)!
   }
 
-  bind(action: 'parryCode' | 'cancelCode', done: (code: string) => void) {
+  bind(action: Binding, done: (code: string) => void) {
     this.binding = action
     this.onBinding = done
   }
@@ -193,6 +199,7 @@ export class Input {
       switchWeapon: this.edges.has('KeyE'),
       dropWeapon: this.edges.has('KeyG') || this.edges.has('Backquote'),
       parryPressed: this.edges.has(this.parryCode),
+      dashPressed: this.edges.has(this.dashCode),
       grapplePressed: this.edges.has(grappleCode),
       grappleHeld: this.grappleHeld,
       grappleReleased: this.grappleReleased,

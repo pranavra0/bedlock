@@ -20,7 +20,6 @@ interface RocketState {
   boosting: boolean
   direction: Vec3
   depleted: boolean
-  braked: boolean
   plunge: 0 | 1
   plungeStartY?: number
   plungeTarget?: Vec3
@@ -150,7 +149,7 @@ export function displacementContact(motor: MovementMotor, direction: Vec3, range
 
 function fullRocket(tuning: typeof pilotMovement): RocketState {
   return { fuel: tuning.rocket.capacity, refuelIn: 0, boosting: false, direction: vec(), depleted: false,
-    braked: false, plunge: 0, recovery: 0 }
+    plunge: 0, recovery: 0 }
 }
 
 export function movementView({ physics, tuning, plunged, plungeDrop, plungeImpactSpeed, wallRebound, ...state }: MovementMotor): MovementState {
@@ -165,6 +164,7 @@ export function restoreMovement(motor: MovementMotor, state: MovementState) {
   const { standingHeight, crouchingHeight } = motor.tuning
   const height = state.height === crouchingHeight ? crouchingHeight : standingHeight
   const copy = structuredClone(state)
+  delete (copy.rocket as RocketState & { braked?: boolean }).braked
   motor.position = copy.position
   setHeight(motor, height)
   Object.assign(motor, copy, {

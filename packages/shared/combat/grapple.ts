@@ -9,9 +9,6 @@ import { clamp, isDead, seconds, ticks } from './rules'
 import { grappleControl } from './components'
 import { pilotAbilities } from '../../content/abilities/pilot'
 import { dashOf, downUntil, tether, tetherOf } from './effects'
-import { movementCancelAvailable, movementCommitment } from './recovery'
-import { canSpendFuel } from '../movement/locomotion'
-import { pilotMovementCancel } from '../../content/combat/pilot'
 
 const tuning = pilotAbilities.grapple
 
@@ -29,13 +26,7 @@ export function solveGrapple(entity: Pilot, aim: AimInput = entity.look.aim): Ca
   if (!entities.get(entity.id, grappleControl) || isDead(entity.vitals) || tetherOf(entity)
     || rocket.plunge > 0 || rocket.recovery > 0 || entity.movement.mantle || dashOf(entity)) solution.reason = 'Action in progress'
   else if (grappleRemaining(entity)) solution.reason = 'Cooldown'
-  else if (tick < entity.defense.attackLockUntil || tick < downUntil(entity)) solution.reason = 'Attack recovery'
-  else if (movementCommitment(entity)) {
-    if (!movementCancelAvailable(entity)) solution.reason = 'Attack recovery'
-    else if (!canSpendFuel(entity.movement, entity.movement.tuning.rocket.capacity * pilotMovementCancel.grappleFuelFraction)) {
-      solution.reason = 'Insufficient fuel'
-    }
-  }
+  else if (tick < downUntil(entity)) solution.reason = 'Attack recovery'
   if (solution.reason) return solution
 
   const { origin, direction } = aimPose(entity.look.aimRig, entity.movement, entity.movement.position, aim, entity.look.recoil)

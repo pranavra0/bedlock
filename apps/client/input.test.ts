@@ -7,8 +7,8 @@ let windowEvents: EventTarget
 let documentEvents: EventTarget & { pointerLockElement: unknown }
 let canvas: HTMLCanvasElement
 
-function key(code: string, down = true) {
-  windowEvents.dispatchEvent(Object.assign(new Event(down ? 'keydown' : 'keyup'), { code, repeat: false }))
+function key(code: string, down = true, repeat = false) {
+  windowEvents.dispatchEvent(Object.assign(new Event(down ? 'keydown' : 'keyup'), { code, repeat }))
 }
 
 beforeEach(() => {
@@ -128,6 +128,40 @@ it('samples Q as both a melee press and a hold', () => {
   key('KeyQ')
   key('KeyQ', false)
   expect(input.sampleCombat()).toMatchObject({ melee: false, meleePressed: true })
+})
+
+it('keeps dash on a fresh configurable edge through holds, autorepeat and legacy bindings', () => {
+  key('KeyB')
+  const sample = (active = true) => validateInput(encodeInput(1, 0, {
+    movement: input.sample(), aim: input.sampleAim(), combat: input.sampleCombat(),
+  }, active, 4))!
+  const wire = sample()
+  expect(decodeInput(wire).combat.dashPressed).toBe(true)
+  expect(decodeInput(wire, true).combat.dashPressed).toBe(false)
+  key('KeyB', true, true)
+  expect(decodeInput(sample()).combat.dashPressed).toBe(false)
+  key('KeyB', false)
+  key('KeyB')
+  expect(decodeInput(sample(false)).combat.dashPressed).toBe(false)
+  key('KeyB', false)
+
+  input.restoreBindings('KeyB', 'KeyN')
+  expect(input.parryCode).toBe('KeyB')
+  expect(input.cancelCode).toBe('KeyN')
+  expect(input.dashCode).toBe('KeyJ')
+  const done = vi.fn()
+  input.bind('dashCode', done)
+  key('KeyB')
+  key('KeyT')
+  expect(done).not.toHaveBeenCalled()
+  key('KeyZ')
+  expect(done).toHaveBeenCalledWith('KeyZ')
+  key('KeyZ', false)
+  key('KeyZ')
+  windowEvents.dispatchEvent(new Event('blur'))
+  expect(decodeInput(sample()).combat.dashPressed).toBe(false)
+  key('KeyZ')
+  expect(decodeInput(sample()).combat.dashPressed).toBe(true)
 })
 
 it.each([

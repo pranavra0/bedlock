@@ -94,6 +94,7 @@
               <legend>Ability casting</legend>
             </fieldset>
             <label>Parry <button id="bind-parry" type="button" class="subtle">F</button></label>
+            <label>Dash <button id="bind-dash" type="button" class="subtle">B</button></label>
             <label>Cancel aiming <button id="bind-cancel" type="button" class="subtle">X</button></label>
             <details>
               <summary>Keyboard reference</summary>
@@ -104,6 +105,7 @@
                 <span><kbd>Q</kbd> Tap to slash / hold to charge heavy lunge</span><span><kbd>E</kbd> Switch weapon</span><span><kbd>G</kbd> Drop weapon</span>
                 <span><kbd>1–4</kbd> Hold to aim, release to cast</span><span><kbd>V</kbd> + <kbd>1–4</kbd> Swap ability at a pickup</span>
                 <span><kbd>T</kbd> Hold to grapple, let go to release</span>
+                <span><kbd id="dash-key">B</kbd> Directional dash · heavy hit or parry empowers the next dash</span>
                 <span><kbd id="parry-key">F</kbd> Parry</span><span><kbd id="cancel-key">X</kbd> Cancel ability aim</span>
                 <span><kbd>C</kbd> Shoulder</span><span><kbd>Tab</kbd> Scoreboard</span><span><kbd>Esc</kbd> Menu</span>
                 <span><kbd>H</kbd> Telemetry</span><span><kbd>F2</kbd> Bot debug</span><span><kbd>F3</kbd> Restart solo</span>
@@ -251,8 +253,13 @@
             <div id="ability-pickup" hidden></div>
             <div id="ability-message" role="status" hidden></div>
           </div>
-          <div id="grapple-action">
-            <kbd>T</kbd><span>Grapple</span><small id="grapple-status"></small>
+          <div class="permanent-actions">
+            <div id="dash-action">
+              <kbd id="dash-hud-key">B</kbd><span>Dash</span><small id="dash-status"></small>
+            </div>
+            <div id="grapple-action">
+              <kbd>T</kbd><span>Grapple</span><small id="grapple-status"></small>
+            </div>
           </div>
           <div id="ability-slots"></div>
         </section>
