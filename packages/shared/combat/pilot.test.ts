@@ -1,5 +1,7 @@
 import { flightViews } from './projectiles'
 import { practiceMotor } from './components'
+import { addPropHurtbox, sphereShape } from './hitboxes'
+import { addBody } from './spatial'
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from './world'
 import { impulseMovement } from '../movement/motor'
 import { ammoRemaining, chargingMelee, equipSecondary, hasSlideAmmo, reloadRemaining } from './weapons'
@@ -11,7 +13,7 @@ import { afterEach, beforeAll, expect, it } from 'vitest'
 import { vec } from '../movement/math'
 import type { StageBox } from '../physics/stage'
 import { droneMuzzle } from './pilot'
-import { ticks } from './rules'
+import { createVitals, ticks } from './rules'
 import { pilotWeapons, swordTuning } from '../../content/weapons/pilot'
 
 const arenas: Pilot[] = []
@@ -40,7 +42,7 @@ it('fires from the drone anchor and checks obstruction between pilot and muzzle'
   good.step({ fire: true })
   const { movement } = good.arena
   expect(good.arena.vitals.max).toBe(100)
-  expect(good.events()).toContainEqual(expect.objectContaining({ type: 'shot',
+  expect(good.events()).toContainEqual(expect.objectContaining({ type: 'shot', weapon: 'pistol',
     from: droneMuzzle(movement.position, movement.height, idle.movement.facing) }))
   expect(good.arena.world.entities.get('target', practiceMotor)!.vitals.value).toBeLessThan(100)
 
@@ -48,6 +50,40 @@ it('fires from the drone anchor and checks obstruction between pilot and muzzle'
   blocked.step({ fire: true })
   expect(blocked.events()).toContainEqual(expect.objectContaining({ type: 'shot', surface: true }))
   expect(blocked.arena.world.entities.get('target', practiceMotor)!.vitals.value).toBe(100)
+})
+
+it('deals 7 pistol damage to a prop within falloff range', () => {
+  const { arena, events, step } = pilot(vec(40, 0, -8))
+  const { world } = arena
+  const id = world.entities.create('test-prop')
+  const vitals = createVitals()
+  addBody(world, id, { position: vec(0.65, 1.2, -8) }, { velocity: vec() }, { mass: 2 })
+  addPropHurtbox(world, id, [{ center: vec(), shape: sphereShape(0.65) }], vitals)
+
+  step({ fire: true })
+
+  expect(vitals.value).toBe(93)
+  expect(events()).toContainEqual(expect.objectContaining({ type: 'hit', target: id, amount: 7, headshot: false }))
+})
+
+it('fires twelve pistol rounds fifteen ticks apart and reloads in eighty-four ticks', () => {
+  const { arena, step } = pilot(vec(40, 0, -8))
+  const { world } = arena
+  const fire = { fire: true }
+  const shots = () => world.events.filter(({ event }) => event.type === 'shot')
+  expect(arena.weaponControl.arsenal.primary).toMatchObject({ weapon: 'pistol', ammo: 12 })
+
+  step(fire, 166)
+  expect(shots().map(({ tick }) => tick)).toEqual(Array.from({ length: 12 }, (_, index) => 1 + index * 15))
+  expect(ammoRemaining(arena)).toBe(0)
+  expect(arena.weaponControl.arsenal.primary.reloadAt).toBe(250)
+  step(fire, 83)
+  expect(shots()).toHaveLength(12)
+  expect(ammoRemaining(arena)).toBe(0)
+
+  step(fire)
+  expect(shots().at(-1)?.tick).toBe(250)
+  expect(ammoRemaining(arena)).toBe(11)
 })
 
 it('tracks independent ammunition, cancels reload when switching, and clears a dropped slot', () => {
@@ -62,13 +98,13 @@ it('tracks independent ammunition, cancels reload when switching, and clears a d
   step({}, 12)
   step({ fire: true })
   expect(ammoRemaining(arena)).toBe(31)
-  expect(arena.weaponControl.arsenal?.primary.ammo).toBe(23)
+  expect(arena.weaponControl.arsenal.primary.ammo).toBe(11)
   step({ reload: true })
   step({}, ticks(1.5))
   expect(ammoRemaining(arena)).toBe(32)
   step({ dropWeapon: true })
   expect(arena.weaponControl.arsenal?.secondary).toBeUndefined()
-  expect(ammoRemaining(arena)).toBe(23)
+  expect(ammoRemaining(arena)).toBe(11)
 })
 
 it('preserves loaded ammunition and fire cadence during a slide', () => {
@@ -89,7 +125,7 @@ it('preserves loaded ammunition and fire cadence during a slide', () => {
   expect(ammoRemaining(arena)).toBe(1)
   expect(shots()).toHaveLength(1)
 
-  const interval = ticks(1 / pilotWeapons.rifle.rate)
+  const interval = ticks(1 / pilotWeapons.pistol.rate)
   for (let tick = 1; tick < interval; tick++) fire()
   expect(shots()).toHaveLength(1)
   fire()
@@ -112,7 +148,7 @@ it.each([false, true])('requires an empty magazine to finish reloading during a 
   fire()
   expect(arena.movement.sliding).toBe(true)
   expect(hasSlideAmmo(arena)).toBe(false)
-  expect(slot.reloadAt).toBe(alreadyReloading ? previousReload : arena.world.tick + ticks(pilotWeapons.rifle.reload))
+  expect(slot.reloadAt).toBe(alreadyReloading ? previousReload : arena.world.tick + ticks(pilotWeapons.pistol.reload))
   const finish = slot.reloadAt
   while (arena.world.tick < finish - 1) fire()
   expect(ammoRemaining(arena)).toBe(0)
@@ -123,7 +159,7 @@ it.each([false, true])('requires an empty magazine to finish reloading during a 
   expect(arena.movement.sliding).toBe(true)
   expect(hasSlideAmmo(arena)).toBe(true)
   expect(reloadRemaining(arena)).toBe(0)
-  expect(ammoRemaining(arena)).toBe(pilotWeapons.rifle.magazine)
+  expect(ammoRemaining(arena)).toBe(pilotWeapons.pistol.magazine)
   expect(events().filter(event => event.type === 'shot')).toHaveLength(1)
   expect(events().filter(event => event.type === 'reload')).toHaveLength(2)
 })

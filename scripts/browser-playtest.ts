@@ -346,7 +346,8 @@ try {
   try { await page.waitForFunction(() => Number(document.querySelector('#ammo')?.textContent) < 3) }
   finally { await page.mouse.up() }
   await page.keyboard.press('g')
-  await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent === 'Rifle')
+  await waitText(page, '#pilot-weapon', 'Pistol')
+  await waitText(page, '#ammo-capacity', '/ 12')
   await unlocked(page)
   await page.locator('#leave-match').click()
   assert.equal(await cooldowns.isVisible(), false)
@@ -453,7 +454,7 @@ try {
   const balance = Number((await page.locator('#pilot-rank').innerText()).match(/(\d+) cr/)![1])
   if ((await page.locator('#stowed-weapon').textContent())?.startsWith('E · ')) {
     await page.keyboard.press('g')
-    await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent === 'Rifle')
+    await waitText(page, '#pilot-weapon', 'Pistol')
     await until(() => !getOperator(testRound, browserId)!.weaponControl.arsenal.secondary)
     placeAt(browserId, plus(chip.position, vec(0, 0.018, 6)))
   }
@@ -471,6 +472,8 @@ try {
   const privateMatch = await until(() => supplier.snapshot?.ffa.ranking.find(row => row.id === browserId && row.deaths === 1) && supplier.snapshot)
   assert.equal(privateMatch.credits, 100)
   await page.locator('#respawn').waitFor({ state: 'hidden', timeout: 24000 })
+  await waitText(page, '#pilot-weapon', 'Pistol')
+  await waitText(page, '#ammo-capacity', '/ 12')
   await page.keyboard.press('e')
   await page.waitForFunction(() => document.querySelector('#pilot-weapon')?.textContent?.startsWith('SMG'))
   await capture(page, 'purchased-smg')

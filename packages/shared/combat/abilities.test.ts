@@ -664,10 +664,10 @@ it('keeps a whiffed parry punishable after its active window', () => {
   step({ guard: { combat: { fire: true } }, rear: { combat: { meleePressed: true } } })
   step({ guard: { combat: { fire: true } } }, ticks(swordTuning.lightWindup))
   expect(defender.vitals.value).toBe(70)
-  expect(ammoRemaining(defender)).toBe(24)
+  expect(ammoRemaining(defender)).toBe(currentWeapon(defender).magazine)
   expect(defender.defense.guard.readyAt - defender.world.tick).toBe(ticks(parryTuning.cooldown - parryTuning.active))
   step({ guard: { combat: { fire: true } } }, ticks(parryTuning.whiffDuration - parryTuning.active))
-  expect(ammoRemaining(defender)).toBeLessThan(24)
+  expect(ammoRemaining(defender)).toBeLessThan(currentWeapon(defender).magazine)
 })
 
 it('stops a parried heavy from hitting on later active ticks and delays its gunfire', () => {
@@ -677,13 +677,13 @@ it('stops a parried heavy from hitting on later active ticks and delays its gunf
   step({ a: { combat: { melee: true, meleePressed: true } } }, ticks(swordTuning.heavyWindup))
   step({ a: { combat: { melee: true, fire: true } }, b: { combat: { parryPressed: true } } })
   expect(snapshotPilot(a).swordControl.swordSwing).toBeUndefined()
-  expect(ammoRemaining(a)).toBe(24)
+  expect(ammoRemaining(a)).toBe(currentWeapon(a).magazine)
   expect(b.vitals.value).toBe(100)
   expect(events()).toContainEqual(expect.objectContaining({ type: 'parry', source: 'b', attacker: 'a', heavy: true }))
   expect(a.defense.attackLockUntil).toBe(a.world.tick + ticks(parryTuning.attackerLockout))
   step({ a: { combat: { melee: true, fire: true } } }, 13)
   expect(b.vitals.value).toBe(100)
-  expect(ammoRemaining(a)).toBe(24)
+  expect(ammoRemaining(a)).toBe(currentWeapon(a).magazine)
 })
 
 it('limits total displacement impulse and preserves the first recovery window near a wall', () => {

@@ -1,4 +1,4 @@
-import { pilotWeapons, type PilotWeapon, type SecondaryWeapon } from '../../content/weapons/pilot'
+import { permanentWeapon, pilotWeapons, type PilotWeapon, type SecondaryWeapon } from '../../content/weapons/pilot'
 import { plus, scale, vec, type Vec3 } from '../movement/math'
 import { ticks } from './rules'
 
@@ -18,7 +18,7 @@ export const loadedSlot = <Weapon extends PilotWeapon>(weapon: Weapon): WeaponSl
   reloadAt: 0, fireAt: 0 })
 
 export interface PilotCombatState {
-  primary: WeaponSlot<'rifle'>
+  primary: WeaponSlot<typeof permanentWeapon>
   secondary?: WeaponSlot<SecondaryWeapon>
   active: 'primary' | 'secondary'
   switchUntil: number
@@ -26,7 +26,7 @@ export interface PilotCombatState {
 }
 
 export function freshArsenal(secondary?: SecondaryWeapon): PilotCombatState {
-  return { primary: loadedSlot('rifle'), secondary: secondary && loadedSlot(secondary), active: 'primary',
+  return { primary: loadedSlot(permanentWeapon), secondary: secondary && loadedSlot(secondary), active: 'primary',
     switchUntil: 0, projectileSequence: 0 }
 }
 

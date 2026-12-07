@@ -94,7 +94,7 @@ export function model(name: string, skinned = false) {
 
 // The barrels point down -Z and terminate at the group origin.
 const weaponSize: Record<PilotWeapon, readonly [number, number]> = {
-  rifle: [0.77, -Math.PI / 2], smg: [0.48, Math.PI / 2], shotgun: [0.48, 0],
+  pistol: [0.42, -Math.PI / 2], rifle: [0.77, -Math.PI / 2], smg: [0.48, Math.PI / 2], shotgun: [0.48, 0],
   precision: [0.94, -Math.PI / 2], launcher: [0.68, Math.PI],
 }
 const weapons = new Map<PilotWeapon, Group>()
@@ -102,7 +102,7 @@ const weapons = new Map<PilotWeapon, Group>()
 export function weaponModel(id: PilotWeapon) {
   let normalized = weapons.get(id)
   if (!normalized) {
-    const src = model(id, id === 'shotgun' || id === 'smg')
+    const src = model(id === 'pistol' ? 'rifle' : id, id === 'shotgun' || id === 'smg')
     if (id === 'launcher') src.getObjectByName('Turret_Cannon_Base')?.removeFromParent()
     const pivot = new Group()
     pivot.rotation.y = weaponSize[id][1]
