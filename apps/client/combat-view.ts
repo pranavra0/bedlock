@@ -282,8 +282,9 @@ export class CombatView {
         this.pulse().wave(event.point, 2.6, 0xb9faff, 0.24)
         break
       case 'rebound':
-        this.pulse().hitStar(event.point, 0xbbf5ff, 0.91, 0.18)
-        this.pulse().line(event.point, plus(event.point, event.direction), 0xbbf5ff, 0.09, 0.17)
+        this.pulse().hitStar(event.point, 0xbbf5ff, 1.25, 0.22)
+        this.pulse().wave(event.point, 1.65, 0xbbf5ff, 0.22)
+        this.pulse().line(event.point, plus(event.point, scale(event.direction, 2)), 0xbbf5ff, 0.11, 0.21)
         break
       case 'launch':
         this.pulse().line(event.point, plus(event.point, scale(event.direction, 1.75)), 0xf0ba83, 0.11, 0.19)

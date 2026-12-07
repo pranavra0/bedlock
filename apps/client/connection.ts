@@ -282,7 +282,7 @@ export class MatchConnection {
         allowsDamage: (source, target) => this.ffa?.status !== 'boss' ||
           (source === this.ffa.candidate) !== (target === this.ffa.candidate),
       }), spawn, {
-        id: this.id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, experimentalCombat: snapshot.ffa.experimentalAbilities,
+        id: this.id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH,
       })
     }
     const world = this.arena.world

@@ -98,6 +98,27 @@ it('keeps movement and ADS available while aiming, and sends parry as a press ed
   expect(input.pending?.slot).toBe(0)
 })
 
+it('sends a single boost edge for either Shift and suppresses it on packet holds and focus loss', () => {
+  key('ShiftLeft')
+  const wire = validateInput(encodeInput(1, 0, {
+    movement: input.sample(), aim: input.sampleAim(), combat: input.sampleCombat(),
+  }, true, 4))!
+  expect(decodeInput(wire).movement).toMatchObject({ boost: true, boostPressed: true })
+  expect(decodeInput(wire, true).movement).toMatchObject({ boost: true, boostPressed: false })
+  key('ShiftRight')
+  key('ShiftLeft', false)
+  expect(input.sample()).toMatchObject({ boost: true, boostPressed: false })
+  key('ShiftRight', false)
+  key('ShiftRight')
+  expect(input.sample()).toMatchObject({ boost: true, boostPressed: true })
+  key('ShiftRight', false)
+  key('ShiftRight')
+  key('ShiftRight', false)
+  expect(input.sample()).toMatchObject({ boost: false, boostPressed: true })
+  input.clear()
+  expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })
+})
+
 it('samples Q as both a melee press and a hold', () => {
   key('KeyQ')
   expect(input.sampleCombat()).toMatchObject({ melee: true, meleePressed: true, parryPressed: false })

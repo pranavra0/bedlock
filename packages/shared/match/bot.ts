@@ -52,6 +52,7 @@ export interface BotBrain {
   aimError: number
   pitchError: number
   boostUntil: number
+  boostHeld?: boolean
   topology?: number
   plannedAt: number
   revision: number
@@ -111,6 +112,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     bot.route = []
     bot.supply = bot.objective = undefined
     bot.plannedAt = bot.boostUntil = 0
+    bot.boostHeld = false
     bot.lastPosition = undefined
     bot.heavyUntil = bot.parryAt = 0
     bot.seenWindup = undefined
@@ -210,8 +212,10 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   }
   const heavy = !parry && tick < bot.heavyUntil
   const rebound = m.rocket.plunge > 0 && Boolean(enemy) && m.rocket.fuel > bot.skill.fuel
+  const boostPressed = boosting && !bot.boostHeld
+  bot.boostHeld = boosting
   return {
-    movement: { wish, facing: facingOf(yaw), boost: boosting, jump: false, jumpHeld: rebound, crouch: false },
+    movement: { wish, facing: facingOf(yaw), boost: boosting, boostPressed, jump: false, jumpHeld: rebound, crouch: false },
     aim: { yaw, pitch, ads: Boolean(shootSupply || canFight && distance > 8), shoulder: 1 },
     combat: { fire: fire && !melee && !parry && !(move && move.ability === 'rift'), reload: weapon.ammo === 0 || !fire && !canFight && weapon.ammo < 4,
       melee: heavy, meleePressed: melee, parryPressed: parry,

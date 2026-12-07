@@ -36,10 +36,11 @@ const button = {
   switchWeapon: 1 << 9, dropWeapon: 1 << 10, parryPressed: 1 << 11,
   replaceAbility: 1 << 12, abilitySlot: 1 << 13, crouch: 1 << 16, grappleHeld: 1 << 17, grappleReleased: 1 << 18,
   fireHeld: 1 << 19, chargePressed: 1 << 20, slamPressed: 1 << 21, overdrivePressed: 1 << 22, grapplePressed: 1 << 23,
+  boostPressed: 1 << 24,
 }
 const abilitySlotShift = 14
 const abilitySlotMask = 0b11
-const maxButtons = (1 << 24) - 1
+const maxButtons = (1 << 25) - 1
 
 export function encodeInput(sequence: number, viewTick: number, input: ArenaInput, active: boolean, revision: number): InputCommand {
   const { movement, combat, aim } = input
@@ -48,7 +49,7 @@ export function encodeInput(sequence: number, viewTick: number, input: ArenaInpu
     buttons = button.active
     const flags = { ...movement, ...combat, ads: aim.ads }
     for (const key of ['jump', 'jumpHeld', 'ads', 'fire', 'reload', 'melee', 'meleePressed',
-      'boost', 'crouch', 'switchWeapon', 'dropWeapon', 'parryPressed', 'replaceAbility', 'grapplePressed', 'grappleHeld', 'grappleReleased', 'fireHeld', 'chargePressed', 'slamPressed', 'overdrivePressed'] as const) {
+      'boost', 'boostPressed', 'crouch', 'switchWeapon', 'dropWeapon', 'parryPressed', 'replaceAbility', 'grapplePressed', 'grappleHeld', 'grappleReleased', 'fireHeld', 'chargePressed', 'slamPressed', 'overdrivePressed'] as const) {
       if (flags[key]) buttons |= button[key]
     }
     if (isAbilitySlot(combat.abilitySlot)) buttons |= button.abilitySlot | (combat.abilitySlot << abilitySlotShift)
@@ -93,7 +94,7 @@ export function decodeInput(command: InputCommand, hold = false): ArenaInput & {
     movement: {
       wish: active ? vec(command.moveX, 0, command.moveZ) : vec(),
       facing: facingOf(command.yaw), jump: edge(button.jump), jumpHeld: pressed(button.jumpHeld),
-      crouch: pressed(button.crouch), boost: pressed(button.boost),
+      crouch: pressed(button.crouch), boost: pressed(button.boost), boostPressed: edge(button.boostPressed),
     },
     combat: {
       fire: edge(button.fire), actionSequence: active ? command.sequence : undefined, fireHeld: pressed(button.fireHeld), chargePressed: edge(button.chargePressed),

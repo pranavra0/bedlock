@@ -209,7 +209,7 @@ export class GameAudio {
         } else if (event.action === 'slam') this.play('sword', point, listener, facing, 0.35, 0.57)
         else if (event.action !== 'strike') this.play('boost', point, listener, facing, 0.35, 0.84)
         break
-      case 'rebound': this.play('impact', point, listener, facing, 0.34, 1.24); break
+      case 'rebound': this.play('impact', point, listener, facing, 0.54, 1.24); break
       case 'launch': this.play('boost', point, listener, facing, 0.26, 1.4); break
       case 'hit':
         if (event.melee) this.play('impact', point, listener, facing, 0.62, event.heavy ? 0.72 : 1.15)

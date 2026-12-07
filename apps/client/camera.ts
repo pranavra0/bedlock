@@ -16,7 +16,7 @@ export class FollowCamera {
   private bank = 0
   private boom = 0
 
-  confirmMelee() { this.meleeKick = 4 }
+  confirmMelee(strength = 4) { this.meleeKick = Math.max(this.meleeKick, strength) }
 
   spectate(operator: Pick<OperatorState, 'position' | 'height' | 'aim' | 'role'>, arena: Pilot, elapsed: number, ragdoll?: Vec3) {
     const { position, height, aim } = operator

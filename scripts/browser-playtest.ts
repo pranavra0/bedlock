@@ -1,9 +1,11 @@
 import { resetMovement } from '../packages/shared/movement/motor'
 import { aimPose, facingOf } from '../packages/shared/combat/aim'
+import { impulseBody } from '../packages/shared/combat/spatial'
 import { createMatch, getOperator, operators, type Match } from '../packages/shared/match/world'
 import { environmentDamage } from '../packages/shared/combat/damage'
 import { equipAbility } from '../packages/shared/combat/casting'
 import { parryTuning } from '../packages/shared/combat/recovery'
+import { pilotMovementCancel } from '../packages/content/combat/pilot'
 import { pilotWeapons } from '../packages/content/weapons/pilot'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
@@ -102,12 +104,14 @@ async function until<T>(read: () => T | undefined | false, timeout = 12000): Pro
   throw new Error('Timed out waiting for authoritative state.')
 }
 
-function send(peer: Peer, yaw: number, pitch: number, movement = vec(), fire = false, boost = false, slash = false) {
+function send(peer: Peer, yaw: number, pitch: number, wish = vec(),
+  controls: { fire?: boolean; boostPressed?: boolean; jump?: boolean; slash?: boolean; parry?: boolean } = {}) {
   if (!peer.snapshot) return
+  const { fire = false, boostPressed = false, jump = false, slash = false, parry = false } = controls
   peer.room.send('input', encodeInput(++peer.sequence, peer.snapshot.tick - 5, {
     aim: { yaw, pitch, shoulder: 1, ads: fire },
-    movement: { facing: facingOf(yaw), wish: movement, boost, jump: false, crouch: false },
-    combat: { fire, melee: false, meleePressed: slash, reload: false },
+    movement: { facing: facingOf(yaw), wish, boost: boostPressed, boostPressed, jump, jumpHeld: jump, crouch: false },
+    combat: { fire, melee: false, meleePressed: slash, parryPressed: parry, reload: false },
   }, true, peer.snapshot.self.life.revision))
 }
 
@@ -432,13 +436,61 @@ try {
   const attackerPilot = getOperator(testRound, attacker.room.sessionId)!
   const attackerHealth = attackerPilot.vitals.value
   attackerPilot.vitals.value = attackerPilot.vitals.max * 0.75
-  send(attacker, parryTarget.aim.yaw, 0, vec(), false, false, true)
+  send(attacker, parryTarget.aim.yaw, 0, vec(), { slash: true })
   await until(() => [...attacker.received.values()].some(snapshot => snapshot.events.some(({ event }) =>
     event.type === 'parry' && event.source === browserId && event.attacker === attacker.room.sessionId)))
   const launch = await until(() => [...attacker.received.values()].find(({ self, tick }) =>
     self.defense.recovery.resistUntil > tick && self.defense.recovery.reboundUntil !== undefined))
   assert.ok(Math.abs(launch.self.defense.recovery.impulseUsed - parryTuning.lightLaunch * 1.15) < 1e-8)
   attackerPilot.vitals.value = attackerHealth
+  // Keep the launched peer on the apron for the later supply-capsule check.
+  placeAt(attackerPilot.id, vec(0, 0.018, 26))
+
+  const defender = peers[1]
+  const striker = peers[2]
+  placeAt(defender.room.sessionId, vec(10, 0.018, 34))
+  placeAt(striker.room.sessionId, vec(10, 0.018, 36.15))
+  send(defender, Math.PI, 0, vec(), { parry: true })
+  await until(() => defender.snapshot?.operators.some(actor => actor.id === defender.room.sessionId && actor.guarding))
+  let confirmedAt = -1
+  const stopWatching = defender.room.onMessage<MatchSnapshot>('snapshot', frame => {
+    const cancel = frame.self.defense.movementCommitment?.cancel
+    if (confirmedAt >= 0 || !cancel || cancel.consumed) return
+    confirmedAt = cancel.grantedAt
+    send(defender, Math.PI, 0, vec(), { boostPressed: true })
+  })
+  send(striker, 0, 0, vec(), { slash: true })
+  const cancelled = await until(() => [...defender.received.values()].find(frame =>
+    frame.self.defense.movementCommitment?.cancel?.consumed)).finally(stopWatching)
+  const cancelPilot = getOperator(testRound, defender.room.sessionId)!
+  assert.ok(cancelled.self.movement.rocket.fuel <= cancelPilot.movement.tuning.rocket.capacity * (1 - pilotMovementCancel.jetFuelFraction))
+  assert.ok(cancelled.self.defense.guard.attackAt > cancelled.tick)
+  const boostEvent = cancelled.events.find(({ owner, event }) => owner === defender.room.sessionId && event.type === 'boost')
+  assert.ok(boostEvent)
+  console.log(`Parry-to-jet confirmed at ${rtt} ms RTT in ${boostEvent.tick - confirmedAt} simulation ticks.`)
+
+  const reboundPeer = peers[3]
+  const reboundPilot = getOperator(testRound, reboundPeer.room.sessionId)!
+  // The west face of the east perimeter wall is about 15 launch ticks away.
+  const pressOffset = Math.max(0, 12 - Math.round(rtt * 0.06))
+  placeAt(reboundPilot.id, vec(50.55, 1.8, 9))
+  const launchedAt = reboundPilot.world.tick
+  const launchCause = { kind: 'actor', source: striker.room.sessionId } as const
+  impulseBody(reboundPilot.world, reboundPilot.id, { vector: vec(20), strong: true, cause: launchCause })
+  const { resistUntil, reboundUntil } = reboundPilot.defense.recovery
+  impulseBody(reboundPilot.world, reboundPilot.id, { vector: vec(1), strong: true, cause: launchCause })
+  assert.equal(reboundPilot.defense.recovery.reboundUntil, reboundUntil)
+  assert.equal(reboundPilot.defense.recovery.resistUntil, resistUntil)
+  let jumpSent = false
+  const stopRebound = reboundPeer.room.onMessage<MatchSnapshot>('snapshot', frame => {
+    if (jumpSent || frame.tick < launchedAt + pressOffset) return
+    jumpSent = true
+    send(reboundPeer, -Math.PI / 2, 0, vec(), { jump: true })
+  })
+  const rebound = await until(() => [...reboundPeer.received.values()].flatMap(frame => frame.events).find(
+    ({ owner, event, tick }) => owner === reboundPilot.id && event.type === 'rebound' && tick > launchedAt)).finally(stopRebound)
+  assert.equal(reboundPilot.defense.recovery.reboundUntil, undefined)
+  console.log(`Timed jump rebounded from the perimeter wall ${rebound.tick - launchedAt} ticks after launch at ${rtt} ms RTT.`)
 
   drive = setInterval(() => {
     for (const [index, peer] of peers.entries()) {
@@ -472,14 +524,19 @@ try {
   const supply = await until(() => supplier.snapshot?.ffa.supplies.find(item => item.height === 0))
   const shooter = supplier.room.sessionId
   placeAt(shooter, plus(supply.position, vec(0, 0.02, 3.5)))
-  placeAt(browserId, plus(supply.position, vec(0, 0.02, 5.2)))
+  // Keep the browser player clear of the shooter's third-person aim ray.
+  placeAt(browserId, plus(supply.position, vec(5.2, 0.02)))
   const point = plus(supply.position, vec(0, 0.66))
   const shoot = setInterval(() => {
     const direction = directionFor(shooter, point)
-    send(supplier, Math.atan2(-direction.x, -direction.z), Math.asin(direction.y), vec(), true)
+    send(supplier, Math.atan2(-direction.x, -direction.z), Math.asin(direction.y), vec(), { fire: true })
   }, 20)
   await capture(page, 'supply-capsule')
-  const broken = await until(() => Boolean(supplier.snapshot?.ffa.pickups.length) && supplier.snapshot).finally(() => clearInterval(shoot))
+  const broken = await until(() => {
+    const frame = supplier.snapshot
+    if (frame && !frame.ffa.supplies.some(item => item.id === supply.id)
+      && frame.ffa.pickups.some(item => item.kind === 'chip')) return frame
+  }).finally(() => clearInterval(shoot))
   const chip = broken.ffa.pickups.find(item => item.kind === 'chip')!
   const duplicate = await until(() => peers[1].received.get(broken.tick))
   assert.deepEqual(broken.ffa, duplicate.ffa)

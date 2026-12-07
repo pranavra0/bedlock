@@ -9,6 +9,7 @@ import {
   up,
   down,
   type MovementMode,
+  type WallReboundPolicy,
   rayTerrain,
   syncCollider,
   clearWallContact,
@@ -25,7 +26,19 @@ export interface MovementInput {
   jumpHeld?: boolean
   crouch: boolean
   boost?: boolean
+  boostPressed?: boolean
   pitch?: number
+}
+
+export function canSpendFuel(motor: MovementMotor, amount: number) {
+  return motor.rocket.fuel + 1e-8 >= amount
+}
+
+export function spendFuel(motor: MovementMotor, amount: number) {
+  if (!canSpendFuel(motor, amount)) return false
+  motor.rocket.fuel = Math.max(0, motor.rocket.fuel - amount)
+  motor.rocket.refuelIn = motor.tuning.rocket.refuelDelay
+  return true
 }
 
 export function swordBrake(motor: MovementMotor) {
@@ -34,8 +47,9 @@ export function swordBrake(motor: MovementMotor) {
   motor.velocity = scale(motor.velocity, motor.tuning.rocket.swordBrake)
 }
 
-export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?: Vec3, thrustScale = 1, steering = 1, externalImpulse?: Vec3, allowWallRebound = false,
-  options?: { airJump?: { lift: number; push: number }; acceleration?: number; plungeAffected?: boolean }) {
+export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?: Vec3, thrustScale = 1, steering = 1, externalImpulse?: Vec3, rebound?: WallReboundPolicy,
+  options?: { airJump?: { lift: number; push: number }; acceleration?: number; plungeAffected?: boolean;
+    boostBlocked?: boolean; boostCancel?: { surcharge: number; burstSpeed: number; commit: () => void } }) {
   input = validatedInput(input)
   const tuning = motor.tuning.rocket
   const rocket = motor.rocket
@@ -71,8 +85,10 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
 
   if (!input.boost) rocket.depleted = false
   const fuelPerTick = tuning.consumption * TICK
-  rocket.boosting = Boolean(input.boost && thrustScale > 0 && !motor.sliding && !rocket.depleted && !diving && rocket.recovery === 0
-    && rocket.fuel + 1e-8 >= fuelPerTick)
+  const boostCancel = options?.boostCancel
+  rocket.boosting = Boolean((boostCancel || input.boost && !options?.boostBlocked)
+    && thrustScale > 0 && !motor.sliding && !rocket.depleted && !diving && rocket.recovery === 0
+    && spendFuel(motor, fuelPerTick + (boostCancel?.surcharge ?? 0)))
   rocket.direction = vec()
   const hasWish = length(input.wish) > 0
   const steer = hasWish ? input.wish : input.facing
@@ -80,9 +96,11 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
   const pitch = input.pitch ?? 0
   const ridingRamp = motor.grounded && hasWish && tangent.y > 0.08 && pitch < 0.45
   if (rocket.boosting) {
-    rocket.fuel = Math.max(0, rocket.fuel - fuelPerTick)
-    rocket.depleted = rocket.fuel + 1e-8 < fuelPerTick
-    rocket.refuelIn = tuning.refuelDelay
+    if (boostCancel) {
+      boostCancel.commit()
+      lunge = undefined
+    }
+    rocket.depleted = !canSpendFuel(motor, fuelPerTick)
     if (!motor.grounded) steerBoostInAir(motor, flat(steer), tuning.airTurnRate * thrustScale)
     const lift = hasWish ? 0.46 : 0.78
     const climb = tuning.aimedFlight
@@ -97,7 +115,10 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     const ceiling = tuning.aimedFlight && direction.y > 0 ? Math.max(0, 1 - Math.max(0, motor.position.y - 49) / 24) : 1
     const thrust = scale(plus(scale(horizontal, diveDrive), vec(0, direction.y * (ridingRamp ? diveDrive : ceiling))),
       (ridingRamp ? tuning.rampAcceleration : tuning.acceleration) * TICK * thrustScale)
-    const applied = ridingRamp ? reject(thrust, motor.surfaceNormal) : thrust
+    const combined = boostCancel
+      ? plus(thrust, scale(vec(horizontal.x, direction.y * ceiling, horizontal.z), boostCancel.burstSpeed))
+      : thrust
+    const applied = ridingRamp ? reject(combined, motor.surfaceNormal) : combined
     rocket.direction = unit(applied)
     motor.velocity = plus(motor.velocity, applied)
     if (motor.grounded && !ridingRamp && motor.velocity.y > 0.08) {
@@ -123,7 +144,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     if (!motor.grounded) motor.velocity = plus(motor.velocity, vec(0, -motor.tuning.gravity * TICK))
     capSpeed(motor, tuning.maxSpeed)
     const travel = scale(motor.velocity, TICK)
-    slideAgainstTerrain(motor, lunge ? plus(travel, lunge) : travel, motor.grounded, motor.grounded || motor.velocity.y <= 0, allowWallRebound)
+    slideAgainstTerrain(motor, lunge ? plus(travel, lunge) : travel, motor.grounded, motor.grounded || motor.velocity.y <= 0, rebound)
     capSpeed(motor, tuning.maxSpeed)
   }
   motor.sliding = canSlide && !rocket.boosting && shouldSlide(motor)

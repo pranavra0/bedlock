@@ -11,7 +11,7 @@ import { destroyOwned, grappleControl, loadout, operatorMotor, practiceMotor, sw
 import { clearSpatial } from './spatial'
 import { clearEffects, tether } from './effects'
 import { type PilotCombatState, freshArsenal } from './pilot'
-import { type GuardState, type RecoveryState, freshGuard, freshRecovery } from './recovery'
+import { type GuardState, type MovementCommitment, type RecoveryState, freshGuard, freshRecovery } from './recovery'
 import { type AbilityState, freshAbilities } from './abilities'
 import { installTitanActions, restoreActions } from './operator-actions'
 import { mechMovement } from '../movement/mech'
@@ -21,13 +21,13 @@ export interface PilotOptions {
   id?: string
   spawnYaw?: number
   spawnPitch?: number
-  experimentalCombat?: boolean
   defensiveStarter?: boolean
   seed?: number
   pilotTuning?: typeof pilotMovement
 }
 
 export interface SwordSwing {
+  actionId?: number
   start: number
   direction: Vec3
   struck: string[]
@@ -70,6 +70,8 @@ export interface Defense {
   guard: GuardState
   recovery: RecoveryState
   attackLockUntil: number
+  movementCommitment?: MovementCommitment
+  movementActionSequence?: number
 }
 
 export interface Pilot {
@@ -78,7 +80,6 @@ export interface Pilot {
   readonly world: CombatWorld
   readonly movement: MovementMotor
   readonly vitals: Vitals
-  readonly experimentalCombat?: boolean
   readonly spawn: { position: Vec3; yaw: number; pitch: number }
   readonly weaponSeed: number
   readonly look: LookState
@@ -97,7 +98,7 @@ export function createPilot(world: CombatWorld, position: Vec3, options: PilotOp
   const movement = createMotor(world.terrain, position, options.pilotTuning ?? pilotMovement)
   stepMovement(movement, { wish: vec(), facing: facingOf(yaw), jump: false, crouch: false })
   return {
-    kind: 'pilot', id, world, experimentalCombat: options.experimentalCombat, movement, spawn: { position, yaw, pitch },
+    kind: 'pilot', id, world, movement, spawn: { position, yaw, pitch },
     vitals: createVitals(),
     weaponSeed: seed, role: 'pilot',
     abilities: freshAbilities(options.defensiveStarter),
@@ -122,6 +123,7 @@ export function clearAbilityEffects(entity: Pilot) {
   restoreActions(entity)
   entity.abilities.rejection = undefined
   cancelPlunge(entity.movement)
+  clearMovementActions(entity)
   Object.assign(entity.defense, freshDefense())
 }
 
@@ -153,6 +155,7 @@ export function setRole(entity: Pilot, role: 'pilot' | 'mech') {
     entities.remove(id, swordControl)
     entities.remove(id, weaponControl)
     clearBufferedInput(entity)
+    clearMovementActions(entity)
     entity.defense.recovery = freshRecovery()
     installTitanActions(entity)
   } else {
@@ -177,11 +180,17 @@ export function clearBufferedInput(entity: Pilot) {
   entity.swordControl.swordSwing = undefined
 }
 
-export function interruptSword({ swordControl }: Pilot) {
+function clearMovementActions({ defense }: Pilot) {
+  delete defense.movementCommitment
+  delete defense.movementActionSequence
+}
+
+export function interruptSword({ swordControl, defense }: Pilot) {
   if (swordControl.meleeSince) swordControl.meleeConsumed = true
   if (swordControl.meleeSince || swordControl.swordSwing) swordControl.meleeBufferedUntil = 0
   swordControl.meleeSince = 0
   swordControl.swordSwing = undefined
+  if (defense.movementCommitment?.kind === 'sword') delete defense.movementCommitment
 }
 
 export function respawn(entity: Pilot) {

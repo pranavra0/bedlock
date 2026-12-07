@@ -389,6 +389,7 @@ function applyKnockdown(entity: Pilot, cause: ImpulseCause) {
   const duration = grounded ? knockdown.groundDuration : knockdown.duration
   const accepted = beginRecovery(entity.defense.recovery, entity.world.tick, duration, launchTuning.resistance + resistance * 1.7)
   if (accepted) {
+    delete entity.defense.movementCommitment
     releaseGrapple(entity)
     const { entities } = entity.world
     if (entities.get(entity.id, directionalCharge) || entities.get(entity.id, landingAttack)) {

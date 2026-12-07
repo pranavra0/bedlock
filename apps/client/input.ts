@@ -36,6 +36,7 @@ export class Input {
   private readonly keys = new Set<string>()
   private readonly edges = new Set<string>()
   private jump = false
+  private boostPressed = false
   private fireHeld = false
   parryCode = defaultParryCode
   cancelCode = defaultCancelCode
@@ -106,6 +107,8 @@ export class Input {
       if (movementKeys.has(event.code) || shortcutKeys.has(event.code)) event.preventDefault()
       if (event.repeat) return
       if (event.code === grappleCode) this.beforeAbility()
+      if ((event.code === 'ShiftLeft' || event.code === 'ShiftRight')
+        && !this.keys.has('ShiftLeft') && !this.keys.has('ShiftRight')) this.boostPressed = true
       if (isControl(event.code) && !this.keys.has('ControlLeft') && !this.keys.has('ControlRight')) this.edges.add('Slam')
       this.keys.add(event.code)
       this.edges.add(event.code)
@@ -215,9 +218,10 @@ export class Input {
       jump: this.jump,
       jumpHeld: this.keys.has('Space'),
       boost: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
+      boostPressed: this.boostPressed,
       crouch: this.keys.has('ControlLeft') || this.keys.has('ControlRight'),
     }
-    this.jump = false
+    this.jump = this.boostPressed = false
     return input
   }
 
@@ -226,7 +230,7 @@ export class Input {
   clear() {
     this.clearGrapple()
     this.keys.clear()
-    this.jump = false
+    this.jump = this.boostPressed = false
     this.fireHeld = this.aiming = false
     this.edges.clear()
     this.abilityEdges.length = 0
