@@ -1,6 +1,6 @@
 import { emitCombat, abilityCue } from './events'
 import { displacementDistance, type MovementMotor, impulseMovement } from '../movement/motor'
-import { stepMovement, swordBrake } from '../movement/locomotion'
+import { stepMovement } from '../movement/locomotion'
 import { plungeLanding, cancelPlunge } from '../movement/plunge'
 import { meteorPlan } from './meteor'
 import { enemyCombat } from './practice'
@@ -10,8 +10,7 @@ import { isDead, ticks, combatTuning as t } from './rules'
 import { type Pilot, respawn } from './combatant'
 import type { ArenaInput, CombatInput } from './combat-input'
 import { fallDeathY, TICK } from '../movement/tuning'
-import { prepareParry, prepareSword, resolvePilotCombat } from './weapons'
-import { swordTuning } from '../../content/weapons/pilot'
+import { prepareParry, prepareSword, resolvePilotCombat, swordLunge } from './weapons'
 import { scale, unit, flat, length, plus, vec, type Vec3, minus } from '../movement/math'
 import { cut } from '../physics/stage'
 import { propulsionScale, recovering } from './reaction'
@@ -45,7 +44,8 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const mode = m.mode
   const movement = { ...input.movement, facing: facingOf(entity.look.aim.yaw), pitch: entity.look.aim.pitch }
   const strike = entity.world.entities.get(entity.id, sweepingStrike)
-  if (entity.world.entities.get(entity.id, swordControl)) {
+  const sword = entity.world.entities.get(entity.id, swordControl)
+  if (sword) {
     if (combat.parryPressed) prepareParry(entity)
     if (!strike) prepareSword(entity, combat)
   }
@@ -64,12 +64,8 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const launched = recovering(entity)
   const extra = !launched && jump && jump.remaining > 0 && movement.jump && !m.grounded && m.coyoteTime <= TICK
     && !m.rocket.plunge && m.rocket.recovery <= TICK && !charge?.active?.direction
-  const swing = entity.swordControl.swordSwing
-  if (swing && !swing.heavy && entity.world.tick === swing.start) swordBrake(m)
-  let lunge = swing && entity.world.tick >= swing.start
-    && entity.world.tick - swing.start < (swing.heavy ? swordTuning.heavyLungeTicks : swordTuning.lungeTicks)
-    ? scale(swing.heavy && !grounded ? swing.direction : unit(flat(swing.direction)), (swing.heavy ? swordTuning.heavyLunge : swordTuning.lunge)
-      * (grounded || swing.heavy ? 1 : 0.72)) : strikeLunge(entity)
+  const swing = sword?.swordSwing
+  let lunge = (swing && swordLunge(swing, m, entity.world.tick)) ?? strikeLunge(entity)
   const dash = dashOf(entity)
   if (dash) {
     const steer = length(movement.wish) ? movement.wish : dash.direction

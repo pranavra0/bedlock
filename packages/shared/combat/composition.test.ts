@@ -3,8 +3,9 @@ import { afterEach, beforeAll, expect, it } from 'vitest'
 import { pilotAbilities } from '../../content/abilities/pilot'
 import { launchTuning } from '../../content/combat/pilot'
 import type { FlightDefinition } from '../../content/weapons/projectiles'
-import { launcherFlight } from '../../content/weapons/pilot'
-import { unit, vec, type Vec3 } from '../movement/math'
+import { launcherFlight, swordMomentum, swordTuning } from '../../content/weapons/pilot'
+import { length, plus, unit, vec, type Vec3 } from '../movement/math'
+import { resetMovement } from '../movement/motor'
 import { TICK } from '../movement/tuning'
 import { type StageBox } from '../physics/stage'
 import { contactSphere, health, lifetime, motion, ownership, transform } from './components'
@@ -56,6 +57,59 @@ function cast(pilot: ReturnType<typeof spawnPilot>, ability: Exclude<keyof typeo
   stepPilot(pilot, { ...idle, aim: { ...idle.aim, pitch }, combat: { ...idle.combat, abilitySlot: pilot.abilities.slots.indexOf(ability) } })
   expect(pilot.abilities.rejection).toBeUndefined()
 }
+
+it.each([false, true])('uses one sword sample across prop and pilot contacts (heavy: %s)', heavy => {
+  const world = arena()
+  const pilot = spawnPilot(world, vec(0, 10), { id: 'attacker' })
+  const victim = spawnPilot(world, vec(10, 10), { id: 'victim' })
+  const windup = { ...idle, combat: { ...idle.combat, melee: heavy } }
+  stepPilot(pilot, { ...windup, combat: { ...windup.combat, meleePressed: true } })
+  for (let i = 1; i < ticks(heavy ? swordTuning.heavyWindup : swordTuning.lightWindup); i++) stepPilot(pilot, windup)
+
+  const prop = testBody(world, 'test prop', plus(chestPoint(pilot.movement), vec(0, 0, -2)), 2)
+  const propVitals = createVitals()
+  addPropHurtbox(world, 'test prop', [{ center: vec(), shape: sphereShape(0.25) }], propVitals)
+  pilot.movement.velocity = vec(0, 0, -14)
+  stepPilot(pilot, windup)
+  const damage = heavy ? swordTuning.heavyDamage : swordTuning.damage
+  const { impulseBonus } = heavy ? swordMomentum.heavy : swordMomentum.light
+  const push = (heavy ? swordTuning.heavyPush : swordTuning.lightPush) * (1 + 0.5 * impulseBonus)
+  expect(propVitals.value).toBe(100 - damage)
+  expect(length(prop.velocity)).toBeCloseTo(push / 2)
+
+  pilot.movement.velocity = vec()
+  resetMovement(victim.movement, plus(pilot.movement.position, vec(0, 0, -2)))
+  stepPilot(pilot, idle)
+  expect(pilot.swordControl.swordSwing?.momentum).toBeCloseTo(0.5)
+  expect(propVitals.value).toBe(100 - damage)
+  expect(victim.vitals.value).toBe(100 - damage)
+  expect(length(victim.movement.velocity)).toBeCloseTo(push * (1 + 0.6 * damage / 100) / victim.movement.tuning.mass)
+  expect(victim.defense.recovery.until > world.tick).toBe(heavy)
+})
+
+it('keeps a capped heavy lunge clipped by cover and keeps the blade inside its authored reach', () => {
+  const cover: StageBox = { center: vec(0, 11, -1.2), size: vec(4, 8, 0.1), tone: 'wall' }
+  for (const blocked of [true, false]) {
+    const world = arena(undefined, blocked ? [cover] : [])
+    const pilot = spawnPilot(world, vec(0, 10))
+    const hold = { ...idle, combat: { ...idle.combat, melee: true } }
+    stepPilot(pilot, { ...hold, combat: { ...hold.combat, meleePressed: true } })
+    for (let i = 1; i < ticks(swordTuning.heavyWindup); i++) stepPilot(pilot, hold)
+    const speed = swordMomentum.fullBonusSpeed
+    const lunge = swordTuning.heavyLunge * (1 + swordMomentum.heavy.lungeBonus)
+    const propDistance = blocked ? 2 : speed * TICK + lunge + swordTuning.heavyReach + 0.62
+    const position = plus(chestPoint(pilot.movement), vec(0, 0, -propDistance))
+    const prop = testBody(world, 'test prop', position)
+    const vitals = createVitals()
+    addPropHurtbox(world, 'test prop', [{ center: vec(), shape: sphereShape(0.2) }], vitals)
+    pilot.movement.velocity = vec(0, 0, -speed)
+    stepPilot(pilot, hold)
+    expect(pilot.swordControl.swordSwing?.momentum).toBe(1)
+    if (blocked) expect(pilot.movement.position.z - pilot.movement.tuning.radius).toBeGreaterThan(-1.15)
+    expect(vitals.value).toBe(100)
+    expect(prop.velocity).toEqual(vec())
+  }
+})
 
 it('guides a component-authored flight past an early decoy and replays one confirmed hit', () => {
   const live = arena()

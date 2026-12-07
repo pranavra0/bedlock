@@ -82,6 +82,16 @@ Compared with `c40dda3`, all 480 practice ticks matched. The 720-tick match trac
 
 The eight-pilot browser fixture checks the actual server response to a parry at 120 ms simulated RTT. The scripted attacker starts at 75% health and receives a 1.15× impulse with an independent rebound deadline in its snapshot.
 
+## Pilot sword momentum
+
+At the first active tick, the sword samples velocity along its locked lunge direction before light-sword braking, propulsion, and tether or field force. The sample uses the horizontal heading for light swings and grounded heavy swings. An airborne heavy uses the full locked direction within its existing pitch limit. Contact aim assist can adjust the sweep but does not affect this sample.
+
+The provisional profile in `packages/content/weapons/pilot.ts` maps 4 to 24 units/s of forward approach to a bonus fraction from zero to one. At full bonus, light gains 25% lunge displacement and 35% outgoing impulse. Heavy gains 40% displacement and 50% impulse. The motor clips the extra displacement against terrain. Damage, sweep reach, timing and weak/strong impulse flags retain their existing values. The character adapter applies the defender's post-damage health multiplier to the resulting impulse.
+
+Snapshots carry the fraction in the swing after activation. Replay uses the captured value for all later lunges and contacts. A legacy snapshot restored after activation defaults to zero for that swing. Titan Strike uses its own profile.
+
+Compared 480 practice ticks and 720 seeded match ticks with `af05334`. With bonuses disabled and the new field removed from the comparison, every state and ordered event matched. With tuning active, the two practice swings sampled zero and only the snapshot field differed. The seeded match first diverged at tick 311. The local heavy captured 0.5202 and added roughly 0.094 units of intended lunge that tick. The new position changed terrain contact and subsequent footsteps, landings and bot movement. Damage, launch and death events, ranking, candidate selection, the Titan outcome, terrain fractures and the physical entity stream matched.
+
 ## Snapshots and replay
 
 `combat-snapshot.ts` stores local character component values and movement state. `entity-snapshot.ts` stores a single stream of physical entity rows, including remote fields, pads, reflective surfaces, ballistic state, contact cooldowns, timers, and attribution. Match snapshots carry that stream alongside operator poses, progression, terrain state, and ordered events. Pickup and supply views are match projections.
