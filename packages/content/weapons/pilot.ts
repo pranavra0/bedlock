@@ -23,7 +23,12 @@ export const launcherFlight = {
     cue: 'launcher', lift: 0.42, impulseFalloff: true },
 } satisfies FlightDefinition
 
+export const permanentWeapon = 'pistol'
+
 export const pilotWeapons = {
+  // Provisional handling and ballistics use the starting rifle baseline.
+  [permanentWeapon]: { name: 'Pistol', damage: 7, rate: 4, magazine: 12, reload: 1.4, price: 0,
+    spread: 0.013, recoil: 0.008, range: 100, falloff: 35, pellets: 1, delivery: 'hitscan' },
   rifle: { name: 'Rifle', damage: 9, rate: 8, magazine: 24, reload: 1.6, price: 0,
     spread: 0.013, recoil: 0.008, range: 100, falloff: 35, pellets: 1, delivery: 'hitscan' },
   smg: { name: 'SMG', damage: 6, rate: 12, magazine: 32, reload: 1.5, price: 120,
@@ -37,7 +42,8 @@ export const pilotWeapons = {
 } satisfies Record<string, WeaponDefinition>
 
 export type PilotWeapon = keyof typeof pilotWeapons
-export type SecondaryWeapon = Exclude<PilotWeapon, 'rifle'>
+export const secondaryWeapons = ['smg', 'shotgun', 'precision', 'launcher'] as const satisfies readonly Exclude<PilotWeapon, typeof permanentWeapon>[]
+export type SecondaryWeapon = typeof secondaryWeapons[number]
 export const swordTuning = {
   damage: 30, reach: 2.7, sweepRadius: 0.34, halfArc: 0.94, active: 0.115, buffer: 0.18,
   lunge: 0.17, lungeTicks: 4, repeat: 0.55, lightWindup: 0.10, heavyCue: 0.20, heavyWindup: 0.45,
@@ -45,7 +51,5 @@ export const swordTuning = {
   lightPush: 4, heavyPush: 14,
 }
 
-export const secondaryWeapons = (Object.keys(pilotWeapons) as PilotWeapon[])
-  .filter((weapon): weapon is SecondaryWeapon => weapon !== 'rifle')
 export const isSecondaryWeapon = (weapon: unknown): weapon is SecondaryWeapon =>
   secondaryWeapons.some(candidate => candidate === weapon)

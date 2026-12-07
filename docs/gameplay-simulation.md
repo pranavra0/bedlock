@@ -40,6 +40,12 @@ For a free-moving prop, create an ID and call `addBody(world, id, { position }, 
 
 For a new mechanic, add the smallest component that describes its data, install it from the factory or activation plan, and consume it in the appropriate phase. Use one reusable effect with configuration for cover, eligibility, strength, timing, and collision. Keep event cues and asset selection at the presentation boundary.
 
+## Pilot weapons
+
+Fresh pilots and respawned pilots receive a full Pistol magazine through `freshArsenal()`. The permanent primary deals 7 base damage, fires every 15 ticks, holds 12 rounds and reloads in 84 ticks with unlimited reserves. Hitscan retains muzzle clearance, deterministic spread, headshots, distance falloff and server rewind. A grounded slide preserves loaded rounds and cancels a tactical reload. An empty magazine must finish reloading before it can fire again.
+
+The pistol provisionally uses the former starting rifle's 100-unit range, 35-unit falloff start, 0.013 base spread and 0.008 recoil. The client uses a compact version of the rifle model and the existing rifle shot cue. The practice drone still fires its rifle. The shop, supply pool and practice secondary picker use an explicit allowlist of SMG, Shotgun, Precision rifle and Rocket launcher. Titan continues to omit the pilot weapon-control component.
+
 ## Snapshots and replay
 
 `combat-snapshot.ts` stores local character component values and movement state. `entity-snapshot.ts` stores a single stream of physical entity rows, including remote fields, pads, reflective surfaces, ballistic state, contact cooldowns, timers, and attribution. Match snapshots carry that stream alongside operator poses, progression, terrain state, and ordered events. Pickup and supply views are match projections.
@@ -52,6 +58,12 @@ Use `composition.test.ts` for examples of test-only bodies, cross-owner interact
 
 The pre-migration branch at `83d245f` already failed both checked-in hashes. The migration was compared with a fresh recording from that commit. Across 480 practice ticks and 720 match ticks, the compared movement, health, ordered events, ranking, supplies, progression, and fracture state matched. The revised hashes cover the grouped character state and physical entity stream. Separate scenarios cover the new emergent interactions. The same-face wall jump test now exercises both the current repeat-enabled profile and a profile that blocks repeated jumps. The Rift regression checks that a grounded tangent sweep clears the floor skin and still stops at cover.
 
+
+## Starting pistol trace comparison
+
+Compared 480 practice ticks and 720 seeded match ticks with `9cfe760`. As a control, restoring rifle stats and normalizing the pistol ID to `rifle` reproduced every recorded state and ordered event byte for byte. With pistol tuning active, the first practice hit dropped from 9 damage to 7, and the pilot's opening shots moved from ticks 1, 9 and 17 to ticks 1, 16 and 31. The four practice drone rifle shots stayed at their original ticks. Fewer pistol shots advanced the shared spread sequence fewer times before switching, so the first rocket still fired at tick 84 and detonated at tick 105 instead of 106. That shifted the rocket's self-impulse and subsequent movement.
+
+The seeded match recorded 84 pistol shots in place of 159 rifle shots. The FFA ranking first differed at tick 415 and the candidate changed from `bot-2` to `bot-3`. Selection, Titan activation and the end of elimination still occurred at ticks 420, 450 and 660. Fracture state and the physical entity stream matched throughout the match.
 
 ## Titan trace comparison
 

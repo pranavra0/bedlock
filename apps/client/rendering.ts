@@ -7,7 +7,7 @@ import {
   DynamicDrawUsage, IcosahedronGeometry, InstancedMesh, LoopOnce, MathUtils, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Vector3,
   type AnimationAction, type Object3D, type Scene, type SkinnedMesh,
 } from 'three'
-import { swordTuning, type PilotWeapon } from '../../packages/content/weapons/pilot'
+import { permanentWeapon, swordTuning, type PilotWeapon } from '../../packages/content/weapons/pilot'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import type { Vec3 } from '../../packages/shared/movement/math'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
@@ -434,7 +434,7 @@ export class Runner {
     this.trail = new BladeTrail(scene)
     if (showBoostClouds) this.boostTrail = new BoostCloudTrail(scene)
     scene.add(this.shadow, this.body)
-    this.setWeapon('rifle')
+    this.setWeapon(permanentWeapon)
   }
 
   setWeapon(id: PilotWeapon) {

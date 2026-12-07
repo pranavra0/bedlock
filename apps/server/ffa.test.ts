@@ -12,6 +12,7 @@ import { disposeMatch, joinMatch, leaveMatch, startSolo, stepMatch, createMatch 
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
 import { queueInput, queuePurchase } from '../../packages/shared/match/commands'
 import { setReady } from '../../packages/shared/match/round'
+import { supplyStates } from '../../packages/shared/match/loot'
 import { abilityRemaining, equipAbility } from '../../packages/shared/combat/casting'
 import { environmentDamage } from '../../packages/shared/combat/damage'
 import { equipSecondary, setSecondary } from '../../packages/shared/combat/weapons'
@@ -83,7 +84,7 @@ function openSupply(session: TestMatch) {
   resetMovement(attacker.movement, plus(ground, vec(0, 0.018, 3)))
   const victim = session.arena('b')
   resetMovement(victim.movement, vec(40, 0.018, 40))
-  for (let index = 0; index < 35; index++) {
+  for (let index = 0; index < 76 && supplyStates(session).some(item => item.id === supply.id); index++) {
     const { origin } = aimPose(attacker.look.aimRig, attacker.movement, attacker.movement.position, attacker.look.aim, attacker.look.recoil)
     session.act('a', { fire: true }, unit(minus(plus(ground, vec(0, 0.65)), origin)))
     stepMatch(session)
@@ -239,6 +240,7 @@ it('uses death stipends, capped streak and bounty rewards, and validates shop re
     expect(aView.ffa).toEqual(bView.ffa)
     if (kill === 1) {
       const request = { id: 1, revision: b.life.revision, weapon: 'smg' }
+      expect(queuePurchase(session, 'b', { ...request, weapon: 'pistol' })).toBe(false)
       expect(queuePurchase(session, 'b', { ...request, weapon: 'rifle' })).toBe(false)
       expect(queuePurchase(session, 'b', { ...request, revision: b.life.revision - 1 })).toBe(false)
       expect(queuePurchase(session, 'b', request)).toBe(true)
@@ -273,6 +275,7 @@ it('handles deliberate weapon drops, rejects stale input and preserves an occupi
   const dropped = session.self().ffa.pickups[0]
   expect(dropped).toMatchObject({ kind: 'weapon', weapon: 'smg' })
   expect(a.weaponControl.arsenal.secondary).toBeUndefined()
+  expect(a.weaponControl.arsenal.primary.weapon).toBe('pistol')
   expect(b.weaponControl.arsenal.secondary?.weapon).toBe('shotgun')
   setSecondary(b)
   resetMovement(b.movement, dropped.position)
@@ -284,10 +287,12 @@ it('handles deliberate weapon drops, rejects stale input and preserves an occupi
     combat: { fire: true, reload: false, melee: false, meleePressed: false },
     aim: a.look.aim,
   }, true, revision)
+  a.weaponControl.arsenal.primary.ammo = 1
   environmentDamage(a, 'fall', 100)
   expect(queueInput(session, 'a', stale)).toBe(false)
   session.advance(5)
   expect(a.life.revision).toBeGreaterThan(revision)
+  expect(session.self().self.weaponControl.arsenal.primary).toMatchObject({ weapon: 'pistol', ammo: 12 })
   expect(queueInput(session, 'a', stale)).toBe(false)
   expect(queueInput(session, 'a', { ...stale, revision: a.life.revision })).toBe(true)
 })
@@ -306,7 +311,7 @@ it('selects the chip leader even while dead, clears combat, and starts a fresh r
   environmentDamage(a, 'fall', 250)
   launchFlight(a, a.movement.position, vec(0, 1), launcherFlight, { kind: 'launcher' })
   const revision = a.life.revision
-  session.advance(41)
+  session.advance(session.endAt - session.tick)
   const selecting = session.self()
   expect(selecting.ffa).toMatchObject({ status: 'transition', candidate: 'a', pickups: [], supplies: [] })
   expect(selecting.entities.filter(row => row.flight?.style.kind === 'launcher')).toHaveLength(0)
