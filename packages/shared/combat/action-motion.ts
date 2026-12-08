@@ -155,7 +155,8 @@ export function resolveCharge({ entity, charge, travel, hits }: NonNullable<Retu
   const bonus = activeModifiers(entity)?.outgoingImpulse ?? 1
   for (const hit of hits) {
     travel.action.struck.push(hit.id)
-    if (hit.target) applyDamage(world, { source: id, target: hit.id, point: hit.point, amount: charge.profile.damage, delivery: 'ability' })
+    if (hit.target) applyDamage(world, { source: id, target: hit.id, point: hit.point, direction: travel.action.direction,
+      amount: charge.profile.damage, delivery: 'ability' })
     if (hit.pushable) queueImpulse(world, hit.id, {
       vector: scale(push, bonus * charge.profile.impulse), strong: true, cause: { kind: 'actor', source: id },
     })

@@ -1,5 +1,6 @@
 import { Color } from 'three'
 import type { Vec3 } from '../../packages/shared/movement/math'
+import { impactFeedback, type ConfirmationKind, type ImpactKind } from './impact-feedback'
 
 export const celestial = {
   core: new Color('#FFFFFF'),
@@ -31,6 +32,7 @@ export interface SparklePreset {
   contactBias?: number
   surfaceStreaks?: boolean
   contact?: boolean
+  instant?: boolean
 }
 
 const arc = {
@@ -39,6 +41,24 @@ const arc = {
   opening: 0.022, hold: 0.038, orientation: 'upright', companions: 0, streaks: 0, streakLength: 0,
   maxScreen: 0.12,
 } as const
+
+function impactPreset(kind: Exclude<ImpactKind, 'parry'>): SparklePreset {
+  const { color, size, life, reach, sparks } = impactFeedback.contact[kind]
+  return {
+    ...arc, inner: new Color(color), edge: new Color(color).multiplyScalar(0.45),
+    size, duration: life, halo: 0, orientation: 'transverse', opening: 0.01,
+    streaks: sparks, streakLength: reach, priority: 6, minimumPixels: 4, contactBias: 0.12, instant: true,
+  }
+}
+
+function weaponPreset(kind: ConfirmationKind): SparklePreset {
+  const { color, size, priority } = impactFeedback.confirmation[kind]
+  return {
+    ...arc, inner: new Color(color), edge: new Color(color).multiplyScalar(0.55),
+    size: size * (1.35 + priority * 0.3), duration: 0.095 + priority * 0.011,
+    halo: 0, priority: 3 + priority, opening: 0.01, contactBias: 0.06, instant: true,
+  }
+}
 
 export const sparklePresets: SparklePresets = {
   arcLaunch: { ...arc, size: 0.99, duration: 0.15, orientation: 'direction', streaks: 3, streakLength: 1.1, priority: 4 },
@@ -51,10 +71,20 @@ export const sparklePresets: SparklePresets = {
   arcTerrain: { ...arc, size: 1.04, duration: 0.148, inner: celestial.cyan, streaks: 2, streakLength: 0.97,
     orientation: 'direction', priority: 7, minimumPixels: 4, contactBias: 0.055, surfaceStreaks: true },
   parry: { ...arc, core: new Color(0xf3ffff), inner: new Color(0xa5f3e7), edge: new Color(0x318a83),
-    size: 1.05, duration: 0.18, opening: 0.033, companions: 2, priority: 6, minimumPixels: 3 },
+    size: 1.05, duration: 0.15, opening: 0.010, hold: 0.075, orientation: 'transverse',
+    streaks: 3, streakLength: 1.25, priority: 6, minimumPixels: 3, instant: true },
+  light: impactPreset('light'),
+  heavy: impactPreset('heavy'),
+  deflection: impactPreset('deflection'),
+  ability: impactPreset('ability'),
+  titan: impactPreset('titan'),
+  hit: weaponPreset('hit'),
+  critical: weaponPreset('critical'),
+  kill: weaponPreset('kill'),
+  criticalKill: weaponPreset('criticalKill'),
 }
 
-export type SparkleName = 'arcLaunch' | 'arcTurn' | 'arcDirect' | 'arcTerrain' | 'arcWake' | 'arcWakeSmall' | 'parry'
+export type SparkleName = 'arcLaunch' | 'arcTurn' | 'arcDirect' | 'arcTerrain' | 'arcWake' | 'arcWakeSmall' | ImpactKind | ConfirmationKind
 export type SparklePresets = Record<SparkleName, SparklePreset>
 
 export interface SparkleCue {
@@ -65,4 +95,5 @@ export interface SparkleCue {
   direction?: Vec3
   correction?: Vec3
   sizeScale?: number
+  hold?: number
 }

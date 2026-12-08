@@ -279,7 +279,7 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
   if (pierce && contacts) for (const { target, time, contact } of hits) {
     if (time >= interactionLimit) break
     const point = plus(position, scale(direction, time))
-    applyDamage(world, { source, target: target.id, point, amount: pierce.damage, delivery: 'ability',
+    applyDamage(world, { source, target: target.id, point, direction, amount: pierce.damage, delivery: 'ability',
       ...(state.report && { flightId: id }) })
     if (!isDead(target.vitals)) impulseBody(world, target.id, { vector: scale(direction, pierce.push), strong: false, cause })
     if (actor && ability && !state.report) abilityCue(actor, ability, 'impact', point)

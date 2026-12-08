@@ -290,7 +290,7 @@ export function resolveMelee({ entity, swing, origin, contacts, physical }: NonN
     swing.struck.push(target.id)
     const damage = applyDamage(entity.world, { source: entity.id, target: target.id, point,
       amount: swing.heavy ? swordTuning.heavyDamage : swordTuning.damage,
-      delivery: 'melee', heavy: swing.heavy })
+      delivery: 'melee', heavy: swing.heavy, direction: swing.direction })
     if (damage && swing.heavy && !countered && entity.swordControl.swordSwing === swing
       && (target.kind === 'pilot' || target.kind === 'dummy')) grantPursuit(entity, swing.actionId)
     if (isDead(target.vitals)) continue
@@ -312,7 +312,8 @@ export function resolveMelee({ entity, swing, origin, contacts, physical }: NonN
     if (!response) continue
     if (!swing.struck.includes(id)) swing.struck.push(id)
     if (response.lastHitAt === world.tick) continue
-    if (world.entities.get(id, flight)) {
+    const deflection = world.entities.get(id, flight) && { direction: swing.direction, heavy: Boolean(swing.heavy) }
+    if (deflection) {
       const boost = hasFirmware(entity, 'resonance') ? firmware.resonance.speedScale : 1
       if (!deflectFlight(world, id, entity.id, swing.direction, boost)) continue
       if (boost !== 1) emitCombat(entity, { type: 'firmware', perk: 'resonance' })
@@ -321,7 +322,7 @@ export function resolveMelee({ entity, swing, origin, contacts, physical }: NonN
         strong: false, cause: { kind: 'actor', source: entity.id } })
     }
     response.lastHitAt = world.tick
-    emitCombat(entity, { type: 'impact', point })
+    emitCombat(entity, { type: 'impact', point, ...(deflection && { deflection }) })
   }
 }
 
@@ -343,7 +344,8 @@ export function deflectMelee(attacker: Pilot | Dummy, defender: Pilot, origin: V
     vector: scale(direction, heavy ? parryTuning.heavyShove : parryTuning.lightLaunch),
     strong: true, cause: { kind: 'actor', source: defender.id },
   })
-  emitCombat(defender, { type: 'parry', point, source: defender.id, attacker: attacker.id, heavy, direction })
+  emitCombat(defender, { type: 'parry', point, source: defender.id, attacker: attacker.id,
+    attackerRevision: attacker.kind === 'pilot' ? attacker.life.revision : undefined, heavy, direction })
 }
 
 function pilotFire(entity: Pilot, arsenal: PilotCombatState) {
@@ -368,7 +370,7 @@ function pilotFire(entity: Pilot, arsenal: PilotCombatState) {
     const falloff = clamp((distance - weapon.falloff) / (weapon.range - weapon.falloff), 0, 1)
     applyDamage(entity.world, { source: entity.id, target: trace.target.id, delivery: 'weapon',
       amount: weapon.damage * (1 - falloff * 0.55) * (trace.headshot ? 1.35 : 1),
-      headshot: trace.headshot, point: trace.point })
+      headshot: trace.headshot, point: trace.point, direction: unit(minus(trace.point, from)) })
   }
 }
 

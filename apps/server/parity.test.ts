@@ -67,10 +67,10 @@ it('matches the practice range trace', () => {
     }
   } finally { disposeCombatWorld(arena.world) }
   expect(run.checkpoints).toEqual([
-    '5b2a8005e88361756f5dbefd3bb72f8fe41d506547397bd42165d55e7c6e9ac7',
+    'a1e25f9a29abd7c369c36f7f75845a2cfed100e4bdc6bdeead50365abea78018',
     'c62ef724818e7a76ef9e0649668752a2d19294a2af31e8dddcce791927dd02a7',
     '1969da2e376dbabf289e35dc8646a20b4e4e1fa516c842c66382ce30fd4d2caa',
-    '95c7f4c99f9ceeadbc1f7a77cc071b6f3892f056866494948a5c31098e558100',
+    '593742425289753b37b84bff419251f9d5e5f633a13d78398afda84666b64d06',
   ])
 }, 15_000)
 
@@ -92,10 +92,10 @@ it('matches the seeded match trace through the Titan round', () => {
     expect(frame.ffa.status).toBe('finished')
   } finally { disposeMatch(match) }
   expect(run.checkpoints).toEqual([
-    'd28c3a714c5ebd8000c7d3c89027916a44953374b5fdb640ae2c462f53386e73',
-    'c424baf26951b308e7872c1adce4bfd3936f83446f55a71c0a5562c9ef7ebf97',
-    '51588c9670462ef24ef52b5c45cdf25262e72b8f566ba1521cc1235db0ca9f7b',
-    'e26a3f18282f611c89783fb2684ac2c5e19aa0ef328ac4b32f1cdd8eecc32808',
+    '31638c9b5e65586e9918b32a977e7e212400fe0e659ba444e241fbd110c62312',
+    '4f97faf265ae9d493bd6f46d77e5b424dfb82420d6527389be62c0798808ae98',
+    '2ec310525ab0bb403784021bdb4292af7979bfa046a86adf0b7848885ab7fd29',
+    '335dabce9ab4378b55d4c33835ccae76855056c5995958a3d02a19f4fb50fd79',
     '974cab39263a39c726e3e5e06c4735a78bc84c0eaad50e2c8d11685ff4bf9bdd',
     'bc9e3cd400c83051f158a7fe16deb7e6ee663163becc1b821d85d37d94d01aa9',
   ])

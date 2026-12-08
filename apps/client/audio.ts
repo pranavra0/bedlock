@@ -7,6 +7,8 @@ import { dot, length, minus, unit, vec, type Vec3 } from '../../packages/shared/
 import type { EventPhase } from './connection'
 import { explosionPresets, type ExplosionKind } from './explosion-presets'
 import type { TrailPose } from './trail-view'
+import { confirmationKind, impactFeedback, type ConfirmationKind, type Hit } from './impact-feedback'
+import { impactSample, impactSamples, type ImpactSample } from './impact-audio'
 
 const cues = ['rifle', 'smg', 'shotgun', 'precision', 'launcher', 'reload', 'footstep', 'land', 'boost', 'boost-loop',
   'sword', 'impact', 'pickup', 'supply', 'bounty', 'selection'] as const
@@ -77,6 +79,12 @@ export class GameAudio {
   private blastVoices = 0
   private flightNoise?: AudioBuffer
   private readonly hiss = new Map<string, HissVoice>()
+  private readonly impactSounds = new Map<ImpactSample, AudioBuffer>()
+  private pendingConfirmation?: ConfirmationKind
+  private confirmationVoice?: { kind: ConfirmationKind; source: AudioBufferSourceNode; gain: GainNode }
+  private contactVoices = 0
+  private lastContact?: { owner: string; cue: ImpactSample; at: number }
+  private lastConfirmation = -Infinity
 
   resume() {
     if (!this.context) {
@@ -84,7 +92,14 @@ export class GameAudio {
       this.context = context
       this.master = context.createGain()
       this.master.gain.value = this.volume
-      this.master.connect(context.destination)
+      const limiter = context.createDynamicsCompressor()
+      limiter.threshold.value = -8
+      limiter.knee.value = 12
+      limiter.ratio.value = 8
+      this.master.connect(limiter).connect(context.destination)
+      for (const kind of Object.keys(impactSamples) as ImpactSample[]) {
+        this.impactSounds.set(kind, impactSample(context, kind))
+      }
       for (const cue of cues) {
         void fetch(import.meta.env.BASE_URL + 'sfx/' + cue + '.ogg').then(response => response.arrayBuffer())
           .then(data => context.decodeAudioData(data)).then(buffer => this.sounds.set(cue, buffer))
@@ -97,6 +112,75 @@ export class GameAudio {
   setVolume(value: number) {
     this.volume = value
     if (this.master && this.context) this.master.gain.setTargetAtTime(value, this.context.currentTime, 0.05)
+  }
+
+  queueConfirmation(event: Hit) {
+    if (event.melee && !event.killed) return
+    const kind = confirmationKind(event)
+    const pending = this.pendingConfirmation
+    if (!pending || impactFeedback.confirmation[kind].priority > impactFeedback.confirmation[pending].priority) {
+      this.pendingConfirmation = kind
+    }
+  }
+
+  flushConfirmation() {
+    const kind = this.pendingConfirmation
+    this.pendingConfirmation = undefined
+    const context = this.context
+    if (!kind || !context || context.state !== 'running') return
+    const now = context.currentTime
+    const previous = this.confirmationVoice
+    if (kind === 'hit' && now - this.lastConfirmation < impactFeedback.confirmationInterval) return
+    if (previous && impactFeedback.confirmation[kind].priority <= impactFeedback.confirmation[previous.kind].priority) return
+    if (previous) {
+      previous.gain.gain.setTargetAtTime(0, now, 0.008)
+      previous.source.stop(now + 0.026)
+    }
+    const voice = this.confirmationVoice = { kind, ...this.impactVoice(context, kind) }
+    this.lastConfirmation = now
+    voice.gain.connect(this.master!)
+    voice.source.onended = () => {
+      if (this.confirmationVoice === voice) this.confirmationVoice = undefined
+      voice.source.disconnect()
+      voice.gain.disconnect()
+    }
+    voice.source.start()
+  }
+
+  private impactVoice(context: AudioContext, kind: ImpactSample) {
+    const source = context.createBufferSource()
+    const gain = context.createGain()
+    source.buffer = this.impactSounds.get(kind)!
+    source.playbackRate.value = 0.96 + Math.random() * 0.08
+    gain.gain.value = impactSamples[kind].gain
+    source.connect(gain)
+    return { source, gain }
+  }
+
+  private contactSound(cue: ImpactSample, owner: string, point: Vec3, listener: Vec3, facing: Vec3, rate = 1) {
+    const context = this.context
+    if (!context || context.state !== 'running' || this.contactVoices >= 5) return
+    const at = context.currentTime
+    const last = this.lastContact
+    if (last?.owner === owner && last.cue === cue && at - last.at < 0.045) return
+    const offset = minus(point, listener)
+    const distance = length(offset)
+    if (distance > 60) return
+    this.lastContact = { owner, cue, at }
+    const { source, gain } = this.impactVoice(context, cue)
+    const pan = context.createStereoPanner()
+    source.playbackRate.value *= rate
+    gain.gain.value /= 1 + distance * 0.15
+    pan.pan.value = dot(unit(offset), vec(-facing.z, 0, facing.x)) * Math.min(0.95, distance * 0.15)
+    gain.connect(pan).connect(this.master!)
+    this.contactVoices++
+    source.onended = () => {
+      this.contactVoices--
+      source.disconnect()
+      gain.disconnect()
+      pan.disconnect()
+    }
+    source.start()
   }
 
   updateBoost(active: boolean, speed = 0, vertical = 0) {
@@ -184,7 +268,8 @@ export class GameAudio {
     for (const id of this.hiss.keys()) this.stopHiss(id)
   }
 
-  event(event: CombatEvent, listener: Vec3, facing: Vec3, phase?: EventPhase) {
+  event(event: CombatEvent, listener: Vec3, facing: Vec3, phase?: EventPhase,
+    owner = 'source' in event ? event.source : '') {
     if (phase === 'confirmed' && event.type === 'shot') return
     const point = 'point' in event ? event.point : 'from' in event ? event.from : listener
     switch (event.type) {
@@ -200,8 +285,7 @@ export class GameAudio {
         break
       case 'melee': this.play('sword', point, listener, facing, 0.37, event.heavy ? 0.75 : 1.15); break
       case 'parry':
-        this.play('sword', point, listener, facing, 0.7, 1.75)
-        this.play('impact', point, listener, facing, 0.36, 1.42)
+        this.contactSound('parry', owner, point, listener, facing)
         break
       case 'action':
         if (event.action === 'seismic' || event.action === 'overdrive' || event.action === 'charge' && event.phase === 'windup') {
@@ -216,7 +300,7 @@ export class GameAudio {
         break
       case 'launch': this.play('boost', point, listener, facing, 0.26, 1.4); break
       case 'hit':
-        if (event.melee) this.play('impact', point, listener, facing, 0.62, event.heavy ? 0.72 : 1.15)
+        if (event.melee) this.contactSound(event.heavy || event.titan ? 'heavy' : 'light', owner, point, listener, facing, event.titan ? 0.78 : 1)
         break
       case 'footstep': this.play('footstep', point, listener, facing, event.heavy ? 0.34 : 0.13, event.heavy ? 0.58 : 1); break
       case 'land': this.play('land', point, listener, facing, 0.24); break
@@ -231,7 +315,13 @@ export class GameAudio {
         if (event.attack === 'heavy') this.playTones(heavyMeleeTones, point, listener, facing, 0.34)
         else this.play('sword', point, listener, facing, 0.17, 0.68)
         break
-      case 'ability': this.playAbility(event, listener, facing); break
+      case 'impact':
+        if (event.deflection) this.contactSound('deflection', owner, point, listener, facing)
+        break
+      case 'ability':
+        if (event.cue === 'reflect') this.contactSound('deflection', owner, point, listener, facing)
+        else this.playAbility(event, listener, facing)
+        break
       case 'flight':
         if (event.style.kind !== 'ability' || event.style.ability !== 'arcShot') break
         if (event.beat === 'launch') this.playTones(abilityTones.arcShot, point, listener, facing, 0.23, 65, 0.005)
@@ -256,8 +346,6 @@ export class GameAudio {
       volume = 0.14
     } else if (cue === 'charge') {
       tones = [['triangle', 100, 890, event.duration ?? 0.65], ['sine', 146, 1120, 0.48, 0.12]]
-    } else if (cue === 'reflect') {
-      tones = [['triangle', 820, 1660, 0.17], ['sine', 1440, 1220, 0.22, 0.05]]
     } else if (cue === 'impact') {
       if (ability === 'meteor') {
         tones = [['triangle', 130, 38, 0.44], ['square', 190, 62, 0.17]]

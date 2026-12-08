@@ -6,6 +6,7 @@ import { cancelStrike } from './practice-targets'
 import { health, hurtbox, operatorMotor, practiceMotor } from './components'
 import { gainDamageEnergy } from './operator-actions'
 import type { CombatWorld } from './world'
+import { minus, unit } from '../movement/math'
 
 export function environmentDamage(entity: Pilot, source: string, amount: number) {
   applyDamage(entity.world, { source, target: entity.id, amount, delivery: 'environment' })
@@ -18,18 +19,27 @@ export function applyDamage(world: CombatWorld, damage: Damage) {
   const target = hit?.target
   if (!vitals || !hit || !target || isDead(vitals) || !canDamage(world, damage.source, target, damage.delivery === 'environment')) return
   const source = entities.get(damage.source, operatorMotor)
+  const practiceSource = entities.get(damage.source, practiceMotor)
   const victim = entities.get(damage.target, operatorMotor)
+  const attacker = entities.get(damage.source, hurtbox)?.target
   const point = damage.point ?? strikeOrigin(target)
   const amount = damageVitals(vitals, damage.amount, tick)
   if (!amount) return
   gainDamageEnergy(world, damage, amount, vitals.max)
   policy.damaged(damage, amount)
   const killed = isDead(vitals)
-  if (source && source !== victim) {
-    emitCombat(source, { type: 'hit', point, headshot: Boolean(damage.headshot),
-      killed, amount, target: target.id, ...(damage.delivery === 'melee' && { melee: true, heavy: damage.heavy }),
-      ...(damage.flightId && { flightId: damage.flightId }) })
-    if (killed && hit.scoresKill !== false) source.life.kills++
+  if ((source || practiceSource) && damage.source !== damage.target) {
+    const titan = source?.role === 'mech'
+    const direction = damage.direction ?? (attacker && unit(minus(point, strikeOrigin(attacker))))
+    world.events.push({ owner: damage.source, tick, revision: source?.life.revision ?? 0, event: {
+      type: 'hit', point, headshot: Boolean(damage.headshot), killed, amount, target: target.id,
+      targetRevision: victim?.life.revision, delivery: damage.delivery, direction,
+      ...(titan && { titan: true }),
+      ...((titan || damage.delivery === 'ability') && { strength: damage.amount }),
+      ...(damage.delivery === 'melee' && { melee: true, heavy: damage.heavy }),
+      ...(damage.flightId && { flightId: damage.flightId }),
+    } })
+    if (source && killed && hit.scoresKill !== false) source.life.kills++
   }
   if (killed && !victim) {
     const dummy = entities.get(damage.target, practiceMotor)
@@ -37,7 +47,6 @@ export function applyDamage(world: CombatWorld, damage: Damage) {
     policy.killed(target, damage)
   }
   if (!victim) return amount
-  const attacker = entities.get(damage.source, hurtbox)?.target
   emitCombat(victim, { type: 'hurt', from: attacker && attacker !== victim ? strikeOrigin(attacker) : point, amount })
   if (killed) {
     clearBufferedInput(victim)

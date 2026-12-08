@@ -85,7 +85,7 @@ export function resolveSweepingStrike({ entity, origin, swing, profile, contacts
     // A target already caught by this swing's shockwave takes one damage payload.
     if (target && !swing.splashed.includes(contact.id)) {
       applyDamage(world, { source: id, target: contact.id, point, amount: empowered?.damage ?? profile.damage,
-        delivery: 'melee', heavy: swing.empowered })
+        delivery: 'melee', heavy: swing.empowered, direction: swing.direction })
     }
     const away = unit(flat(minus(contact.position, origin)))
     if (contact.pushable) queueImpulse(world, contact.id, {

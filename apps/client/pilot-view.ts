@@ -1,3 +1,4 @@
+import type { ContactPose } from './impact-feedback'
 import type { Scene, Vector3 } from 'three'
 import { swordTuning } from '../../packages/content/weapons/pilot'
 import { directionOf } from '../../packages/shared/combat/aim'
@@ -66,7 +67,7 @@ export class PilotView {
     this.revision = undefined
     this.runner.resetCombatPose()
   }
-  confirmMelee() { this.runner.confirmMelee() }
+  holdContact(duration: number, pose: ContactPose) { this.runner.holdContact(duration, pose) }
   parried() { this.runner.parried() }
   hurt() { this.runner.hurt() }
 

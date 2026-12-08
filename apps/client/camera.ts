@@ -6,18 +6,32 @@ import { flat, length, type Vec3, plus, scale, unit, vec } from '../../packages/
 import type { OperatorState } from '../../packages/shared/match/protocol'
 import type { Input } from './input'
 import type { PilotWeapon } from '../../packages/content/weapons/pilot'
+import { ContactAnchor, ContactHold, impactFeedback } from './impact-feedback'
 
 export class FollowCamera {
   readonly view = new PerspectiveCamera(70, 1, 0.09, 300)
   fov = 70
   private readonly lookAt = new Vector3()
   private readonly cameraForward = new Vector3()
-  private meleeKick = 0
+  private readonly contactHold = new ContactHold()
+  private readonly contactAnchor = new ContactAnchor()
+  private baseFov = this.fov
+  private impactKick = 0
+  private pendingKick = 0
   private dashKick = 0
   private bank = 0
   private boom = 0
 
-  confirmMelee(strength = 4) { this.meleeKick = Math.max(this.meleeKick, strength) }
+  confirmImpact(strength: number, duration: number) {
+    if (this.contactHold.request(duration, 'current')) this.pendingKick = Math.max(this.pendingKick, strength)
+  }
+
+  clearImpact() {
+    this.contactHold.clear()
+    this.contactAnchor.clear()
+    this.pendingKick = this.impactKick = 0
+  }
+
   dash(empowered: boolean) { this.dashKick = empowered ? 8 : 4 }
 
   spectate(operator: Pick<OperatorState, 'position' | 'height' | 'aim' | 'role'>, arena: Pilot, elapsed: number, ragdoll?: Vec3) {
@@ -33,8 +47,9 @@ export class FollowCamera {
     this.fovToward(this.fov, elapsed)
   }
 
-  private fovToward(target: number, elapsed: number) {
-    const next = MathUtils.damp(this.view.fov, target, 10, elapsed)
+  private fovToward(target: number, elapsed: number, impact = 0) {
+    this.baseFov = MathUtils.damp(this.baseFov, target, 10, elapsed)
+    const next = this.baseFov - impact
     if (Math.abs(this.view.fov - next) <= 0.001) return
     this.view.fov = next
     this.view.updateProjectionMatrix()
@@ -42,20 +57,30 @@ export class FollowCamera {
 
   update(position: Vec3, arena: Pilot, input: Input, elapsed: number, weapon?: PilotWeapon) {
     const m = arena.movement
-    this.meleeKick = MathUtils.damp(this.meleeKick, 0, 17, elapsed)
+    const aiming = input.aiming && arena.role !== 'mech'
+    if (aiming) this.clearImpact()
+    const contact = this.contactHold.advance(elapsed)
+    if (contact.sample) {
+      this.impactKick = this.pendingKick
+      this.pendingKick = 0
+    } else if (!contact.held) {
+      this.impactKick = MathUtils.damp(this.impactKick, 0, impactFeedback.recoveryRate, contact.elapsed)
+    }
+    // Hold only the follow origin. Pitch, yaw and collision checks still run every frame.
+    const follow = this.contactAnchor.update(position, contact.held, contact.elapsed, impactFeedback.maxCameraDistance)
     this.dashKick = MathUtils.damp(this.dashKick, 0, 14, elapsed)
     if (arena.role === 'mech') {
       const facing = facingOf(input.yaw)
-      const anchor = plus(position, vec(0, m.height * 0.78, 0))
+      const anchor = plus(follow, vec(0, m.height * 0.78, 0))
       const direction = unit(vec(-facing.x + Math.cos(input.yaw) * 0.12, 0.18, -facing.z - Math.sin(input.yaw) * 0.12))
       const available = cameraDistance(arena.movement, anchor, direction, 11.5)
       this.view.position.copy(plus(anchor, scale(direction, available)))
       const aim = directionOf(input.yaw, input.pitch)
       this.view.lookAt(this.lookAt.copy(this.view.position).add(this.cameraForward.copy(aim)))
-      this.fovToward(this.fov + Math.min(9, length(m.velocity) * 0.18) + this.meleeKick, elapsed)
+      this.fovToward(this.fov + Math.min(9, length(m.velocity) * 0.18), elapsed, this.impactKick)
       return aim
     }
-    const aim = aimPose(arena.look.aimRig, m, position, input.sampleAim(), arena.look.recoil)
+    const aim = aimPose(arena.look.aimRig, m, follow, input.sampleAim(), arena.look.recoil)
     this.cameraForward.set(aim.direction.x, aim.direction.y, aim.direction.z)
     const closer = cameraDistance(arena.movement, aim.origin, this.cameraForward, 0.55 * (1 - arena.look.aimRig.ads))
     const ads = arena.look.aimRig.ads
@@ -71,8 +96,8 @@ export class FollowCamera {
     this.view.rotateZ(this.bank)
     const boost = rush * 13
     const aimedFov = weapon === 'precision' ? 22 : 52
-    this.fovToward(this.fov + (boost + this.meleeKick) * (1 - ads) + this.dashKick * (1 - ads * 0.75)
-      + (aimedFov - this.fov) * ads, elapsed)
+    this.fovToward(this.fov + boost * (1 - ads) + this.dashKick * (1 - ads * 0.75)
+      + (aimedFov - this.fov) * ads, elapsed, this.impactKick * (1 - ads))
     return aim.direction
   }
 }

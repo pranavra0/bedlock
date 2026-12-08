@@ -164,6 +164,8 @@ class Glint {
   edge!: Color
   born = -Infinity
   duration = 0
+  hold?: number
+  pending = false
   size = 0
   aspect = 0
   rotation = 0
@@ -209,7 +211,7 @@ export class SparkleView {
     const duration = preset.duration * (wake ? 0.86 + 0.28 * random() : 1)
     const rotation = (wake ? 0.31 : 0.095) * (random() * 2 - 1) + (preset.orientation === 'transverse' ? Math.PI / 2 : 0)
     const glintHeading = preset.orientation === 'upright' ? undefined : cue.direction
-    this.add(preset, this.origin, eye, now, duration, size, preset.aspect, rotation, preset.priority, false, preset.edge, glintHeading)
+    this.add(preset, this.origin, eye, now, duration, size, preset.aspect, rotation, preset.priority, false, preset.edge, glintHeading, undefined, cue.hold)
     if (reduced || wake) return
 
     this.tangent.copy(cue.direction ?? { x: 1, y: 0, z: 0 }).normalize()
@@ -258,7 +260,7 @@ export class SparkleView {
   }
 
   private add(preset: SparklePreset, point: Vector3, eye: Vec3, born: number, duration: number, size: number,
-    aspect: number, rotation: number, priority: number, secondary: boolean, edge: Color, direction?: Vec3, drift?: Vec3) {
+    aspect: number, rotation: number, priority: number, secondary: boolean, edge: Color, direction?: Vec3, drift?: Vec3, hold?: number) {
     let weakest = Infinity
     let slot = this.pool[0]
     for (const item of this.pool) {
@@ -283,6 +285,8 @@ export class SparkleView {
     slot.edge = edge
     slot.born = born
     slot.duration = duration
+    slot.hold = hold
+    slot.pending = Boolean(preset.instant && !secondary)
     slot.size = size
     slot.aspect = aspect
     slot.rotation = rotation
@@ -293,16 +297,20 @@ export class SparkleView {
   update(now: number, camera: PerspectiveCamera, height: number, reduced: boolean) {
     this.batch.begin(camera, height)
     for (const glint of this.pool) {
+      if (glint.pending) {
+        glint.born = now
+        glint.pending = false
+      }
       const age = now - glint.born
       if (age < 0 || age >= glint.duration || reduced && glint.secondary) continue
       const { preset, secondary } = glint
       const opening = secondary ? 0.018 : preset.opening
-      const hold = secondary ? 0.042 : preset.hold
+      const hold = secondary ? 0.042 : glint.hold ?? preset.hold
       const close = Math.max(0, (age - hold) / (glint.duration - hold))
       const contact = preset.contact && !secondary
       const compact = contact && age < 0.02
       const ramp = Math.min(1, Math.max(0, (age - (contact ? 0.02 : 0)) / (opening - (contact ? 0.02 : 0))))
-      const snap = (contact ? 0.16 : 0.28) + (contact ? 0.84 : 0.72) * (1 - (1 - ramp) ** 2)
+      const snap = preset.instant && !secondary ? 1 : (contact ? 0.16 : 0.28) + (contact ? 0.84 : 0.72) * (1 - (1 - ramp) ** 2)
       const opacity = (reduced ? 0.71 : 1) * (1 - close ** 1.8)
       const primary = glint.size * snap * (1 - close * (secondary ? 0.62 : 0.40))
       const width = (compact ? 0.85 : glint.aspect) * (1 - close ** 0.73 * 0.96)
@@ -316,7 +324,10 @@ export class SparkleView {
   }
 
   clear() {
-    for (const glint of this.pool) glint.born = -Infinity
+    for (const glint of this.pool) {
+      glint.born = -Infinity
+      glint.pending = false
+    }
     this.batch.clear()
   }
 }

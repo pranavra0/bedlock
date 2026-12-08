@@ -1,3 +1,4 @@
+import type { ContactPose } from './impact-feedback'
 import { practiceMotor } from '../../packages/shared/combat/components'
 import { dummyBehavior, type Dummy } from '../../packages/shared/combat/practice-targets'
 import { isDead, seconds } from '../../packages/shared/combat/rules'
@@ -191,6 +192,10 @@ class DummyView {
     if (event.type === 'hit' && event.target === this.target.id) this.runner.hurt()
   }
 
+  holdContact(id: string, duration: number, pose: ContactPose) {
+    if (this.target.id === id) this.runner.holdContact(duration, pose)
+  }
+
   update(rotation: Quaternion, blend: number, tick: number, elapsed: number, player: Vec3) {
     const target = this.target
     const windup = target.strikeAt > tick
@@ -252,6 +257,10 @@ export class CombatView {
     for (const pulse of this.pulses) pulse.hide()
   }
 
+  holdContact(id: string, duration: number, pose: ContactPose) {
+    if (this.training) for (const target of this.targets) target.holdContact(id, duration, pose)
+  }
+
   event(event: CombatEvent, phase?: EventPhase, shotOrigin?: Vec3) {
     if (this.training) for (const target of this.targets) target.event(event)
     switch (event.type) {
@@ -267,19 +276,8 @@ export class CombatView {
       case 'melee':
         if (!event.heavy) this.pulse().slash(event.from, event.to)
         else {
-          this.pulse().line(event.from, event.to, 0xffad62, 0.15, 0.21, 0.85)
-          this.pulse().hitStar(plus(event.to, vec(0, 0.24)), 0xf2b878, 1.55, 0.24)
+          this.pulse().line(event.from, event.to, 0xffad62, 0.075, 0.13, 0.65)
         }
-        break
-      case 'hit':
-        if (event.melee) {
-          this.pulse().hitStar(event.point, 0xe69c4f, event.heavy ? 1.35 : 0.68, event.heavy ? 0.31 : 0.18)
-          if (event.heavy) this.pulse().wave(event.point, 1.15, 0xffe5b1, 0.24)
-        } else if (!event.flightId) this.pulse().flash(event.point, event.headshot ? 0xffbf64 : 0xc7fff6, event.killed ? 0.28 : 0.14, 0.16)
-        break
-      case 'parry':
-        this.pulse().line(event.point, plus(event.point, scale(event.direction, 2.3)), 0xe8ffff, 0.08, 0.19)
-        this.pulse().wave(event.point, 2.6, 0xb9faff, 0.24)
         break
       case 'rebound':
         this.pulse().hitStar(event.point, 0xbbf5ff, 1.25, 0.22)
@@ -334,9 +332,6 @@ export class CombatView {
     }
     if (cue === 'charge') {
       this.pulse().hitStar(point, color, 0.87, 0.25)
-    } else if (cue === 'reflect' && to) {
-      this.pulse().hitStar(point, 0xf4fff0, 1.38, 0.28)
-      this.pulse().line(point, to, color, 0.085, 0.22)
     } else if (cue === 'bounce' && to) {
       this.pulse().hitStar(point, color, 0.95, 0.22)
       this.pulse().line(point, to, color, 0.06, 0.16)

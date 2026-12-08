@@ -661,6 +661,8 @@ it('bats a rocket into its original shooter while preserving its flight identity
   expect(world.entities.get(id, ownership)).toEqual({ origin: shooter.id, lifecycle: shooter.id, credit: striker.id })
   expect(world.entities.get(id, lifetime)?.until).toBe(expires)
   expect(world.entities.get(id, flight)).toMatchObject({ reflections: 1, direction: forward, discontinuity: { index: 1 } })
+  expect(world.events).toContainEqual(expect.objectContaining({ owner: striker.id,
+    event: expect.objectContaining({ type: 'impact', deflection: { direction: forward, heavy: false } }) }))
   const replay = arena({ prediction: true })
   restoreCombatEntities(replay, snapshotCombatEntities(world), striker.id)
   expect(replay.entities.get(id, swordResponse)?.lastHitAt).toBe(world.tick)
@@ -668,7 +670,8 @@ it('bats a rocket into its original shooter while preserving its flight identity
   for (let i = 0; i < 20; i++) stepPilot(striker, idle)
   expect(shooter.vitals.value).toBe(45)
   expect(world.events).toContainEqual(expect.objectContaining({ owner: striker.id,
-    event: expect.objectContaining({ type: 'hit', target: shooter.id, amount: 55 }) }))
+    event: expect.objectContaining({ type: 'hit', target: shooter.id, targetRevision: shooter.life.revision,
+      delivery: 'weapon', amount: 55 }) }))
 })
 
 it.each(['launcher', 'dodgeball', 'arcShot', 'rail'] as const)('selects sword response from %s flight capabilities', kind => {
@@ -706,7 +709,9 @@ it('clips a sword against cover and gives one simultaneous redirection to an unf
   const turns = [{ pilot: b, input: { ...idle, aim: { ...idle.aim, yaw: Math.PI } } }, { pilot: a, input: idle }]
   stepCombat(world, turns)
   expect(free.velocity).toEqual(vec(0, 0, 6))
-  expect(world.events.filter(({ event }) => event.type === 'impact')).toMatchObject([{ owner: 'b' }])
+  const impacts = world.events.filter(({ event }) => event.type === 'impact')
+  expect(impacts).toMatchObject([{ owner: 'b' }])
+  expect(impacts[0].event).not.toHaveProperty('deflection')
   stepCombat(world, turns)
   expect(free.velocity).toEqual(vec(0, 0, 6))
 })

@@ -59,7 +59,7 @@ function buildSnapshots(match: Match, ffa: FfaState, roster: ReturnType<typeof o
     if (player.brain) continue
     snapshots.set(id, {
       tick: match.tick, ack: player.ack, self: detach ? snapshotPilot(player) : pilotSnapshotView(player), operators: actors,
-      entities, fractures, events: events.filter(({ owner, event }) => owner === id || event.type !== 'hurt' && event.type !== 'hit'),
+      entities, fractures, events: events.filter(({ owner, event }) => owner === id || event.type !== 'hurt'),
       ffa: id === match.candidate && !isDead(player.vitals) && match.survivorReveal
         ? { ...ffa, survivorReveal: match.survivorReveal.filter(marker => roster.some(actor => actor.id === marker.id && !isDead(actor.vitals))) }
         : ffa,

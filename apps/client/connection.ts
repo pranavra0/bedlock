@@ -59,7 +59,7 @@ interface InterpolationFrame extends Pick<MatchSnapshot, 'tick' | 'operators'> {
 interface Handlers {
   ready(arena: Pilot): void
   snapshot(snapshot: PresentedMatch, snapped: boolean, correctedFlights: readonly string[]): void
-  event(event: CombatEvent, phase: EventPhase, owner: string, tick: number): void
+  event(event: CombatEvent, phase: EventPhase, owner: string, tick: number, revision: number): void
   closed(): void
 }
 
@@ -73,6 +73,11 @@ function predicts(event: CombatEvent) {
   if (event.type === 'flight') return event.beat === 'launch' || event.beat === 'turn'
   return predictedEvents.has(event.type)
     && !(event.type === 'area' && event.authoritative)
+}
+
+function involvesLocalContact(event: CombatEvent, id: string) {
+  return event.type === 'parry' && event.attacker === id
+    || event.type === 'hit' && event.target === id && (event.melee || event.delivery === 'ability' || event.titan)
 }
 
 function actionCue({ owner, revision, tick, event }: CombatEventRecord) {
@@ -269,10 +274,10 @@ export class MatchConnection {
     while (this.remoteEvents.length && this.remoteEvents[0].tick <= this.viewTick) {
       const { owner, revision, event, tick } = this.remoteEvents.shift()!
       // An impact already in the world can outlive its owner's pose revision.
-      const worldImpact = event.type === 'area' && event.authoritative || event.type === 'death' && event.mech
+      const worldImpact = event.type === 'hit' || event.type === 'area' && event.authoritative || event.type === 'death' && event.mech
       if ((event.type === 'flight' || currentIds.get(owner) === revision || worldImpact && currentIds.has(owner))
         && !(this.isSolo && this.speed > 4)) {
-        this.handlers.event(event, 'remote', owner, tick)
+        this.handlers.event(event, 'remote', owner, tick, revision)
       }
     }
     if (now - this.lastPingAt >= 2000) {
@@ -388,12 +393,15 @@ export class MatchConnection {
     this.handlers.snapshot(presentation, snapped, correctedFlights)
     for (const entry of snapshot.events) {
       if (entry.owner !== this.id) {
-        this.remoteEvents.push(entry)
+        // The local body already uses the confirmed state for this contact.
+        if (involvesLocalContact(entry.event, this.id)) {
+          this.handlers.event(entry.event, 'remote', entry.owner, entry.tick, entry.revision)
+        } else this.remoteEvents.push(entry)
         continue
       }
       const key = actionCue(entry)
       if (key ? !this.predictedCues.delete(key) : entry.event.type === 'shot' || entry.event.type === 'flight' || !predicts(entry.event)) {
-        this.handlers.event(entry.event, 'confirmed', entry.owner, entry.tick)
+        this.handlers.event(entry.event, 'confirmed', entry.owner, entry.tick, entry.revision)
       }
     }
     for (const [key, cueTick] of this.predictedCues) if (cueTick < tick - 120) this.predictedCues.delete(key)
@@ -410,7 +418,7 @@ export class MatchConnection {
         if (this.predictedCues.has(key)) continue
         this.predictedCues.set(key, entry.tick)
       }
-      this.handlers.event(entry.event, 'predicted', this.id, entry.tick)
+      this.handlers.event(entry.event, 'predicted', this.id, entry.tick, entry.revision)
     }
   }
 }

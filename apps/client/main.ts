@@ -54,6 +54,7 @@ import { PilotView } from './pilot-view'
 import { RagdollWorld } from './character/ragdoll-world'
 import { OpponentViews } from './opponent-view'
 import { knockdownCandidate, MatchConnection, type EventPhase, type PresentedMatch } from './connection'
+import { contactFor, impactFeedback, type ContactPose } from './impact-feedback'
 import { botTable, cardChoices, DeathShop, element, Hud, practiceBuildControls, showDeathStatus, showPauseBuild, text } from './ui'
 import { persistControls } from './developer-ui'
 import { Menu } from './menu'
@@ -393,13 +394,18 @@ async function start() {
     explosions.emit(cue, spectating?.position ?? arena.movement.position, key)
   }
 
-  function handleEvent(event: CombatEvent, now: number, phase?: EventPhase, owner?: string, tick = arena.world.tick) {
-    if (!arcShots.event(event, `${tick}/${owner ?? arena.id}/${event.type}`, now * 0.001, reducedMotion.matches, camera.view.position)) return false
-    const own = phase !== 'remote'
-    const sourceIsSelf = 'source' in event && (event.source === owner || event.source === 'player')
+  function sameLife(id: string, expected?: number) {
+    return expected === undefined
+      || expected === (id === arena.id ? arena.life.revision : connection?.operators.find(actor => actor.id === id)?.revision)
+  }
+
+  function handleEvent(event: CombatEvent, now: number, phase: EventPhase | undefined, owner: string, tick: number, revision: number) {
+    if (!arcShots.event(event, `${tick}/${owner}/${event.type}`, now * 0.001, reducedMotion.matches, camera.view.position)) return false
+    const own = owner === arena.id
+    const sourceIsSelf = 'source' in event && event.source === arena.id
     if (phase !== 'predicted' || event.type === 'ability') {
       const cue = combatExplosion(event)
-      if (cue) presentExplosion(cue, `${tick}/${owner ?? arena.id}`)
+      if (cue) presentExplosion(cue, `${tick}/${owner}`)
     }
     if (event.type === 'ability') abilityView.event(arena, event)
     if (own && sourceIsSelf && 'source' in event) event = { ...event, source: 'player' }
@@ -411,33 +417,50 @@ async function start() {
       previous.copy(arena.movement.position)
       current.copy(previous)
       ownView.resetPose()
+      camera.clearImpact()
     }
     if (own && sourceIsSelf && (phase !== 'confirmed' || event.type === 'melee')) ownView.attack(event, arena.role)
     if (own && event.type === 'dash') {
       ownView.attack(event, arena.role)
       if (input.locked && !spectating && !reducedMotion.matches) camera.dash(event.empowered)
     }
-    if (own && phase !== 'predicted' && event.type === 'hit' && event.melee) {
-      const heavy = event.heavy || arena.role === 'mech'
-      if (heavy) ownView.confirmMelee()
-      if (input.locked && !spectating && (!input.aiming || arena.role === 'mech') && !reducedMotion.matches) {
-        camera.confirmMelee(heavy ? 4 : 1.5)
-      }
-    }
     if (own && event.type === 'hurt') ownView.hurt()
     if (event.type === 'parry') {
-      if (event.attacker === arena.id) ownView.parried()
-      else opponents.parried(event.attacker)
+      if (sameLife(event.attacker, event.attackerRevision)) {
+        if (event.attacker === arena.id) ownView.parried()
+        else opponents.parried(event.attacker)
+      }
     }
-    if (phase === 'remote' && owner) opponents.event(owner, event)
+    if (phase === 'remote') opponents.event(owner, event)
+    const contact = phase === 'predicted' ? undefined : contactFor(event)
+    if (contact) {
+      const hold = (id: string, pose: ContactPose) => {
+        if (id === arena.id) ownView.holdContact(contact.duration, pose)
+        else {
+          opponents.holdContact(id, contact.duration, pose)
+          effects.holdContact(id, contact.duration, pose)
+        }
+      }
+      if (!connection || sameLife(owner, revision)) hold(owner, contact.pose)
+      const localVictim = contact.target === arena.id && sameLife(arena.id, contact.targetRevision)
+      if (contact.target && sameLife(contact.target, contact.targetRevision)) hold(contact.target, 'reaction')
+      if (!reducedMotion.matches && (own && sameLife(owner, revision) || localVictim)
+        && input.locked && !spectating && (!input.aiming || arena.role === 'mech')) {
+        camera.confirmImpact(impactFeedback.camera[contact.kind] * (localVictim ? 0.65 : 1), contact.duration)
+      }
+    }
     const shotOrigin = event.type === 'shot'
       ? own && sourceIsSelf ? ownView.shotOrigin(new Vector3())
         : phase === 'remote' ? opponents.shotOrigin(event.source, new Vector3()) : undefined
       : undefined
+    if (phase !== 'predicted') {
+      arcShots.impact(event, contact, `${tick}/${owner}/${event.type}`, now * 0.001, reducedMotion.matches, camera.view.position)
+    }
     effects.event(event, phase, shotOrigin)
-    if (own) hud.event(event, input.facing(), now)
+    if (own) hud.event(event, input.facing(), now, reducedMotion.matches)
     audio.event(event, spectating?.position ?? arena.movement.position,
-      spectating ? facingOf(spectating.aim.yaw) : input.facing(), phase)
+      spectating ? facingOf(spectating.aim.yaw) : input.facing(), phase, owner)
+    if (own && phase !== 'predicted' && event.type === 'hit') audio.queueConfirmation(event)
     return true
   }
 
@@ -470,6 +493,7 @@ async function start() {
     skipElapsed = true
     rangeWorld.events.length = 0
     ownView.resetPose()
+    camera.clearImpact()
     effects.setArena(next, next === range)
     abilityView.clear()
     clearArcShots()
@@ -564,6 +588,7 @@ async function start() {
       input.yaw = arena.look.aim.yaw
       input.pitch = arena.look.aim.pitch
       ownView.resetPose()
+      camera.clearImpact()
       abilityView.clear()
       clearArcShots()
       explosions.clear()
@@ -618,8 +643,8 @@ async function start() {
       if (connection && !connection.isSolo) ready.focus()
     },
     snapshot: receive,
-    event(event, phase, owner, tick) {
-      const played = handleEvent(event, capture ? captureNow : performance.now(), phase, owner, tick)
+    event(event, phase, owner, tick, revision) {
+      const played = handleEvent(event, capture ? captureNow : performance.now(), phase, owner, tick, revision)
       if (played && capture && (phase !== 'predicted' || event.type === 'ability' || event.type === 'melee' || event.type === 'flight' || event.type === 'dash')) captureEvents.push(event)
     },
     closed() { exit(true) },
@@ -720,7 +745,7 @@ async function start() {
     abilityView.clear()
     clearArcShots()
     explosions.clear()
-    for (const { event, tick } of rangeWorld.events.splice(0)) handleEvent(event, performance.now(), undefined, undefined, tick)
+    for (const { event, tick, owner, revision } of rangeWorld.events.splice(0)) handleEvent(event, performance.now(), undefined, owner, tick, revision)
     hud.update()
   }
   reset.onclick = resetRange
@@ -950,10 +975,11 @@ async function start() {
       else stepPilot(arena, command)
       current.copy(arena.movement.position)
       if (arena.abilities.warps !== warps || length(minus(current, previous)) > 2) previous.copy(current)
-      for (const { event, tick } of rangeWorld.events.splice(0)) handleEvent(event, now, undefined, undefined, tick)
+      for (const { event, tick, owner, revision } of rangeWorld.events.splice(0)) handleEvent(event, now, undefined, owner, tick, revision)
       benchmark?.endTick(tickStart)
     }, connection?.speed) : 1
     connection?.flushSolo()
+    audio.flushConfirmation()
     if (capture || benchmark) simulationMs = performance.now() - simStart
     const load = arena.world.salvage?.pose
     ragdollWorld.step(elapsed, arena.world.fractures, load)

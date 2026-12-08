@@ -415,6 +415,9 @@ kbd {
 #hit-marker span:nth-child(4) { left: 7px; top: 9px; rotate: 45deg; }
 #hit-marker.critical { color: #ffcc70; }
 #hit-marker.kill { color: #ff836e; }
+#hit-marker.criticalKill { color: #ffd17b; filter: drop-shadow(0 0 3px #ff774e); }
+#hit-marker.critical span, #hit-marker.criticalKill span { width: 10px; height: 2px; }
+#hit-marker.kill span { height: 2.5px; }
 #hit-damage { position: absolute; bottom: 12px; left: 23px; font: 700 12px var(--ui); text-shadow: 0 1px 4px #262d2f; }
 .respawn, .scoreboard {
   position: absolute;

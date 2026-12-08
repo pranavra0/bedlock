@@ -1,3 +1,4 @@
+import type { ContactPose } from './impact-feedback'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import { CircleGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry, type Quaternion, type Scene, type Vector3 } from 'three'
 import type { Vec3 } from '../../packages/shared/movement/math'
@@ -31,10 +32,11 @@ class OpponentView {
 
   event(event: CombatEvent) {
     this.pilot.attack(event, this.role)
-    if (event.type === 'impact') this.pilot.hurt()
+    if (event.type === 'impact' && !event.deflection) this.pilot.hurt()
   }
 
   parried() { this.pilot.parried() }
+  holdContact(duration: number, pose: ContactPose) { this.pilot.holdContact(duration, pose) }
 
   grappleOrigin(target: Vector3) { return this.pilot.grappleOrigin(target) }
   shotOrigin(target: Vector3) { return this.pilot.shotOrigin(target) }
@@ -70,6 +72,7 @@ export class OpponentViews {
   }
 
   parried(id: string) { this.players.get(id)?.parried() }
+  holdContact(id: string, duration: number, pose: ContactPose) { this.players.get(id)?.holdContact(duration, pose) }
 
   grappleOrigin(id: string, target: Vector3) { return this.players.get(id)?.grappleOrigin(target) }
   shotOrigin(id: string, target: Vector3) { return this.players.get(id)?.shotOrigin(target) }

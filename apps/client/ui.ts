@@ -21,6 +21,7 @@ import { ffaRules, type BotReport, type FfaState, type Loot, type Rank } from '.
 import { dot, flat, length, minus, plus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import type { OperatorState } from '../../packages/shared/match/protocol'
 import { pilotName, pilots } from './pilots'
+import { confirmationKind, impactFeedback, type ConfirmationKind } from './impact-feedback'
 
 export function element<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T
@@ -182,6 +183,8 @@ export class Hud {
   private hurtUntil = 0
   private hitTime = 0
   private hitTotal = 0
+  private hitKind: ConfirmationKind = 'hit'
+  private hitAnimation?: Animation
   private mech = false
   private readonly revealPoint = new Vector3()
   private active = false
@@ -290,6 +293,7 @@ export class Hud {
     this.arena = arena
     this.perkCues.clear()
     this.noticeUntil = this.hitUntil = this.hurtUntil = this.hitTime = this.hitTotal = 0
+    this.hitAnimation?.cancel()
     element('range-score').hidden = match
     element('match-score').hidden = !match
     text(element('scoreboard-title'), match ? 'Match scoreboard' : 'Practice results')
@@ -328,14 +332,25 @@ export class Hud {
     text(element('pilot-bounty'), rank.streak >= ffaRules.bountyThreshold ? `Bounty ${rank.bounty} cr · ${rank.streak} streak` : '')
   }
 
-  event(event: CombatEvent, facing: Vec3, now: number) {
+  event(event: CombatEvent, facing: Vec3, now: number, reduced: boolean) {
     if (event.type === 'hit') {
-      const close = now - this.hitTime < 230
+      const close = now - this.hitTime < impactFeedback.damageStackMs
+      const sameFrame = this.hitTime === now
       this.hitTotal = (close ? this.hitTotal : 0) + event.amount
       this.hitTime = now
       text(this.damage, String(Math.round(this.hitTotal)))
-      this.hit.className = event.killed ? 'kill' : event.headshot ? 'critical' : ''
-      this.hitUntil = now + (event.killed ? 480 : 230)
+      const kind = confirmationKind(event)
+      const preset = impactFeedback.confirmation[kind]
+      if (now >= this.hitUntil || preset.priority >= impactFeedback.confirmation[this.hitKind].priority) {
+        if (!sameFrame || kind !== this.hitKind) {
+          this.hitAnimation?.cancel()
+          if (!reduced) this.hitAnimation = this.hit.animate(
+            [{ scale: String(preset.scale) }, { scale: '1' }], { duration: preset.animationMs, easing: 'ease-out' })
+        }
+        this.hitKind = kind
+        this.hit.className = kind
+        this.hitUntil = now + preset.visibleMs
+      }
       if (event.killed) this.showNotice(event.target.startsWith('capsule-') ? 'Capsule opened'
         : this.arena.id === 'player' ? 'Target down' : 'Opponent down', now)
     } else if (event.type === 'hurt') {
@@ -351,6 +366,7 @@ export class Hud {
     } else if (event.type === 'respawn' || event.type === 'death') {
       this.perkCues.clear()
       this.noticeUntil = this.hitUntil = this.hurtUntil = this.hitTotal = 0
+      this.hitAnimation?.cancel()
     }
   }
 

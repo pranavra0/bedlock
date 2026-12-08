@@ -4,11 +4,12 @@ import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import { ownership, transform } from '../../packages/shared/combat/components'
 import { flight } from '../../packages/shared/combat/flight-components'
 import type { CombatWorld } from '../../packages/shared/combat/world'
-import type { Vec3 } from '../../packages/shared/movement/math'
+import { minus, scale, unit, type Vec3 } from '../../packages/shared/movement/math'
 import type { Quality } from './environment/palette'
 import { sparklePresets, type SparklePresets } from './sparkle-presets'
 import { SparkleView } from './sparkle-view'
 import { TrailView, type TrailPose, type TrailPreset } from './trail-view'
+import { confirmationKind, type ImpactContact } from './impact-feedback'
 
 const ribbon: TrailPreset = {
   coreWidth: 0.14, mainWidth: 0.40, outerWidth: 0.65, headSize: 0.65, headWidth: 0.32,
@@ -72,6 +73,17 @@ export class ArcShotView {
       this.priorLocal.delete(id)
       this.trails.cut(id)
     }
+  }
+
+  impact(event: CombatEvent, contact: ImpactContact | undefined, key: string, now: number, reduced: boolean, eye: Vec3) {
+    if (!('point' in event) || event.type === 'parry' || event.type === 'area' || event.type === 'hit' && event.flightId) return
+    const preset = contact?.kind ?? (event.type === 'hit' ? confirmationKind(event) : undefined)
+    if (!preset) return
+    const direction = 'direction' in event ? event.direction
+      : event.type === 'impact' ? event.deflection?.direction
+        : event.type === 'ability' && event.to ? unit(minus(event.to, event.point)) : undefined
+    this.sparkles.cue({ preset, key, point: event.point, direction, hold: contact?.duration,
+      normal: direction && scale(direction, -1) }, now, reduced, eye)
   }
 
   event(event: CombatEvent, key: string, now: number, reduced: boolean, eye: Vec3) {
