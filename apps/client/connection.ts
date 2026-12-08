@@ -8,7 +8,7 @@ import { spatialView, type PilotViewState } from '../../packages/shared/combat/p
 import { syncSalvage } from '../../packages/shared/combat/salvage'
 import { freshFractures, syncFractures } from '../../packages/shared/combat/fracture'
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
-import { isDead, clamp } from '../../packages/shared/combat/rules'
+import { isDead, clamp, ticks } from '../../packages/shared/combat/rules'
 import { createMatch, disposeMatch, getOperator, startPracticeBattle, startSolo, stepMatch, type Match } from '../../packages/shared/match/world'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
 import { queueInput, queuePurchase } from '../../packages/shared/match/commands'
@@ -20,7 +20,7 @@ import type { Room } from '@colyseus/sdk'
 import { Vector3 } from 'three'
 import { captureEntityPresentation, interpolateEntities } from './entity-presentation'
 import { sluiceBounds, createSluiceStage, sluiceSeats } from '../../packages/content/maps/sluice'
-import { FFA_ROOM, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
+import { FFA_ROOM, shopDeadline, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
 import { easyCastPoint, type EasyCastTarget } from '../../packages/shared/combat/abilities'
 import { length, minus, plus, scale, vec } from '../../packages/shared/movement/math'
 import { TICK } from '../../packages/shared/movement/tuning'
@@ -40,6 +40,15 @@ import {
 export type EventPhase = 'predicted' | 'confirmed' | 'remote'
 
 export type PresentedMatch = Pick<MatchSnapshot, 'tick' | 'operators' | 'ffa' | 'credits' | 'nextLife' | 'progression'>
+
+export interface DeathStoreState {
+  revision: number
+  tick: number
+  roundEndsAt: number
+  closesAt?: number
+  credits: number
+  nextLife: readonly EquipmentId[]
+}
 
 interface InterpolationFrame extends Pick<MatchSnapshot, 'tick' | 'operators'> {
   entities: ReturnType<typeof captureEntityPresentation>
@@ -99,11 +108,13 @@ export class MatchConnection {
   private snapshot?: PresentedMatch
   get operators() { return this.snapshot?.operators ?? [] }
   get ffa() { return this.snapshot?.ffa }
-  get deathStore() {
+  get deathStore(): DeathStoreState | undefined {
     const state = this.confirmedLife
-    if (!state || this.snapshot?.ffa.status !== 'live' || state.role !== 'pilot' || !isDead(state.vitals)) return
-    return { revision: state.life.revision, respawnAt: state.vitals.respawnAt, credits: this.snapshot.credits,
-      nextLife: this.snapshot.nextLife, tick: this.snapshot.tick }
+    const snapshot = this.snapshot
+    if (this.leaving || !state || snapshot?.ffa.status !== 'live' || state.role !== 'pilot' || !isDead(state.vitals)) return
+    const { credits, nextLife, tick } = snapshot
+    const roundEndsAt = tick + ticks(snapshot.ffa.remaining)
+    return { revision: state.life.revision, tick, roundEndsAt, closesAt: shopDeadline(state.vitals.respawnAt, roundEndsAt), credits, nextLife }
   }
 
   private constructor(private readonly handlers: Handlers, private readonly room?: Room,
@@ -114,6 +125,7 @@ export class MatchConnection {
     room.onMessage<MatchSnapshot>('snapshot', snapshot => this.receive(snapshot))
     room.onMessage<ShopReply>('purchase', reply => this.finishPurchase(reply))
     room.onLeave(() => {
+      this.leaving = true
       this.cancelPurchases('disconnected')
       window.clearTimeout(this.startupTimer)
       this.handlers.closed()

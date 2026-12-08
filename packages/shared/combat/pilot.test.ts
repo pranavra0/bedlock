@@ -3,6 +3,7 @@ import { chargeOf } from './effects'
 import { pilotAbilities } from '../../content/abilities/pilot'
 import { firmware } from '../../content/combat/modifications'
 import { flightViews, spawnFlight } from './projectiles'
+import { pilotView, spatialView } from './presentation'
 import { restoreCombatEntities, snapshotCombatEntities } from './entity-snapshot'
 import { practiceMotor } from './components'
 import { addPropHurtbox, sphereShape } from './hitboxes'
@@ -308,7 +309,11 @@ it('detonates a pipe on direct contact once and cancels its fuse', () => {
   const { arena, events, step } = pilot(vec(0.65, 0, -5))
   setPracticeCards(arena, ['pipe'])
   step({ fire: true, cardId: arena.weaponControl.arsenal.selected })
-  expect(flightViews(arena.world)).toHaveLength(1)
+  const launched = flightViews(arena.world)
+  expect(launched).toMatchObject([{ kind: 'launcher', model: 'shell' }])
+  const entityStream = snapshotCombatEntities(arena.world)
+  expect(pilotView(arena).rockets).toMatchObject([{ id: launched[0].id, model: 'shell' }])
+  expect(spatialView(arena.id, entityStream).rockets).toMatchObject([{ id: launched[0].id, model: 'shell' }])
   step({}, 28)
   expect(arena.world.entities.get('target', practiceMotor)!.vitals.value).toBe(54)
   expect(flightViews(arena.world)).toHaveLength(0)

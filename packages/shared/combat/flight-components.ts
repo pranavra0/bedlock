@@ -1,11 +1,12 @@
 import type { FlightDefinition } from '../../content/weapons/projectiles'
+import type { LauncherProjectileModel } from '../../content/weapons/pilot'
 import { component, type Entity } from '../ecs/world'
 import type { Vec3 } from '../movement/math'
 import type { ProjectileAbility } from './abilities'
 import { ownership } from './components'
 import type { CombatWorld } from './world'
 
-export type FlightStyle = { kind: 'ability'; ability: ProjectileAbility } | { kind: 'launcher' }
+export type FlightStyle = { kind: 'ability'; ability: ProjectileAbility } | { kind: 'launcher'; model?: LauncherProjectileModel }
 
 export interface Flight {
   style: FlightStyle

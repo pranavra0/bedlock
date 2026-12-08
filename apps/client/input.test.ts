@@ -1,7 +1,7 @@
 import { enqueueCard, freshArsenal, weaponCard, type PilotCombatState } from '../../packages/shared/combat/pilot'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { decodeInput, encodeInput, validateInput } from '../../packages/shared/match/protocol'
-import { Input } from './input'
+import { Input, shiftHoldThresholdMs } from './input'
 
 let input: Input
 let arsenal: PilotCombatState
@@ -124,7 +124,7 @@ it('uses a quick Shift tap to dash and engages thrusters only after the hold thr
   try {
     key('ShiftLeft')
     expect(input.sample()).toMatchObject({ boost: false, boostPressed: true })
-    vi.advanceTimersByTime(119)
+    vi.advanceTimersByTime(shiftHoldThresholdMs - 1)
     key('ShiftLeft', false)
     expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })
     expect(input.sampleCombat().dashPressed).toBe(true)
@@ -132,7 +132,7 @@ it('uses a quick Shift tap to dash and engages thrusters only after the hold thr
 
     key('ShiftRight')
     expect(input.sample()).toMatchObject({ boost: false, boostPressed: true })
-    vi.advanceTimersByTime(120)
+    vi.advanceTimersByTime(shiftHoldThresholdMs)
     expect(input.sample()).toMatchObject({ boost: true, boostPressed: false })
     key('ShiftRight', false)
     expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })
@@ -156,7 +156,7 @@ it('encodes delayed thrusters, keeps Shift sides continuous, and clears input on
     key('ShiftRight')
     key('ShiftLeft', false)
     expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })
-    vi.advanceTimersByTime(120)
+    vi.advanceTimersByTime(shiftHoldThresholdMs)
     expect(decodeInput(sample()).movement).toMatchObject({ boost: true, boostPressed: false })
     key('ShiftRight', false)
     expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })

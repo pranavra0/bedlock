@@ -13,7 +13,7 @@ import { FailureView } from './environment/failure-view'
 import { equipment, equipmentIds, isEquipment } from '../../packages/content/combat/equipment'
 import { applyPilotBuild } from '../../packages/shared/combat/modifications'
 import { stepPilot, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
-import { isDead, clamp, seconds } from '../../packages/shared/combat/rules'
+import { isDead, clamp } from '../../packages/shared/combat/rules'
 import { pilotView } from '../../packages/shared/combat/presentation'
 import { clearBufferedInput, type Pilot } from '../../packages/shared/combat/combatant'
 import { groundPosition, stageSurface } from '../../packages/shared/physics/stage'
@@ -253,6 +253,10 @@ async function start() {
     if (!connection || connection.isSolo) clearBufferedInput(arena)
     if (!locked) connection?.clearSoloDashInput()
     if (locked) {
+      if (connection?.deathStore) {
+        document.exitPointerLock()
+        return
+      }
       if (!forwardKeyLocked) window.addEventListener('beforeunload', confirmLeave)
       entered = true
       play.blur()
@@ -304,7 +308,7 @@ async function start() {
   })
 
   window.addEventListener('keydown', event => {
-    if (capture || review || event.defaultPrevented || event.repeat) return
+    if (capture || review || connection?.deathStore || event.defaultPrevented || event.repeat) return
     if (event.code === 'F1') {
       event.preventDefault()
       if (input.locked) document.exitPointerLock()
@@ -571,13 +575,15 @@ async function start() {
     const store = connection?.deathStore
     if (store && shopRevision !== store.revision) {
       menu.session('pause', true)
+      pause.hidden = true
       input.clear()
       hud.showScore(false)
-      if (input.locked) document.exitPointerLock()
+      if (document.pointerLockElement === canvas) document.exitPointerLock()
       text(playLabel, 'Resume')
     }
     if (!store && shopRevision !== undefined && state.status === 'live') focusResume = true
     shopRevision = store?.revision
+    deathShop.update(store, deathKiller)
     for (const event of snapshot.progression) {
       if (event.type === 'supplyArrival' || event.type === 'supplyBreak') {
         const landed = event.type === 'supplyArrival'
@@ -1046,11 +1052,9 @@ async function start() {
     }
     hud.survivorReveal(boss && gameplay ? state?.survivorReveal : undefined, camera.view)
     const store = connection?.deathStore
-    showDeathStatus(arena, Boolean(store || boss || practice), deathKiller,
-      store && seconds(store.respawnAt - store.tick))
+    if (!store) showDeathStatus(arena, Boolean(boss || practice), deathKiller)
     pause.hidden = capture || Boolean(review) || Boolean(store) || !menu.developerOpen
       && (input.locked || !element('respawn').hidden) && priorStatus !== 'finished'
-    deathShop.update(store)
     if (focusResume && !pause.hidden && !play.hidden) {
       focusResume = false
       play.focus()

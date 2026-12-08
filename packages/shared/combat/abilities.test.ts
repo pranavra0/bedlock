@@ -106,11 +106,11 @@ it('consumes Rail when commitment starts, preserves a rejected next card, and ne
   const { make, step, cast } = stage()
   const pilot = make('player', vec())
   const enemy = make('enemy', vec(12, 0, 0))
-  setPracticeCards(pilot, ['precision', 'precision'])
+  setPracticeCards(pilot, ['precision', 'precision', 'smg'])
   cast(pilot, 'rail')
   const charge = chargeOf(pilot)
   expect(charge).toBeDefined()
-  const next = pilot.weaponControl.arsenal.cards[0]
+  const [next, smg] = pilot.weaponControl.arsenal.cards
   cast(pilot, 'rail')
   expect(pilot.abilities.rejection?.reason).toBe('Action in progress')
   expect(chargeOf(pilot)?.at).toBe(charge?.at)
@@ -118,10 +118,14 @@ it('consumes Rail when commitment starts, preserves a rejected next card, and ne
   impulseBody(pilot.world, pilot.id, { vector: vec(14), strong: true, cause: { kind: 'actor', source: enemy.id } })
   step({}, ticks(pilotAbilities.rail.windup))
   expect(flightViews(pilot.world)).toHaveLength(0)
-  expect(pilot.weaponControl.arsenal.cards).toEqual([next])
+  expect(pilot.weaponControl.arsenal.cards).toEqual([next, smg])
   cast(pilot, 'rail')
-  step({}, ticks(pilotAbilities.rail.windup))
+  step({}, ticks(pilotAbilities.rail.windup) - 1)
+  expect(flightViews(pilot.world)).toHaveLength(0)
+  expect(pilot.weaponControl.arsenal.selected).toBe(smg.id)
+  step({ player: { combat: { selectCard: 0 } } })
   expect(flightViews(pilot.world)).toHaveLength(1)
+  expect(pilot.weaponControl.arsenal.selected).toBe(0)
 })
 
 it('laces a rocket jump into a spring swing, replays the tether, and releases at speed', () => {

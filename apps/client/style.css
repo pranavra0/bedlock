@@ -255,12 +255,23 @@ kbd {
 #pilot-bounty { color: #ffbd94; }
 #pilot-bounty:empty { display: none; }
 #pilot-time { font-size: clamp(1.25rem, 2.4vw, 1.75rem); font-weight: 700; font-style: italic; }
-#practice-weapon { display: flex; gap: .55rem; align-items: center; margin: .65rem 0; }
 [data-mode="ffa"] .telemetry { top: 4.25rem; }
-.respawn.armory-open { top: 50%; z-index: 12; width: min(52rem, calc(100% - 2rem)); text-align: left; }
+.respawn.armory-open {
+  top: 50%; z-index: 12; display: flex; flex-direction: column; overflow: hidden;
+  width: min(52rem, calc(100% - 2rem)); text-align: left;
+}
 #death-credits { float: right; color: var(--accent); font: 700 1rem var(--ui); }
-#shop-catalog { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; margin: .65rem 0; }
-.shop-card { display: grid; border-top: 2px solid var(--card-accent); align-content: start; gap: .2rem; min-width: 0; padding: .4rem .55rem; text-align: left; }
+#death-store { display: flex; flex-direction: column; min-height: 0; }
+#shop-catalog {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem;
+  margin: .5rem -.25rem; padding: .25rem; overflow: auto;
+}
+.shop-card {
+  display: grid; border-top: 2px solid var(--card-accent); align-content: start; gap: .2rem;
+  min-width: 0; padding: .4rem .55rem; text-align: left;
+  color: var(--paper); background: #2b3438; border-inline-color: var(--line); border-bottom-color: var(--line);
+}
+.shop-card:is(:hover, :focus-visible):enabled { background: #414b4d; }
 .shop-card strong { color: var(--paper); font-size: .84rem; }
 .shop-card span, .shop-card small { font: .71rem/1.2 var(--ui); }
 .shop-card small { color: var(--muted); }
@@ -415,7 +426,7 @@ kbd {
   text-align: center;
 }
 .respawn { top: 43%; width: min(27rem, calc(100% - 2rem)); max-height: 85%; overflow: auto; }
-.respawn strong { color: #ffb28d; font-size: 1rem; }
+#death-title { color: #ffb28d; font-size: 1rem; }
 .respawn p { margin-top: .4rem; font: .8125rem var(--ui); }
 .scoreboard { width: min(18rem, calc(100% - 2rem)); }
 .scoreboard h2 { margin-bottom: .5rem; }

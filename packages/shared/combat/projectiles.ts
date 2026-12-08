@@ -4,6 +4,7 @@ import { firmware } from '../../content/combat/modifications'
 import { hasFirmware } from './modifications'
 import { swordDeflection } from '../../content/combat/pilot'
 import type { FlightDefinition } from '../../content/weapons/projectiles'
+import type { LauncherProjectileModel } from '../../content/weapons/pilot'
 import { compareEntities, type Entity } from '../ecs/world'
 import { stressTerrain } from './fracture'
 import { sweepStage, cut, hasClearPath } from '../physics/stage'
@@ -32,6 +33,7 @@ export interface ProjectileFlight {
   position: Vec3
   direction: Vec3
   distance: number
+  model?: LauncherProjectileModel
   owner?: Entity
   reflections?: number
   velocity?: Vec3

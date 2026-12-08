@@ -16,6 +16,10 @@ export const ffaRules = {
   supplyHealChance: 0.35, supplyHeal: 40,
 }
 
+export function shopDeadline(respawnAt: number, roundEnd: number) {
+  return respawnAt > 0 && respawnAt <= roundEnd ? respawnAt : undefined
+}
+
 export type RoundStatus = 'lobby' | 'countdown' | 'live' | 'transition' | 'boss' | 'finished'
 export const botDifficulties = ['Easy', 'Normal', 'Hard'] as const
 export type BotDifficulty = typeof botDifficulties[number]

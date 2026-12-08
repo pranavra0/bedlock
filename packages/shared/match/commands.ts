@@ -8,6 +8,7 @@ import { equipment } from '../../content/combat/equipment'
 import type { Match, Operator } from './world'
 import { validateInput, validateShop, shopReceipt, type ShopFailure, type ShopReply, type ShopRequest, decodeInput, idleInput, MAX_REWIND_TICKS } from './protocol'
 import { canPlay } from './round'
+import { shopDeadline } from './ffa'
 
 const inputLimit = 12
 
@@ -33,7 +34,7 @@ export function queueInput(match: Match, id: string, message: unknown) {
 function shopFailure(match: Match, player: Operator, request: ShopRequest, tick: number): ShopFailure | undefined {
   if (player.life.revision !== request.revision) return 'stale'
   if (match.status !== 'live' || player.role !== 'pilot' || !isDead(player.vitals)) return 'closed'
-  if (tick >= Math.min(player.vitals.respawnAt, match.endAt) || player.vitals.respawnAt > match.endAt) return 'late'
+  if (tick >= (shopDeadline(player.vitals.respawnAt, match.endAt) ?? 0)) return 'late'
   if (!equipment[request.equipment].available) return 'invalid'
 }
 
@@ -41,13 +42,13 @@ export function queuePurchase(match: Match, id: string, message: unknown): ShopR
   const receipt = shopReceipt(message)
   if (!receipt) return
   const player = getOperator(match, id)
+  if (!player) return { ...receipt, ok: false, reason: 'closed' }
+  if (receipt.revision !== player.life.revision || receipt.id <= player.lastShop) return { ...receipt, ok: false, reason: 'stale' }
+  player.lastShop = receipt.id
   const request = validateShop(message)
   if (!request) return { ...receipt, ok: false, reason: 'invalid' }
-  if (!player) return { ...receipt, ok: false, reason: 'closed' }
-  if (request.id <= player.lastShop) return { ...receipt, ok: false, reason: 'stale' }
   const reason = shopFailure(match, player, request, match.tick + 1)
   if (reason) return { ...receipt, ok: false, reason }
-  player.lastShop = request.id
   player.shops.push(request)
 }
 
