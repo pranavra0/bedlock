@@ -201,34 +201,47 @@ it('validates shop orders and spawns the exact confirmed purchase order on the n
   a.progress.credits = 380
   environmentDamage(a, 'fall', 250)
   expect(a.progress.credits).toBe(405)
-  expect(buy(1, 'constructor')).toMatchObject({ ok: false, reason: 'invalid' })
-  expect(buy(1, 'arcShot')).toMatchObject({ ok: false, reason: 'invalid' })
-  expect(buy(1, 'precision', revision - 1)).toMatchObject({ ok: false, reason: 'stale' })
-  expect(buy(1, 'rifle')).toBeUndefined()
-  expect(buy(1, 'smg')).toMatchObject({ ok: false, reason: 'stale' })
-  expect(buy(2, 'rifle')).toBeUndefined()
-  expect(buy(3, 'shotgun')).toBeUndefined()
-  expect(buy(4, 'pipe')).toBeUndefined()
+  expect(buy(1, 'rifle')).toMatchObject({ ok: false, reason: 'stale' })
+  expect(buy(2, 'constructor')).toMatchObject({ ok: false, reason: 'invalid' })
+  expect(buy(2, 'rifle')).toMatchObject({ ok: false, reason: 'stale' })
+  expect(buy(3, 'arcShot')).toMatchObject({ ok: false, reason: 'invalid' })
+  expect(buy(100, 'precision', revision - 1)).toMatchObject({ ok: false, reason: 'stale' })
+  expect(buy(4, 'rifle')).toBeUndefined()
+  expect(buy(4, 'smg')).toMatchObject({ ok: false, reason: 'stale' })
+  expect(buy(5, 'rifle')).toBeUndefined()
+  expect(buy(6, 'shotgun')).toBeUndefined()
+  expect(buy(7, 'pipe')).toBeUndefined()
   stepMatch(session)
   const order = session.self()
   expect(order.shop).toEqual([
-    { id: 1, revision, ok: true }, { id: 2, revision, ok: true }, { id: 3, revision, ok: true },
-    { id: 4, revision, ok: false, reason: 'funds' },
+    { id: 4, revision, ok: true }, { id: 5, revision, ok: true }, { id: 6, revision, ok: true },
+    { id: 7, revision, ok: false, reason: 'funds' },
   ])
   expect(order.credits).toBe(405 - 2 * equipment.rifle.price - equipment.shotgun.price)
   expect(order.nextLife).toEqual(['rifle', 'rifle', 'shotgun'])
   expect(order.self.weaponControl.arsenal.cards).toHaveLength(0)
 
   session.advance(a.vitals.respawnAt - session.tick - 1)
-  expect(buy(5, 'smg')).toMatchObject({ ok: false, reason: 'late' })
+  expect(buy(8, 'smg')).toMatchObject({ ok: false, reason: 'late' })
   stepMatch(session)
   expect(a.life.revision).toBe(revision + 1)
-  expect(buy(6, 'smg')).toMatchObject({ ok: false, reason: 'stale' })
+  expect(buy(9, 'smg')).toMatchObject({ ok: false, reason: 'stale' })
   const spawn = session.self()
   expect(spawn.nextLife).toEqual([])
   expect(spawn.self.weaponControl.arsenal.cards).toMatchObject([weaponCard('rifle'), weaponCard('rifle'), weaponCard('shotgun')])
   expect(new Set(spawn.self.weaponControl.arsenal.cards.map(card => card.id)).size).toBe(3)
   expect(spawn.self.weaponControl.arsenal.selected).toBe(spawn.self.weaponControl.arsenal.cards[0].id)
+})
+
+it('rejects a death order when Titan selection is due before the next respawn', () => {
+  const session = match({ duration: 2, supplyInterval: 1000 })
+  const a = session.arena('a')
+  environmentDamage(a, 'fall', 250)
+  expect(a.vitals.respawnAt).toBeGreaterThan(session.endAt)
+  expect(queuePurchase(session, 'a', { id: 1, equipment: 'rifle', revision: a.life.revision }))
+    .toMatchObject({ ok: false, reason: 'late' })
+  expect(a.progress.credits).toBe(125)
+  expect(a.nextLife).toEqual([])
 })
 
 it('replicates the Grapple anchor while held and releases once when the key goes up', () => {

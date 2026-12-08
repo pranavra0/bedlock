@@ -13,7 +13,10 @@ interface WeaponStats {
   pellets: number
 }
 
-type WeaponDefinition = WeaponStats & ({ delivery: 'hitscan' } | { delivery: 'projectile'; flight: FlightDefinition })
+export type LauncherProjectileModel = 'shell'
+
+type WeaponDefinition = WeaponStats & ({ delivery: 'hitscan' }
+  | { delivery: 'projectile'; flight: FlightDefinition; projectileModel?: LauncherProjectileModel })
 
 const launcherStats = { damage: 55, range: 105 }
 export const launcherFlight = {
@@ -41,7 +44,7 @@ export const pilotWeapons = {
   revolver: { name: 'Revolver', damage: 31, rate: 2.2, magazine: 6, reload: 1.7,
     spread: 0.0045, recoil: 0.038, range: 110, falloff: 48, pellets: 1, delivery: 'hitscan' },
   pipe: { name: 'Pipe launcher', damage: 46, rate: 1.1, magazine: 4, reload: 2.25,
-    spread: 0.01, recoil: 0.032, range: 105, falloff: 0, pellets: 1, delivery: 'projectile',
+    spread: 0.01, recoil: 0.032, range: 105, falloff: 0, pellets: 1, delivery: 'projectile', projectileModel: 'shell',
     flight: { speed: 19, radius: 0.17, gravity: 16, duration: 2.3, swordDeflectable: true, reportFlight: true,
       bounce: { restitution: 0.65, minimumLift: 2.2, tangentialLoss: true }, detonateOnExpiry: true,
       blast: { damage: 46, radius: 7, selfScale: 0.45, impulse: 16, terrainStress: 55,

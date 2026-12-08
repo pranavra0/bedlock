@@ -1,5 +1,6 @@
 import { equipment, equipmentAmmo, fieldEquipment, isEquipment, type EquipmentId } from '../../packages/content/combat/equipment'
 import type { ShopReply, ShopFailure } from '../../packages/shared/match/protocol'
+import type { DeathStoreState } from './connection'
 import { chargeOf, markOf, tetherOf } from '../../packages/shared/combat/effects'
 import { isDead, seconds } from '../../packages/shared/combat/rules'
 import { cardAbility, cardWeapon } from '../../packages/shared/combat/pilot'
@@ -174,7 +175,6 @@ export class Hud {
     const visible = Boolean(target && z >= -1 && z <= 1 && Math.abs(x) <= 0.97 && Math.abs(y) <= 0.97)
     this.easyCast.hidden = !visible
     this.easyCast.classList.toggle('invalid', Boolean(reason))
-    this.slots.forEach(({ slot: indicator }, index) => indicator.classList.toggle('target-ready', visible && index === 0))
     if (!visible || !target) return
     text(this.easyCastKey, 'G')
     this.easyCast.style.left = (50 + x * 50) + '%'
@@ -378,14 +378,6 @@ export class Hud {
   }
 }
 
-interface DeathStoreState {
-  revision: number
-  respawnAt: number
-  tick: number
-  credits: number
-  nextLife: readonly EquipmentId[]
-}
-
 const shopFeedback: Record<ShopFailure, string> = {
   invalid: 'That card is unavailable.', closed: 'The armory has closed.',
   stale: 'This order has already been handled.', late: 'The purchase window has ended.',
@@ -394,6 +386,7 @@ const shopFeedback: Record<ShopFailure, string> = {
 }
 
 export class DeathShop {
+  private readonly overlay = element('respawn')
   private readonly panel = element('death-store')
   private readonly catalog = new Map<EquipmentId, HTMLButtonElement>()
   private readonly feedback = element('shop-feedback')
@@ -423,18 +416,22 @@ export class DeathShop {
     }
   }
 
-  update(state?: DeathStoreState) {
+  update(state?: DeathStoreState, killer?: string) {
     const previous = this.state
     this.state = state
     this.panel.hidden = !state
-    element('respawn').classList.toggle('armory-open', Boolean(state))
+    this.overlay.classList.toggle('armory-open', Boolean(state))
     text(element('death-credits'), state ? state.credits + ' cr' : '')
     if (!state || previous?.revision !== state.revision) {
       this.pending = false
-      text(this.feedback, '')
+      text(this.feedback, state && state.closesAt === undefined ? 'The round ends before your next respawn.' : '')
     }
     if (!state) return
+    this.overlay.hidden = false
     text(element('death-title'), 'Round armory')
+    const remaining = seconds((state.closesAt ?? state.roundEndsAt) - state.tick).toFixed(1)
+    const countdown = (state.closesAt === undefined ? 'Titan selection in ' : 'Respawn in ') + remaining + ' s'
+    text(element('respawn-time'), countdown + (killer ? ' · ' + killer : ''))
     if (previous?.revision !== state.revision || previous.nextLife.length !== state.nextLife.length) {
       this.inventory.replaceChildren(...state.nextLife.map(id => {
         const item = document.createElement('li')
@@ -443,11 +440,13 @@ export class DeathShop {
       }))
     }
     this.refreshButtons()
-    if (previous?.revision !== state.revision) {
-      const first = [...this.catalog.values()].find(button => !button.disabled)
-      if (first) first.focus()
-      else element('respawn').focus()
-    }
+    if (previous?.revision !== state.revision) this.focusOrder()
+  }
+
+  private focusOrder(preferred?: HTMLButtonElement) {
+    const first = [...this.catalog.values()].find(button => !button.disabled)
+    const target = preferred && !preferred.disabled ? preferred : first ?? this.overlay
+    target.focus()
   }
 
   private refreshButtons() {
@@ -455,7 +454,7 @@ export class DeathShop {
     for (const [id, button] of this.catalog) {
       const affordable = this.state.credits >= equipment[id].price
       button.dataset.affordable = String(affordable)
-      button.disabled = !affordable || this.pending || this.state.tick + 1 >= this.state.respawnAt
+      button.disabled = !affordable || this.pending || this.state.tick + 1 >= (this.state.closesAt ?? 0)
     }
   }
 
@@ -472,17 +471,17 @@ export class DeathShop {
     this.pending = false
     text(this.feedback, reply?.ok ? 'Card ordered for next life.' : shopFeedback[reply?.reason ?? 'closed'])
     this.refreshButtons()
-    if (keyboardFocus) (button.disabled ? [...this.catalog.values()].find(item => !item.disabled) : button)?.focus()
+    if (keyboardFocus && (document.activeElement === document.body || document.activeElement === button)) this.focusOrder(button)
   }
 }
 
-export function showDeathStatus(arena: Pilot, live: boolean, killer?: string, countdown?: number) {
+export function showDeathStatus(arena: Pilot, live: boolean, killer?: string) {
   const panel = element('respawn')
-  panel.hidden = !live || countdown === undefined && !isDead(arena.vitals)
+  panel.hidden = !live || !isDead(arena.vitals)
   if (panel.hidden) return
-  const respawning = countdown !== undefined || arena.vitals.respawnAt > 0
+  const respawning = arena.vitals.respawnAt > 0
   text(element('death-title'), respawning ? 'Respawn' : 'Eliminated')
-  const status = respawning ? (countdown ?? respawnRemaining(arena)).toFixed(1) + ' s' : 'Spectating until round ends · [ / ] to cycle'
+  const status = respawning ? respawnRemaining(arena).toFixed(1) + ' s' : 'Spectating until round ends · [ / ] to cycle'
   text(element('respawn-time'), status + (killer ? ' · ' + killer : ''))
 }
 

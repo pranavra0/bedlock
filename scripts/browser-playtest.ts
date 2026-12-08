@@ -104,7 +104,9 @@ async function buyAndResume(page: Page, equipment: string, weapon: string, withK
   const unaffordable = page.locator('.shop-card[data-affordable="false"]').first()
   assert.equal(await unaffordable.isDisabled(), true)
   if (withKeyboard) {
-    await button.focus()
+    assert.equal(await page.locator('.shop-card:focus').getAttribute('data-equipment'), 'smg')
+    await page.keyboard.press('Tab')
+    assert.equal(await button.evaluate(node => node === document.activeElement), true)
     await page.keyboard.press('Enter')
   } else await button.click()
   await waitText(page, '#shop-feedback', 'Card ordered for next life.')
@@ -112,6 +114,7 @@ async function buyAndResume(page: Page, equipment: string, weapon: string, withK
   await page.locator('#respawn').waitFor({ state: 'hidden', timeout: 24000 })
   await waitText(page, '#play-label', 'Resume')
   assert.equal(await page.evaluate(() => document.pointerLockElement), null)
+  await page.waitForFunction(() => document.activeElement?.id === 'play')
   await page.locator('#play').click()
   await locked(page)
   await waitText(page, '.hud-card.selected strong', weapon)

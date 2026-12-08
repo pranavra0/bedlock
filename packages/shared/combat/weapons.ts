@@ -174,7 +174,7 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: P
   if (equipmentAction || input.castCard || input.selectCard !== undefined) {
     control.fireBufferedUntil = 0
     const requested = input.selectCard
-    if (!equipmentAction && !input.castCard && requested !== undefined && requested !== arsenal.selected
+    if (!input.castCard && requested !== undefined && requested !== arsenal.selected
       && (requested === 0 || arsenal.cards.some(held => held.id === requested))) {
       arsenal.selected = requested
       arsenal.switchUntil = now + ticks(cardWeaponSwitchSeconds)
@@ -348,7 +348,8 @@ function pilotFire(entity: Pilot, arsenal: PilotCombatState) {
   entity.look.recoil = Math.min(t.recoilLimit, entity.look.recoil + weapon.recoil * (entity.look.aim.ads ? 0.68 : 1))
   if (weapon.delivery === 'projectile') {
     const heading = blocked ? direction : spreadDirection(entity, direction, spread)
-    launchFlight(entity, from, heading, weapon.flight, { kind: 'launcher' })
+    const model = 'projectileModel' in weapon ? weapon.projectileModel : undefined
+    launchFlight(entity, from, heading, weapon.flight, { kind: 'launcher', ...(model && { model }) })
     emitCombat(entity, { type: 'shot', from, to: plus(from, scale(heading, 0.7)), source: entity.id, surface: false, weapon: weaponId })
     return
   }

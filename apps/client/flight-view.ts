@@ -3,6 +3,7 @@ import {
   BufferGeometry,
   CanvasTexture,
   ConeGeometry,
+  CylinderGeometry,
   Group,
   LineBasicMaterial,
   LineSegments,
@@ -31,8 +32,10 @@ const ring = new RingGeometry(0.48, 0.51, 32)
 ring.rotateX(-Math.PI / 2)
 const healthRail = new PlaneGeometry(0.88, 0.043)
 const rocketShape = new ConeGeometry(0.10, 0.38, 7)
+const pipeShape = new CylinderGeometry(0.13, 0.13, 0.29, 8)
 const exhaustShape = new ConeGeometry(0.12, 0.68, 7)
 const rocketShell = new MeshBasicMaterial({ color: 0xffdfb0 })
+const pipeShell = new MeshBasicMaterial({ color: 0xe1b961 })
 const rocketTrail = new MeshBasicMaterial({ color: 0xff8149, transparent: true, opacity: 0.64, depthWrite: false })
 const chip = new OctahedronGeometry(0.20)
 const cardShape = new BoxGeometry(0.34, 0.48, 0.055)
@@ -75,7 +78,7 @@ export class FlightView {
   private readonly loot = new Map<number, { root: Group; model: Group }>()
   private readonly capsules = new Map<string, { root: Group; shell: Group; marker: Group; health: Mesh }>()
   private readonly ships = new Map<string, DropshipView>()
-  private readonly rockets: Group[] = []
+  private readonly projectiles: { root: Group; body: Mesh; exhaust: Mesh }[] = []
   private readonly up = new Vector3(0, 1, 0)
   private readonly direction = new Vector3()
   private readonly route = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0xe5c58b }))
@@ -195,26 +198,32 @@ export class FlightView {
     }
 
     let count = 0
-    const draw = (rocket: ProjectileFlight, size = 1) => {
-      let mesh = this.rockets[count]
-      if (!mesh) {
-        mesh = new Group()
-        const flame = new Mesh(exhaustShape, rocketTrail)
-        flame.rotation.x = Math.PI
-        flame.position.y = -0.38
-        mesh.add(new Mesh(rocketShape, rocketShell), flame)
-        this.scene.add(mesh)
-        this.rockets.push(mesh)
+    const draw = (projectile: ProjectileFlight) => {
+      let item = this.projectiles[count]
+      if (!item) {
+        const root = new Group()
+        const body = new Mesh(rocketShape, rocketShell)
+        const exhaust = new Mesh(exhaustShape, rocketTrail)
+        exhaust.rotation.x = Math.PI
+        exhaust.position.y = -0.38
+        root.add(body, exhaust)
+        this.scene.add(root)
+        item = { root, body, exhaust }
+        this.projectiles.push(item)
       }
-      mesh.visible = true
-      mesh.scale.setScalar(size)
-      mesh.position.copy(rocket.position)
-      mesh.quaternion.setFromUnitVectors(this.up, this.direction.copy(rocket.direction))
+      const { root, body, exhaust } = item
+      const shell = projectile.model === 'shell'
+      body.geometry = shell ? pipeShape : rocketShape
+      body.material = shell ? pipeShell : rocketShell
+      exhaust.visible = !shell
+      root.visible = true
+      root.position.copy(projectile.position)
+      root.quaternion.setFromUnitVectors(this.up, this.direction.copy(projectile.direction))
       count++
     }
     for (const actor of actors) {
       for (const rocket of actor.rockets) draw(rocket)
     }
-    for (let index = count; index < this.rockets.length; index++) this.rockets[index].visible = false
+    for (let index = count; index < this.projectiles.length; index++) this.projectiles[index].root.visible = false
   }
 }
