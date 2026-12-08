@@ -296,6 +296,10 @@ export class CombatView {
       case 'launch':
         this.pulse().line(event.point, plus(event.point, scale(event.direction, 1.75)), 0xf0ba83, 0.11, 0.19)
         break
+      case 'firmware':
+        if (event.perk === 'aftershock') this.pulse().wave(event.point, event.radius, 0xc59aff, 0.48)
+        if (event.perk === 'ricochet') this.pulse().hitStar(event.point, 0xc59aff, 0.9, 0.24)
+        break
       case 'area':
         if (!event.authoritative) this.pulse().wave(event.point, event.radius, 0xe5cfa9, 1.14)
         break

@@ -1,3 +1,4 @@
+import type { Firmware } from '../../content/combat/modifications'
 import type { MovementInput } from '../movement/locomotion'
 import type { AimInput } from './aim'
 import type { Ability } from '../../content/abilities/pilot'
@@ -51,6 +52,11 @@ export type CombatEvent =
   | { type: 'reload'; phase: 'start' | 'finish'; point: Vec3 }
   | { type: 'area'; point: Vec3; radius: number; authoritative?: boolean;
       blast?: import('../../content/weapons/projectiles').ExplosionDefinition['cue']; normal?: Vec3 }
+  | { type: 'firmware'; perk: 'aftershock'; point: Vec3; radius: number }
+  | { type: 'firmware'; perk: 'ricochet'; point: Vec3 }
+  | { type: 'firmware'; perk: 'reclaimer'; fuel: number }
+  | { type: 'firmware'; perk: 'overclock'; armed: boolean }
+  | { type: 'firmware'; perk: Exclude<Firmware, 'aftershock' | 'ricochet' | 'reclaimer' | 'overclock'> }
   | FlightCue
   | { type: 'ability'; ability: Ability; cue: 'cast' | 'charge' | 'impact' | 'reflect' | 'marked' | 'knockdown' | 'bounce' | 'release';
       source: string; point: Vec3; to?: Vec3; radius?: number; duration?: number }

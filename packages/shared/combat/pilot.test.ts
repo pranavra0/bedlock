@@ -423,7 +423,7 @@ it('sacrifices a weapon only on a valid commitment and replays Reclaimer and Ove
   expect(arena.build.overclockArmed).toBe(true)
   expect(arsenal.cards[0].id).toBe(railId)
   step({ castCard: true, cardId: railId })
-  expect(chargeOf(arena)?.at).toBe(arena.world.tick + ticks(pilotAbilities.rail.windup * firmware.overclock.startupScale))
+  expect(chargeOf(arena)?.at).toBe(arena.world.tick + ticks(pilotAbilities.rail.windup))
   expect(arena.build.overclockArmed).toBe(true)
   expect(arena.weaponControl.arsenal.cards).toHaveLength(0)
   const expected = snapshotPilot(arena)
@@ -432,4 +432,24 @@ it('sacrifices a weapon only on a valid commitment and replays Reclaimer and Ove
   step({ castCard: true, cardId: railId })
   expect(snapshotPilot(arena)).toEqual(expected)
   expect(events().filter(event => event.type === 'shot')).toHaveLength(0)
+  step({}, ticks(pilotAbilities.rail.windup))
+  arena.weaponControl.arsenal.primary.ammo--
+  step({ reload: true })
+  expect(arena.build.overclockArmed).toBe(true)
+  setPracticeCards(arena, ['smg'])
+  const smg = arena.weaponControl.arsenal.cards[0]
+  step({ reload: true, cardId: smg.id })
+  expect(smg.reloadAt).toBe(0)
+  expect(arena.build.overclockArmed).toBe(true)
+  const armed = snapshotPilot(arena)
+  smg.ammo--
+  step({ reload: true, cardId: smg.id })
+  expect(smg.reloadAt).toBe(arena.world.tick + ticks(pilotWeapons.smg.reload * firmware.overclock.reloadScale))
+  expect(arena.build.overclockArmed).toBeUndefined()
+  restorePilot(arena, armed)
+  const lastRound = arena.weaponControl.arsenal.cards[0]
+  lastRound.ammo = 1
+  step({ fire: true, cardId: lastRound.id })
+  expect(lastRound.reloadAt).toBe(arena.world.tick + ticks(pilotWeapons.smg.reload * firmware.overclock.reloadScale))
+  expect(arena.build.overclockArmed).toBeUndefined()
 })

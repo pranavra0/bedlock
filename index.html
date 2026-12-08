@@ -77,6 +77,10 @@
             </label>
           </div>
           <button id="restart-solo" type="button" class="subtle" hidden>Restart</button>
+          <details id="pause-build" hidden>
+            <summary>Installed modifications</summary>
+            <ul id="pause-build-list"></ul>
+          </details>
           <button id="pause-settings" class="command" type="button">Settings</button>
           <button id="leave-match" type="button" class="subtle" hidden>Return to menu</button>
         </div>
@@ -142,6 +146,11 @@
             <label for="pilot-thrust">Boost acceleration <output id="pilot-thrust-value" for="pilot-thrust">42 m/s²</output></label>
             <input id="pilot-thrust" type="range" min="26" max="46" step="1" value="42" />
           </fieldset>
+          <fieldset id="practice-build" hidden>
+            <legend>Practice build</legend>
+            <button id="reset-build" type="button" class="subtle">Reset Build</button>
+            <button id="refill-practice-vitals" type="button" class="subtle">Refill HP and fuel</button>
+          </fieldset>
           <fieldset id="practice-settings">
             <legend>Practice</legend>
             <label id="practice-drill-control">Practice drill
@@ -198,6 +207,13 @@
       <section id="respawn" tabindex="-1" class="panel respawn" aria-label="Death status" hidden>
         <header><strong id="death-title">Respawn</strong><span id="death-credits"></span><p id="respawn-time"></p></header>
         <div id="death-store" hidden>
+          <nav id="shop-tabs" aria-label="Store categories">
+            <button type="button" data-tab="card" aria-pressed="true">Armory</button>
+            <button type="button" data-tab="hardware" aria-pressed="false">Hardware</button>
+            <button type="button" data-tab="firmware" aria-pressed="false">Firmware</button>
+          </nav>
+          <div id="shop-build" aria-label="Installed sockets"></div>
+          <button id="shop-confirm" type="button" hidden></button>
           <div id="shop-catalog" aria-label="Equipment catalog"></div>
           <div id="shop-orders"><span>Next life</span><ol id="shop-inventory" aria-label="Next-life equipment"></ol></div>
           <p id="shop-feedback" role="status"></p>
@@ -219,6 +235,7 @@
             <h2 id="health-label" class="hud-label">Health</h2>
             <div id="health-number"><strong id="health-current" class="hud-number">100</strong><span id="health-max"> / 100</span></div>
             <div class="vitals-track" aria-hidden="true"><i id="health-fill"></i></div>
+            <div id="build-hud" aria-label="Installed modifications"></div>
           </section>
           <div id="fuel" hidden>
             <label id="fuel-label" for="fuel-fill" class="hud-label">Fuel</label>

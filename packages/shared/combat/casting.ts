@@ -4,7 +4,7 @@ import { hasFirmware, refundSacrifice } from './modifications'
 import { cardAbility, cardWeapon, consumeCard, selectedCard } from './pilot'
 import { cancelActionMotion, directionalCharge, landingAttack } from './operator-actions'
 import { cancelPlunge } from '../movement/plunge'
-import { abilityCue } from './events'
+import { abilityCue, emitCombat } from './events'
 import { stressTerrain } from './fracture'
 import { stageSurface, cut, hasClearPath, canPlace, groundPosition } from '../physics/stage'
 import { displacementDistance } from '../movement/motor'
@@ -156,8 +156,7 @@ function planProjectile(entity: Pilot, aim: AimInput, result: CastSolution, defi
       launchAbility(entity, ability, lane.from, lane.direction)
       return
     }
-    const scale = entity.build.overclockArmed ? firmware.overclock.startupScale : 1
-    const windup = definition.windup * scale
+    const windup = definition.windup
     entity.world.entities.set(entity.id, chargedShot, { ...lane, ability, at: tick + ticks(windup),
       lockAt: tick + ticks(Math.max(0, windup - definition.lockTime)) })
     abilityCue(entity, ability, 'charge', lane.from, { duration: windup })
@@ -298,17 +297,16 @@ function planCast(entity: Pilot, ability: EquippableAbility, aim: AimInput, cand
 export function resolveAbilities(entity: Pilot, input: CombatInput) {
   const state = entity.abilities
   const impact = entity.world.entities.get(entity.id, landingImpact)
-  if (impact && 'damage' in impact) {
-    meteorImpact(entity, impact)
-    const { speed, minimumDrop, radius, strength } = firmware.aftershock
-    if (!entity.world.prediction && entity.movement.plungeImpactSpeed >= speed
-      && entity.movement.plungeDrop >= minimumDrop && hasFirmware(entity, 'aftershock')) {
+  if (impact) {
+    if ('damage' in impact) meteorImpact(entity, impact)
+    if ('aftershock' in impact && impact.aftershock) {
+      const { radius, strength } = firmware.aftershock
       spatialImpulse(entity.world, entity.id, impact.point, (_, offset) => {
         const distance = length(offset)
         if (distance >= radius) return
         return scale(unit(plus(offset, vec(0, 0.5))), strength * (1 - distance / radius))
       })
-      abilityCue(entity, 'meteor', 'bounce', impact.point, { radius })
+      emitCombat(entity, { type: 'firmware', perk: 'aftershock', point: impact.point, radius })
     }
     entity.world.entities.remove(entity.id, landingImpact)
   }
@@ -340,9 +338,11 @@ export function resolveAbilities(entity: Pilot, input: CombatInput) {
   }
   state.rejection = undefined
   plan.apply()
-  delete entity.build.overclockArmed
   refundSacrifice(entity, card.ammo + card.reserve, pilotWeapons[cardWeapon(card)].magazine)
-  if (hasFirmware(entity, 'overclock')) entity.build.overclockArmed = true
+  if (hasFirmware(entity, 'overclock') && !entity.build.overclockArmed) {
+    entity.build.overclockArmed = true
+    emitCombat(entity, { type: 'firmware', perk: 'overclock', armed: true })
+  }
   consumeCard(arsenal, card)
   state.stats.casts[ability] = (state.stats.casts[ability] ?? 0) + 1
   return true

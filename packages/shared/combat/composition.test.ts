@@ -805,22 +805,29 @@ it('replays Slipstream from a voluntary release and expires it before later turn
   expect(pilot.build.slipstreamUntil).toBeUndefined()
 })
 
-it('adds Aftershock only to a high-speed committed landing', () => {
-  const run = (height: number, equipped: boolean) => {
+it('adds one Aftershock pulse to a Meteor or ordinary hard landing', () => {
+  const run = (height: number, equipped: boolean, meteor: boolean) => {
     const world = arena({ authoritative: true })
     const pilot = spawnPilot(world, vec(0, height))
     if (equipped) installModification(pilot, { kind: 'firmware', modification: 'aftershock' })
     const aim = { ...idle.aim, pitch: -1.25 }
-    const landing = solveCast(pilot, 'meteor', aim).landing!.point
+    const landing = meteor ? solveCast(pilot, 'meteor', aim).landing!.point : vec()
     const prop = testBody(world, 'shock-sample', plus(landing, vec(2, 0.35)), 2)
-    setPracticeCards(pilot, ['meteor'])
-    stepPilot(pilot, { ...idle, aim, combat: { ...idle.combat, castCard: true, cardId: pilot.weaponControl.arsenal.cards[0].id } })
-    for (let i = 0; i < 120 && !pilot.movement.plunged; i++) stepPilot(pilot, { ...idle, aim })
-    return { speed: pilot.movement.plungeImpactSpeed, velocity: prop.velocity }
+    if (meteor) {
+      setPracticeCards(pilot, ['meteor'])
+      stepPilot(pilot, { ...idle, aim, combat: { ...idle.combat, castCard: true, cardId: pilot.weaponControl.arsenal.cards[0].id } })
+    }
+    for (let i = 0; i < 160; i++) stepPilot(pilot, { ...idle, aim })
+    return { velocity: prop.velocity, pulses: world.events.filter(({ event }) =>
+      event.type === 'firmware' && event.perk === 'aftershock').length }
   }
-  const ordinary = run(16, false)
-  const upgraded = run(16, true)
-  expect(upgraded.speed).toBeGreaterThanOrEqual(firmware.aftershock.speed)
-  expect(length(upgraded.velocity)).toBeGreaterThan(length(ordinary.velocity))
-  expect(run(0.018, true)).toEqual(run(0.018, false))
+  for (const meteor of [false, true]) {
+    const ordinary = run(16, false, meteor)
+    const upgraded = run(16, true, meteor)
+    expect(upgraded.pulses).toBe(1)
+    expect(ordinary.pulses).toBe(0)
+    expect(length(upgraded.velocity)).toBeGreaterThan(length(ordinary.velocity))
+  }
+  expect(run(0.018, true, true)).toEqual(run(0.018, false, true))
+  expect(run(2, true, false)).toEqual(run(2, false, false))
 })

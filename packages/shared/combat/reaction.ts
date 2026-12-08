@@ -85,7 +85,10 @@ export function receiveImpulses(entity: Pilot, contributions: readonly Submitted
     delete entity.build.slipstreamUntil
     cancelPlunge(entity.movement)
     cancelActionMotion(entity)
-    entity.world.entities.remove(entity.id, landingImpact)
+    const landing = entity.world.entities.get(entity.id, landingImpact)
+    if (landing && 'aftershock' in landing && landing.aftershock) {
+      entity.world.entities.set(entity.id, landingImpact, { point: landing.point, aftershock: true })
+    } else entity.world.entities.remove(entity.id, landingImpact)
     const strike = entity.world.entities.get(entity.id, sweepingStrike)
     if (strike) strike.swing = undefined
     entity.world.entities.remove(entity.id, pendingLanding)

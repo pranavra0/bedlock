@@ -1,4 +1,5 @@
 import { chestPoint } from './aim'
+import { applyPilotBuild, type PilotBuild } from './modifications'
 import { emitCombat } from './events'
 import { freshFractures, syncFractures } from './fracture'
 import { clamp, isDead, combatTuning as t, ticks } from './rules'
@@ -28,6 +29,20 @@ export function setPracticeCards(entity: Pilot, choices: readonly (EquipmentId |
     if (choice) enqueueCard(arsenal, weaponCard(choice))
   }
   arsenal.selected = arsenal.cards[0]?.id ?? 0
+}
+
+export function setPracticeBuild(entity: Pilot, build: PilotBuild) {
+  entity.build = build
+  applyPilotBuild(entity)
+}
+
+export function refillPracticeVitals(entity: Pilot) {
+  if (isDead(entity.vitals)) return
+  entity.vitals.value = entity.vitals.max
+  const { rocket, tuning } = entity.movement
+  rocket.fuel = tuning.rocket.capacity
+  rocket.depleted = false
+  rocket.refuelIn = 0
 }
 
 export function setPracticeGrappleCooldown(world: CombatWorld, enabled: boolean) {

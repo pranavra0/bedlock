@@ -1,4 +1,4 @@
-import { abilityCue } from './events'
+import { abilityCue, emitCombat } from './events'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import { firmware } from '../../content/combat/modifications'
 import { hasFirmware } from './modifications'
@@ -383,6 +383,9 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
       if (contacts && response.tangentialLoss) contacts.struck = []
       if (response.tangentialLoss) state.distance += shift
       if (stats) stats.terrain++
+      if (origin && !remote && response === extra) {
+        emitCombat(origin, { type: 'firmware', perk: 'ricochet', point: minus(pose.position, scale(surface.normal, shift + collider.radius)) })
+      }
       if (actor && ability && !remote) {
         if (response.tangentialLoss) {
           const point = minus(pose.position, scale(surface.normal, shift))

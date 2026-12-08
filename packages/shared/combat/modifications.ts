@@ -1,6 +1,7 @@
-import { firmware, hardware, type Firmware, type Hardware } from '../../content/combat/modifications'
+import { firmware, firmwarePrice, hardware, hardwarePrices, type Firmware, type Hardware } from '../../content/combat/modifications'
 import { mechMovement } from '../movement/mech'
 import { setMovementProfile } from '../movement/motor'
+import { emitCombat } from './events'
 import type { Pilot } from './combatant'
 
 type HardwareSocket = { id: Hardware; level: 1 | 2 }
@@ -24,33 +25,49 @@ export function hasFirmware(pilot: Pilot | undefined, id: Firmware) {
   return pilot?.role === 'pilot' && pilot.build.firmware.includes(id)
 }
 
-export function modificationSocket(pilot: Pilot, item: Modification, replace?: Socket) {
-  if (pilot.role !== 'pilot') return
+export function modificationSocket(build: PilotBuild, item: Modification, replace?: Socket) {
   if (item.kind === 'hardware') {
-    const duplicate = pilot.build.hardware.findIndex(slot => slot?.id === item.modification)
-    if (duplicate !== -1) return pilot.build.hardware[duplicate]?.level === 1 ? duplicate : undefined
-    const empty = pilot.build.hardware.indexOf(null)
-    return empty === -1 ? replace : empty
+    const duplicate = build.hardware.findIndex(slot => slot?.id === item.modification)
+    if (duplicate !== -1) return build.hardware[duplicate]?.level === 1 ? duplicate as Socket : undefined
+    const empty = build.hardware.indexOf(null)
+    return empty === -1 ? replace : empty as Socket
   }
-  if (pilot.build.firmware.includes(item.modification)) return
-  const empty = pilot.build.firmware.indexOf(null)
-  return empty === -1 ? replace : empty
+  if (build.firmware.includes(item.modification)) return
+  const empty = build.firmware.indexOf(null)
+  return empty === -1 ? replace : empty as Socket
+}
+
+export function modificationPrice(build: PilotBuild, item: Modification) {
+  return item.kind === 'firmware' ? firmwarePrice
+    : hardwarePrices[build.hardware.some(slot => slot?.id === item.modification) ? 1 : 0]
+}
+
+// Encode the occupied slot and its level for the shop's stale-order check.
+export function modificationIncumbent(build: PilotBuild, kind: Modification['kind'], socket: Socket) {
+  if (kind === 'firmware') return build.firmware[socket]
+  const slot = build.hardware[socket]
+  return slot ? slot.id + '/' + slot.level : null
 }
 
 export function installModification(pilot: Pilot, item: Modification, replace?: Socket) {
-  const socket = modificationSocket(pilot, item, replace)
+  if (pilot.role !== 'pilot') return false
+  const socket = modificationSocket(pilot.build, item, replace)
   if (socket === undefined) return false
   if (item.kind === 'hardware') {
     const previous = pilot.build.hardware[socket]
+    if (previous && previous.id !== item.modification) clearFirmwareState(pilot.build)
     pilot.build.hardware[socket] = { id: item.modification, level: previous?.id === item.modification ? 2 : 1 }
   } else {
-    const previous = pilot.build.firmware[socket]
-    if (previous === 'overclock') delete pilot.build.overclockArmed
-    if (previous === 'slipstream') delete pilot.build.slipstreamUntil
+    if (pilot.build.firmware[socket]) clearFirmwareState(pilot.build)
     pilot.build.firmware[socket] = item.modification
   }
   applyPilotBuild(pilot)
   return true
+}
+
+export function clearFirmwareState(build: PilotBuild) {
+  delete build.slipstreamUntil
+  delete build.overclockArmed
 }
 
 export function applyPilotBuild(pilot: Pilot) {
@@ -73,14 +90,15 @@ export function applyPilotBuild(pilot: Pilot) {
     groundRefuel: rocket.groundRefuel * recovery, airRefuel: rocket.airRefuel * recovery,
   } } : base
   pilot.movement.rocket.fuel = Math.min(pilot.movement.rocket.fuel, pilot.movement.tuning.rocket.capacity)
-  pilot.vitals.max = Math.min(hardware.chassis.maxHealth,
-    pilot.baseline.health + hardwareLevel(pilot, 'chassis') * hardware.chassis.health)
+  pilot.vitals.max = pilot.baseline.health + hardwareLevel(pilot, 'chassis') * hardware.chassis.health
   pilot.vitals.value = Math.min(pilot.vitals.max, pilot.vitals.value)
 }
 
 export function refundSacrifice(pilot: Pilot, rounds: number, magazine: number) {
   if (!hasFirmware(pilot, 'reclaimer')) return
   const { rocket, tuning } = pilot.movement
-  rocket.fuel = Math.min(tuning.rocket.capacity, rocket.fuel + Math.min(firmware.reclaimer.maximumFuel,
+  const before = rocket.fuel
+  rocket.fuel = Math.min(tuning.rocket.capacity, before + Math.min(firmware.reclaimer.maximumFuel,
     firmware.reclaimer.perMagazineFuel * rounds / magazine))
+  if (rocket.fuel > before) emitCombat(pilot, { type: 'firmware', perk: 'reclaimer', fuel: rocket.fuel - before })
 }

@@ -9,6 +9,7 @@ import type { Match, Operator } from './world'
 import { validateInput, validateShop, shopReceipt, type ShopFailure, type ShopReply, type ShopRequest, decodeInput, idleInput, MAX_REWIND_TICKS } from './protocol'
 import { canPlay } from './round'
 import { shopDeadline } from './ffa'
+import { installModification, modificationIncumbent, modificationPrice, modificationSocket } from '../combat/modifications'
 
 const inputLimit = 12
 
@@ -35,7 +36,7 @@ function shopFailure(match: Match, player: Operator, request: ShopRequest, tick:
   if (player.life.revision !== request.revision) return 'stale'
   if (match.status !== 'live' || player.role !== 'pilot' || !isDead(player.vitals)) return 'closed'
   if (tick >= (shopDeadline(player.vitals.respawnAt, match.endAt) ?? 0)) return 'late'
-  if (!equipment[request.equipment].available) return 'invalid'
+  if ('equipment' in request && !equipment[request.equipment].available) return 'invalid'
 }
 
 export function queuePurchase(match: Match, id: string, message: unknown): ShopReply | undefined {
@@ -53,16 +54,35 @@ export function queuePurchase(match: Match, id: string, message: unknown): ShopR
 }
 
 function commitPurchases(match: Match, player: Operator, tick: number) {
-  for (const { id, revision, equipment: choice } of player.shops.splice(0)) {
-    const cost = equipment[choice].price
-    const reason = shopFailure(match, player, { id, revision, equipment: choice }, tick)
-      ?? (player.progress.credits < cost ? 'funds' : undefined)
-    if (reason) player.replies.push({ id, revision, ok: false, reason })
-    else {
-      player.progress.credits -= cost
-      player.nextLife.push(choice)
-      player.replies.push({ id, revision, ok: true })
+  for (const request of player.shops.splice(0)) {
+    const { id, revision } = request
+    const { build, progress } = player
+    const cost = 'equipment' in request ? equipment[request.equipment].price : modificationPrice(build, request)
+    let reason = shopFailure(match, player, request, tick)
+    if (!reason && !('equipment' in request)) {
+      const { kind, socket, incumbent, price } = request
+      if (modificationIncumbent(build, kind, socket) !== incumbent || cost !== price) reason = 'stale'
+      else if (modificationSocket(build, request, socket) !== socket) reason = 'invalid'
     }
+    if (!reason && progress.credits < cost) reason = 'funds'
+    if (reason) {
+      player.replies.push({ id, revision, ok: false, reason })
+      continue
+    }
+    if ('equipment' in request) {
+      player.nextLife.push(request.equipment)
+      player.replies.push({ id, revision, ok: true })
+    } else {
+      const { kind, socket } = request
+      if (!installModification(player, request, socket)) {
+        player.replies.push({ id, revision, ok: false, reason: 'invalid' })
+        continue
+      }
+      const installed = kind === 'hardware' ? { kind, modification: request.modification, socket } as const
+        : { kind, modification: request.modification, socket } as const
+      player.replies.push({ id, revision, ok: true, installed })
+    }
+    progress.credits -= cost
   }
 }
 

@@ -1,5 +1,5 @@
 import { getOperator, operators } from './world'
-import { createVitals, healVitals, resizeVitals, isDead, type Damage, ticks, seconds } from '../combat/rules'
+import { createVitals, healVitals, isDead, type Damage, ticks, seconds } from '../combat/rules'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { vec, type Vec3, length, minus, plus } from '../movement/math'
 import { delivery, deliveries, pickup as pickupComponent, pickups, supply as supplyComponent, type Match, type Operator } from './world'
@@ -58,7 +58,6 @@ export function died(match: Match, id: string, damage: Damage) {
   state.credits += match.rules.deathCredits
   const drop = Math.ceil(victim.progress.chips / 3)
   state.chips -= drop
-  resizeVitals(victim.vitals, match.rules.baseHealth + state.chips * match.rules.chipHealth)
   for (let index = 0; index < drop; index++) scatter(match, victim, at, { kind: 'chip', amount: 1 })
 }
 
@@ -121,7 +120,6 @@ export function collectLoot(match: Match) {
       } else if (pickup.kind === 'chip') {
         if (arena.progress.chips >= match.rules.chipCap) continue
         arena.progress.chips = Math.min(match.rules.chipCap, arena.progress.chips + pickup.amount)
-        resizeVitals(arena.vitals, match.rules.baseHealth + arena.progress.chips * match.rules.chipHealth)
       } else if (pickup.kind === 'credits') arena.progress.credits += pickup.amount
       else {
         if (arena.vitals.value >= arena.vitals.max) continue

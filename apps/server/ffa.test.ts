@@ -28,7 +28,7 @@ import { sluiceSolids } from '../../packages/content/maps/sluice'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import { ffaRules } from '../../packages/shared/match/ffa'
 import { minus, plus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
-import { decodeInput, encodeInput, MAX_REWIND_TICKS } from '../../packages/shared/match/protocol'
+import { decodeInput, encodeInput, MAX_REWIND_TICKS, type ShopItem } from '../../packages/shared/match/protocol'
 
 function testMatch(...options: Parameters<typeof createMatch>) {
   const session = createMatch(...options)
@@ -124,7 +124,7 @@ it('keeps the cargo aboard if a pilot enters the release point during approach',
   expect(state.deliveries).toEqual([{ ...inbound, time: 0 }])
 })
 
-it('breaks a descending capsule and awards contested chips and their existing health bonus once', () => {
+it('breaks a descending capsule and awards contested chips once without adding health', () => {
   const session = match({ supplyInterval: 0.15, supplyDescent: 0.1, supplyLimit: 1, supplyHealth: 20,
     supplyChipsMin: 4, supplyChipsMax: 4, chipCap: 3 })
   const opened = openSupply(session)
@@ -145,8 +145,8 @@ it('breaks a descending capsule and awards contested chips and their existing he
   for (const entry of state.ffa.ranking) {
     const player = session.arena(entry.id).vitals
     expect(entry.chips).toBeLessThanOrEqual(3)
-    expect(player.max).toBe(100 + entry.chips * ffaRules.chipHealth)
-    expect(player.value).toBe((entry.id === 'a' ? 45 : 100) + entry.chips * ffaRules.chipHealth)
+    expect(player.max).toBe(100)
+    expect(player.value).toBe(entry.id === 'a' ? 45 : 100)
   }
 
   const leader = state.ffa.ranking[0]
@@ -159,7 +159,7 @@ it('breaks a descending capsule and awards contested chips and their existing he
   expect(after.ffa.ranking.find(entry => entry.id === leader.id)?.chips).toBe(retained)
   expect(after.ffa.pickups.filter(item => item.kind === 'chip')).toHaveLength(droppedBefore + Math.ceil(leader.chips / 3))
   expect(victim.vitals.value).toBe(0)
-  expect(victim.vitals.max).toBe(100 + retained * ffaRules.chipHealth)
+  expect(victim.vitals.max).toBe(100)
   session.advance(ticks(ffaRules.respawn) + 1)
   expect(victim.vitals.value).toBe(victim.vitals.max)
 })
@@ -233,6 +233,48 @@ it('validates shop orders and spawns the exact confirmed purchase order on the n
   expect(spawn.self.weaponControl.arsenal.selected).toBe(spawn.self.weaponControl.arsenal.cards[0].id)
 })
 
+it('commits mod installs, upgrades and replacements once against the quoted socket and price', () => {
+  const session = match({ supplyInterval: 1000, respawn: 0.5 })
+  const a = session.arena('a')
+  const revision = a.life.revision
+  environmentDamage(a, 'fall', 250)
+  a.progress.credits = 575
+  a.movement.rocket.fuel = 40
+  const order = (id: number, item: ShopItem) => queuePurchase(session, 'a', { id, revision, ...item })
+  const chassis = { kind: 'hardware', modification: 'chassis', socket: 0, incumbent: null, price: 100 } as const
+  const reservoir = { kind: 'hardware', modification: 'reservoir', socket: 1, incumbent: null, price: 100 } as const
+  const reclaimer = { kind: 'firmware', modification: 'reclaimer', socket: 0, incumbent: null, price: 125 } as const
+  order(1, chassis)
+  order(2, chassis)
+  order(3, { ...chassis, incumbent: 'chassis/1', price: 100 })
+  order(4, { ...chassis, incumbent: 'chassis/1', price: 150 })
+  order(5, reservoir)
+  order(6, reclaimer)
+  expect(a.vitals.max).toBe(100)
+  stepMatch(session)
+  const purchased = session.self()
+  expect(purchased.shop.map(reply => reply.ok ? 'ok' : reply.reason)).toEqual(['ok', 'stale', 'stale', 'ok', 'ok', 'ok'])
+  expect(purchased.self.build).toEqual({
+    hardware: [{ id: 'chassis', level: 2 }, { id: 'reservoir', level: 1 }], firmware: ['reclaimer', null],
+  })
+  expect(purchased.self.vitals).toMatchObject({ value: 0, max: 120 })
+  expect(purchased.self.movement.rocket.fuel).toBe(40)
+  expect(purchased.credits).toBe(100)
+
+  order(7, { ...reclaimer, socket: 1 } as const)
+  order(8, { ...reservoir, modification: 'capacitor', incumbent: 'chassis/2' } as const)
+  order(9, { ...reservoir, modification: 'capacitor', incumbent: 'reservoir/1' } as const)
+  stepMatch(session)
+  const replaced = session.self()
+  expect(replaced.shop.map(reply => reply.ok ? 'ok' : reply.reason)).toEqual(['invalid', 'stale', 'ok'])
+  expect(replaced.credits).toBe(0)
+  expect(replaced.self.build.hardware[1]).toEqual({ id: 'capacitor', level: 1 })
+  session.advance(a.vitals.respawnAt - session.tick)
+  expect(a.vitals).toMatchObject({ value: 120, max: 120 })
+  expect(a.build.firmware).toEqual(['reclaimer', null])
+  expect(a.movement.rocket.fuel).toBe(a.movement.tuning.rocket.capacity)
+})
+
 it('rejects a death order when Titan selection is due before the next respawn', () => {
   const session = match({ duration: 2, supplyInterval: 1000 })
   const a = session.arena('a')
@@ -300,7 +342,7 @@ it('drops every found card with exact ammo and stable identity, then spawns a fr
   session.advance(8)
   expect(a.life.revision).toBeGreaterThan(revision)
   expect(arsenal.cards).toMatchObject([{ equipment: 'smg', starter: true }])
-  expect(a.vitals.value).toBe(130)
+  expect(a.vitals.value).toBe(100)
 })
 
 it('selects the chip leader even while dead, clears combat, and starts a fresh rematch', () => {
@@ -428,6 +470,7 @@ it('transforms the ranked pilot, scales boss health, and freezes progression in 
   session.arena('a').progress.chips = 2
   const mirror = pilot.weaponControl.arsenal.cards[0]
   installModification(session.arena('a'), { kind: 'hardware', modification: 'reservoir' })
+  installModification(pilot, { kind: 'hardware', modification: 'chassis' })
   pilot.defense.guard.readyAt = session.tick + 180
   pilot.world.entities.set(pilot.id, descentMark, { source: 'a', revision: session.arena('a').life.revision, at: session.tick + 40 })
   session.advance(4)
@@ -444,7 +487,7 @@ it('transforms the ranked pilot, scales boss health, and freezes progression in 
   expect(self.weaponControl.arsenal.cards[0].id).toBe(mirror.id)
   expect(self.weaponControl.arsenal.cards.map(card => card.equipment)).toEqual(Array(11).fill('revolver'))
   expect(session.arena('c').weaponControl.arsenal.cards).toMatchObject([{ equipment: 'smg', starter: true }])
-  expect(pilot.vitals.max).toBe(120)
+  expect(pilot.vitals).toMatchObject({ max: 110, value: 110 })
   expect(queuePurchase(session, 'b', { id: 1, equipment: 'rifle', revision: pilot.life.revision })).toMatchObject({ ok: false, reason: 'closed' })
   expect(session.arena('a').movement.tuning).toBe(mechMovement)
   expect(boss.ffa.supplies).toEqual([])

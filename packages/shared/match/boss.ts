@@ -8,7 +8,6 @@ import { chooseCandidate } from './round'
 import { resetForPhase, setRole, setAim, clearBufferedInput, clearAbilityEffects } from '../combat/combatant'
 import { mechSpawn, sluiceSeats, assaultSpawns } from '../../content/maps/sluice'
 import { refillPilotEquipment } from './loot'
-import { applyPilotBuild } from '../combat/modifications'
 import { encodeInput } from './protocol'
 import { idleFor, queueInput } from './commands'
 import { groundPosition } from '../physics/stage'
@@ -62,12 +61,10 @@ export function beginBoss(match: Match, tick = match.tick) {
     if (arena === mech) deployMech(match, arena, tick)
     else {
       setRole(arena, 'pilot')
-      applyPilotBuild(arena)
       const { spawn, yaw } = assaultSpawn(match, arena.id)
       arena.progress.lastGround = spawn
       resetMovement(arena.movement, spawn)
       setAim(arena, { yaw, pitch: 0, ads: false, shoulder: 1 })
-      resizeVitals(arena.vitals, match.rules.baseHealth + arena.progress.chips * match.rules.chipHealth)
       refillPilotEquipment(match, arena)
       arena.vitals.value = arena.vitals.max
       arena.movement.rocket.fuel = arena.movement.tuning.rocket.capacity

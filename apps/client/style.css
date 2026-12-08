@@ -502,3 +502,32 @@ kbd {
   position: absolute; transform: translate(-50%, -50%); color: #ffd080;
   font-size: .75rem; font-weight: 700; text-shadow: 0 1px 3px #000; white-space: nowrap;
 }
+
+[data-mod="hardware"] { --mod-color: #96ebf5; }
+[data-mod="firmware"] { --mod-color: #d9b5ff; }
+#build-hud {
+  display: grid; grid-template-columns: repeat(2, max-content);
+  gap: .18rem .25rem; margin-top: .45rem; font: 650 .68rem/1.25 var(--ui);
+}
+#build-hud span {
+  padding: .13rem .28rem; border-left: 2px solid var(--mod-color); background: #172025d9;
+  color: var(--paper); text-shadow: var(--hud-shadow);
+}
+#build-hud .triggered { color: var(--mod-color); background: #302040f2; }
+#shop-tabs, #shop-build { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .4rem; }
+#shop-tabs button, #shop-build button, #shop-confirm {
+  background: #2b3438; border-color: var(--line); color: var(--paper);
+  font: 650 .75rem/1.25 var(--ui); padding: .35rem .5rem; text-align: left;
+}
+#shop-tabs button[aria-pressed="true"], #shop-confirm:enabled { border-color: var(--accent); }
+#shop-build button { flex: 1 1 10rem; border-left: 2px solid var(--mod-color); }
+#shop-build button:disabled { opacity: 1; cursor: default; }
+#shop-build button:enabled { outline: 1px solid var(--mod-color); outline-offset: -1px; }
+#shop-build button[aria-pressed="true"] { background: #48424f; }
+#shop-confirm { margin-top: .4rem; }
+.shop-card[data-mod] { --card-accent: var(--mod-color); }
+.shop-card[data-mod] .shop-price { color: var(--mod-color); }
+#pause-build-list { padding-inline-start: 1.25rem; font: .8rem/1.45 var(--ui); }
+#pause-build-list li { margin-top: .3rem; }
+#pause-build-list li::marker, #practice-build label { color: var(--mod-color); }
+#practice-build small { flex-basis: 100%; color: var(--paper); }

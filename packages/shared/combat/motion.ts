@@ -102,7 +102,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const field = takeForce(entity.world, entity.id, launchTuning.maximumImpulse)
   const impulse = tether && field ? plus(tether, field) : tether ?? field
   const travel = charge?.active?.direction ? moveCharge(entity, impulse) : undefined
-  if (!travel) stepMovement(m, movement, lunge, propulsionScale(entity), launchSteering(entity), impulse, rebound,
+  const landingSpeed = travel ? undefined : stepMovement(m, movement, lunge, propulsionScale(entity), launchSteering(entity), impulse, rebound,
     { airJump: extra ? jump.profile : undefined,
       acceleration: activeModifiers(entity)?.acceleration, plungeAffected: Boolean(slam),
       airSpeedRetention: entity.build.slipstreamUntil ? firmware.slipstream.retention : undefined, ...requests })
@@ -116,6 +116,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
     delete entity.defense.recovery.reboundUntil
     delete entity.defense.recovery.reboundInputUntil
     emitCombat(entity, { type: 'rebound', point: chestPoint(entity.movement), direction: m.wallRebound })
+    if (hasFirmware(entity, 'elastic')) emitCombat(entity, { type: 'firmware', perk: 'elastic' })
   }
   if (m.position.y < fallDeathY) {
     if (!entity.world.prediction || entity.role === 'pilot') applyDamage(entity.world, { source: 'fall', target: entity.id, amount: entity.vitals.max,
@@ -130,12 +131,17 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
       terrainPoint: undefined, endFraction: redirected.time } : travel)
   }
   if (!redirected && slam) captureActionLanding(entity, plungeFacing)
+  const aftershock = !entity.world.prediction && !grounded && !redirected
+    && landingSpeed !== undefined && landingSpeed >= firmware.aftershock.speed && hasFirmware(entity, 'aftershock')
   if (!redirected && m.plunged && !slam && entity.world.entities.get(entity.id, loadout)) {
-    entity.world.entities.set(entity.id, landingImpact, { point: m.position, direction: plungeFacing, damage: meteorDamage(m.plungeDrop) })
+    entity.world.entities.set(entity.id, landingImpact, { point: m.position, direction: plungeFacing, damage: meteorDamage(m.plungeDrop),
+      ...(aftershock && { aftershock: true }) })
     if (movement.jumpHeld || movement.jump) {
       m.rocket.recovery = 0
       impulseBody(entity.world, entity.id, { vector: vec(0, 11), strong: false, cause: { kind: 'actor', source: entity.id } })
     }
+  } else if (aftershock) {
+    entity.world.entities.set(entity.id, landingImpact, { point: m.position, aftershock: true })
   }
   if (!slam || !m.rocket.plunge) {
     const landing = m.rocket.plunge > 0 ? (correction ? correction.landing?.point : plungeLanding(m)) : undefined
@@ -215,6 +221,7 @@ function prepareDash(entity: Pilot, dash: DashControl, movement: MovementInput, 
     if (swing?.actionId === grant.actionId) entity.swordControl.swordSwing = undefined
   }
   emitCombat(entity, { type: 'dash', point: chestPoint(m), direction, empowered: Boolean(grant), actionId: sequence })
+  if (discount !== 1) emitCombat(entity, { type: 'firmware', perk: 'pursuit' })
   return {
     direction, speed: grant ? pilotDash.pursuitBurstSpeed : pilotDash.burstSpeed,
     opposingRetention: pilotDash.opposingRetention,
