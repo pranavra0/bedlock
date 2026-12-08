@@ -112,7 +112,7 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
       boost.fromArray(animation.thrust ?? [0, 0, 0])
       position.set(0, animation.air ? 0.15 : 0, 0)
       if (motion === 'jump' || motion === 'land') {
-        runner.update(origin, { ...pose, grounded: !pose.grounded }, 0, facing, 0, true, false)
+        runner.update(origin, { ...pose, grounded: !pose.grounded }, 0, facing, 0, true, undefined)
       }
       if (motion === 'impact') runner.hurt()
     }
@@ -135,7 +135,7 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
       if (age + elapsed < strikeAt) windup = { age: age + elapsed, heavy }
       else if (age < strikeAt) runner.melee(heavy, motion === 'slashAlt')
     }
-    runner.update(position, pose, 0, facing, elapsed, motion !== 'death', false, windup)
+    runner.update(position, pose, 0, facing, elapsed, motion !== 'death', undefined, windup)
     age += elapsed
   }
 

@@ -1,5 +1,5 @@
 import { practiceMotor } from './components'
-import { setPracticeCards } from './practice'
+import { setPracticeModule } from './practice'
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from './world'
 import type { Pilot } from './combatant'
 import { snapshotPilot } from './combat-snapshot'
@@ -11,7 +11,7 @@ import { FixedClock } from '../movement/clock'
 import { vec } from '../movement/math'
 import type { StageBox } from '../physics/stage'
 import type { TargetDefinition } from './practice-targets'
-import { swordTuning } from '../../content/weapons/pilot'
+import { pilotWeapons, swordTuning } from '../../content/weapons/pilot'
 import { ticks } from './rules'
 
 const arenas: Pilot[] = []
@@ -22,7 +22,7 @@ const floor: StageBox = { center: vec(0, -0.5), size: vec(150, 1, 150), tone: 'f
 const wall: StageBox = { center: vec(0, 2, -4), size: vec(10, 4, 0.5), tone: 'wall' }
 const idle: ArenaInput = {
   movement: { wish: vec(), facing: vec(0, 0, -1), jump: false, crouch: false },
-  combat: { fire: false, reload: false, melee: false, meleePressed: false },
+  combat: { fire: false, melee: false, meleePressed: false },
   aim: { yaw: 0, pitch: -0.1, shoulder: 1, ads: true },
 }
 type Controls = { [K in keyof ArenaInput]?: Partial<ArenaInput[K]> }
@@ -46,9 +46,12 @@ describe('fixed-tick combat', () => {
     const target = (z: number) => ({ id: 'post', position: vec(0.67, 0, z) })
     const close = yard([target(-8)])
     close.step({ combat: { fire: true }, aim: { pitch: -0.005 } })
-    expect(close.events()).toContainEqual(expect.objectContaining({ type: 'hit', headshot: true, amount: expect.closeTo(9.45) }))
+    close.step({ aim: { pitch: -0.005 } }, 6)
+    const { damage, headshot } = pilotWeapons.pistol.flight.pierce!
+    expect(close.events()).toContainEqual(expect.objectContaining({ type: 'hit', headshot: true, amount: expect.closeTo(damage * headshot!) }))
     const far = yard([target(-58)])
     far.step({ combat: { fire: true }, aim: { pitch: -0.005 } })
+    far.step({ aim: { pitch: -0.005 } }, 40)
     expect(far.arena.world.entities.get('post', practiceMotor)!.vitals.value).toBeGreaterThan(close.arena.world.entities.get('post', practiceMotor)!.vitals.value)
     expect(far.arena.world.entities.get('post', practiceMotor)!.vitals.value).toBeLessThan(100)
 
@@ -77,15 +80,13 @@ describe('fixed-tick combat', () => {
   it('replays practice combat identically at different render rates', () => {
     const replay = (fps: number) => {
       const { arena, events, step } = yard(pilotRangeTargets, yardBoxes, pilotRangeSpawn)
-      setPracticeCards(arena, ['launcher'])
-      arena.weaponControl.arsenal.selected = 0
+      setPracticeModule(arena, 'rocket')
       const clock = new FixedClock()
       for (let frame = 0; frame < fps * 5; frame++) clock.advance(1 / fps, () => {
         const now = arena.world.tick
         step({
           movement: { wish: vec(0, 0, -1), boost: now > 24 && now < 60, jump: now === 12 },
-          combat: { fire: now < 100, reload: now === 125, selectCard: now === 38 ? arena.weaponControl.arsenal.cards[0]?.id : undefined,
-            cardId: arena.weaponControl.arsenal.selected || undefined, meleePressed: now === 72 },
+          combat: { fire: now < 100, deployPressed: now === 110 || now === 190, meleePressed: now === 72 },
           aim: { pitch: -0.07, ads: true },
         })
       })

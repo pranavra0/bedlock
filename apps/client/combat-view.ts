@@ -212,7 +212,7 @@ class DummyView {
     const direction = target.lunge ?? unit(minus(target.aimPoint ?? player, point))
     const yaw = Math.atan2(-direction.x, -direction.z)
     this.runner.update(this.position, { height: 1.74, grounded: true, velocity: target.velocity, boost: vec(), plunging: false },
-      yaw, direction, elapsed, !isDead(target.vitals), false, swordWindup, this.position)
+      yaw, direction, elapsed, !isDead(target.vitals), undefined, swordWindup, this.position)
     this.label.visible = !isDead(target.vitals)
     this.label.position.copy(this.position)
     this.label.position.y += 1.96
@@ -290,17 +290,12 @@ export class CombatView {
         break
       case 'dash': {
         const origin = plus(event.point, vec(0, -0.68))
-        const end = plus(origin, scale(event.direction, event.empowered ? -2.5 : -1.25))
-        this.pulse().line(origin, end, event.empowered ? 0xffcc81 : 0xb9ecff, event.empowered ? 0.13 : 0.075,
-          event.empowered ? 0.18 : 0.11)
+        const end = plus(origin, scale(event.direction, -1.25))
+        this.pulse().line(origin, end, 0xb9ecff, 0.075, 0.11)
         break
       }
       case 'launch':
         this.pulse().line(event.point, plus(event.point, scale(event.direction, 1.75)), 0xf0ba83, 0.11, 0.19)
-        break
-      case 'firmware':
-        if (event.perk === 'aftershock') this.pulse().wave(event.point, event.radius, 0xc59aff, 0.48)
-        if (event.perk === 'ricochet') this.pulse().hitStar(event.point, 0xc59aff, 0.9, 0.24)
         break
       case 'area':
         if (!event.authoritative) this.pulse().wave(event.point, event.radius, 0xe5cfa9, 1.14)

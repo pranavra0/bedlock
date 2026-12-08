@@ -109,8 +109,10 @@ export function areaTargetPoint(target: CombatTarget, point: Vec3) {
 }
 
 export function canDamage(world: CombatWorld, source: Entity, target: CombatTarget, environmental = false) {
-  return environmental || (source === target.id || world.policy.allowsDamage(source, target.id))
-    && (world.entities.get(target.id, hurtbox)?.protectedUntil?.() ?? 0) <= world.tick
+  const box = world.entities.get(target.id, hurtbox)
+  if (box?.owner !== undefined && box.owner === source) return false
+  return environmental || (source === target.id || world.policy.allowsDamage(source, box?.owner ?? target.id))
+    && (box?.protectedUntil?.() ?? 0) <= world.tick
 }
 
 export function canAffect(entity: Pilot, target: CombatTarget) {
@@ -177,6 +179,21 @@ export function bodyContacts(world: CombatWorld, source: Entity, shape: RAPIER.S
     if (time !== undefined && (time < limit || touching)) hits.push({ id, time })
   }
   return hits
+}
+
+/** Whether a swept contact at `point` touched a headshot hitbox of the target. */
+export function contactHeadshot(target: CombatTarget, point: Vec3, radius: number) {
+  const parts = target.world.entities.get(target.id, hurtbox)?.parts() ?? []
+  const position = targetPosition(target)
+  return parts.some(part => {
+    if (!part.headshot || !(part.shape instanceof RAPIER.Cuboid)) return false
+    const center = plus(position, part.center)
+    const half = part.shape.halfExtents
+    const dx = Math.max(0, Math.abs(point.x - center.x) - half.x)
+    const dy = Math.max(0, Math.abs(point.y - center.y) - half.y)
+    const dz = Math.max(0, Math.abs(point.z - center.z) - half.z)
+    return Math.hypot(dx, dy, dz) <= radius + 0.05
+  })
 }
 
 export function sweepHitboxes(shape: RAPIER.Shape, origin: Vec3, direction: Vec3, position: Vec3, parts: readonly Hitbox[], distance: number) {

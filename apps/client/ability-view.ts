@@ -5,10 +5,10 @@ import {
   Mesh, MeshBasicMaterial, ShaderMaterial, Vector3, type Camera, type Scene, type WebGLRenderer,
 } from 'three'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
-import type { BouncePad, CastSolution, GravityField, LandingPreview, MirrorBarrier, RailCharge } from '../../packages/shared/combat/abilities'
+import type { BouncePad, CastSolution, GravityField, LandingPreview, MirrorBarrier } from '../../packages/shared/combat/abilities'
+import { droneModules } from '../../packages/content/drone/modules'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import type { Pilot } from '../../packages/shared/combat/combatant'
-import { chargeEndpoint } from '../../packages/shared/combat/casting'
 import { meteorOrigin } from '../../packages/shared/combat/meteor'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import type { AbilityProjectile } from '../../packages/shared/combat/projectiles'
@@ -85,18 +85,8 @@ export class AbilityView {
   update(arena: Pilot, local: PilotViewState, peers: readonly PilotViewState[], elapsed: number, viewTick: number) {
     this.clock += elapsed
     this.panels.mesh.material.uniforms.clock.value = this.clock
-    let priorityRail: RailCharge | undefined
-    let shortest = Infinity
-    for (const actor of peers) {
-      if (!actor.rail || viewTick < actor.rail.lockAt) continue
-      const distance = this.point.copy(actor.position).distanceToSquared(local.position)
-      if (distance < shortest) {
-        priorityRail = actor.rail
-        shortest = distance
-      }
-    }
-    this.drawActor(arena, local, arena.world.tick, local.rail)
-    for (const actor of peers) this.drawActor(arena, actor, viewTick, priorityRail)
+    this.drawActor(arena, local, arena.world.tick)
+    for (const actor of peers) this.drawActor(arena, actor, viewTick)
     for (const target of arena.world.entities.values(practiceMotor)) {
       const mark = markOf(target)
       if (!isDead(target.vitals) && mark) this.drawAnchor(target.position, 1.72, mark.at - arena.world.tick)
@@ -122,7 +112,7 @@ export class AbilityView {
     this.guide.visible = this.endpoint.visible = false
   }
 
-  private drawActor(arena: Pilot, actor: PilotViewState, tick: number, priorityRail?: RailCharge) {
+  private drawActor(arena: Pilot, actor: PilotViewState, tick: number) {
     this.grapple.draw(actor, tick)
     for (const projectile of actor.abilities ?? []) this.drawProjectile(projectile, tick)
     for (const pad of actor.pads) this.drawPad(pad, tick)
@@ -133,7 +123,15 @@ export class AbilityView {
     if (actor.guarding) this.drawGuard(actor)
     if (actor.landing?.point) this.drawLanding(arena, actor.landing)
     if (actor.plunging && actor.health > 0) this.drawMeteor(actor)
-    if (actor.rail) this.drawRail(arena, actor.rail, tick, actor.rail === priorityRail)
+    if (actor.drone && actor.drone.phase !== 'docked' && actor.health > 0) this.drawDrone(actor.drone)
+  }
+
+  /** A module-colored halo marks a drone that is out, so its deployed form reads at a glance. */
+  private drawDrone(drone: NonNullable<PilotViewState['drone']>) {
+    const tint = drone.phase === 'rebooting' ? color.ink : droneModules[drone.module].color
+    const pulse = drone.phase === 'deployed' ? .62 + Math.sin(this.clock * 5) * .08 : .5
+    this.add({ shape: abilityInk.orbit, point: drone.position, axis: up, width: pulse, height: pulse, color: tint,
+      opacity: drone.phase === 'rebooting' ? .45 : .85 }, true)
   }
 
   private drawProjectile(projectile: Omit<AbilityProjectile, 'struck'>, tick: number) {
@@ -229,22 +227,6 @@ export class AbilityView {
       color: pilotAbilities.meteor.color, opacity: .90, plane: effectPlane.ribbon })
     this.add({ shape: abilityInk.ribbon, point: point.addScaledVector(direction, -.68), axis: direction,
       width: 1.02, height: 1.12 + strength, color: color.dust, opacity: .36, phase: 3.2, plane: effectPlane.ribbon })
-  }
-
-  private drawRail(arena: Pilot, charge: RailCharge, tick: number, priority: boolean) {
-    const { color, radius, windup } = pilotAbilities.rail
-    const locked = tick >= charge.lockAt
-    const progress = MathUtils.clamp(1 - (charge.at - tick) / ticks(windup), 0, 1)
-    const distance = length(minus(chargeEndpoint(arena, charge).to, charge.from))
-    if (distance < .001) return
-    const center = plus(charge.from, scale(charge.direction, distance * .5))
-    this.add({ shape: abilityInk.lane, point: center, axis: charge.direction, width: locked && priority ? radius : .078,
-      height: distance * .5, color, opacity: locked ? .96 : .67, phase: locked && priority ? 1 : -1,
-      plane: effectPlane.ribbon })
-    this.add({ shape: abilityInk.flare, point: plus(charge.from, scale(charge.direction, .25)), axis: charge.direction,
-      width: .29 + progress * .33, height: .29 + progress * .33, color, opacity: .96, plane: effectPlane.billboard })
-    if (locked && priority) this.add({ shape: abilityInk.orbit, point: plus(charge.from, scale(charge.direction, distance)),
-      axis: charge.direction, width: radius, height: radius, color, opacity: .9 }, true)
   }
 
   private drawGuard(actor: PilotViewState) {

@@ -1,4 +1,4 @@
-import { launchTuning, pilotLaunch } from '../../content/combat/pilot'
+import { launchTuning, parryTuning, pilotLaunch } from '../../content/combat/pilot'
 import { dot, length, plus, scale, unit, vec } from '../movement/math'
 import { impulseMovement } from '../movement/motor'
 import { cancelPlunge } from '../movement/plunge'
@@ -6,14 +6,12 @@ import { cut } from '../physics/stage'
 import { chestPoint } from './aim'
 import { interruptSword, type Pilot } from './combatant'
 import type { Impulse, ImpulseCause, SubmittedImpulse } from './components'
-import { chargedShot, dashMotion, downUntil, markOf, pendingLanding, landingImpact } from './effects'
+import { chargedShot, dashMotion, downUntil, markOf, pendingLanding, landingImpact, pinned } from './effects'
 import { emitCombat } from './events'
 import { releaseGrapple } from './grapple'
-import { beginRecovery, clearPursuit, dashState, healthImpulseMultiplier } from './recovery'
+import { beginRecovery, dashState, healthImpulseMultiplier } from './recovery'
 import { activeModifiers, cancelActionMotion, sweepingStrike } from './operator-actions'
 import { isDead } from './rules'
-import { hardware } from '../../content/combat/modifications'
-import { hardwareLevel } from './modifications'
 import { sumImpulses } from './spatial'
 
 export function guarding(entity: Pilot) { return !isDead(entity.vitals) && entity.world.tick < entity.defense.guard.until }
@@ -24,8 +22,11 @@ export function knockedDown(entity: Pilot) { return entity.world.tick < downUnti
 
 export function knockdownAvailableAt(entity: Pilot) { return Math.max(entity.life.spawnProtectedUntil, entity.defense.recovery.resistUntil, (markOf(entity)?.at ?? -1) + 1) }
 
+export function staggered(entity: Pilot) { return entity.world.tick < (entity.defense.staggerUntil ?? 0) }
+
 export function launchSteering(entity: Pilot) {
-  return recovering(entity) ? (entity.role === 'pilot' && !knockedDown(entity) ? pilotLaunch : launchTuning).steering : 1
+  const launched = recovering(entity) ? (entity.role === 'pilot' && !knockedDown(entity) ? pilotLaunch : launchTuning).steering : 1
+  return staggered(entity) ? Math.min(launched, parryTuning.staggerSteering) : launched
 }
 
 export function propulsionScale(entity: Pilot) {
@@ -39,8 +40,7 @@ export function isHostileImpulse({ id, life, vitals, world: { policy, tick } }: 
 
 export function prepareCharacterImpulse(entity: Pilot, impulse: Impulse): SubmittedImpulse {
   if (!isHostileImpulse(entity, impulse.cause)) return impulse
-  const multiplier = entity.role === 'pilot' ? healthImpulseMultiplier(entity.vitals)
-    * (impulse.strong ? 1 - hardware.dampers.resistance * hardwareLevel(entity, 'dampers') : 1) : 1
+  const multiplier = entity.role === 'pilot' ? healthImpulseMultiplier(entity.vitals) : 1
   return { ...impulse, hostile: true, vector: multiplier === 1 ? impulse.vector : scale(impulse.vector, multiplier) }
 }
 
@@ -74,21 +74,18 @@ export function receiveImpulses(entity: Pilot, contributions: readonly Submitted
     && beginRecovery(state, tick, (entity.role === 'pilot' ? pilotLaunch : launchTuning).recovery / Math.sqrt(mass),
       launchTuning.resistance, entity.role === 'pilot' ? pilotLaunch.reboundWindow : 0)
   state.impulseUsed += magnitude
+  // Any strong hostile hit knocks a pinned pilot off the wall, even inside the juggle resistance.
+  if (length(hostileLaunch) > cut) entity.world.entities.remove(entity.id, pinned)
   impulseMovement(entity.movement, scale(direction, magnitude))
   if (accepted) {
     const dash = dashState(entity)
     if (dash) delete dash.commitment
-    clearPursuit(entity)
     releaseGrapple(entity)
     entity.world.entities.remove(entity.id, dashMotion)
     entity.world.entities.remove(entity.id, chargedShot)
-    delete entity.build.slipstreamUntil
     cancelPlunge(entity.movement)
     cancelActionMotion(entity)
-    const landing = entity.world.entities.get(entity.id, landingImpact)
-    if (landing && 'aftershock' in landing && landing.aftershock) {
-      entity.world.entities.set(entity.id, landingImpact, { point: landing.point, aftershock: true })
-    } else entity.world.entities.remove(entity.id, landingImpact)
+    entity.world.entities.remove(entity.id, landingImpact)
     const strike = entity.world.entities.get(entity.id, sweepingStrike)
     if (strike) strike.swing = undefined
     entity.world.entities.remove(entity.id, pendingLanding)

@@ -1,7 +1,7 @@
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import type { Ability } from '../../packages/content/abilities/pilot'
 import { swordTuning } from '../../packages/content/weapons/pilot'
-import type { ProgressEvent } from '../../packages/shared/match/ffa'
+import type { ChipTransfer, ProgressEvent } from '../../packages/shared/match/ffa'
 import { seededRandom } from '../../packages/shared/match/random'
 import { dot, length, minus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import type { EventPhase } from './connection'
@@ -11,9 +11,30 @@ import { confirmationKind, impactFeedback, type ConfirmationKind, type Hit } fro
 import { impactSample, impactSamples, type ImpactSample } from './impact-audio'
 
 const cues = ['rifle', 'smg', 'shotgun', 'precision', 'launcher', 'reload', 'footstep', 'land', 'boost', 'boost-loop',
-  'sword', 'impact', 'pickup', 'supply', 'bounty', 'selection'] as const
+  'sword', 'impact', 'pickup', 'supply'] as const
 type Cue = typeof cues[number]
 type Tone = readonly [wave: OscillatorType, from: number, to: number, length: number, delay?: number, wobble?: number]
+// Steals ring like a register, spills tinkle outward, bursts crash, and banking ticks upward.
+const chipTones: Record<ChipTransfer, (count: number) => readonly Tone[]> = {
+  steal: count => [['square', 1568, 1568, 0.07], ['triangle', 2093, 2093, 0.22, 0.06],
+    ...Array.from({ length: Math.min(3, count) }, (_, i): Tone => ['sine', 2637, 2794, 0.09, 0.1 + i * 0.05])],
+  strip: count => Array.from({ length: Math.min(5, count + 1) }, (_, i): Tone => ['triangle', 2400 - i * 180, 1900 - i * 160, 0.08, i * 0.035]),
+  burst: count => [['triangle', 420, 140, 0.4],
+    ...Array.from({ length: Math.min(7, 2 + Math.floor(count / 4)) }, (_, i): Tone => ['triangle', 2600 - i * 150, 1700, 0.1, 0.03 + i * 0.03])],
+  bank: () => [['sine', 1318, 1760, 0.09]],
+  drone: count => Array.from({ length: Math.min(4, count) }, (_, i): Tone => ['sine', 1975 + i * 130, 2217 + i * 130, 0.07, i * 0.045]),
+}
+// Deploys chirp up, recalls chirp down, and a destroyed drone sputters out.
+const droneTones: Record<string, readonly Tone[]> = {
+  deploy: [['square', 660, 1320, 0.09], ['sine', 1320, 1760, 0.06, 0.07]],
+  recall: [['square', 1100, 620, 0.09]],
+  dock: [['triangle', 880, 880, 0.05], ['sine', 1320, 1320, 0.07, 0.05]],
+  destroyed: [['sawtooth', 520, 90, 0.45, 0, 18], ['triangle', 300, 60, 0.35, 0.05]],
+  reboot: [['sine', 440, 880, 0.18], ['sine', 880, 1175, 0.12, 0.18]],
+  burnout: [['square', 520, 260, 0.22, 0, 9]],
+}
+const liftBeaconTones: readonly Tone[] = [['sine', 523, 523, 0.35], ['sine', 659, 659, 0.35, 0.38], ['sine', 784, 784, 0.6, 0.76]]
+const liftHornTones: readonly Tone[] = [['sawtooth', 98, 104, 1.1], ['sawtooth', 147, 155, 1.1], ['triangle', 196, 196, 0.9, 0.1]]
 const heavyMeleeTones: readonly Tone[] = [
   ['triangle', 268, 720, swordTuning.heavyWindup - swordTuning.heavyCue],
   ['sine', 920, 1410, 0.15],
@@ -284,6 +305,9 @@ export class GameAudio {
         this.play('reload', point, listener, facing, 0.23, event.phase === 'start' ? 0.83 : 1)
         break
       case 'melee': this.play('sword', point, listener, facing, 0.37, event.heavy ? 0.75 : 1.15); break
+      case 'lunge': this.play('boost', point, listener, facing, 0.3, 1.75); break
+      case 'pin': this.play('impact', point, listener, facing, 0.62, 0.7); break
+      case 'drone': this.playTones(droneTones[event.phase] ?? [], point, listener, facing, 0.3, 60, 0.005); break
       case 'parry':
         this.contactSound('parry', owner, point, listener, facing)
         break
@@ -295,8 +319,7 @@ export class GameAudio {
         break
       case 'rebound': this.play('impact', point, listener, facing, 0.54, 1.24); break
       case 'dash':
-        this.play('boost', point, listener, facing, event.empowered ? 0.57 : 0.4, event.empowered ? 1.66 : 1.36)
-        if (event.empowered) this.play('impact', point, listener, facing, 0.24, 1.58)
+        this.play('boost', point, listener, facing, 0.4, 1.36)
         break
       case 'launch': this.play('boost', point, listener, facing, 0.26, 1.4); break
       case 'hit':
@@ -414,12 +437,10 @@ export class GameAudio {
     switch (event.type) {
       case 'supplyArrival': this.play('supply', event.position, listener, facing, 0.5); break
       case 'pickup': this.play('pickup', listener, listener, facing, 0.3, event.kind === 'chip' ? 1.24 : 1); break
-      case 'bounty': this.play('bounty', event.position, listener, facing, 0.4); break
-      case 'selection':
-        this.play('selection', listener, listener, facing, 0.34)
-        this.playTones([['triangle', 96, 96, 0.85], ['triangle', 144, 144, 0.73, 0.14],
-          ['triangle', 192, 192, 0.93, 0.29], ['sine', 288, 288, 0.88, 0.5]], listener, listener, facing, 0.41)
-        break
+      case 'chips': this.playTones(chipTones[event.transfer](event.count), event.position, listener, facing,
+        event.transfer === 'bank' ? 0.22 : 0.42, 70, 0.005); break
+      case 'lift': if (event.phase !== 'departed') this.playTones(event.phase === 'beacon' ? liftBeaconTones : liftHornTones,
+        event.position, listener, facing, 0.55, 260); break
     }
   }
 

@@ -153,7 +153,7 @@ it('warns and collapses the bridge after a physical Cataclysm lands on the leaf'
     queueInput(match, titan.id, encodeInput(1, 0, {
       movement: { wish: vec(), facing: vec(0, 0, -1), jump: false, crouch: false },
       aim: { yaw: 0, pitch: 0, ads: false, shoulder: 1 },
-      combat: { fire: false, melee: false, meleePressed: false, reload: false, slamPressed: true },
+      combat: { fire: false, melee: false, meleePressed: false, slamPressed: true },
     }, true, titan.life.revision))
     for (let step = 0; step < 65 && !match.fractures![0].collapseAt; step++) stepMatch(match)
     expect(match.fractures![0].collapseAt).toBeGreaterThan(match.tick)

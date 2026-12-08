@@ -145,7 +145,7 @@ export async function startArcShotLookdev(canvas: HTMLCanvasElement, query: URLS
   const shooter = new Runner(stage.scene, ragdolls, false, false)
   const opponent = new Runner(stage.scene, ragdolls, false, false)
   const still = { height: pilotMovement.standingHeight, grounded: true, velocity: vec(), boost: vec(), plunging: false }
-  shooter.update(vec(spawn.x - 0.45, 0, 0), still, -Math.PI / 2, heading, 0, true, false)
+  shooter.update(vec(spawn.x - 0.45, 0, 0), still, -Math.PI / 2, heading, 0, true, undefined)
   const audio = new GameAudio()
   const prefersReduced = matchMedia('(prefers-reduced-motion: reduce)')
   let reduced = prefersReduced.matches || query.get('motion') === 'reduced'
@@ -313,8 +313,8 @@ export async function startArcShotLookdev(canvas: HTMLCanvasElement, query: URLS
     if (target) {
       const feet = vec(target.x, target.y - 1.1, target.z)
       stands.position.set(feet.x, feet.y - 0.585, feet.z)
-      opponent.update(feet, still, Math.PI / 2, vec(-1), 0, true, false)
-    } else opponent.update(vec(0, -100, 0), still, 0, heading, 0, true, false)
+      opponent.update(feet, still, Math.PI / 2, vec(-1), 0, true, undefined)
+    } else opponent.update(vec(0, -100, 0), still, 0, heading, 0, true, undefined)
     markers.replaceChildren()
     const stopAt = (at: number) => {
       playing = false

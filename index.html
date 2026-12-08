@@ -77,10 +77,6 @@
             </label>
           </div>
           <button id="restart-solo" type="button" class="subtle" hidden>Restart</button>
-          <details id="pause-build" hidden>
-            <summary>Installed modifications</summary>
-            <ul id="pause-build-list"></ul>
-          </details>
           <button id="pause-settings" class="command" type="button">Settings</button>
           <button id="leave-match" type="button" class="subtle" hidden>Return to menu</button>
         </div>
@@ -94,25 +90,20 @@
             <legend>Controls</legend>
             <label for="sensitivity">Mouse sensitivity <output id="sensitivity-value" for="sensitivity">1.0×</output></label>
             <input id="sensitivity" type="range" min="0.3" max="2.5" step="0.1" value="1" />
-            <fieldset id="cast-settings">
-              <legend>Ability casting</legend>
-              <label>Card cast <select id="cast-mode"><option value="release">Hold and release</option><option value="instant">Instant cast</option><option value="toggle">Press twice</option></select></label>
-            </fieldset>
             <label>Parry <button id="bind-parry" type="button" class="subtle">F</button></label>
             <label>Dedicated dash bind <button id="bind-dash" type="button" class="subtle">Unbound</button></label>
-            <label>Cancel aiming <button id="bind-cancel" type="button" class="subtle">X</button></label>
             <details>
               <summary>Keyboard reference</summary>
               <div class="controls">
                 <span><kbd>WASD</kbd> Move</span><span><kbd>Space</kbd> Jump</span>
                 <span><kbd>Shift</kbd> Tap to dash · hold for thrusters · look up to climb or down to dive</span>
                 <span><kbd>Ctrl</kbd> Hold to crouch · slide at speed</span>
-                <span><kbd>LMB</kbd> Fire</span><span><kbd>RMB</kbd> Aim</span><span><kbd>R</kbd> Reload</span>
-                <span><kbd>Q</kbd> Tap to slash / hold to charge heavy lunge</span><span><kbd>E</kbd> / wheel Cycle equipment</span><span><kbd>1–9</kbd> Select card · <kbd>0</kbd> Pistol</span>
-                <span><kbd>G</kbd> Hold to aim, release to sacrifice</span>
+                <span><kbd>LMB</kbd> Fire the docked drone</span><span><kbd>RMB</kbd> Aim</span>
+                <span><kbd>Q</kbd> Tap to slash or lunge a target in the cone · hold for an aimed heavy · aim steeply down in the air to dive</span>
+                <span><kbd>E</kbd> Deploy the drone where you aim · press again to recall</span>
                 <span><kbd>T</kbd> Hold to grapple, let go to release</span>
-                <span><kbd id="dash-key">Shift tap</kbd> Directional dash · heavy hit or parry empowers the next dash</span>
-                <span><kbd id="parry-key">F</kbd> Parry</span><span><kbd id="cancel-key">X</kbd> Cancel ability aim</span>
+                <span><kbd id="dash-key">Shift tap</kbd> Directional dash</span>
+                <span><kbd id="parry-key">F</kbd> Parry heavies and lunges</span>
                 <span><kbd>C</kbd> Shoulder</span><span><kbd>Tab</kbd> Scoreboard</span><span><kbd>Esc</kbd> Menu</span>
                 <span><kbd>H</kbd> Telemetry</span><span><kbd>F2</kbd> Bot debug</span><span><kbd>F3</kbd> Restart solo</span>
               </div>
@@ -146,13 +137,9 @@
             <label for="pilot-thrust">Boost acceleration <output id="pilot-thrust-value" for="pilot-thrust">42 m/s²</output></label>
             <input id="pilot-thrust" type="range" min="26" max="46" step="1" value="42" />
           </fieldset>
-          <fieldset id="practice-build" hidden>
-            <legend>Practice build</legend>
-            <button id="reset-build" type="button" class="subtle">Reset Build</button>
-            <button id="refill-practice-vitals" type="button" class="subtle">Refill HP and fuel</button>
-          </fieldset>
           <fieldset id="practice-settings">
             <legend>Practice</legend>
+            <button id="refill-practice-vitals" type="button" class="subtle">Refill HP and fuel</button>
             <label id="practice-drill-control">Practice drill
               <select id="practice-drill"><option value="stationary">Stationary target</option><option value="crossing">Crossing boosts</option>
                 <option value="cover">Cover edge</option><option value="aerial">Aerial approach</option></select>
@@ -160,10 +147,11 @@
             <label id="practice-sparring-control">Range target
               <select id="practice-sparring"><option value="static">Stationary</option><option value="sparring">Sword sparring</option></select>
             </label>
-            <fieldset id="practice-cards">
-              <legend>Practice cards</legend>
+            <fieldset id="practice-module">
+              <legend>Practice drone</legend>
+              <label>Module <select id="practice-module-choice"></select></label>
               <label class="check"><input id="practice-grapple-cooldown" type="checkbox" checked /> Grapple cooldown</label>
-              <button id="refill-practice-cards" type="button" class="subtle">Refill selected cards</button>
+              <button id="refill-practice-module" type="button" class="subtle">Recharge module</button>
             </fieldset>
             <button id="reset-range" type="button" class="subtle">Reset practice</button>
           </fieldset>
@@ -193,7 +181,8 @@
 
       <section id="pilot-round" aria-label="Round status" hidden>
         <span id="pilot-phase" class="hud-label">Free-for-all</span>
-        <time id="pilot-time"></time><span id="pilot-rank"></span><span id="pilot-bounty"></span>
+        <time id="pilot-time"></time><span id="pilot-rank"></span>
+        <span id="pilot-lift" hidden></span>
       </section>
       <section id="boss-hud" class="panel boss-hud" aria-label="Titan battle status" hidden>
         <strong id="boss-label">Titan</strong><span id="boss-time"></span>
@@ -201,29 +190,14 @@
         <span id="boss-role"></span><span id="boss-survivors"></span>
       </section>
       <div id="survivor-reveal" aria-hidden="true" hidden></div>
-      <section id="selection" class="panel" aria-live="polite" hidden>
-        <strong id="selection-name"></strong>
-      </section>
       <section id="respawn" tabindex="-1" class="panel respawn" aria-label="Death status" hidden>
-        <header><strong id="death-title">Respawn</strong><span id="death-credits"></span><p id="respawn-time"></p></header>
-        <div id="death-store" hidden>
-          <nav id="shop-tabs" aria-label="Store categories">
-            <button type="button" data-tab="card" aria-pressed="true">Armory</button>
-            <button type="button" data-tab="hardware" aria-pressed="false">Hardware</button>
-            <button type="button" data-tab="firmware" aria-pressed="false">Firmware</button>
-          </nav>
-          <div id="shop-build" aria-label="Installed sockets"></div>
-          <button id="shop-confirm" type="button" hidden></button>
-          <div id="shop-catalog" aria-label="Equipment catalog"></div>
-          <div id="shop-orders"><span>Next life</span><ol id="shop-inventory" aria-label="Next-life equipment"></ol></div>
-          <p id="shop-feedback" role="status"></p>
-        </div>
+        <header><strong id="death-title">Respawn</strong><p id="respawn-time"></p></header>
       </section>
       <section id="scoreboard" class="panel scoreboard" aria-labelledby="scoreboard-title" hidden>
         <h2 id="scoreboard-title">Practice results</h2>
         <dl id="range-score"><div><dt>Targets down</dt><dd id="stats-kills">0</dd></div><div><dt>Deaths</dt><dd id="stats-deaths">0</dd></div></dl>
         <table id="match-score" hidden>
-          <thead><tr><th scope="col">Pilot</th><th scope="col">Chips</th><th scope="col">Kills</th><th scope="col">Deaths</th><th scope="col">Bounty</th></tr></thead>
+          <thead><tr><th scope="col">Pilot</th><th scope="col">Banked</th><th scope="col">Carried</th><th scope="col">Kills</th><th scope="col">Deaths</th><th scope="col" hidden>Boss damage</th></tr></thead>
           <tbody></tbody>
         </table>
       </section>
@@ -235,7 +209,8 @@
             <h2 id="health-label" class="hud-label">Health</h2>
             <div id="health-number"><strong id="health-current" class="hud-number">100</strong><span id="health-max"> / 100</span></div>
             <div class="vitals-track" aria-hidden="true"><i id="health-fill"></i></div>
-            <div id="build-hud" aria-label="Installed modifications"></div>
+            <div id="plating" class="hud-label"><span>Plating</span> <strong id="plating-count">0</strong><span id="plating-cap"></span></div>
+            <div class="vitals-track plating-track" aria-hidden="true"><i id="plating-fill"></i></div>
           </section>
           <div id="fuel" hidden>
             <label id="fuel-label" for="fuel-fill" class="hud-label">Fuel</label>
@@ -252,7 +227,7 @@
             </div>
             <div id="pilot-combat-hud">
               <div id="pilot-weapon" class="hud-label"></div>
-              <div class="ammo-rail" aria-label="Ammo">
+              <div class="ammo-rail" aria-label="Drone charge">
                 <strong id="ammo" class="hud-number"></strong><span id="ammo-capacity"></span>
                 <i id="reload-progress" aria-hidden="true" hidden></i>
               </div>
@@ -267,17 +242,21 @@
           </div>
           <div class="permanent-actions">
             <div id="dash-action">
-              <kbd id="dash-hud-key">Shift tap</kbd><span>Dash</span><small id="dash-status"></small>
+              <kbd id="dash-hud-key">Shift tap</kbd><span>Dash</span>
             </div>
             <div id="grapple-action">
               <kbd>T</kbd><span>Grapple</span><small id="grapple-status"></small>
             </div>
           </div>
           <div id="equipment-hud">
-            <div id="equipment-stack"></div>
+            <div id="equipment-stack">
+              <div id="drone-card" class="hud-card selected">
+                <i class="weapon-silhouette" aria-hidden="true"></i><strong id="drone-module"></strong>
+                <span id="drone-charge"></span><small id="drone-form"></small>
+              </div>
+            </div>
             <div class="equipment-controls">
-              <span id="equipment-pistol"><kbd>0</kbd> Pistol <b id="equipment-pistol-ammo"></b></span>
-              <span id="equipment-cycle"></span><span id="equipment-count"></span>
+              <span><kbd>E</kbd> <b id="drone-action"></b></span><span id="drone-cargo"></span>
             </div>
           </div>
         </section>
@@ -285,9 +264,6 @@
       <div id="combat-cues" hidden>
         <div id="pilot-warning"></div>
         <div id="combat-notice" hidden></div>
-      </div>
-      <div id="easy-cast-prompt" aria-label="Knockdown target" hidden>
-        <b id="easy-cast-icon" aria-hidden="true"></b><kbd id="easy-cast-key"></kbd>
       </div>
 
     </main>

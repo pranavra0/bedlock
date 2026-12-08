@@ -1,24 +1,21 @@
-import { chargeOf, markOf } from '../combat/effects'
 import { flightViews } from '../combat/projectiles'
 import { warnedSpan } from '../combat/fracture'
-import { meteorContains, meteorOrigin, meteorPlan } from '../combat/meteor'
-import { aimPose, chestPoint, directionOf, facingOf, validateAim } from '../combat/aim'
+import { aimPose, facingOf } from '../combat/aim'
 import { isDead, ticks } from '../combat/rules'
-import { solveCast } from '../combat/casting'
 import { chargingMelee, currentWeapon, showingHeavyWindup } from '../combat/weapons'
-import { parryTuning } from '../combat/recovery'
+import { parryTuning } from '../../content/combat/pilot'
 import { groundPosition, hasClearPath } from '../physics/stage'
-import { knockdownAvailableAt, recovering } from '../combat/reaction'
+import { recovering } from '../combat/reaction'
 import type { ArenaInput } from '../combat/combat-input'
 import type { Pilot } from '../combat/combatant'
 import { sluicePatrol, sluiceContains } from '../../content/maps/sluice'
-import { easyCastPoint } from '../combat/abilities'
-import { activeSlot, cardAbility, cardWeapon, selectedCard } from '../combat/pilot'
-import { pilotWeapons, swordTuning } from '../../content/weapons/pilot'
-import { pilotAbilities, type EquippableAbility } from '../../content/abilities/pilot'
+import { swordTuning } from '../../content/weapons/pilot'
+import { baseModule, droneModules } from '../../content/drone/modules'
+import { droneOf } from '../combat/drone'
 import type { BotDifficulty, BotMeleeStyle, BotReport, Loot, SupplyState } from './ffa'
 import { dot, flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { seededRandom } from './random'
+import { liftDeck } from '../../content/maps/lift'
 import { findRoute, routeTopology, type RouteStep } from './navigation'
 
 const profiles = {
@@ -57,6 +54,8 @@ export interface BotBrain {
   heavyUntil: number
   parryAt: number
   seenWindup?: { id: string; at: number; tried: boolean }
+  /** When the bot last sent its drone out. */
+  deployedAt: number
   intent: string
 }
 
@@ -65,17 +64,27 @@ export function createBot(seat: number, seed: number, difficulty: BotDifficulty,
   return {
     seat, random, skill: profiles[difficulty], meleeStyle, contacts: new Map(),
     route: [], side: 1, aimError: 0, pitchError: 0, boostUntil: 0,
-    plannedAt: 0, revision: -1, recoveries: 0, heavyUntil: 0, parryAt: 0, intent: 'Patrol',
+    plannedAt: 0, revision: -1, recoveries: 0, heavyUntil: 0, parryAt: 0, deployedAt: 0, intent: 'Patrol',
   }
 }
 
-export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pilot & { seat: number })[], pickups: readonly Loot[], supplies: readonly SupplyState[], canCollectChips: boolean): ArenaInput {
+/** Chip and Lift context for a bot's goals. */
+export interface SalvageSense {
+  carried: number
+  cap: number
+  carriedBy(id: string): number
+  /** The announced or landed Lift. */
+  lift?: { pad: Vec3; landed: boolean; closesIn: number }
+}
+
+const noSalvage: SalvageSense = { carried: 0, cap: 0, carriedBy: () => 0 }
+
+export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pilot & { seat: number })[], pickups: readonly Loot[], supplies: readonly SupplyState[], salvage: SalvageSense = noSalvage): ArenaInput {
   const m = arena.movement
   const at = m.position
   const origin = torso(at, m.height)
-  const arsenal = arena.weaponControl.arsenal
-  const card = selectedCard(arsenal)
-  const selectedAbility = card && cardAbility(card)
+  const drone = droneOf(arena)
+  const module = drone?.module ?? baseModule
   if (bot.revision !== arena.life.revision) {
     bot.contacts.clear()
     bot.target = bot.goal = bot.patrol = undefined
@@ -97,7 +106,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   }
   if (tick >= bot.plannedAt && !isDead(arena.vitals)) {
     bot.plannedAt = tick + 9
-    planBot(bot, arena, tick, rivals, pickups, supplies, canCollectChips)
+    planBot(bot, arena, tick, rivals, pickups, supplies, salvage)
   }
   const node = bot.route[0]
   if (node && range(at, node.position) < 1.65) bot.route.shift()
@@ -109,7 +118,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   if (canFight && (bot.intent === 'Pursue' && distance < 22 || bot.intent === 'Disengage')) {
     const forward = unit(flat(minus(target.point, at)))
     const side = vec(-forward.z * bot.side, 0, forward.x * bot.side)
-    const ideal = card && cardWeapon(card) === 'shotgun' ? 8 : 19
+    const ideal = module === 'scatter' ? 8 : 19
     wish = unit(plus(side, scale(forward, bot.intent === 'Disengage' ? -1.4 : (distance - ideal) / 11)))
     if (!hasClearPath(arena.world.terrain, origin, plus(origin, scale(wish, 2.2)))) wish = scale(side, -1)
   }
@@ -121,66 +130,31 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     && !(canFight && distance < 8)
   const fire = Boolean((shootSupply || canFight && tick - target.first >= bot.skill.reaction)
     && (tick + bot.seat * 13) % (bot.skill.burst + 13) < bot.skill.burst)
-  const weapon = activeSlot(arsenal)
-  let preferred = card
-  let best = -Infinity
-  for (const held of arsenal.cards) {
-    const profile = pilotWeapons[cardWeapon(held)]
-    const targetRange = shootSupply ? range(at, capsuleCenter) : distance
-    const score = profile.rate * profile.damage * Math.min(profile.pellets, 4)
-      / (1 + Math.max(0, targetRange - profile.falloff) / 12)
-      + (held === card ? 9 : 0) - (held.ammo === 0 ? 22 : 0)
-    if (score <= best) continue
-    best = score
-    preferred = held
-  }
   const enemy = canFight && rivals.find(arena => arena.id === target.id)
   const reactionReady = canFight && tick - target.first >= bot.skill.reaction
-  if (reactionReady && m.grounded && distance < 6 && selectedAbility === 'meteor' && m.rocket.fuel > bot.skill.fuel) {
-    bot.boostUntil = Math.max(bot.boostUntil, tick + 26)
-  }
-  if (markOf(arena) || recovering(arena)) {
+  if (recovering(arena)) {
     const landing = safeLanding(arena, wish)
     if (landing) wish = landing
   }
   const highPursuit = Boolean(canFight && target.point.y > at.y + 3.6 && distance < 49 && bot.intent === 'Pursue')
-  let boosting = m.rocket.fuel > bot.skill.fuel && (pathBoost || highPursuit || tick < bot.boostUntil || Boolean(markOf(arena)))
-  const cautions = rivals.filter(rival => rival !== arena && !isDead(rival.vitals)
-    && (chargingMelee(rival) || chargeOf(rival)) && range(origin, torso(rival.movement.position, rival.movement.height)) < 24)
-  for (const rival of cautions) {
-    const lane = chargeOf(rival)
-    if (!lane || !hasClearPath(arena.world.terrain, origin, lane.from)) continue
-    const offset = minus(origin, lane.from)
-    const ahead = dot(offset, lane.direction)
-    const side = minus(offset, scale(lane.direction, ahead))
-    if (tick < lane.lockAt || tick - lane.lockAt < bot.skill.reaction * 0.25
-      || ahead < 0 || length(side) > 2.2) continue
-    const dodge = unit(flat(side))
-    wish = length(dodge) ? dodge : unit(vec(lane.direction.z, 0, -lane.direction.x))
-    break
-  }
-  const move = chooseAbility(bot, arena, selectedAbility, rivals, wish, reactionReady && enemy || undefined, shootSupply ? capsuleCenter : undefined)
-  const charged = chargeOf(arena)
-  const railTarget = charged && enemy && tick <= charged.lockAt
-    ? plus(torso(enemy.movement.position, enemy.movement.height),
-        scale(enemy.movement.velocity, distance / pilotAbilities.rail.speed + pilotAbilities.rail.lockTime)) : undefined
-  const aimAt = move && move.point ? move.point : railTarget ?? (shootSupply ? capsuleCenter
-    : canFight ? torso(target.point, target.height) : undefined)
+  let boosting = m.rocket.fuel > bot.skill.fuel && (pathBoost || highPursuit || tick < bot.boostUntil)
+  const deploy = chooseDeploy(bot, arena, tick, rivals, reactionReady && enemy || undefined)
+  const aimAt = deploy?.point ?? (shootSupply ? capsuleCenter : canFight ? torso(target.point, target.height) : undefined)
   const camera = aimAt ? aimPose(arena.look.aimRig, m, at, arena.look.aim, arena.look.recoil).origin : origin
   const look = aimAt ? unit(minus(aimAt, camera)) : wish
-  const castAim = m.rocket.plunge > 0 && enemy ? meteorLook(arena, enemy.movement.position, arena.look.aim.ads)
-    : move ? move.aim : undefined
-  const yaw = castAim?.yaw ?? (length(flat(look)) > 0
-    ? Math.atan2(-look.x, -look.z) + (canFight ? bot.aimError : 0) : arena.look.aim.yaw)
-  const pitch = castAim?.pitch ?? (highPursuit && !move ? Math.max(0.35, Math.asin(look.y)) : aimAt
-    ? Math.asin(look.y) + bot.pitchError - arena.look.recoil : pathBoost && step.move === 'launch' ? 0.3 : 0)
+  const yaw = length(flat(look)) > 0
+    ? Math.atan2(-look.x, -look.z) + (canFight ? bot.aimError : 0) : arena.look.aim.yaw
+  const pitch = highPursuit && !deploy ? Math.max(0.35, Math.asin(look.y)) : aimAt
+    ? Math.asin(look.y) + bot.pitchError - arena.look.recoil : pathBoost && step.move === 'launch' ? 0.3 : 0
   const warning = warnedSpan(arena.world, at)
   if (warning) {
     wish = vec(0, 0, at.z < warning.bounds.z ? -1 : 1)
     boosting = m.rocket.fuel > 2
   }
   const parry = shouldParry(bot, arena, enemy || undefined, tick, distance)
-  const melee = bot.meleeStyle !== 'off' && Boolean(reactionReady && distance < 2.1 && !chargingMelee(arena) && !parry)
+  // Close targets get a light. Now and then a bot lunges a target a few meters out.
+  const lunge = distance > 3.6 && distance < 6.5 && (tick + bot.seat * 11) % 41 === 0
+  const melee = bot.meleeStyle !== 'off' && Boolean(reactionReady && (distance < 2.6 || lunge) && !chargingMelee(arena) && !parry)
   if (bot.meleeStyle === 'mixed' && bot.heavyUntil <= tick && !chargingMelee(arena) && !recovering(arena)
     && reactionReady && distance > 2.5 && distance < 6 && (tick + bot.seat * 17) % 83 === 0) {
     bot.heavyUntil = tick + ticks(swordTuning.heavyWindup) + 1
@@ -192,17 +166,15 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   return {
     movement: { wish, facing: facingOf(yaw), boost: boosting, boostPressed, jump: false, jumpHeld: rebound, crouch: false },
     aim: { yaw, pitch, ads: Boolean(shootSupply || canFight && distance > 8), shoulder: 1 },
-    combat: { fire: fire && !melee && !parry && !(move && move.ability === 'rift'), reload: weapon.ammo === 0 || !fire && !canFight && weapon.ammo < 4,
-      melee: heavy, meleePressed: melee, parryPressed: parry,
-      castCard: Boolean(move), cardId: card?.id, abilityTarget: move?.targetId,
-      selectCard: !move && preferred && preferred !== card && tick >= arsenal.switchUntil ? preferred.id : undefined },
+    combat: { fire: fire && !melee && !parry, melee: heavy, meleePressed: melee, parryPressed: parry,
+      deployPressed: Boolean(deploy) },
   }
 }
 
 function safeLanding(arena: Pilot, wish: Vec3) {
   const { position, velocity } = arena.movement
   const drift = plus(position, scale(flat(velocity), 0.4))
-  if (!markOf(arena) && sluiceContains(drift) && groundPosition(arena.world.terrain, drift, 40)) return wish
+  if (sluiceContains(drift) && groundPosition(arena.world.terrain, drift, 40)) return wish
   const directions = [wish, unit(scale(flat(position), -1)), vec(-wish.z, 0, wish.x), vec(wish.z, 0, -wish.x)]
   return directions.find(direction => {
     const destination = plus(position, scale(direction, 6))
@@ -226,109 +198,51 @@ function shouldParry(bot: BotBrain, arena: Pilot, enemy: Pilot | undefined, tick
   return bot.random() < bot.skill.dodge
 }
 
-function chooseAbility(bot: BotBrain, arena: Pilot, available: EquippableAbility | undefined, rivals: readonly Pilot[], wish: Vec3, enemy?: Pilot, supply?: Vec3): { ability: EquippableAbility; point?: Vec3; targetId?: string; aim?: { yaw: number; pitch: number } } | undefined {
-  const { movement: m } = arena
-  if (m.rocket.plunge > 0) return
-  const ready = (ability: EquippableAbility) => available === ability
-  const center = torso(m.position, m.height)
-  if (ready('mirror')) {
-    const flights = flightViews(arena.world)
-    for (const rival of rivals) {
-      if (arena === rival) continue
-      for (const kind of ['ability', 'launcher'] as const) for (const projectile of flights) {
-        if (projectile.kind !== kind || projectile.origin !== rival.id || projectile.owner === arena.id) continue
-        const offset = minus(center, projectile.position)
-        const distance = length(offset)
-        if (distance < 10 && dot(unit(offset), projectile.direction) > 0.94
-          && hasClearPath(arena.world.terrain, center, projectile.position)) return { ability: 'mirror', point: projectile.position }
-      }
-    }
-  }
-  const target = enemy?.movement
-  const targetPoint = target && torso(target.position, target.height)
-  if (enemy && target && targetPoint) {
-    const distance = range(center, targetPoint)
-    if (ready('meteor') && !m.grounded && !m.rocket.recovery && !recovering(arena)) {
-      const aim = meteorAim(arena, target.position)
-      if (aim) return { ability: 'meteor', aim }
-    }
-    if (ready('kickback') && distance < 4.8) return { ability: 'kickback', point: targetPoint }
-    if (ready('dodgeball') && distance > 6 && distance < 25
-      && hasClearPath(arena.world.terrain, center, targetPoint)) {
-      const lead = minus(plus(targetPoint, scale(target.velocity, distance / pilotAbilities.dodgeball.speed)), center)
-      const aim = { ...arena.look.aim, yaw: Math.atan2(-lead.x, -lead.z) + bot.aimError,
-        pitch: Math.atan2(lead.y, length(flat(lead))) + bot.pitchError }
-      if (!solveCast(arena, 'dodgeball', aim).reason) return { ability: 'dodgeball', aim }
-    }
-    if (ready('rift') && !m.grounded && distance < 15 && arena.vitals.value < arena.vitals.max * 0.34 && length(wish)
-      && sluiceContains(plus(m.position, scale(wish, 10))) && hasClearPath(arena.world.terrain, center, plus(center, scale(wish, 4)))) {
-      return { ability: 'rift', point: plus(center, scale(wish, 28)) }
-    }
-    const knockdownPoint = easyCastPoint(target.position, target.height)
-    if (ready('knockdown') && range(center, knockdownPoint) < pilotAbilities.knockdown.range && arena.world.tick >= knockdownAvailableAt(enemy)
-      && (target.rocket.boosting || !target.grounded || distance < 11)) {
-      return { ability: 'knockdown', point: knockdownPoint, targetId: enemy.id }
-    }
-    if (ready('gravity') && distance < 21 && distance > 5) {
-      return { ability: 'gravity', point: plus(target.position, scale(flat(target.velocity), 0.23)) }
-    }
-    if (ready('arcShot') && distance >= 24 && distance <= 60) {
-      const aim = arcShotAim(arena, targetPoint, target.velocity)
-      if (aim) return { ability: 'arcShot', aim }
-    }
-    if (ready('rail') && distance > 9) return { ability: 'rail', point: plus(targetPoint, scale(target.velocity, distance / pilotAbilities.rail.speed + pilotAbilities.rail.lockTime)) }
-  }
-  if (!m.grounded && m.velocity.y < -3 && m.rocket.fuel < bot.skill.fuel && ready('bouncePad')) {
-    const ground = groundPosition(arena.world.terrain, m.position, 9)
-    if (ground) return { ability: 'bouncePad', point: ground }
-  }
-  if (supply && ready('rail') && range(center, supply) < 36) return { ability: 'rail', point: supply }
-}
-
-function arcShotAim(arena: Pilot, point: Vec3, velocity: Vec3) {
-  const from = chestPoint(arena.movement)
-  const { speed, gravity, loft, range, duration } = pilotAbilities.arcShot
-  const speedSquared = speed * speed
-  let time = length(minus(point, from)) / speed
-  let yaw = 0, pitch = 0
-  for (let i = 0; i < 3; i++) {
-    const offset = minus(plus(point, scale(velocity, time)), from)
-    const horizontal = length(flat(offset))
-    const discriminant = speedSquared ** 2 - gravity * (gravity * horizontal ** 2 + 2 * offset.y * speedSquared)
-    if (horizontal < 1 || discriminant < 0) return
-    pitch = Math.atan((speedSquared - Math.sqrt(discriminant)) / (gravity * horizontal))
-    yaw = Math.atan2(-offset.x, -offset.z)
-    time = horizontal / (speed * Math.cos(pitch))
-  }
-  if (time > duration || time * speed > range + 1) return
-  const aim = meteorLook(arena, plus(from, scale(directionOf(yaw, pitch - loft), range)), false, 0)
-  const preview = solveCast(arena, 'arcShot', aim)
-  if (!preview.reason && length(minus(preview.to, from)) + 1.5 >= length(minus(point, from))) return aim
-}
-
-function meteorLook(arena: Pilot, target: Vec3, ads: boolean, recoil = arena.look.recoil) {
+/**
+ * Sends the drone out when its deployed form suits the moment, and recalls it after a while.
+ * The point is where to aim on the deploy tick.
+ */
+function chooseDeploy(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly Pilot[], enemy?: Pilot): { point?: Vec3 } | undefined {
+  const drone = droneOf(arena)
   const m = arena.movement
-  let aim = { ...arena.look.aim, shoulder: 1, ads }
-  for (let index = 0; index < 3; index++) {
-    const camera = aimPose(arena.look.aimRig, m, m.position, aim, recoil)
-    const toward = unit(minus(target, camera.origin))
-    aim = validateAim({ ...aim, yaw: Math.atan2(-toward.x, -toward.z), pitch: Math.asin(toward.y) - recoil })
+  if (!drone || m.rocket.plunge > 0) return
+  if (drone.phase === 'deploying' || drone.phase === 'deployed') {
+    const away = range(drone.pose.position, m.position)
+    return tick - bot.deployedAt > 60 * (5 + bot.seat % 3) || away > 26 ? {} : undefined
   }
-  return aim
+  if (drone.phase !== 'docked' || tick - bot.deployedAt < 240) return
+  const center = torso(m.position, m.height)
+  const form = droneModules[drone.module].deployed.kind
+  if (form === 'mirror') {
+    for (const projectile of flightViews(arena.world)) {
+      if (projectile.owner === arena.id || !rivals.some(rival => rival.id === projectile.origin)) continue
+      const offset = minus(center, projectile.position)
+      if (length(offset) < 14 && dot(unit(offset), projectile.direction) > 0.9
+        && hasClearPath(arena.world.terrain, center, projectile.position)) return deployed(projectile.position)
+    }
+    return
+  }
+  if (form === 'pad' && !m.grounded && m.velocity.y < -3 && m.rocket.fuel < bot.skill.fuel) {
+    const ground = groundPosition(arena.world.terrain, m.position, 9)
+    return ground ? deployed(ground) : undefined
+  }
+  if (!enemy) return
+  const target = torso(enemy.movement.position, enemy.movement.height)
+  const distance = range(center, target)
+  if (form === 'field' && distance > 5 && distance < 21) return deployed(plus(target, vec(0, 1.5)))
+  if (form === 'ball' && distance > 6 && distance < 25) return deployed(target)
+  if (form === 'tripwire' && distance > 9 && distance < 30) return deployed(plus(center, scale(unit(minus(target, center)), 4)))
+  if (form === 'mine' && distance < 9) return deployed(plus(center, scale(unit(minus(target, center)), 2.5)))
+  if (form === 'sentry' && distance > 8 && distance < 22 && (tick + bot.seat * 29) % 300 === 0) return deployed(plus(center, vec(0, 2.5)))
+
+  function deployed(point: Vec3) {
+    bot.deployedAt = tick
+    return { point }
+  }
 }
 
-function meteorAim(arena: Pilot, target: Vec3) {
-  const offset = minus(target, arena.movement.position)
-  const { range, waveRange } = pilotAbilities.meteor
-  if (offset.y > -1.9 || length(flat(offset)) > range + waveRange) return
-  const aim = meteorLook(arena, target, length(offset) > 8)
-  const landing = meteorPlan(arena, aim)?.landing
-  const center = plus(target, vec(0, 0.8))
-  if (landing && meteorContains(landing, center)
-    && hasClearPath(arena.world.terrain, meteorOrigin(landing.point), center)) return aim
-}
-
-function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pilot & { seat: number })[], pickups: readonly Loot[], supplies: readonly SupplyState[], canCollectChips: boolean) {
+function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pilot & { seat: number })[], pickups: readonly Loot[], supplies: readonly SupplyState[], salvage: SalvageSense) {
+  const canCollectChips = salvage.carried < salvage.cap
   const { position: at, height, grounded } = arena.movement
   const from = torso(at, height)
   for (const contact of bot.contacts.values()) contact.visible = false
@@ -341,7 +255,9 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
       first: recent && tick - recent.seen <= 18 ? recent.first : tick, visible: true })
   }
   for (const [id, contact] of bot.contacts) if (tick - contact.seen > 105) bot.contacts.delete(id)
+  // Big carriers draw fire from further away.
   const score = (contact: Contact) => range(at, contact.point) + (contact.visible ? 0 : 22) + (contact.id === bot.target?.id ? -10 : 0)
+    - Math.min(20, salvage.carriedBy(contact.id) * 0.8)
   bot.target = [...bot.contacts.values()].sort((a, b) => score(a) - score(b))[0]
   bot.aimError = (bot.random() * 2 - 1) * bot.skill.error
   bot.pitchError = (bot.random() * 2 - 1) * bot.skill.error * 0.75
@@ -362,10 +278,7 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
   for (const loot of pickups) {
     const dist = range(at, loot.position)
     if (dist > 27 || !hasClearPath(arena.world.terrain, from, loot.position)) continue
-    const value = loot.kind === 'card' ? 55
-      : loot.kind === 'health' ? (arena.vitals.value < arena.vitals.max * 0.75 ? 64 : 0)
-      : loot.kind === 'chip' ? (canCollectChips ? 57 : 0)
-      : loot.kind === 'credits' ? 34 : 0
+    const value = loot.kind === 'module' ? (droneOf(arena)?.module === baseModule ? 55 : 20) : canCollectChips ? 57 : 0
     if (value) goals.push({ point: loot.position, score: value - dist * 1.1, intent: 'Collect ' + loot.kind, id: loot.id })
   }
   for (const supply of supplies) {
@@ -374,6 +287,17 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
     if (dist > 75) continue
     goals.push({ point, score: (canCollectChips ? 46 : 28) - dist * 0.48,
       intent: 'Contest capsule', id: supply.id, supply })
+  }
+  const lift = salvage.lift
+  if (lift && salvage.carried) {
+    // Head for the pad once the beacon lights, and stay on the deck while there is time to bank.
+    const deck = vec(lift.pad.x, lift.pad.y + liftDeck.height, lift.pad.z)
+    const dist = range(at, deck)
+    const greed = 4 + bot.seat % 3 * 4
+    const worth = lift.landed ? 34 + salvage.carried * 2.2 : salvage.carried >= greed ? 18 + salvage.carried * 1.4 : 0
+    const reachable = lift.landed ? lift.closesIn > dist * 3 : true
+    if (worth && reachable) goals.push({ point: deck, score: worth - dist * (lift.landed ? 0.3 : 0.4),
+      intent: lift.landed ? 'Bank' : 'Approach lift', id: 'lift' })
   }
   const utility = (goal: typeof goals[number]) => goal.score
     + (goal.id !== undefined && goal.id === bot.objective ? 7 : 0)

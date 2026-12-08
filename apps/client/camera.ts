@@ -39,7 +39,7 @@ export class FollowCamera {
     this.pendingImpactDirection.set(0, 0, 0)
   }
 
-  dash(empowered: boolean) { this.dashKick = empowered ? 8 : 4 }
+  dash() { this.dashKick = 4 }
 
   spectate(operator: Pick<OperatorState, 'position' | 'height' | 'aim' | 'role'>, arena: Pilot, elapsed: number, ragdoll?: Vec3) {
     const { position, height, aim } = operator

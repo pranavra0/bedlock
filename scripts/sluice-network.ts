@@ -10,13 +10,14 @@ import { sluiceFailures } from '../packages/content/maps/failures'
 import { salvagePose } from '../packages/shared/combat/salvage'
 import { stressTerrain } from '../packages/shared/combat/fracture'
 import { createMatch, type Match } from '../packages/shared/match/world'
-import { FFA_ROOM, ffaRules } from '../packages/shared/match/ffa'
+import { FFA_ROOM } from '../packages/shared/match/ffa'
+import { salvageRules } from '../packages/content/match/salvage'
 import type { MatchSnapshot } from '../packages/shared/match/protocol'
 
 let match!: Match
 class FractureRoom extends PilotRoom {
   protected override createMatch() {
-    match = createMatch({ ...ffaRules, countdown: 0.15, supplyInterval: 60 }, undefined, 1, 19)
+    match = createMatch({ ...salvageRules, countdown: 0.15, supplyInterval: 60 }, undefined, 1, 19)
     return match
   }
 }

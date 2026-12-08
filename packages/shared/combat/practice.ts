@@ -1,13 +1,12 @@
 import { chestPoint } from './aim'
-import { applyPilotBuild, type PilotBuild } from './modifications'
 import { emitCombat } from './events'
 import { freshFractures, syncFractures } from './fracture'
 import { clamp, isDead, combatTuning as t, ticks } from './rules'
 import { type Pilot, clearAbilityEffects, respawn } from './combatant'
 import { canParry, deflectMelee } from './weapons'
 import { swordTuning } from '../../content/weapons/pilot'
-import type { EquipmentId } from '../../content/combat/equipment'
-import { enqueueCard, weaponCard } from './pilot'
+import { baseModule, droneTuning, type ModuleId } from '../../content/drone/modules'
+import { droneOf, resetDrone } from './drone'
 import { freshCastStats, type EasyCastTarget } from './abilities'
 import { dot, minus, length, plus, scale, unit, flat, vec, type Vec3 } from '../movement/math'
 import { distanceToTerrain, hasClearPath, cut } from '../physics/stage'
@@ -20,20 +19,12 @@ import { destroyOwned, grappleControl, practiceMotor } from './components'
 import { cancelStrike, dummyBehavior, dummyStrikeOrigin, resetDummy, slideDummy, type Dummy } from './practice-targets'
 import type { CombatWorld } from './world'
 
-export function setPracticeCards(entity: Pilot, choices: readonly (EquipmentId | undefined)[]) {
-  const arsenal = entity.weaponControl.arsenal
-  arsenal.cards = []
-  arsenal.selected = 0
+/** Docks the drone with a fully charged practice module. */
+export function setPracticeModule(entity: Pilot, module: ModuleId = baseModule) {
+  resetDrone(entity, false)
+  const drone = droneOf(entity)
+  if (drone) Object.assign(drone, { module, charge: droneTuning.charge })
   entity.weaponControl.fireBufferedUntil = 0
-  for (const choice of choices) {
-    if (choice) enqueueCard(arsenal, weaponCard(choice))
-  }
-  arsenal.selected = arsenal.cards[0]?.id ?? 0
-}
-
-export function setPracticeBuild(entity: Pilot, build: PilotBuild) {
-  entity.build = build
-  applyPilotBuild(entity)
 }
 
 export function refillPracticeVitals(entity: Pilot) {
@@ -52,15 +43,15 @@ export function setPracticeGrappleCooldown(world: CombatWorld, enabled: boolean)
 
 }
 
-export function resetRange(entity: Pilot, choices: readonly (EquipmentId | undefined)[] = entity.weaponControl.arsenal.cards.map(card => card.equipment)) {
+export function resetRange(entity: Pilot, module: ModuleId = droneOf(entity)?.module ?? baseModule) {
   syncFractures(entity.world, freshFractures())
   entity.life.kills = entity.life.deaths = entity.weaponControl.shots = 0
   for (const target of entity.world.entities.values(practiceMotor)) resetDummy(target, entity.world.tick)
   destroyOwned(entity.world.entities, entity.id)
   clearAbilityEffects(entity)
-  setPracticeCards(entity, choices)
   entity.abilities.stats = freshCastStats()
   respawn(entity)
+  setPracticeModule(entity, module)
 }
 
 export function practiceEasyCastTargets(entity: Pilot): EasyCastTarget[] {

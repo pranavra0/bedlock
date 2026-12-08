@@ -1,13 +1,15 @@
 import { getOperator, operators } from './world'
-import { createVitals, healVitals, isDead, type Damage, ticks, seconds } from '../combat/rules'
+import { createVitals, isDead, type Damage, ticks, seconds } from '../combat/rules'
+import { addChips, stripPlating } from '../combat/plating'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { vec, type Vec3, length, minus, plus } from '../movement/math'
-import { delivery, deliveries, pickup as pickupComponent, pickups, supply as supplyComponent, type Match, type Operator } from './world'
+import { vec, type Vec3, flat, length, minus, plus, scale, unit } from '../movement/math'
+import { delivery, deliveries, pickup as pickupComponent, pickups, supply as supplyComponent, type FieldLoot, type Match, type Operator } from './world'
 import { health, hurtbox, lifetime, transform } from '../combat/components'
-import { cardPickupRefillSeconds, fieldEquipment, starterEquipment } from '../../content/combat/equipment'
-import { enqueueCard, weaponCard } from '../combat/pilot'
+import { baseModule, droneTuning, droneModules, fieldModules, moduleSiteRespawn, type ModuleId } from '../../content/drone/modules'
+import { droneActive, droneOf, mountModule, type HeldModule } from '../combat/drone'
+import { radialForce } from '../combat/spatial'
 import { type LootContents, supplyFlight } from './ffa'
-import { sluiceSeats, sluiceContains, sluiceSupplies, sluiceCardSites } from '../../content/maps/sluice'
+import { sluiceSeats, sluiceContains, sluiceSupplies, sluiceModuleSites } from '../../content/maps/sluice'
 import { groundPosition, canPlace, hasClearPath, sweepStage } from '../physics/stage'
 
 const capsuleShape = new RAPIER.Ball(0.66)
@@ -18,61 +20,91 @@ export const distance = (a: Vec3, b: Vec3) => length(minus(a, b))
 
 const groundDistance = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z)
 
-export function streakPayout(match: Match, streak: number) {
-  return Math.min(match.rules.bountyCap, streak * match.rules.bountyCredits)
-}
-
-export function refillPilotEquipment(match: Match, arena: Operator) {
-  if (arena.role !== 'pilot') return
-  const arsenal = arena.weaponControl.arsenal
-  const wasEmpty = !arsenal.cards.length
-  for (const choice of arena.nextLife.splice(0)) enqueueCard(arsenal, weaponCard(choice), ++match.nextCardId)
-  if (!arsenal.cards.length) enqueueCard(arsenal, weaponCard(starterEquipment), ++match.nextCardId, true)
-  if (wasEmpty) arsenal.selected = arsenal.cards[0].id
-}
-
 export function died(match: Match, id: string, damage: Damage) {
   const victim = getOperator(match, id)!
   if (match.status === 'boss' && id !== match.candidate && damage.source === match.candidate) match.mechKills++
-  if (victim.role !== 'pilot' || match.status !== 'live' && match.status !== 'boss') return
-  const at = victim.movement.position
-  const arsenal = victim.weaponControl.arsenal
-  for (const { id: cardId, equipment, ammo, reserve, starter } of arsenal.cards) {
-    if (!starter && ammo + reserve > 0) scatter(match, victim, at, { kind: 'card', cardId, equipment, ammo, reserve })
-  }
-  arsenal.cards.length = 0
-  arsenal.selected = 0
-  if (match.status !== 'live') return
-  const state = victim.progress
-  const attacker = damage.source !== id ? getOperator(match, damage.source) : undefined
-  if (attacker) {
-    const killer = attacker.progress
-    killer.streak++
-    killer.credits += match.rules.killCredits + Math.min(match.rules.streakCap, killer.streak * match.rules.streakCredits)
-      + streakPayout(match, state.streak)
-    if (killer.streak === match.rules.bountyThreshold) {
-      match.notices.push({ event: { type: 'bounty', position: attacker.movement.position } })
-    }
-  }
-  state.streak = 0
-  state.credits += match.rules.deathCredits
-  const drop = Math.ceil(victim.progress.chips / 3)
-  state.chips -= drop
-  for (let index = 0; index < drop; index++) scatter(match, victim, at, { kind: 'chip', amount: 1 })
+  if (victim.role !== 'pilot' || match.status !== 'live') return
+  burstChips(match, victim)
 }
 
-function spawnPickup(match: Match, position: Vec3, contents: LootContents, site?: number) {
+/** A destroyed or retired drone drops its chips and modules where it was. */
+export function spillDrone(match: Match, owner: string, at: Vec3, chips: number, modules: readonly HeldModule[]) {
+  const pilot = getOperator(match, owner)
+  if (!pilot || match.status !== 'live') return
+  for (const { module, charge } of modules) scatter(match, pilot, at, { kind: 'module', module, charge }, { reach: 1.4 })
+  for (let index = 0; index < chips; index++) scatter(match, pilot, at, { kind: 'chip', amount: 1 }, { reach: 2.4 })
+  if (chips) match.notices.push({ event: { type: 'chips', transfer: 'burst', target: owner, count: chips, position: at } })
+}
+
+/** A docking drone hands its chips to its pilot. Anything over the cap spills at the pilot's feet. */
+export function deliverDroneChips(match: Match, owner: string, chips: number) {
+  const pilot = getOperator(match, owner)
+  if (!pilot || match.status !== 'live') return
+  const spilled = addChips(pilot.plating, chips)
+  for (let index = 0; index < spilled; index++) scatter(match, pilot, pilot.movement.position, { kind: 'chip', amount: 1 })
+  match.notices.push({ owner, event: { type: 'chips', transfer: 'drone', target: owner, count: chips - spilled, position: pilot.movement.position } })
+}
+
+/** Scatters everything a pilot carries in a ring around it. */
+export function burstChips(match: Match, victim: Operator) {
+  const count = stripPlating(victim.plating)
+  if (!count) return
+  const at = victim.movement.position
+  for (let index = 0; index < count; index++) {
+    scatter(match, victim, at, { kind: 'chip', amount: 1 }, { reach: 3.2, heldFrom: victim.id })
+  }
+  match.notices.push({ event: { type: 'chips', transfer: 'burst', target: victim.id, count, position: at } })
+}
+
+/**
+ * Routes chips knocked off a pilot's plating. A blade hands them to the attacker, up to its cap.
+ * Anything else, and any overflow, spills along the hit.
+ */
+export function knockChips(match: Match, damage: Damage, knocked: number, direction: Vec3 | undefined) {
+  const victim = getOperator(match, damage.target)
+  if (!victim || match.status !== 'live') return
+  const at = victim.movement.position
+  const attacker = damage.delivery === 'melee' && damage.source !== damage.target ? getOperator(match, damage.source) : undefined
+  const stealing = attacker && attacker.role === 'pilot' && !isDead(attacker.vitals)
+  const spilled = stealing ? addChips(attacker.plating, knocked) : knocked
+  const stolen = knocked - spilled
+  if (stolen) {
+    match.notices.push({ event: { type: 'chips', transfer: 'steal', source: attacker!.id, target: victim.id, count: stolen, position: at, direction } })
+  }
+  if (!spilled) return
+  const toward = direction && flat(direction)
+  for (let index = 0; index < spilled; index++) {
+    scatter(match, victim, at, { kind: 'chip', amount: 1 }, { toward, heldFrom: victim.id })
+  }
+  match.notices.push({ event: { type: 'chips', transfer: 'strip', target: victim.id, count: spilled, position: at,
+    ...(damage.source !== damage.target && getOperator(match, damage.source) && { source: damage.source }), direction } })
+}
+function spawnPickup(match: Match, position: Vec3, contents: LootContents, site?: number, heldFrom?: string) {
   const id = ++match.nextId
   const entity = match.entities.create('pickup-' + id)
-  const pickup = match.entities.set(entity, pickupComponent, { id, position, ...contents, site })
+  const pickup = match.entities.set(entity, pickupComponent, { id, position, ...contents, site,
+    ...(heldFrom && { heldFrom, heldUntil: match.tick + ticks(match.rules.ownChipLockout) }) })
   match.entities.set(entity, transform, pickup)
   if (site === undefined) match.entities.set(entity, lifetime, { until: match.tick + ticks(match.rules.lootLifetime) })
 }
 
-export function scatter(match: Match, arena: Operator, at: Vec3, contents: LootContents) {
+interface ScatterOptions {
+  /** Flat direction that biases where the loot lands. */
+  toward?: Vec3
+  /** Outer ring radius around the origin. */
+  reach?: number
+  /** The pilot that can't collect it during the lockout. */
+  heldFrom?: string
+}
+
+export function scatter(match: Match, arena: Operator, at: Vec3, contents: LootContents, options: ScatterOptions = {}) {
   const angle = match.random() * Math.PI * 2
-  const radius = 0.65 + match.random() * 1.35
-  const offset = vec(Math.cos(angle) * radius, 0, Math.sin(angle) * radius)
+  const reach = options.reach ?? 2
+  const radius = 0.65 + match.random() * (reach - 0.65)
+  const toward = options.toward && length(options.toward) > 1e-6 ? unit(options.toward) : undefined
+  const throwDistance = toward ? 1.2 + match.random() * 2.8 : 0
+  const offset = plus(vec(Math.cos(angle) * radius * (toward ? 0.55 : 1), 0, Math.sin(angle) * radius * (toward ? 0.55 : 1)),
+    toward ? scale(toward, throwDistance) : vec())
   const lastGround = arena.progress.lastGround
   const attempts = [plus(at, offset), at]
   if (lastGround) attempts.push(plus(lastGround, offset), lastGround)
@@ -81,58 +113,106 @@ export function scatter(match: Match, arena: Operator, at: Vec3, contents: LootC
     if (!sluiceContains(probe)) continue
     const position = groundPosition(match.terrain, probe, 44)
     if (!position || !canPlace(match.terrain, position, 0.1)) continue
-    spawnPickup(match, position, contents)
+    spawnPickup(match, position, contents, undefined, options.heldFrom)
     return
   }
 }
 
-export function resetCardSites(match: Match, tick: number) {
-  match.cardSites.splice(0, match.cardSites.length, ...sluiceCardSites.map(() => tick))
+export function resetModuleSites(match: Match, tick: number) {
+  match.moduleSites.splice(0, match.moduleSites.length, ...sluiceModuleSites.map(() => tick))
 }
 
-export function advanceCardSites(match: Match, tick: number) {
-  for (const [site, availableAt] of match.cardSites.entries()) {
+export function advanceModuleSites(match: Match, tick: number) {
+  for (const [site, availableAt] of match.moduleSites.entries()) {
     if (tick < availableAt) continue
-    const position = groundPosition(match.terrain, sluiceCardSites[site], 14)
+    const position = groundPosition(match.terrain, sluiceModuleSites[site], 14)
     if (!position || !canPlace(match.terrain, position, 0.1)) continue
-    spawnPickup(match, position, drawCard(match), site)
-    match.cardSites[site] = Infinity
+    spawnPickup(match, position, drawModule(match), site)
+    match.moduleSites[site] = Infinity
   }
 }
 
-function drawCard(match: Match): LootContents {
-  if (!match.cardPool.length) match.cardPool.push(...fieldEquipment)
-  const choice = match.cardPool.splice(Math.floor(match.random() * match.cardPool.length), 1)[0]
-  return { kind: 'card', cardId: ++match.nextCardId, ...weaponCard(choice) }
+function drawModule(match: Match): LootContents {
+  if (!match.modulePool.length) match.modulePool.push(...fieldModules)
+  const module = match.modulePool.splice(Math.floor(match.random() * match.modulePool.length), 1)[0]
+  return { kind: 'module', module, charge: droneTuning.charge }
 }
 
+function takePickup(match: Match, pickup: FieldLoot, collector: string) {
+  match.entities.destroy('pickup-' + pickup.id)
+  if (pickup.site !== undefined) match.moduleSites[pickup.site] = match.tick + ticks(moduleSiteRespawn)
+  const { id: _id, site: _site, heldFrom: _from, heldUntil: _until, ...contents } = pickup
+  match.notices.push({ owner: collector, event: { type: 'pickup', ...contents } })
+}
+
+/**
+ * Pilots drive through loot to collect it. A module swaps onto a docked drone.
+ * A drone that is out collects what it touches, up to its hold, and delivers it on docking.
+ */
 export function collectLoot(match: Match) {
   const players = operators(match)
   for (const pickup of pickups(match)) {
     for (let index = 0; index < players.length; index++) {
       const arena = players[(match.tick + index) % players.length]
-      const at = arena.movement.position
-      if (arena.role !== 'pilot' || isDead(arena.vitals)
-        || distance(at, pickup.position) > match.rules.pickupRadius
-        || !hasClearPath(arena.world.terrain, plus(at, vec(0, 0.5)), pickup.position)) continue
-      if (pickup.kind === 'card') {
-        enqueueCard(arena.weaponControl.arsenal, pickup, pickup.cardId)
-      } else if (pickup.kind === 'chip') {
-        if (arena.progress.chips >= match.rules.chipCap) continue
-        arena.progress.chips = Math.min(match.rules.chipCap, arena.progress.chips + pickup.amount)
-      } else if (pickup.kind === 'credits') arena.progress.credits += pickup.amount
-      else {
-        if (arena.vitals.value >= arena.vitals.max) continue
-        healVitals(arena.vitals, pickup.amount)
+      if (arena.role !== 'pilot' || isDead(arena.vitals) || pickup.heldFrom === arena.id && match.tick < pickup.heldUntil!) continue
+      const drone = droneOf(arena)
+      if (collectByPilot(arena, pickup) || drone && collectByDrone(drone, pickup)) {
+        takePickup(match, pickup, arena.id)
+        break
       }
-      match.entities.destroy('pickup-' + pickup.id)
-      if (pickup.site !== undefined) match.cardSites[pickup.site] = match.tick + ticks(cardPickupRefillSeconds)
-      const { id: _id, site: _site, ...contents } = pickup
-      match.notices.push({ owner: arena.id, event: { type: 'pickup', ...contents } })
-      break
     }
   }
+
+  function collectByPilot(arena: Operator, pickup: FieldLoot) {
+    const at = arena.movement.position
+    if (distance(at, pickup.position) > match.rules.pickupRadius
+      || !hasClearPath(arena.world.terrain, plus(at, vec(0, 0.5)), pickup.position)) return false
+    if (pickup.kind === 'module') {
+      if (droneOf(arena)?.phase !== 'docked') return false
+      mountModule(arena, { module: pickup.module, charge: pickup.charge })
+      return true
+    }
+    if (arena.plating.chips >= arena.plating.cap) return false
+    addChips(arena.plating, pickup.amount)
+    return true
+  }
+
+  function collectByDrone(drone: NonNullable<ReturnType<typeof droneOf>>, pickup: FieldLoot) {
+    if (!droneActive(drone) || distance(drone.pose.position, pickup.position) > droneTuning.collectRadius) return false
+    if (pickup.kind === 'module') {
+      if (drone.carried) return false
+      drone.carried = { module: pickup.module, charge: pickup.charge }
+      return true
+    }
+    if (drone.chips >= droneTuning.holdChips) return false
+    drone.chips += pickup.amount
+    return true
+  }
 }
+
+/** Loose chips inside a drone's field drift toward its center, so a Hook drone can gather a spill. */
+export function pullLoot(match: Match) {
+  const fields = match.entities.query(radialForce, transform)
+  const pull = droneModules.hook.deployed.chipPull
+  for (const loot of pickups(match)) {
+    if (loot.kind !== 'chip') continue
+    let moved = false
+    for (const [, field, pose] of fields) {
+      const offset = minus(pose.position, loot.position)
+      const gap = length(offset)
+      if (gap >= field.radius || gap < 0.05 || !hasClearPath(match.terrain, loot.position, pose.position)) continue
+      loot.position = plus(loot.position, scale(unit(offset), Math.min(gap, pull / 60)))
+      moved = true
+      break
+    }
+    if (moved || loot.site !== undefined) continue
+    // Chips released from a field fall back to the floor below.
+    const floor = groundPosition(match.terrain, loot.position, 40)
+    if (floor && floor.y < loot.position.y - 0.05) loot.position = plus(loot.position, vec(0, -Math.min(loot.position.y - floor.y, 0.4)))
+  }
+}
+
+export { baseModule, type ModuleId }
 
 export function supplyStates(match: Match) {
   return match.entities.values(supplyComponent).map(({ id, position, vitals, ground }) => ({
@@ -231,11 +311,8 @@ export function breakSupply(match: Match, id: string, attacker: string) {
   match.entities.destroy(id)
   if (!player) return
   const { ground, position } = supply
-  const { supplyChipsMin, supplyChipsMax, supplyHealChance, supplyHeal } = match.rules
-  const roll = (min: number, max: number) => min + Math.floor(match.random() * (max - min + 1))
+  const { supplyChipsMin, supplyChipsMax } = match.rules
+  const count = supplyChipsMin + Math.floor(match.random() * (supplyChipsMax - supplyChipsMin + 1))
   match.notices.push({ event: { type: 'supplyBreak', position } })
-  for (let index = roll(supplyChipsMin, supplyChipsMax); index > 0; index--) scatter(match, player, ground, { kind: 'chip', amount: 1 })
-  if (match.random() < match.rules.supplyWeaponChance) scatter(match, player, ground, drawCard(match))
-  scatter(match, player, ground, { kind: 'credits', amount: roll(match.rules.supplyCreditsMin, match.rules.supplyCreditsMax) })
-  if (match.random() < supplyHealChance) scatter(match, player, ground, { kind: 'health', amount: supplyHeal })
+  for (let index = count; index > 0; index--) scatter(match, player, ground, { kind: 'chip', amount: 1 }, { reach: 2.6 })
 }

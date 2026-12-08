@@ -25,14 +25,18 @@ export interface FlightDefinition {
   arenaBounded?: boolean
   detonateOnExpiry?: true
   bounce?: { restitution: number; remaining?: number; minimumLift?: number; tangentialLoss?: boolean }
-  pierce?: { damage: number; push: number; hits: number; terrainStress: number; nearMargin: number; confirmedOnly?: true }
+  pierce?: { damage: number; push: number; hits: number; terrainStress: number; nearMargin: number; confirmedOnly?: true
+    delivery?: 'weapon' | 'ability'
+    /** Damage falls from full at `start` travel to `floor` of full at the end of the range. */
+    falloff?: { start: number; floor: number }
+    /** Damage multiplier for a contact on a headshot hitbox. */
+    headshot?: number }
   launch?: { strength: number; lift: number }
   blast?: ExplosionDefinition
   /** Scripted paths and shots that should retain their authored trajectory can opt out. */
   fixedTrajectory?: boolean
   reflectable?: boolean
   swordDeflectable?: true
-  firmwareRicochet?: true
   reportFlight?: true
   terminalGuidance?: {
     minimumAge: number

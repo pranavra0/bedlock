@@ -67,6 +67,8 @@ export interface MovementMotor extends MovementState {
   plungeDrop: number
   plungeImpactSpeed: number
   wallRebound?: Vec3
+  /** The hardest wall contact of the last step, for launch pins. */
+  wallImpact?: { normal: Vec3; speed: number }
 }
 
 export function createMotor(world: RAPIER.World, spawn: Vec3, tuning = pilotMovement): MovementMotor {
@@ -122,7 +124,7 @@ export function resetMovement(motor: MovementMotor, spawn: Vec3) {
   motor.rocket = fullRocket(motor.tuning)
   motor.plunged = false
   motor.plungeDrop = motor.plungeImpactSpeed = 0
-  motor.wallRebound = undefined
+  motor.wallRebound = motor.wallImpact = undefined
   clearWallContact(motor)
 }
 
@@ -152,7 +154,7 @@ function fullRocket(tuning: typeof pilotMovement): RocketState {
     plunge: 0, recovery: 0 }
 }
 
-export function movementView({ physics, tuning, plunged, plungeDrop, plungeImpactSpeed, wallRebound, ...state }: MovementMotor): MovementState {
+export function movementView({ physics, tuning, plunged, plungeDrop, plungeImpactSpeed, wallRebound, wallImpact, ...state }: MovementMotor): MovementState {
   return state
 }
 
@@ -215,6 +217,7 @@ export function slideAgainstTerrain(motor: MovementMotor, delta: Vec3, snap: boo
     const inward = dot(motor.velocity, normal)
     if (inward >= 0) continue
     const tangent = reject(motor.velocity, normal)
+    if (-inward > (motor.wallImpact?.speed ?? 0)) motor.wallImpact = { normal, speed: -inward }
     if (rebound && !motor.wallRebound && Math.abs(normal.y) < rebound.normalYLimit && inward < -rebound.minimumInwardSpeed) {
       motor.wallRebound = normal
       motor.velocity = plus(scale(tangent, rebound.tangentialRetention),

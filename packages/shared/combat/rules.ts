@@ -28,6 +28,8 @@ export interface Damage {
   point?: Vec3
   direction?: Vec3
   flightId?: string
+  /** Skips carried plating, as a fall out of the arena does. */
+  unplated?: boolean
 }
 
 export interface Vitals {

@@ -1,4 +1,3 @@
-import type { Firmware } from '../../content/combat/modifications'
 import type { MovementInput } from '../movement/locomotion'
 import type { AimInput } from './aim'
 import type { Ability } from '../../content/abilities/pilot'
@@ -14,19 +13,15 @@ export interface CombatInput {
   chargePressed?: boolean
   slamPressed?: boolean
   overdrivePressed?: boolean
-  reload: boolean
   melee: boolean
   meleePressed: boolean
   parryPressed?: boolean
   dashPressed?: boolean
-  selectCard?: number
-  castCard?: boolean
-  cardId?: number
+  /** E sends the drone out, or recalls it. */
+  deployPressed?: boolean
   grapplePressed?: boolean
   grappleHeld?: boolean
   grappleReleased?: boolean
-  abilityTarget?: string
-  abilityAim?: AimInput
 }
 
 export interface ArenaInput {
@@ -45,7 +40,11 @@ export type CombatEvent =
   | { type: 'action'; action: 'leap' | 'strike' | 'seismic' | 'charge' | 'slam' | 'overdrive';
       phase: 'windup' | 'active'; point: Vec3; direction?: Vec3; actionId?: number }
   | { type: 'rebound'; point: Vec3; direction: Vec3 }
-  | { type: 'dash'; point: Vec3; direction: Vec3; empowered: boolean; actionId: number }
+  | { type: 'lunge'; from: Vec3; direction: Vec3; source: string; target: string }
+  | { type: 'pin'; point: Vec3; target: string; normal: Vec3 }
+  | { type: 'drone'; phase: 'deploy' | 'recall' | 'dock' | 'destroyed' | 'reboot' | 'burnout'; source: string; point: Vec3
+      module: import('../../content/drone/modules').ModuleId; chips?: number }
+  | { type: 'dash'; point: Vec3; direction: Vec3; actionId: number }
   | { type: 'launch'; point: Vec3; target: string; direction: Vec3 }
   | { type: 'hurt'; from: Vec3; amount: number }
   | { type: 'telegraph'; from: Vec3; source: string; attack: 'rifle' | 'melee' | 'heavy' }
@@ -56,11 +55,6 @@ export type CombatEvent =
   | { type: 'reload'; phase: 'start' | 'finish'; point: Vec3 }
   | { type: 'area'; point: Vec3; radius: number; authoritative?: boolean;
       blast?: import('../../content/weapons/projectiles').ExplosionDefinition['cue']; normal?: Vec3 }
-  | { type: 'firmware'; perk: 'aftershock'; point: Vec3; radius: number }
-  | { type: 'firmware'; perk: 'ricochet'; point: Vec3 }
-  | { type: 'firmware'; perk: 'reclaimer'; fuel: number }
-  | { type: 'firmware'; perk: 'overclock'; armed: boolean }
-  | { type: 'firmware'; perk: Exclude<Firmware, 'aftershock' | 'ricochet' | 'reclaimer' | 'overclock'> }
   | FlightCue
   | { type: 'ability'; ability: Ability; cue: 'cast' | 'charge' | 'impact' | 'reflect' | 'marked' | 'knockdown' | 'bounce' | 'release';
       source: string; point: Vec3; to?: Vec3; radius?: number; duration?: number }

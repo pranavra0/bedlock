@@ -31,21 +31,21 @@ await page.waitForFunction(() => Boolean(window.bedlockCapture))
 
 const setups: Record<string, CaptureSetup> = {
   crossfire: {
-    seed: 147, bots: 7, spawn: vec(17, 8.51, -8.25), yaw: 0, cards: ['precision', 'launcher'],
+    seed: 147, bots: 7, spawn: vec(17, 8.51, -8.25), yaw: 0, module: 'rail',
     seats: [vec(30, 8.52, -12), vec(42, 8.52, -9), vec(32, 8, 0), vec(-25, 9, -11),
       vec(-34, 8.52, -12), vec(-14, 4.13, -31), vec(7, -4.98, 7)],
   },
   meteor: {
-    seed: 877, bots: 7, spawn: vec(-17, 38, 1), yaw: 0, cards: ['meteor', 'launcher'],
+    seed: 877, bots: 7, spawn: vec(-17, 38, 1), yaw: 0, module: 'rocket',
     seats: [vec(-24, 8.52, -12), vec(-12, 8.52, -12), vec(15, 8.52, -12), vec(20, 6, -2),
       vec(-29, 0.02, 18), vec(-14, -4.98, -4), vec(-9, 4.13, -31)],
   },
   parry: {
-    seed: 29, bots: 3, spawn: vec(1, 0.018, 32), yaw: 0, cards: ['shotgun', 'revolver'],
+    seed: 29, bots: 3, spawn: vec(1, 0.018, 32), yaw: 0, module: 'scatter',
     seats: [vec(), vec(1.45, 0.018, 29.2), vec(), vec(8, 0.018, 32), vec(), vec(-5, 0.018, 26)],
   },
   engine: {
-    seed: 17, bots: 1, spawn: vec(1, -4.98, 3), yaw: 0, cards: [], mech: true,
+    seed: 17, bots: 1, spawn: vec(1, -4.98, 3), yaw: 0, mech: true,
     seats: [vec(), vec(), vec(), vec(), vec(), vec(), vec(4, 10, -15)],
   },
 }
@@ -70,14 +70,14 @@ function direction(setup: CaptureSetup, name: string, n: number, latest: Capture
   let boost = false
   const jump = false
   let parryPressed = false
-  let castCard = false
+  let deployPressed = false
   let wide: { eye: Vec3; focus: Vec3 } | undefined
   const salvage = salvagePose(latest.fractures, latest.tick)
   if (name === 'crossfire') {
     if (!latest.fractures[1]?.fallen && n < 140) {
       look = aim(from, vec(21, 8.45, -13))
       wish = vec()
-      castCard = n === 10
+      deployPressed = n === 10
       fire = n > 27
       if (n < 19 || n > 75) {
         wide = { eye: vec(44 - n * 0.15, 27 - n * 0.09, 57 - n * 0.1), focus: vec(7, 12, -20) }
@@ -91,7 +91,7 @@ function direction(setup: CaptureSetup, name: string, n: number, latest: Capture
       look = aim(from, vec(16, 18, -5))
       wish = facingOf(look.yaw)
       boost = true
-      castCard = n === 183
+      deployPressed = n === 183
     } else {
       wish = vec()
       fire = true
@@ -106,11 +106,11 @@ function direction(setup: CaptureSetup, name: string, n: number, latest: Capture
         boost = true
         wish = vec(0, 0, -1)
       } else wish = vec()
-      castCard = n === 21
+      deployPressed = n === 21
     } else {
       if (!latest.fractures[0]?.collapseAt && n === 53) {
         look = aim(from, vec(-17, 8.4, -13))
-        castCard = true
+        deployPressed = true
       }
       wish = n < 111 ? vec() : vec(0, 0, -1)
       fire = n > 103 && n < 133
@@ -148,7 +148,7 @@ function direction(setup: CaptureSetup, name: string, n: number, latest: Capture
   return {
     ...wide, finishGpu: !inspect,
     input: { aim: look, movement: { wish, facing: facingOf(look.yaw), jump, boost, crouch: false },
-      combat: { fire, melee, meleePressed, parryPressed, reload: false, castCard } },
+      combat: { fire, melee, meleePressed, parryPressed, deployPressed } },
   }
 }
 
@@ -189,8 +189,8 @@ try {
         events[key] = (events[key] ?? 0) + 1
       }
       if (n >= 10) frames.push({ ...frame, frameMs: measured.frameMs, lifting: salvagePose(fractures, frame.tick)?.phase === 'lifting', collapsing: fractures.some(part => part.collapseAt > 0 && frame.tick - part.collapseAt < 126) })
-      if (JSON.stringify(prior.fractures) !== JSON.stringify(fractures) || shot.input?.combat.castCard) {
-        action.push({ n, tick: frame.tick, cast: shot.input?.combat.castCard, fractures, pilot: actors[0]?.position })
+      if (JSON.stringify(prior.fractures) !== JSON.stringify(fractures) || shot.input?.combat.deployPressed) {
+        action.push({ n, tick: frame.tick, cast: shot.input?.combat.deployPressed, fractures, pilot: actors[0]?.position })
       }
       if (record && n % 2 === 0) await page.screenshot({ path: join(dir, String(n / 2).padStart(4, '0') + '.jpg'), type: 'jpeg', quality: 89 })
       if ((!inspect || record) && [12, 53, 76, 120, 168, 204, 248].includes(n)) await page.screenshot({ path: join(dir, 'still-' + n + '.png') })

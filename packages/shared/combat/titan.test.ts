@@ -21,7 +21,7 @@ const floor: StageBox = { center: vec(0, -0.5), size: vec(150, 1, 150), tone: 'f
 const wall: StageBox = { center: vec(0, 4, -9), size: vec(10, 8, 0.5), tone: 'wall' }
 const idle: ArenaInput = {
   movement: { wish: vec(), facing: vec(0, 0, -1), jump: false, crouch: false },
-  combat: { fire: false, reload: false, melee: false, meleePressed: false },
+  combat: { fire: false, melee: false, meleePressed: false },
   aim: { yaw: 0, pitch: 0, shoulder: 1, ads: false },
 }
 const worlds: CombatWorld[] = []

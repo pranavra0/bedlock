@@ -1,21 +1,8 @@
-import { clamp, isDead, ticks, type Vitals } from './rules'
-import { pilotDash, pilotLaunchHealthBonus, pilotWallRebound } from '../../content/combat/pilot'
-import { firmware } from '../../content/combat/modifications'
-import { hasFirmware } from './modifications'
+import { clamp, ticks, type Vitals } from './rules'
+import { pilotLaunchHealthBonus, pilotWallRebound } from '../../content/combat/pilot'
 import type { Pilot } from './combatant'
 import type { MovementInput } from '../movement/locomotion'
 import { dashControl } from './components'
-
-export const parryTuning = {
-  active: 0.75,
-  whiffDuration: 1,
-  cooldown: 4.5,
-  repeatDelay: 0.25,
-  successRecovery: 0.3,
-  attackerLockout: 2.75,
-  lightLaunch: 19,
-  heavyShove: 6,
-}
 
 export interface RecoveryState {
   until: number
@@ -43,8 +30,6 @@ export interface MovementCommitment {
 export interface DashControl {
   readyAt: number
   commitment?: MovementCommitment
-  pursuit?: { actionId: number; grantedAt: number; expiresAt: number }
-  pending?: { actionId: number; sequence: number; expiresAt: number }
 }
 
 export const dashState = ({ world, id }: Pilot) => world.entities.get(id, dashControl)
@@ -52,23 +37,7 @@ export const dashState = ({ world, id }: Pilot) => world.entities.get(id, dashCo
 export function startMovementCommitment(entity: Pilot, kind: MovementCommitment['kind'], until: number) {
   const dash = dashState(entity)
   if (!dash) return
-  delete dash.pursuit
-  delete dash.pending
   dash.commitment = { id: entity.world.tick, kind, until }
-}
-
-export function grantPursuit(entity: Pilot, actionId: number | undefined) {
-  const dash = dashState(entity)
-  const { tick, prediction } = entity.world
-  if (prediction || !dash?.commitment || dash.commitment.id !== actionId || dash.pursuit || isDead(entity.vitals)) return
-  dash.pursuit = { actionId, grantedAt: tick, expiresAt: tick + 1 + pilotDash.pursuitTicks }
-}
-
-export function clearPursuit(entity: Pilot) {
-  const dash = dashState(entity)
-  if (!dash) return
-  delete dash.pursuit
-  delete dash.pending
 }
 
 export function prepareWallRebound(entity: Pilot, input: MovementInput) {
@@ -87,10 +56,7 @@ export function prepareWallRebound(entity: Pilot, input: MovementInput) {
     input.jump = input.jumpHeld = false
     entity.movement.jumpBuffer = 0
   }
-  if (recovery.reboundInputUntil !== undefined) {
-    const { tangentialRetention, restitution } = firmware.elastic
-    return hasFirmware(entity, 'elastic') ? { ...pilotWallRebound, tangentialRetention, restitution } : pilotWallRebound
-  }
+  if (recovery.reboundInputUntil !== undefined) return pilotWallRebound
 }
 
 export const freshRecovery = (): RecoveryState => ({ until: 0, resistUntil: 0, impulseTick: 0, impulseUsed: 0 })

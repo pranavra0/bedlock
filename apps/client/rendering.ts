@@ -282,6 +282,9 @@ class BoostCloudTrail {
   }
 }
 
+/** Where a deployed or rebooting drone is, from the simulation. */
+export interface DroneAway { position: Vec3; facing: Vec3; phase: string }
+
 export class Runner {
   private readonly body = new PilotBody()
   private rigScale = 1
@@ -335,7 +338,6 @@ export class Runner {
   private readonly contactAnchor = new ContactAnchor()
   private swingMotion: 'slash' | 'slashAlt' | 'heavy' = 'slash'
   private recoil = 0
-  private reloadPose = 0
   private time = 0
   private droneOrbit = 0
   private dronePlaced = false
@@ -484,11 +486,10 @@ export class Runner {
     this.gestureFor = 0.23
   }
 
-  dash(direction: Vec3, empowered: boolean) {
+  dash(direction: Vec3) {
     this.dashDirection.copy(direction)
-    this.dashFor = empowered ? 0.17 : 0.12
-    this.dashStrength = empowered ? 1.8 : 1.15
-    if (empowered && this.gesture === 'heavy') this.gestureFor = this.trailFor = 0
+    this.dashFor = 0.12
+    this.dashStrength = 1.15
   }
 
   holdContact(duration: number, pose: ContactPose, position?: Vec3) {
@@ -517,7 +518,7 @@ export class Runner {
     this.mixer.stopAllAction()
     this.motion = this.gesture = undefined
     this.grounded = undefined
-    this.gestureFor = this.blendFor = this.trailFor = this.recoil = this.reloadPose = this.yawOffset = this.hipYaw = 0
+    this.gestureFor = this.blendFor = this.trailFor = this.recoil = this.yawOffset = this.hipYaw = 0
     this.contactHold.clear()
     this.contactAnchor.clear()
     this.swingMotion = 'slash'
@@ -567,7 +568,7 @@ export class Runner {
   }
 
   update(position: Vec3, pose: Pose, yaw: number, direction: Vec3, elapsed: number, alive: boolean,
-    reloading: boolean, windup?: { age: number; heavy: boolean; duration?: number }, ground?: Vec3, aiming = false,
+    away: DroneAway | undefined, windup?: { age: number; heavy: boolean; duration?: number }, ground?: Vec3, aiming = false,
     groundAt?: (position: Vec3) => Vec3 | undefined, titan?: PilotViewState['titan']) {
     this.body.invalidatePose()
     this.damageFlashFor = Math.max(0, this.damageFlashFor - elapsed)
@@ -734,6 +735,25 @@ export class Runner {
     this.drone.visible = this.companion && !giant
     if (!this.drone.visible) return
     this.droneMixer.update(elapsed)
+    if (away) {
+      // The simulated drone is out: follow its position and leave the gun behind.
+      this.tool.visible = false
+      this.droneModel.visible = true
+      this.barrel.set(away.position.x, away.position.y, away.position.z)
+      if (!this.dronePlaced || this.drone.position.distanceToSquared(this.barrel) > 64) this.drone.position.copy(this.barrel)
+      else this.drone.position.lerp(this.barrel, 1 - Math.exp(-elapsed * 30))
+      this.dronePlaced = true
+      this.aim.set(away.facing.x, away.facing.y, away.facing.z)
+      if (this.aim.lengthSq() > 1e-6) this.targetRotation.setFromUnitVectors(forward, this.aim.normalize())
+      this.drone.quaternion.slerp(this.targetRotation, 1 - Math.exp(-elapsed * 14))
+      const sway = away.phase === 'rebooting' ? 0.07 : 0.03
+      this.droneModel.position.y = 0.16 + Math.sin(this.time * (away.phase === 'rebooting' ? 11 : 4.1)) * sway
+      this.droneModel.rotation.z = away.phase === 'rebooting' ? Math.sin(this.time * 7) * 0.5 : 0
+      this.recoil = MathUtils.damp(this.recoil, 0, 20, elapsed)
+      return
+    }
+    this.tool.visible = true
+    this.droneModel.rotation.z = 0
     this.droneOrbit += elapsed * (1.15 + Math.min(speed * 0.2, 1.15) + (boosting ? 0.7 : 0))
     const orbitSin = Math.sin(this.droneOrbit)
     const orbitCos = Math.cos(this.droneOrbit)
@@ -773,8 +793,6 @@ export class Runner {
     this.droneModel.position.y = 0.16 + Math.sin(this.time * 4.1) * 0.028
     this.droneModel.position.z = 0.2 + this.recoil * 0.25
     this.recoil = MathUtils.damp(this.recoil, 0, 20, elapsed)
-    this.reloadPose = MathUtils.damp(this.reloadPose, reloading ? 0.28 : 0, 11, elapsed)
-    this.gun.rotation.x = -this.reloadPose
     this.gun.position.z = this.recoil
   }
 

@@ -16,6 +16,8 @@ export interface CastSolution {
   target?: EasyCastTarget
   blocked?: boolean
   normal?: Vec3
+  /** A grapple that latches onto a body instead of terrain. */
+  anchor?: string
   path?: Vec3[]
   assistFrom?: number
   damage?: number
@@ -37,7 +39,8 @@ export interface RailCharge { ability: ProjectileAbility; from: Vec3; direction:
 export interface MirrorBarrier { point: Vec3; direction: Vec3; until: number }
 export interface KnockdownMark { source: string; revision: number; at: number; hiddenSince?: number }
 export interface RiftDash { direction: Vec3; until: number; distance: number }
-export interface Grapple { point: Vec3; normal: Vec3; restLength: number; startedAt: number }
+/** A tether to terrain, or to a body such as a deployed drone when `anchor` is set. */
+export interface Grapple { point: Vec3; normal: Vec3; restLength: number; startedAt: number; anchor?: string }
 export interface CastStats {
   attempts: number; rejected: number; hits: number; misses: number; terrain: number; expired: number
   reflected: number; nearMisses: number; travel: number

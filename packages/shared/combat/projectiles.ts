@@ -1,7 +1,5 @@
 import { abilityCue, emitCombat } from './events'
 import type RAPIER from '@dimforge/rapier3d-compat'
-import { firmware } from '../../content/combat/modifications'
-import { hasFirmware } from './modifications'
 import { swordDeflection } from '../../content/combat/pilot'
 import type { FlightDefinition } from '../../content/weapons/projectiles'
 import type { LauncherProjectileModel } from '../../content/weapons/pilot'
@@ -11,7 +9,7 @@ import { sweepStage, cut, hasClearPath } from '../physics/stage'
 import { isDead, ticks } from './rules'
 import { type Pilot } from './combatant'
 import { TICK } from '../movement/tuning'
-import { targetsIn, canDamage, type CombatTarget, sweepTarget, sweepTargetContact, strikeOrigin, bodyContacts, sphereShape } from './hitboxes'
+import { targetsIn, canDamage, contactHeadshot, type CombatTarget, sweepTarget, sweepTargetContact, strikeOrigin, bodyContacts, sphereShape } from './hitboxes'
 import { plus, scale, type Vec3, dot, flat, minus, length, unit, vec } from '../movement/math'
 import { mirrorBarrier } from './effects'
 import { reflect, ballisticStep, bounce, flightTerrain } from './trajectory'
@@ -77,7 +75,7 @@ export function spawnFlight(world: CombatWorld, id: Entity, position: Vec3, dire
   return id
 }
 
-export function deflectFlight(world: CombatWorld, id: Entity, source: Entity, direction: Vec3, speedScale = 1) {
+export function deflectFlight(world: CombatWorld, id: Entity, source: Entity, direction: Vec3) {
   const { entities } = world
   const state = entities.get(id, flight)
   const owner = entities.get(id, ownership)
@@ -92,7 +90,7 @@ export function deflectFlight(world: CombatWorld, id: Entity, source: Entity, di
   owner.credit = source
   state.reflections = (state.reflections ?? 0) + 1
   state.direction = direction
-  const burst = Math.min(swordDeflection.maximumSpeed, Math.max(swordDeflection.minimumSpeed, length(speed.velocity) * speedScale))
+  const burst = Math.min(swordDeflection.maximumSpeed, Math.max(swordDeflection.minimumSpeed, length(speed.velocity)))
   speed.velocity = scale(direction, burst)
   return true
 }
@@ -102,15 +100,20 @@ function breakFlight(state: Flight, point: Vec3, deliberate = false) {
 }
 
 export function launchFlight(pilot: Pilot, position: Vec3, direction: Vec3, definition: FlightDefinition, style: FlightStyle, arc?: Arc) {
-  const sequence = style.kind === 'ability' ? ++pilot.abilities.projectileSequence : ++pilot.weaponControl.arsenal.projectileSequence
+  const sequence = style.kind === 'ability' ? ++pilot.abilities.projectileSequence : ++pilot.weaponControl.projectileSequence
   const id = JSON.stringify(['flight', pilot.id, pilot.life.revision, style.kind, sequence])
   const world = pilot.world
   spawnFlight(world, id, position, direction, definition, style,
     { origin: pilot.id, credit: pilot.id, lifecycle: pilot.id }, arc)
-  if (definition.firmwareRicochet && hasFirmware(pilot, 'ricochet')) {
-    world.entities.get(id, flight)!.extraBounceUntil = world.tick + firmware.ricochet.maximumAgeTicks
-  }
   return id
+}
+
+/** Piercing damage after distance falloff. */
+export function pierceDamage(pierce: NonNullable<FlightDefinition['pierce']>, travelled: number, range: number) {
+  const falloff = pierce.falloff
+  if (!falloff || !Number.isFinite(range) || range <= falloff.start) return pierce.damage
+  const fraction = Math.min(1, Math.max(0, (travelled - falloff.start) / (range - falloff.start)))
+  return pierce.damage * (1 - fraction * (1 - falloff.floor))
 }
 
 export function flightViews(world: CombatWorld, origin?: Entity) {
@@ -279,7 +282,10 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
   if (pierce && contacts) for (const { target, time, contact } of hits) {
     if (time >= interactionLimit) break
     const point = plus(position, scale(direction, time))
-    applyDamage(world, { source, target: target.id, point, direction, amount: pierce.damage, delivery: 'ability',
+    const headshot = pierce.headshot !== undefined && contactHeadshot(target, point, collider.radius)
+    applyDamage(world, { source, target: target.id, point, direction,
+      amount: pierceDamage(pierce, state.distance + time, range) * (headshot ? pierce.headshot! : 1),
+      delivery: pierce.delivery ?? 'ability', ...(headshot && { headshot }),
       ...(state.report && { flightId: id }) })
     if (!isDead(target.vitals)) impulseBody(world, target.id, { vector: scale(direction, pierce.push), strong: false, cause })
     if (actor && ability && !state.report) abilityCue(actor, ability, 'impact', point)
@@ -368,11 +374,8 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
   const direct = blast ? hits[0]?.target : undefined
   const surface = direct ? undefined : terrain
   const authored = entities.get(id, restitution)
-  const extra: FlightDefinition['bounce'] = (state.extraBounceUntil ?? 0) > tick ? { restitution: firmware.ricochet.restitution } : undefined
-  const response = authored && (authored.remaining ?? Infinity) > 0 ? authored : extra
-  if (state.extraBounceUntil !== undefined && state.extraBounceUntil <= tick) delete state.extraBounceUntil
-  if (surface && response && state.distance + (response === extra ? 0.04 : 0.025) < range) {
-    if (response === extra) delete state.extraBounceUntil
+  const response = authored && (authored.remaining ?? Infinity) > 0 ? authored : undefined
+  if (surface && response && state.distance + 0.025 < range) {
     breakFlight(state, pose.position)
     if (response.remaining !== undefined) response.remaining--
     const shift = response.tangentialLoss ? 0.025 : 0.04
@@ -383,9 +386,6 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
       if (contacts && response.tangentialLoss) contacts.struck = []
       if (response.tangentialLoss) state.distance += shift
       if (stats) stats.terrain++
-      if (origin && !remote && response === extra) {
-        emitCombat(origin, { type: 'firmware', perk: 'ricochet', point: minus(pose.position, scale(surface.normal, shift + collider.radius)) })
-      }
       if (actor && ability && !remote) {
         if (response.tangentialLoss) {
           const point = minus(pose.position, scale(surface.normal, shift))

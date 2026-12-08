@@ -30,12 +30,13 @@ function captureSnapshots(match: Match, detach: boolean) {
     ready: [...match.votes], candidate: match.candidate, ranking: ranking(match),
     bossHealth: match.bossHealth, bossMaxHealth: match.bossMaxHealth, bossDamage: { ...match.bossDamage },
     ...(match.status === 'boss' && match.rules.bossMode === 'elimination' && { survivors: livingOpponents(match).length }),
-    ...(match.bossResult && { result: match.bossResult }),
-    pickups: pickups(match).map(({ site: _site, ...pickup }) => pickup),
+    ...(match.result && { result: match.result }),
+    pickups: pickups(match).map(({ site: _site, heldFrom: _from, heldUntil: _until, ...pickup }) => pickup),
     supplies: supplyStates(match),
     deliveries: deliveries(match).map(({ id, release, releaseAt, approach, released }) => ({
       id, release, approach, time: (match.tick - releaseAt) * TICK, released,
     })),
+    ...(match.liftVisit && { lift: match.liftVisit }),
     ...(match.debugBots && { bots: roster.flatMap(pilot => pilot.brain ? [botReport(pilot.brain, pilot)] : []) }),
   }
   const snapshots = buildSnapshots(match, ffa, roster, detach)
@@ -46,7 +47,7 @@ function captureSnapshots(match: Match, detach: boolean) {
 function buildSnapshots(match: Match, ffa: FfaState, roster: ReturnType<typeof operators>, detach: boolean): Map<string, MatchSnapshot> {
   const actorViews: OperatorState[] = roster.map(pilot => {
     const { id, ...view } = pilotPoseView(pilot)
-    return { id, seat: pilot.seat, ...view,
+    return { id, seat: pilot.seat, ...view, chips: pilot.plating.chips,
       ...(pilot.life.spawnProtectedUntil > match.tick && { spawnProtectedUntil: pilot.life.spawnProtectedUntil }) }
   })
   const actors = detach ? structuredClone(actorViews) : actorViews
@@ -63,7 +64,6 @@ function buildSnapshots(match: Match, ffa: FfaState, roster: ReturnType<typeof o
       ffa: id === match.candidate && !isDead(player.vitals) && match.survivorReveal
         ? { ...ffa, survivorReveal: match.survivorReveal.filter(marker => roster.some(actor => actor.id === marker.id && !isDead(actor.vitals))) }
         : ffa,
-      credits: player.progress.credits, nextLife: [...player.nextLife], shop: player.replies.splice(0),
       progression: match.notices.filter(notice => !notice.owner || notice.owner === id).map(notice => notice.event),
     })
   }

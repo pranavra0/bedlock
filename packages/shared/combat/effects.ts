@@ -22,16 +22,18 @@ export const chargedShot = component<RailCharge>('charged shot')
 export const descentMark = component<KnockdownMark>('descent mark')
 export const forcedDescent = component<{ until: number }>('forced descent')
 export const pendingLanding = component<LandingPreview>('landing preview')
+/** A tumbling pilot that hit a wall too hard to tech. It can't move or act until the deadline. */
+export const pinned = component<{ until: number; normal: Vec3 }>('wall pin')
 export const attachedReflector = component<{ until: number; offset: number; radius: number; cue: Ability }>('attached reflector')
-export const landingImpact = component<(LandingPreview & { damage: number; aftershock?: true })
-  | (LandingPreview & { action: number; intensity: number; blast: ExplosionDefinition })
-  | { point: Vec3; aftershock: true }>('landing impact')
+export const landingImpact = component<(LandingPreview & { damage: number })
+  | (LandingPreview & { action: number; intensity: number; blast: ExplosionDefinition })>('landing impact')
 
 export const tetherOf = ({ world, id }: Pilot) => world.entities.get(id, tether)
 export const chargeOf = ({ world, id }: Pilot) => world.entities.get(id, chargedShot)
 export const dashOf = ({ world, id }: Pilot) => world.entities.get(id, dashMotion)
 export const landingOf = ({ world, id }: Pilot) => world.entities.get(id, pendingLanding)
 export const markOf = ({ world, id }: Pick<Pilot, 'world' | 'id'>) => world.entities.get(id, descentMark)
+export const pinnedOf = ({ world, id }: Pick<Pilot, 'world' | 'id'>) => world.entities.get(id, pinned)
 export const downUntil = ({ world, id }: Pick<Pilot, 'world' | 'id'>) => world.entities.get(id, forcedDescent)?.until ?? 0
 
 export function attachedEffects({ world: { entities }, id }: Pilot) {
@@ -43,6 +45,7 @@ export function attachedEffects({ world: { entities }, id }: Pilot) {
     down: entities.get(id, forcedDescent),
     landing: entities.get(id, pendingLanding),
     reflector: entities.get(id, attachedReflector),
+    pinned: entities.get(id, pinned),
   }
 }
 
@@ -54,6 +57,7 @@ export function restoreEffects({ world: { entities }, id }: Pilot, state: Return
   entries(state.down, forcedDescent)
   entries(state.landing, pendingLanding)
   entries(state.reflector, attachedReflector)
+  entries(state.pinned, pinned)
   entities.remove(id, landingImpact)
 
   function entries<T>(value: T | undefined, type: Component<T>) {
@@ -63,7 +67,7 @@ export function restoreEffects({ world: { entities }, id }: Pilot, state: Return
 }
 
 export function clearEffects({ world: { entities }, id }: Pilot) {
-  for (const effect of [tether, dashMotion, chargedShot, descentMark, forcedDescent, pendingLanding, attachedReflector, landingImpact]) {
+  for (const effect of [tether, dashMotion, chargedShot, descentMark, forcedDescent, pendingLanding, attachedReflector, landingImpact, pinned]) {
     entities.remove(id, effect)
   }
   for (const [target, mark] of entities.query(descentMark)) {
@@ -77,7 +81,7 @@ export function setLanding({ world: { entities }, id }: Pilot, point: Vec3 | und
 }
 
 export function expireAttachedEffects({ entities, tick }: Pilot['world']) {
-  for (const type of [attachedReflector, forcedDescent]) {
+  for (const type of [attachedReflector, forcedDescent, pinned]) {
     for (const [id, effect] of entities.query(type)) {
       if (effect.until <= tick) entities.remove(id, type)
     }

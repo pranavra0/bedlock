@@ -6,6 +6,7 @@ import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import type { OperatorState } from '../../packages/shared/match/protocol'
 import { pilots } from './pilots'
 import { PilotView } from './pilot-view'
+import { ChipHalo } from './chip-halo'
 import type { RagdollWorld } from './character/ragdoll-world'
 
 const glyph = new CircleGeometry(0.105, 4)
@@ -17,8 +18,10 @@ class OpponentView {
   private role: OperatorState['role'] = 'pilot'
   private readonly marker = new Group()
   private readonly health: Mesh<PlaneGeometry, MeshBasicMaterial>
+  private readonly halo: ChipHalo
   constructor(private readonly id: string, scene: Scene, color: number, ragdollWorld: RagdollWorld) {
     this.pilot = new PilotView(scene, ragdollWorld)
+    this.halo = new ChipHalo(scene)
     const signal = new MeshBasicMaterial({ color })
     const border = new Mesh(glyph, backing)
     border.scale.setScalar(1.23)
@@ -48,6 +51,7 @@ class OpponentView {
     this.role = role
     this.pilot.update(operator, tick, elapsed, groundAt)
     this.marker.visible = health > 0
+    this.halo.update(position, height, operator.chips, health > 0, performance.now())
     const markerScale = role === 'mech' ? 2 : 1
     this.marker.scale.setScalar(markerScale)
     this.marker.position.set(position.x, position.y + height + 0.33 * markerScale, position.z)
@@ -59,6 +63,7 @@ class OpponentView {
 
   dispose() {
     this.pilot.dispose()
+    this.halo.dispose()
     this.marker.removeFromParent()
     this.health.material.dispose()
   }

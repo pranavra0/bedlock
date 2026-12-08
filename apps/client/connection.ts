@@ -1,26 +1,27 @@
-import type { EquipmentId } from '../../packages/content/combat/equipment'
 import { aimTarget, guidanceTarget, transform } from '../../packages/shared/combat/components'
 import { chestPoint } from '../../packages/shared/combat/aim'
 import { installCombatEntities } from '../../packages/shared/combat/entity-snapshot'
+import { droneId, grappleAnchor } from '../../packages/shared/combat/drone'
+import { droneTuning } from '../../packages/content/drone/modules'
 import { flight } from '../../packages/shared/combat/flight-components'
 import { flightViews } from '../../packages/shared/combat/projectiles'
 import { spatialView, type PilotViewState } from '../../packages/shared/combat/presentation'
 import { syncSalvage } from '../../packages/shared/combat/salvage'
+import { syncLift } from '../../packages/shared/combat/lift'
 import { freshFractures, syncFractures } from '../../packages/shared/combat/fracture'
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
-import { isDead, clamp, ticks } from '../../packages/shared/combat/rules'
-import { createMatch, disposeMatch, getOperator, startPracticeBattle, startSolo, stepMatch, type Match } from '../../packages/shared/match/world'
+import { isDead, clamp } from '../../packages/shared/combat/rules'
+import { createMatch, disposeMatch, startPracticeBattle, startSolo, stepMatch, type Match } from '../../packages/shared/match/world'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
-import { queueInput, queuePurchase } from '../../packages/shared/match/commands'
+import { queueInput } from '../../packages/shared/match/commands'
 import type { Pilot } from '../../packages/shared/combat/combatant'
 import { restorePilot } from '../../packages/shared/combat/combat-snapshot'
-import { dashState } from '../../packages/shared/combat/recovery'
 import type { ArenaInput, CombatEvent, CombatEventRecord } from '../../packages/shared/combat/combat-input'
 import type { Room } from '@colyseus/sdk'
 import { Vector3 } from 'three'
 import { captureEntityPresentation, interpolateEntities } from './entity-presentation'
 import { sluiceBounds, createSluiceStage, sluiceSeats } from '../../packages/content/maps/sluice'
-import { FFA_ROOM, shopDeadline, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
+import { FFA_ROOM, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
 import { easyCastPoint, type EasyCastTarget } from '../../packages/shared/combat/abilities'
 import { length, minus, plus, scale, vec } from '../../packages/shared/movement/math'
 import { TICK } from '../../packages/shared/movement/tuning'
@@ -33,24 +34,11 @@ import {
   type InputCommand,
   type OperatorState,
   type MatchSnapshot,
-  type ShopItem,
-  type ShopReply,
-  type ShopFailure,
 } from '../../packages/shared/match/protocol'
 
 export type EventPhase = 'predicted' | 'confirmed' | 'remote'
 
-export type PresentedMatch = Pick<MatchSnapshot, 'tick' | 'operators' | 'ffa' | 'credits' | 'nextLife' | 'progression'>
-
-export interface DeathStoreState {
-  revision: number
-  tick: number
-  roundEndsAt: number
-  closesAt?: number
-  credits: number
-  nextLife: readonly EquipmentId[]
-  build: MatchSnapshot['self']['build']
-}
+export type PresentedMatch = Pick<MatchSnapshot, 'tick' | 'operators' | 'ffa' | 'progression'>
 
 interface InterpolationFrame extends Pick<MatchSnapshot, 'tick' | 'operators'> {
   entities: ReturnType<typeof captureEntityPresentation>
@@ -63,7 +51,6 @@ interface Handlers {
   closed(): void
 }
 
-// Firmware effects replay in simulation. Their presentation comes from confirmed events.
 const predictedEvents = new Set<CombatEvent['type']>([
   'shot', 'melee', 'reload', 'boost', 'footstep', 'land', 'telegraph', 'area', 'action', 'dash',
 ])
@@ -101,9 +88,6 @@ export class MatchConnection {
   private viewTick = 0
   get presentationTick() { return this.viewTick }
   private sequence = 0
-  private shopSequence = 0
-  private purchases = new Map<number, { revision: number; finish: (reply: ShopReply) => void }>()
-  private confirmedLife?: Pick<MatchSnapshot['self'], 'life' | 'vitals' | 'role' | 'build'>
   private lastPingAt = -Infinity
   private leaving = false
   private startupTimer?: number
@@ -116,14 +100,6 @@ export class MatchConnection {
   private snapshot?: PresentedMatch
   get operators() { return this.snapshot?.operators ?? [] }
   get ffa() { return this.snapshot?.ffa }
-  get deathStore(): DeathStoreState | undefined {
-    const state = this.confirmedLife
-    const snapshot = this.snapshot
-    if (this.leaving || !state || snapshot?.ffa.status !== 'live' || state.role !== 'pilot' || !isDead(state.vitals)) return
-    const { credits, nextLife, tick } = snapshot
-    const roundEndsAt = tick + ticks(snapshot.ffa.remaining)
-    return { revision: state.life.revision, tick, roundEndsAt, closesAt: shopDeadline(state.vitals.respawnAt, roundEndsAt), credits, nextLife, build: state.build }
-  }
 
   private constructor(private readonly handlers: Handlers, private readonly room?: Room,
     private readonly now = () => performance.now()) {
@@ -131,10 +107,8 @@ export class MatchConnection {
     room.reconnection.enabled = false
     this.startupTimer = window.setTimeout(() => { void this.leave() }, 6000)
     room.onMessage<MatchSnapshot>('snapshot', snapshot => this.receive(snapshot))
-    room.onMessage<ShopReply>('purchase', reply => this.finishPurchase(reply))
     room.onLeave(() => {
       this.leaving = true
-      this.cancelPurchases('disconnected')
       window.clearTimeout(this.startupTimer)
       this.handlers.closed()
       if (this.arena) disposeCombatWorld(this.arena.world)
@@ -163,7 +137,6 @@ export class MatchConnection {
 
   restart(options: SoloOptions, practiceSide?: 'pilot' | 'mech', configure?: (match: Match) => void) {
     if (!this.isSolo) return
-    this.cancelPurchases('closed')
     if (this.local) disposeMatch(this.local)
     this.local = createMatch(undefined, options, (this.ffa?.round ?? 0) + 1)
     this.local.debugBots = this.debug
@@ -180,7 +153,6 @@ export class MatchConnection {
 
   leave() {
     this.leaving = true
-    this.cancelPurchases('disconnected')
     if (this.room) return this.room.leave()
     if (this.local) disposeMatch(this.local)
     this.local = undefined
@@ -191,17 +163,7 @@ export class MatchConnection {
 
   ready(value: boolean) { this.room?.send('roundReady', value) }
 
-  clearSoloDashInput() {
-    const pilot = this.local && getOperator(this.local, this.id)
-    const dash = pilot && dashState(pilot)
-    if (dash) delete dash.pending
-  }
-
   step(input: ArenaInput, active: boolean) {
-    if (this.local?.status === 'transition') {
-      stepMatch(this.local)
-      return
-    }
     const canStep = this.ffa?.status === 'live' || this.ffa?.status === 'boss'
     if (!this.arena || !canStep || this.local && this.local.status !== 'live' && this.local.status !== 'boss') return
     if (!isDead(this.arena.vitals)) {
@@ -221,41 +183,6 @@ export class MatchConnection {
     if (gap >= SNAPSHOT_INTERVAL || (gap > 0 && this.local.status === 'finished')) {
       this.receive(matchSnapshots(this.local).get(this.id)!)
     }
-  }
-
-  shop(item: EquipmentId | ShopItem): Promise<ShopReply> {
-    const store = this.deathStore
-    const revision = store?.revision ?? -1
-    const id = ++this.shopSequence
-    if (!store || this.leaving) return Promise.resolve({ id, revision, ok: false, reason: 'closed' })
-    const request = { id, revision, ...(typeof item === 'string' ? { kind: 'card', equipment: item } : item) }
-    return new Promise(resolve => {
-      const timeout = window.setTimeout(() => this.finishPurchase({ id, revision, ok: false, reason: 'timeout' }), 3000)
-      this.purchases.set(id, { revision, finish: reply => {
-        window.clearTimeout(timeout)
-        this.purchases.delete(id)
-        resolve(reply)
-      } })
-      if (this.local) {
-        const reply = queuePurchase(this.local, this.id, request)
-        if (reply) this.finishPurchase(reply)
-      } else {
-        try {
-          this.room?.send('shop', request)
-        } catch {
-          this.finishPurchase({ id, revision, ok: false, reason: 'disconnected' })
-        }
-      }
-    })
-  }
-
-  private finishPurchase(reply: ShopReply) {
-    const pending = this.purchases.get(reply.id)
-    if (pending?.revision === reply.revision) pending.finish(reply)
-  }
-
-  private cancelPurchases(reason: ShopFailure) {
-    for (const [id, { revision, finish }] of this.purchases) finish({ id, revision, ok: false, reason })
   }
 
   applyCorrection(position: Vector3, elapsed: number) {
@@ -319,13 +246,8 @@ export class MatchConnection {
       this.predictedCues.clear()
       this.viewTick = 0
     }
-    const previousStore = this.deathStore
-    const { tick, operators, ffa, progression, credits, nextLife } = snapshot
-    const presentation = this.snapshot = { tick, operators, ffa, progression, credits, nextLife }
-    const { life, vitals, role, build } = snapshot.self
-    this.confirmedLife = { life, vitals, role, build }
-    for (const reply of snapshot.shop) this.finishPurchase(reply)
-    if (previousStore && previousStore.revision !== this.deathStore?.revision) this.cancelPurchases('closed')
+    const { tick, operators, ffa, progression } = snapshot
+    const presentation = this.snapshot = { tick, operators, ffa, progression }
     this.receivedAt = this.now()
     this.frames.push({ tick, operators, entities: captureEntityPresentation(snapshot.entities) })
     if (this.frames.length > 12) this.frames.shift()
@@ -355,6 +277,14 @@ export class MatchConnection {
       })
       const candidate = knockdownCandidate(actor, snapshot.ffa.status)
       if (candidate) world.entities.set(id, aimTarget, candidate)
+      // A rival's drone that is out can be grappled. The server decides whether the tether holds.
+      const drone = actor.drone
+      if (drone && actor.health > 0 && (drone.phase === 'deploying' || drone.phase === 'deployed' || drone.phase === 'recalling')) {
+        const anchor = world.entities.create(droneId(actor.id))
+        this.observedOperators.add(anchor)
+        world.entities.set(anchor, transform, { position: drone.position })
+        world.entities.set(anchor, grappleAnchor, { radius: droneTuning.radius, active: () => true })
+      }
     }
     const before = this.arena.movement.position
     const predictedTick = world.tick
@@ -365,6 +295,7 @@ export class MatchConnection {
     restorePilot(this.arena, snapshot.self)
     installCombatEntities(world, snapshot.entities, this.id)
     syncSalvage(this.arena.world, snapshot.tick, false)
+    syncLift(world, snapshot.tick, snapshot.ffa.status === 'live' ? snapshot.ffa.lift : undefined)
     while (this.pending.length && this.pending[0].sequence <= snapshot.ack) this.pending.shift()
     const round = snapshot.ffa
     if ((round.status === 'live' || round.status === 'boss') && !isDead(this.arena.vitals)) {

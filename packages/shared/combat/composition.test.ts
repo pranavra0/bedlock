@@ -1,13 +1,12 @@
-import { equipment, equipmentIds } from '../../content/combat/equipment'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { pilotAbilities } from '../../content/abilities/pilot'
-import { firmware, hardware } from '../../content/combat/modifications'
 import { pilotMovement } from '../movement/pilot'
-import { launchTuning, pilotLaunch, pilotDash } from '../../content/combat/pilot'
+import { launchTuning, pilotLaunch, pilotDash, pilotWallRebound } from '../../content/combat/pilot'
 import type { FlightDefinition } from '../../content/weapons/projectiles'
 import { launcherFlight, swordMomentum, swordTuning } from '../../content/weapons/pilot'
 import { length, plus, unit, vec, type Vec3 } from '../movement/math'
+import { weaponSpread } from './weapons'
 import { resetMovement } from '../movement/motor'
 import { TICK } from '../movement/tuning'
 import { type StageBox } from '../physics/stage'
@@ -20,7 +19,9 @@ import { addGuidanceTarget } from './guidance'
 import { restoreCombatEntities, snapshotCombatEntities } from './entity-snapshot'
 import { restorePilot, snapshotPilot } from './combat-snapshot'
 import type { ArenaInput } from './combat-input'
-import { setPracticeCards } from './practice'
+import { setPracticeModule } from './practice'
+import { droneOf } from './drone'
+import type { ModuleId } from '../../content/drone/modules'
 import { pilotView } from './presentation'
 import { createVitals, isDead, ticks } from './rules'
 import { addPropHurtbox, sphereShape } from './hitboxes'
@@ -31,15 +32,13 @@ import { detonate } from './impacts'
 import { resetForPhase, respawn, setRole } from './combatant'
 import { chestPoint } from './aim'
 import { spawnDummy } from './practice-targets'
-import { installModification } from './modifications'
-import { solveCast } from './casting'
 
 const floor: StageBox = { center: vec(0, -0.5, 0), size: vec(120, 1, 120), tone: 'floor' }
 const forward = vec(0, 0, -1)
 const idle: ArenaInput = {
   movement: { wish: vec(), facing: forward, jump: false, crouch: false },
   aim: { yaw: 0, pitch: 0, shoulder: 1, ads: false },
-  combat: { fire: false, reload: false, melee: false, meleePressed: false },
+  combat: { fire: false, melee: false, meleePressed: false },
 }
 
 const worlds: CombatWorld[] = []
@@ -58,10 +57,15 @@ function testBody(world: CombatWorld, id: string, position: Vec3, mass = 1) {
   return world.entities.get(id, motion)!
 }
 
-function cast(pilot: ReturnType<typeof spawnPilot>, ability: Exclude<keyof typeof pilotAbilities, 'grapple'>, pitch = 0) {
-  setPracticeCards(pilot, [equipmentIds.find(id => equipment[id].sacrifice === ability)!])
-  stepPilot(pilot, { ...idle, aim: { ...idle.aim, pitch }, combat: { ...idle.combat, castCard: true, cardId: pilot.weaponControl.arsenal.cards[0].id } })
-  expect(pilot.abilities.rejection).toBeUndefined()
+/** Sends the pilot's drone out with a module and waits for its deployed form. */
+function deploy(pilot: ReturnType<typeof spawnPilot>, module: ModuleId, pitch = 0) {
+  setPracticeModule(pilot, module)
+  const aim = { ...idle.aim, pitch }
+  stepPilot(pilot, { ...idle, aim, combat: { ...idle.combat, deployPressed: true } })
+  for (let tick = 0; tick < 90 && droneOf(pilot)!.phase !== 'deployed'; tick++) stepPilot(pilot, { ...idle, aim })
+  expect(droneOf(pilot)!.phase).toBe('deployed')
+  while (pilot.world.tick < droneOf(pilot)!.armedAt) stepPilot(pilot, { ...idle, aim })
+  return droneOf(pilot)!
 }
 
 it.each([false, true])('uses one sword sample across prop and pilot contacts (heavy: %s)', heavy => {
@@ -82,7 +86,6 @@ it.each([false, true])('uses one sword sample across prop and pilot contacts (he
   const push = (heavy ? swordTuning.heavyPush : swordTuning.lightPush) * (1 + 0.5 * impulseBonus)
   expect(propVitals.value).toBe(100 - damage)
   expect(length(prop.velocity)).toBeCloseTo(push / 2)
-  expect(dashState(pilot)?.pursuit).toBeUndefined()
 
   pilot.movement.velocity = vec()
   resetMovement(victim.movement, plus(pilot.movement.position, vec(0, 0, -2)))
@@ -90,8 +93,6 @@ it.each([false, true])('uses one sword sample across prop and pilot contacts (he
   expect(pilot.swordControl.swordSwing?.momentum).toBeCloseTo(0.5)
   expect(propVitals.value).toBe(100 - damage)
   expect(victim.vitals.value).toBe(100 - damage)
-  if (heavy) expect(dashState(pilot)?.pursuit).toMatchObject({ grantedAt: world.tick })
-  else expect(dashState(pilot)?.pursuit).toBeUndefined()
   expect(length(victim.movement.velocity)).toBeCloseTo(Math.min(launchTuning.maximumImpulse,
     push * (1 + 0.6 * damage / 100) / victim.movement.tuning.mass))
   expect(victim.defense.recovery.until > world.tick).toBe(heavy)
@@ -100,86 +101,58 @@ it.each([false, true])('uses one sword sample across prop and pilot contacts (he
 const dashPress = { ...idle, combat: { ...idle.combat, dashPressed: true, actionSequence: 43 } }
 const holdHeavy = { ...idle, combat: { ...idle.combat, melee: true } }
 
-it.each(['hit', 'whiff', 'expired', 'inactive'] as const)('replays an early heavy pursuit request (%s)', scenario => {
+it.each([true, false])('holds dash through a heavy commitment and replays the refusal (hit: %s)', hit => {
   const world = arena()
   const pilot = spawnPilot(world, vec(0, 10))
   const copy = spawnPilot(arena({ prediction: true }), pilot.spawn.position)
-  const victim = scenario === 'whiff' ? undefined : spawnPilot(world, vec(20, 10), { id: 'target' })
-  if (victim) victim.vitals.value = swordTuning.heavyDamage
+  const victim = hit ? spawnPilot(world, vec(20, 10), { id: 'target' }) : undefined
   stepPilot(pilot, { ...holdHeavy, combat: { ...holdHeavy.combat, meleePressed: true } })
-  const lead = pilotDash.bufferTicks + (scenario === 'expired' ? 1 : 0)
-  for (let i = 1; i < ticks(swordTuning.heavyWindup) - lead; i++) stepPilot(pilot, holdHeavy)
-  stepPilot(pilot, { ...dashPress, combat: { ...dashPress.combat, melee: true } })
-  expect(dashState(pilot)?.pending?.sequence).toBe(43)
-  for (let i = 1; i < lead; i++) stepPilot(pilot, holdHeavy)
-  if (victim) resetMovement(victim.movement, plus(pilot.movement.position, vec(0, 0, -2.5)))
+  for (let i = 1; i < ticks(swordTuning.heavyWindup) - 2; i++) stepPilot(pilot, holdHeavy)
+  expect(dashState(pilot)?.commitment?.kind).toBe('heavy')
   restorePilot(copy, snapshotPilot(pilot))
-  stepPilot(pilot, holdHeavy)
-  stepPilot(copy, holdHeavy)
-  expect(dashState(copy)?.pursuit).toBeUndefined()
-  if (victim) {
-    expect(isDead(victim.vitals)).toBe(true)
-    expect(dashState(pilot)?.pursuit).toMatchObject({ grantedAt: world.tick, expiresAt: world.tick + 1 + pilotDash.pursuitTicks })
-  } else expect(dashState(pilot)?.pursuit).toBeUndefined()
-  const before = snapshotPilot(pilot)
-  const combat = scenario === 'inactive' ? { ...idle, active: false } : idle
-  restorePilot(copy, before)
-  stepPilot(pilot, combat)
-  stepPilot(copy, combat)
+  const press = { ...dashPress, combat: { ...dashPress.combat, melee: true } }
+  stepPilot(pilot, press)
+  stepPilot(copy, press)
   expect(snapshotPilot(copy)).toEqual(snapshotPilot(pilot))
-  const events = world.events.filter(({ event }) => event.type === 'dash')
-  expect(events).toHaveLength(scenario === 'hit' ? 1 : 0)
-  if (scenario === 'hit') {
-    expect(events[0].event).toMatchObject({ empowered: true, actionId: 43 })
-    expect(events[0].tick).toBe(before.tick + 1)
-    expect(pilot.movement.rocket.fuel).toBeCloseTo(pilot.movement.tuning.rocket.capacity * (1 - pilotDash.pursuitFuelFraction))
-    expect(pilot.swordControl.swordSwing).toBeUndefined()
-    expect(dashState(pilot)?.commitment).toBeUndefined()
-    expect(dashState(pilot)?.pursuit).toBeUndefined()
-  } else expect(pilot.movement.rocket.fuel).toBe(pilot.movement.tuning.rocket.capacity)
-  expect(pilot.swordControl.meleeAt).toBe(before.swordControl.meleeAt)
+  const dashes = () => world.events.filter(({ event }) => event.type === 'dash')
+  expect(dashes()).toHaveLength(0)
+  expect(pilot.movement.rocket.fuel).toBe(pilot.movement.tuning.rocket.capacity)
+  if (victim) resetMovement(victim.movement, plus(pilot.movement.position, vec(0, 0, -2.5)))
+  for (let i = 0; i < 120 && dashState(pilot)?.commitment; i++) stepPilot(pilot, holdHeavy)
+  expect(dashState(pilot)?.commitment).toBeUndefined()
+  if (victim) expect(victim.vitals.value).toBe(100 - swordTuning.heavyDamage)
+  stepPilot(pilot, dashPress)
+  expect(dashes()).toHaveLength(1)
+  expect(dashes()[0].event).toMatchObject({ actionId: 43 })
 })
 
-it('keeps a single pursuit through later heavy contacts, and clears dash state at life, role and phase boundaries', () => {
+it('clears dash state at life, role and phase boundaries', () => {
   const world = arena()
   const pilot = spawnPilot(world, vec(0, 10))
   const second = spawnPilot(world, vec(30, 10), { id: 'second' })
+  stepPilot(pilot, dashPress)
   stepPilot(pilot, { ...holdHeavy, combat: { ...holdHeavy.combat, meleePressed: true } })
   for (let i = 1; i < ticks(swordTuning.heavyWindup); i++) stepPilot(pilot, holdHeavy)
-  const first = spawnDummy(world, { id: 'first', position: plus(pilot.movement.position, vec(-0.1, 0, -2.5)) })
-  stepPilot(pilot, holdHeavy)
-  const grant = dashState(pilot)?.pursuit
-  expect(grant).toBeDefined()
-  expect(first.vitals.value).toBe(100 - swordTuning.heavyDamage)
-
-  resetMovement(second.movement, plus(pilot.movement.position, vec(0.1, 0, -2.5)))
-  stepPilot(pilot, idle)
-  expect(second.vitals.value).toBe(100 - swordTuning.heavyDamage)
-  expect(dashState(pilot)?.pursuit).toBe(grant)
-  const withGrant = snapshotPilot(pilot)
-
-  while (world.tick < grant!.expiresAt - 1) stepPilot(pilot, idle)
-  stepPilot(pilot, dashPress)
-  expect(dashState(pilot)?.pursuit).toBeUndefined()
-  expect(dashState(pilot)?.commitment).toBeDefined()
-  expect(world.events.some(({ event }) => event.type === 'dash')).toBe(false)
+  const committed = snapshotPilot(pilot)
+  expect(committed.dash?.commitment?.kind).toBe('heavy')
+  expect(committed.dash?.readyAt).toBeGreaterThan(0)
 
   for (const reset of [() => resetForPhase(pilot), () => respawn(pilot),
     () => applyDamage(world, { source: second.id, target: pilot.id, delivery: 'weapon', amount: pilot.vitals.max }), () => {
     setRole(pilot, 'mech')
     expect(dashState(pilot)).toBeUndefined()
     setRole(pilot, 'pilot')
-  }, () => restorePilot(pilot, { ...withGrant, dash: undefined })]) {
-    restorePilot(pilot, withGrant)
-    expect(dashState(pilot)?.pursuit).toEqual(grant)
+  }, () => restorePilot(pilot, { ...committed, dash: undefined })]) {
+    restorePilot(pilot, committed)
+    expect(dashState(pilot)?.commitment).toBeDefined()
     reset()
     expect(dashState(pilot)).toEqual({ readyAt: 0 })
   }
 
-  restorePilot(pilot, withGrant)
+  restorePilot(pilot, committed)
   impulseBody(world, pilot.id, { vector: vec(10), strong: true, cause: { kind: 'actor', source: second.id } })
   expect(pilot.defense.recovery.until).toBeGreaterThan(world.tick)
-  expect(dashState(pilot)).toEqual({ readyAt: 0 })
+  expect(dashState(pilot)?.commitment).toBeUndefined()
 })
 
 it('keeps a capped heavy lunge clipped by cover and keeps the blade inside its authored reach', () => {
@@ -281,14 +254,19 @@ it('adds cross-owner fields against one pose, scales by mass, and restores and e
   expect(replay.entities.has('heavy')).toBe(true)
 })
 
-it('redirects Dodgeball with the Kickback impulse and launches a prop that has no health', () => {
+it('sets off a Scatter mine on a pilot, redirecting a Dodgeball and launching a prop that has no health', () => {
   const world = arena()
   const pilot = spawnPilot(world, vec(0, 0.018))
-  const ball = launchFlight(pilot, vec(0, 5.3, -4), vec(0, 0, 1), { ...pilotAbilities.dodgeball, speed: 6 },
+  const drone = deploy(pilot, 'scatter', -0.6)
+  const mine = drone.pose.position
+  const ball = launchFlight(pilot, plus(mine, vec(0, 0.6, -1.6)), vec(0, 0, 1), { ...pilotAbilities.dodgeball, speed: 2 },
     { kind: 'ability', ability: 'dodgeball' })
-  const prop = testBody(world, 'prop', vec(0, 0.9, -7))
+  const prop = testBody(world, 'prop', plus(mine, vec(0, 0.5, -3)))
   world.entities.set('prop', contactSphere, { radius: 0.4 })
-  cast(pilot, 'kickback')
+  const intruder = spawnPilot(world, plus(mine, vec(0, -0.5, -4)), { id: 'intruder' })
+  intruder.life.spawnProtectedUntil = 0
+  stepPilot(pilot, idle)
+  expect(intruder.vitals.value).toBeLessThan(100)
   expect(world.entities.get(ball, motion)!.velocity.z).toBeLessThan(0)
   expect(world.entities.get('prop', health)).toBeUndefined()
   expect(prop.velocity.z).toBeLessThan(-1)
@@ -518,10 +496,10 @@ it('reflects a bouncing ball, preserving its network identity and lifecycle owne
   const world = arena()
   const opponent = spawnPilot(world, vec(15, 0.018), { id: 'thrower' })
   const defender = spawnPilot(world, vec(0, 0.018), { id: 'defender' })
-  const ball = launchFlight(opponent, vec(0, 5.35, -7), vec(0, 0, 1), pilotAbilities.dodgeball,
-    { kind: 'ability', ability: 'dodgeball' })
-  cast(defender, 'mirror')
-  for (let tick = 0; tick < 10; tick++) stepPilot(defender, idle)
+  const mirror = deploy(defender, 'prism', -0.6).pose.position
+  const ball = launchFlight(opponent, plus(mirror, vec(0, 0, -6)), vec(0, 0, 1), { ...launcherFlight, speed: 12 },
+    { kind: 'launcher' })
+  for (let tick = 0; tick < 40; tick++) stepPilot(defender, idle)
   expect(world.entities.get(ball, flight)?.reflections).toBe(1)
   expect(world.entities.get(ball, motion)!.velocity.z).toBeLessThan(0)
   expect(world.entities.get(ball, ownership)).toEqual({ origin: 'thrower', lifecycle: 'thrower', credit: 'defender' })
@@ -539,7 +517,7 @@ it('reflects a bouncing ball, preserving its network identity and lifecycle owne
 it('redirects a falling Dodgeball with Courtesy Launch before it reaches terrain', () => {
   const world = arena()
   const padder = spawnPilot(world, vec(0, 0.018))
-  cast(padder, 'bouncePad', -1.1)
+  deploy(padder, 'rocket', -1.1)
   const pad = pilotView(padder).pads[0]
   const ball = spawnFlight(world, 'ball', { ...pad.point, y: 6.2 }, vec(0, -1),
     pilotAbilities.dodgeball, { kind: 'ability', ability: 'dodgeball' })
@@ -548,14 +526,17 @@ it('redirects a falling Dodgeball with Courtesy Launch before it reaches terrain
   expect(world.entities.get(ball, transform)!.position.y).toBeGreaterThan(5.3)
 })
 
-it('launches a body without a hurtbox when Meteor lands', () => {
+it('launches a body without a hurtbox when a Meteor dive lands', () => {
   const world = arena()
-  const caster = spawnPilot(world, vec(0, 0.018))
-  const prop = testBody(world, 'prop', vec(0, 1, -6))
-  const ball = spawnFlight(world, 'ball', vec(0, 5.5, -7), forward, pilotAbilities.dodgeball,
+  const caster = spawnPilot(world, vec(0, 7))
+  const prop = testBody(world, 'prop', vec(0, 1, -3))
+  const ball = spawnFlight(world, 'ball', vec(0, 1.2, -2.5), forward, { ...pilotAbilities.dodgeball, speed: 0.5 },
     { kind: 'ability', ability: 'dodgeball' })
-  cast(caster, 'meteor')
-  stepPilot(caster, idle)
+  const dive = { ...idle, aim: { ...idle.aim, pitch: -1.2 } }
+  stepPilot(caster, { ...dive, combat: { ...idle.combat, melee: true, meleePressed: true } })
+  for (let tick = 0; tick < ticks(swordTuning.heavyWindup); tick++) stepPilot(caster, { ...dive, combat: { ...idle.combat, melee: true } })
+  expect(caster.movement.rocket.plunge).toBe(1)
+  for (let tick = 0; tick < 60 && prop.velocity.y < 10; tick++) stepPilot(caster, dive)
   expect(prop.velocity.y).toBeGreaterThan(10)
   expect(world.entities.get(ball, motion)!.velocity.y).toBeGreaterThan(10)
 })
@@ -699,7 +680,7 @@ it('clips a sword against cover and gives one simultaneous redirection to an unf
   expect(prop.velocity).toEqual(vec())
 
   const world = arena({ authoritative: true })
-  const b = spawnPilot(world, vec(0, 0.018, -4), { id: 'b', spawnYaw: Math.PI })
+  const b = spawnPilot(world, vec(0, 0.018, -4.8), { id: 'b', spawnYaw: Math.PI })
   const a = spawnPilot(world, vec(0, 0.018), { id: 'a' })
   const free = testBody(world, 'test-only-body', plus(chestPoint(a.movement), vec(0, 0, -2)), 2)
   world.entities.set('test-only-body', swordResponse, {})
@@ -716,18 +697,11 @@ it('clips a sword against cover and gives one simultaneous redirection to an unf
   expect(free.velocity).toEqual(vec(0, 0, 6))
 })
 
-it('caps repeated deliberate redirection and gives an eligible firmware flight one ricochet', () => {
+it('caps repeated deliberate redirection', () => {
   const world = arena()
   const striker = spawnPilot(world, vec(0, 8), { id: 'striker' })
-  installModification(striker, { kind: 'firmware', modification: 'resonance' })
-  installModification(striker, { kind: 'firmware', modification: 'ricochet' })
-  const id = launchFlight(striker, vec(4, 1), vec(0, -1), launcherFlight, { kind: 'launcher' })
+  const id = launchFlight(striker, vec(4, 8), vec(1, 0), launcherFlight, { kind: 'launcher' })
   const state = world.entities.get(id, flight)!
-  expect(state.extraBounceUntil).toBeGreaterThan(world.tick)
-  for (let i = 0; i < 4; i++) stepPilot(striker, idle)
-  expect(world.entities.get(id, flight)).toBe(state)
-  expect(state.extraBounceUntil).toBeUndefined()
-  expect(state.direction.y).toBeGreaterThan(0)
   const free = world.entities.get(id, motion)!
   const point = world.entities.get(id, transform)!
   for (let i = 0; i < 3; i++) {
@@ -736,103 +710,32 @@ it('caps repeated deliberate redirection and gives an eligible firmware flight o
     striker.swordControl.swordSwing = { start: world.tick + 1, direction: forward, struck: [] }
     stepPilot(striker, idle)
     expect(state.reflections).toBe(Math.min(i + 1, 2))
-    if (i < 2) expect(length(free.velocity)).toBeCloseTo(60)
+    if (i < 2) expect(length(free.velocity)).toBeCloseTo(59)
   }
 })
 
-it('derives hardware from baseline after restore and scales only the eligible hostile impulses', () => {
-  const world = arena()
-  const source = spawnPilot(world, vec(0, 8), { id: 'source' })
-  const receiver = spawnPilot(world, vec(-6, 8), { id: 'receiver' })
-  installModification(source, { kind: 'hardware', modification: 'actuators' })
-  installModification(source, { kind: 'hardware', modification: 'actuators' })
-  installModification(receiver, { kind: 'hardware', modification: 'dampers' })
-  installModification(receiver, { kind: 'hardware', modification: 'chassis' })
-  expect(receiver.vitals.max).toBe(110)
-  expect(receiver.vitals.value).toBe(100)
-  receiver.vitals.value = receiver.vitals.max
-  const saved = snapshotPilot(receiver)
-  const push = { vector: vec(12), strong: true, cause: { kind: 'actor', source: source.id } } as const
-  impulseBody(world, receiver.id, push)
-  expect(receiver.movement.velocity.x).toBeCloseTo(12 * (1 - hardware.dampers.resistance) * (1 + 2 * hardware.actuators.impulse))
-  restorePilot(receiver, saved)
-  impulseBody(world, receiver.id, { ...push, cause: { kind: 'environment' } })
-  expect(receiver.movement.velocity.x).toBeCloseTo(12)
-  restorePilot(receiver, saved)
-  expect(receiver.vitals.value).toBe(110)
-  expect(installModification(receiver, { kind: 'hardware', modification: 'thrusters' }, 1)).toBe(true)
-  expect(receiver.movement.tuning.rocket.acceleration).toBeCloseTo(pilotMovement.rocket.acceleration * (1 + hardware.thrusters.acceleration))
-  expect(source.movement.tuning.rocket.acceleration).toBe(pilotMovement.rocket.acceleration)
-  expect(installModification(receiver, { kind: 'hardware', modification: 'capacitor' }, 0)).toBe(true)
-  expect(receiver.movement.tuning.rocket.groundRefuel).toBeCloseTo(pilotMovement.rocket.groundRefuel * (1 + hardware.capacitor.recovery))
-  expect(receiver.vitals.max).toBe(100)
-})
 
-it('applies Pursuit to the base dash price and Elastic only after a timed rebound press', () => {
+it('arms the authored wall rebound only after a timed press', () => {
   const world = arena()
   const pilot = spawnPilot(world, vec(0, 8))
-  installModification(pilot, { kind: 'hardware', modification: 'reservoir' })
-  installModification(pilot, { kind: 'firmware', modification: 'pursuit' })
-  installModification(pilot, { kind: 'firmware', modification: 'elastic' })
-  const dash = dashState(pilot)!
-  dash.pursuit = { actionId: 1, grantedAt: 0, expiresAt: 24 }
-  stepPilot(pilot, { ...idle, combat: { ...idle.combat, dashPressed: true } })
-  expect(pilot.movement.rocket.fuel).toBeCloseTo(100 - 100 * pilotDash.pursuitFuelFraction * firmware.pursuit.fuelScale)
-  expect(dash.pursuit).toBeUndefined()
   pilot.defense.recovery.reboundUntil = world.tick + 3
   expect(prepareWallRebound(pilot, { ...idle.movement })).toBeUndefined()
-  expect(prepareWallRebound(pilot, { ...idle.movement, jump: true })).toMatchObject({
-    tangentialRetention: firmware.elastic.tangentialRetention, restitution: firmware.elastic.restitution,
-  })
+  expect(prepareWallRebound(pilot, { ...idle.movement, jump: true })).toBe(pilotWallRebound)
 })
 
-it('replays Slipstream from a voluntary release and expires it before later turns', () => {
-  const wall: StageBox = { center: vec(0, 7, -12), size: vec(12, 12, 0.6), tone: 'wall' }
-  const world = arena({}, [wall])
-  const pilot = spawnPilot(world, vec(0, 5))
-  installModification(pilot, { kind: 'firmware', modification: 'slipstream' })
-  stepPilot(pilot, { ...idle, combat: { ...idle.combat, grapplePressed: true, grappleHeld: true } })
-  expect(tetherOf(pilot)).toBeDefined()
-  pilot.movement.velocity = vec(0, 0, -20)
-  const backward = { ...idle, movement: { ...idle.movement, wish: vec(0, 0, 1) },
-    combat: { ...idle.combat, grappleReleased: true } }
-  stepPilot(pilot, backward)
-  expect(pilot.build.slipstreamUntil).toBe(world.tick + firmware.slipstream.durationTicks)
-  const saved = snapshotPilot(pilot)
-  const boostedCarry = -pilot.movement.velocity.z
-  const comparison = spawnPilot(arena({}, [wall]), vec(0, 5))
-  restorePilot(comparison, saved)
-  stepPilot(pilot, backward)
-  stepPilot(comparison, backward)
-  expect(snapshotPilot(comparison)).toEqual(snapshotPilot(pilot))
-  expect(-pilot.movement.velocity.z).toBeGreaterThan(boostedCarry - 0.1)
-  for (let i = 0; i < firmware.slipstream.durationTicks; i++) stepPilot(pilot, idle)
-  expect(pilot.build.slipstreamUntil).toBeUndefined()
-})
 
-it('adds one Aftershock pulse to a Meteor or ordinary hard landing', () => {
-  const run = (height: number, equipped: boolean, meteor: boolean) => {
-    const world = arena({ authoritative: true })
-    const pilot = spawnPilot(world, vec(0, height))
-    if (equipped) installModification(pilot, { kind: 'firmware', modification: 'aftershock' })
-    const aim = { ...idle.aim, pitch: -1.25 }
-    const landing = meteor ? solveCast(pilot, 'meteor', aim).landing!.point : vec()
-    const prop = testBody(world, 'shock-sample', plus(landing, vec(2, 0.35)), 2)
-    if (meteor) {
-      setPracticeCards(pilot, ['meteor'])
-      stepPilot(pilot, { ...idle, aim, combat: { ...idle.combat, castCard: true, cardId: pilot.weaponControl.arsenal.cards[0].id } })
-    }
-    for (let i = 0; i < 160; i++) stepPilot(pilot, { ...idle, aim })
-    return { velocity: prop.velocity, pulses: world.events.filter(({ event }) =>
-      event.type === 'firmware' && event.perk === 'aftershock').length }
+
+it('keeps weapon spread independent of how fast the shooter moves', () => {
+  const world = arena()
+  const still = spawnPilot(world, vec(0, 8), { id: 'still' })
+  const moving = spawnPilot(world, vec(10, 8), { id: 'moving' })
+  for (const ads of [false, true]) {
+    for (const pilot of [still, moving]) pilot.look.aim = { ...pilot.look.aim, ads }
+    moving.movement.velocity = vec(24, 6, -18)
+    still.movement.velocity = vec()
+    expect(weaponSpread(moving)).toBe(weaponSpread(still))
+    moving.look.recoil = still.look.recoil = 0.02
+    expect(weaponSpread(moving)).toBe(weaponSpread(still))
+    moving.look.recoil = still.look.recoil = 0
   }
-  for (const meteor of [false, true]) {
-    const ordinary = run(16, false, meteor)
-    const upgraded = run(16, true, meteor)
-    expect(upgraded.pulses).toBe(1)
-    expect(ordinary.pulses).toBe(0)
-    expect(length(upgraded.velocity)).toBeGreaterThan(length(ordinary.velocity))
-  }
-  expect(run(0.018, true, true)).toEqual(run(0.018, false, true))
-  expect(run(2, true, false)).toEqual(run(2, false, false))
 })

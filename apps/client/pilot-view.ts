@@ -51,7 +51,7 @@ export class PilotView {
     if (state.health > 0 && !titan) this.runner.setWeapon(state.weapon)
     this.runner.update(position, local?.grounded === undefined ? state : { ...state, grounded: local.grounded },
       locked ? Math.atan2(-locked.x, -locked.z) : local?.yaw ?? aim.yaw, locked ?? local?.direction ?? directionOf(aim.yaw, aim.pitch), elapsed, state.health > 0,
-      state.reloading && !titan, windup, state.grounded ? position : groundAt(position), !titan && local?.aiming,
+      !titan && state.drone && state.drone.phase !== 'docked' ? state.drone : undefined, windup, state.grounded ? position : groundAt(position), !titan && local?.aiming,
       (local || titan) ? groundAt : undefined, state.titan)
   }
 
@@ -60,7 +60,7 @@ export class PilotView {
       if (role === 'pilot') this.runner.fire()
     }
     else if (event.type === 'melee') this.runner.melee(event.heavy)
-    else if (event.type === 'dash') this.runner.dash(event.direction, event.empowered)
+    else if (event.type === 'dash') this.runner.dash(event.direction)
   }
 
   resetPose() {

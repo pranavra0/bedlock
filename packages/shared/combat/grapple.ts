@@ -1,14 +1,13 @@
-import { firmware } from '../../content/combat/modifications'
-import { hasFirmware } from './modifications'
 import { emitCombat } from './events'
-import { dot, length, minus, plus, scale, unit } from '../movement/math'
+import { dot, length, minus, plus, scale, unit, type Vec3 } from '../movement/math'
 import { TICK } from '../movement/tuning'
 import { cut, hasClearPath, stageSurface } from '../physics/stage'
 import type { CastSolution } from './abilities'
 import { chestPoint, aimPose, directionOf, validateAim, type AimInput } from './aim'
 import { type Pilot } from './combatant'
 import { clamp, isDead, seconds, ticks } from './rules'
-import { grappleControl } from './components'
+import { grappleControl, transform } from './components'
+import { grappleAnchor } from './drone'
 import { pilotAbilities } from '../../content/abilities/pilot'
 import { dashOf, downUntil, tether, tetherOf } from './effects'
 
@@ -32,13 +31,20 @@ export function solveGrapple(entity: Pilot, aim: AimInput = entity.look.aim): Ca
   if (solution.reason) return solution
 
   const { origin, direction } = aimPose(entity.look.aimRig, entity.movement, entity.movement.position, aim, entity.look.recoil)
-  const hit = stageSurface(terrain, origin, direction, tuning.range + length(minus(origin, from)))
-  if (!hit) {
+  const reach = tuning.range + length(minus(origin, from))
+  const hit = stageSurface(terrain, origin, direction, reach)
+  const body = bodyAnchor(entity, origin, direction, hit?.timeOfImpact ?? reach)
+  if (body) {
+    solution.anchor = body.id
+    solution.normal = scale(direction, -1)
+    solution.to = body.point
+  } else if (!hit) {
     solution.reason = 'No anchor in range'
     return solution
+  } else {
+    solution.normal = hit.normal
+    solution.to = plus(plus(origin, scale(direction, hit.timeOfImpact)), scale(hit.normal, 0.07))
   }
-  solution.normal = hit.normal
-  solution.to = plus(plus(origin, scale(direction, hit.timeOfImpact)), scale(hit.normal, 0.07))
   const offset = minus(solution.to, from)
   const distance = length(offset)
   solution.direction = unit(offset)
@@ -46,6 +52,21 @@ export function solveGrapple(entity: Pilot, aim: AimInput = entity.look.aim): Ca
   else if (distance < tuning.minimum || dot(offset, direction) <= cut) solution.reason = 'Anchor too close'
   else if (!hasClearPath(terrain, from, solution.to)) solution.reason = 'Blocked by cover'
   return solution
+}
+
+/** The nearest anchorable body, such as a deployed drone, that the aim ray crosses before `limit`. */
+function bodyAnchor(entity: Pilot, origin: Vec3, direction: Vec3, limit: number) {
+  let best: { id: string; point: Vec3; time: number } | undefined
+  for (const [id, anchor, pose] of entity.world.entities.query(grappleAnchor, transform)) {
+    if (!anchor.active()) continue
+    const offset = minus(pose.position, origin)
+    const along = dot(offset, direction)
+    if (along <= 0 || along >= (best?.time ?? limit)) continue
+    const miss = length(minus(offset, scale(direction, along)))
+    if (miss > anchor.radius + 0.35) continue
+    best = { id, point: { ...pose.position }, time: along }
+  }
+  return best
 }
 
 export function attachGrapple(entity: Pilot, solution: CastSolution) {
@@ -58,7 +79,7 @@ export function attachGrapple(entity: Pilot, solution: CastSolution) {
   const { minimum, preload, reelSpeed, stiffness, damping, maxPull, cooldown } = tuning
   entities.set(entity.id, tether, {
     minimum, reelSpeed, stiffness, damping, maxPull, cue: 'grapple',
-    point: to, normal, startedAt: tick,
+    point: to, normal, startedAt: tick, ...(solution.anchor !== undefined && { anchor: solution.anchor }),
     restLength: Math.max(minimum, distance - Math.min(distance * 0.24, preload)),
   })
   if (grappleCooldown) control.readyAt = tick + ticks(cooldown)
@@ -67,14 +88,10 @@ export function attachGrapple(entity: Pilot, solution: CastSolution) {
   emitCombat(entity, { type: 'ability', ability: 'grapple', source: entity.id, cue: 'cast', point: from, to })
 }
 
-export function releaseGrapple(entity: Pilot, deliberate = false) {
+export function releaseGrapple(entity: Pilot) {
   const grapple = tetherOf(entity)
   if (!grapple) return
   entity.world.entities.remove(entity.id, tether)
-  if (deliberate && !entity.movement.grounded && hasFirmware(entity, 'slipstream')) {
-    entity.build.slipstreamUntil = entity.world.tick + firmware.slipstream.durationTicks
-    emitCombat(entity, { type: 'firmware', perk: 'slipstream' })
-  }
   emitCombat(entity, { type: 'ability', ability: grapple.cue, source: entity.id, cue: 'release', point: chestPoint(entity.movement), to: grapple.point })
 }
 
@@ -83,11 +100,21 @@ export function grappleImpulse(entity: Pilot) {
   if (!grapple) return
   const { terrain, tick } = entity.world
   const from = chestPoint(entity.movement)
+  if (grapple.anchor !== undefined) {
+    // A body anchor follows the body and lets go when it leaves the world or stops being anchorable.
+    const body = entity.world.entities.get(grapple.anchor, grappleAnchor)
+    const pose = entity.world.entities.get(grapple.anchor, transform)
+    if (!body?.active() || !pose) {
+      releaseGrapple(entity)
+      return
+    }
+    grapple.point = { ...pose.position }
+  }
   const { point, normal } = grapple
   // Check the captured surface too, since fractured terrain can disappear without crossing the cable.
-  const anchor = stageSurface(terrain, plus(point, scale(normal, 0.05)), scale(normal, -1), 0.19, false)
+  const anchor = grapple.anchor !== undefined || stageSurface(terrain, plus(point, scale(normal, 0.05)), scale(normal, -1), 0.19, false)
   if (!entity.world.entities.get(entity.id, grappleControl) || downUntil(entity) > tick
-    || !anchor || dot(anchor.normal, normal) < 0.5
+    || !anchor || anchor !== true && dot(anchor.normal, normal) < 0.5
     || !hasClearPath(terrain, from, point)) {
     releaseGrapple(entity)
     return

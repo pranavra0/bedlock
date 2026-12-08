@@ -4,7 +4,7 @@ import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from '..
 import { createMatch, disposeMatch, getOperator, startSolo, stepMatch } from '../../packages/shared/match/world'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
 import { queueInput } from '../../packages/shared/match/commands'
-import { resetRange, setPracticeCards } from '../../packages/shared/combat/practice'
+import { resetRange, setPracticeModule } from '../../packages/shared/combat/practice'
 import { snapshotCombatEntities } from '../../packages/shared/combat/entity-snapshot'
 import { snapshotPilot } from '../../packages/shared/combat/combat-snapshot'
 import type { ArenaInput } from '../../packages/shared/combat/combat-input'
@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { beforeAll, expect, it } from 'vitest'
 import { pilotRangeSpawn, pilotRangeTargets, yardBoxes } from '../../packages/content/maps/yard'
-import { ffaRules } from '../../packages/shared/match/ffa'
+import { salvageRules } from '../../packages/content/match/salvage'
 import { encodeInput } from '../../packages/shared/match/protocol'
 import { vec } from '../../packages/shared/movement/math'
 
@@ -36,18 +36,16 @@ function trace() {
   }
 }
 
-function command(tick: number, arena: Pilot): ArenaInput {
+function command(tick: number, _arena: Pilot): ArenaInput {
   const cycle = tick % 180
-  const arsenal = arena.weaponControl.arsenal
-  const next = arsenal.cards.find(card => card.id !== arsenal.selected)
   // These traces capture gameplay before crouch input was enabled.
+  // The drone goes out at cycle 35 and is recalled at 156, so the docked gun, a deployed form and a recall all appear.
   return {
     aim: { yaw: Math.sin(tick / 85) * 0.6, pitch: -0.1, ads: cycle < 90, shoulder: cycle < 100 ? 1 : -1 },
     movement: { wish: vec(0, 0, cycle < 140 ? -1 : 1), facing: vec(0, 0, -1),
       jump: cycle === 22, jumpHeld: cycle >= 22 && cycle < 32, boost: cycle >= 32 && cycle < 64, boostPressed: cycle === 32, crouch: false },
-    combat: { fire: cycle < 105, reload: cycle === 121, melee: cycle >= 104 && cycle < 133,
-      meleePressed: cycle === 104, parryPressed: cycle === 146, selectCard: cycle === 72 ? next?.id ?? 0 : undefined,
-      cardId: arsenal.selected || undefined, castCard: cycle === 35 || cycle === 156 },
+    combat: { fire: cycle < 105, melee: cycle >= 104 && cycle < 133,
+      meleePressed: cycle === 104, parryPressed: cycle === 146, deployPressed: cycle === 35 || cycle === 156 },
   }
 }
 
@@ -56,26 +54,23 @@ it('matches the practice range trace', () => {
   const arena = spawnPilot(world, pilotRangeSpawn)
   const run = trace()
   try {
-    setPracticeCards(arena, ['shotgun', 'launcher'])
+    setPracticeModule(arena, 'scatter')
     for (let tick = 1; tick <= 480; tick++) {
-      if (tick === 301) {
-        resetRange(arena)
-        setPracticeCards(arena, ['meteor', 'launcher'])
-      }
+      if (tick === 301) resetRange(arena, 'rocket')
       stepPilot(arena, command(tick, arena))
       run.record(tick, [snapshotPilot(arena), [...arena.world.entities.values(practiceMotor)].map(target => [target.position, target.velocity, target.vitals]), world.events.splice(0).map(({ event }) => event), snapshotCombatEntities(world)])
     }
   } finally { disposeCombatWorld(arena.world) }
   expect(run.checkpoints).toEqual([
-    'a1e25f9a29abd7c369c36f7f75845a2cfed100e4bdc6bdeead50365abea78018',
-    'c62ef724818e7a76ef9e0649668752a2d19294a2af31e8dddcce791927dd02a7',
-    '1969da2e376dbabf289e35dc8646a20b4e4e1fa516c842c66382ce30fd4d2caa',
-    '593742425289753b37b84bff419251f9d5e5f633a13d78398afda84666b64d06',
+    '36f0b5e83d0f2f62d11c36c60bc6c6656107acad1e5da02e94c3a41ba6bf7256',
+    'f4d6004b7e6427703d21f13f5a97bd017f4d271085ead242eaecdee880058e47',
+    '2e58828e969577b0ef93a29745df04525024a1c2ad7a100de38a1a4548291734',
+    '6106bb1991f6afae560972b8309e8057c71155cf7541f487520e69f72fdab5f1',
   ])
 }, 15_000)
 
-it('matches the seeded match trace through the Titan round', () => {
-  const match = createMatch({ ...ffaRules, duration: 7, transition: 0.5, bossDuration: 3.5, supplyInterval: 1.3, respawn: 0.5 },
+it('matches the seeded match trace through the end of a salvage round', () => {
+  const match = createMatch({ ...salvageRules, duration: 10, supplyInterval: 1.3, respawn: 0.5 },
     { seed: 123, bots: 4, difficulty: 'Hard', botMelee: 'mixed' })
   const run = trace()
   try {
@@ -92,11 +87,11 @@ it('matches the seeded match trace through the Titan round', () => {
     expect(frame.ffa.status).toBe('finished')
   } finally { disposeMatch(match) }
   expect(run.checkpoints).toEqual([
-    '31638c9b5e65586e9918b32a977e7e212400fe0e659ba444e241fbd110c62312',
-    '4f97faf265ae9d493bd6f46d77e5b424dfb82420d6527389be62c0798808ae98',
-    '2ec310525ab0bb403784021bdb4292af7979bfa046a86adf0b7848885ab7fd29',
-    '335dabce9ab4378b55d4c33835ccae76855056c5995958a3d02a19f4fb50fd79',
-    '974cab39263a39c726e3e5e06c4735a78bc84c0eaad50e2c8d11685ff4bf9bdd',
-    'bc9e3cd400c83051f158a7fe16deb7e6ee663163becc1b821d85d37d94d01aa9',
+    '839e4db1be49b60ec00d255c359ddf3d110b78c6f717411cf719904cd81c6c05',
+    '5f72f097fb2e8c8f5eecf4d35caef097070dd93056044bf63f6f18c9b7330430',
+    '1e06d48221bb16547aff1fa84c67d1e8fcb2b7adaa943f169a039b4349c81628',
+    '3e73c54c3d100860b6cfc85dda53c89226ad3c3e102cf70054511e755c1d9a88',
+    'e16b4a33730e123b6405fc00e7735538d8180df74b869d402d9a322572091214',
+    '84ea2f60cae0182f913eb8eb89e9172ba05cb9763331bfe7236f4e46eec9c20e',
   ])
 }, 15_000)

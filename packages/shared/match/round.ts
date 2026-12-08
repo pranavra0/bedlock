@@ -2,17 +2,20 @@ import { getOperator, operators, pickups, clearPickupsAndSupplies } from './worl
 import { freshFractures, syncFractures } from '../combat/fracture'
 import { isDead, ticks } from '../combat/rules'
 import { removePilot } from '../combat/world'
-import { type Match, joinMatch } from './world'
-import { deployMech, beginBoss, resolveBossResult, driveBossBots, assaultSpawn } from './boss'
-import { advanceCardSites, advanceSupplies, resetCardSites, supplyStates, collectLoot, distance, streakPayout, refillPilotEquipment } from './loot'
-import { botCommand } from './bot'
+import { type Match, type Operator, joinMatch } from './world'
+import { resolveBossResult, driveBossBots, assaultSpawn } from './boss'
+import { advanceModuleSites, advanceSupplies, resetModuleSites, supplyStates, collectLoot, distance, pullLoot } from './loot'
+import { botCommand, type SalvageSense } from './bot'
+import { advanceLift, bankAtLift, resetLift } from './lift'
+import { liftLanded } from '../combat/lift'
 import { queueInput } from './commands'
 import { encodeInput } from './protocol'
 import { sluiceContains, sluiceSeats } from '../../content/maps/sluice'
-import type { Rank } from './ffa'
+import type { MatchResult, Rank } from './ffa'
 import { seededRandom } from './random'
 import { flightViews } from '../combat/projectiles'
-import { resetForPhase } from '../combat/combatant'
+import { clearFlights } from '../combat/flight-components'
+import { clearAbilityEffects, clearBufferedInput } from '../combat/combatant'
 import { plus, vec } from '../movement/math'
 import { hasClearPath } from '../physics/stage'
 
@@ -27,22 +30,22 @@ export function canPlay(match: Match) { return match.status === 'live' || match.
 
 export function prepareRoundTick(match: Match, tick: number) {
   if (match.status === 'countdown' && tick >= match.endAt) beginRound(match, tick)
-  if (match.status === 'transition' && tick >= match.endAt) beginBoss(match, tick)
   if (match.status === 'boss' && tick >= match.endAt) resolveBossResult(match, tick)
   if (match.status !== 'live' && match.status !== 'boss') return
   if (match.status === 'boss') {
     driveBossBots(match, tick)
     return
   }
-  advanceCardSites(match, tick)
+  advanceModuleSites(match, tick)
   advanceSupplies(match, tick)
+  advanceLift(match, tick)
   const rivals = operators(match)
   const fieldLoot = pickups(match)
   const supplies = supplyStates(match)
   for (const arena of rivals) {
     const { id, brain: bot, lastSequence } = arena
     if (!bot || isDead(arena.vitals)) continue
-    queueInput(match, id, encodeInput(lastSequence + 1, 0, botCommand(bot, arena, tick, rivals, fieldLoot, supplies, arena.progress.chips < match.rules.chipCap), true, arena.life.revision))
+    queueInput(match, id, encodeInput(lastSequence + 1, 0, botCommand(bot, arena, tick, rivals, fieldLoot, supplies, salvageSense(match, arena)), true, arena.life.revision))
   }
 }
 
@@ -53,19 +56,59 @@ export function finishRoundTick(match: Match) {
       arena.progress.lastGround = arena.movement.position
     }
   }
+  if (match.status === 'live') bankAtLift(match, match.tick)
+  pullLoot(match)
   collectLoot(match)
   if (match.status === 'boss') resolveBossResult(match)
-  else if (match.tick >= match.endAt) select(match)
+  else if (match.tick >= match.endAt || operators(match).some(arena => salvageScore(arena) >= match.rules.scoreTarget)) {
+    finishSalvage(match)
+  }
 }
 
+/** Banked chips are the score. */
+export function salvageScore(arena: Operator) { return arena.progress.banked }
+
+/** Orders pilots by banked chips, then carried chips, kills, deaths and the seeded seat order. */
 export function ranking(match: Match): Rank[] {
-  return operators(match).sort((a, b) => {
-    const left = a.progress
-    const right = b.progress
-    return right.chips - left.chips || b.life.kills - a.life.kills || a.life.deaths - b.life.deaths
-      || match.tieOrder.indexOf(a.seat) - match.tieOrder.indexOf(b.seat)
-  }).map(arena => ({ id: arena.id, chips: arena.progress.chips, kills: arena.life.kills, deaths: arena.life.deaths,
-    streak: arena.progress.streak, bounty: streakPayout(match, arena.progress.streak) }))
+  return operators(match).sort((a, b) => salvageScore(b) - salvageScore(a)
+    || b.plating.chips - a.plating.chips
+    || b.life.kills - a.life.kills || a.life.deaths - b.life.deaths
+    || match.tieOrder.indexOf(a.seat) - match.tieOrder.indexOf(b.seat))
+    .map(arena => ({ id: arena.id, banked: arena.progress.banked, carried: arena.plating.chips,
+      kills: arena.life.kills, deaths: arena.life.deaths }))
+}
+
+/** What a bot knows about chips and the Lift. */
+export function salvageSense(match: Match, arena: Operator): SalvageSense {
+  const lift = match.liftVisit
+  return {
+    carried: arena.plating.chips, cap: arena.plating.cap,
+    carriedBy: id => getOperator(match, id)?.plating.chips ?? 0,
+    ...(lift && match.tick >= lift.beaconAt && match.tick < lift.departAt && {
+      lift: { pad: lift.pad, landed: liftLanded(lift, match.tick), closesIn: lift.departAt - match.tick } }),
+  }
+}
+
+export function finishSalvage(match: Match, tick = match.tick) {
+  closeRound(match, { mode: 'salvage', winner: ranking(match)[0]?.id ?? null }, tick)
+}
+
+/** Ends the round, leaving results up until a rematch. */
+export function closeRound(match: Match, result: MatchResult, tick = match.tick) {
+  if (match.status === 'finished') return
+  match.status = 'finished'
+  match.survivorReveal = undefined
+  match.liftVisit = undefined
+  match.liftLandings = []
+  match.endAt = tick + ticks(match.rules.resultDuration)
+  match.result = result
+  for (const player of operators(match)) {
+    clearBufferedInput(player)
+    clearAbilityEffects(player)
+    player.queue.length = 0
+    clearFlights(match, player.id)
+    player.life.revision++
+  }
 }
 
 export function checkVotes(match: Match) {
@@ -93,34 +136,17 @@ export function beginRound(match: Match, tick = match.tick) {
   match.notices.length = 0
   match.nextId = 0
   match.candidate = null
-  match.bossResult = undefined
+  match.result = undefined
   match.survivorReveal = undefined
   match.bossDamage = {}
   match.bossHealth = match.bossMaxHealth = match.mechKills = 0
   match.random = seededRandom(match.seed ^ Math.imul(match.round, 0x9e3779b9))
-  match.cardPool.length = 0
-  resetCardSites(match, tick)
+  match.modulePool.length = 0
+  resetModuleSites(match, tick)
   match.status = 'live'
-  for (const arena of operators(match)) refillPilotEquipment(match, arena)
   match.endAt = tick + ticks(match.rules.duration)
   match.supplyAt = tick + ticks(match.rules.supplyInterval)
-}
-
-export function select(match: Match) {
-  match.status = 'transition'
-  match.endAt = match.tick + ticks(match.rules.transition)
-  clearPickupsAndSupplies(match)
-  for (const arena of operators(match)) resetForPhase(arena)
-  chooseCandidate(match)
-  const candidate = match.candidate && getOperator(match, match.candidate)
-  if (!candidate) return
-  if (candidate.role !== 'mech') candidate.life.revision++
-  deployMech(match, candidate)
-}
-
-export function chooseCandidate(match: Match) {
-  match.candidate = ranking(match)[0]?.id ?? null
-  if (match.candidate) match.notices.push({ event: { type: 'selection' } })
+  resetLift(match, tick)
 }
 
 export function respawnSite(match: Match, id: string) {

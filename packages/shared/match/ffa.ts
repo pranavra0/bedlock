@@ -1,26 +1,10 @@
-import type { CardPayload } from '../combat/pilot'
+import type { ModuleId } from '../../content/drone/modules'
 import type { Vec3 } from '../movement/math'
+import type { LiftState } from '../combat/lift'
 
 export const FFA_ROOM = 'bedlock_ffa'
-export type BossMode = 'elimination' | 'respawn'
-export const ffaRules = {
-  duration: 240, countdown: 3, transition: 5, bossDuration: 180, bossRespawnDuration: 120, bossMode: 'elimination' as BossMode, resultDuration: 8,
-  bossHealthFloor: 600, bossHealthPerPilot: 450, respawn: 8, bossRespawn: 3,
-  pickupRadius: 1.35, lootLifetime: 24,
-  baseHealth: 100, chipCap: 15,
-  startingCredits: 100, killCredits: 50, deathCredits: 25,
-  streakCredits: 10, streakCap: 50, bountyThreshold: 3, bountyCredits: 20, bountyCap: 100,
-  supplyInterval: 12, supplyLimit: 3, supplyHealth: 60, supplyDescent: 2.5, supplyHeight: 13,
-  supplyChipsMin: 2, supplyChipsMax: 4, supplyWeaponChance: 0.65,
-  supplyCreditsMin: 25, supplyCreditsMax: 50,
-  supplyHealChance: 0.35, supplyHeal: 40,
-}
 
-export function shopDeadline(respawnAt: number, roundEnd: number) {
-  return respawnAt > 0 && respawnAt <= roundEnd ? respawnAt : undefined
-}
-
-export type RoundStatus = 'lobby' | 'countdown' | 'live' | 'transition' | 'boss' | 'finished'
+export type RoundStatus = 'lobby' | 'countdown' | 'live' | 'boss' | 'finished'
 export const botDifficulties = ['Easy', 'Normal', 'Hard'] as const
 export type BotDifficulty = typeof botDifficulties[number]
 export type BotMeleeStyle = 'off' | 'light' | 'mixed'
@@ -37,7 +21,8 @@ export interface BotReport {
   recoveries: number
 }
 
-export type LootContents = ({ kind: 'card'; cardId: number } & CardPayload) | { kind: 'chip' | 'health' | 'credits'; amount: number }
+/** A loose drone module keeps the charge it had when it dropped. */
+export type LootContents = { kind: 'module'; module: ModuleId; charge: number } | { kind: 'chip'; amount: number }
 export type Loot = { id: number; position: Vec3 } & LootContents
 
 export interface SupplyState {
@@ -61,12 +46,18 @@ export interface SupplyDelivery {
 
 export interface Rank {
   id: string
-  chips: number
+  /** Chips banked on the Lift. This is the score. */
+  banked: number
+  /** Chips carried as plating, at risk until banked. */
+  carried: number
   kills: number
   deaths: number
-  streak: number
-  bounty: number
 }
+
+/** A salvage round names the top-ranked pilot. A Titan practice battle names the winning side. */
+export type MatchResult =
+  | { mode: 'salvage'; winner: string | null }
+  | { mode: 'titan'; winner: 'pilots' | 'mech' | 'draw'; mech: string | null; mechKills: number; damage: Record<string, number> }
 
 export interface FfaState {
   round: number
@@ -79,15 +70,24 @@ export interface FfaState {
   bossDamage: Record<string, number>
   survivors?: number
   survivorReveal?: readonly { id: string; position: Vec3 }[]
-  result?: { winner: 'pilots' | 'mech' | 'draw'; mech: string | null; mechKills: number; damage: Record<string, number> }
+  result?: MatchResult
   ranking: Rank[]
   pickups: Loot[]
   supplies: SupplyState[]
   deliveries: SupplyDelivery[]
+  lift?: LiftState
   bots?: BotReport[]
 }
 
+/**
+ * How chips changed hands. `strip` spills knocked chips, `steal` hands them to a blade,
+ * `burst` scatters a dead pilot's stack, `bank` moves carried chips into the score
+ * and `drone` hands chips a drone collected to its pilot.
+ */
+export type ChipTransfer = 'strip' | 'steal' | 'burst' | 'bank' | 'drone'
+
 export type ProgressEvent =
   | ({ type: 'pickup'; position: Vec3 } & LootContents)
-  | { type: 'supplyArrival' | 'supplyBreak' | 'bounty'; position: Vec3 }
-  | { type: 'selection' }
+  | { type: 'supplyArrival' | 'supplyBreak'; position: Vec3 }
+  | { type: 'chips'; transfer: ChipTransfer; target: string; source?: string; count: number; position: Vec3; direction?: Vec3 }
+  | { type: 'lift'; phase: 'beacon' | 'landed' | 'departed'; position: Vec3; last: boolean }

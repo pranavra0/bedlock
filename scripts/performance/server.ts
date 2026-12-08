@@ -5,7 +5,8 @@ import { PilotRoom } from '../../apps/server/room'
 import { sluiceSeats } from '../../packages/content/maps/sluice'
 import { facingOf } from '../../packages/shared/combat/aim'
 import { queueInput } from '../../packages/shared/match/commands'
-import { FFA_ROOM, ffaRules } from '../../packages/shared/match/ffa'
+import { FFA_ROOM } from '../../packages/shared/match/ffa'
+import { salvageRules } from '../../packages/content/match/salvage'
 import { setReady } from '../../packages/shared/match/round'
 import { encodeInput, SNAPSHOT_INTERVAL, type MatchSnapshot } from '../../packages/shared/match/protocol'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
@@ -17,7 +18,7 @@ export const tickWork: number[] = []
 export const simulationWork: number[] = []
 
 export class BenchmarkRoom extends PilotRoom {
-  protected override createMatch() { return createMatch({ ...ffaRules, countdown: 1 }, undefined, 1, 147) }
+  protected override createMatch() { return createMatch({ ...salvageRules, countdown: 1 }, undefined, 1, 147) }
 
   override setFixedTimestep(step: Parameters<PilotRoom['setFixedTimestep']>[0], rate?: number,
     options?: Parameters<PilotRoom['setFixedTimestep']>[2]) {
@@ -41,7 +42,7 @@ function input(tick: number, seat: number, revision: number) {
     aim: { yaw, pitch: -0.1, shoulder: 1, ads: false },
     movement: { facing: facingOf(yaw), wish: vec(0, 0, tick % 170 < 100 ? -1 : 1),
       boost: tick % 111 < 20, jump: tick % 100 === 23, crouch: false },
-    combat: { fire: tick % 124 < 79, melee: false, meleePressed: false, reload: false },
+    combat: { fire: tick % 124 < 79, melee: false, meleePressed: false},
   }, true, revision)
 }
 
@@ -90,7 +91,7 @@ export function downlinkJitter() {
 
 export function capacity(ticks: number, capture: (match: Match) => unknown = matchSnapshots) {
   const run = () => {
-    const match = createMatch({ ...ffaRules, countdown: 0 }, undefined, 1, 147)
+    const match = createMatch({ ...salvageRules, countdown: 0 }, undefined, 1, 147)
     const ids = sluiceSeats.map((_, seat) => 'peer-' + seat)
     try {
       for (const [seat, id] of ids.entries()) joinMatch(match, id, seat)

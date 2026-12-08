@@ -1,13 +1,11 @@
 import { getOperator, operators, pickups } from './world'
-import { clearFlights } from '../combat/flight-components'
 import { resetMovement } from '../movement/motor'
 import { facingOf } from '../combat/aim'
 import { isDead, resetVitals, resizeVitals, type Damage, ticks } from '../combat/rules'
 import type { Match, Operator } from './world'
-import { chooseCandidate } from './round'
-import { resetForPhase, setRole, setAim, clearBufferedInput, clearAbilityEffects } from '../combat/combatant'
+import { closeRound } from './round'
+import { resetForPhase, setRole, setAim } from '../combat/combatant'
 import { mechSpawn, sluiceSeats, assaultSpawns } from '../../content/maps/sluice'
-import { refillPilotEquipment } from './loot'
 import { encodeInput } from './protocol'
 import { idleFor, queueInput } from './commands'
 import { groundPosition } from '../physics/stage'
@@ -40,9 +38,7 @@ export function deployMech(match: Match, pilot: Operator, tick = match.tick) {
 export function beginBoss(match: Match, tick = match.tick) {
   const mech = match.candidate && getOperator(match, match.candidate)
   if (!mech) {
-    chooseCandidate(match)
-    if (!match.candidate) finishBoss(match, 'draw', tick)
-    else beginBoss(match, tick)
+    finishBoss(match, 'draw', tick)
     return
   }
   match.bossDamage = {}
@@ -65,7 +61,6 @@ export function beginBoss(match: Match, tick = match.tick) {
       arena.progress.lastGround = spawn
       resetMovement(arena.movement, spawn)
       setAim(arena, { yaw, pitch: 0, ads: false, shoulder: 1 })
-      refillPilotEquipment(match, arena)
       arena.vitals.value = arena.vitals.max
       arena.movement.rocket.fuel = arena.movement.tuning.rocket.capacity
       arena.vitals.respawnAt = 0
@@ -90,18 +85,7 @@ export function assaultSpawn(match: Match, id: string) {
 }
 
 export function finishBoss(match: Match, winner: 'pilots' | 'mech' | 'draw', tick = match.tick) {
-  if (match.status === 'finished') return
-  match.status = 'finished'
-  match.survivorReveal = undefined
-  match.endAt = tick + ticks(match.rules.resultDuration)
-  match.bossResult = { winner, mech: match.candidate, mechKills: match.mechKills, damage: { ...match.bossDamage } }
-  for (const player of operators(match)) {
-    clearBufferedInput(player)
-    clearAbilityEffects(player)
-    player.queue.length = 0
-    clearFlights(match, player.id)
-    player.life.revision++
-  }
+  closeRound(match, { mode: 'titan', winner, mech: match.candidate, mechKills: match.mechKills, damage: { ...match.bossDamage } }, tick)
 }
 
 export function livingOpponents(match: Match) {
@@ -158,14 +142,14 @@ export function driveBossBots(match: Match, tick: number) {
         movement: { wish: unit(flat(offset)), facing: facingOf(yaw),
           jump: tick % 16 === 0 && (m.grounded ? separation > 7 || !clear : m.velocity.y < 3 && offset.y > 2), crouch: false },
         aim: { yaw, pitch, ads: false, shoulder: 1 },
-        combat: { fire: close && clear, reload: false, melee: false, meleePressed: false,
+        combat: { fire: close && clear, melee: false, meleePressed: false,
           chargePressed: clear && (separation > 11 || offset.y > 6) && state?.charge?.cooldown === 0,
           slamPressed: !m.grounded && offset.y < -3 && separation < 6
             && (rivals.length > 1 || offset.y < -7) && state?.slam?.cooldown === 0,
           overdrivePressed: state?.energy?.value === 100 && separation < 18 },
       }
     } else {
-      command = botCommand(bot, arena, tick, [titan], loot, [], false)
+      command = botCommand(bot, arena, tick, [titan], loot, [])
       const away = flat(minus(m.position, titan.movement.position))
       if (length(away) < 7) command.movement.wish = unit(away)
     }

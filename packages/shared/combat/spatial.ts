@@ -3,9 +3,7 @@ import { component, type Entity } from '../ecs/world'
 import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { TICK } from '../movement/tuning'
 import { cut, hasClearPath } from '../physics/stage'
-import { body, contactSphere, force, lifetime, motion, motionController, operatorMotor, ownership, sphere, transform, type Body, type Impulse, type SubmittedImpulse, type Transform } from './components'
-import { hardware } from '../../content/combat/modifications'
-import { hardwareLevel } from './modifications'
+import { body, contactSphere, force, lifetime, motion, motionController, ownership, sphere, transform, type Body, type Impulse, type SubmittedImpulse, type Transform } from './components'
 import { clamp } from './rules'
 import type { CombatWorld } from './world'
 
@@ -50,6 +48,9 @@ export const spawnForceField = (world: CombatWorld, source: Entity, point: Vec3,
 
 export const spawnRedirectSurface = (world: CombatWorld, source: Entity, point: Vec3, until: number, effect: RedirectSurface, key = 'redirect') =>
   placeSpatial(world, source, key, redirectSurface, point, until, effect)
+
+export const spawnReflectSurface = (world: CombatWorld, source: Entity, point: Vec3, until: number, effect: ReflectSurface, key = 'reflector') =>
+  placeSpatial(world, source, key, reflectSurface, point, until, effect)
 
 export function ownedSpatial<T>(world: CombatWorld, source: Entity, kind: ReturnType<typeof component<T>>) {
   return world.entities.query(kind, ownership, transform, lifetime)
@@ -106,14 +107,11 @@ export function sumImpulses(contributions: readonly Impulse[]) {
 
 export function impulseBody(world: CombatWorld, id: Entity, impulse: Impulse) {
   const response = world.entities.get(id, body)
-  if (response) deliverImpulses(world, id, response, [prepareImpulse(world, id, response, impulse)])
+  if (response) deliverImpulses(world, id, response, [prepareImpulse(response, impulse)])
 }
 
-function prepareImpulse(world: CombatWorld, id: Entity, response: Body, impulse: Impulse) {
-  const prepared = response.prepareImpulse?.(impulse) ?? impulse
-  if (impulse.cause.kind !== 'actor' || !('hostile' in prepared) || !prepared.hostile) return prepared
-  const level = hardwareLevel(world.entities.get(impulse.cause.source, operatorMotor), 'actuators')
-  return level ? { ...prepared, vector: scale(prepared.vector, 1 + level * hardware.actuators.impulse) } : prepared
+function prepareImpulse(response: Body, impulse: Impulse) {
+  return response.prepareImpulse?.(impulse) ?? impulse
 }
 
 function deliverImpulses(world: CombatWorld, id: Entity, response: Body, contributions: readonly SubmittedImpulse[]) {
@@ -140,7 +138,7 @@ export function bodyContactPoint(world: CombatWorld, id: Entity, origin: Vec3) {
 export function queueImpulse(world: CombatWorld, id: Entity, impulse: Impulse) {
   const response = world.entities.get(id, body)
   if (!response) return
-  const contribution = prepareImpulse(world, id, response, impulse)
+  const contribution = prepareImpulse(response, impulse)
   const pending = world.entities.get(id, pendingImpulse)
   if (pending) pending.push(contribution)
   else world.entities.set(id, pendingImpulse, [contribution])

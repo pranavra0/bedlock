@@ -36,7 +36,7 @@ export const pilotAbilities = {
   arcShot: { name: 'Arc Shot', symbol: '✦', description: 'Lob a long-range shot that nudges toward enemies near the end of its arc.',
     color: 0x9ea5ff,
     kind: 'projectile', speed: 50, range: 64, radius: 0.32, windup: 0, lockTime: 0, gravity: 20, duration: 1.35,
-    loft: 5 * Math.PI / 180, reportFlight: true, swordDeflectable: true, firmwareRicochet: true,
+    loft: 5 * Math.PI / 180, reportFlight: true, swordDeflectable: true,
     pierce: { damage: 26, hits: 1, push: 4, terrainStress: 24, nearMargin: 0.65, confirmedOnly: true },
     terminalGuidance: { minimumAge: 21, lookahead: 14, corridorLength: 5, corridorRadius: 1.5,
       turnPerTick: 11 * Math.PI / 180, turnBudget: 10 * Math.PI / 180 } },

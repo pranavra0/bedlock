@@ -19,13 +19,11 @@ import {
   Vector3,
   type Scene,
 } from 'three'
-import { cardAbility, cardWeapon } from '../../packages/shared/combat/pilot'
 import { pilotWeapons } from '../../packages/content/weapons/pilot'
-import { pilotAbilities } from '../../packages/content/abilities/pilot'
+import { droneModules } from '../../packages/content/drone/modules'
 import type { ProjectileFlight } from '../../packages/shared/combat/projectiles'
 import type { BotReport, Loot, SupplyDelivery, SupplyState } from '../../packages/shared/match/ffa'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
-import { fitModel, model } from './assets/models'
 import { DropshipView, supplyCapsuleModel } from './dropship-view'
 
 const ring = new RingGeometry(0.48, 0.51, 32)
@@ -36,13 +34,15 @@ const pipeShape = new CylinderGeometry(0.13, 0.13, 0.29, 8)
 const exhaustShape = new ConeGeometry(0.12, 0.68, 7)
 const rocketShell = new MeshBasicMaterial({ color: 0xffdfb0 })
 const pipeShell = new MeshBasicMaterial({ color: 0xe1b961 })
+// Bolts are thin hot tracers stretched along their flight.
+const boltShape = new CylinderGeometry(0.035, 0.035, 0.9, 5)
+const boltShell = new MeshBasicMaterial({ color: 0xbff4ff, toneMapped: false })
 const rocketTrail = new MeshBasicMaterial({ color: 0xff8149, transparent: true, opacity: 0.64, depthWrite: false })
 const chip = new OctahedronGeometry(0.20)
-const cardShape = new BoxGeometry(0.34, 0.48, 0.055)
+const moduleShape = new BoxGeometry(0.36, 0.22, 0.36)
 const colors = {
   chip: new MeshBasicMaterial({ color: 0x77cbe6 }),
-  credits: new MeshBasicMaterial({ color: 0xffc65c }),
-  health: new MeshBasicMaterial({ color: 0x8bb778 }), card: new MeshBasicMaterial({ color: 0xddaa7e }),
+  module: new MeshBasicMaterial({ color: 0xddaa7e }),
 }
 const capsuleMaterial = new MeshBasicMaterial({ color: 0xd6b67c })
 const rangeMaterial = new MeshBasicMaterial({ color: 0x413f38 })
@@ -137,13 +137,12 @@ export class FlightView {
       let item = this.loot.get(pickup.id)
       if (!item) {
         const root = new Group()
-        const weapon = pickup.kind === 'card' ? cardWeapon(pickup) : undefined
-        const tag = pickup.kind === 'card' ? pilotAbilities[cardAbility(pickup)] : undefined
-        const labelMaterial = tag && weapon && pickupTag(pilotWeapons[weapon].name + ' / ' + tag.name, tag.color, tag.symbol)
+        const module = pickup.kind === 'module' ? droneModules[pickup.module] : undefined
+        const labelMaterial = module && pickupTag(module.name + ' / ' + pilotWeapons[module.weapon].name + ' · ' + module.deployed.kind,
+          module.color, module.symbol)
         const material = labelMaterial?.jewel ?? colors[pickup.kind]
         const base = new Mesh(ring, material)
-        const display = pickup.kind === 'health' ? fitModel(model('health'), 0.36)
-          : new Mesh(pickup.kind === 'card' ? cardShape : chip, material)
+        const display = new Mesh(module ? moduleShape : chip, material)
         const pivot = new Group()
         pivot.add(display)
         root.add(base, pivot)
@@ -213,9 +212,10 @@ export class FlightView {
       }
       const { root, body, exhaust } = item
       const shell = projectile.model === 'shell'
-      body.geometry = shell ? pipeShape : rocketShape
-      body.material = shell ? pipeShell : rocketShell
-      exhaust.visible = !shell
+      const bolt = projectile.model === 'bolt'
+      body.geometry = shell ? pipeShape : bolt ? boltShape : rocketShape
+      body.material = shell ? pipeShell : bolt ? boltShell : rocketShell
+      exhaust.visible = !shell && !bolt
       root.visible = true
       root.position.copy(projectile.position)
       root.quaternion.setFromUnitVectors(this.up, this.direction.copy(projectile.direction))

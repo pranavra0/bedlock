@@ -59,6 +59,8 @@ export const force = component<{ delta: Vec3 }>('accumulated force')
 
 export interface Hurtbox {
   target: CombatTarget
+  /** A hurtbox that belongs to another entity, such as a drone, takes no damage from its owner and follows the owner's damage policy. */
+  owner?: Entity
   offset?: Vec3
   protectedUntil?: () => number
   blocksPiercing?: boolean
@@ -82,4 +84,4 @@ export function destroyOwned(entities: Entities, source: Entity) {
 export const lifetime = component<{ until: number }>('lifetime')
 
 /** Bodies advanced by a specialized motion system. */
-export const motionController = component<'character' | 'practice' | 'flight'>('controlled motion')
+export const motionController = component<'character' | 'practice' | 'flight' | 'drone'>('controlled motion')

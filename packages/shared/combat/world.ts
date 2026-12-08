@@ -17,11 +17,12 @@ import { createStage, type StageSource } from '../physics/stage'
 import { plus, vec, type Vec3 } from '../movement/math'
 import { advanceFractures, freshFractures, type FractureState } from './fracture'
 import { syncSalvage, type SalvageRuntime } from './salvage'
+import { syncLift, type LiftRuntime } from './lift'
 import { clamp, combatTuning, isDead, type Damage } from './rules'
 import { compareEntities, Entities } from '../ecs/world'
 import { contactGeometry, dashControl, defense, destroyOwned, grappleControl, health, hurtbox, life, loadout, look, motionController, operatorMotor, swordControl, weaponControl } from './components'
 import { clearEffects, expireAttachedEffects } from './effects'
-import { advanceMarks } from './casting'
+import { advanceDrones, installDrone, removeDrone } from './drone'
 import { accumulateFields, addBody, advanceFreeBodies, expireSpatial, resolveSpatialImpulses } from './spatial'
 
 export interface CombatPolicy {
@@ -32,11 +33,19 @@ export interface CombatPolicy {
   respawnTime(id: string): number
   canRespawn?(id: string): boolean
   rewind(source: string, target: Pilot): CombatPose | undefined
+  /** Ticks between what the shooter saw and the present, for advancing new bolts. */
+  latency?(source: string): number
   damaged(damage: Damage, amount: number): void
+  /** A drone dropped what it held: chips and loose modules with their remaining charge. */
+  droneSpill?(owner: string, at: Vec3, chips: number, modules: readonly import('./drone').HeldModule[]): void
+  /** A drone docked carrying chips. */
+  droneDocked?(owner: string, chips: number): void
+  /** Chips knocked off the target's plating by this hit, before death is resolved. */
+  plated?(damage: Damage, knocked: number, direction: Vec3 | undefined): void
   killed(target: CombatTarget, damage: Damage): void
 }
 
-const practicePolicy: CombatPolicy = {
+export const practicePolicy: CombatPolicy = {
   allowsDamage: () => true, respawn: () => undefined, respawnTime: () => combatTuning.respawnTime,
   rewind: () => undefined, damaged() {}, killed() {},
 }
@@ -54,6 +63,7 @@ export interface CombatWorld {
   grappleCooldown: boolean
   tick: number
   salvage?: SalvageRuntime
+  lift?: LiftRuntime
 }
 
 export function createCombatWorld(solids: StageSource, options: {
@@ -79,6 +89,7 @@ export function spawnPilot(world: CombatWorld, spawn: Vec3, options?: PilotOptio
   const id = world.entities.create(options?.id ?? 'player')
   const pilot = createPilot(world, spawn, options)
   world.entities.onDestroy(id, () => {
+    removeDrone(world, id)
     clearEffects(pilot)
     destroyOwned(world.entities, id)
     disposeMotor(pilot.movement)
@@ -109,6 +120,7 @@ export function spawnPilot(world: CombatWorld, spawn: Vec3, options?: PilotOptio
     prepareImpulse: impulse => prepareCharacterImpulse(pilot, impulse),
     impulse: contributions => receiveImpulses(pilot, contributions),
   })
+  installDrone(world, pilot)
   return pilot
 
   function contactPoint(point: Vec3) {
@@ -134,6 +146,7 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
   if (!active) return
   if (world.mutableTerrain && !world.authoritative) advanceFractures(world, world.tick)
   if (!world.authoritative) syncSalvage(world, world.tick, true)
+  if (!world.authoritative && world.lift) syncLift(world, world.tick)
 
   // Sample continuous effects against the same pre-motion state.
   accumulateFields(world)
@@ -165,8 +178,8 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
   }
   for (const contact of charges ?? []) if (contact) resolveCharge(contact)
   for (const { pilot } of ready) resolveActionImpacts(pilot)
-  advanceMarks(world)
   for (const { pilot, input } of ready) resolvePilot(pilot, input.combat)
+  advanceDrones(world)
 
   // Spawns from actions above participate in flight this tick. Fields start at the next sample.
   resolveSpatialImpulses(world)
