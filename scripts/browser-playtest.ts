@@ -472,16 +472,14 @@ try {
   await until(() => peers[0].snapshot && !peers[0].snapshot.operators.find(actor => actor.id === browserId)?.grapple)
   await page.evaluate(() => document.dispatchEvent(new MouseEvent('mousemove', { movementY: -105 })))
   console.log(`Grapple attachment and release replicated at ${rtt} ms simulated RTT.`)
-  assert.equal(await page.locator('#dash-hud-key').textContent(), 'B')
-  await page.keyboard.down('b')
-  try {
-    const dashEvents = () => [...peers[0].received.values()].flatMap(frame => frame.events)
-      .filter(({ owner, event }) => owner === browserId && event.type === 'dash')
-    const firstDash = await until(() => dashEvents()[0])
-    assert.equal(firstDash.event.type === 'dash' && firstDash.event.empowered, false)
-    await until(() => peers[0].snapshot && peers[0].snapshot.tick > firstDash.tick + pilotDash.rearmTicks + 3)
-    assert.equal(dashEvents().length, 1)
-  } finally { await page.keyboard.up('b') }
+  assert.equal(await page.locator('#dash-hud-key').textContent(), 'Shift tap')
+  const dashEvents = () => [...peers[0].received.values()].flatMap(frame => frame.events)
+    .filter(({ owner, event }) => owner === browserId && event.type === 'dash')
+  await page.keyboard.press('Shift')
+  const firstDash = await until(() => dashEvents()[0])
+  assert.equal(firstDash.event.type === 'dash' && firstDash.event.empowered, false)
+  await until(() => peers[0].snapshot && peers[0].snapshot.tick > firstDash.tick + pilotDash.rearmTicks + 3)
+  assert.equal(dashEvents().length, 1)
   const parryTarget = atStart.operators.find(player => player.seat === 0)!
   const attacker = peers[0]
   const facing = facingOf(parryTarget.aim.yaw)
