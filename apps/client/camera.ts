@@ -18,18 +18,25 @@ export class FollowCamera {
   private baseFov = this.fov
   private impactKick = 0
   private pendingKick = 0
+  private readonly impactDirection = new Vector3()
+  private readonly pendingImpactDirection = new Vector3()
   private dashKick = 0
   private bank = 0
   private boom = 0
 
-  confirmImpact(strength: number, duration: number) {
-    if (this.contactHold.request(duration, 'current')) this.pendingKick = Math.max(this.pendingKick, strength)
+  confirmImpact(strength: number, duration: number, direction?: Vec3) {
+    if (this.contactHold.request(duration, 'current')) {
+      this.pendingKick = Math.max(this.pendingKick, strength)
+      if (direction) this.pendingImpactDirection.set(direction.x, direction.y, direction.z)
+    }
   }
 
   clearImpact() {
     this.contactHold.clear()
     this.contactAnchor.clear()
     this.pendingKick = this.impactKick = 0
+    this.impactDirection.set(0, 0, 0)
+    this.pendingImpactDirection.set(0, 0, 0)
   }
 
   dash(empowered: boolean) { this.dashKick = empowered ? 8 : 4 }
@@ -62,12 +69,16 @@ export class FollowCamera {
     const contact = this.contactHold.advance(elapsed)
     if (contact.sample) {
       this.impactKick = this.pendingKick
+      this.impactDirection.copy(this.pendingImpactDirection)
       this.pendingKick = 0
+      this.pendingImpactDirection.set(0, 0, 0)
     } else if (!contact.held) {
       this.impactKick = MathUtils.damp(this.impactKick, 0, impactFeedback.recoveryRate, contact.elapsed)
+      this.impactDirection.multiplyScalar(Math.exp(-contact.elapsed * impactFeedback.recoveryRate))
     }
     // Hold only the follow origin. Pitch, yaw and collision checks still run every frame.
-    const follow = this.contactAnchor.update(position, contact.held, contact.elapsed, impactFeedback.maxCameraDistance)
+    const holdingLimit = contact.held ? Math.min(impactFeedback.maxCameraDistance, 0.28 + Math.max(0, this.impactKick - 3) * 0.018) : impactFeedback.maxCameraDistance
+    const follow = this.contactAnchor.update(position, contact.held, contact.elapsed, holdingLimit)
     this.dashKick = MathUtils.damp(this.dashKick, 0, 14, elapsed)
     if (arena.role === 'mech') {
       const facing = facingOf(input.yaw)
@@ -90,6 +101,8 @@ export class FollowCamera {
     const behind = unit(scale(aim.direction, -1))
     const setback = this.boom > 0.01 ? cameraDistance(m, aim.origin, behind, this.boom) : 0
     this.view.position.copy(aim.origin).addScaledVector(this.cameraForward, closer - setback)
+    if (this.impactDirection.lengthSq() > 0) this.view.position.addScaledVector(this.impactDirection,
+      contact.held ? -0.018 * this.impactKick : -0.008 * this.impactKick)
     this.view.lookAt(this.lookAt.copy(aim.origin).add(this.cameraForward))
     const lateral = m.velocity.x * Math.cos(input.yaw) - m.velocity.z * Math.sin(input.yaw)
     this.bank = MathUtils.damp(this.bank, MathUtils.clamp(lateral * 0.004, -0.07, 0.07) * rush, 6, elapsed)

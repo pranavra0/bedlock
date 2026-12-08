@@ -6,8 +6,10 @@ export type Hit = Extract<CombatEvent, { type: 'hit' }>
 export type ContactPose = 'current' | 'reaction' | 'light' | 'heavy'
 
 export const impactFeedback = {
-  hitstop: { light: 0.085, heavy: 0.14, parry: 0.14, deflection: 0.09, ability: [0.09, 0.14], titan: [0.14, 0.18] },
-  rearm: 0.2,
+  hitstop: { weapon: 0.02, light: 0.105, heavy: 0.3, parry: 0.165, deflection: 0.11, ability: [0.12, 0.19], titan: [0.18, 0.23] },
+  damageFlash: { weapon: 0.035, light: 0.06, heavy: 0.3, ability: [0.08, 0.1], titan: 0.12, finishing: 0.14 },
+  finishingHold: 0.035,
+  rearm: 0,
   recoveryRate: 24,
   maxRecoveryDistance: 1.4,
   maxCameraDistance: 0.75,
@@ -23,11 +25,11 @@ export const impactFeedback = {
     criticalKill: { priority: 3, visibleMs: 460, animationMs: 215, scale: 1.78, size: 0.29, color: 0xffd17b },
   },
   contact: {
-    light: { color: 0xffcf8a, size: 0.56, life: 0.105, reach: 0.55, sparks: 3 },
-    heavy: { color: 0xffb367, size: 1.05, life: 0.155, reach: 1.1, sparks: 5 },
-    deflection: { color: 0xc7fbff, size: 0.64, life: 0.115, reach: 1.25, sparks: 3 },
-    ability: { color: 0xffe1ab, size: 0.54, life: 0.11, reach: 0.68, sparks: 3 },
-    titan: { color: 0xffba71, size: 1.32, life: 0.17, reach: 1.45, sparks: 5 },
+    light: { color: 0xffcf8a, size: 0.56, life: 0.185, reach: 0.55, sparks: 3 },
+    heavy: { color: 0xffb367, size: 1.18, life: 0.27, reach: 1.1, sparks: 5 },
+    deflection: { color: 0xc7fbff, size: 0.64, life: 0.19, reach: 1.25, sparks: 3 },
+    ability: { color: 0xffe1ab, size: 0.62, life: 0.29, reach: 0.68, sparks: 4 },
+    titan: { color: 0xffba71, size: 1.32, life: 0.32, reach: 1.45, sparks: 6 },
   },
 } as const
 
@@ -56,12 +58,15 @@ export function contactFor(event: CombatEvent): ImpactContact | undefined {
     const pose = event.melee ? event.heavy ? 'heavy' : 'light' : 'current'
     const target = { target: event.target, targetRevision: event.targetRevision }
     const strength = event.strength ?? event.amount
-    if (event.titan) return { ...target, pose, kind: 'titan', duration: scaledDuration(hitstop.titan, strength, 160) }
+    if (event.titan) return { ...target, pose, kind: 'titan',
+      duration: scaledDuration(hitstop.titan, strength, 160) + (event.killed ? impactFeedback.finishingHold : 0) }
     if (pose !== 'current') return { ...target, pose, kind: pose, duration: hitstop[pose] }
     if (event.delivery === 'ability') {
-      return { ...target, pose, kind: 'ability', duration: scaledDuration(hitstop.ability, strength, 75) }
+      return { ...target, pose, kind: 'ability',
+        duration: scaledDuration(hitstop.ability, strength, 75) + (event.killed ? impactFeedback.finishingHold : 0) }
     }
-    if (event.delivery === 'weapon') return { ...target, pose, kind: 'light', duration: hitstop.light }
+    if (event.delivery === 'weapon') return { ...target, pose, kind: 'light',
+      duration: hitstop.weapon + (event.killed ? impactFeedback.finishingHold : 0) }
   }
   if (event.type === 'parry') return { kind: 'parry', duration: hitstop.parry, pose: 'reaction',
     target: event.attacker, targetRevision: event.attackerRevision }
@@ -81,13 +86,16 @@ const posePriority = { current: 0, reaction: 1, light: 2, heavy: 2 }
 export class ContactHold {
   private pending?: { duration: number; pose: ContactPose }
   private remaining = 0
-  private rearm = 0
+  private activeDuration = 0
   private repeatFrame = false
+  private activePriority = 0
 
   request(duration: number, pose: ContactPose) {
-    if (this.rearm > 0 || !duration) return false
+    if (!duration) return false
+    const rank = Math.max(posePriority[pose] * 100, Math.min(100, duration * 1000))
+    if (this.remaining > 0 && rank < this.activePriority) return false
     const pending = this.pending
-    if (!pending || duration > pending.duration || duration === pending.duration && posePriority[pose] > posePriority[pending.pose]) {
+    if (!pending || rank > Math.max(posePriority[pending.pose] * 100, Math.min(100, pending.duration * 1000))) {
       this.pending = { duration, pose }
     }
     return true
@@ -97,14 +105,15 @@ export class ContactHold {
     const sample = this.pending?.pose
     if (this.pending) {
       this.remaining = this.pending.duration
-      this.rearm = impactFeedback.rearm
+      this.activeDuration = this.pending.duration
+      this.activePriority = Math.max(posePriority[this.pending.pose] * 100, Math.min(100, this.pending.duration * 1000))
       this.repeatFrame = true
       this.pending = undefined
       return { sample, held: true, elapsed: 0 }
     }
     const consumed = Math.min(this.remaining, elapsed)
     this.remaining -= consumed
-    this.rearm = Math.max(0, this.rearm - elapsed)
+    if (this.remaining <= 0) this.activeDuration = this.activePriority = 0
     // A single contact frame looks like a pose change at a lower refresh rate.
     const repeat = this.repeatFrame && elapsed <= impactFeedback.maxRepeatedFrameTime
     this.repeatFrame = false
@@ -114,7 +123,7 @@ export class ContactHold {
 
   clear() {
     this.pending = undefined
-    this.remaining = this.rearm = 0
+    this.remaining = this.activeDuration = this.activePriority = 0
     this.repeatFrame = false
   }
 }

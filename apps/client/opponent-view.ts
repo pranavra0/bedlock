@@ -1,6 +1,6 @@
 import type { ContactPose } from './impact-feedback'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
-import { CircleGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry, type Quaternion, type Scene, type Vector3 } from 'three'
+import { CircleGeometry, Group, MathUtils, Mesh, MeshBasicMaterial, PlaneGeometry, type Quaternion, type Scene, type Vector3 } from 'three'
 import type { Vec3 } from '../../packages/shared/movement/math'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import type { OperatorState } from '../../packages/shared/match/protocol'
@@ -17,7 +17,7 @@ class OpponentView {
   private role: OperatorState['role'] = 'pilot'
   private readonly marker = new Group()
   private readonly health: Mesh<PlaneGeometry, MeshBasicMaterial>
-  constructor(scene: Scene, color: number, ragdollWorld: RagdollWorld) {
+  constructor(private readonly id: string, scene: Scene, color: number, ragdollWorld: RagdollWorld) {
     this.pilot = new PilotView(scene, ragdollWorld)
     const signal = new MeshBasicMaterial({ color })
     const border = new Mesh(glyph, backing)
@@ -32,7 +32,9 @@ class OpponentView {
 
   event(event: CombatEvent) {
     this.pilot.attack(event, this.role)
-    if (event.type === 'impact' && !event.deflection) this.pilot.hurt()
+    if (event.type === 'impact' && !event.deflection) this.pilot.hurt(0.06, 0.8)
+    if (event.type === 'hit' && event.target === this.id) this.pilot.hurt(event.killed ? 0.14 : event.titan ? 0.12 : event.melee ? event.heavy ? 0.1 : 0.06 : 0.035,
+      MathUtils.clamp((event.strength ?? event.amount) / (event.titan ? 160 : event.heavy ? 100 : 75), 0.65, 1))
   }
 
   parried() { this.pilot.parried() }
@@ -87,7 +89,7 @@ export class OpponentViews {
     for (const operator of operators) {
       let view = this.players.get(operator.id)
       if (!view) {
-        view = new OpponentView(this.scene, pilots[operator.seat].color, this.ragdollWorld)
+        view = new OpponentView(operator.id, this.scene, pilots[operator.seat].color, this.ragdollWorld)
         this.players.set(operator.id, view)
       }
       view.update(operator, tick, rotation, elapsed, groundAt)

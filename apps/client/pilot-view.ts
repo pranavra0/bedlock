@@ -69,7 +69,7 @@ export class PilotView {
   }
   holdContact(duration: number, pose: ContactPose) { this.runner.holdContact(duration, pose) }
   parried() { this.runner.parried() }
-  hurt() { this.runner.hurt() }
+  hurt(duration = 0.035, strength = 1) { this.runner.hurt(duration, strength) }
 
   dispose() {
     this.runner.dispose()

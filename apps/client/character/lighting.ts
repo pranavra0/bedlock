@@ -92,7 +92,7 @@ export const characterLightingGLSL = /* glsl */ `
   uniform vec3 uActorKey, uActorRim, uActorRimTint;
   uniform vec3 uFinishShadow, uFinishBase, uFinishLight, uFinishLift, uFinishSpec;
   uniform vec4 uActorBands, uFinishResponse;
-  uniform float uActorSpecular;
+  uniform float uActorSpecular, uDamageFlash;
 
   vec3 shadeActor(vec3 paint, vec3 normal, vec3 eye) {
     float incidence = dot(normal, uActorKey);

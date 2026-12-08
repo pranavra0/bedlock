@@ -303,6 +303,10 @@ export class Runner {
   private compression = 0
   private verticalSpeed = 0
   private impactRecoil = 0
+  private damageFlashFor = 0
+  private damageFlashStrength = 0
+  private damageFlashDuration = 0
+  private readonly damageMaterials: CelMaterial[] = []
   private readonly head: Object3D
   private readonly spine: Object3D
   private readonly nozzles: Mesh<ConeGeometry, MeshBasicMaterial>[]
@@ -366,6 +370,13 @@ export class Runner {
     this.head = this.pilot.getObjectByName('Head')!
     this.spine = this.pilot.getObjectByName('spine_01')!
     this.leftHand = this.pilot.getObjectByName('hand_l')!
+    this.pilot.traverse(node => {
+      if (!(node instanceof Mesh)) return
+      const materials = Array.isArray(node.material) ? node.material : [node.material]
+      for (const material of materials) {
+        if (material instanceof CelMaterial && !this.damageMaterials.includes(material)) this.damageMaterials.push(material)
+      }
+    })
     this.feet = ['foot_l', 'foot_r'].map(name => this.pilot.getObjectByName(name)!)
     this.body.add(this.lean)
     this.lean.add(this.pilot)
@@ -484,8 +495,12 @@ export class Runner {
     if (!this.ragdoll) this.contactHold.request(duration, pose)
   }
 
-  hurt() {
-    if (this.ragdoll || this.gestureFor > 0 || this.motion === 'plunge' || this.blendFor > 0) return
+  hurt(duration = 0.035, strength = 1) {
+    if (this.ragdoll) return
+    this.damageFlashFor = Math.max(this.damageFlashFor, duration)
+    this.damageFlashDuration = Math.max(this.damageFlashDuration, duration)
+    this.damageFlashStrength = Math.max(this.damageFlashStrength, MathUtils.clamp(strength, 0.65, 1))
+    if (this.gestureFor > 0 || this.motion === 'plunge' || this.blendFor > 0) return
     this.gesture = 'impact'
     this.gestureFor = 0.21
   }
@@ -506,6 +521,10 @@ export class Runner {
     this.contactHold.clear()
     this.contactAnchor.clear()
     this.swingMotion = 'slash'
+    this.damageFlashFor = 0
+    this.damageFlashStrength = 0
+    this.damageFlashDuration = 0
+    for (const material of this.damageMaterials) material.damageFlash.value = 0
     this.posed = false
     this.droneOrbit = 0
     this.dronePlaced = false
@@ -551,6 +570,17 @@ export class Runner {
     reloading: boolean, windup?: { age: number; heavy: boolean; duration?: number }, ground?: Vec3, aiming = false,
     groundAt?: (position: Vec3) => Vec3 | undefined, titan?: PilotViewState['titan']) {
     this.body.invalidatePose()
+    this.damageFlashFor = Math.max(0, this.damageFlashFor - elapsed)
+    if (this.damageFlashFor > 0) {
+      const elapsedFlash = this.damageFlashDuration - this.damageFlashFor
+      const plateau = elapsedFlash < 0.018
+      const decay = plateau ? 1 : MathUtils.smoothstep(this.damageFlashFor / this.damageFlashDuration, 0, 0.82)
+      const flash = MathUtils.clamp(this.damageFlashStrength * decay, 0, 1)
+      for (const material of this.damageMaterials) material.damageFlash.value = flash
+    } else {
+      this.damageFlashDuration = this.damageFlashStrength = 0
+      for (const material of this.damageMaterials) material.damageFlash.value = 0
+    }
     const giant = this.rigScale !== 1
     if (alive && this.ragdoll) this.resetCombatPose()
     if (this.ragdoll) {
@@ -559,7 +589,12 @@ export class Runner {
     }
     const { grounded, sliding, velocity, boost, plunging, height } = pose
     const contact = this.contactHold.advance(elapsed)
-    const anchor = this.contactAnchor.update(position, contact.held, contact.elapsed, impactFeedback.maxRecoveryDistance)
+    const contactLimit = contact.held
+      ? contact.sample === 'heavy' ? 0.28
+        : contact.sample === 'light' ? 0.42
+          : contact.sample === 'reaction' ? 0.55 : 0.82
+      : impactFeedback.maxRecoveryDistance
+    const anchor = this.contactAnchor.update(position, contact.held, contact.elapsed, contactLimit)
     this.body.position.copy(anchor)
     if (!alive && this.posed && !contact.held) {
       this.startRagdoll(velocity)

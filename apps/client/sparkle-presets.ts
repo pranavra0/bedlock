@@ -47,7 +47,7 @@ function impactPreset(kind: Exclude<ImpactKind, 'parry'>): SparklePreset {
   return {
     ...arc, inner: new Color(color), edge: new Color(color).multiplyScalar(0.45),
     size, duration: life, halo: 0, orientation: 'transverse', opening: 0.01,
-    streaks: sparks, streakLength: reach, priority: 6, minimumPixels: 4, contactBias: 0.12, instant: true,
+    streaks: sparks, streakLength: reach, priority: 6, minimumPixels: 4, contactBias: 0.12, instant: true, contact: true,
   }
 }
 
@@ -72,7 +72,7 @@ export const sparklePresets: SparklePresets = {
     orientation: 'direction', priority: 7, minimumPixels: 4, contactBias: 0.055, surfaceStreaks: true },
   parry: { ...arc, core: new Color(0xf3ffff), inner: new Color(0xa5f3e7), edge: new Color(0x318a83),
     size: 1.05, duration: 0.15, opening: 0.010, hold: 0.075, orientation: 'transverse',
-    streaks: 3, streakLength: 1.25, priority: 6, minimumPixels: 3, instant: true },
+    streaks: 3, streakLength: 1.25, priority: 6, minimumPixels: 3, instant: true, contact: true },
   light: impactPreset('light'),
   heavy: impactPreset('heavy'),
   deflection: impactPreset('deflection'),

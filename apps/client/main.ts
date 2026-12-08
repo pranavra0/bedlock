@@ -424,7 +424,7 @@ async function start() {
       ownView.attack(event, arena.role)
       if (input.locked && !spectating && !reducedMotion.matches) camera.dash(event.empowered)
     }
-    if (own && event.type === 'hurt') ownView.hurt()
+    if (own && event.type === 'hurt') ownView.hurt(0.035, 0.65)
     if (event.type === 'parry') {
       if (sameLife(event.attacker, event.attackerRevision)) {
         if (event.attacker === arena.id) ownView.parried()
@@ -443,10 +443,17 @@ async function start() {
       }
       if (!connection || sameLife(owner, revision)) hold(owner, contact.pose)
       const localVictim = contact.target === arena.id && sameLife(arena.id, contact.targetRevision)
+      if (localVictim && event.type === 'hit') {
+        const duration = event.killed ? 0.14 : event.titan ? 0.12 : event.melee ? event.heavy ? 0.1 : 0.06 : 0.035
+        const fullStrength = event.titan ? 160 : event.heavy ? 100 : 75
+        const strength = Math.max(0.65, Math.min(1, (event.strength ?? event.amount) / fullStrength))
+        ownView.hurt(duration, strength)
+      }
       if (contact.target && sameLife(contact.target, contact.targetRevision)) hold(contact.target, 'reaction')
       if (!reducedMotion.matches && (own && sameLife(owner, revision) || localVictim)
         && input.locked && !spectating && (!input.aiming || arena.role === 'mech')) {
-        camera.confirmImpact(impactFeedback.camera[contact.kind] * (localVictim ? 0.65 : 1), contact.duration)
+        camera.confirmImpact(impactFeedback.camera[contact.kind] * (localVictim ? 0.65 : 1), contact.duration,
+          'direction' in event ? event.direction : undefined)
       }
     }
     const shotOrigin = event.type === 'shot'

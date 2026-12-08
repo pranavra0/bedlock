@@ -76,7 +76,7 @@ export class ArcShotView {
   }
 
   impact(event: CombatEvent, contact: ImpactContact | undefined, key: string, now: number, reduced: boolean, eye: Vec3) {
-    if (!('point' in event) || event.type === 'parry' || event.type === 'area' || event.type === 'hit' && event.flightId) return
+    if (!('point' in event) || event.type === 'parry' || event.type === 'area') return
     const preset = contact?.kind ?? (event.type === 'hit' ? confirmationKind(event) : undefined)
     if (!preset) return
     const direction = 'direction' in event ? event.direction
@@ -89,7 +89,7 @@ export class ArcShotView {
   event(event: CombatEvent, key: string, now: number, reduced: boolean, eye: Vec3) {
     if (event.type === 'parry') {
       this.sparkles.cue({ preset: 'parry', key, point: event.point, direction: event.direction,
-        sizeScale: event.heavy ? 1.22 : 1 }, now, reduced, eye)
+        sizeScale: event.heavy ? 1.22 : 1, hold: 0.165 }, now, reduced, eye)
     }
     if (event.type !== 'flight' || event.style.kind !== 'ability' || event.style.ability !== 'arcShot') return true
     const { flightId, beat, point, direction, normal } = event

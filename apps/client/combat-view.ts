@@ -189,7 +189,11 @@ class DummyView {
     if (event.type === 'shot' && event.source === this.target.id) this.runner.fire()
     if (event.type === 'melee' && event.source === this.target.id) this.runner.melee(event.heavy)
     if (event.type === 'parry' && event.attacker === this.target.id) this.runner.parried()
-    if (event.type === 'hit' && event.target === this.target.id) this.runner.hurt()
+    if (event.type === 'hit' && event.target === this.target.id) {
+      const duration = event.killed ? 0.14 : event.titan ? 0.12 : event.melee ? event.heavy ? 0.1 : 0.06 : 0.035
+      const strength = Math.max(0.65, Math.min(1, (event.strength ?? event.amount) / (event.titan ? 160 : event.heavy ? 100 : 75)))
+      this.runner.hurt(duration, strength)
+    }
   }
 
   holdContact(id: string, duration: number, pose: ContactPose) {

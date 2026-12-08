@@ -161,6 +161,8 @@ const lightingGLSL = /* glsl */ `
 `
 
 export class CelMaterial extends MeshToonMaterial {
+  readonly damageFlash = { value: 0 }
+
   constructor(parameters?: MeshToonMaterialParameters, private readonly finish: number | CharacterFinish = 1) {
     super(parameters)
     this.fog = false
@@ -169,7 +171,8 @@ export class CelMaterial extends MeshToonMaterial {
 
   override onBeforeCompile(shader: Parameters<MeshToonMaterial['onBeforeCompile']>[0]) {
     const actor = typeof this.finish !== 'number'
-    Object.assign(shader.uniforms, actor ? { ...atmosphere, ...explosionLightUniforms, ...characterUniforms(this.finish as CharacterFinish) }
+    Object.assign(shader.uniforms, actor ? { ...atmosphere, ...explosionLightUniforms, ...characterUniforms(this.finish as CharacterFinish),
+      uDamageFlash: this.damageFlash }
       : { ...lighting, uRimScale: { value: this.finish } })
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <lights_toon_pars_fragment>',
@@ -185,6 +188,7 @@ export class CelMaterial extends MeshToonMaterial {
         ${actor ? /* glsl */ `
           vec3 outgoingLight = mix(shadeActor(diffuseColor.rgb, worldNormal, -ray) + totalEmissiveRadiance + blast,
             horizonColor(ray), 0.16 * veil(cameraPosition, world, distanceToEye));
+          outgoingLight = mix(outgoingLight, vec3(1.0), uDamageFlash);
         ` : /* glsl */ `
           vec3 outgoingLight = aerial(cel(diffuseColor.rgb, world, worldNormal, -ray, uRimScale)
             + totalEmissiveRadiance + blast, world, ray, distanceToEye);
@@ -194,6 +198,13 @@ export class CelMaterial extends MeshToonMaterial {
 
   override customProgramCacheKey() {
     return typeof this.finish !== 'number' ? 'cel-actor' : 'cel-world'
+  }
+
+  override clone() {
+    const copy = new CelMaterial(undefined, this.finish)
+    copy.copy(this)
+    copy.damageFlash.value = 0
+    return copy as this
   }
 }
 

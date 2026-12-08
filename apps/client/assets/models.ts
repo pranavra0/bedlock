@@ -74,8 +74,17 @@ export function model(name: string, skinned = false) {
     instance.traverse(skin => {
       if (!(skin instanceof SkinnedMesh)) return
       skin.boundingSphere = sourceSkins.shift()!.boundingSphere?.clone() ?? null
-      if (skin.material instanceof CelMaterial) {
-        const finish = outlineMaterials.get(skin.material)
+      if (Array.isArray(skin.material)) {
+        skin.material = skin.material.map(source => {
+          if (!(source instanceof CelMaterial)) return source
+          const finish = outlineMaterials.get(source)
+          if (finish) outlineSkins.push({ skin, finish })
+          return source.clone()
+        })
+      } else if (skin.material instanceof CelMaterial) {
+        const source = skin.material
+        skin.material = source.clone()
+        const finish = outlineMaterials.get(source)
         if (finish) outlineSkins.push({ skin, finish })
       }
     })
