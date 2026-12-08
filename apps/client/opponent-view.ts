@@ -38,7 +38,7 @@ class OpponentView {
   }
 
   parried() { this.pilot.parried() }
-  holdContact(duration: number, pose: ContactPose) { this.pilot.holdContact(duration, pose) }
+  holdContact(duration: number, pose: ContactPose, position?: Vec3) { this.pilot.holdContact(duration, pose, position) }
 
   grappleOrigin(target: Vector3) { return this.pilot.grappleOrigin(target) }
   shotOrigin(target: Vector3) { return this.pilot.shotOrigin(target) }
@@ -74,7 +74,9 @@ export class OpponentViews {
   }
 
   parried(id: string) { this.players.get(id)?.parried() }
-  holdContact(id: string, duration: number, pose: ContactPose) { this.players.get(id)?.holdContact(duration, pose) }
+  holdContact(id: string, duration: number, pose: ContactPose, position?: Vec3) {
+    this.players.get(id)?.holdContact(duration, pose, position)
+  }
 
   grappleOrigin(id: string, target: Vector3) { return this.players.get(id)?.grappleOrigin(target) }
   shotOrigin(id: string, target: Vector3) { return this.players.get(id)?.shotOrigin(target) }

@@ -196,8 +196,8 @@ class DummyView {
     }
   }
 
-  holdContact(id: string, duration: number, pose: ContactPose) {
-    if (this.target.id === id) this.runner.holdContact(duration, pose)
+  holdContact(id: string, duration: number, pose: ContactPose, position?: Vec3) {
+    if (this.target.id === id) this.runner.holdContact(duration, pose, position)
   }
 
   update(rotation: Quaternion, blend: number, tick: number, elapsed: number, player: Vec3) {
@@ -261,8 +261,8 @@ export class CombatView {
     for (const pulse of this.pulses) pulse.hide()
   }
 
-  holdContact(id: string, duration: number, pose: ContactPose) {
-    if (this.training) for (const target of this.targets) target.holdContact(id, duration, pose)
+  holdContact(id: string, duration: number, pose: ContactPose, position?: Vec3) {
+    if (this.training) for (const target of this.targets) target.holdContact(id, duration, pose, position)
   }
 
   event(event: CombatEvent, phase?: EventPhase, shotOrigin?: Vec3) {

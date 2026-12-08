@@ -67,7 +67,7 @@ export class PilotView {
     this.revision = undefined
     this.runner.resetCombatPose()
   }
-  holdContact(duration: number, pose: ContactPose) { this.runner.holdContact(duration, pose) }
+  holdContact(duration: number, pose: ContactPose, position?: Vec3) { this.runner.holdContact(duration, pose, position) }
   parried() { this.runner.parried() }
   hurt(duration = 0.035, strength = 1) { this.runner.hurt(duration, strength) }
 

@@ -434,14 +434,14 @@ async function start() {
     if (phase === 'remote') opponents.event(owner, event)
     const contact = phase === 'predicted' ? undefined : contactFor(event)
     if (contact) {
-      const hold = (id: string, pose: ContactPose) => {
-        if (id === arena.id) ownView.holdContact(contact.duration, pose)
+      const hold = (id: string, pose: ContactPose, position?: Vec3) => {
+        if (id === arena.id) ownView.holdContact(contact.duration, pose, position)
         else {
-          opponents.holdContact(id, contact.duration, pose)
-          effects.holdContact(id, contact.duration, pose)
+          opponents.holdContact(id, contact.duration, pose, position)
+          effects.holdContact(id, contact.duration, pose, position)
         }
       }
-      if (!connection || sameLife(owner, revision)) hold(owner, contact.pose)
+      if (!connection || sameLife(owner, revision)) hold(owner, contact.pose, contact.sourcePosition)
       const localVictim = contact.target === arena.id && sameLife(arena.id, contact.targetRevision)
       if (localVictim && event.type === 'hit') {
         const duration = event.killed ? 0.14 : event.titan ? 0.12 : event.melee ? event.heavy ? 0.1 : 0.06 : 0.035
@@ -449,7 +449,9 @@ async function start() {
         const strength = Math.max(0.65, Math.min(1, (event.strength ?? event.amount) / fullStrength))
         ownView.hurt(duration, strength)
       }
-      if (contact.target && sameLife(contact.target, contact.targetRevision)) hold(contact.target, 'reaction')
+      if (contact.target && sameLife(contact.target, contact.targetRevision)) {
+        hold(contact.target, 'reaction', contact.targetPosition)
+      }
       if (!reducedMotion.matches && (own && sameLife(owner, revision) || localVictim)
         && input.locked && !spectating && (!input.aiming || arena.role === 'mech')) {
         camera.confirmImpact(impactFeedback.camera[contact.kind] * (localVictim ? 0.65 : 1), contact.duration,

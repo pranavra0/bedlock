@@ -491,8 +491,8 @@ export class Runner {
     if (empowered && this.gesture === 'heavy') this.gestureFor = this.trailFor = 0
   }
 
-  holdContact(duration: number, pose: ContactPose) {
-    if (!this.ragdoll) this.contactHold.request(duration, pose)
+  holdContact(duration: number, pose: ContactPose, position?: Vec3) {
+    if (!this.ragdoll && this.contactHold.request(duration, pose) && position) this.contactAnchor.seed(position)
   }
 
   hurt(duration = 0.035, strength = 1) {

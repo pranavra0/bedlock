@@ -46,6 +46,8 @@ export interface ImpactContact {
   pose: ContactPose
   target?: string
   targetRevision?: number
+  sourcePosition?: Vec3
+  targetPosition?: Vec3
 }
 
 function scaledDuration([min, max]: readonly [number, number], strength: number, fullStrength: number) {
@@ -56,7 +58,8 @@ export function contactFor(event: CombatEvent): ImpactContact | undefined {
   const { hitstop } = impactFeedback
   if (event.type === 'hit') {
     const pose = event.melee ? event.heavy ? 'heavy' : 'light' : 'current'
-    const target = { target: event.target, targetRevision: event.targetRevision }
+    const target = { target: event.target, targetRevision: event.targetRevision,
+      sourcePosition: event.contact?.source, targetPosition: event.contact?.target }
     const strength = event.strength ?? event.amount
     if (event.titan) return { ...target, pose, kind: 'titan',
       duration: scaledDuration(hitstop.titan, strength, 160) + (event.killed ? impactFeedback.finishingHold : 0) }
@@ -132,6 +135,12 @@ export class ContactAnchor {
   private readonly position = new Vector3()
   private readonly offset = new Vector3()
   private initialized = false
+
+  seed(position: Vec3) {
+    this.position.copy(position)
+    this.offset.set(0, 0, 0)
+    this.initialized = true
+  }
 
   update(position: Vec3, held: boolean, elapsed: number, maxDistance: number) {
     if (held && this.initialized) this.offset.copy(this.position).sub(position).clampLength(0, maxDistance)

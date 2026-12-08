@@ -40,7 +40,7 @@ export type CombatEvent =
   | { type: 'melee'; from: Vec3; to: Vec3; source: string; heavy: boolean; actionId?: number }
   | { type: 'hit'; point: Vec3; headshot: boolean; killed: boolean; amount: number; target: string; targetRevision?: number;
       melee?: boolean; heavy?: boolean; flightId?: string; delivery?: Damage['delivery']; titan?: boolean;
-      direction?: Vec3; strength?: number }
+      direction?: Vec3; strength?: number; contact?: { source: Vec3; target: Vec3 } }
   | { type: 'parry'; point: Vec3; source: string; attacker: string; attackerRevision?: number; heavy: boolean; direction: Vec3 }
   | { type: 'action'; action: 'leap' | 'strike' | 'seismic' | 'charge' | 'slam' | 'overdrive';
       phase: 'windup' | 'active'; point: Vec3; direction?: Vec3; actionId?: number }

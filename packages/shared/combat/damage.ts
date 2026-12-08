@@ -21,8 +21,14 @@ export function applyDamage(world: CombatWorld, damage: Damage) {
   const source = entities.get(damage.source, operatorMotor)
   const practiceSource = entities.get(damage.source, practiceMotor)
   const victim = entities.get(damage.target, operatorMotor)
+  const practiceVictim = entities.get(damage.target, practiceMotor)
   const attacker = entities.get(damage.source, hurtbox)?.target
   const point = damage.point ?? strikeOrigin(target)
+  const sourcePosition = source?.movement.position ?? practiceSource?.position
+  const targetPosition = victim?.movement.position ?? practiceVictim?.position
+  const contact = (damage.delivery === 'melee' || damage.delivery === 'ability') && sourcePosition && targetPosition
+    ? { source: { ...sourcePosition }, target: { ...targetPosition } }
+    : undefined
   const amount = damageVitals(vitals, damage.amount, tick)
   if (!amount) return
   gainDamageEnergy(world, damage, amount, vitals.max)
@@ -37,6 +43,7 @@ export function applyDamage(world: CombatWorld, damage: Damage) {
       ...(titan && { titan: true }),
       ...((titan || damage.delivery === 'ability') && { strength: damage.amount }),
       ...(damage.delivery === 'melee' && { melee: true, heavy: damage.heavy }),
+      ...(contact && { contact }),
       ...(damage.flightId && { flightId: damage.flightId }),
     } })
     if (source && killed && hit.scoresKill !== false) source.life.kills++
