@@ -7,7 +7,7 @@ export const ffaRules = {
   duration: 240, countdown: 3, transition: 5, bossDuration: 180, bossRespawnDuration: 120, bossMode: 'elimination' as BossMode, resultDuration: 8,
   bossHealthFloor: 600, bossHealthPerPilot: 450, respawn: 8, bossRespawn: 3,
   pickupRadius: 1.35, lootLifetime: 24,
-  baseHealth: 100, chipHealth: 10, chipCap: 15,
+  baseHealth: 100, chipCap: 15,
   startingCredits: 100, killCredits: 50, deathCredits: 25,
   streakCredits: 10, streakCap: 50, bountyThreshold: 3, bountyCredits: 20, bountyCap: 100,
   supplyInterval: 12, supplyLimit: 3, supplyHealth: 60, supplyDescent: 2.5, supplyHeight: 13,

@@ -1,3 +1,5 @@
+import { isHardware, isFirmware } from '../../content/combat/modifications'
+import type { Modification, Socket } from '../combat/modifications'
 import { isEquipment, type EquipmentId } from '../../content/combat/equipment'
 import type { FractureState } from '../combat/fracture'
 import type { PilotViewState } from '../combat/presentation'
@@ -113,15 +115,29 @@ export function idleInput(aim: Pick<AimInput, 'yaw' | 'pitch' | 'shoulder'>, rev
     yaw: aim.yaw, pitch: aim.pitch, shoulder: aim.shoulder, revision }
 }
 
-export interface ShopRequest { id: number; revision: number; equipment: EquipmentId }
+export type ShopItem = { kind?: 'card'; equipment: EquipmentId } | (Modification & {
+  socket: Socket
+  incumbent: string | null
+  price: number
+})
+export type ShopRequest = { id: number; revision: number } & ShopItem
 export type ShopFailure = 'invalid' | 'closed' | 'stale' | 'late' | 'funds' | 'timeout' | 'disconnected'
-export type ShopReply = { id: number; revision: number } & ({ ok: true } | { ok: false; reason: ShopFailure })
+export type ShopReply = { id: number; revision: number } & (
+  { ok: true; installed?: Modification & { socket: Socket } } | { ok: false; reason: ShopFailure }
+)
 
 export function validateShop(value: unknown): ShopRequest | undefined {
-  if (!record(value)) return
-  const { id, revision, equipment } = value
-  if (!integer(id) || id < 1 || !integer(revision) || revision < 0 || !isEquipment(equipment)) return
-  return { id, revision, equipment }
+  const receipt = shopReceipt(value)
+  if (!receipt || !record(value)) return
+  const { kind, equipment, modification, socket, incumbent, price } = value
+  if (kind === 'card' || kind === undefined) {
+    if (isEquipment(equipment)) return { ...receipt, kind, equipment }
+    return
+  }
+  if ((socket !== 0 && socket !== 1) || (incumbent !== null && typeof incumbent !== 'string') || !integer(price)) return
+  const order = { ...receipt, socket, incumbent, price } as const
+  if (kind === 'hardware' && isHardware(modification)) return { ...order, kind, modification }
+  if (kind === 'firmware' && isFirmware(modification)) return { ...order, kind, modification }
 }
 
 export function shopReceipt(value: unknown) {

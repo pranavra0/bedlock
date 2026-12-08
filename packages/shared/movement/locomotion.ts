@@ -130,6 +130,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     }
   }
 
+  let landingSpeed: number | undefined
   if (diving) {
     if (!motor.grounded) advancePlunge(motor, options?.plungeAffected ? externalImpulse : undefined)
   } else {
@@ -142,7 +143,9 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     if (!motor.grounded) motor.velocity = plus(motor.velocity, vec(0, -motor.tuning.gravity * TICK))
     capSpeed(motor, tuning.maxSpeed)
     const travel = scale(motor.velocity, TICK)
+    const downSpeed = -motor.velocity.y
     slideAgainstTerrain(motor, lunge ? plus(travel, lunge) : travel, motor.grounded, motor.grounded || motor.velocity.y <= 0, rebound)
+    if (motor.grounded) landingSpeed = downSpeed
     capSpeed(motor, tuning.maxSpeed)
   }
   motor.sliding = canSlide && !rocket.boosting && shouldSlide(motor)
@@ -156,6 +159,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
   }
   motor.acceleration = scale(minus(motor.velocity, before), 1 / TICK)
   motor.mode = rocket.plunge > 0 ? 'Plunge' : rocket.boosting ? 'Boost' : motor.grounded ? groundMode(motor) : motor.airMode
+  return diving && motor.plunged ? motor.plungeImpactSpeed : landingSpeed
 }
 
 function capSpeed(motor: MovementMotor, cap: number) {

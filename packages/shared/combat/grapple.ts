@@ -73,6 +73,7 @@ export function releaseGrapple(entity: Pilot, deliberate = false) {
   entity.world.entities.remove(entity.id, tether)
   if (deliberate && !entity.movement.grounded && hasFirmware(entity, 'slipstream')) {
     entity.build.slipstreamUntil = entity.world.tick + firmware.slipstream.durationTicks
+    emitCombat(entity, { type: 'firmware', perk: 'slipstream' })
   }
   emitCombat(entity, { type: 'ability', ability: grapple.cue, source: entity.id, cue: 'release', point: chestPoint(entity.movement), to: grapple.point })
 }

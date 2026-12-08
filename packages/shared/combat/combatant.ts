@@ -14,7 +14,7 @@ import { type PilotCombatState, enqueueCard, freshArsenal, weaponCard } from './
 import { type GuardState, type RecoveryState, clearPursuit, dashState, freshGuard, freshRecovery } from './recovery'
 import { type AbilityState, freshAbilities } from './abilities'
 import { installTitanActions, restoreActions } from './operator-actions'
-import { applyPilotBuild, freshBuild, type PilotBuild } from './modifications'
+import { applyPilotBuild, clearFirmwareState, freshBuild, type PilotBuild } from './modifications'
 import { starterEquipment } from '../../content/combat/equipment'
 import { cancelStrike } from './practice-targets'
 
@@ -122,8 +122,7 @@ export function respawnRemaining(entity: Pilot) { return seconds(entity.vitals.r
 
 export function clearAbilityEffects(entity: Pilot) {
   clearSpatial(entity.world, entity.id)
-  delete entity.build.slipstreamUntil
-  delete entity.build.overclockArmed
+  clearFirmwareState(entity.build)
   clearEffects(entity)
   const grapple = entity.world.entities.get(entity.id, grappleControl)
   if (grapple) grapple.readyAt = 0
@@ -206,6 +205,7 @@ export function interruptSword(entity: Pilot) {
 
 export function respawn(entity: Pilot) {
   entity.life.revision++
+  applyPilotBuild(entity)
   resetVitals(entity.vitals)
   const site = entity.world.policy.respawn(entity.id)
   resetMovement(entity.movement, site?.spawn ?? entity.spawn.position)

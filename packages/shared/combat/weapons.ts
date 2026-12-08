@@ -201,7 +201,12 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput, arsenal: P
   else if (card) consumeCard(arsenal, card)
 
   function startReload() {
-    slot.reloadAt = now + ticks(weapon.reload)
+    const accelerated = card && entity.build.overclockArmed && hasFirmware(entity, 'overclock')
+    slot.reloadAt = now + ticks(weapon.reload * (accelerated ? firmware.overclock.reloadScale : 1))
+    if (accelerated) {
+      delete entity.build.overclockArmed
+      emitCombat(entity, { type: 'firmware', perk: 'overclock', armed: false })
+    }
     emitCombat(entity, { type: 'reload', phase: 'start', point })
   }
 }
@@ -310,6 +315,7 @@ export function resolveMelee({ entity, swing, origin, contacts, physical }: NonN
     if (world.entities.get(id, flight)) {
       const boost = hasFirmware(entity, 'resonance') ? firmware.resonance.speedScale : 1
       if (!deflectFlight(world, id, entity.id, swing.direction, boost)) continue
+      if (boost !== 1) emitCombat(entity, { type: 'firmware', perk: 'resonance' })
     } else {
       impulseBody(world, id, { vector: scale(swing.direction, swordDeflection.propImpulse),
         strong: false, cause: { kind: 'actor', source: entity.id } })

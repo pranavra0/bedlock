@@ -17,7 +17,7 @@ import { isDead, clamp } from '../../packages/shared/combat/rules'
 import { pilotView } from '../../packages/shared/combat/presentation'
 import { clearBufferedInput, type Pilot } from '../../packages/shared/combat/combatant'
 import { groundPosition, stageSurface } from '../../packages/shared/physics/stage'
-import { practiceEasyCastTargets, resetRange as resetPractice, setPracticeCards, setPracticeGrappleCooldown } from '../../packages/shared/combat/practice'
+import { practiceEasyCastTargets, refillPracticeVitals, resetRange as resetPractice, setPracticeBuild, setPracticeCards, setPracticeGrappleCooldown } from '../../packages/shared/combat/practice'
 import { solveCast } from '../../packages/shared/combat/casting'
 import { solveGrapple } from '../../packages/shared/combat/grapple'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
@@ -54,7 +54,7 @@ import { PilotView } from './pilot-view'
 import { RagdollWorld } from './character/ragdoll-world'
 import { OpponentViews } from './opponent-view'
 import { knockdownCandidate, MatchConnection, type EventPhase, type PresentedMatch } from './connection'
-import { botTable, cardChoices, DeathShop, element, Hud, showDeathStatus, text } from './ui'
+import { botTable, cardChoices, DeathShop, element, Hud, practiceBuildControls, showDeathStatus, showPauseBuild, text } from './ui'
 import { persistControls } from './developer-ui'
 import { Menu } from './menu'
 import { createMenuCamera } from './menu-scene'
@@ -489,6 +489,8 @@ async function start() {
     practiceBattle.disabled = online || joiningRoom
     element('experimental-settings').hidden = online
     element('practice-settings').hidden = !practice
+    element('practice-build').hidden = !practice
+    showPauseBuild(next, Boolean(connection || practice))
     element('dev-restart').hidden = online
     text(element('dev-restart'), practice ? 'Restart practice' : connection ? 'Restart match' : 'Start solo')
     text(leave, online ? 'Leave' : 'Return to menu')
@@ -545,8 +547,10 @@ async function start() {
 
   function receive(snapshot: PresentedMatch, snapped: boolean, correctedFlights: readonly string[]) {
     arcShots.reconcile(correctedFlights)
-    if (snapped) previous.copy(arena.movement.position)
-    else previous.add(arena.movement.position).sub(current)
+    if (snapped) {
+      previous.copy(arena.movement.position)
+      showPauseBuild(arena, true)
+    } else previous.add(arena.movement.position).sub(current)
     current.copy(arena.movement.position)
     const state = snapshot.ffa
     if (priorStatus !== state.status && (state.status === 'transition' || state.status === 'boss')) {
@@ -687,6 +691,17 @@ async function start() {
     const { side, bots } = selectedTitanSetup()
     enterPracticeBattle(side, bots)
     void lock()
+  }
+  practiceBuildControls(build => {
+    if (!practice) return
+    setPracticeBuild(range, build)
+    showPauseBuild(range, true)
+    hud.update()
+  })
+  element('refill-practice-vitals').onclick = () => {
+    if (!practice) return
+    refillPracticeVitals(range)
+    hud.update()
   }
   element('refill-practice-cards').onclick = () => { applyPracticeCards(); if (practice) hud.update() }
   practiceCooldowns.onchange = () => {
@@ -870,6 +885,7 @@ async function start() {
     updateSettings()
     devPreferences.reset()
     practicePreferences.reset()
+    if (practice) element<HTMLButtonElement>('reset-build').click()
   }
 
   const resize = () => {

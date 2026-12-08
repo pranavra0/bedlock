@@ -59,8 +59,8 @@ export function restorePilot(entity: Pilot, snapshot: ArenaState) {
   entity.world.tick = tick
   setRole(entity, role)
   entity.build = build ?? freshBuild()
-  applyPilotBuild(entity)
   Object.assign(entity.vitals, vitals)
+  applyPilotBuild(entity)
   const control = entity.world.entities.get(entity.id, grappleControl)
   const { readyAt: legacyCooldowns, slots: _legacySlots, ...abilityState } = abilities as typeof abilities & { readyAt?: { grapple?: number }; slots?: unknown }
   if (control) control.readyAt = grapple?.readyAt ?? legacyCooldowns?.grapple ?? 0

@@ -33,6 +33,7 @@ import {
   type InputCommand,
   type OperatorState,
   type MatchSnapshot,
+  type ShopItem,
   type ShopReply,
   type ShopFailure,
 } from '../../packages/shared/match/protocol'
@@ -48,6 +49,7 @@ export interface DeathStoreState {
   closesAt?: number
   credits: number
   nextLife: readonly EquipmentId[]
+  build: MatchSnapshot['self']['build']
 }
 
 interface InterpolationFrame extends Pick<MatchSnapshot, 'tick' | 'operators'> {
@@ -61,6 +63,7 @@ interface Handlers {
   closed(): void
 }
 
+// Firmware effects replay in simulation. Their presentation comes from confirmed events.
 const predictedEvents = new Set<CombatEvent['type']>([
   'shot', 'melee', 'reload', 'boost', 'footstep', 'land', 'telegraph', 'area', 'action', 'dash',
 ])
@@ -95,7 +98,7 @@ export class MatchConnection {
   private sequence = 0
   private shopSequence = 0
   private purchases = new Map<number, { revision: number; finish: (reply: ShopReply) => void }>()
-  private confirmedLife?: Pick<MatchSnapshot['self'], 'life' | 'vitals' | 'role'>
+  private confirmedLife?: Pick<MatchSnapshot['self'], 'life' | 'vitals' | 'role' | 'build'>
   private lastPingAt = -Infinity
   private leaving = false
   private startupTimer?: number
@@ -114,7 +117,7 @@ export class MatchConnection {
     if (this.leaving || !state || snapshot?.ffa.status !== 'live' || state.role !== 'pilot' || !isDead(state.vitals)) return
     const { credits, nextLife, tick } = snapshot
     const roundEndsAt = tick + ticks(snapshot.ffa.remaining)
-    return { revision: state.life.revision, tick, roundEndsAt, closesAt: shopDeadline(state.vitals.respawnAt, roundEndsAt), credits, nextLife }
+    return { revision: state.life.revision, tick, roundEndsAt, closesAt: shopDeadline(state.vitals.respawnAt, roundEndsAt), credits, nextLife, build: state.build }
   }
 
   private constructor(private readonly handlers: Handlers, private readonly room?: Room,
@@ -215,12 +218,12 @@ export class MatchConnection {
     }
   }
 
-  shop(equipment: EquipmentId): Promise<ShopReply> {
+  shop(item: EquipmentId | ShopItem): Promise<ShopReply> {
     const store = this.deathStore
     const revision = store?.revision ?? -1
     const id = ++this.shopSequence
     if (!store || this.leaving) return Promise.resolve({ id, revision, ok: false, reason: 'closed' })
-    const request = { id, revision, equipment }
+    const request = { id, revision, ...(typeof item === 'string' ? { kind: 'card', equipment: item } : item) }
     return new Promise(resolve => {
       const timeout = window.setTimeout(() => this.finishPurchase({ id, revision, ok: false, reason: 'timeout' }), 3000)
       this.purchases.set(id, { revision, finish: reply => {
@@ -314,8 +317,8 @@ export class MatchConnection {
     const previousStore = this.deathStore
     const { tick, operators, ffa, progression, credits, nextLife } = snapshot
     const presentation = this.snapshot = { tick, operators, ffa, progression, credits, nextLife }
-    const { life, vitals, role } = snapshot.self
-    this.confirmedLife = { life, vitals, role }
+    const { life, vitals, role, build } = snapshot.self
+    this.confirmedLife = { life, vitals, role, build }
     for (const reply of snapshot.shop) this.finishPurchase(reply)
     if (previousStore && previousStore.revision !== this.deathStore?.revision) this.cancelPurchases('closed')
     this.receivedAt = this.now()
