@@ -11,6 +11,7 @@ import { emitCombat } from './events'
 import { beginRecovery, dashState, healthImpulseMultiplier } from './recovery'
 import { activeModifiers, cancelActionMotion, sweepingStrike } from './operator-actions'
 import { isDead } from './rules'
+import { endHang } from './air-melee'
 import { sumImpulses } from './spatial'
 
 export function guarding(entity: Pilot) { return !isDead(entity.vitals) && entity.world.tick < entity.defense.guard.until }
@@ -77,6 +78,7 @@ export function receiveImpulses(entity: Pilot, contributions: readonly Submitted
     if (strike) strike.swing = undefined
     entity.world.entities.remove(entity.id, pendingLanding)
     interruptSword(entity)
+    endHang(entity)
     emitCombat(entity, { type: 'launch', point: chestPoint(entity.movement), target: entity.id, direction })
   }
 }

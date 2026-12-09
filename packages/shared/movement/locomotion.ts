@@ -48,7 +48,7 @@ export interface MovementBurst {
 
 export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?: Vec3, thrustScale = 1, steering = 1, externalImpulse?: Vec3,
   options?: { airJump?: { lift: number; push: number }; acceleration?: number; plungeAffected?: boolean;
-    boostBlocked?: boolean; burst?: MovementBurst; lateral?: number }) {
+    boostBlocked?: boolean; burst?: MovementBurst; lateral?: number; gravityScale?: number }) {
   input = validatedInput(input)
   const tuning = motor.tuning.rocket
   const rocket = motor.rocket
@@ -108,7 +108,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     if (!hasWish && !ridingRamp && tuning.aimedFlight) {
       // Boost with no direction hovers: pitch sets the climb, and drag bleeds horizontal speed.
       const climb = tuning.hoverClimb * Math.max(-1, Math.min(1, 0.2 + pitch * 1.2))
-      const needed = (climb - motor.velocity.y) / TICK + (motor.grounded ? 0 : motor.tuning.gravity)
+      const needed = (climb - motor.velocity.y) / TICK + (motor.grounded ? 0 : motor.tuning.gravity * (options?.gravityScale ?? 1))
       const vertical = Math.max(0, Math.min(tuning.acceleration * thrustScale, needed)) * TICK
       const drag = planarSpeed > 1e-6 ? scale(planar, -Math.min(planarSpeed, tuning.hoverDrag * thrustScale * TICK) / planarSpeed) : vec()
       applied = plus(drag, vec(0, vertical))
@@ -155,7 +155,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
       motor.velocity = plus(motor.velocity, scale(burst.direction, burst.speed - opposing * (1 - burst.opposingRetention)))
     }
     if (externalImpulse) impulseMovement(motor, externalImpulse)
-    if (!motor.grounded) motor.velocity = plus(motor.velocity, vec(0, -motor.tuning.gravity * TICK))
+    if (!motor.grounded) motor.velocity = plus(motor.velocity, vec(0, -motor.tuning.gravity * (options?.gravityScale ?? 1) * TICK))
     capSpeed(motor, tuning.maxSpeed)
     const travel = scale(motor.velocity, TICK)
     const downSpeed = -motor.velocity.y

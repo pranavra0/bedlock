@@ -10,6 +10,7 @@ import type { AimInput } from './aim'
 import type { Pilot } from './combatant'
 import { isDead, ticks } from './rules'
 import { guarding, recovering, staggered } from './reaction'
+import { exposed, hanging, knockedDown } from './air-melee'
 import { activeWeapon, chargingMelee } from './weapons'
 import { droneOf, type DronePhase } from './drone'
 import type { Ability } from '../../content/abilities/pilot'
@@ -45,6 +46,10 @@ export interface PilotViewState {
   guarding?: boolean
   recovering?: boolean
   staggered?: boolean
+  /** Air melee reads: held in an exchange, knocked down after a spike, open after a missed parry. */
+  hanging?: boolean
+  knockedDown?: boolean
+  exposed?: boolean
   drone?: DroneView
   landing?: LandingPreview
   warps?: number
@@ -140,6 +145,9 @@ export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'a
     weapon: activeWeapon(arena), role: arena.role,
     ...(droneView(arena) && { drone: droneView(arena) }),
     ...(staggered(arena) && { staggered: true }),
+    ...(arena.role === 'pilot' && hanging(arena) && { hanging: true }),
+    ...(arena.role === 'pilot' && knockedDown(arena) && { knockedDown: true }),
+    ...(arena.role === 'pilot' && exposed(arena) && { exposed: true }),
     ...(actions?.held && { carried: true }),
     ...(actions?.thrown && { thrown: true }),
     guarding: guarding(arena), recovering: recovering(arena),

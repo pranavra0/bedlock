@@ -48,7 +48,8 @@ export type CombatEvent =
   | { type: 'dash'; point: Vec3; direction: Vec3; actionId: number }
   | { type: 'launch'; point: Vec3; target: string; direction: Vec3 }
   | { type: 'hurt'; from: Vec3; amount: number }
-  | { type: 'telegraph'; from: Vec3; source: string; attack: 'rifle' | 'melee' | 'heavy' | 'commit' | 'feint' | 'guard' | 'whiff' }
+  | { type: 'telegraph'; from: Vec3; source: string; attack: 'rifle' | 'melee' | 'heavy' | 'commit' | 'feint' | 'guard' | 'whiff'
+      | 'hang' | 'spike' | 'tech' | 'open' | 'knockdown' }
   | { type: 'impact'; point: Vec3; deflection?: { direction: Vec3; heavy: boolean } }
   | { type: 'respawn' | 'boost' | 'land'; point: Vec3 }
   | { type: 'death'; point: Vec3; mech?: true }

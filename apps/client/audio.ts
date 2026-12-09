@@ -37,6 +37,14 @@ const heavyMeleeTones: readonly Tone[] = [
 const commitTones: readonly Tone[] = [['sine', 1240, 1660, 0.09], ['triangle', 620, 830, 0.12]]
 const guardTones: readonly Tone[] = [['sine', 1880, 1720, 0.22, 0, 0.04], ['triangle', 940, 900, 0.18]]
 const feintTones: readonly Tone[] = [['triangle', 520, 240, 0.12]]
+/** Air melee reads. The tech glint is a clean high ping both players can time against. */
+const airTones: Record<'tech' | 'open' | 'hang' | 'spike' | 'knockdown', readonly Tone[]> = {
+  tech: [['sine', 2480, 2480, 0.07], ['sine', 3720, 3720, 0.05, 0.02]],
+  open: [['square', 330, 196, 0.16, 0, 6], ['triangle', 165, 98, 0.2]],
+  hang: [['sine', 520, 610, 0.18]],
+  spike: [['triangle', 660, 140, 0.18]],
+  knockdown: [['sine', 110, 50, 0.22]],
+}
 /** The dash's body: a quick low thump under the whoosh. */
 const dashTones: readonly Tone[] = [['sine', 150, 55, 0.12]]
 
@@ -386,6 +394,8 @@ export class GameAudio {
           this.sweep(sweeps.guard, point, listener, facing)
         } else if (event.attack === 'feint') this.playTones(feintTones, point, listener, facing, 0.22, 65, 0.004)
         else if (event.attack === 'whiff') this.sweep(sweeps.whiff, point, listener, facing)
+        else if (event.attack in airTones) this.playTones(airTones[event.attack as keyof typeof airTones], point, listener, facing,
+          event.attack === 'tech' ? 0.28 : 0.22, 65, 0.003)
         else this.sweep(sweeps.ready, point, listener, facing)
         break
       case 'impact':

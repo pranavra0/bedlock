@@ -301,6 +301,12 @@ export class CombatView {
         else if (event.attack === 'feint') this.pulse().wave(chest, 1.4, 0x9fdcff, 0.22)
         else if (event.attack === 'guard') this.pulse().wave(chest, 0.9, 0xeef8ff, 0.3)
         else if (event.attack === 'whiff') this.pulse().flash(chest, 0xa9a9b4, 0.22, 0.2)
+        // Air melee: the tech glint is the timing both players learn; open and knockdown mark the punish.
+        else if (event.attack === 'tech') this.pulse().hitStar(chest, 0xe8fbff, 0.9, 0.14)
+        else if (event.attack === 'open') this.pulse().hitStar(chest, 0xff6a4d, 1.1, 0.2)
+        else if (event.attack === 'hang') this.pulse().wave(chest, 1.2, 0xd9f3ff, 0.26)
+        else if (event.attack === 'spike') this.pulse().line(chest, plus(chest, vec(0, -2.4)), 0xffad62, 0.12, 0.2)
+        else if (event.attack === 'knockdown') this.pulse().wave(plus(event.from, vec(0, -1.1)), 1.6, 0xd7b394, 0.32)
         break
       }
       case 'lunge':

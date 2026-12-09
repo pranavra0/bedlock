@@ -68,9 +68,18 @@ The blade has a light tap, a heavy hold and a parry. `swordTuning`, `swordLungeT
 
 - **Blade volume.** `swordVolume` authors the hit volume in front of the chest: reach, edge radius, half width and half height (taller in the air). `collectMelee` samples the relative motion of attacker and target between their start and end poses, so a fast pass cannot skip through. Cover must be clear from the chest to the contact. Flights are tested along their next step.
 - **Lunge.** A light tap never lunges when an enemy will be inside reach by the time the light lands. Otherwise the closest-aligned enemy chest in a 22° camera cone within 8 units (plus 4 while moving forward) is the target, and ties go to the lower ID. The lunge ignites in place, then travels at 27 u/s toward a led target point, turning toward it for its guided portion, and stops 1.6 units short. The motor clips it against cover. A lunge that connects with nothing locks the blade and dash for 0.35 s.
-- **Heavy.** Holding the blade prepares a heavy. It telegraphs at `heavyCue` (attack `heavy`), commits at `heavyCommit` (attack `commit`) and strikes at `heavyWindup`. Before the commit, a dash feints: it cancels the heavy, spends the dash and locks the blade for `feintLock`, telegraphing `feint`. After the commit the heavy is locked in and dash and parry are refused. A light hit cancels a heavy still in preparation. A heavy launches along the aim, clamped to a cone around the horizontal. Airborne heavies aimed down stay ordinary strikes.
-- **Parry.** A parry telegraphs `guard`. It drops a heavy hold that has not yet telegraphed, and is refused once the heavy shows; from there only a dash feint cancels. One that catches a swing staggers the attacker for 0.55 s: the blade, gunbot fire and parry are locked, and steering is reduced. One that catches nothing locks only the blade, for 0.45 s.
+- **Heavy.** Holding the blade prepares a heavy. It telegraphs at `heavyCue` (attack `heavy`), commits at `heavyCommit` (attack `commit`) and strikes at `heavyWindup`. Before the commit, a dash feints: it cancels the heavy, spends the dash and locks the blade for `feintLock`, telegraphing `feint`. After the commit the heavy is locked in and dash and parry are refused. A light hit cancels a heavy still in preparation. A heavy launches along the aim, clamped to a cone around the horizontal. A heavy aimed more than `pilotSpike.pitch` below horizontal at an airborne pilot is a spike (see Air melee).
+- **Parry.** A parry telegraphs `guard`. It drops a heavy hold that has not yet telegraphed, and is refused once the heavy shows; from there only a dash feint cancels. One that catches a swing staggers the attacker for 0.8 s: the blade, gunbot fire, parry, dash and jets are locked, and steering is reduced. The attacker's closing speed is cancelled and a share of it comes back as a shove along its own approach, capped so it stays inside punish reach. The defender's next melee hit on it launches, even a light. One that catches nothing leaves the pilot open for 0.6 s (telegraph `open`): blade and dash locked and thrust reduced like a parry. Any melee hit on an open pilot launches. Gunfire still works.
 - **Whiff.** A heavy or lunge that strikes nothing telegraphs `whiff`.
+
+### Air melee
+
+`packages/shared/combat/air-melee.ts` holds the state, all of it in `Defense` so snapshots and replay carry it. Tuning is `pilotHang`, `pilotSpike` and `pilotKnockdown`.
+
+- **Hang.** A melee hit that is not a launch, on an airborne pilot, hangs the victim, and the attacker if it is airborne too (telegraph `hang`). `hangMotion` damps velocity toward a slow drift and scales gravity down; steering, thrust, dash, blade and gunbot keep working. Each hang hit gives back a little fuel. Further lights refresh it at a shrinking duration, up to `cap` per exchange; after the cap a new exchange needs `rest` or a landing. A launch (heavy, spike, punish, blast) or a dash ends it, and landing clears the exchange. Gunfire never refreshes it. Hang is set when melee resolves, so simultaneous contacts stay in initiative order.
+- **Launch.** A heavy, a punish light, or a rocket ends the hang. A punish light on an airborne target also hangs the punisher if it is airborne.
+- **Spike and knockdown.** A spike drives the victim along the aim at `pilotSpike.push` and marks `spikeUntil` (telegraph `spike`). Landing inside it knocks the pilot down (telegraph `knockdown`): no blade, jets, parry or fire, and no movement. After `getUp` a dash stands it early along WASD at the normal fuel cost. Hits don't extend a knockdown. A dash before landing (the tech) clears the spike.
+- **Tech.** A launched pilot telegraphs `tech` on the tick the launch dash opens (`pilotLaunch.dashAfter`).
 
 At the first active tick, the sword samples velocity along its locked lunge direction. The sample maps 4 to 24 units/s of approach to a bonus fraction from zero to one. At full bonus, light gains 25% lunge displacement and 35% outgoing impulse, and heavy gains 40% displacement and 50% impulse. Snapshots carry the fraction in the swing after activation.
 
@@ -88,7 +97,7 @@ Flight (`pilotMovement.rocket`) is continuous thrust that turns sharply at low s
 
 Instantaneous impulses carry a vector, a physical strength flag and either an actor source or an environmental cause. Each flush delivers contributions in submission order and visits bodies in entity ID order. Free bodies add the summed vector divided by mass. Continuous forces, redirects, damage and structural stress each use their separate paths.
 
-An eligible hostile impulse against a living pilot scales by `1 + 0.6 × (1 − health / maxHealth)`. The motor adapter sums the prepared vectors, applies the strong-batch resistance and caps total response at 24 velocity units per tick. An accepted launch cuts steering and propulsion to 18%, and interrupts dash, plunge and sword movement. Steering recovers after 16 ticks at pilot mass and repeated-launch resistance lasts 22 ticks. Walls stop a launched pilot's velocity into them and nothing else: there is no pin, tech or launch rebound. The motor's ordinary wall jump still works near walls.
+An eligible hostile impulse against a living pilot scales by `1 + 0.6 × (1 − health / maxHealth)`. The motor adapter sums the prepared vectors, applies the strong-batch resistance and caps total response at 24 velocity units per tick. An accepted launch cuts steering and propulsion to 18%, and interrupts dash, plunge and sword movement. Steering recovers after 16 ticks at pilot mass and repeated-launch resistance lasts 22 ticks. Walls stop a launched pilot's velocity into them and nothing else: there is no wall pin, wall tech or launch rebound. The motor's ordinary wall jump still works near walls.
 
 A confirmed light sword hit interrupts a surviving pilot's telegraphed heavy windup. The press must be released before another heavy windup.
 
@@ -123,7 +132,7 @@ Bots (`packages/shared/match/bot.ts`) value loot by kind, pick a slot by range a
 
 ## Bots
 
-`packages/shared/match/bot.ts` drives bots through the same commands as players. Each seat gets a style: duelist, skirmisher, aerial or rocketeer. With bot melee off, every bot is a skirmisher. Aim turns at a bounded rate and leads moving targets, and rockets aim at the feet of grounded targets. Bots react only to what a player could see, a heavy's preparation or an incoming lunge, after a seeded delay, by parrying or dashing away. They take openings on stagger and attack locks.
+`packages/shared/match/bot.ts` drives bots through the same commands as players. Each seat gets a style: duelist, skirmisher, aerial or rocketeer. With bot melee off, every bot is a skirmisher. Aim turns at a bounded rate and leads moving targets, and rockets aim at the feet of grounded targets. Bots react only to what a player could see, a heavy's preparation or an incoming lunge, after a seeded delay, by parrying or dashing away. They take openings on stagger, open and knocked-down pilots and attack locks. Each hang, launch and knockdown gets one seeded reflex with a reaction delay: dash out or keep swinging, tech or not, get up early or not.
 
 ## Maps
 
@@ -193,3 +202,8 @@ Before recording, two consecutive runs produced identical checkpoints. An event 
 - Melee, telegraphs from the training target, and the range reset.
 
 The match checkpoints were recorded again after two loot fixes: equipment reserve is converted to rounds, and own drops are held until the pilot steps away. Environment damage also became unarmored in the same pass.
+
+### Air melee trace comparison
+
+The air melee pass left the practice trace unchanged and changed the last four FFA checkpoints. An event probe matched the previous build through tick 303. At tick 304 a bot's parry catches nothing and telegraphs `open`. At 337 another bot's light on it launches as a punish and hangs the punisher, and the launched bot techs after its glint. Two consecutive runs produced identical checkpoints before recording.
+

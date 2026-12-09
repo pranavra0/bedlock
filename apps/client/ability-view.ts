@@ -21,7 +21,7 @@ const forward = vec(0, 0, 1)
 const contactAxes = [up, down, vec(1), vec(-1), forward, vec(0, 0, -1)]
 const ballSpinAxis = new Vector3(0.92, 0.3, -0.25).normalize()
 const color = {
-  guard: 0xa7dbec, recovery: 0xf6c7a1,
+  guard: 0xa7dbec, recovery: 0xf6c7a1, hang: 0xd9f3ff, exposed: 0xff6a4d, stagger: 0x8c7f86,
   dust: 0xd7b394, ink: 0x60453e, hot: 0xffe5b5,
 }
 const inkBudget = { low: 72, medium: 112, high: 160 }
@@ -92,6 +92,7 @@ export class AbilityView {
     for (const field of actor.fields) this.drawWell(field, field.until - tick)
     if (actor.recovering && length(actor.velocity) > 5) this.drawTrail(actor)
     if (actor.guarding) this.drawGuard(actor)
+    if (actor.health > 0) this.drawAirReads(actor)
     if (actor.landing?.point) this.drawLanding(arena, actor.landing)
     if (actor.plunging && actor.health > 0) this.drawMeteor(actor)
     if (actor.drone && actor.drone.phase !== 'docked' && actor.health > 0) this.drawDrone(actor.drone)
@@ -180,6 +181,32 @@ export class AbilityView {
     this.add({ shape: abilityInk.orbit, point, axis: up, width: .83, height: .83, color: color.guard, opacity: .75 }, true)
     this.add({ shape: abilityInk.mirror, point, axis: up, width: .77, height: actor.height * .64,
       color: color.guard, opacity: .56, plane: effectPlane.billboard, phase: 2.4 })
+  }
+
+  /**
+   * Air melee reads. A hanging pilot sits in a slow, pale ring. An open pilot wears a hot crack across the chest.
+   * A staggered pilot's jets sputter out as a gray smudge at the back. A knocked-down pilot leaves a dust mark.
+   */
+  private drawAirReads(actor: PilotViewState) {
+    const chest = plus(actor.position, vec(0, actor.height * .55))
+    if (actor.hanging) {
+      this.add({ shape: abilityInk.orbit, point: chest, axis: up, width: 1.15, height: 1.15, color: color.hang,
+        opacity: .38 + Math.sin(this.clock * 3) * .06, phase: this.clock * .4 }, true)
+    }
+    if (actor.exposed) {
+      const pulse = .7 + Math.sin(this.clock * 18) * .3
+      this.add({ shape: abilityInk.scar, point: chest, axis: up, width: .62, height: .62, color: color.exposed,
+        opacity: .85 * pulse, plane: effectPlane.billboard }, true)
+    }
+    if (actor.staggered) {
+      this.add({ shape: abilityInk.pressure, point: plus(actor.position, vec(0, actor.height * .45)), axis: down,
+        width: .42, height: .7, color: color.stagger, opacity: .5 + Math.sin(this.clock * 23) * .2,
+        plane: effectPlane.billboard }, true)
+    }
+    if (actor.knockedDown) {
+      this.add({ shape: abilityInk.ripple, point: plus(actor.position, vec(0, .04)), axis: up, width: 1.3, height: 1.3,
+        color: color.dust, opacity: .55 }, true)
+    }
   }
 
   private drawTrail(actor: PilotViewState) {

@@ -72,7 +72,7 @@ Separate the properties of movement: maximum speed, acceleration, lateral turnin
 
 ### Action commitments
 
-Normal flight and hip-fire should allow full movement freedom. ADS may modestly reduce lateral thrust redirection to trade precision for maneuverability; avoid a blunt speed cap. Light strikes should retain momentum. Lunges commit to an approach. Heavy attacks and parries should temporarily limit acceleration, sharp redirection, and dash access, but retain existing velocity and useful aerial control. Do not arbitrarily freeze a character in midair.
+Normal flight and hip-fire should allow full movement freedom. ADS may modestly reduce lateral thrust redirection to trade precision for maneuverability; avoid a blunt speed cap. Light strikes should retain momentum. Lunges commit to an approach. Heavy attacks and parries should temporarily limit acceleration, sharp redirection, and dash access, but retain existing velocity and useful aerial control. Air melee hang (see `docs/air-melee-spec.md`) slows both pilots after an airborne hit but never takes control away.
 
 Use a single clear set of action constraints shared by movement and combat. Avoid independent competing locks. A player should know whether a dash or boost is unavailable from their action state.
 
@@ -132,7 +132,7 @@ Heavy strikes are the main committed offensive tool. They should have a clear an
 
 Make the heavy warning occur early enough to be recognized during fast fights, using both animation and sound. A total windup around 0.45–0.50s with a warning beginning around 0.08–0.12s is an initial direction. The early preparation and irreversible commitment cues must remain distinguishable. A light hit may interrupt a vulnerable windup; once committed, a heavy should not be invalidated by arbitrary light damage unless the existing combat rule explicitly intends it. Choose one consistent rule and make it legible.
 
-Heavy attacks should launch opponents in an aim-influenced direction using the existing directional launch mechanics. Upward launches enable air pursuit, lateral launches establish space, and downward-biased launches can drive aerial opponents toward the ground within a reasonable direction clamp. Use momentum to enhance displacement, visual weight, or reach more than raw damage. Do not create a runaway damage multiplier for already-fast players.
+Heavy attacks should launch opponents in an aim-influenced direction using the existing directional launch mechanics. Upward launches enable air pursuit and lateral launches establish space. A heavy aimed steeply down at an airborne opponent is a spike (see `docs/air-melee-spec.md`). Use momentum to enhance displacement, visual weight, or reach more than raw damage. Do not create a runaway damage multiplier for already-fast players.
 
 Allow successful contacts to flow into follow-up gunfire and controlled pursuit sooner than a missed heavy. A whiff should create a tangible opening, not an unnecessarily long immobilization. No unrestricted animation-cancel meta.
 
@@ -183,7 +183,7 @@ The pilot does not hold the gun; use that fact. Adopt selective concurrency with
 | Heavy misses | Briefly suspended through whiff recovery |
 | Active parry | Suspended |
 | Parry succeeds | Prompt follow-up permitted after short success recovery |
-| Parry whiffs | Resume after active parry, while blade lock may persist |
+| Parry whiffs | Resume after active parry; the pilot is open (blade and dash locked) |
 | Staggered | Temporarily suspended by the existing attack lock |
 | Drone deployed / unavailable | Existing drone availability rules still apply |
 
@@ -228,7 +228,7 @@ Treat movement forces consistently across sword, rockets, dashes and other abili
 - Preserve existing velocity unless a clearly defined action redirects it. Do not replace momentum with scripted stationary poses.
 - Heavy sword and rocket impacts should create an advantage by changing trajectory, not by imposing long periods of total input loss.
 - After a meaningful launch, restore control quickly enough that the defender can influence the resulting trajectory. Consider fuel-consuming dash recovery once the initial hit reaction has elapsed; this should be a deliberate tradeoff, not an instant unconditional cancel of every launch.
-- Build on existing launch resistance, impulse budget, and reduced repeated impulses. Repeated launches within a short period should have diminishing disruptive effects, while legitimate damage can still apply. No infinite stagger loops or automatic extended aerial juggles.
+- Build on existing launch resistance, impulse budget, and reduced repeated impulses. Repeated launches within a short period should have diminishing disruptive effects, while legitimate damage can still apply. No infinite stagger loops. Air exchanges are bounded by the hang cap, and a launched pilot can always tech.
 - Preserve self-impulse use cases and existing ability/Titan interactions. Do not globally alter every body or projectile to solve a pilot-specific problem.
 
 The goal is an advantage that can be exploited, not a guaranteed combo: heavy launch → shotgun or rocket follow-up → defender redirects, dashes, or lands. A skilled defender should sometimes convert their trajectory into a counterattack.

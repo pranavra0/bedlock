@@ -83,6 +83,11 @@ export interface Defense {
   staggerUntil?: number
   /** After a successful parry, the defender's strike on this target is guaranteed until the stagger ends. */
   punish?: { target: string; until: number }
+  /** Air melee exchange. See `air-melee.ts`. */
+  hang?: import('./air-melee').HangState
+  /** A spiked pilot that lands before this tick is knocked down. */
+  spikeUntil?: number
+  knockdown?: import('./air-melee').KnockdownState
 }
 
 export interface Pilot {

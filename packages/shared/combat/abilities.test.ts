@@ -321,7 +321,7 @@ it('lets a light strike beat a parry and locks only the blade after the whiff', 
   expect(shots()).toHaveLength(0)
   step({ guard: { combat: { fire: true } } }, ticks(parryTuning.active) - ticks(swordTuning.lightWindup))
   expect(shots().length).toBeGreaterThan(0)
-  expect(defender.swordControl.meleeAt).toBeGreaterThan(defender.world.tick + ticks(parryTuning.whiffBlade) - 2)
+  expect(defender.swordControl.meleeAt).toBeGreaterThan(defender.world.tick + ticks(parryTuning.open) - 2)
   step({ guard: { combat: { meleePressed: true } } })
   expect(defender.swordControl.swordSwing).toBeUndefined()
 })

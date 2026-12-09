@@ -1,0 +1,186 @@
+import RAPIER from '@dimforge/rapier3d-compat'
+import { afterEach, beforeAll, expect, it } from 'vitest'
+import { disposeCombatWorld, createCombatWorld, spawnPilot, stepCombat } from './world'
+import { operatorMotor } from './components'
+import type { ArenaInput } from './combat-input'
+import type { Pilot } from './combatant'
+import { recovering } from './reaction'
+import { restorePilot, snapshotPilot } from './combat-snapshot'
+import { ticks } from './rules'
+import { length, vec, type Vec3 } from '../movement/math'
+import type { StageBox } from '../physics/stage'
+import { swordTuning } from '../../content/weapons/pilot'
+import { parryTuning, pilotHang } from '../../content/combat/pilot'
+import { exposed, hanging, knockedDown, spiked, techOpensAt } from './air-melee'
+
+const arenas: Pilot[] = []
+const floor: StageBox = { center: vec(0, -0.5), size: vec(150, 1, 150), tone: 'floor' }
+const idle: ArenaInput = {
+  movement: { wish: vec(), facing: vec(0, 0, -1), jump: false, crouch: false },
+  combat: { fire: false, melee: false, meleePressed: false },
+  aim: { yaw: 0, pitch: 0, shoulder: 1, ads: false },
+}
+type Controls = { [K in keyof ArenaInput]?: Partial<ArenaInput[K]> }
+
+beforeAll(async () => { await RAPIER.init() })
+afterEach(() => { for (const arena of arenas.splice(0)) disposeCombatWorld(arena.world) })
+
+function stage() {
+  const world = createCombatWorld([floor], { authoritative: true })
+  const make = (id: string, position: Vec3, yaw = 0) => {
+    const arena = spawnPilot(world, { ...position, y: position.y + 0.018 }, { id, spawnYaw: yaw, seed: 1 })
+    if (world.entities.query(operatorMotor).length === 1) arenas.push(arena)
+    return arena
+  }
+  const step = (controls: Record<string, Controls> = {}, count = 1) => {
+    for (let index = 0; index < count; index++) {
+      const turns = [...world.entities.values(operatorMotor)].map(pilot => {
+        const input = controls[pilot.id]
+        return { pilot, input: {
+          aim: { ...idle.aim, yaw: pilot.spawn.yaw, ...input?.aim },
+          movement: { ...idle.movement, ...input?.movement },
+          combat: { ...idle.combat, ...input?.combat },
+        } }
+      })
+      stepCombat(world, turns, true, false)
+    }
+  }
+  return { world, make, step, events: () => world.events.map(({ event }) => event) }
+}
+
+const tap = { combat: { meleePressed: true } }
+const down = { pitch: -1.1 }
+
+/** An airborne heavy aimed down from just above the victim. Returns once the spike has landed its impulse. */
+function spikeFrom(height: number) {
+  const scene = stage()
+  const attacker = scene.make('attacker', vec(0, height, 0))
+  const victim = scene.make('victim', vec(0, height, -2.2), Math.PI)
+  scene.step({ attacker: { combat: { melee: true, meleePressed: true }, aim: down } })
+  scene.step({ attacker: { combat: { melee: true }, aim: down } }, ticks(swordTuning.heavyWindup))
+  expect(spiked(victim)).toBe(true)
+  return { ...scene, attacker, victim }
+}
+
+it('hangs both airborne pilots on a light hit and leaves a third pilot alone', () => {
+  const { make, step } = stage()
+  const attacker = make('attacker', vec(0, 30, 0))
+  const target = make('target', vec(0, 30, -2), Math.PI)
+  const bystander = make('bystander', vec(12, 30, 0))
+  step({ attacker: tap }, 1)
+  step({}, ticks(swordTuning.lightWindup) + 1)
+  expect(target.vitals.value).toBe(100 - swordTuning.damage)
+  expect(hanging(target)).toBe(true)
+  expect(hanging(attacker)).toBe(true)
+  expect(hanging(bystander)).toBe(false)
+  step({}, 16)
+  // The exchange holds: both drift slowly while the bystander keeps falling.
+  const speed = (pilot: Pilot) => length(pilot.movement.velocity)
+  expect(speed(target)).toBeLessThan(speed(bystander) - 1.5)
+  expect(speed(attacker)).toBeLessThan(speed(bystander) - 1.5)
+})
+
+it('ends the exchange at the hang cap however many lights land', () => {
+  const { make, step } = stage()
+  make('attacker', vec(0, 40, 0))
+  const target = make('target', vec(0, 40, -2), Math.PI)
+  let hits = 0
+  for (let index = 0; index < ticks(pilotHang.cap) + 30; index++) {
+    const before = target.vitals.value
+    step({ attacker: tap })
+    if (target.vitals.value < before) hits++
+    if (target.vitals.value < 30) target.vitals.value = 100
+  }
+  expect(hits).toBeGreaterThan(2)
+  const hang = target.defense.hang!
+  expect(hang.refreshes).toBeGreaterThan(0)
+  expect(hang.until - hang.start).toBeLessThanOrEqual(ticks(pilotHang.cap))
+  expect(hanging(target)).toBe(false)
+})
+
+it('knocks a spiked pilot down on landing, and an early dash stands it up', () => {
+  const { victim, step, events } = spikeFrom(6)
+  for (let index = 0; index < 60 && !knockedDown(victim); index++) step()
+  expect(events()).toContainEqual(expect.objectContaining({ type: 'telegraph', source: 'victim', attack: 'knockdown' }))
+  expect(knockedDown(victim)).toBe(true)
+  // Too early to get up: the dash is refused.
+  const at = { ...victim.movement.position }
+  const wish = { movement: { wish: vec(1, 0, 0) }, combat: { dashPressed: true } }
+  if (victim.world.tick < victim.defense.knockdown!.getUpAt) {
+    step({ victim: wish })
+    expect(knockedDown(victim)).toBe(true)
+  }
+  step({}, Math.max(0, victim.defense.knockdown!.getUpAt - victim.world.tick))
+  step({ victim: wish })
+  expect(knockedDown(victim)).toBe(false)
+  step({}, 6)
+  expect(victim.movement.position.x).toBeGreaterThan(at.x + 1)
+})
+
+it('lets a tech before landing avoid the knockdown', () => {
+  const { victim, step, events } = spikeFrom(14)
+  step({}, Math.max(0, techOpensAt(victim) - victim.world.tick))
+  expect(events()).toContainEqual(expect.objectContaining({ type: 'telegraph', source: 'victim', attack: 'tech' }))
+  expect(victim.movement.grounded).toBe(false)
+  step({ victim: { movement: { wish: vec(1, 0, 0) }, combat: { dashPressed: true } } })
+  expect(spiked(victim)).toBe(false)
+  step({}, 120)
+  expect(victim.movement.grounded).toBe(true)
+  expect(knockedDown(victim)).toBe(false)
+})
+
+it('cuts a parried attacker\'s jets and launches it with a light punish', () => {
+  const { make, step } = stage()
+  const attacker = make('attacker', vec())
+  make('defender', vec(0, 0, -6), Math.PI)
+  step({ attacker: tap })
+  step({}, attacker.swordControl.swordSwing!.start - attacker.world.tick - 1)
+  step({ defender: { combat: { parryPressed: true } } })
+  expect(attacker.defense.staggerUntil).toBeGreaterThan(attacker.world.tick)
+  step({ attacker: { movement: { boost: true, boostPressed: true } } }, 3)
+  expect(attacker.movement.rocket.boosting).toBe(false)
+  step({}, ticks(parryTuning.successRecovery))
+  step({ defender: tap })
+  step({}, ticks(swordTuning.lightWindup) + 1)
+  expect(attacker.vitals.value).toBe(100 - swordTuning.damage)
+  expect(recovering(attacker)).toBe(true)
+})
+
+it('leaves a missed parry open, and a light on an open pilot launches', () => {
+  const { make, step, events } = stage()
+  make('attacker', vec())
+  const defender = make('defender', vec(0, 0, -2.4), Math.PI)
+  step({ defender: { combat: { parryPressed: true } } })
+  step({}, ticks(parryTuning.active))
+  expect(exposed(defender)).toBe(true)
+  expect(events()).toContainEqual(expect.objectContaining({ type: 'telegraph', source: 'defender', attack: 'open' }))
+  step({ attacker: tap })
+  step({}, ticks(swordTuning.lightWindup) + 1)
+  expect(defender.vitals.value).toBe(100 - swordTuning.damage)
+  expect(recovering(defender)).toBe(true)
+})
+
+it('replays hang, spike and knockdown from snapshots', () => {
+  const replay = (pilot: Pilot, step: (controls?: Record<string, Controls>, count?: number) => void, count: number) => {
+    const saved = snapshotPilot(pilot)
+    step({}, count)
+    const expected = { position: { ...pilot.movement.position }, defense: structuredClone(pilot.defense) }
+    restorePilot(pilot, saved)
+    step({}, count)
+    expect(pilot.movement.position).toEqual(expected.position)
+    expect(pilot.defense).toEqual(expected.defense)
+  }
+  const hang = stage()
+  const attacker = hang.make('attacker', vec(0, 30, 0))
+  const target = hang.make('target', vec(0, 30, -2), Math.PI)
+  hang.step({ attacker: tap })
+  hang.step({}, ticks(swordTuning.lightWindup) + 1)
+  expect(hanging(target)).toBe(true)
+  replay(target, hang.step, 12)
+  expect(attacker.defense.hang).toBeDefined()
+
+  const { victim, step } = spikeFrom(6)
+  replay(victim, step, 30)
+  expect(knockedDown(victim) || victim.defense.knockdown === undefined).toBe(true)
+  expect(victim.movement.grounded).toBe(true)
+})

@@ -14,7 +14,7 @@ import { applyDamage } from './damage'
 import { swordMomentum, swordTuning, swordVolume, pilotWeapons, swordLungeTuning, heavyLaunch, weaponSwitchSeconds, type LauncherProjectileModel, type PilotWeapon } from '../../content/weapons/pilot'
 import { actionPolicy, attacksBlocked, heavyPhase } from './action-policy'
 import { guidanceTarget, hurtbox } from './components'
-import { parryTuning, pilotAttackMovement, swordDeflection } from '../../content/combat/pilot'
+import { parryTuning, pilotAttackMovement, pilotSpike, swordDeflection } from '../../content/combat/pilot'
 import { activeSlot, activeWeapon as armedWeapon, dropSelected, droneMuzzle, unlimitedReserve } from './pilot'
 import { commandDrone, droneOf } from './drone'
 import { pierceDamage, piercePush } from './projectiles'
@@ -27,6 +27,7 @@ import { impulseBody, swordResponse } from './spatial'
 import { body, contactSphere, lifetime, motion, sphere, transform } from './components'
 import { flight } from './flight-components'
 import { compareEntities } from '../ecs/world'
+import { endHang, enterHang, knockedDown, punishes, spike } from './air-melee'
 import type { Dummy } from './practice-targets'
 
 
@@ -69,14 +70,14 @@ export function weaponSpread(entity: Pilot) {
 export function prepareParry(entity: Pilot) {
   const now = entity.world.tick
   // A heavy that shows its preparation can only be cancelled by a dash feint, never by a free parry.
-  if (now < Math.max(entity.defense.guard.readyAt, entity.defense.attackLockUntil) || showingHeavyWindup(entity)
+  if (now < Math.max(entity.defense.guard.readyAt, entity.defense.attackLockUntil) || knockedDown(entity) || showingHeavyWindup(entity)
     || entity.swordControl.swordSwing || dashOf(entity)
     || entity.movement.rocket.plunge > 0) return
   entity.swordControl.meleeSince = entity.swordControl.meleeBufferedUntil = entity.weaponControl.fireBufferedUntil = 0
   const until = now + ticks(parryTuning.active)
   entity.defense.guard = { until, readyAt: now + ticks(parryTuning.cooldown), attackAt: until, successTick: -1 }
-  // A whiffed parry locks the blade only. Success clears the lock for the punish.
-  entity.swordControl.meleeAt = Math.max(entity.swordControl.meleeAt, until + ticks(parryTuning.whiffBlade))
+  // A whiffed parry leaves the pilot open: the blade stays locked. Success clears the lock for the punish.
+  entity.swordControl.meleeAt = Math.max(entity.swordControl.meleeAt, until + ticks(parryTuning.open))
   startMovementCommitment(entity, 'parry', until)
   emitCombat(entity, { type: 'telegraph', from: chestPoint(entity.movement), source: entity.id, attack: 'guard' })
 }
@@ -458,6 +459,10 @@ export function resolveMelee({ entity, swing, origin, contacts, physical, direct
   for (const { target, point } of contacts) {
     if (isDead(target.vitals)) continue
     swing.struck.push(target.id)
+    const airborne = target.kind === 'pilot' && target.role === 'pilot' && !target.movement.grounded
+    // A light on a parried or open pilot lands as a launch. A heavy aimed down at an airborne pilot spikes.
+    const punish = !swing.heavy && target.kind === 'pilot' && punishes(entity, target)
+    const spiking = Boolean(swing.heavy && airborne && swing.launch && swing.launch.y < -Math.sin(pilotSpike.pitch))
     const damage = applyDamage(entity.world, { source: entity.id, target: target.id, point,
       amount: swing.heavy ? swordTuning.heavyDamage : swordTuning.damage,
       delivery: 'melee', heavy: swing.heavy, direction })
@@ -472,14 +477,27 @@ export function resolveMelee({ entity, swing, origin, contacts, physical, direct
     if (damage && !swing.heavy && target.kind === 'pilot' && target.role === 'pilot' && heavyPhase(target) === 'preparing') {
       interruptSword(target)
     }
+    const launches = Boolean(swing.heavy) || punish
     const away = swing.heavy ? direction : unit(flat(minus(strikeOrigin(target), origin)))
-    const launch = swing.heavy ? aimedLaunch(away, swing.launch) : unit(plus(away, vec(0, 0.17)))
+    const launch = spiking ? unit(swing.launch!)
+      : launches ? aimedLaunch(away, swing.launch ?? directionOf(entity.look.aim.yaw, entity.look.aim.pitch))
+        : unit(plus(away, vec(0, 0.17)))
     const { impulseBonus } = swing.heavy ? swordMomentum.heavy : swordMomentum.light
-    const push = (swing.heavy ? swordTuning.heavyPush : swordTuning.lightPush) * (1 + (swing.momentum ?? 0) * impulseBonus)
+    const push = (spiking ? pilotSpike.push : launches ? swordTuning.heavyPush : swordTuning.lightPush)
+      * (1 + (swing.momentum ?? 0) * impulseBonus)
     if (!physical.has(target.id)) impulseBody(entity.world, target.id, {
       vector: scale(launch, push),
-      strong: Boolean(swing.heavy), cause: { kind: 'actor', source: entity.id },
+      strong: launches, cause: { kind: 'actor', source: entity.id },
     })
+    if (!damage || target.kind !== 'pilot' || target.role !== 'pilot') continue
+    // Air melee: a launch ends the exchange, any other hit on an airborne pilot holds it.
+    if (spiking) spike(target)
+    if (launches) {
+      endHang(target)
+      // The punisher keeps its footing in the air; a heavy's attacker is free to chase.
+      if (punish && airborne) enterHang(entity)
+      else endHang(entity)
+    } else if (airborne && enterHang(target) && !entity.movement.grounded) enterHang(entity)
   }
   const { world } = entity
   for (const [id, point] of [...physical].sort(([a], [b]) => compareEntities(a, b))) {
@@ -516,8 +534,22 @@ function batDirection(entity: Pilot, from: Vec3) {
 export function deflectMelee(attacker: Pilot | Dummy, defender: Pilot, origin: Vec3, point: Vec3, heavy: boolean, lockout = parryTuning.stagger) {
   parrySuccess(defender)
   const away = unit(flat(minus(origin, chestPoint(defender.movement))))
-  const direction = unit(plus(away, vec(0, 0.2)))
+  let direction = unit(plus(away, vec(0, 0.2)))
+  let vector = scale(direction, parryTuning.shove)
   const lockUntil = defender.world.tick + ticks(lockout)
+  if (attacker.kind === 'pilot' && attacker.role === 'pilot') {
+    // Batted back along its own approach: the closing speed is cancelled and part of it comes back as the shove.
+    // A lunge travels by displacement, so its speed counts toward the shove but has no velocity to cancel.
+    const lunge = attacker.swordControl.swordSwing?.lunge
+    const moving = minus(attacker.movement.velocity, defender.movement.velocity)
+    const relative = plus(moving, lunge ? scale(lunge.direction, lunge.step / TICK) : vec())
+    const cancelled = Math.max(0, -dot(moving, away))
+    const closing = Math.max(0, -dot(relative, away))
+    const approach = length(relative) > 1 ? unit(relative) : scale(away, -1)
+    direction = unit(plus(scale(approach, -1), vec(0, 0.2)))
+    const shove = Math.min(parryTuning.maximumShove, parryTuning.shove + closing * parryTuning.shoveScale)
+    vector = plus(scale(away, cancelled), scale(direction, shove))
+  }
   if (attacker.kind === 'pilot') {
     attacker.swordControl.swordSwing = undefined
     attacker.swordControl.meleeSince = 0
@@ -530,7 +562,7 @@ export function deflectMelee(attacker: Pilot | Dummy, defender: Pilot, origin: V
     defender.defense.punish = { target: attacker.id, until: lockUntil }
   } else attacker.readyAt = lockUntil
   impulseBody(defender.world, attacker.id, {
-    vector: scale(direction, parryTuning.shove),
+    vector,
     strong: false, cause: { kind: 'actor', source: defender.id },
   })
   emitCombat(defender, { type: 'parry', point, source: defender.id, attacker: attacker.id,

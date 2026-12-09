@@ -26,6 +26,7 @@ import { loadout, practiceMotor, swordControl, weaponControl } from './component
 import { activeModifiers, aimedPounce, cancelActionMotion, held, sweepingStrike, thrown, transforming } from './operator-actions'
 import { landPounce, prepareActions } from './action-motion'
 import { stepThrownMotor } from '../movement/titan-motor'
+import { airMeleeCues, canGetUp, dashOutOfReactions, hangMotion, knockedDown, settleAirReactions } from './air-melee'
 import { strikeLunge } from './sweeping-strike'
 import { impulseBody, redirectContact, redirectedVelocity, takeForce, useRedirect } from './spatial'
 
@@ -56,11 +57,12 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
     combat: { fire: false, melee: false, meleePressed: false } }
 
   const { combat } = input
+  const sword = world.entities.get(id, swordControl)
+  if (sword) airMeleeCues(entity)
   const grounded = m.grounded
   const mode = m.mode
   const movement = { ...input.movement, facing: facingOf(entity.look.aim.yaw), pitch: entity.look.aim.pitch }
   const strike = world.entities.get(id, sweepingStrike)
-  const sword = world.entities.get(id, swordControl)
   if (sword) {
     if (combat.parryPressed) prepareParry(entity)
     if (!strike) prepareSword(entity, combat)
@@ -102,8 +104,14 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const impulse = takeForce(world, id, launchTuning.maximumImpulse)
   const policy = sword ? actionPolicy(entity) : undefined
   const steering = launchSteering(entity)
-  const fallSpeed = stepMovement(m, movement, lunge, steering * (policy?.thrust ?? 1), steering, impulse,
-    { acceleration: activeModifiers(entity)?.acceleration, lateral: policy?.lateral, ...requests })
+  // A knocked-down pilot lies still. Its dash (the get-up) was read from the real input above.
+  const downed = sword && knockedDown(entity)
+  const step = downed ? { ...movement, wish: vec(), jump: false, jumpHeld: false, crouch: false, boost: false } : movement
+  const gravityScale = sword ? hangMotion(entity) : 1
+  const fallSpeed = stepMovement(m, step, lunge, steering * (policy?.thrust ?? 1), steering, impulse,
+    { acceleration: activeModifiers(entity)?.acceleration, lateral: policy?.lateral, boostBlocked: policy?.jetsCut,
+      gravityScale, ...requests })
+  if (sword) settleAirReactions(entity)
   if (grounded && !m.grounded && m.mode === 'Jump' && entity.role === 'mech') {
     emitCombat(entity, { type: 'action', action: 'leap', phase: 'active', point: m.position, actionId: combat.actionSequence || world.tick })
   }
@@ -163,9 +171,11 @@ function prepareDash(entity: Pilot, dash: DashControl, movement: MovementInput, 
     : hasWish ? unit(plus(scale(aim, dot(wish, facing)), scale(right, dot(wish, right)))) : aim
   const magnitude = length(direction)
   if (!Number.isFinite(magnitude) || magnitude <= cut) return
-  // Redirecting out of a launch costs more fuel than an ordinary dash.
-  const cost = pilotDash.fuelFraction * (recovering(entity) ? pilotLaunch.dashFuelScale : 1)
+  // Redirecting out of a launch costs more fuel than an ordinary dash. Getting up from a knockdown costs the usual.
+  const gettingUp = canGetUp(entity)
+  const cost = pilotDash.fuelFraction * (recovering(entity) && !gettingUp ? pilotLaunch.dashFuelScale : 1)
   if (!spendFuel(m, entity.baseline.movement.rocket.capacity * cost)) return
+  dashOutOfReactions(entity)
 
   dash.readyAt = tick + pilotDash.rearmTicks
   const sword = entity.world.entities.get(entity.id, swordControl)

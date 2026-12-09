@@ -189,7 +189,7 @@ it('aims the heavy launch with the camera inside the launch cone', () => {
   expect(level.z).toBeLessThan(high.z)
 })
 
-it('keeps airborne light and heavy attacks as ordinary strikes when aimed steeply down', () => {
+it('keeps airborne light and heavy attacks aimed steeply down from casting Meteor', () => {
   const { make, step, events } = stage()
   const attacker = make('attacker', vec(0, 2.2, 0))
   const target = make('target', vec(0, 0, -2), Math.PI)

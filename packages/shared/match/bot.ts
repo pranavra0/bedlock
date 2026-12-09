@@ -5,6 +5,7 @@ import { activeWeapon, chargingMelee, currentWeapon } from '../combat/weapons'
 import { heavyPhase } from '../combat/action-policy'
 import { groundPosition, hasClearPath } from '../physics/stage'
 import { recovering, staggered } from '../combat/reaction'
+import { canGetUp, exposed, hanging, knockedDown, spiked, techOpensAt } from '../combat/air-melee'
 import type { ArenaInput } from '../combat/combat-input'
 import type { Pilot } from '../combat/combatant'
 import { arenaMap } from '../combat/world'
@@ -79,6 +80,11 @@ export interface BotBrain {
   seenWindup?: { id: string; at: number; tried: boolean; delay: number; parry: boolean }
   /** The aim the bot has actually turned to; it chases the desired aim at a bounded rate. */
   aim?: { yaw: number; pitch: number }
+  /**
+   * Air melee reads, each decided once when the bot first sees the situation: stay in a hang and keep swinging or
+   * dash out, tech a launch (late, or not at all), and get up early from a knockdown. `key` names the situation.
+   */
+  reflex?: { key: string; at: number; dash: boolean; side: number }
   /** When the bot last sent its drone out. */
   deployedAt: number
   intent: string
@@ -113,7 +119,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     bot.boostHeld = false
     bot.lastPosition = undefined
     bot.heavyUntil = bot.parryAt = 0
-    bot.seenWindup = bot.aim = undefined
+    bot.seenWindup = bot.aim = bot.reflex = undefined
     bot.revision = arena.life.revision
   }
   const map = arenaMap(arena.world)
@@ -189,12 +195,21 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   if (evade && enemy) wish = unit(vec(-(enemy.movement.position.z - at.z) * bot.side, 0, (enemy.movement.position.x - at.x) * bot.side))
   const meleeOn = bot.meleeStyle !== 'off'
   const ready = meleeOn && reactionReady && !chargingMelee(arena) && !parry && enemy && !recovering(arena)
-  const opening = Boolean(enemy && (staggered(enemy) || tick < enemy.defense.attackLockUntil))
+  // Openings a player can see: a staggered attacker with its jets out, an open pilot, a knocked-down pilot.
+  const opening = Boolean(enemy && (staggered(enemy) || exposed(enemy) || knockedDown(enemy)
+    || tick < enemy.defense.attackLockUntil))
+  const reflex = airReflex(bot, arena, tick)
+  if (reflex?.dash && enemy) {
+    const forward = unit(flat(minus(enemy.movement.position, at)))
+    wish = length(forward) ? vec(-forward.z * reflex.side, 0, forward.x * reflex.side) : wish
+  }
   const roll = (period: number) => (tick + bot.seat * 11) % period === 0
   const frequency = (chance: number) => roll(Math.max(9, Math.round(40 / Math.max(0.05, chance * style.melee * bot.skill.aggression))))
   // Lights at close range, lunges from a few meters out, heavies now and then and on openings.
-  const light = ready && distance < swordVolume.light.reach + 0.2 && (opening || frequency(1.4))
-  const lunge = ready && distance > swordVolume.light.reach + 0.6 && distance < 9 && frequency(0.6)
+  // In a hang the bot that stays keeps swinging.
+  const pressing = opening || hanging(arena) && !reflex?.dash
+  const light = ready && distance < swordVolume.light.reach + 0.2 && (pressing ? frequency(3) || opening : frequency(1.4))
+  const lunge = ready && distance > swordVolume.light.reach + 0.6 && distance < 9 && (opening || frequency(0.6))
   if (ready && bot.meleeStyle === 'mixed' && bot.heavyUntil <= tick
     && distance > 2 && distance < 5.2 && (opening || frequency(style.heavy * 0.5))) {
     bot.heavyUntil = tick + ticks(swordTuning.heavyWindup) + 1
@@ -208,9 +223,36 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   return {
     movement: { wish, facing: facingOf(yaw), boost: boosting, boostPressed, jump: false, jumpHeld: rebound, crouch: false },
     aim: { yaw, pitch, ads: Boolean(shootSupply || canFight && distance > 14 && bot.style !== 'duelist'), shoulder: 1 },
-    combat: { fire: fire && !parry, melee: heavy, meleePressed: melee, parryPressed: parry, dashPressed: evade,
+    combat: { fire: fire && !parry, melee: heavy, meleePressed: melee, parryPressed: parry, dashPressed: evade || Boolean(reflex?.dash),
       deployPressed: Boolean(deploy), ...(selectSlot !== undefined && { selectSlot }) },
   }
+}
+
+/**
+ * Hang, launch and knockdown reflexes. Each situation gets one seeded decision and a reaction delay, so bots
+ * tech some launches late, miss others, and sometimes stay in an exchange instead of dashing out.
+ */
+function airReflex(bot: BotBrain, arena: Pilot, tick: number) {
+  const { defense } = arena
+  const key = knockedDown(arena) ? `down:${defense.knockdown!.until}`
+    : spiked(arena) ? `launch:${defense.spikeUntil}` : recovering(arena) ? `launch:${defense.recovery.until}`
+      : hanging(arena) ? `hang:${defense.hang!.start}` : undefined
+  if (!key) {
+    bot.reflex = undefined
+    return
+  }
+  if (bot.reflex?.key !== key) {
+    const [low, high] = bot.skill.parryDelay
+    const chance = key.startsWith('hang') ? bot.skill.dodge * 0.5 : bot.skill.dodge
+    bot.reflex = { key, at: tick + low + Math.floor(bot.random() * (high - low + 1)), dash: bot.random() < chance,
+      side: bot.random() < 0.5 ? -1 : 1 }
+  }
+  const { reflex } = bot
+  const open = key.startsWith('down') ? canGetUp(arena) : key.startsWith('launch') ? tick >= techOpensAt(arena) : true
+  const dash = reflex.dash && open && tick >= reflex.at
+  // One press per situation.
+  if (dash) reflex.dash = false
+  return { dash, side: reflex.side }
 }
 
 /** Turns the bot's aim toward the desired aim at a bounded rate, so fast movement can outrun its tracking. */

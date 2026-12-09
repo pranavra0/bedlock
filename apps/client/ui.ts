@@ -4,6 +4,7 @@ import { ffaRules } from '../../packages/content/match/ffa'
 import { isDead, seconds } from '../../packages/shared/combat/rules'
 import { activeWeapon, hasSlideAmmo, reloadRemaining, canShoot, muzzleObstruction, showingHeavyWindup, weaponSpread } from '../../packages/shared/combat/weapons'
 import { guarding, recovering, staggered } from '../../packages/shared/combat/reaction'
+import { canGetUp, exposed, hanging, knockedDown } from '../../packages/shared/combat/air-melee'
 import { hasClearPath } from '../../packages/shared/physics/stage'
 import { respawnRemaining, type Pilot } from '../../packages/shared/combat/combatant'
 import { unlimitedReserve } from '../../packages/shared/combat/pilot'
@@ -287,7 +288,9 @@ export class Hud {
     this.ammo.classList.toggle('low', Boolean(slot && !slideFire && slot.ammo <= Math.ceil(weapon.magazine / 4)))
     const parry = a.defense.guard.readyAt - a.world.tick
     text(this.warning, '')
-    text(this.state, guarding(a) ? 'Parrying' : staggered(a) ? 'Staggered' : a.world.tick < a.defense.guard.attackAt ? 'Parry recovery'
+    text(this.state, guarding(a) ? 'Parrying' : staggered(a) ? 'Staggered · jets out'
+      : knockedDown(a) ? canGetUp(a) ? 'Down · dash to get up' : 'Down' : exposed(a) ? 'Open'
+      : hanging(a) ? 'Hanging' : a.world.tick < a.defense.guard.attackAt ? 'Parry recovery'
       : recovering(a) ? 'Recovering' : a.world.tick < a.defense.attackLockUntil ? 'Attack recovery'
       : reboot ? 'Gunbot rebooting · ' + reboot.toFixed(1) + ' s'
       : showingHeavyWindup(a) ? 'Heavy melee charge'

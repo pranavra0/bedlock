@@ -125,6 +125,8 @@ interface Pose {
   thrown?: boolean
   lunge?: PilotViewState['lunge']
   guarding?: boolean
+  exposed?: boolean
+  knockedDown?: boolean
 }
 
 class BladeTrail {
@@ -606,6 +608,9 @@ export class Runner {
     const plunging = pose.plunging || lunging
     if (lunging) yaw = Math.atan2(-pose.lunge!.direction.x, -pose.lunge!.direction.z)
     const guardStance = alive && Boolean(pose.guarding) && !lunging
+    // A missed parry holds the chest-hit reaction open; a knockdown drops into the crouched landing.
+    const exposedStance = alive && Boolean(pose.exposed) && !lunging
+    const downed = alive && Boolean(pose.knockedDown)
     const contact = this.contactHold.advance(elapsed)
     const contactLimit = contact.held
       ? contact.sample === 'heavy' ? 0.28
@@ -657,7 +662,7 @@ export class Runner {
       this.compression = MathUtils.damp(this.compression, 0, 13, poseElapsed)
       this.impactRecoil = MathUtils.damp(this.impactRecoil, 0, 18, poseElapsed)
       const crouchOffset = giant && crouching ? 0.12 : 0
-      this.lean.position.y = grounded ? -this.compression - crouchOffset : 0
+      this.lean.position.y = grounded ? -this.compression - crouchOffset - (downed ? 0.28 : 0) : 0
       // Slides enter with the authored drop, then hold the loop. Anything else resets the intro.
       if (!grounded || !sliding) this.slideIntro = 0
       else if (this.motion !== 'slide' && this.motion !== 'slideStart') this.slideIntro = slideIntroSeconds
@@ -675,6 +680,7 @@ export class Runner {
         : titan?.phase === 'pounce' ? velocity.y > 0 ? 'jump' : 'tuck'
         : this.gestureFor && this.gesture ? this.gesture
           : preparing ? heavyCharge ? 'heavy' : this.side ? 'slashAlt' : 'slash'
+            : downed ? 'crouch' : exposedStance ? 'impact'
             : guardStance ? 'slashAlt'
             : grounded ? sliding ? slideMotion : crouching ? 'crouch'
               : landed || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
@@ -707,9 +713,10 @@ export class Runner {
         ? giant ? MathUtils.clamp(preparing.age / (preparing.duration ?? 0.12), 0, 1)
           : MathUtils.clamp((preparing.age - swordTuning.heavyCue) / (swordTuning.heavyWindup - swordTuning.heavyCue), 0, 1)
         : 0
-      if (contactMotion === 'impact') {
+      if (contactMotion === 'impact' || motion === 'impact' && exposedStance) {
         const action = this.actions.get(motion)!
         action.time = action.getClip().duration * impactFeedback.reactionPose
+        action.paused = !contactMotion
       }
       if (sword) {
         const action = this.actions.get(motion)!

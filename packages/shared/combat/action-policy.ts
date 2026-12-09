@@ -1,9 +1,10 @@
-import { parryTuning, pilotAttackMovement, pilotLaunch } from '../../content/combat/pilot'
+import { parryTuning, pilotAttackMovement } from '../../content/combat/pilot'
 import { swordTuning } from '../../content/weapons/pilot'
 import type { Pilot } from './combatant'
 import { guarding, staggered } from './reaction'
 import { dashState } from './recovery'
 import { ticks } from './rules'
+import { canGetUp, exposed, knockedDown, techOpensAt } from './air-melee'
 
 /**
  * What a pilot's current action allows. Movement, the gunbot and the blade all read this one answer,
@@ -17,6 +18,8 @@ export interface ActionPolicy {
   thrust: number
   /** Scales how much of that thrust can turn the trajectory sideways. */
   lateral: number
+  /** Jets are cut: the parried attacker falls, and a knocked-down pilot stays down. */
+  jetsCut: boolean
 }
 
 export type HeavyPhase = 'preparing' | 'committed' | undefined
@@ -31,7 +34,7 @@ export function heavyPhase(entity: Pilot): HeavyPhase {
 }
 
 export function attacksBlocked(entity: Pilot) {
-  return entity.world.tick < Math.max(entity.defense.guard.attackAt, entity.defense.attackLockUntil)
+  return entity.world.tick < Math.max(entity.defense.guard.attackAt, entity.defense.attackLockUntil) || knockedDown(entity)
 }
 
 export function actionPolicy(entity: Pilot): ActionPolicy {
@@ -45,15 +48,17 @@ export function actionPolicy(entity: Pilot): ActionPolicy {
   const fire = !attacksBlocked(entity) && !guarding(entity) && !heavy
     && !(swing?.heavy && !swing.struck.length)
   const recovery = entity.defense.recovery
-  const reacting = tick < recovery.until
-    && tick - (recovery.until - ticks(pilotLaunch.recovery)) < ticks(pilotLaunch.recovery * pilotLaunch.dashAfter)
-  const dash = !stagger && !committed && !reacting
+  const reacting = tick < recovery.until && tick < techOpensAt(entity)
+  const down = knockedDown(entity)
+  const open = exposed(entity)
+  const dash = down ? canGetUp(entity) : !stagger && !committed && !reacting && !open
   const movement = committed === 'heavy' ? pilotAttackMovement.heavy
-    : committed === 'parry' || guarding(entity) ? pilotAttackMovement.parry
+    : committed === 'parry' || guarding(entity) || open ? pilotAttackMovement.parry
       : entity.look.aim.ads ? pilotAttackMovement.sights : undefined
   return {
-    fire, dash,
-    thrust: Math.min(movement?.thrust ?? 1, stagger ? parryTuning.staggerSteering : 1),
+    fire: fire && !down, dash,
+    thrust: down ? 0 : Math.min(movement?.thrust ?? 1, stagger ? parryTuning.staggerSteering : 1),
     lateral: movement?.lateral ?? 1,
+    jetsCut: stagger || down,
   }
 }
