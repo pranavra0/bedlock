@@ -32,7 +32,7 @@ class TestRoom extends PilotRoom {
 
   protected override createMatch() {
     testRound = createMatch({ ...ffaRules, countdown: 1, duration: 120, supplyInterval: 7,
-      supplyDescent: 1.2, supplyHealth: 25, supplyChipsMin: 4, supplyChipsMax: 4 }, undefined, 1, 47)
+      supplyDescent: 1.2, supplyHealth: 25, supplyChipsMin: 4, supplyChipsMax: 4 }, undefined, 1, 47, 'sluice')
     return testRound
   }
 
@@ -190,7 +190,7 @@ try {
     if (request.url().startsWith(endpoint)) gameRequests.push(request.url())
   }
   page.on('request', record)
-  await page.goto(origin + '/?quality=' + quality)
+  await page.goto(origin + '/?map=sluice&quality=' + quality)
   await page.locator('#practice:enabled').waitFor()
   await page.evaluate(() => localStorage.setItem('bedlock-solo', JSON.stringify({ seed: 44, bots: 7, difficulty: 'Normal', speed: 1 })))
   await page.reload()

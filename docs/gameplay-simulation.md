@@ -103,7 +103,23 @@ A match moves through `lobby`, `countdown`, `live`, `transition`, `boss` and `fi
 
 Bots (`packages/shared/match/bot.ts`) value loot by kind, pick a slot by range and ammo, and send the gunbot by ability kind.
 
-## Snapshots and replay
+## Maps
+
+An `ArenaMap` in `packages/content/maps/` bundles everything a match reads about its arena: the stage solids and their template, bounds and `contains`, seats, mech and assault spawns, supply sites, the bot patrol, practice starts and targets, optional failures and salvage, and `routes(world)`. `createCombatWorld(map)` keeps it as `world.map`, and match, bot, loot, fracture and salvage code read it there. `routes` must return the same array while the topology holds, because bots replan when its identity changes. Sluice chooses among route variants by fracture and salvage state. Dunes has one graph.
+
+`arenaMaps` lists the maps and `defaultMapId` names the default, which is Dunes. A room takes `{ map }` as a create option and the matchmaker filters on it. The server tells each client its map before the first snapshot, and a client on the wrong map reloads onto the right one. Locally, `?map=sluice` picks Sluice. `createMatch` defaults to Sluice, so the parity trace and the fracture tests keep their arena.
+
+Three solids join boxes, hulls and roads:
+
+- `StageHeightfield` is a Rapier heightfield. Heights are column-major, rows along z, and the field is centered on `center`. `sampleHeightfield` matches the collider's triangle split, so content and navigation can read the ground without physics. Rapier misses vertical rays that land exactly on a column line, so stage rays on heightfield worlds nudge such a ray's origin by `columnClearance`.
+- `StageSweep` sweeps a road, half-pipe or quarter-pipe section along a path, with optional banking and open ends. A straight `StageRoad` uses the same section builder and keeps its old bytes.
+- Fixtures in `fixtures.ts` (`slab`, `shed`, `bunker`, `tower`, `overpass`, `damFace`) return solids, flat pads for the terrain, ground footprints that keep navigation out, and authored navigation links.
+
+Terrain is built from stamps in `landforms.ts`: noise dunes, mounds, craters, trenches, ridges, berms, ceilings that hold headroom under decks, and shelves behind dam faces. Pads flatten the ground under fixtures last, and `relaxSlopes` caps every grid gradient at 40° except where a face hides a cliff. Building code uses only arithmetic, square roots and a 1/64-turn yaw table, so every engine produces identical bytes. `buildDunes(recipe)` turns a `DunesRecipe` into a map. The recipe exposes the dune swell, arena size, ring height, width and gaps, and slab pitch.
+
+`terrain-navigation.ts` samples a 6 u grid from the heightfield. It drops nodes on ground steeper than 40° or under a fixture, peels dead ends, keeps the largest connected part, and adds each fixture's authored links. Maps with `slopedShortcuts` let a bot's straight shortcut climb up to 35°. Sluice keeps the flat rule. `npm run map:metrics -- <map>` prints slope, height-band and sightline distributions and the route fairness between seats.
+
+
 
 `combat-snapshot.ts` stores local character component values and movement state, including the arsenal and gunbot. `entity-snapshot.ts` stores one stream of physical entity rows, including remote fields, pads, ballistic state, contact cooldowns, timers and attribution. Match snapshots carry that stream alongside operator poses with chips and armor, progression, terrain state and ordered events. Credits, `nextLife` and store replies go only to their owner. Pickup and supply views are match projections.
 
@@ -132,9 +148,12 @@ For a new mechanic, add the smallest component that describes its data, install 
 - `composition.test.ts` and `drone.test.ts` show test-only bodies, test-only abilities built from existing kinds, cross-owner interactions and snapshot replay.
 - `abilities.test.ts` covers each ability, the blade, dash and recovery.
 - `pilot.test.ts` covers magazines, reloads, slots, slide fire and the gunbot fire lock.
+- `movement/terrain.test.ts` and `movement/sweep.test.ts` cover walking, sliding and riding on heightfields and sweeps.
 - `apps/server/ffa.test.ts` covers supplies, chips, armor, equipment, the weapon and ability swap rules, credits, the store, selection and the Titan showdown.
 
-`apps/server/parity.test.ts` hashes the shared tick state and ordered events in the practice yard and through a seeded FFA into Titan selection.
+`apps/server/parity.test.ts` hashes the shared tick state and ordered events in the practice yard and through a seeded FFA into Titan selection. The FFA trace runs on Sluice.
+
+`packages/content/maps/` tests cover each map's seats, Dunes' recipe reproducibility, slopes, pads and Titan clearance, and the navigation graph. `terrain-navigation.test.ts` also runs a seeded bot match on Dunes.
 
 ### Sidearms trace comparison
 

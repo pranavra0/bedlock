@@ -18,7 +18,7 @@ export const tickWork: number[] = []
 export const simulationWork: number[] = []
 
 export class BenchmarkRoom extends PilotRoom {
-  protected override createMatch() { return createMatch({ ...ffaRules, countdown: 1 }, undefined, 1, 147) }
+  protected override createMatch() { return createMatch({ ...ffaRules, countdown: 1 }, undefined, 1, 147, 'sluice') }
 
   override setFixedTimestep(step: Parameters<PilotRoom['setFixedTimestep']>[0], rate?: number,
     options?: Parameters<PilotRoom['setFixedTimestep']>[2]) {
@@ -91,7 +91,7 @@ export function downlinkJitter() {
 
 export function capacity(ticks: number, capture: (match: Match) => unknown = matchSnapshots) {
   const run = () => {
-    const match = createMatch({ ...ffaRules, countdown: 0 }, undefined, 1, 147)
+    const match = createMatch({ ...ffaRules, countdown: 0 }, undefined, 1, 147, 'sluice')
     const ids = sluiceSeats.map((_, seat) => 'peer-' + seat)
     try {
       for (const [seat, id] of ids.entries()) joinMatch(match, id, seat)

@@ -19,8 +19,7 @@ import { practiceLoadout, refillPracticeVitals, resetRange as resetPractice, set
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { Quaternion, Vector3 } from 'three'
-import { sluiceFailures } from '../../packages/content/maps/failures'
-import { sluiceBounds, sluicePracticeStarts, sluiceRangeSpawn, sluiceRangeTargets, createSluiceStage } from '../../packages/content/maps/sluice'
+import { arenaMaps, defaultMapId, isMapId } from '../../packages/content/maps'
 import { fieldWeapons, isWeapon, pilotWeapons } from '../../packages/content/weapons/pilot'
 import { abilityIds, isAbility, pilotAbilities } from '../../packages/content/abilities/pilot'
 import { facingOf } from '../../packages/shared/combat/aim'
@@ -39,7 +38,7 @@ import { FollowCamera } from './camera'
 import { CombatView } from './combat-view'
 import { combatExplosion, type ExplosionCue } from './explosion-presets'
 import { ExplosionView } from './explosion-view'
-import { buildSluice, addSluiceModules } from './environment/sluice'
+import { arenaScenes } from './environment/arenas'
 import { reviewView } from './environment/lookdev'
 import { makeStage } from './environment/stage'
 import { FlightView } from './flight-view'
@@ -78,20 +77,22 @@ async function start() {
   const review = import.meta.env.DEV ? reviewView(search.get('lookdev')) : undefined
   const graybox = import.meta.env.DEV && search.has('graybox')
   const [, , dodgeball] = await Promise.all([RAPIER.init(), loadModels(), loadDodgeball()])
-  const stage = makeStage(canvas, (kit, tier) => buildSluice(kit, !graybox, tier), [0, 0, 0])
-  const ragdollWorld = new RagdollWorld(createSluiceStage, sluiceFailures)
+  // One map per page load: a room on another map reloads the page on that map.
+  const requestedMap = search.get('map')
+  const map = arenaMaps[isMapId(requestedMap) ? requestedMap : defaultMapId]
+  const arenaScene = arenaScenes[map.id]
+  const stage = makeStage(canvas, arenaScene.stage(!graybox), [0, 0, 0])
+  const ragdollWorld = new RagdollWorld(map.createStage, map.failures)
   const { scene, renderer } = stage
   const benchmark = benchmarkBuild ? new BrowserBenchmark(renderer, scene, MatchConnection) : undefined
-  if (!graybox) {
-    addSluiceModules(scene)
-  }
+  if (!graybox) arenaScene.modules?.(scene)
   const wakes = new WakeView(scene, stage.tier)
-  const salvage = new SalvageView(scene, stage.materials, graybox)
+  const salvage = map.salvage && new SalvageView(scene, stage.materials, graybox)
   let salvagePhase: 'lifting' | 'docked' | undefined
-  const fractures = new FailureView(scene, stage.materials, stage.tier, graybox)
-  const rangeWorld = createCombatWorld(createSluiceStage, { targets: sluiceRangeTargets, breakable: 'owned', arenaBounds: sluiceBounds })
+  const fractures = map.failures.length ? new FailureView(scene, stage.materials, stage.tier, graybox, map.failures) : undefined
+  const rangeWorld = createCombatWorld(map, { targets: map.practice.targets, breakable: 'owned' })
   const rangeTuning = { ...pilotMovement, rocket: { ...pilotMovement.rocket } }
-  const range = spawnPilot(rangeWorld, sluiceRangeSpawn, { pilotTuning: rangeTuning })
+  const range = spawnPilot(rangeWorld, map.practice.spawn, { pilotTuning: rangeTuning })
   let arena = range
   let connection: MatchConnection | undefined
   const ownView = new PilotView(scene, ragdollWorld)
@@ -470,7 +471,7 @@ async function start() {
     effects.setArena(next, next === range)
     abilityView.clear()
     explosions.clear()
-    fractures.clearCues()
+    fractures?.clearCues()
     hud.setArena(next, Boolean(connection))
     hud.survivorReveal(undefined, camera.view)
     showDeathStatus(arena, false)
@@ -572,7 +573,7 @@ async function start() {
       camera.clearImpact()
       abilityView.clear()
       explosions.clear()
-      fractures.clearCues()
+      fractures?.clearCues()
       field.update([], [], [], 0, 0, camera.view.quaternion)
       field.deliveries([], 0, 0, 0)
     }
@@ -625,6 +626,13 @@ async function start() {
       if (played && capture && (phase !== 'predicted' || event.type === 'ability' || event.type === 'melee' || event.type === 'dash')) captureEvents.push(event)
     },
     closed() { exit(true) },
+    wrongMap(id) {
+      // Rebuild the page on the room's map and rejoin the same room.
+      const url = new URL(location.href)
+      url.searchParams.set('map', id)
+      if (connection?.code) url.searchParams.set('ffa', connection.code)
+      location.replace(url)
+    },
   }
 
   function restartSolo() {
@@ -665,7 +673,7 @@ async function start() {
       void lock()
       return
     }
-    connection = MatchConnection.solo(handlers)
+    connection = MatchConnection.solo(handlers, map)
     restartSolo()
   }
   practiceButton.onclick = () => {
@@ -677,7 +685,7 @@ async function start() {
   function enterPracticeBattle(side: 'pilot' | 'mech', bots = 1) {
     practice = false
     titanSetup = { side, bots }
-    if (!connection?.isSolo) connection = MatchConnection.solo(handlers)
+    if (!connection?.isSolo) connection = MatchConnection.solo(handlers, map)
     options = { ...readOptions(), bots }
     updateSettings()
     connection.restart(options, side)
@@ -717,8 +725,9 @@ async function start() {
   reset.onclick = resetRange
   const practiceDrill = element<HTMLSelectElement>('practice-drill')
   practiceDrill.onchange = () => {
-    if (!Object.hasOwn(sluicePracticeStarts, practiceDrill.value)) return
-    const { spawn, yaw } = sluicePracticeStarts[practiceDrill.value as keyof typeof sluicePracticeStarts]
+    const { starts } = map.practice
+    if (!Object.hasOwn(starts, practiceDrill.value)) return
+    const { spawn, yaw } = starts[practiceDrill.value as keyof typeof starts]
     range.spawn.position = spawn
     range.spawn.yaw = yaw
     if (practice) resetRange()
@@ -752,7 +761,7 @@ async function start() {
       let joining: MatchConnection | undefined
       joining = await MatchConnection.connect(endpoint, pilotInvite, {
         ...handlers, closed() { if (connection === joining) handlers.closed() },
-      })
+      }, map)
       connection = joining
     } catch {
       message.hidden = false
@@ -769,6 +778,7 @@ async function start() {
     if (!connection) return
     const url = new URL(location.href)
     url.searchParams.set('ffa', connection.code)
+    url.searchParams.set('map', map.id)
     try {
       await navigator.clipboard.writeText(url.href)
       invite.textContent = 'Invite copied'
@@ -963,10 +973,10 @@ async function start() {
     })
     const ragdollPosition = ownView.ragdollPosition
     if (ragdollPosition && !spectating && !review && !shot?.eye) camera.spectate(local, arena, elapsed, ragdollPosition)
-    salvage.update(load, now * 0.001)
+    salvage?.update(load, now * 0.001)
     if (load && load.phase !== salvagePhase && engaged) audio.salvage(load.position, camera.view.position, input.facing(), load.phase === 'docked')
     salvagePhase = load?.phase
-    fractures.update(arena.world.fractures, arena.world.tick, now * 0.001, (part, index, state) => {
+    fractures?.update(arena.world.fractures, arena.world.tick, now * 0.001, (part, index, state) => {
       audio.fracture(part.bounds, camera.view.position, input.facing(), state.fallen)
       if (state.fallen) {
         presentExplosion({ kind: part.reach.y < 1.2 ? 'collapse' : 'baffle', point: part.bounds },
@@ -1076,7 +1086,7 @@ async function start() {
           current.copy(previous)
           return
         }
-        connection = MatchConnection.solo(handlers, benchmark ? () => captureNow : undefined)
+        connection = MatchConnection.solo(handlers, map, benchmark ? () => captureNow : undefined)
         connection.restart({ seed: setup.seed, bots: setup.bots, difficulty: 'Hard' }, setup.mech ? 'mech' : undefined, match => {
           if (benchmark) capturedMatch = match
           for (const pilot of operators(match)) {
@@ -1097,7 +1107,7 @@ async function start() {
           input.pitch = shot.input.aim.pitch
         }
         if (benchmark && capturedMatch && shot.fixture === 'collapse') {
-          for (const part of sluiceFailures) stressTerrain(capturedMatch, part.bounds, part.health)
+          for (const part of map.failures) stressTerrain(capturedMatch, part.bounds, part.health)
         }
         if (benchmark && capturedMatch && shot.fixture === 'deaths') {
           for (const pilot of operators(capturedMatch)) {

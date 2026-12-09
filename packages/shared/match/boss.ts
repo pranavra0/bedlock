@@ -6,7 +6,6 @@ import type { Match, Operator } from './world'
 import { chooseCandidate, closeRound } from './round'
 import { refillPilotEquipment } from './loot'
 import { resetForPhase, setRole, setAim } from '../combat/combatant'
-import { mechSpawn, sluiceSeats, assaultSpawns } from '../../content/maps/sluice'
 import { encodeInput } from './protocol'
 import { idleFor, queueInput } from './commands'
 import { groundPosition } from '../physics/stage'
@@ -29,7 +28,7 @@ export function deployMech(match: Match, pilot: Operator, tick = match.tick) {
   installTitanActions(pilot, tick)
   pilot.life.spawnProtectedUntil = 0
   pilot.life.killer = undefined
-  resetMovement(pilot.movement, mechSpawn)
+  resetMovement(pilot.movement, match.map.mechSpawn)
   setAim(pilot, { yaw: 0, pitch: 0, ads: false, shoulder: 1 })
   resetVitals(pilot.vitals)
   resizeVitals(pilot.vitals, match.bossMaxHealth)
@@ -82,7 +81,8 @@ export function beginBoss(match: Match, tick = match.tick) {
 
 export function assaultSpawn(match: Match, id: string) {
   const player = getOperator(match, id)
-  if (!player) return sluiceSeats[0]
+  const { seats, assaultSpawns, mechSpawn } = match.map
+  if (!player) return seats[0]
   const spawn = groundPosition(player.world.terrain, assaultSpawns[player.seat], 4) ?? assaultSpawns[player.seat]
   const towardMech = minus(mechSpawn, spawn)
   return { spawn, yaw: Math.atan2(-towardMech.x, -towardMech.z) }

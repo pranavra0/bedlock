@@ -2,7 +2,7 @@ import {
   BoxGeometry, Color, Group, InstancedMesh, MathUtils, MeshBasicMaterial,
   Object3D, Vector3, type Scene,
 } from 'three'
-import { sluiceFailures, type Breakable } from '../../../packages/content/maps/failures'
+import type { Breakable } from '../../../packages/content/maps/failures'
 import type { FractureState } from '../../../packages/shared/combat/fracture'
 import { TICK } from '../../../packages/shared/movement/tuning'
 import { addStageSolid } from './architecture'
@@ -25,13 +25,14 @@ export class FailureView {
   private readonly color = new Color()
   private readonly chipCount: number
 
-  constructor(scene: Scene, materials: EnvironmentMaterials, tier: Quality, graybox: boolean) {
+  constructor(scene: Scene, materials: EnvironmentMaterials, tier: Quality, graybox: boolean,
+    private readonly failures: readonly Breakable[]) {
     this.chipCount = chipsPerPart[tier]
-    this.chips = new InstancedMesh(box, gritMaterial, this.chipCount * sluiceFailures.length)
+    this.chips = new InstancedMesh(box, gritMaterial, this.chipCount * failures.length)
     this.chips.count = 0
     this.chips.frustumCulled = false
     scene.add(this.chips)
-    this.parts = sluiceFailures.map((part, index) => {
+    this.parts = failures.map((part, index) => {
       const deck = new Group()
       const center = new Vector3().copy(part.bounds)
       const kit = new EnvironmentKit(deck, materials)
@@ -90,7 +91,7 @@ export class FailureView {
     cue: (part: Breakable, index: number, state: FractureState) => void): void {
     let count = 0
     for (const [index, draw] of this.parts.entries()) {
-      const def = sluiceFailures[index]
+      const def = this.failures[index]
       const state = states?.[index]
       const prev = draw.previous
       const time = state?.collapseAt ? (tick - state.collapseAt) * TICK : 0

@@ -1,8 +1,9 @@
 import { getOperator, operators } from '../../packages/shared/match/world'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { beforeAll, expect, it } from 'vitest'
+import type { Pilot } from '../../packages/shared/combat/combatant'
 import { sluiceFailures } from '../../packages/content/maps/failures'
-import { sluiceSolids } from '../../packages/content/maps/sluice'
+import { sluiceMap, sluiceRouteVariants } from '../../packages/content/maps/sluice'
 import { stressTerrain, syncFractures } from '../../packages/shared/combat/fracture'
 import { syncSalvage } from '../../packages/shared/combat/salvage'
 import { createCombatWorld, disposeCombatWorld } from '../../packages/shared/combat/world'
@@ -16,13 +17,15 @@ import { beginRound } from '../../packages/shared/match/round'
 import { beginBoss } from '../../packages/shared/match/boss'
 import { queueInput } from '../../packages/shared/match/commands'
 import { encodeInput } from '../../packages/shared/match/protocol'
-import { findRoute, routeTopology } from '../../packages/shared/match/navigation'
+import { findRoute } from '../../packages/shared/match/navigation'
 
 beforeAll(async () => { await RAPIER.init() })
 
+const routeTopology = (arena: Pilot) => sluiceRouteVariants.indexOf(sluiceMap.routes(arena.world) as typeof sluiceRouteVariants[number])
+
 it.each([[0, 1], [1, 0]])('replicates failures in order %i then %i, including a pilot who joins after the first fall', (first, second) => {
   const match = createMatch()
-  const prediction = createCombatWorld(sluiceSolids, { breakable: 'replicated' })
+  const prediction = createCombatWorld(sluiceMap, { breakable: 'replicated' })
   const floor = (index: number, world = match.terrain) => {
     const { x, z } = sluiceFailures[index].bounds
     return groundPosition(world, vec(x, 10, z), 20)!.y
@@ -94,7 +97,7 @@ it('reopens air lanes, creates a bot ramp and frees a mech inside the wreck foot
 
 it.each([0, 1])('carries a pilot and a mech on a first-failure load from leaf %i', first => {
   const match = createMatch()
-  const prediction = createCombatWorld(sluiceSolids, { breakable: 'replicated' })
+  const prediction = createCombatWorld(sluiceMap, { breakable: 'replicated' })
   try {
     joinMatch(match, 'pilot')
     joinMatch(match, 'mech')

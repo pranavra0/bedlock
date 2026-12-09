@@ -7,7 +7,6 @@ import { EnvironmentKit } from './kit'
 import { EnvironmentMaterials, staticShadowLayer } from './materials'
 import { makeGameRenderer } from '../game-renderer'
 import { palette, readQuality, style, type Quality } from './palette'
-import { addSluiceSteam } from './steam'
 
 function bakeSun(renderer: WebGLRenderer, scene: Scene, materials: EnvironmentMaterials, center: Vector3, span: number, resolution: number) {
   const camera = new OrthographicCamera(-span / 2, span / 2, span / 2, -span / 2, 1, span * 175 / 116)
@@ -27,7 +26,10 @@ function bakeSun(renderer: WebGLRenderer, scene: Scene, materials: EnvironmentMa
   return { target, depth, matrix: new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse) }
 }
 
-export function makeStage(canvas: HTMLCanvasElement, build: (kit: EnvironmentKit, tier: Quality) => boolean,
+/** Static architecture goes in the kit. The returned step adds dressing that stays out of the baked shadow. */
+export type StageBuild = (kit: EnvironmentKit, tier: Quality) => ((root: Group, materials: EnvironmentMaterials) => void) | undefined
+
+export function makeStage(canvas: HTMLCanvasElement, build: StageBuild,
   shadowCenter: readonly [number, number, number], tier = readQuality(window.location.search)) {
   const game = makeGameRenderer(canvas, tier)
   const { renderer } = game
@@ -39,7 +41,7 @@ export function makeStage(canvas: HTMLCanvasElement, build: (kit: EnvironmentKit
   const materials = new EnvironmentMaterials(import.meta.env.DEV && search.get('light') === 'soft', tier, !classicFinish)
   const root = new Group()
   const kit = new EnvironmentKit(root, materials)
-  const finished = build(kit, tier)
+  const finish = build(kit, tier)
   const { ink, shadowCaster } = kit.build()
   scene.add(root)
   const resolution = tier === 'low' ? 1024 : style.shadow.resolution
@@ -52,9 +54,7 @@ export function makeStage(canvas: HTMLCanvasElement, build: (kit: EnvironmentKit
     shadowCaster.material.dispose()
   }
   const atmosphere = addAtmosphere(scene, materials)
-  if (finished) {
-    addSluiceSteam(root, materials, tier)
-  }
+  finish?.(root, materials)
 
   return {
     scene,

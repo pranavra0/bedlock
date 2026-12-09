@@ -7,7 +7,8 @@ import { groundPosition, hasClearPath } from '../physics/stage'
 import { recovering } from '../combat/reaction'
 import type { ArenaInput } from '../combat/combat-input'
 import type { Pilot } from '../combat/combatant'
-import { sluicePatrol, sluiceContains } from '../../content/maps/sluice'
+import { arenaMap } from '../combat/world'
+import type { NavigationNode } from '../../content/maps/navigation'
 import { pilotWeapons, swordTuning } from '../../content/weapons/pilot'
 import { pilotAbilities } from '../../content/abilities/pilot'
 import { unlimitedReserve } from '../combat/pilot'
@@ -16,7 +17,7 @@ import { droneOf } from '../combat/drone'
 import type { BotDifficulty, BotMeleeStyle, BotReport, Loot, SupplyState } from './ffa'
 import { flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { seededRandom } from './random'
-import { findRoute, routeTopology, type RouteStep } from './navigation'
+import { findRoute, type RouteStep } from './navigation'
 
 const profiles = {
   Easy: { error: 0.052, reaction: 27, burst: 21, dodge: 0.25, fuel: 24 },
@@ -46,7 +47,8 @@ export interface BotBrain {
   pitchError: number
   boostUntil: number
   boostHeld?: boolean
-  topology?: number
+  /** The route graph the plan was made on. A new graph means the terrain changed. */
+  topology?: readonly NavigationNode[]
   plannedAt: number
   revision: number
   lastPosition?: Vec3
@@ -90,7 +92,8 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     bot.seenWindup = undefined
     bot.revision = arena.life.revision
   }
-  const topology = routeTopology(arena)
+  const map = arenaMap(arena.world)
+  const topology = map.routes(arena.world)
   if (bot.topology !== topology) {
     bot.topology = topology
     bot.goal = bot.patrol = undefined
@@ -115,7 +118,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     wish = unit(plus(side, scale(forward, bot.intent === 'Disengage' ? -1.4 : (distance - ideal) / 11)))
     if (!hasClearPath(arena.world.terrain, origin, plus(origin, scale(wish, 2.2)))) wish = scale(side, -1)
   }
-  if (!sluiceContains(plus(at, scale(wish, 4)))) wish = unit(scale(flat(at), -1))
+  if (!map.contains(plus(at, scale(wish, 4)))) wish = unit(scale(flat(at), -1))
   const pathBoost = step?.move === 'launch' || (step?.move === 'ramp' && step.position.y > at.y + 0.4)
   const capsule = bot.supply && supplies.find(supply => supply.id === bot.supply!.id)
   const capsuleCenter = capsule && plus(capsule.position, vec(0, 0.66))
@@ -176,11 +179,12 @@ function preferredSlot(arena: Pilot) {
 function safeLanding(arena: Pilot, wish: Vec3) {
   const { position, velocity } = arena.movement
   const drift = plus(position, scale(flat(velocity), 0.4))
-  if (sluiceContains(drift) && groundPosition(arena.world.terrain, drift, 40)) return wish
+  const { contains } = arenaMap(arena.world)
+  if (contains(drift) && groundPosition(arena.world.terrain, drift, 40)) return wish
   const directions = [wish, unit(scale(flat(position), -1)), vec(-wish.z, 0, wish.x), vec(wish.z, 0, -wish.x)]
   return directions.find(direction => {
     const destination = plus(position, scale(direction, 6))
-    return length(direction) && sluiceContains(destination) && groundPosition(arena.world.terrain, destination, 40)
+    return length(direction) && contains(destination) && groundPosition(arena.world.terrain, destination, 40)
       && hasClearPath(arena.world.terrain, torso(position, arena.movement.height), torso(destination, arena.movement.height))
   })
 }
@@ -250,7 +254,10 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
   if (contact && grounded && tick >= bot.boostUntil && bot.random() < bot.skill.dodge * 0.16) {
     bot.boostUntil = tick + 14
   }
-  if (!bot.patrol || range(at, bot.patrol) < 2.5) bot.patrol = sluicePatrol[Math.floor(bot.random() * sluicePatrol.length)]
+  if (!bot.patrol || range(at, bot.patrol) < 2.5) {
+    const { patrol } = arenaMap(arena.world)
+    bot.patrol = patrol[Math.floor(bot.random() * patrol.length)]
+  }
   const goals: { point: Vec3; score: number; intent: string; id?: number | string; supply?: SupplyState }[] = [
     { point: bot.patrol, score: 7, intent: 'Patrol' },
   ]

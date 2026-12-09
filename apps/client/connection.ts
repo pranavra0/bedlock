@@ -15,7 +15,7 @@ import type { ArenaInput, CombatEvent, CombatEventRecord } from '../../packages/
 import type { Room } from '@colyseus/sdk'
 import { Vector3 } from 'three'
 import { captureEntityPresentation, interpolateEntities } from './entity-presentation'
-import { sluiceBounds, createSluiceStage, sluiceSeats } from '../../packages/content/maps/sluice'
+import { isMapId, type ArenaMap, type MapId } from '../../packages/content/maps'
 import { FFA_ROOM, shopDeadline, type SoloOptions } from '../../packages/shared/match/ffa'
 import { length, minus, plus, scale, vec } from '../../packages/shared/movement/math'
 import { TICK } from '../../packages/shared/movement/tuning'
@@ -56,6 +56,8 @@ interface Handlers {
   snapshot(snapshot: PresentedMatch, snapped: boolean): void
   event(event: CombatEvent, phase: EventPhase, owner: string, tick: number, revision: number): void
   closed(): void
+  /** The room runs a different map from the one this page built. */
+  wrongMap?(map: MapId): void
 }
 
 const predictedEvents = new Set<CombatEvent['type']>([
@@ -114,11 +116,18 @@ export class MatchConnection {
     return { revision: state.life.revision, tick, roundEndsAt, closesAt: shopDeadline(state.vitals.respawnAt, roundEndsAt), credits, nextLife }
   }
 
-  private constructor(private readonly handlers: Handlers, private readonly room?: Room,
+  private constructor(private readonly handlers: Handlers, readonly map: ArenaMap, private readonly room?: Room,
     private readonly now = () => performance.now()) {
     if (!room) return
     room.reconnection.enabled = false
     this.startupTimer = window.setTimeout(() => { void this.leave() }, 6000)
+    // The room names its map before the first snapshot.
+    room.onMessage<unknown>('map', id => {
+      if (id === map.id || !isMapId(id)) return
+      this.leaving = true
+      void room.leave()
+      this.handlers.wrongMap?.(id)
+    })
     room.onMessage<MatchSnapshot>('snapshot', snapshot => this.receive(snapshot))
     room.onMessage<ShopReply>('purchase', reply => this.finishPurchase(reply))
     room.onLeave(() => {
@@ -132,19 +141,19 @@ export class MatchConnection {
     queueMicrotask(() => room.send('ready'))
   }
 
-  static async connect(endpoint: string, invite: string | null, handlers: Handlers) {
+  static async connect(endpoint: string, invite: string | null, handlers: Handlers, map: ArenaMap) {
     const { Client } = await import('@colyseus/sdk')
     const client = new Client(endpoint)
     const name = FFA_ROOM
-    const room = invite ? await client.joinById(invite) : await client.joinOrCreate(name)
+    const room = invite ? await client.joinById(invite) : await client.joinOrCreate(name, { map: map.id })
     if (room.name !== name) {
       await room.leave()
       throw new Error('This invite is for a different game mode.')
     }
-    return new MatchConnection(handlers, room)
+    return new MatchConnection(handlers, map, room)
   }
 
-  static solo(handlers: Handlers, now?: () => number) { return new MatchConnection(handlers, undefined, now) }
+  static solo(handlers: Handlers, map: ArenaMap, now?: () => number) { return new MatchConnection(handlers, map, undefined, now) }
 
   get isSolo() { return !this.room }
   get id() { return this.room?.sessionId ?? 'local' }
@@ -153,7 +162,7 @@ export class MatchConnection {
   restart(options: SoloOptions, practiceSide?: 'pilot' | 'mech', configure?: (match: Match) => void) {
     if (!this.isSolo) return
     if (this.local) disposeMatch(this.local)
-    this.local = createMatch(undefined, options, (this.ffa?.round ?? 0) + 1)
+    this.local = createMatch(undefined, options, (this.ffa?.round ?? 0) + 1, undefined, this.map.id)
     this.local.debugBots = this.debug
     if (practiceSide) startPracticeBattle(this.local, this.id, practiceSide)
     else startSolo(this.local, this.id)
@@ -318,8 +327,8 @@ export class MatchConnection {
       const local = snapshot.operators.find(operator => operator.id === this.id)
       if (!local) return
       window.clearTimeout(this.startupTimer)
-      const { spawn, yaw } = sluiceSeats[local.seat]
-      this.arena = spawnPilot(createCombatWorld(createSluiceStage, { prediction: true, breakable: 'replicated', arenaBounds: sluiceBounds,
+      const { spawn, yaw } = this.map.seats[local.seat]
+      this.arena = spawnPilot(createCombatWorld(this.map, { prediction: true, breakable: 'replicated',
         allowsDamage: (source, target) => this.ffa?.status !== 'boss' ||
           (source === this.ffa.candidate) !== (target === this.ffa.candidate),
       }), spawn, {
@@ -341,7 +350,7 @@ export class MatchConnection {
     const before = this.arena.movement.position
     const revision = this.arena.life.revision
     const warps = this.arena.abilities.warps
-    syncFractures(this.arena.world, snapshot.fractures ?? freshFractures())
+    syncFractures(this.arena.world, snapshot.fractures ?? freshFractures(this.arena.world))
     restorePilot(this.arena, snapshot.self)
     installCombatEntities(world, snapshot.entities, this.id)
     syncSalvage(this.arena.world, snapshot.tick, false)

@@ -1,21 +1,29 @@
-import { createMatch, disposeMatch, joinMatch, leaveMatch, stepMatch } from '../../packages/shared/match/world'
+import { createMatch, disposeMatch, joinMatch, leaveMatch, stepMatch, type Match } from '../../packages/shared/match/world'
 import { withMatchSnapshotViews } from '../../packages/shared/match/snapshots'
 import { queueInput, queuePurchase } from '../../packages/shared/match/commands'
 import { setReady } from '../../packages/shared/match/round'
 import { Room, type Client } from '@colyseus/core'
-import { sluiceSeats } from '../../packages/content/maps/sluice'
+import { defaultMapId, isMapId, type MapId } from '../../packages/content/maps'
 import { SNAPSHOT_INTERVAL } from '../../packages/shared/match/protocol'
 
-export class PilotRoom extends Room {
-  override maxClients = sluiceSeats.length
+export interface RoomOptions { map?: unknown }
+
+export class PilotRoom extends Room<{ metadata: { map: MapId } }> {
   override maxMessagesPerSecond = 150
-  protected readonly session = this.createMatch()
-  protected createMatch() { return createMatch() }
+  protected session!: Match
+  protected createMatch(map: MapId) { return createMatch(undefined, undefined, 1, undefined, map) }
   private readonly subscribed = new Set<string>()
   private roundLocked = false
 
-  override onCreate() {
-    this.onMessage('ready', client => { this.subscribed.add(client.sessionId) })
+  override onCreate(options?: RoomOptions) {
+    // The matchmaker filters on the requested map. Metadata reports the map the match was built on.
+    this.session = this.createMatch(isMapId(options?.map) ? options.map : defaultMapId)
+    this.maxClients = this.session.map.seats.length
+    void this.setMetadata({ map: this.session.map.id })
+    this.onMessage('ready', client => {
+      client.send('map', this.session.map.id)
+      this.subscribed.add(client.sessionId)
+    })
     this.onMessage('input', (client, message: unknown) => { queueInput(this.session, client.sessionId, message) })
     this.onMessage('shop', (client, message: unknown) => {
       const reply = queuePurchase(this.session, client.sessionId, message)

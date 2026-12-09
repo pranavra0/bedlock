@@ -108,7 +108,8 @@ export class EnvironmentKit {
       return point.toArray()
     })
     this.arena.add(finish, positions, placedNormals)
-    this.shadow.push(...positions)
+    // A terrain hull has hundreds of thousands of coordinates: too many to spread as arguments.
+    for (const position of positions) this.shadow.push(position)
   }
 
   ink(from: InkPoint, to: InkPoint, weight: number) {

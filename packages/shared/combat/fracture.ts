@@ -1,5 +1,5 @@
 import { operatorMotor } from './components'
-import { sluiceFailures, type Breakable } from '../../content/maps/failures'
+import type { Breakable } from '../../content/maps/failures'
 import { addStageCollider, removeStageCollider, terrainQueries, upright } from '../physics/stage'
 import { plus, vec, type Vec3 } from '../movement/math'
 import { motorCenter, syncCollider } from '../movement/motor'
@@ -10,15 +10,17 @@ import type { CombatWorld } from './world'
 // collapseAt is preserved in the wrecked state so a new viewer can age the effect.
 export interface FractureState { health: number; collapseAt: number; fallen: boolean }
 
-export function freshFractures(): FractureState[] {
-  return sluiceFailures.map(({ health }) => ({ health, collapseAt: 0, fallen: false }))
+const failuresOf = (world: Pick<CombatWorld, 'map'>) => world.map?.failures ?? []
+
+export function freshFractures(world: Pick<CombatWorld, 'map'>): FractureState[] {
+  return failuresOf(world).map(({ health }) => ({ health, collapseAt: 0, fallen: false }))
 }
 
 export function syncFractures(world: CombatWorld, next: readonly FractureState[]) {
   if (!world.fractures) return
   let changed = false
   const added: ReturnType<typeof addStageCollider>[] = []
-  for (const [index, part] of sluiceFailures.entries()) {
+  for (const [index, part] of failuresOf(world).entries()) {
     const current = world.fractures[index]
     if (current.fallen !== next[index].fallen) {
       const fallen = next[index].fallen
@@ -68,7 +70,7 @@ function distanceToPart({ bounds, reach }: Breakable, point: Vec3) {
 }
 
 export function warnedSpan(world: CombatWorld, point: Vec3) {
-  return sluiceFailures.find((part, index) => {
+  return failuresOf(world).find((part, index) => {
     const state = world.fractures?.[index]
     return index < 2 && state?.collapseAt && !state.fallen && distanceToPart(part, point) < 0.35
   })
@@ -77,7 +79,7 @@ export function warnedSpan(world: CombatWorld, point: Vec3) {
 export function stressTerrain(world: CombatWorld, point: Vec3, damage: number, radius = 0.35) {
   // The server and an offline range own their topology. Prediction only installs snapshots.
   if (!world.fractures || !world.mutableTerrain) return
-  for (const [index, part] of sluiceFailures.entries()) {
+  for (const [index, part] of failuresOf(world).entries()) {
     const state = world.fractures[index]
     if (state.collapseAt) continue
     const falloff = Math.max(0, 1 - distanceToPart(part, point) / radius)

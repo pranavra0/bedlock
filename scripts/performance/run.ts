@@ -125,7 +125,7 @@ async function open(capture: boolean) {
       }
     })
     const start = performance.now()
-    await page.goto(origin + '/?quality=' + flags.quality + (capture ? '&capture' : ''), { waitUntil: 'load' })
+    await page.goto(origin + '/?map=sluice&quality=' + flags.quality + (capture ? '&capture' : ''), { waitUntil: 'load' })
     await page.waitForFunction(() => Boolean(window.bedlockBenchmark))
     const readyMs = performance.now() - start
     const navigation = await page.evaluate(() => {

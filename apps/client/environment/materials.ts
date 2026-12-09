@@ -29,6 +29,7 @@ const surfaces = {
   plainRamp: { color: palette.roof, kind: 11 },
   plainRoadConcrete: { color: palette.roadConcrete, kind: 11 },
   lane: { color: palette.lane, kind: 6 },
+  terrain: { color: palette.terrainGrass, kind: 12 },
   water: { color: 0x698f9a, kind: 7 },
   cascade: { color: 0xcdddcf, kind: 8 },
   ridge: { color: 0x778e99, kind: 5 },
@@ -37,6 +38,11 @@ const surfaces = {
 
 export type Finish = keyof typeof surfaces
 type MaterialFinish = Finish | 'architecture'
+
+function glslColor(hex: number) {
+  const { r, g, b } = new Color(hex)
+  return [r, g, b].map(value => value.toFixed(4)).join(', ')
+}
 
 export function surfaceAppearance(finish: Finish) {
   const surface = surfaces[finish]
@@ -316,6 +322,7 @@ const fragmentShader = /* glsl */ `
   ${paintNoiseGLSL}
   uniform vec3 uColor;
   uniform sampler2D uSurfaceNoise;
+  const vec3 terrainSand = vec3(${glslColor(palette.terrainSand)});
 
   float surfaceNoise(vec2 p) {
     return texture2D(uSurfaceNoise, (p + .5) / 32.0).r;
@@ -469,6 +476,15 @@ const fragmentShader = /* glsl */ `
         paint *= .88 + .11 * broad + .05 * inner - joint * .32;
         paint = mix(paint, paint * vec3(.62, .52, .47), recess * (wall ? .57 : .26));
       }
+    } else if (kind == 12) {
+      // Rolling ground: grass holds the gentle ground and sand shows on the slopes.
+      vec2 p = vWorld.xz;
+      float wash = surfaceNoise(p * .043);
+      float close = 1.0 - smoothstep(20.0, 70.0, distanceToEye);
+      float grain = close > .02 ? surfaceNoise(p * .9) : .5;
+      float gentle = crisp(normal.y + (wash - .5) * .09, .89);
+      paint = mix(terrainSand, paint, gentle);
+      paint *= .93 + .09 * smoothstep(.3, .7, wash) + (grain - .5) * close * .08;
     } else if (kind == 11) {
       float across = abs(normal.z) > .71 ? vWorld.x : vWorld.z;
       vec2 p = abs(normal.y) < .74 ? vec2(across, vWorld.y) : vWorld.xz;

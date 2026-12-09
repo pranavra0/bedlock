@@ -1,14 +1,14 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { vec, plus, minus, length, unit, type Vec3 } from '../movement/math'
-import { roadMesh } from './road'
-import { castStageShape, stageRays, terrainQueries, upright } from './stage-queries'
+import { roadMesh, sweepMesh } from './road'
+import { castStageShape, markHeightfieldWorld, stageRays, terrainQueries, upright } from './stage-queries'
 export { terrainQueries, upright } from './stage-queries'
 
 // Pilots use Rapier for terrain queries. Combat hitboxes are swept separately.
 export const characterGroups = 0x0002_0000
 export const cut = 0.002
 
-export type StageTone = 'floor' | 'bank' | 'steel' | 'deck' | 'ramp' | 'ledge' | 'wall' | 'facade' | 'oxide'
+export type StageTone = 'floor' | 'bank' | 'steel' | 'deck' | 'ramp' | 'ledge' | 'wall' | 'facade' | 'oxide' | 'terrain'
 
 export interface StageBox {
   center: Vec3
@@ -28,7 +28,34 @@ export interface StageRoad extends StageBox {
   openEnd?: 'start' | 'end'
 }
 
-export type StageSolid = StageBox | StageHull | StageRoad
+/** Rolling ground. See `heightfield.ts` for the layout of `heights`. */
+export interface StageHeightfield {
+  /** World position of the grid center at height 0. */
+  center: Vec3
+  size: { x: number; z: number }
+  /** Cell counts. `heights` has (rows + 1) × (cols + 1) entries. */
+  rows: number
+  cols: number
+  heights: Float32Array
+  tone: 'terrain'
+}
+
+/** A deck or pipe swept along a world-space centerline. See `sweepMesh` in `road.ts`. */
+export interface StageSweep {
+  /** Top centerline, sampled every couple of units. */
+  path: readonly Vec3[]
+  width: number
+  profile: 'road' | 'halfpipe' | 'quarterpipe'
+  /** Edge rise: the crown of a road, or the wall height of a pipe. */
+  curl?: number
+  /** Superelevation per path sample: rise across per unit of width, positive lifting the right edge. */
+  bank?: readonly number[]
+  thickness: number
+  openEnd?: 'start' | 'end' | 'both'
+  tone: StageTone
+}
+
+export type StageSolid = StageBox | StageHull | StageRoad | StageHeightfield | StageSweep
 
 const stageColliders = new WeakMap<RAPIER.World, Map<StageSolid, RAPIER.Collider>>()
 
@@ -58,6 +85,7 @@ export function stageTemplate(solids: readonly StageSolid[]): () => RAPIER.World
 
     // Each restored world owns its colliders, including later fractures and salvage.
     const world = RAPIER.World.restoreSnapshot(template.bytes)
+    if (solids.some(solid => 'heights' in solid)) markHeightfieldWorld(world)
     stageColliders.set(world, new Map(template.handles.map(([solid, handle]) => [solid, world.getCollider(handle)])))
     return world
   }
@@ -65,7 +93,14 @@ export function stageTemplate(solids: readonly StageSolid[]): () => RAPIER.World
 
 export function addStageCollider(world: RAPIER.World, solid: StageSolid) {
   let collider: RAPIER.ColliderDesc | null
-  if ('vertices' in solid) {
+  if ('heights' in solid) {
+    const { rows, cols, heights, size, center } = solid
+    collider = RAPIER.ColliderDesc.heightfield(rows, cols, heights, vec(size.x, 1, size.z), RAPIER.HeightFieldFlags.FIX_INTERNAL_EDGES)
+    collider.setTranslation(center.x, center.y, center.z)
+    markHeightfieldWorld(world)
+  } else if ('path' in solid) {
+    collider = meshCollider(sweepMesh(solid))
+  } else if ('vertices' in solid) {
     const points = new Float32Array(solid.vertices.flatMap(({ x, y, z }) => [x, y, z]))
     collider = RAPIER.ColliderDesc.convexHull(points)
     if (!collider) throw new Error('Invalid convex terrain panel')
@@ -90,7 +125,10 @@ export function removeStageCollider(world: RAPIER.World, solid: StageSolid) {
 }
 
 function roadCollider(road: StageRoad) {
-  const { vertices, asphalt, stripes, shoulders, shell } = roadMesh(road)
+  return meshCollider(roadMesh(road))
+}
+
+function meshCollider({ vertices, asphalt, stripes, shoulders, shell }: ReturnType<typeof roadMesh>) {
   return RAPIER.ColliderDesc.trimesh(new Float32Array(vertices.flatMap(({ x, y, z }) => [x, y, z])),
     new Uint32Array([...asphalt, ...stripes, ...shoulders, ...shell]), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
 }

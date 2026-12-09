@@ -1,7 +1,6 @@
-import { fractureMask } from '../combat/fracture'
 import { hasClearPath } from '../physics/stage'
 import type { Pilot } from '../combat/combatant'
-import { sluiceRouteVariants } from '../../content/maps/sluice'
+import { arenaMap } from '../combat/world'
 import type { Move, NavigationNode } from '../../content/maps/navigation'
 import { flat, length, minus, plus, vec, type Vec3 } from '../movement/math'
 
@@ -10,13 +9,22 @@ export interface RouteStep { position: Vec3; move: Move }
 const distance = (a: Vec3, b: Vec3) => length(minus(a, b))
 const footLine = vec(0, 0.6)
 
-export function hasFloor(arena: Pilot, position: Vec3) {
-  return !hasClearPath(arena.world.terrain, plus(position, vec(0, 0.35)), plus(position, vec(0, -0.85)))
+/** tan(35°): the steepest straight shortcut a bot takes on a map with rolling ground. */
+const shortcutGrade = 0.7
+
+export function hasFloor(arena: Pilot, position: Vec3, depth = 0.85) {
+  return !hasClearPath(arena.world.terrain, plus(position, vec(0, 0.35)), plus(position, vec(0, -depth)))
 }
 
+/**
+ * A straight walk with clear chest and shin rays and floor under every step. Most maps allow
+ * 0.5 of rise. A map with `slopedShortcuts` allows a 35° grade, and its floor may sag a little
+ * below the straight line, as it does across a gentle hollow.
+ */
 export function clearWalk(arena: Pilot, from: Vec3, to: Vec3) {
   const delta = minus(to, from)
-  if (Math.abs(delta.y) > 0.5) return false
+  const sloped = arena.world.map?.slopedShortcuts === true
+  if (Math.abs(delta.y) > (sloped ? Math.max(0.5, length(flat(delta)) * shortcutGrade) : 0.5)) return false
   const side = vec(delta.z, 0, -delta.x)
   const width = length(side)
   if (width < 0.05) return true
@@ -28,7 +36,7 @@ export function clearWalk(arena: Pilot, from: Vec3, to: Vec3) {
   }
   for (let i = 0.75; i < width; i += 1.5) {
     const p = vec(from.x + delta.x * i / width, from.y + delta.y * i / width, from.z + delta.z * i / width)
-    if (!hasFloor(arena, p)) return false
+    if (!hasFloor(arena, p, sloped ? 1.3 : 0.85)) return false
   }
   return true
 }
@@ -41,12 +49,8 @@ function anchors(arena: Pilot, position: Vec3, navigation: readonly NavigationNo
     .filter(({ index }) => clearWalk(arena, position, navigation[index].position)).slice(0, 3)
 }
 
-export function routeTopology(arena: Pilot) {
-  return (fractureMask(arena.world) & 3) | (arena.world.salvage?.pose.phase === 'docked' ? 4 : 0)
-}
-
 export function findRoute(arena: Pilot, from: Vec3, to: Vec3): RouteStep[] {
-  const navigation = sluiceRouteVariants[routeTopology(arena)]
+  const navigation = arenaMap(arena.world).routes(arena.world)
   if (distance(from, to) < 15 && clearWalk(arena, from, to)) return [{ position: to, move: 'run' }]
   const sources = anchors(arena, from, navigation)
   const destinations = anchors(arena, to, navigation)

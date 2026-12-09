@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { beforeAll, expect, it, vi } from 'vitest'
 import { MatchConnection } from './connection'
+import { sluiceMap } from '../../packages/content/maps/sluice'
 import type { ArenaInput } from '../../packages/shared/combat/combat-input'
 import { getOperator, operators } from '../../packages/shared/match/world'
 import { vec } from '../../packages/shared/movement/math'
@@ -13,7 +14,7 @@ beforeAll(async () => { await RAPIER.init() })
 it('plays each predicted dash once through acknowledgement and skips a rejected press', () => {
   vi.stubGlobal('window', globalThis)
   const event = vi.fn()
-  const connection = MatchConnection.solo({ event, ready() {}, snapshot() {}, closed() {} })
+  const connection = MatchConnection.solo({ event, ready() {}, snapshot() {}, closed() {} }, sluiceMap)
   const input: ArenaInput = {
     movement: { wish: vec(1), facing: vec(0, 0, -1), jump: false, crouch: false },
     combat: { fire: false, melee: false, meleePressed: false },
@@ -48,7 +49,7 @@ it('presents confirmed contact once to the attacker, victim and observer paths',
   vi.stubGlobal('window', globalThis)
   const event = vi.fn()
   let now = 100
-  const connection = MatchConnection.solo({ event, ready() {}, snapshot() {}, closed() {} }, () => now)
+  const connection = MatchConnection.solo({ event, ready() {}, snapshot() {}, closed() {} }, sluiceMap, () => now)
   const input: ArenaInput = {
     movement: { wish: vec(), facing: vec(0, 0, -1), jump: false, crouch: false },
     combat: { fire: false, melee: false, meleePressed: false },

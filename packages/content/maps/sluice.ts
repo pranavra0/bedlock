@@ -3,9 +3,11 @@ import { vec, type Vec3 } from '../../shared/movement/math'
 import { stageTemplate, type StageSolid } from '../../shared/physics/stage'
 import { block, deck, ramp, road, terrainGrid, viaduct } from './architecture'
 import { routeGraph } from './navigation'
+import type { ArenaMap } from './arena'
+import { fractureMask } from '../../shared/combat/fracture'
 
 import { sluiceFailures } from './failures'
-import { salvageDock, salvageGantry } from './salvage'
+import { salvageDock, salvageGantry, sluiceSalvage } from './salvage'
 
 const edgeX = 62
 const edgeZ = 60
@@ -189,3 +191,12 @@ export const sluiceRouteVariants = Array.from({ length: 8 }, (_, mask) => naviga
 export const sluiceNavigation = sluiceRouteVariants[0]
 
 export const sluiceContains = ({ x, z }: Vec3) => Math.abs(x) < edgeX && Math.abs(z) < edgeZ
+
+export const sluiceMap: ArenaMap = {
+  id: 'sluice', name: 'Sluice',
+  createStage: createSluiceStage, solids: sluiceSolids, bounds: sluiceBounds, contains: sluiceContains,
+  seats: sluiceSeats, mechSpawn, assaultSpawns, supplies: sluiceSupplies, patrol: sluicePatrol,
+  failures: sluiceFailures, salvage: sluiceSalvage,
+  routes: world => sluiceRouteVariants[(fractureMask(world) & 3) | (world.salvage?.pose.phase === 'docked' ? 4 : 0)],
+  practice: { spawn: sluiceRangeSpawn, starts: sluicePracticeStarts, targets: sluiceRangeTargets },
+}

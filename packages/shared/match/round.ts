@@ -8,7 +8,6 @@ import { advanceSupplies, supplyStates, collectLoot, distance, streakPayout } fr
 import { botCommand } from './bot'
 import { queueInput } from './commands'
 import { encodeInput } from './protocol'
-import { sluiceContains, sluiceSeats } from '../../content/maps/sluice'
 import type { MatchResult, Rank } from './ffa'
 import { seededRandom } from './random'
 import { flightViews } from '../combat/projectiles'
@@ -50,7 +49,7 @@ export function prepareRoundTick(match: Match, tick: number) {
 export function finishRoundTick(match: Match) {
   if (!canPlay(match)) return
   for (const arena of operators(match)) {
-    if (!isDead(arena.vitals) && arena.movement.grounded && sluiceContains(arena.movement.position)) {
+    if (!isDead(arena.vitals) && arena.movement.grounded && match.map.contains(arena.movement.position)) {
       arena.progress.lastGround = arena.movement.position
     }
   }
@@ -121,7 +120,7 @@ export function checkVotes(match: Match) {
 }
 
 export function beginRound(match: Match, tick = match.tick) {
-  syncFractures(match, freshFractures())
+  syncFractures(match, freshFractures(match))
   match.votes.clear()
   clearPickupsAndSupplies(match)
   match.notices.length = 0
@@ -141,10 +140,11 @@ export function respawnSite(match: Match, id: string) {
   if (match.status === 'boss') return assaultSpawn(match, id)
   const self = getOperator(match, id)!
   const rivals = operators(match).filter(player => player !== self && !isDead(player.vitals))
-  let best = sluiceSeats[self.seat]
+  const { seats } = match.map
+  let best = seats[self.seat]
   let bestScore = -Infinity
-  for (let offset = 0; offset < sluiceSeats.length; offset++) {
-    const site = sluiceSeats[(self.seat + offset) % sluiceSeats.length]
+  for (let offset = 0; offset < seats.length; offset++) {
+    const site = seats[(self.seat + offset) % seats.length]
     const eye = plus(site.spawn, vec(0, 1.25))
     const score = rivals.reduce((min, arena) => {
       const point = plus(arena.movement.position, vec(0, 1.25))

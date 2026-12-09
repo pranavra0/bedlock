@@ -1,6 +1,6 @@
 import { operatorMotor } from './components'
 import type { Collider } from '@dimforge/rapier3d-compat'
-import { salvageDeck, salvageDelay, salvageDock, salvageDuration } from '../../content/maps/salvage'
+import { sluiceSalvage, type SalvageSite } from '../../content/maps/salvage'
 import { length, minus, plus, scale, vec, type Vec3 } from '../movement/math'
 import { motorCenter, syncCollider, type MovementMotor } from '../movement/motor'
 import { addStageCollider, removeStageCollider, terrainQueries, upright } from '../physics/stage'
@@ -21,11 +21,13 @@ export interface SalvageRuntime {
   tick: number
 }
 
-const delay = ticks(salvageDelay)
-const duration = ticks(salvageDuration)
-const half = scale(salvageDeck.size, 0.5)
+const half = scale(sluiceSalvage.deck.size, 0.5)
 
-export function salvagePose(fractures: readonly FractureState[] | undefined, tick: number): SalvagePose | undefined {
+// The lift path is authored for the Sluice canal: it follows the two transfer leaves.
+export function salvagePose(fractures: readonly FractureState[] | undefined, tick: number,
+  site: SalvageSite = sluiceSalvage): SalvagePose | undefined {
+  const delay = ticks(site.delay)
+  const duration = ticks(site.duration)
   const west = fractures?.[0]
   const east = fractures?.[1]
   if (!west?.fallen && !east?.fallen) return
@@ -33,7 +35,7 @@ export function salvagePose(fractures: readonly FractureState[] | undefined, tic
   const start = (left ? west! : east!).collapseAt + delay
   if (tick < start) return
   if (tick >= start + duration) {
-    return { position: plus(salvageDock, vec(0, -half.y)), yaw: (left ? -1 : 1) * Math.PI / 2, phase: 'docked' }
+    return { position: plus(site.dock, vec(0, -half.y)), yaw: (left ? -1 : 1) * Math.PI / 2, phase: 'docked' }
   }
 
   const t = clamp((tick - start) / duration, 0, 1)
@@ -61,12 +63,13 @@ function onDeck(motor: MovementMotor, pose: SalvagePose) {
 }
 
 export function syncSalvage(world: CombatWorld, tick: number, carry: boolean) {
-  if (!world.fractures) return
+  const site = world.map?.salvage
+  if (!world.fractures || !site) return
   const current = world.salvage
-  const pose = salvagePose(world.fractures, tick)
+  const pose = salvagePose(world.fractures, tick, site)
   if (!pose) {
     if (current) {
-      removeStageCollider(world.terrain, salvageDeck)
+      removeStageCollider(world.terrain, site.deck)
       world.salvage = undefined
       world.terrain.step()
     }
@@ -74,7 +77,7 @@ export function syncSalvage(world: CombatWorld, tick: number, carry: boolean) {
   }
   if (current?.tick === tick || current?.pose.phase === 'docked' && pose.phase === 'docked') return
 
-  const collider = current?.collider ?? addStageCollider(world.terrain, salvageDeck)
+  const collider = current?.collider ?? addStageCollider(world.terrain, site.deck)
   const { yaw } = pose
   collider.setTranslation(pose.position)
   collider.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) })

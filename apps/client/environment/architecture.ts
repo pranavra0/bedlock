@@ -1,12 +1,13 @@
 import { BufferGeometry, Float32BufferAttribute, Quaternion } from 'three'
-import { roadMesh } from '../../../packages/shared/physics/road'
-import type { StageRoad, StageSolid, StageTone } from '../../../packages/shared/physics/stage'
+import { heightfieldMesh } from '../../../packages/shared/physics/heightfield'
+import { roadMesh, sweepMesh } from '../../../packages/shared/physics/road'
+import type { StageRoad, StageSolid, StageSweep, StageTone } from '../../../packages/shared/physics/stage'
 import type { EnvironmentKit, KitFrame } from './kit'
 import type { Finish } from './materials'
 
 const faces: Record<StageTone, Finish> = {
   floor: 'pavement', bank: 'bank', ledge: 'concrete', ramp: 'ramp', steel: 'steel', deck: 'asphalt', wall: 'concrete',
-  facade: 'facade', oxide: 'hazard',
+  facade: 'facade', oxide: 'hazard', terrain: 'terrain',
 }
 
 const plainFaces: Partial<Record<StageTone, Finish>> = {
@@ -17,8 +18,21 @@ export function addStageSolid(kit: EnvironmentKit, solid: StageSolid, appearance
   const { tone } = solid
   const graybox = appearance === 'graybox'
   const finish = graybox ? 'concrete' : (appearance === 'plain' ? plainFaces[tone] : undefined) ?? faces[tone]
+  if ('heights' in solid) {
+    const { vertices, faces } = heightfieldMesh(solid)
+    // Smooth normals let the shader blend grass into sand across the slope.
+    const ground = new BufferGeometry().setIndex(faces)
+      .setAttribute('position', new Float32BufferAttribute(vertices.flatMap(({ x, y, z }) => [x, y, z]), 3))
+    ground.computeVertexNormals()
+    kit.hull(finish, { vertices, faces }, undefined, graybox ? undefined : ground.getAttribute('normal'))
+    return
+  }
   if ('vertices' in solid) {
     kit.hull(finish, solid)
+    return
+  }
+  if ('path' in solid) {
+    addSweep(kit, solid, graybox, appearance === 'plain' ? 'plainRoadConcrete' : 'roadConcrete')
     return
   }
   const { center, rotation, size } = solid
@@ -75,4 +89,58 @@ function addRoad(frame: KitFrame, road: StageRoad, graybox: boolean, shellFinish
     frame.part('roadPaint', [0, thickness / 2 + .004, (dash + .5) * spacing - length / 2],
       [.17, .006, Math.min(2.7, spacing * .44)])
   }
+}
+
+function addSweep(kit: EnvironmentKit, sweep: StageSweep, graybox: boolean, shellFinish: Finish) {
+  const { vertices, asphalt, stripes, shoulders, shell } = sweepMesh(sweep)
+  if (graybox) {
+    kit.hull('concrete', { vertices, faces: [...asphalt, ...stripes, ...shoulders, ...shell] })
+    return
+  }
+  const top = new BufferGeometry().setIndex([...asphalt, ...stripes, ...shoulders])
+    .setAttribute('position', new Float32BufferAttribute(vertices.flatMap(({ x, y, z }) => [x, y, z]), 3))
+  top.computeVertexNormals()
+  const normals = top.getAttribute('normal')
+  if (sweep.profile !== 'road') {
+    // Pipes read as one poured surface.
+    kit.hull(shellFinish, { vertices, faces: [...asphalt, ...stripes, ...shoulders] }, undefined, normals)
+    kit.hull(shellFinish, { vertices, faces: shell })
+    return
+  }
+  kit.hull('asphalt', { vertices, faces: asphalt }, undefined, normals)
+  kit.hull('roadPaint', { vertices, faces: stripes }, undefined, normals)
+  kit.hull('roadConcrete', { vertices, faces: shoulders }, undefined, normals)
+  kit.hull(shellFinish, { vertices, faces: shell })
+  addCenterDashes(kit, sweep.path)
+}
+
+/** Paint dashes along a curved centerline, one every 6.4 units of travel. */
+function addCenterDashes(kit: EnvironmentKit, path: StageSweep['path']) {
+  const dash = 2.7, spacing = 6.4, half = .085, lift = .006
+  const dashes: { x: number; y: number; z: number }[] = []
+  const faces: number[] = []
+  let travelled = 0
+  let next = spacing / 2
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i]
+    const span = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z)
+    if (span < 1e-6) continue
+    const along = { x: (b.x - a.x) / span, y: (b.y - a.y) / span, z: (b.z - a.z) / span }
+    const flat = Math.hypot(along.x, along.z) || 1
+    const side = { x: along.z / flat * half, z: -along.x / flat * half }
+    while (next <= travelled + span) {
+      const t = next - travelled
+      const length = Math.min(dash / 2, t, travelled + span - next)
+      const center = { x: a.x + along.x * t, y: a.y + along.y * t + lift, z: a.z + along.z * t }
+      const base = dashes.length
+      for (const [s, l] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        dashes.push({ x: center.x + side.x * s + along.x * length * l, y: center.y + along.y * length * l,
+          z: center.z + side.z * s + along.z * length * l })
+      }
+      faces.push(base, base + 2, base + 1, base + 1, base + 2, base + 3)
+      next += spacing
+    }
+    travelled += span
+  }
+  if (faces.length) kit.hull('roadPaint', { vertices: dashes, faces })
 }

@@ -17,7 +17,7 @@ import type { MatchSnapshot } from '../packages/shared/match/protocol'
 let match!: Match
 class FractureRoom extends PilotRoom {
   protected override createMatch() {
-    match = createMatch({ ...ffaRules, countdown: 0.15, supplyInterval: 60 }, undefined, 1, 19)
+    match = createMatch({ ...ffaRules, countdown: 0.15, supplyInterval: 60 }, undefined, 1, 19, 'sluice')
     return match
   }
 }

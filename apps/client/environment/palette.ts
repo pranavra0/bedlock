@@ -14,6 +14,8 @@ export const palette = {
   facade: 0x97998a,
   hazard: 0xc4583c,
   lane: 0xd4c4a4,
+  terrainGrass: 0x8fa65a,
+  terrainSand: 0xd8c08a,
   rim: 0xddecf2,
   sun: 0xffd3a1,
   skyZenith: 0x1f63d8,

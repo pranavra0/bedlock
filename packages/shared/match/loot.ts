@@ -10,7 +10,6 @@ import { fieldWeapons, pilotWeapons, weaponSlots } from '../../content/weapons/p
 import { abilityIds } from '../../content/abilities/pilot'
 import { type LootContents, supplyFlight } from './ffa'
 import type { ShopItem } from './protocol'
-import { sluiceSeats, sluiceContains, sluiceSupplies } from '../../content/maps/sluice'
 import { groundPosition, canPlace, hasClearPath, sweepStage } from '../physics/stage'
 
 const capsuleShape = new RAPIER.Ball(0.66)
@@ -108,9 +107,10 @@ export function scatter(match: Match, arena: Operator, at: Vec3, contents: LootC
   const lastGround = arena.progress.lastGround
   const attempts = [plus(at, offset), at]
   if (lastGround) attempts.push(plus(lastGround, offset), lastGround)
-  attempts.push(sluiceSeats[arena.seat].spawn, ...sluiceSeats.map(site => site.spawn))
+  const { seats, contains } = match.map
+  attempts.push(seats[arena.seat].spawn, ...seats.map(site => site.spawn))
   for (const probe of attempts) {
-    if (!sluiceContains(probe)) continue
+    if (!contains(probe)) continue
     const position = groundPosition(match.terrain, probe, 44)
     if (!position || !canPlace(match.terrain, position, 0.1)) continue
     spawnPickup(match, position, contents, options.heldFrom)
@@ -273,9 +273,10 @@ function supplyOverlapsPilot(match: Match, point: Vec3, radius: number, below: n
 function dispatchSupply(match: Match, releaseAt: number, tick: number) {
   const arena = operators(match)[0]
   if (!arena) return
-  const offset = Math.floor(match.random() * sluiceSupplies.length)
-  for (let index = 0; index < sluiceSupplies.length; index++) {
-    const site = sluiceSupplies[(offset + index) % sluiceSupplies.length]
+  const { supplies } = match.map
+  const offset = Math.floor(match.random() * supplies.length)
+  for (let index = 0; index < supplies.length; index++) {
+    const site = supplies[(offset + index) % supplies.length]
     const ground = groundPosition(arena.world.terrain, site, 1)
     if (!ground || supplyOverlapsPilot(match, ground, 4, 1, match.rules.supplyHeight + 2)
       || match.entities.values(supplyComponent).some(supply => distance(supply.ground, ground) < 6)) continue

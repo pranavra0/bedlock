@@ -40,7 +40,7 @@ Expressive effects driven by actual motion are the signature. The game should lo
 
 ## Maps and assets
 
-- Distinctive spillways, gantries, ramps and towers with large readable shapes, restrained graffiti, signage and wear. Sluice centers on the transfer bridge, spillway, return chute and intake gantry.
+- Distinctive spillways, gantries, ramps and towers with large readable shapes, restrained graffiti, signage and wear. Sluice centers on the transfer bridge, spillway, return chute and intake gantry. Dunes is an untextured blockout of rolling grass and sand around a lattice tower, a broken ring overpass, a dam with a bunker, a shed hollow, a crater and a trench. Its terrain shades from grass on gentle ground to sand on slopes, and its fixtures use the plain finishes until an art pass.
 - Geometry communicates routes, launch angles and natural encounters. Preserve open flight routes, ramps, multiple approaches to high ground and Titan clearance. Decorative geometry must not snag movement or create invisible collision.
 - Author shared solids in `packages/content/maps/` using the existing architecture builders. Keep client paint, trim and fittings flush with collision geometry; instance repeated props.
 - Use licensed assets, record their sources and modifications in [ASSETS.md](ASSETS.md), and keep runtime assets in `public/`.

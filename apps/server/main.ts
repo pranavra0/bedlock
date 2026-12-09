@@ -23,6 +23,6 @@ const server = new Server({
     app.use(staticAssets(dist, { maxAge: 0 }))
   } : undefined,
 })
-server.define(FFA_ROOM, PilotRoom)
+server.define(FFA_ROOM, PilotRoom).filterBy(['map'])
 await server.listen(port, host)
 console.log(`Bedlock ${serveClient ? 'game and web' : 'game'} server listening on ${host}:${port}`)

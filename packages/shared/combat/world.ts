@@ -14,6 +14,7 @@ import type { ArenaInput, CombatEventRecord } from './combat-input'
 import { motorHitboxes, type CombatPose, type CombatTarget } from './hitboxes'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import { createStage, type StageSource } from '../physics/stage'
+import type { ArenaMap } from '../../content/maps/arena'
 import { plus, vec, type Vec3 } from '../movement/math'
 import { advanceFractures, freshFractures, type FractureState } from './fracture'
 import { syncSalvage, type SalvageRuntime } from './salvage'
@@ -48,6 +49,8 @@ export const practicePolicy: CombatPolicy = {
 export interface CombatWorld {
   readonly policy: CombatPolicy
   readonly terrain: RAPIER.World
+  /** The arena this world was built from. Test stages have none. */
+  readonly map?: ArenaMap
   readonly arenaBounds?: { x: number; z: number }
   readonly entities: Entities
   readonly events: CombatEventRecord[]
@@ -59,7 +62,8 @@ export interface CombatWorld {
   salvage?: SalvageRuntime
 }
 
-export function createCombatWorld(solids: StageSource, options: {
+/** Build from an arena map, or from a bare stage for tests. A map supplies its own bounds. */
+export function createCombatWorld(source: StageSource | ArenaMap, options: {
   policy?: CombatPolicy
   allowsDamage?: CombatPolicy['allowsDamage']
   authoritative?: boolean
@@ -68,14 +72,26 @@ export function createCombatWorld(solids: StageSource, options: {
   targets?: readonly TargetDefinition[]
   arenaBounds?: CombatWorld['arenaBounds']
 } = {}): CombatWorld {
+  const map = isArenaMap(source) ? source : undefined
   const world: CombatWorld = {
     policy: options.policy ?? { ...practicePolicy, allowsDamage: options.allowsDamage ?? practicePolicy.allowsDamage,
-      allowsInfluence: options.allowsDamage }, terrain: createStage(solids), authoritative: options.authoritative ?? false, tick: 0,
-    arenaBounds: options.arenaBounds, entities: new Entities(), events: [],
-    prediction: options.prediction ?? false, mutableTerrain: options.breakable === 'owned', fractures: options.breakable ? freshFractures() : undefined,
+      allowsInfluence: options.allowsDamage }, authoritative: options.authoritative ?? false, tick: 0,
+    terrain: map ? map.createStage() : createStage(source as StageSource), map,
+    arenaBounds: options.arenaBounds ?? map?.bounds, entities: new Entities(), events: [],
+    prediction: options.prediction ?? false, mutableTerrain: options.breakable === 'owned', fractures: options.breakable ? freshFractures({ map }) : undefined,
   }
   for (const definition of options.targets ?? []) spawnDummy(world, definition)
   return world
+}
+
+function isArenaMap(source: StageSource | ArenaMap): source is ArenaMap {
+  return typeof source === 'object' && 'createStage' in source
+}
+
+/** The arena of a match world. Match rules and bots only run on maps. */
+export function arenaMap(world: CombatWorld) {
+  if (!world.map) throw new Error('This combat world was built without an arena map.')
+  return world.map
 }
 
 export function spawnPilot(world: CombatWorld, spawn: Vec3, options?: PilotOptions) {

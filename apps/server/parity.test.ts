@@ -71,7 +71,7 @@ it('matches the practice range trace', () => {
 
 it('matches the seeded match trace from the FFA into Titan selection', () => {
   const match = createMatch({ ...ffaRules, duration: 10, supplyInterval: 1.3, respawn: 0.5 },
-    { seed: 123, bots: 4, difficulty: 'Hard', botMelee: 'mixed' })
+    { seed: 123, bots: 4, difficulty: 'Hard', botMelee: 'mixed' }, 1, undefined, 'sluice')
   const run = trace()
   try {
     match.debugBots = true

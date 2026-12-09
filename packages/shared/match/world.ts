@@ -10,7 +10,7 @@ import type { Loot, ProgressEvent, SoloOptions, RoundStatus, FfaState } from './
 import type { StructureTarget } from '../combat/hitboxes'
 import type { Vec3 } from '../movement/math'
 import { type CombatWorld, createCombatWorld, spawnPilot, removePilot, disposeCombatWorld, stepCombat } from '../combat/world'
-import { sluiceBounds, createSluiceStage, sluiceSeats } from '../../content/maps/sluice'
+import { arenaMaps, type ArenaMap, type MapId } from '../../content/maps'
 import { seededRandom } from './random'
 import { beginRound, checkVotes, chooseCandidate, prepareRoundTick, canPlay, finishRoundTick, respawnSite, select } from './round'
 import { breakSupply, died, dropWeapon, refillPilotEquipment, settleFieldLoot } from './loot'
@@ -67,6 +67,7 @@ interface Progress {
 }
 
 export interface Match extends CombatWorld {
+  readonly map: ArenaMap
   readonly votes: Set<string>
   readonly notices: { owner?: string; event: ProgressEvent }[]
   readonly tieOrder: number[]
@@ -120,9 +121,10 @@ export function clearPickupsAndSupplies(match: Match) {
 }
 
 export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, round = 1,
-  seed = solo?.seed ?? Math.floor(Math.random() * 0x100000000)): Match {
-  const combat = createCombatWorld(createSluiceStage, {
-    authoritative: true, breakable: 'owned', arenaBounds: sluiceBounds,
+  seed = solo?.seed ?? Math.floor(Math.random() * 0x100000000), mapId: MapId = 'sluice'): Match {
+  const map = arenaMaps[mapId]
+  const combat = createCombatWorld(map, {
+    authoritative: true, breakable: 'owned',
     policy: {
       allowsDamage: isOpponent, allowsInfluence: isOpponent,
       respawn: id => respawnSite(match, id), respawnTime: () => match.status === 'boss' ? rules.bossRespawn : rules.respawn,
@@ -142,12 +144,12 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
     },
   })
   const random = seededRandom(seed)
-  const ties = sluiceSeats.map(() => random())
+  const ties = map.seats.map(() => random())
   const match: Match = {
-    ...combat, rules, solo, seed, round, status: 'lobby', debugBots: false,
+    ...combat, map, rules, solo, seed, round, status: 'lobby', debugBots: false,
     votes: new Set(), notices: [],
     random,
-    tieOrder: sluiceSeats.map((_, index) => index).sort((a, b) => ties[a] - ties[b] || a - b),
+    tieOrder: map.seats.map((_, index) => index).sort((a, b) => ties[a] - ties[b] || a - b),
     nextId: 0, supplyAt: 0, endAt: 0, candidate: null,
     bossHealth: 0, bossMaxHealth: 0, bossDamage: {}, mechKills: 0,
   }
@@ -162,7 +164,7 @@ export function startSolo(match: Match, id: string) {
   if (!match.solo || !joinMatch(match, id, 0)) throw new Error('Solo match could not start.')
   const { bots, difficulty, seed } = match.solo
   for (let index = 0; index < bots; index++) {
-    const seat = Math.round((index + 1) * sluiceSeats.length / (bots + 1))
+    const seat = Math.round((index + 1) * match.map.seats.length / (bots + 1))
     const id = 'bot-' + seat
     joinMatch(match, id, seat)
     const pilot = getOperator(match, id)
@@ -173,10 +175,11 @@ export function startSolo(match: Match, id: string) {
 
 export function startPracticeBattle(match: Match, id: string, side: 'pilot' | 'mech') {
   if (!match.solo || !joinMatch(match, id, 0)) throw new Error('Practice battle could not start.')
-  const count = Math.max(1, Math.min(sluiceSeats.length - 1, match.solo.bots))
+  const { seats } = match.map
+  const count = Math.max(1, Math.min(seats.length - 1, match.solo.bots))
   let firstBot = ''
   for (let index = 1; index <= count; index++) {
-    const seat = Math.round(index * (sluiceSeats.length - 1) / count)
+    const seat = Math.round(index * (seats.length - 1) / count)
     const botId = 'bot-' + seat
     firstBot ||= botId
     joinMatch(match, botId, seat)
@@ -189,10 +192,11 @@ export function startPracticeBattle(match: Match, id: string, side: 'pilot' | 'm
 
 export function joinMatch(match: Match, id: string, assignedSeat?: number) {
   if (match.status !== 'lobby' && match.status !== 'live') return false
-  const seat = assignedSeat ?? sluiceSeats.findIndex((_, index) =>
+  const { seats } = match.map
+  const seat = assignedSeat ?? seats.findIndex((_, index) =>
     !operators(match).some(player => player.seat === index))
-  if (!sluiceSeats[seat] || Boolean(getOperator(match, id)) || operators(match).some(player => player.seat === seat)) return false
-  const { spawn, yaw } = sluiceSeats[seat]
+  if (!seats[seat] || Boolean(getOperator(match, id)) || operators(match).some(player => player.seat === seat)) return false
+  const { spawn, yaw } = seats[seat]
   const pilot = spawnPilot(match, spawn, {
     seed: match.seed ^ Math.imul(seat + 1, 0x4e5b361d),
     id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, baseHealth: match.rules.baseHealth,

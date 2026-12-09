@@ -7,6 +7,8 @@ import { placeModules } from './modules'
 import type { Quality } from './palette'
 import { plantSluice } from './planting'
 import { buildPressureWorks, buildSluiceSetting } from './spillway'
+import type { StageBuild } from './stage'
+import { addSluiceSteam } from './steam'
 
 function dressTransfer(kit: EnvironmentKit) {
   const bridge = kit.frame(0, 0, 0)
@@ -71,4 +73,9 @@ export function buildSluice(kit: EnvironmentKit, dressed: boolean, tier: Quality
 export function addSluiceModules(scene: Scene) {
   placeModules(scene, 'support', [-36, -26, 26, 34].flatMap(x => [-16.2, -7.8]
     .map(z => [x, 7.70, z, 0.8, 0.9, 0.8, 0, -Math.PI / 2] as const)))
+}
+
+export function sluiceStage(dressed: boolean): StageBuild {
+  return (kit, tier) => buildSluice(kit, dressed, tier)
+    ? (root, materials) => addSluiceSteam(root, materials, tier) : undefined
 }

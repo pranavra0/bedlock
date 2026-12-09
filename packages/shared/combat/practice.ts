@@ -44,7 +44,7 @@ export function refillPracticeVitals(entity: Pilot) {
 }
 
 export function resetRange(entity: Pilot, loadout = practiceLoadout(entity)) {
-  syncFractures(entity.world, freshFractures())
+  syncFractures(entity.world, freshFractures(entity.world))
   entity.life.kills = entity.life.deaths = entity.weaponControl.shots = 0
   for (const target of entity.world.entities.values(practiceMotor)) resetDummy(target, entity.world.tick)
   destroyOwned(entity.world.entities, entity.id)

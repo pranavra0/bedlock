@@ -22,6 +22,18 @@ function makeInputs() {
 
 let inputs: ReturnType<typeof makeInputs> | undefined
 
+// Rapier 0.21 drops a vertical ray that lies within about 1e-5 of a heightfield column line.
+// Authored points such as x = 0 sit exactly on those lines, so vertical rays step just aside.
+const heightfieldWorlds = new WeakSet<RAPIER.World>()
+const columnClearance = 3e-5
+export function markHeightfieldWorld(world: RAPIER.World) { heightfieldWorlds.add(world) }
+
+function rayInputs(world: RAPIER.World, origin: Vec3, direction: Vec3) {
+  const current = setCastInputs(origin, direction)
+  if (direction.x === 0 && direction.z === 0 && heightfieldWorlds.has(world)) current.origin.x += columnClearance
+  return current
+}
+
 function setCastInputs(origin: Vec3, direction: Vec3) {
   const current = inputs ??= makeInputs()
   const { origin: from, direction: along } = current
@@ -36,7 +48,7 @@ function setCastInputs(origin: Vec3, direction: Vec3) {
 
 export const stageRays = {
   cast(world: RAPIER.World, origin: Vec3, direction: Vec3, distance: number, solid = true) {
-    const { origin: from, direction: along } = setCastInputs(origin, direction)
+    const { origin: from, direction: along } = rayInputs(world, origin, direction)
     const raw = world.broadPhase.raw.castRay(world.narrowPhase.raw, world.bodies.raw, world.colliders.raw,
       from, along, distance, solid, 0, terrainQueries, null, null, noFilter)
     return raw ? RAPIER.RayColliderHit.fromRaw(world.colliders, raw) : null
@@ -44,7 +56,7 @@ export const stageRays = {
 
   castAndGetNormal(world: RAPIER.World, origin: Vec3, direction: Vec3, distance: number, solid: boolean,
     exclude?: RAPIER.Collider) {
-    const { origin: from, direction: along } = setCastInputs(origin, direction)
+    const { origin: from, direction: along } = rayInputs(world, origin, direction)
     const raw = world.broadPhase.raw.castRayAndGetNormal(world.narrowPhase.raw, world.bodies.raw, world.colliders.raw,
       from, along, distance, solid, 0, terrainQueries, exclude?.handle ?? null, null, noFilter)
     return raw ? RAPIER.RayColliderIntersection.fromBuffer(world.colliders, raw) : null

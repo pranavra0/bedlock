@@ -1,5 +1,5 @@
 import { vec, type Vec3 } from '../../shared/movement/math'
-import type { StageBox, StageHull, StageRoad, StageSolid, StageTone } from '../../shared/physics/stage'
+import type { StageBox, StageHeightfield, StageHull, StageRoad, StageSolid, StageSweep, StageTone } from '../../shared/physics/stage'
 
 export function block(x: number, y: number, z: number, width: number, height: number, depth: number,
   tone: StageTone): StageBox {
@@ -85,4 +85,106 @@ export function viaduct(x: number, y: number, z: number, span: number, width: nu
     road(vec(x - span / 2, y, z), vec(x + span / 2, y, z), width, girder),
     ...piers.map(offset => block(x + offset, footing + clearance / 2, z, 3.5, clearance, width * 0.48, 'facade')),
   ]
+}
+
+/** Sample `height(x, z)` on a regular grid. `cell` is rounded so the cells exactly fill `size`. */
+export function heightfield(center: Vec3, size: { x: number; z: number }, cell: number,
+  height: (x: number, z: number) => number): StageHeightfield {
+  const cols = Math.max(1, Math.round(size.x / cell))
+  const rows = Math.max(1, Math.round(size.z / cell))
+  const heights = new Float32Array((rows + 1) * (cols + 1))
+  // Column-major, the order Rapier reads. One fixed loop order keeps the bytes reproducible.
+  for (let col = 0; col <= cols; col++) {
+    const x = center.x + (col / cols - 0.5) * size.x
+    for (let row = 0; row <= rows; row++) {
+      heights[row + col * (rows + 1)] = height(x, center.z + (row / rows - 0.5) * size.z) - center.y
+    }
+  }
+  return { center, size: { x: size.x, z: size.z }, rows, cols, heights, tone: 'terrain' }
+}
+
+/**
+ * A uniform Catmull-Rom curve through `points`, resampled about every `spacing` units.
+ * Each sample records its span and parameter so per-point values can follow the curve.
+ * Plain arithmetic, so the server and clients sample the same path.
+ */
+function resample(points: readonly Vec3[], spacing: number) {
+  const path: Vec3[] = [points[0]]
+  const at: { span: number; t: number }[] = [{ span: 0, t: 0 }]
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[Math.max(0, i - 1)], p1 = points[i], p2 = points[i + 1], p3 = points[Math.min(points.length - 1, i + 2)]
+    const span = Math.sqrt((p2.x - p1.x) ** 2 + (p2.y - p1.y) ** 2 + (p2.z - p1.z) ** 2)
+    const steps = Math.max(1, Math.round(span / spacing))
+    for (let step = 1; step <= steps; step++) {
+      const t = step / steps, t2 = t * t, t3 = t2 * t
+      const blend = (a: number, b: number, c: number, d: number) =>
+        0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (3 * b - a - 3 * c + d) * t3)
+      path.push(vec(blend(p0.x, p1.x, p2.x, p3.x), blend(p0.y, p1.y, p2.y, p3.y), blend(p0.z, p1.z, p2.z, p3.z)))
+      at.push({ span: i, t })
+    }
+  }
+  return { path, at }
+}
+
+export const catmullRom = (points: readonly Vec3[], spacing = 2) => points.length < 2 ? [...points] : resample(points, spacing).path
+
+export interface SweepOptions {
+  thickness?: number
+  openEnd?: StageSweep['openEnd']
+  /** Superelevation at each control point, interpolated along the path. */
+  bank?: readonly number[]
+  spacing?: number
+  tone?: StageTone
+}
+
+/** A narrow paved deck through control points. Its top centerline passes through each point. */
+export function curvedRoad(points: readonly Vec3[], width: number, options: SweepOptions = {}): StageSweep {
+  const { path, at } = resample(points, options.spacing ?? 2)
+  const { bank } = options
+  return {
+    path, width, profile: 'road', thickness: options.thickness ?? 1.1, openEnd: options.openEnd, tone: options.tone ?? 'deck',
+    bank: bank && at.map(({ span, t }) => bank[span] + ((bank[span + 1] ?? bank[span]) - bank[span]) * t),
+  }
+}
+
+/** A trough whose walls curl `depth` above its floor. The floor runs through the control points. */
+export function halfpipe(points: readonly Vec3[], width: number, depth: number, options: SweepOptions = {}): StageSweep {
+  return { path: catmullRom(points, options.spacing), width, profile: 'halfpipe', curl: depth,
+    thickness: options.thickness ?? 1.2, openEnd: options.openEnd ?? 'both', tone: options.tone ?? 'ledge' }
+}
+
+/** A ramp that curls up on its right side into a vertical lip. */
+export function quarterpipe(points: readonly Vec3[], width: number, height: number, options: SweepOptions = {}): StageSweep {
+  return { path: catmullRom(points, options.spacing), width, profile: 'quarterpipe', curl: height,
+    thickness: options.thickness ?? 1.2, openEnd: options.openEnd ?? 'both', tone: options.tone ?? 'ledge' }
+}
+
+/**
+ * Paired steel legs under a deck, every `spacing` units of path, from the underside down to
+ * the ground. Legs shorter than `minimum` are left out where the deck meets a slope.
+ */
+export function trestle(sweep: StageSweep, spacing: number, groundAt: (x: number, z: number) => number,
+  { minimum = 1.2, size = 0.9, sink = 1.5 } = {}): StageBox[] {
+  const legs: StageBox[] = []
+  let travelled = 0, next = spacing / 2
+  for (let i = 1; i < sweep.path.length; i++) {
+    const a = sweep.path[i - 1], b = sweep.path[i]
+    const span = Math.sqrt((b.x - a.x) ** 2 + (b.z - a.z) ** 2)
+    while (span > 0 && next <= travelled + span) {
+      const t = (next - travelled) / span
+      const x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t, z = a.z + (b.z - a.z) * t
+      const across = { x: (b.z - a.z) / span, z: -(b.x - a.x) / span }
+      for (const side of [-1, 1]) {
+        const offset = side * (sweep.width / 2 - size)
+        const lx = x + across.x * offset, lz = z + across.z * offset
+        const top = y - sweep.thickness
+        const bottom = groundAt(lx, lz) - sink
+        if (top - bottom - sink < minimum) continue
+        legs.push(block(lx, (top + bottom) / 2, lz, size, top - bottom, size, 'steel'))
+      }
+      next += spacing
+    }
+    travelled += span
+  }
+  return legs
 }

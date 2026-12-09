@@ -16,3 +16,9 @@ export const salvageGantry = [
     { ...ramp(vec(side * 34, 16.5, 7), vec(side * 25.5, 24.4, 7), 2.6, 0.75), tone: 'steel' as const },
   ]),
 ]
+
+/** The ship that lifts a fallen transfer leaf and docks it across the canal. */
+export const sluiceSalvage = {
+  deck: salvageDeck, rail: salvageRail, dock: salvageDock, delay: salvageDelay, duration: salvageDuration,
+} as const
+export type SalvageSite = typeof sluiceSalvage
