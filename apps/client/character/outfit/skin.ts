@@ -58,9 +58,10 @@ export function bodyTexture(source: Texture, skin: number, base: number) {
     const kind = layer[pixel]
     const paint = kind === 1 ? baseColor : skinColor
     const relative = luminance[pixel] / (kind === 1 ? baseMean : skinMean)
-    const shading = kind === 2 ? 1 + (Math.min(relative, 1.1) - 1) * 0.08
+    // The face is flat paint; the body keeps a trace of its painted form, not its painted muscles.
+    const shading = kind === 2 ? 1
       : kind === 1 ? 1 + (Math.min(Math.max(relative, 0.6), 1.5) - 1) * 0.35
-        : 1 + (Math.min(Math.max(relative, 0.7), 1.2) - 1) * 0.3
+        : 1 + (Math.min(Math.max(relative, 0.8), 1.15) - 1) * 0.15
     data[pixel * 4] = Math.min(255, paint.r * shading * 255)
     data[pixel * 4 + 1] = Math.min(255, paint.g * shading * 255)
     data[pixel * 4 + 2] = Math.min(255, paint.b * shading * 255)

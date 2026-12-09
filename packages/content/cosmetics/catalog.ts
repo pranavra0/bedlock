@@ -21,12 +21,36 @@ export type HairStyle = typeof hairStyles[number]
 export const gearSlots = ['headwear', 'faceAccessory', 'top', 'outerwear', 'bottoms', 'legwear', 'shoes', 'back', 'charm', 'gunbot'] as const
 export type GearSlot = typeof gearSlots[number]
 
+/**
+ * Fit controls: bounded ways to reshape a garment the player already wears.
+ * Each value is a whole number of steps from -fitRange (the first label) to
+ * +fitRange (the second), with 0 the item's designed default.
+ */
+export const fitAxes = ['fit', 'length', 'sleeves', 'rise', 'taper', 'sole'] as const
+export type FitAxis = typeof fitAxes[number]
+export const fitRange = 2
+
+/** Control name, then the names of its two ends. */
+export type FitNames = readonly [string, string, string]
+export const fitNames: Record<FitAxis, FitNames> = {
+  fit: ['Fit', 'Fitted', 'Relaxed'],
+  length: ['Length', 'Cropped', 'Long'],
+  sleeves: ['Sleeves', 'Short', 'Long'],
+  rise: ['Waist', 'Low', 'High'],
+  taper: ['Leg', 'Tapered', 'Flared'],
+  sole: ['Sole', 'Sleek', 'Chunky'],
+}
+
 export interface CosmeticItem {
   readonly id: string
   readonly slot: GearSlot
   readonly label: string
   /** Dye channels the player can set: primary, then trim or stripe, then accent. */
   readonly tints: readonly number[]
+  /** Fit controls this item offers, in display order. */
+  readonly fit?: readonly FitAxis[]
+  /** Item-specific names for a fit control, where the generic ones read wrong. */
+  readonly fitNames?: Partial<Record<FitAxis, FitNames>>
   /** Other slots this item fills; they must be empty. */
   readonly occupies?: readonly GearSlot[]
   /** Headwear that sits on the crown hides the hair's crown locks. */
@@ -36,6 +60,11 @@ export interface CosmeticItem {
 /** Defaults are dye indices into `dyes`. */
 const item = (slot: GearSlot, id: string, label: string, tints: number[], extra: Partial<CosmeticItem> = {}): CosmeticItem =>
   ({ id, slot, label, tints, ...extra })
+
+const top = ['fit', 'length', 'sleeves'] as const
+const outer = { sleeves: ['Sleeves', 'Pushed up', 'Full'] } as const satisfies CosmeticItem['fitNames']
+const skirt = { length: ['Length', 'Mini', 'Midi'], taper: ['Shape', 'Pencil', 'A-line'] } as const satisfies CosmeticItem['fitNames']
+const height = (low: string, high: string): FitNames => ['Height', low, high]
 
 export const cosmetics: readonly CosmeticItem[] = [
   item('headwear', 'cat-ears', 'Cat ears', [4, 13]),
@@ -53,35 +82,35 @@ export const cosmetics: readonly CosmeticItem[] = [
   item('faceAccessory', 'mask', 'Cloth mask', [5, 0]),
   item('faceAccessory', 'kitsune', 'Kitsune mask', [0, 7]),
 
-  item('top', 'tee', 'Tee', [0, 7]),
-  item('top', 'crop', 'Crop top', [13, 0]),
-  item('top', 'tank', 'Tank', [4, 0]),
-  item('top', 'sailor', 'Sailor top', [0, 21, 7]),
-  item('top', 'turtleneck', 'Turtleneck', [5]),
-  item('top', 'dress', 'Sundress', [17, 0], { occupies: ['bottoms'] }),
+  item('top', 'tee', 'Tee', [0, 7], { fit: top }),
+  item('top', 'crop', 'Crop top', [13, 0], { fit: top }),
+  item('top', 'tank', 'Tank', [4, 0], { fit: ['fit', 'length'] }),
+  item('top', 'sailor', 'Sailor top', [0, 21, 7], { fit: top }),
+  item('top', 'turtleneck', 'Turtleneck', [5], { fit: top }),
+  item('top', 'dress', 'Sundress', [17, 0], { occupies: ['bottoms'], fit: ['length', 'taper', 'rise'], fitNames: skirt }),
 
-  item('outerwear', 'hoodie', 'Hoodie', [13, 0]),
-  item('outerwear', 'bomber', 'Bomber', [30, 10]),
-  item('outerwear', 'oversized', 'Oversized jacket', [0, 22]),
-  item('outerwear', 'longcoat', 'Long coat', [4, 7]),
-  item('outerwear', 'haori', 'Haori', [15, 0]),
+  item('outerwear', 'hoodie', 'Hoodie', [13, 0], { fit: top, fitNames: outer }),
+  item('outerwear', 'bomber', 'Bomber', [30, 10], { fit: top, fitNames: outer }),
+  item('outerwear', 'oversized', 'Oversized jacket', [0, 22], { fit: top, fitNames: outer }),
+  item('outerwear', 'longcoat', 'Long coat', [4, 7], { fit: top, fitNames: outer }),
+  item('outerwear', 'haori', 'Haori', [15, 0], { fit: top, fitNames: outer }),
 
-  item('bottoms', 'shorts', 'Shorts', [3, 0]),
-  item('bottoms', 'pleated', 'Pleated skirt', [21, 0]),
-  item('bottoms', 'cargo', 'Cargo pants', [30, 5]),
-  item('bottoms', 'joggers', 'Joggers', [4, 0]),
-  item('bottoms', 'wide', 'Wide-leg pants', [5]),
+  item('bottoms', 'shorts', 'Shorts', [3, 0], { fit: ['fit', 'length', 'rise'] }),
+  item('bottoms', 'pleated', 'Pleated skirt', [21, 0], { fit: ['length', 'taper', 'rise'], fitNames: skirt }),
+  item('bottoms', 'cargo', 'Cargo pants', [30, 5], { fit: ['fit', 'taper', 'length', 'rise'] }),
+  item('bottoms', 'joggers', 'Joggers', [4, 0], { fit: ['fit', 'taper', 'length', 'rise'] }),
+  item('bottoms', 'wide', 'Wide-leg pants', [5], { fit: ['fit', 'taper', 'length', 'rise'] }),
 
-  item('legwear', 'socks', 'Socks', [0, 6]),
-  item('legwear', 'thigh-highs', 'Thigh-highs', [5, 0]),
-  item('legwear', 'striped', 'Striped thigh-highs', [0, 19]),
+  item('legwear', 'socks', 'Socks', [0, 6], { fit: ['length'], fitNames: { length: height('Ankle', 'Knee') } }),
+  item('legwear', 'thigh-highs', 'Thigh-highs', [5, 0], { fit: ['length'], fitNames: { length: height('Over-knee', 'High thigh') } }),
+  item('legwear', 'striped', 'Striped thigh-highs', [0, 19], { fit: ['length'], fitNames: { length: height('Over-knee', 'High thigh') } }),
   item('legwear', 'tights', 'Tights', [5]),
-  item('legwear', 'leg-warmers', 'Leg warmers', [13, 0]),
+  item('legwear', 'leg-warmers', 'Leg warmers', [13, 0], { fit: ['fit', 'length'], fitNames: { fit: ['Slouch', 'Neat', 'Slouchy'], length: height('Low', 'Knee') } }),
 
-  item('shoes', 'sneakers', 'Sneakers', [0, 6]),
-  item('shoes', 'platforms', 'Platforms', [5, 19]),
-  item('shoes', 'boots', 'Combat boots', [5, 2]),
-  item('shoes', 'jet-boots', 'Jet boots', [3, 10]),
+  item('shoes', 'sneakers', 'Sneakers', [0, 6], { fit: ['sole', 'length'], fitNames: { length: ['Cut', 'Low', 'High-top'] } }),
+  item('shoes', 'platforms', 'Platforms', [5, 19], { fit: ['sole', 'length'], fitNames: { length: ['Cut', 'Low', 'Ankle'] } }),
+  item('shoes', 'boots', 'Combat boots', [5, 2], { fit: ['sole', 'length'], fitNames: { length: ['Shaft', 'Ankle', 'Knee'] } }),
+  item('shoes', 'jet-boots', 'Jet boots', [3, 10], { fit: ['sole', 'length'], fitNames: { length: ['Shaft', 'Ankle', 'Knee'] } }),
 
   item('back', 'scarf', 'Long scarf', [7, 0]),
   item('back', 'back-bow', 'Giant bow', [19]),
@@ -98,6 +127,9 @@ export const cosmetics: readonly CosmeticItem[] = [
   item('gunbot', 'tophat', 'Top hat', [5, 7]),
   item('gunbot', 'bowtie', 'Bow tie', [6]),
 ]
+
+/** The names a fit control shows for an item. */
+export const fitNamesOf = (item: CosmeticItem, axis: FitAxis) => item.fitNames?.[axis] ?? fitNames[axis]
 
 export const cosmeticById: ReadonlyMap<string, CosmeticItem> = new Map(cosmetics.map(entry => [entry.id, entry]))
 

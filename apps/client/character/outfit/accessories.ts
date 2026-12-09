@@ -313,11 +313,13 @@ export function buildGarmentExtras(frame: Object3D, id: string, colors: number[]
       break
     }
     case 'bomber':
-      root.add(at(piece(new TorusGeometry(1, 0.35, 8, 24), second), new Vector3(0, 0.12, 0), [Math.PI / 2 - 0.1, 0, 0], [width * 0.27, depth * 0.55, 0.1]))
+      // A narrow rib-knit collar standing around the neck.
+      root.add(at(piece(new TorusGeometry(1, 0.2, 8, 24), second), new Vector3(0, 0.135, -0.01), [Math.PI / 2 - 0.18, 0, 0], [width * 0.24, depth * 0.48, 0.07]))
       break
     case 'oversized':
     case 'longcoat':
-      root.add(at(piece(new TorusGeometry(1, 0.3, 8, 24), primary), new Vector3(0, 0.12, -0.005), [Math.PI / 2 - 0.25, 0, 0], [width * 0.29, depth * 0.58, 0.14]))
+      // A turned-down collar, open at the throat.
+      root.add(at(piece(new TorusGeometry(1, 0.22, 8, 24, Math.PI * 1.55), primary), new Vector3(0, 0.125, -0.012), [Math.PI / 2 - 0.3, 0, Math.PI * 0.5 + Math.PI * 0.225], [width * 0.26, depth * 0.52, 0.09]))
       break
     case 'dress': {
       const b = bow(0.03, second)

@@ -3,8 +3,9 @@ import {
   appearanceKey, callsignLength, cleanCallsign, decodeAppearance, defaultAppearance, encodeAppearance, randomAppearance,
   validateAppearance,
 } from './appearance'
-import { cosmetics, gearSlots } from './catalog'
+import { browShapes, cosmeticById, cosmetics, eyeShapes, faceMarks, fitAxes, gearSlots, hairStyles } from './catalog'
 import { dyes } from './palette'
+import { naturalHair, styleKits } from './styles'
 
 describe('cosmetic catalog', () => {
   it('has unique IDs, valid default dyes and real occupied slots', () => {
@@ -15,6 +16,15 @@ describe('cosmetic catalog', () => {
       expect(item.tints.length).toBeLessThanOrEqual(3)
       for (const tint of item.tints) expect(tint).toBeLessThan(dyes.length)
       for (const slot of item.occupies ?? []) expect(slot).not.toBe(item.slot)
+    }
+  })
+
+  it('offers only known fit controls, each once', () => {
+    for (const item of cosmetics) {
+      const fit = item.fit ?? []
+      expect(new Set(fit).size).toBe(fit.length)
+      for (const axis of fit) expect(fitAxes).toContain(axis)
+      for (const axis of Object.keys(item.fitNames ?? {})) expect(fit).toContain(axis)
     }
   })
 
@@ -57,6 +67,19 @@ describe('validateAppearance', () => {
     expect(result.items.bottoms).toBeUndefined()
   })
 
+  it('keeps fit steps in range, one per control, and drops all-default fits', () => {
+    const result = validateAppearance({ ...defaultAppearance, items: {
+      top: { id: 'tee', tints: [0, 7], fit: [2, -3, 1.5, 1] },
+      bottoms: { id: 'cargo', tints: [30, 5], fit: [0, 0, 0, 0] },
+      legwear: { id: 'socks', tints: [0, 6], fit: 'long' },
+      headwear: { id: 'cat-ears', tints: [4, 13], fit: [1] },
+    } })
+    expect(result.items.top).toEqual({ id: 'tee', tints: [0, 7], fit: [2, 0, 0] })
+    expect(result.items.bottoms).toEqual({ id: 'cargo', tints: [30, 5] })
+    expect(result.items.legwear).toEqual({ id: 'socks', tints: [0, 6] })
+    expect(result.items.headwear).toEqual({ id: 'cat-ears', tints: [4, 13] })
+  })
+
   it('treats garbage as the default outfit', () => {
     for (const value of [undefined, null, 4, 'pilot', [], { items: [] }]) {
       expect(validateAppearance(value).hair).toBe(defaultAppearance.hair)
@@ -86,6 +109,33 @@ describe('randomAppearance', () => {
     for (let seed = 0; seed < 200; seed++) {
       const appearance = randomAppearance(seed)
       expect(validateAppearance(appearance)).toEqual(appearance)
+    }
+  })
+})
+
+describe('style kits', () => {
+  it('only name real items in their own slots and real swatches', () => {
+    for (const kit of styleKits) {
+      for (const [slot, ids] of Object.entries(kit.slots)) {
+        for (const id of ids ?? []) if (id) expect(cosmeticById.get(id)?.slot, `${kit.id} ${id}`).toBe(slot)
+      }
+      for (const dye of [...kit.neutrals, ...kit.accents, ...kit.hairDyes, ...naturalHair]) expect(dye).toBeLessThan(dyes.length)
+      for (const hair of kit.hair) expect(hairStyles).toContain(hair)
+      for (const eyes of kit.eyes) expect(eyeShapes).toContain(eyes)
+      for (const brows of kit.brows) expect(browShapes).toContain(brows)
+      for (const marks of kit.marks) expect(faceMarks).toContain(marks)
+      expect(kit.neutrals.length).toBeGreaterThan(1)
+      expect(kit.slots.top?.length && kit.slots.shoes?.length).toBeTruthy()
+    }
+  })
+
+  it('dress random pilots in a small colour story', () => {
+    for (let seed = 0; seed < 100; seed++) {
+      const { items } = randomAppearance(seed)
+      const mains = new Set(Object.values(items).map(item => item!.tints[0]))
+      expect(mains.size, `seed ${seed}`).toBeLessThanOrEqual(3)
+      expect(items.top ?? items.outerwear, `seed ${seed}`).toBeDefined()
+      expect(items.shoes, `seed ${seed}`).toBeDefined()
     }
   })
 })

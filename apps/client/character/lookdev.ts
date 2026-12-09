@@ -18,6 +18,7 @@ const cameraViews = {
   front: [0, 1.14, -3.65], rear: [0, 1.14, 3.65], side: [-3.65, 1.14, 0],
   'three-quarter': [-1.94, 1.18, -3.12], gameplay: [0.66, 1.68, 3.45],
   face: [0, 1.62, -1.05], 'face-side': [-0.78, 1.62, -0.72], 'face-rear': [0.55, 1.75, 0.95],
+  feet: [-0.55, 0.45, -1.15], waist: [-0.9, 1.0, -1.9],
 } as const
 
 /** `wall` is the flat direction from the pilot to the wall face. `kick` previews the push-off from it. */
@@ -199,6 +200,8 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
     if (gridCount) camera.position.multiplyScalar(1 + gridCount * 0.28)
     if (view === 'gameplay') orbit.target.set(0.66, 1.46, -4)
     else if (view.startsWith('face')) orbit.target.set(0, 1.58, 0)
+    else if (view === 'feet') orbit.target.set(0, 0.12, 0)
+    else if (view === 'waist') orbit.target.set(0, 0.95, 0)
     else orbit.target.set(0, 1.03, 0)
     camera.updateProjectionMatrix()
     orbit.update()

@@ -292,7 +292,7 @@ function drawFace(context: CanvasRenderingContext2D, layout: FaceLayout, style: 
     context.restore()
     drawBrow(context, layout, style, expression, eye, side, spec)
   })
-  drawMouth(context, layout, expression)
+  drawMouth(context, layout, expression, spec.sparkle || style.eyes === 'round')
 }
 
 function drawEye(context: CanvasRenderingContext2D, spec: EyeShapeSpec, color: number, expression: Expression, side: number) {
@@ -410,10 +410,10 @@ function drawEye(context: CanvasRenderingContext2D, spec: EyeShapeSpec, color: n
   context.lineWidth = spec.lash
   context.strokeStyle = ink
   context.stroke()
-  // Lower lid.
+  // Lower lid: a short stroke along the outer half of the eye's lower edge.
   context.beginPath()
-  context.moveTo(-0.35, 0.92)
-  context.quadraticCurveTo(0.35, 0.98, 0.78, 0.62)
+  context.moveTo(0.98, 0.08)
+  context.quadraticCurveTo(0.72, 0.66, 0.02, 0.7)
   context.lineWidth = 0.07
   context.stroke()
   if (shocked) {
@@ -447,7 +447,8 @@ function drawBrow(context: CanvasRenderingContext2D, layout: FaceLayout, style: 
   context.restore()
 }
 
-function drawMouth(context: CanvasRenderingContext2D, layout: FaceLayout, expression: Expression) {
+/** `cute` faces rest on a small cat mouth; the rest on a short, relaxed line. */
+function drawMouth(context: CanvasRenderingContext2D, layout: FaceLayout, expression: Expression, cute: boolean) {
   const { x, y } = layout.mouth
   const s = layout.eyeWidth * 0.42
   context.save()
@@ -493,6 +494,14 @@ function drawMouth(context: CanvasRenderingContext2D, layout: FaceLayout, expres
       context.stroke()
       break
     default:
+      if (!cute) {
+        // A short, faintly smiling line, offset to one side for a little attitude.
+        context.lineWidth = 0.17
+        context.moveTo(-0.5, 0.02)
+        context.quadraticCurveTo(0.05, 0.2, 0.6, -0.06)
+        context.stroke()
+        break
+      }
       // A small cat mouth.
       context.moveTo(-0.7, -0.05)
       context.quadraticCurveTo(-0.35, 0.4, 0, 0)

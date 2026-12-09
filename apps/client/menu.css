@@ -186,6 +186,9 @@
 .swatch { width: 1.3rem; height: 1.3rem; padding: 0; border: 0; }
 .swatch:hover { outline: 1px solid var(--muted); outline-offset: 1px; }
 .swatch[aria-pressed="true"] { outline: 2px solid var(--paper); outline-offset: 1px; }
+.fit-control { display: grid; grid-template-columns: 5.5rem 1fr; align-items: center; column-gap: .75rem; font-size: .9rem; color: var(--paper); margin-bottom: .2rem; }
+.fit-control input { width: 100%; margin: 0; accent-color: var(--rust); }
+.fit-ends { grid-column: 2; display: flex; justify-content: space-between; font-size: .7rem; color: var(--muted); margin-top: -.15rem; }
 .callsign-field { display: grid; gap: .35rem; font-size: .7rem; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-top: 1rem; }
 .launch .callsign-field input { font-size: 1.05rem; letter-spacing: 0; text-transform: none; padding: .35rem .45rem; }
 @media (max-width: 48rem) {

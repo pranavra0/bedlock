@@ -19,12 +19,15 @@ export interface GarmentPaint {
   stripeFrequency?: number
   /** Fraction of each stripe period painted in the stripe colour. */
   stripeDuty?: number
+  /** Bind-space height below which the trim colour is painted, for footwear soles. */
+  soleLine?: number
 }
 
 /**
  * A garment shell's material. The `garment` attribute carries the signed
  * distance to the garment's edge (x) and the bind-space height (y): the shader
- * discards outside the edge, paints a trim band along it and stripes by height.
+ * discards outside the edge, paints a trim band along it, stripes by height and
+ * paints soles below a line.
  */
 export class GarmentMaterial extends CelMaterial {
   readonly trim = { value: new Color() }
@@ -40,7 +43,8 @@ export class GarmentMaterial extends CelMaterial {
     this.color.set(paint.base)
     this.trim.value.set(paint.trim ?? paint.base)
     this.stripe.value.set(paint.stripe ?? paint.trim ?? paint.base)
-    this.bands.value.set(paint.trim === undefined ? 0 : paint.trimWidth ?? 0.018, paint.stripeFrequency ?? 0, paint.stripeDuty ?? 0.5, 0)
+    this.bands.value.set(paint.trim === undefined ? 0 : paint.trimWidth ?? 0.018, paint.stripeFrequency ?? 0, paint.stripeDuty ?? 0.5,
+      paint.soleLine ?? -9)
   }
 
   override onBeforeCompile(shader: Parameters<CelMaterial['onBeforeCompile']>[0]) {
@@ -55,7 +59,7 @@ export class GarmentMaterial extends CelMaterial {
         #include <color_fragment>
         if (vGarment.x < 0.0) discard;
         if (uBands.y > 0.0 && fract(vGarment.y * uBands.y) < uBands.z) diffuseColor.rgb = uStripe;
-        if (vGarment.x < uBands.x) diffuseColor.rgb = uTrim;
+        if (vGarment.x < uBands.x || vGarment.y < uBands.w) diffuseColor.rgb = uTrim;
       `)
   }
 

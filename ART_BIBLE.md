@@ -34,8 +34,11 @@ Expressive effects driven by actual motion are the signature. The game should lo
 ## Characters
 
 - Individual pilots in utility streetwear with expressive poses, compact jet equipment, blades and companion robots. Avoid generic soldiers and heavy armor.
-- Pilots are anime: a round head with a small chin, large drawn eyes set flush in a flat face, a slim neck and long slender limbs. Body A is curvy and narrow-waisted; body B is lean rather than bulky. Faces are drawn, never sculpted.
+- Pilots are anime action-game protagonists: attractive, athletic and confident, never frumpy or bodybuilt. A round head with a small chin, large drawn eyes set flush in a flat face, a slim neck, long limbs, small hands and feet, and clean planes with no sculpted muscle striations. Body A is curvy and narrow-waisted; body B has a swimmer's build. Faces are drawn, never sculpted; cute faces rest on a cat mouth, cooler ones on a short line.
+- Attractiveness comes from proportion, tailoring and posture, not from more skin or exaggerated anatomy. At idle, pilots stand with shoulders down and back, chest up, arms close and hands loose.
 - Every pilot starts from swimwear and layers clothes on top (top, outerwear, bottoms, legwear, shoes, headwear, back, charms). Players dress their own pilot; nothing is locked. Dyes stay matte; no glow on cosmetics.
+- Clothes are tailored, not inflated. Hems run level, loose cloth falls from the chest, upper arm or upper thigh instead of tracing every curve, cuffs taper where the garment has a cuff, and footwear has a toe box and a painted sole. Oversized means a deliberate fall, never a balloon. Each garment offers a few fit controls (fit, length, sleeves, waist, leg shape, sole) so the same item makes different silhouettes.
+- Random pilots dress from one style kit and one colour story (two neutrals and an accent), so they look designed rather than assembled.
 - Silhouette is the identity. Cloth, ribbons and headgear exaggerate motion and set pilots apart at a distance.
 - Titan reads as a distinct, larger figure, not a scaled pilot.
 - Preserve attack telegraphs and keep opponents unobscured.

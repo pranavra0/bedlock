@@ -1,4 +1,5 @@
 import { Box3, Group, Matrix4, Quaternion, Vector3, type Bone, type BufferGeometry, type Object3D, type SkinnedMesh } from 'three'
+import { gather, relax, weld, weldedNormals } from './surface'
 
 /**
  * Bind-pose measurements of a pilot body, shared by everything that dresses
@@ -241,44 +242,66 @@ interface Silhouette {
   limbs: [RegExp, [number, number, number]][]
   /** Swells the chest around each apex: falloff radius and centre depth in metres, growth at the apex. */
   bust?: { radius: number; depth: number; swell: number }
+  /** Hands scale about the wrist; feet narrow (x) and shorten (z) about the ankle, keeping the sole on the ground. */
+  extremities: { hands: number; feet: [number, number] }
+  /**
+   * Relaxes the stock sculpt's muscle striations into clean anime planes:
+   * Taubin passes, with strength per cover group.
+   */
+  smooth: { iterations: number; strength: Partial<Record<CoverGroup, number>> }
+}
+
+const smoothing: Partial<Record<CoverGroup, number>> = {
+  pelvis: 1, spine_01: 1, spine_02: 1, spine_03: 1, clavicle: 1, neck: 0.7, head: 0.8,
+  upperarm: 0.9, lowerarm: 0.8, thigh: 0.9, calf: 0.9, foot: 1, ball: 1, hand: 0.25,
 }
 
 /**
- * Anime proportions over the stock bodies. A round cranium on a small V chin;
- * a slim neck; slender arms, a narrow waist and softer legs on body A.
+ * Anime action-game proportions over the stock bodies: a round cranium on a
+ * small V chin, a long slim neck, and a lean, athletic frame. Body A is
+ * slender and curvy with a narrow waist; body B is a swimmer's build, with
+ * shoulders wider than the hips but none of the source sculpt's bulk.
  */
 const silhouettes: Record<'a' | 'b', Silhouette> = {
   a: {
     cranium: { drop: 0.42, back: 0.08, radii: [0.36, 0.43, 0.93] },
-    jaw: { top: 0.57, topRadius: 0.355, chin: 0.21, chinForward: 0.46, chinRadius: 0.11 },
-    eyes: { rise: 0.5, spread: 0.158, size: 0.074 },
-    bust: { radius: 0.085, depth: 0.055, swell: 0.32 },
+    jaw: { top: 0.57, topRadius: 0.35, chin: 0.21, chinForward: 0.46, chinRadius: 0.1 },
+    eyes: { rise: 0.5, spread: 0.158, size: 0.072 },
+    bust: { radius: 0.085, depth: 0.055, swell: 0.26 },
+    extremities: { hands: 0.93, feet: [0.84, 0.86] },
+    smooth: { iterations: 24, strength: smoothing },
     limbs: [
-      [/^neck/, [0.74, 1, 0.8]],
-      [/^clavicle/, [1, 0.78, 0.84]],
-      [/^upperarm/, [1, 0.74, 0.76]],
-      [/^lowerarm/, [1, 0.78, 0.8]],
+      [/^neck/, [0.72, 1, 0.78]],
+      [/^clavicle/, [1, 0.74, 0.8]],
+      [/^upperarm/, [1, 0.72, 0.74]],
+      [/^lowerarm/, [1, 0.76, 0.78]],
       [/^hand_/, [0.92, 0.88, 0.88]],
-      [/^spine_03/, [0.88, 1, 0.97]],
-      [/^spine_02/, [0.76, 1, 0.88]],
-      [/^spine_01/, [0.8, 1, 0.9]],
-      [/^pelvis/, [1.04, 1, 1.02]],
-      [/^thigh/, [0.95, 1, 0.95]],
-      [/^calf/, [0.88, 1, 0.88]],
+      [/^spine_03/, [0.85, 1, 0.95]],
+      [/^spine_02/, [0.74, 1, 0.86]],
+      [/^spine_01/, [0.78, 1, 0.88]],
+      [/^pelvis/, [1.03, 1, 1.02]],
+      [/^thigh/, [0.92, 1, 0.93]],
+      [/^calf/, [0.85, 1, 0.86]],
     ],
   },
   b: {
     cranium: { drop: 0.42, back: 0.08, radii: [0.37, 0.43, 0.93] },
-    jaw: { top: 0.5, topRadius: 0.32, chin: 0.05, chinForward: 0.48, chinRadius: 0.085 },
-    eyes: { rise: 0.43, spread: 0.165, size: 0.068 },
+    jaw: { top: 0.5, topRadius: 0.32, chin: 0.06, chinForward: 0.47, chinRadius: 0.08 },
+    eyes: { rise: 0.43, spread: 0.165, size: 0.066 },
+    extremities: { hands: 0.93, feet: [0.86, 0.88] },
+    smooth: { iterations: 36, strength: smoothing },
     limbs: [
-      [/^neck/, [0.84, 1, 0.88]],
-      [/^clavicle/, [1, 0.9, 0.92]],
-      [/^upperarm/, [1, 0.84, 0.86]],
-      [/^lowerarm/, [1, 0.86, 0.88]],
-      [/^spine_02/, [0.92, 1, 0.95]],
-      [/^spine_01/, [0.92, 1, 0.95]],
-      [/^calf/, [0.94, 1, 0.94]],
+      [/^neck/, [0.8, 1, 0.84]],
+      [/^clavicle/, [1, 0.8, 0.84]],
+      [/^upperarm/, [1, 0.76, 0.78]],
+      [/^lowerarm/, [1, 0.8, 0.82]],
+      [/^hand_/, [0.94, 0.9, 0.9]],
+      [/^spine_03/, [0.84, 1, 0.92]],
+      [/^spine_02/, [0.84, 1, 0.9]],
+      [/^spine_01/, [0.86, 1, 0.92]],
+      [/^pelvis/, [0.96, 1, 0.97]],
+      [/^thigh/, [0.86, 1, 0.88]],
+      [/^calf/, [0.84, 1, 0.86]],
     ],
   },
 }
@@ -394,7 +417,7 @@ function animeBody(body: SkinnedMesh) {
   const chin: Vec = [centerX, bottom + jaw.chin * height, midZ + jaw.chinForward * depth]
   const field = (p: Vec) => smoothMin(
     ellipsoid([p[0] - craniumCenter[0], p[1] - craniumCenter[1], p[2] - craniumCenter[2]], craniumRadii),
-    roundCone(p, jawTop, chin, jaw.topRadius * height, jaw.chinRadius * height), 0.03)
+    roundCone(p, jawTop, chin, jaw.topRadius * height, jaw.chinRadius * height), 0.07)
   // Rays start inside both volumes, so every direction meets the surface once.
   const origin: Vec = [centerX, jawTop[1] - 0.01, midZ]
   const surface = (direction: Vec) => {
@@ -458,10 +481,90 @@ function animeBody(body: SkinnedMesh) {
     point.applyMatrix4(unbind)
     position.setXYZ(vertex, point.x, point.y, point.z)
   }
+  extremities(body, shape.extremities)
+  relaxBody(body, shape.smooth)
   if (shape.bust) swell(body, shape.bust, centerX)
   position.needsUpdate = true
-  geometry.computeVertexNormals()
+  weldedNormals(geometry)
   const eyeY = bottom + eyes.rise * height
   const eyeX = eyes.spread * height
   geometry.userData.animeFace = { eyeY, eyeX: centerX + eyeX, eyeSize: eyes.size * height } satisfies AnimeFace
+}
+
+/** Smaller hands and narrower, shorter feet: the stock superhero extremities read as clumsy paws. */
+function extremities(body: SkinnedMesh, { hands, feet }: Silhouette['extremities']) {
+  const position = body.geometry.getAttribute('position')
+  const index = body.geometry.getAttribute('skinIndex')
+  const weight = body.geometry.getAttribute('skinWeight')
+  const bind = body.bindMatrix
+  const unbind = bind.clone().invert()
+  const { bones, boneInverses } = body.skeleton
+  const jointOf = (name: string) => {
+    const at = bones.findIndex(bone => bone.name === name)
+    return at < 0 ? undefined : new Vector3().setFromMatrixPosition(boneInverses[at].clone().invert())
+  }
+  const sides = (['l', 'r'] as const).map(side => ({
+    wrist: jointOf(`hand_${side}`), ankle: jointOf(`foot_${side}`),
+    hand: new Set(bones.flatMap((bone, at) => groupOf(bone.name) === 'hand' && bone.name.endsWith(`_${side}`) ? [at] : [])),
+    foot: new Set(bones.flatMap((bone, at) => (groupOf(bone.name) === 'foot' || groupOf(bone.name) === 'ball') && bone.name.endsWith(`_${side}`) ? [at] : [])),
+  }))
+  const point = new Vector3()
+  for (let vertex = 0; vertex < position.count; vertex++) {
+    point.fromBufferAttribute(position, vertex).applyMatrix4(bind)
+    let moved = false
+    for (const side of sides) {
+      let hand = 0
+      let foot = 0
+      for (let influence = 0; influence < 4; influence++) {
+        const bone = index.getComponent(vertex, influence)
+        if (side.hand.has(bone)) hand += weight.getComponent(vertex, influence)
+        if (side.foot.has(bone)) foot += weight.getComponent(vertex, influence)
+      }
+      if (hand > 0 && side.wrist) {
+        const s = 1 + (hands - 1) * Math.min(1, hand)
+        point.sub(side.wrist).multiplyScalar(s).add(side.wrist)
+        moved = true
+      }
+      if (foot > 0 && side.ankle) {
+        const w = Math.min(1, foot)
+        point.x = side.ankle.x + (point.x - side.ankle.x) * (1 + (feet[0] - 1) * w)
+        point.z = side.ankle.z + (point.z - side.ankle.z) * (1 + (feet[1] - 1) * w)
+        moved = true
+      }
+    }
+    if (!moved) continue
+    point.applyMatrix4(unbind)
+    position.setXYZ(vertex, point.x, point.y, point.z)
+  }
+}
+
+/** Relaxes the sculpt, keeping UV seams closed by moving welded points together. */
+function relaxBody(body: SkinnedMesh, { iterations, strength }: Silhouette['smooth']) {
+  const geometry = body.geometry
+  const position = geometry.getAttribute('position')
+  const index = geometry.getAttribute('skinIndex')
+  const weight = geometry.getAttribute('skinWeight')
+  const groups = body.skeleton.bones.map(bone => groupOf(bone.name))
+  const positions = new Float32Array(position.count * 3)
+  for (let vertex = 0; vertex < position.count; vertex++) {
+    positions[vertex * 3] = position.getX(vertex)
+    positions[vertex * 3 + 1] = position.getY(vertex)
+    positions[vertex * 3 + 2] = position.getZ(vertex)
+  }
+  const welded = weld(positions, geometry.getIndex()!.array)
+  const points = gather(positions, welded)
+  const amount = new Float32Array(welded.count)
+  for (let vertex = 0; vertex < position.count; vertex++) {
+    let value = 0
+    for (let influence = 0; influence < 4; influence++) {
+      const group = groups[index.getComponent(vertex, influence)]
+      value += weight.getComponent(vertex, influence) * (group ? strength[group] ?? 0 : 0)
+    }
+    amount[welded.group[vertex]] = value
+  }
+  relax(points, welded, amount, iterations)
+  for (let vertex = 0; vertex < position.count; vertex++) {
+    const at = welded.group[vertex] * 3
+    position.setXYZ(vertex, points[at], points[at + 1], points[at + 2])
+  }
 }

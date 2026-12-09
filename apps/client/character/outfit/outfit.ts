@@ -1,5 +1,5 @@
 import { Box3, Group, Matrix4, Mesh, Vector3, type MeshBasicMaterial, type Object3D, type Texture } from 'three'
-import { appearanceKey, type Appearance } from '../../../../packages/content/cosmetics/appearance'
+import { appearanceKey, type Appearance, type WornItem } from '../../../../packages/content/cosmetics/appearance'
 import { cosmeticById, type GearSlot } from '../../../../packages/content/cosmetics/catalog'
 import { dyes, eyeColors, skinTones } from '../../../../packages/content/cosmetics/palette'
 import { CelMaterial } from '../../environment/materials'
@@ -8,8 +8,9 @@ import {
 } from './accessories'
 import { Anatomy, pilotParts } from './anatomy'
 import { FaceDriver, faceMesh, type Expression } from './face'
-import { buildShell, buildSkirt, garmentPaint, layerOf, shellRecipes, skirtRecipes } from './garments'
+import { buildShell, buildSkirt, fitOf, garmentPaint, garmentRecipe, layerOf, type ShellRecipe } from './garments'
 import { buildHair } from './hair'
+import { Stance } from './stance'
 import { disposeTree } from './paint'
 import { bodyTexture } from './skin'
 import type { ChainRibbon, ChainTube, SpringChain } from './springs'
@@ -46,6 +47,7 @@ export class Outfit {
   private ornaments: { mesh: Object3D; chain: SpringChain }[] = []
   private readonly bodySource?: Texture
   private readonly face: FaceDriver
+  private readonly stance: Stance
   private readonly faceMaterial: MeshBasicMaterial
   private readonly shoulders: number
   private readonly chest: number
@@ -66,6 +68,7 @@ export class Outfit {
     this.spineFrame = this.anatomy.frame('spine_03', new Vector3(girth.center.x, spine.y, girth.center.z))
     this.thighFrames = ['thigh_l', 'thigh_r'].map(name => this.anatomy.frame(name, this.anatomy.bindPosition(name)))
     this.calfFrames = ['calf_l', 'calf_r'].map(name => this.anatomy.frame(name, this.anatomy.bindPosition(name)))
+    this.stance = new Stance(this.anatomy)
     this.loose.name = 'outfit:loose'
     pilot.add(this.loose)
     if (brows) brows.visible = false
@@ -100,14 +103,15 @@ export class Outfit {
     this.parts.push(hair.root)
     for (const { chain, tube } of hair.chains) this.track({ chain, mesh: tube })
 
+    const recipes = layered(items)
     for (const slot of ['legwear', 'bottoms', 'top', 'shoes', 'outerwear'] as const) {
       const worn = items[slot]
-      if (!worn) continue
+      const recipe = recipes[slot]
+      if (!worn || !recipe) continue
       const colors = tints(slot)
       const paint = garmentPaint(worn.id, colors)
-      for (const recipe of shellRecipes[worn.id] ?? []) this.add(buildShell(this.anatomy, recipe, paint, layerOf[slot]), this.pilot)
-      const skirt = skirtRecipes[worn.id]
-      if (skirt) this.add(buildSkirt(this.anatomy, skirt, { ...paint, trimWidth: 0.025 }, layerOf[slot]), this.pilot)
+      for (const shell of recipe.shells) this.add(buildShell(this.anatomy, shell, paint, layerOf[slot]), this.pilot)
+      if (recipe.skirt) this.add(buildSkirt(this.anatomy, recipe.skirt, { ...paint, trimWidth: 0.025 }, layerOf[slot]), this.pilot)
       this.props(buildGarmentExtras(this.spineFrame, worn.id, colors, this.shoulders, this.chest))
       this.props(buildLimbExtras({
         thigh: this.thighFrames.map((frame, index) => ({ frame, side: index ? -1 : 1 })),
@@ -138,10 +142,14 @@ export class Outfit {
     this.collectMaterials()
   }
 
-  /** Called after the rig is animated and before world matrices are taken. */
-  pose() {
+  /** Called after the rig is animated and before world matrices are taken; `poise` is how idle the pilot is, 0 to 1. */
+  pose(poise = 0) {
     this.head.scale.setScalar(headScale)
+    this.stance.apply(poise)
   }
+
+  /** Called before the rig is animated again, so the poise layer never accumulates. */
+  unpose() { this.stance.restore() }
 
   /** Called once per frame after the rig is posed. */
   update(elapsed: number) {
@@ -241,6 +249,38 @@ export class Outfit {
     visit(this.loose)
     this.flashable = [...found]
   }
+}
+
+type ClothingSlot = 'legwear' | 'bottoms' | 'top' | 'shoes' | 'outerwear'
+
+/**
+ * Each garment's recipe at its fit, adjusted so layers stay in order whatever
+ * the fits: outerwear falls at least as far as the top beneath it and sits
+ * outside it, and trousers tuck into footwear that comes up the leg.
+ */
+function layered(items: Appearance['items']) {
+  const recipes: Partial<Record<ClothingSlot, ReturnType<typeof garmentRecipe>>> = {}
+  for (const slot of ['legwear', 'bottoms', 'top', 'shoes', 'outerwear'] as const) {
+    const worn: WornItem | undefined = items[slot]
+    if (worn) recipes[slot] = garmentRecipe(worn.id, fitOf(worn.id, worn.fit))
+  }
+  const under = recipes.top?.shells[0]
+  for (const shell of recipes.outerwear?.shells ?? []) {
+    if (!under) break
+    const drape = { ...shell.drape }
+    drape.torso = Math.max(drape.torso ?? 0, under.drape?.torso ?? 0)
+    drape.sleeves = Math.max(drape.sleeves ?? 0, under.drape?.sleeves ?? 0)
+    shell.drape = drape
+    shell.thickness = Math.max(shell.thickness, under.thickness + 0.006)
+    shell.smooth = Math.max(shell.smooth ?? 0, under.smooth ?? 0)
+  }
+  const rim = recipes.shoes?.shells[0]?.rim
+  if (rim !== undefined) {
+    for (const shell of recipes.bottoms?.shells ?? []) {
+      if (shell.inseam !== undefined && shell.inseam > rim + 0.06) shell.inseam = rim + 0.06
+    }
+  }
+  return recipes as Partial<Record<ClothingSlot, { shells: ShellRecipe[]; skirt?: ReturnType<typeof garmentRecipe>['skirt'] }>>
 }
 
 function faceStyle(appearance: Appearance) {

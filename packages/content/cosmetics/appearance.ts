@@ -1,10 +1,19 @@
 import {
-  bodies, browShapes, cosmeticById, cosmetics, eyeShapes, faceMarks, gearSlots, hairStyles,
+  bodies, browShapes, cosmeticById, eyeShapes, faceMarks, fitRange, gearSlots, hairStyles,
   type BodyId, type BrowShape, type EyeShape, type FaceMark, type GearSlot, type HairStyle,
 } from './catalog'
 import { dyes, eyeColors, skinTones } from './palette'
+import { naturalHair, styleKits } from './styles'
 
-export interface WornItem { id: string; tints: number[] }
+export interface WornItem {
+  id: string
+  tints: number[]
+  /**
+   * Fit steps, one per control the item offers (`CosmeticItem.fit`), each in
+   * [-fitRange, fitRange]. Omitted when every control is at its default.
+   */
+  fit?: number[]
+}
 
 /** How a pilot looks. Presentation only: it never enters the simulation or its snapshots. */
 export interface Appearance {
@@ -51,6 +60,14 @@ export function cleanCallsign(value: unknown) {
     .slice(0, callsignLength).join('').trim()
 }
 
+/** Whole steps within range, one per control; undefined when every step is the default. */
+function cleanFit(value: unknown, controls: number) {
+  if (!controls || !Array.isArray(value)) return undefined
+  const steps = Array.from({ length: controls }, (_, at) =>
+    Number.isInteger(value[at]) && Math.abs(value[at] as number) <= fitRange ? value[at] as number : 0)
+  return steps.some(step => step !== 0) ? steps : undefined
+}
+
 /**
  * Accepts anything and returns a wearable appearance. Unknown or misplaced
  * items, out-of-range swatches and slot conflicts fall back per field, so one
@@ -68,6 +85,8 @@ export function validateAppearance(value: unknown): Appearance {
       if (!item || item.slot !== slot) continue
       const tints = Array.isArray(worn.tints) ? worn.tints : []
       items[slot] = { id: item.id, tints: item.tints.map((preset, channel) => index(tints[channel], dyes.length, preset)) }
+      const fit = cleanFit(worn.fit, item.fit?.length ?? 0)
+      if (fit) items[slot].fit = fit
     }
     for (const slot of gearSlots) {
       const worn = items[slot]
@@ -91,7 +110,11 @@ export function validateAppearance(value: unknown): Appearance {
   }
 }
 
-/** A deterministic outfit for a bot, from the match seed and its seat. */
+/**
+ * A deterministic outfit for a bot, from the match seed and its seat. It is
+ * dressed from one style kit with one colour story, so it reads as a designed
+ * character: neutrals carry the outfit, one statement piece takes the accent.
+ */
 export function randomAppearance(seed: number, callsign = ''): Appearance {
   let state = (seed ^ 0x9e3779b9) >>> 0
   const next = () => {
@@ -102,22 +125,31 @@ export function randomAppearance(seed: number, callsign = ''): Appearance {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
   const pick = <T>(options: readonly T[]) => options[Math.floor(next() * options.length)]
-  const dye = () => Math.floor(next() * dyes.length)
+  const kit = pick(styleKits)
+  const light = pick(kit.neutrals)
+  const dark = pick(kit.neutrals.filter(dye => dye !== light))
+  const accent = pick(kit.accents.filter(dye => dye !== light && dye !== dark))
+  const statement = pick(['top', 'outerwear', 'bottoms', 'shoes', 'legwear'] as const)
   const items: Partial<Record<GearSlot, WornItem>> = {}
-  const chance: Record<GearSlot, number> = {
-    headwear: 0.55, faceAccessory: 0.3, top: 0.95, outerwear: 0.55, bottoms: 0.95, legwear: 0.7, shoes: 0.95,
-    back: 0.3, charm: 0.5, gunbot: 0.5,
-  }
+  let alternate = next() < 0.5
   for (const slot of gearSlots) {
-    if (next() > chance[slot]) continue
-    const options = cosmetics.filter(entry => entry.slot === slot)
-    const item = pick(options)
-    items[slot] = { id: item.id, tints: item.tints.map(() => dye()) }
+    const options = kit.slots[slot]
+    if (!options) continue
+    const item = cosmeticById.get(pick(options))
+    if (!item) continue
+    alternate = !alternate
+    const main = slot === statement ? accent : alternate ? light : dark
+    const tints = item.tints.map((_, channel) => channel === 0 ? main
+      : channel === 1 ? (main === accent ? pick([light, dark]) : next() < 0.6 ? accent : main === light ? dark : light)
+        : accent)
+    const fit = item.fit?.map(axis => Math.max(-fitRange, Math.min(fitRange, (kit.fit[axis] ?? 0) + pick([-1, 0, 0, 1]))))
+    items[slot] = { id: item.id, tints, fit }
   }
+  const hairColor = next() < 0.55 ? pick(naturalHair) : pick(kit.hairDyes)
   return validateAppearance({
-    callsign, body: pick(bodies), skin: Math.floor(next() * skinTones.length), base: dye(),
-    eyes: pick(eyeShapes), eyeColor: Math.floor(next() * eyeColors.length), brows: pick(browShapes), marks: pick(faceMarks),
-    hair: pick(hairStyles), hairColor: dye(), hairTip: dye(), items,
+    callsign, body: pick(bodies), skin: Math.floor(next() * skinTones.length), base: dark,
+    eyes: pick(kit.eyes), eyeColor: Math.floor(next() * eyeColors.length), brows: pick(kit.brows), marks: pick(kit.marks),
+    hair: pick(kit.hair), hairColor, hairTip: next() < 0.5 ? accent : hairColor, items,
   })
 }
 

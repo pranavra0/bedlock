@@ -2,8 +2,8 @@ import {
   callsignLength, cleanCallsign, randomAppearance, validateAppearance, type Appearance,
 } from '../../packages/content/cosmetics/appearance'
 import {
-  browLabels, browShapes, cosmeticById, cosmetics, eyeLabels, eyeShapes, faceMarks, gearSlots, hairLabels, hairStyles, markLabels,
-  slotLabels, type GearSlot,
+  browLabels, browShapes, cosmeticById, cosmetics, eyeLabels, eyeShapes, faceMarks, fitNamesOf, fitRange, gearSlots, hairLabels,
+  hairStyles, markLabels, slotLabels, type CosmeticItem, type GearSlot,
 } from '../../packages/content/cosmetics/catalog'
 import { dyes, eyeColors, skinTones } from '../../packages/content/cosmetics/palette'
 import { element } from './ui'
@@ -52,11 +52,11 @@ export class PilotEditor {
 
   private focusOf(category: Category) { return categories.find(entry => entry.id === category)!.focus }
 
-  private commit(next: Appearance) {
+  private commit(next: Appearance, rerender = true) {
     this.appearance = validateAppearance(next)
     this.changed(this.appearance)
     this.renderList()
-    this.renderOptions()
+    if (rerender) this.renderOptions()
   }
 
   private renderList() {
@@ -137,6 +137,7 @@ export class PilotEditor {
         sections.push(this.tiles('Item', choices, worn?.id ?? '', id => this.wear(slot, id), true))
         if (worn) {
           const item = cosmeticById.get(worn.id)!
+          if (item.fit?.length) sections.push(this.fitControls(slot, item))
           const names = ['Main', 'Trim', 'Accent']
           item.tints.forEach((_, channel) => {
             sections.push(this.swatches(names[channel], dyes, worn.tints[channel], dye => {
@@ -164,6 +165,49 @@ export class PilotEditor {
       items[slot] = { id: item.id, tints: [...item.tints] }
     }
     this.commit({ ...this.appearance, items })
+  }
+
+  /**
+   * One stepped slider per fit control the item offers, named by its two
+   * ends. Dragging reshapes the preview live without rebuilding the panel.
+   */
+  private fitControls(slot: GearSlot, item: CosmeticItem) {
+    const group = this.group('Fit')
+    const axes = item.fit ?? []
+    for (const [at, axis] of axes.entries()) {
+      const [name, low, high] = fitNamesOf(item, axis)
+      const row = document.createElement('label')
+      row.className = 'fit-control'
+      const title = document.createElement('span')
+      title.textContent = name
+      const input = document.createElement('input')
+      input.type = 'range'
+      input.min = String(-fitRange)
+      input.max = String(fitRange)
+      input.step = '1'
+      const current = () => this.appearance.items[slot]
+      input.value = String(current()?.fit?.[at] ?? 0)
+      input.setAttribute('aria-valuetext', `${name}: ${Number(input.value) < 0 ? low : Number(input.value) > 0 ? high : 'default'}`)
+      const ends = document.createElement('span')
+      ends.className = 'fit-ends'
+      const left = document.createElement('small')
+      left.textContent = low
+      const right = document.createElement('small')
+      right.textContent = high
+      ends.append(left, right)
+      const apply = () => {
+        const worn = current()
+        if (!worn) return
+        const fit = axes.map((_, index) => index === at ? Number(input.value) : worn.fit?.[index] ?? 0)
+        const step = Number(input.value)
+        input.setAttribute('aria-valuetext', `${name}: ${step < 0 ? low : step > 0 ? high : 'default'}${step ? ` ${Math.abs(step)}` : ''}`)
+        this.commit({ ...this.appearance, items: { ...this.appearance.items, [slot]: { ...worn, fit } } }, false)
+      }
+      input.oninput = apply
+      row.append(title, input, ends)
+      group.append(row)
+    }
+    return group
   }
 
   private tiles(label: string, options: readonly (readonly [string, string])[], value: string, pick: (value: string) => void, gear = false) {

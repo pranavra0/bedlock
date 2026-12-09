@@ -358,6 +358,8 @@ export class Runner {
   private readonly droneBank = new Quaternion()
   private readonly headPose = new Quaternion()
   private readonly spinePose = new Quaternion()
+  /** How settled into the idle poise the pilot is, 0 to 1. */
+  private poise = 0
   private posed = false
   private motion?: Motion
   private gesture?: Motion
@@ -566,6 +568,7 @@ export class Runner {
     this.ragdoll?.dispose()
     this.ragdoll = undefined
     this.footPlant.restore()
+    this.outfit.unpose()
     if (this.posed) {
       this.head.quaternion.copy(this.headPose)
       this.spine.quaternion.copy(this.spinePose)
@@ -793,8 +796,10 @@ export class Runner {
       }
       this.footPlant.restore()
       this.wallReach.restore()
+      this.outfit.unpose()
       this.mixer.update(poseElapsed)
-      this.outfit.pose()
+      this.poise = MathUtils.damp(this.poise, motion === 'idle' && alive && !titan ? 1 : 0, 5, poseElapsed)
+      this.outfit.pose(this.poise)
       this.headPose.copy(this.head.quaternion)
       this.spinePose.copy(this.spine.quaternion)
       this.posed = true
