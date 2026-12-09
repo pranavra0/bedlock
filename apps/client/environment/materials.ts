@@ -30,6 +30,8 @@ const surfaces = {
   plainRoadConcrete: { color: palette.roadConcrete, kind: 11 },
   lane: { color: palette.lane, kind: 6 },
   terrain: { color: palette.terrainGrass, kind: 12 },
+  cliff: { color: palette.cliffWarm, kind: 13 },
+  stone: { color: palette.rock, kind: 14 },
   water: { color: 0x698f9a, kind: 7 },
   cascade: { color: 0xcdddcf, kind: 8 },
   ridge: { color: 0x778e99, kind: 5 },
@@ -48,6 +50,68 @@ export function surfaceAppearance(finish: Finish) {
   const surface = surfaces[finish]
   return { color: new Color(surface.color), kind: surface.kind, rim: 'rim' in surface ? surface.rim : 0 }
 }
+
+/**
+ * The painted Dunes ground, shared by the terrain and the grass blades so blades grow out of
+ * the color beneath them. Needs `surfaceNoise` and `hash21` in scope.
+ */
+export const groundGLSL = /* glsl */ `
+  const vec3 grassDeep = vec3(${glslColor(palette.grassDeep)});
+  const vec3 grassFresh = vec3(${glslColor(palette.grassFresh)});
+  const vec3 grassWarm = vec3(${glslColor(palette.grassWarm)});
+  const vec3 grassTip = vec3(${glslColor(palette.grassTip)});
+  const vec3 groundSand = vec3(${glslColor(palette.terrainSand)});
+  const vec3 groundDamp = vec3(${glslColor(palette.sandDamp)});
+  const vec3 groundRock = vec3(${glslColor(palette.rock)});
+
+  /** Signed distance, in slope units, past the grass line. Positive grows grass. */
+  float grassMargin(vec2 p, float up) {
+    float wash = surfaceNoise(p * .043);
+    float tuft = surfaceNoise(p * .37 + 7.3);
+    return up + (wash - .5) * .10 + (tuft - .5) * .05 - .885;
+  }
+
+  /**
+   * Leaf-shaped brush dabs on a jittered grid, mostly lying with the wind. Returns coverage and
+   * a per-dab random, so overlapping dabs read as painted strokes with hard edges.
+   */
+  vec2 dabs(vec2 p, float size, float density, float seed) {
+    vec2 q = p / size, base = floor(q);
+    vec2 hit = vec2(0.0);
+    for (int j = -1; j <= 1; j++) {
+      for (int i = -1; i <= 1; i++) {
+        vec2 c = base + vec2(i, j) + seed;
+        if (hash21(c) > density) continue;
+        vec2 d = q - (base + vec2(i, j) + .5 + (vec2(hash21(c + 1.7), hash21(c + 4.3)) - .5) * .8);
+        float a = .45 + (hash21(c + 9.1) - .5) * .8;
+        vec2 r = vec2(cos(a) * d.x + sin(a) * d.y, cos(a) * d.y - sin(a) * d.x);
+        float len = .55 + .35 * hash21(c + 2.2);
+        float shape = abs(r.y) / (len * .36) + (r.x / len) * (r.x / len);
+        if (shape < 1.0) hit = vec2(1.0, hash21(c + 6.6));
+      }
+    }
+    return hit;
+  }
+
+  /** Meadow color in flat painted steps: two base greens, big and small dabs on top, deeper in the hollows. */
+  vec3 meadow(vec2 p, float height) {
+    vec3 green = surfaceNoise(p * .019 + 3.1) > .5 ? grassFresh : mix(grassDeep, grassFresh, .4);
+    vec2 big = dabs(p, 7.5, .5, 1.0);
+    green = mix(green, big.y > .55 ? grassWarm : mix(grassDeep, green, .35), big.x * .85);
+    vec2 small = dabs(p, 2.4, .32, 7.0);
+    green = mix(green, small.y > .5 ? mix(green, grassWarm, .55) : green * .86, small.x);
+    return height < -1.6 ? mix(green, grassDeep, .35) : green;
+  }
+
+  /** Bare ground: sand, damp in the low places, stone where it gets steep. */
+  vec3 bareGround(vec2 p, float up, float height) {
+    float wash = surfaceNoise(p * .09 + 5.0);
+    vec3 sand = mix(groundSand, groundDamp, step(.66, wash) * .45 + step(height, -2.0) * .35);
+    float stone = smoothstep(.70, .54, up + (wash - .5) * .10);
+    float strata = surfaceNoise(vec2(p.x + p.y, height * 3.1) * vec2(.06, 1.0));
+    return mix(sand, groundRock * (.86 + .2 * strata), stone);
+  }
+`
 
 export const atmosphereGLSL = /* glsl */ `
   uniform vec3 uSun, uSkyHorizon, uSkyWarm;
@@ -93,6 +157,9 @@ const lighting = {
   uRimWidth: { value: style.rim.threshold },
   uRimStrength: { value: style.rim.strength as number },
   uShade: { value: style.shadow.tint as number },
+  /** How dark the drifting cloud shadows are. Zero turns them off. */
+  uCloudShade: { value: 0 },
+  uGroundShade: { value: new Color(palette.groundShade) },
   uSalvagePlane: { value: new Vector4() },
   uSalvageSine: { value: 0 },
   uSalvageActive: { value: 0 },
@@ -102,14 +169,15 @@ const lighting = {
   uShadowTexel: { value: 1 / style.shadow.resolution },
 }
 
-const lightingGLSL = /* glsl */ `
+export const lightingGLSL = /* glsl */ `
   #ifndef SHADOW_TAPS
     #define SHADOW_TAPS 4
   #endif
   ${atmosphereGLSL}
   ${explosionLightingGLSL}
   uniform vec3 uShadowTint, uSunTint, uRimTint;
-  uniform float uThreshold, uRimWidth, uRimStrength, uRimScale, uShade, uShadowBias, uShadowTexel;
+  uniform float uThreshold, uRimWidth, uRimStrength, uRimScale, uShade, uShadowBias, uShadowTexel, uCloudShade;
+  uniform vec3 uGroundShade;
   uniform sampler2D uSunDepth;
   uniform mat4 uSunMatrix;
   uniform vec4 uSalvagePlane;
@@ -149,11 +217,49 @@ const lightingGLSL = /* glsl */ `
     #endif
   }
 
+  float cloudHash(vec2 q) {
+    vec3 p = fract(vec3(q.xyx) * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+  }
+
+  float cloudNoise(vec2 q) {
+    vec2 i = floor(q), f = fract(q);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(cloudHash(i), cloudHash(i + vec2(1, 0)), f.x), mix(cloudHash(i + vec2(0, 1)), cloudHash(i + 1.0), f.x), f.y);
+  }
+
+  /** Sunlight left after the drifting cloud shadows: broad soft-edged patches sliding downwind. */
+  float cloudLight(vec3 world) {
+    if (uCloudShade <= 0.0) return 1.0;
+    // Follow the sun ray up to the cloud deck, so the patches sit where the clouds would cast them.
+    vec2 q = (world.xz + uSun.xz / max(uSun.y, .2) * (60.0 - world.y)) * .0105 + vec2(uTime * .028, uTime * .011);
+    float cover = cloudNoise(q) * .65 + cloudNoise(q * 2.3 + 4.1) * .35;
+    return 1.0 - uCloudShade * smoothstep(.585, .600, cover);
+  }
+
+  /**
+   * Ground in three flat tones, like a painted background: a cool shadow that keeps its hue,
+   * a lit tone, and a warm highlight band on crests that face the sun. Edges are hard.
+   */
+  vec3 celGround(vec3 paint, vec3 world, vec3 normal) {
+    float incidence = dot(normal, uSun);
+    float aa = clamp(fwidth(incidence), .008, .05);
+    float lit = smoothstep(uThreshold - aa, uThreshold + aa, incidence);
+    if (lit > 0.0) lit *= castLight(world, normal, incidence) * salvageLight(world) * cloudLight(world);
+    float crest = smoothstep(.74 - aa, .74 + aa, incidence) * step(.999, lit);
+    vec3 shade = mix(paint * vec3(.66, .62, .80), uGroundShade * (.55 + .45 * dot(paint, vec3(.33))), .16) * .84;
+    shade = mix(vec3(dot(shade, vec3(.333))), shade, 1.55);
+    vec3 sun = paint * mix(vec3(1.04), uSunTint * 1.04, .33) + uSunTint * .012;
+    sun = mix(sun, sun * vec3(1.14, 1.12, .92) + uSunTint * .03, crest);
+    return mix(shade, sun, lit);
+  }
+
   vec3 cel(vec3 paint, vec3 world, vec3 normal, vec3 eye, float rimScale) {
     float incidence = dot(normal, uSun);
     float aa = clamp(fwidth(incidence), 0.012, 0.09);
     float lit = smoothstep(uThreshold - aa, uThreshold + aa, incidence);
-    if (lit > 0.0) lit *= castLight(world, normal, incidence) * salvageLight(world);
+    if (lit > 0.0) lit *= castLight(world, normal, incidence) * salvageLight(world) * cloudLight(world);
     vec3 shadow = mix(paint * vec3(0.24, 0.29, 0.43), uShadowTint, uShade);
     vec3 sun = paint * mix(vec3(1.04), uSunTint * 1.04, 0.29) + uSunTint * 0.009;
     float edge = abs(dot(normal, eye));
@@ -264,6 +370,15 @@ export class EnvironmentMaterials {
     }
   }
 
+  /** Uniforms for shaders outside this cache that light like the arena, such as grass. */
+  get lighting() {
+    return { ...lighting, uSurfaceNoise: this.atmosphere.uSurfaceNoise }
+  }
+
+  setCloudShade(strength: number) {
+    lighting.uCloudShade.value = strength
+  }
+
   setSunDepth(depth: DepthTexture, matrix: Matrix4) {
     lighting.uSunDepth.value = depth
     lighting.uShadowTexel.value = 1 / (depth.image.width ?? style.shadow.resolution)
@@ -322,11 +437,11 @@ const fragmentShader = /* glsl */ `
   ${paintNoiseGLSL}
   uniform vec3 uColor;
   uniform sampler2D uSurfaceNoise;
-  const vec3 terrainSand = vec3(${glslColor(palette.terrainSand)});
 
   float surfaceNoise(vec2 p) {
     return texture2D(uSurfaceNoise, (p + .5) / 32.0).r;
   }
+  ${groundGLSL}
   varying vec3 vWorld, vNormal;
   #if LAYERED == 1
     varying vec3 vSurfacePoint, vSurfaceNormal;
@@ -477,14 +592,49 @@ const fragmentShader = /* glsl */ `
         paint = mix(paint, paint * vec3(.62, .52, .47), recess * (wall ? .57 : .26));
       }
     } else if (kind == 12) {
-      // Rolling ground: grass holds the gentle ground and sand shows on the slopes.
+      // Rolling ground: a painted meadow on gentle ground, sand and stone on the slopes.
       vec2 p = vWorld.xz;
-      float wash = surfaceNoise(p * .043);
-      float close = 1.0 - smoothstep(20.0, 70.0, distanceToEye);
-      float grain = close > .02 ? surfaceNoise(p * .9) : .5;
-      float gentle = crisp(normal.y + (wash - .5) * .09, .89);
-      paint = mix(terrainSand, paint, gentle);
-      paint *= .93 + .09 * smoothstep(.3, .7, wash) + (grain - .5) * close * .08;
+      float close = 1.0 - smoothstep(18.0, 64.0, distanceToEye);
+      float margin = grassMargin(p, normal.y);
+      float edge = clamp(fwidth(margin) * .9, .004, .04);
+      float grass = smoothstep(-edge, edge, margin);
+      // A deeper brushed lip where the turf breaks onto sand.
+      float lip = grass * (1.0 - smoothstep(.0, .022 + edge, margin));
+      vec3 bare = bareGround(p, normal.y, vWorld.y);
+      vec3 turf = meadow(p, vWorld.y);
+      #if LOW_DETAIL == 0
+        if (close > .02) {
+          // Ripples run across the sand.
+          float drift = dot(p, vec2(.83, .55)) * 2.1 + surfaceNoise(p * .23) * 3.4;
+          float ripple = smoothstep(.55, .95, sin(drift * 3.14159));
+          bare *= 1.0 - ripple * .07 * close * (1.0 - smoothstep(.70, .62, normal.y));
+        }
+      #endif
+      paint = mix(bare, turf, grass) * (1.0 - lip * .22);
+    } else if (kind == 13) {
+      // Island cliffs: tilted sandstone beds over cool rock, streaked by runoff.
+      float across = abs(normal.z) > .71 ? vWorld.x : vWorld.z;
+      float warp = surfaceNoise(vec2(across * .035, vWorld.y * .03));
+      float y = vWorld.y + warp * 3.6 + across * .045;
+      float bed = floor(y / 2.3);
+      float tone = hash21(vec2(bed, 3.0));
+      paint = mix(paint, vec3(${glslColor(palette.cliffBand)}), step(.55, tone) * .8);
+      paint = mix(paint, vec3(${glslColor(palette.cliffCool)}), step(.82, tone) * .7);
+      float within = fract(y / 2.3);
+      paint *= 1.0 - (1.0 - smoothstep(.0, .09, within)) * .22;
+      float close = 1.0 - smoothstep(25.0, 90.0, distanceToEye);
+      float runoff = surfaceNoise(vec2(across * .8, vWorld.y * .045));
+      paint *= 1.0 - smoothstep(.58, .80, runoff) * .20 * (.4 + .6 * close);
+      // Occasional fissures run the full height rather than stepping bed by bed like masonry.
+      float crack = line(across / 9.7 + warp * 1.4, .005 + .004 * close);
+      paint *= 1.0 - crack * .28 * step(.72, hash21(vec2(floor(across / 9.7 + warp * 1.4 + .5), 5.0)));
+      // The underside darkens and cools away from the light.
+      paint = mix(paint, vec3(${glslColor(palette.cliffCool)}) * .7, smoothstep(-6.0, -28.0, vWorld.y) * .6);
+    } else if (kind == 14) {
+      // Scattered stones: warm and cool rock, with a little moss on their tops.
+      float tone = surfaceNoise(vWorld.xz * .9 + vWorld.y * .7);
+      paint *= mix(vec3(.88, .92, 1.02), vec3(1.08, 1.0, .9), smoothstep(.3, .7, tone));
+      paint = mix(paint, grassDeep * 1.1, smoothstep(.72, .92, normal.y) * smoothstep(.45, .6, tone) * .8);
     } else if (kind == 11) {
       float across = abs(normal.z) > .71 ? vWorld.x : vWorld.z;
       vec2 p = abs(normal.y) < .74 ? vec2(across, vWorld.y) : vWorld.xz;
@@ -531,7 +681,8 @@ const fragmentShader = /* glsl */ `
       paint += vec3(.14, .19, .16) * strokes * (1.0 - smoothstep(42.0, 139.0, distanceToEye));
       gl_FragColor = vec4(aerial(paint, vWorld, -eye, distanceToEye), 1.0);
     #else
-      vec3 lit = cel(paint, vWorld, normal, eye, rimScale) + explosionLight(vWorld, normal, paint);
+      vec3 lit = (kind >= 12 && kind <= 14 ? celGround(paint, vWorld, normal) : cel(paint, vWorld, normal, eye, rimScale))
+        + explosionLight(vWorld, normal, paint);
       gl_FragColor = vec4(aerial(lit, vWorld, -eye, distanceToEye), 1.0);
     #endif
     #include <colorspace_fragment>

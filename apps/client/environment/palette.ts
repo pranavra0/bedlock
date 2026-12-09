@@ -16,6 +16,18 @@ export const palette = {
   lane: 0xd4c4a4,
   terrainGrass: 0x8fa65a,
   terrainSand: 0xd8c08a,
+  // Dunes ground: painted meadow greens, warm sand and layered island rock.
+  grassDeep: 0x4f8a45,
+  grassFresh: 0x8fbf4f,
+  grassWarm: 0xbcc35c,
+  grassTip: 0xe8e59a,
+  sandDamp: 0xb59a6c,
+  rock: 0xb4a184,
+  cliffWarm: 0xcfae80,
+  cliffBand: 0x9a7556,
+  cliffCool: 0x7f8aa0,
+  /** Shadowed ground keeps its hue and turns toward sky blue, never grey. */
+  groundShade: 0x5c78b8,
   rim: 0xddecf2,
   sun: 0xffd3a1,
   skyZenith: 0x1f63d8,

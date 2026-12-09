@@ -86,7 +86,7 @@ async function start() {
   const requestedMap = search.get('map')
   const map = arenaMaps[isMapId(requestedMap) ? requestedMap : defaultMapId]
   const arenaScene = arenaScenes[map.id]
-  const stage = makeStage(canvas, arenaScene.stage(!graybox), [0, 0, 0])
+  const stage = makeStage(canvas, arenaScene.stage(!graybox), [0, 0, 0], undefined, arenaScene.shadowSpan)
   const ragdollWorld = new RagdollWorld(map.createStage, map.failures)
   const { scene, renderer } = stage
   const benchmark = benchmarkBuild ? new BrowserBenchmark(renderer, scene, MatchConnection) : undefined

@@ -41,3 +41,19 @@ export const paintNoiseGLSL = /* glsl */ `
                mix(hash21(i + vec2(0, 1)), hash21(i + 1.0), f.x), f.y);
   }
 `
+
+/**
+ * Reads the baked surface grain on the CPU exactly as `surfaceNoise(p)` does in the shaders:
+ * linear filtering with repeat wrap at (p + .5) / 32. Lets scatter placement agree with the paint.
+ */
+export function surfaceNoiseSampler(texture: ReturnType<typeof makeSurfaceNoise>) {
+  const { data, width: size } = texture.image as { data: Uint8Array; width: number }
+  const at = (x: number, y: number) => data[(((x % size) + size) % size) + (((y % size) + size) % size) * size] / 255
+  return (px: number, py: number) => {
+    const u = (px + .5) / 32 * size - .5, v = (py + .5) / 32 * size - .5
+    const x = Math.floor(u), y = Math.floor(v), fx = u - x, fy = v - y
+    const top = at(x, y) + (at(x + 1, y) - at(x, y)) * fx
+    const bottom = at(x, y + 1) + (at(x + 1, y + 1) - at(x, y + 1)) * fx
+    return top + (bottom - top) * fy
+  }
+}

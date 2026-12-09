@@ -7,7 +7,7 @@ import type { Finish } from './materials'
 
 const faces: Record<StageTone, Finish> = {
   floor: 'pavement', bank: 'bank', ledge: 'concrete', ramp: 'ramp', steel: 'steel', deck: 'asphalt', wall: 'concrete',
-  facade: 'facade', oxide: 'hazard', terrain: 'terrain',
+  facade: 'facade', oxide: 'hazard', terrain: 'terrain', cliff: 'cliff',
 }
 
 const plainFaces: Partial<Record<StageTone, Finish>> = {

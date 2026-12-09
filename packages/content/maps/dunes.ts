@@ -190,7 +190,7 @@ export function buildDunes(recipe: DunesRecipe = dunesRecipe): ArenaMap {
 
   const solids: StageSolid[] = [
     field,
-    ...islandSides(field, recipe.underside),
+    ...islandSides(field, recipe.underside, 'cliff'),
     ...towerFixture.solids,
     ...rings.flatMap(arc => arc.solids),
     ...slabs.flatMap(({ fixture }) => fixture.solids),

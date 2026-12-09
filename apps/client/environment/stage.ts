@@ -30,7 +30,7 @@ function bakeSun(renderer: WebGLRenderer, scene: Scene, materials: EnvironmentMa
 export type StageBuild = (kit: EnvironmentKit, tier: Quality) => ((root: Group, materials: EnvironmentMaterials) => void) | undefined
 
 export function makeStage(canvas: HTMLCanvasElement, build: StageBuild,
-  shadowCenter: readonly [number, number, number], tier = readQuality(window.location.search)) {
+  shadowCenter: readonly [number, number, number], tier = readQuality(window.location.search), shadowSpan: number = style.shadow.span) {
   const game = makeGameRenderer(canvas, tier)
   const { renderer } = game
 
@@ -44,9 +44,10 @@ export function makeStage(canvas: HTMLCanvasElement, build: StageBuild,
   const finish = build(kit, tier)
   const { ink, shadowCaster } = kit.build()
   scene.add(root)
-  const resolution = tier === 'low' ? 1024 : style.shadow.resolution
-  const sunlight = bakeSun(renderer, scene, materials, new Vector3(...shadowCenter), style.shadow.span,
-    Math.min(resolution, renderer.capabilities.maxTextureSize))
+  // Larger arenas get proportionally more texels, so shadow edges stay as crisp as Sluice's.
+  const resolution = Math.round((tier === 'low' ? 1024 : style.shadow.resolution) * Math.max(1, shadowSpan / style.shadow.span))
+  const sunlight = bakeSun(renderer, scene, materials, new Vector3(...shadowCenter), shadowSpan,
+    Math.min(resolution, 4096, renderer.capabilities.maxTextureSize))
   materials.setSunDepth(sunlight.depth, sunlight.matrix)
   if (shadowCaster) {
     shadowCaster.removeFromParent()

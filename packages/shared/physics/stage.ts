@@ -8,7 +8,7 @@ export { terrainQueries, upright } from './stage-queries'
 export const characterGroups = 0x0002_0000
 export const cut = 0.002
 
-export type StageTone = 'floor' | 'bank' | 'steel' | 'deck' | 'ramp' | 'ledge' | 'wall' | 'facade' | 'oxide' | 'terrain'
+export type StageTone = 'floor' | 'bank' | 'steel' | 'deck' | 'ramp' | 'ledge' | 'wall' | 'facade' | 'oxide' | 'terrain' | 'cliff'
 
 export interface StageBox {
   center: Vec3

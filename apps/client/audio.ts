@@ -765,9 +765,11 @@ export class GameAudio {
 
   /** A synthesized layer: rewards, sub thumps, distant reports. */
   private layer(kind: RewardSample, placement: Placement, volume: number, rate = 1, bus = this.mix!, delay = 0) {
-    const context = this.context!
+    const context = this.context
+    const buffer = this.rewards.get(kind)
+    if (!context || context.state !== 'running' || !buffer || !this.mix) return
     const source = context.createBufferSource()
-    source.buffer = this.rewards.get(kind)!
+    source.buffer = buffer
     source.playbackRate.value = rate
     const { input, release } = this.route(placement, volume, bus)
     source.connect(input)

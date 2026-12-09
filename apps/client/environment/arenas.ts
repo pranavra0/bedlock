@@ -9,9 +9,11 @@ export interface ArenaScene {
   stage(dressed: boolean): StageBuild
   /** Instanced props added after the static bake. */
   modules?(scene: Scene): void
+  /** Width of the baked sun shadow, centered on the origin. Defaults to Sluice's. */
+  shadowSpan?: number
 }
 
 export const arenaScenes: Record<MapId, ArenaScene> = {
   sluice: { stage: sluiceStage, modules: addSluiceModules },
-  dunes: { stage: dunesStage },
+  dunes: { stage: dunesStage, shadowSpan: 300 },
 }
