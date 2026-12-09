@@ -1,7 +1,5 @@
 import { operators, pickups, deliveries } from './world'
 import { combatEntitySnapshotView, snapshotCombatEntities } from '../combat/entity-snapshot'
-import { livingOpponents } from './boss'
-import { isDead } from '../combat/rules'
 import { pilotPoseView } from '../combat/presentation'
 import type { Match } from './world'
 import type { FfaState } from './ffa'
@@ -29,7 +27,6 @@ function captureSnapshots(match: Match, detach: boolean) {
     remaining: match.status === 'lobby' ? 0 : seconds(match.endAt - match.tick),
     ready: [...match.votes], candidate: match.candidate, ranking: ranking(match),
     bossHealth: match.bossHealth, bossMaxHealth: match.bossMaxHealth, bossDamage: { ...match.bossDamage },
-    ...(match.status === 'boss' && match.rules.bossMode === 'elimination' && { survivors: livingOpponents(match).length }),
     ...(match.result && { result: match.result }),
     pickups: pickups(match),
     supplies: supplyStates(match),
@@ -61,9 +58,7 @@ function buildSnapshots(match: Match, ffa: FfaState, roster: ReturnType<typeof o
       tick: match.tick, ack: player.ack, self: detach ? snapshotPilot(player) : pilotSnapshotView(player), operators: actors,
       entities, fractures, events: events.filter(({ owner, event }) => owner === id || event.type !== 'hurt'),
       credits: player.progress.credits, nextLife: [...player.nextLife], shop: player.replies.splice(0),
-      ffa: id === match.candidate && !isDead(player.vitals) && match.survivorReveal
-        ? { ...ffa, survivorReveal: match.survivorReveal.filter(marker => roster.some(actor => actor.id === marker.id && !isDead(actor.vitals))) }
-        : ffa,
+      ffa,
       progression: match.notices.filter(notice => !notice.owner || notice.owner === id).map(notice => notice.event),
     })
   }

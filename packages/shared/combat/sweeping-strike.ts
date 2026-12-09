@@ -1,6 +1,11 @@
 import type { Pilot } from './combatant'
 import { activeModifiers, sweepingStrike } from './operator-actions'
-import { clamp, ticks } from './rules'
+import { clamp, isDead, ticks } from './rules'
+import type { titanSmash } from '../../content/mechs/titan'
+import { motion, operatorMotor, ownership, transform } from './components'
+import { flight } from './flight-components'
+import { swordResponse } from './spatial'
+import { deflectFlight } from './projectiles'
 import { chestPoint } from './aim'
 import { emitCombat } from './events'
 import { canParry, deflectMelee, parrySuccess } from './weapons'
@@ -9,7 +14,6 @@ import { distanceToTerrain, hasClearPath, sweepStage } from '../physics/stage'
 import { dot, flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { applyDamage } from './damage'
 import { queueImpulse } from './spatial'
-import { detonate } from './impacts'
 
 export function strikeLunge(entity: Pilot) {
   const strike = entity.world.entities.get(entity.id, sweepingStrike)
@@ -25,7 +29,7 @@ export function collectSweepingStrike(entity: Pilot, before: Vec3, starts?: Read
   const origin = chestPoint(movement)
   const facing = unit(flat(swing.direction))
   if (world.tick === swing.start) {
-    emitCombat(entity, { type: 'melee', from: origin, source: id, heavy: swing.empowered, actionId: swing.actionId,
+    emitCombat(entity, { type: 'melee', from: origin, source: id, heavy: true, actionId: swing.actionId,
       to: plus(origin, scale(swing.direction, distanceToTerrain(world.terrain, origin, swing.direction, profile.reach))) })
   }
   if (world.prediction) return
@@ -70,33 +74,48 @@ export function collectSweepingStrike(entity: Pilot, before: Vec3, starts?: Read
 
 export function resolveSweepingStrike({ entity, origin, swing, profile, contacts, bonus }: NonNullable<ReturnType<typeof collectSweepingStrike>>) {
   const { world, id } = entity
-  const empowered = swing.empowered ? profile.empowered : undefined
-  let first: Vec3 | undefined
+  batFlights(entity, origin, unit(flat(swing.direction)), profile)
   let countered = false
   for (const contact of contacts) {
     const { guarding, target, point } = contact
     swing.struck.push(contact.id)
     if (guarding) {
+      // A parry survives the Smash and is thrown clear. The Titan is locked for a moment.
       if (!countered) deflectMelee(entity, guarding, origin, point, true, profile.parryLock)
       else parrySuccess(guarding)
       countered = true
+      queueImpulse(world, guarding.id, { vector: scale(unit(plus(unit(flat(minus(guarding.movement.position, origin))), vec(0, profile.lift))),
+        profile.parryLaunch), strong: true, cause: { kind: 'actor', source: id } })
       continue
     }
-    // A target already caught by this swing's shockwave takes one damage payload.
-    if (target && !swing.splashed.includes(contact.id)) {
-      applyDamage(world, { source: id, target: contact.id, point, amount: empowered?.damage ?? profile.damage,
-        delivery: 'melee', heavy: swing.empowered, direction: swing.direction })
+    if (target) applyDamage(world, { source: id, target: contact.id, point, amount: profile.damage,
+      delivery: 'melee', heavy: true, direction: swing.direction, unarmored: true })
+    const survivor = world.entities.get(contact.id, operatorMotor)
+    if (survivor && !isDead(survivor.vitals)) {
+      survivor.movement.rocket.fuel = 0
+      survivor.movement.rocket.boosting = false
+      survivor.movement.rocket.refuelIn = Math.max(survivor.movement.rocket.refuelIn, survivor.movement.tuning.rocket.refuelDelay)
     }
     const away = unit(flat(minus(contact.position, origin)))
     if (contact.pushable) queueImpulse(world, contact.id, {
-      vector: scale(unit(plus(away, vec(0, 0.35))), profile.impulse * bonus),
+      vector: scale(unit(plus(away, vec(0, profile.lift))), profile.impulse * bonus),
       strong: true, cause: { kind: 'actor', source: id },
     })
-    first ??= point
   }
-  if (first && empowered && !swing.blasted) {
-    swing.blasted = true
-    detonate(world, id, { kind: 'actor', source: id }, first, { ...empowered.blast, impulse: empowered.blast.impulse * bonus },
-      undefined, undefined, { exclude: swing.struck, damaged: swing.splashed, closest: true })
+}
+
+/** Shots caught inside the swing's arc go back at whoever fired them. */
+function batFlights(entity: Pilot, origin: Vec3, facing: Vec3, profile: typeof titanSmash) {
+  const { world, id } = entity
+  for (const [flightId, , , pose, owner] of world.entities.query(swordResponse, flight, transform, ownership)) {
+    if (owner.credit === id) continue
+    const offset = minus(pose.position, origin)
+    const across = length(flat(offset))
+    if (length(offset) > profile.batReach || across > 0.5 && dot(facing, unit(flat(offset))) < Math.cos(profile.halfAngle)) continue
+    if (!hasClearPath(world.terrain, origin, pose.position)) continue
+    const shooter = owner.origin === undefined ? undefined : world.entities.get(owner.origin, operatorMotor)
+    const speed = world.entities.get(flightId, motion)?.velocity ?? scale(facing, -1)
+    const back = shooter && !isDead(shooter.vitals) ? unit(minus(chestPoint(shooter.movement), pose.position)) : scale(unit(speed), -1)
+    if (deflectFlight(world, flightId, id, back)) emitCombat(entity, { type: 'impact', point: pose.position, deflection: { direction: back, heavy: true } })
   }
 }

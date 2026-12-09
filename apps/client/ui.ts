@@ -8,7 +8,7 @@ import { hasClearPath } from '../../packages/shared/physics/stage'
 import { respawnRemaining, type Pilot } from '../../packages/shared/combat/combatant'
 import { unlimitedReserve } from '../../packages/shared/combat/pilot'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
-import { Vector3, type PerspectiveCamera } from 'three'
+import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import { fieldWeapons, pilotWeapons, weaponSlots } from '../../packages/content/weapons/pilot'
 import { abilityIds, pilotAbilities } from '../../packages/content/abilities/pilot'
 import type { BotReport, FfaState, Loot, Rank } from '../../packages/shared/match/ffa'
@@ -18,6 +18,30 @@ import type { OperatorState, ShopFailure, ShopItem, ShopReply } from '../../pack
 import { pilotName, pilots } from './pilots'
 import { clipPath, symbolShapes, weaponShapes } from './silhouettes'
 import { confirmationKind, impactFeedback, type ConfirmationKind } from './impact-feedback'
+
+/** The Titan's four actions: Smash, Pounce with its charge pips, Throw while holding someone, and the Roar meter. */
+export function updateTitanHud(titan: NonNullable<PilotViewState['titan']>) {
+  const row = (id: string, ready: boolean, label: string) => {
+    const node = element(id)
+    node.dataset.ready = String(ready)
+    text(node.querySelector('strong')!, label)
+    return node
+  }
+  const time = (ticks: number) => `${(ticks / 60).toFixed(1)}s`
+  row('titan-smash', titan.strike <= 0, titan.strike > 0 ? time(titan.strike) : 'Ready')
+  const pounce = titan.pounce
+  const pounceRow = row('titan-pounce', pounce.charges > 0, pounce.charges < pounce.max ? time(pounce.recharge) : 'Ready')
+  pounceRow.querySelectorAll('i').forEach((pip, index) => {
+    pip.hidden = index >= pounce.max
+    pip.dataset.full = String(index < pounce.charges)
+  })
+  const grip = element('titan-grip')
+  grip.hidden = !titan.grip
+  if (titan.grip) row('titan-grip', true, time(titan.grip.remaining))
+  const roar = row('titan-roar', titan.energy >= 100 && !titan.roar && !titan.roarWindup,
+    titan.roar ? `${time(titan.roar)} surge` : titan.energy >= 100 ? 'READY' : `${Math.floor(titan.energy)}%`)
+  roar.querySelector('meter')!.value = titan.roar ? 100 : titan.energy
+}
 
 export function element<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T
@@ -73,7 +97,6 @@ export class Hud {
   private hitAnimation?: Animation
   private mech = false
   private streak = 0
-  private readonly revealPoint = new Vector3()
   private active = false
   private frameSampleAt = 0
   private frameCount = 0
@@ -88,35 +111,11 @@ export class Hud {
     this.scope.hidden = !active
     this.aimHud.hidden = !active
     this.cues.hidden = !active
-    this.fuel.hidden = !active || mech
+    this.fuel.hidden = !active
     this.playerHud.hidden = !active
     this.abilityHud.hidden = !active || mech
     element('pilot-combat-hud').hidden = mech
     element('titan-combat-hud').hidden = !mech
-  }
-
-  survivorReveal(markers: FfaState['survivorReveal'], camera: PerspectiveCamera) {
-    const panel = element('survivor-reveal')
-    panel.hidden = !markers?.length
-    if (!markers?.length) return
-    camera.updateMatrixWorld()
-    while (panel.children.length < markers.length) {
-      const tag = document.createElement('span')
-      tag.textContent = '◇ Last seen'
-      panel.append(tag)
-    }
-    for (const [index, child] of Array.from(panel.children).entries()) {
-      const tag = child as HTMLElement
-      const marker = markers[index]
-      if (marker) {
-        const point = this.revealPoint.copy(marker.position)
-        point.y += 1.2
-        point.project(camera)
-        tag.hidden = point.z < -1 || point.z > 1 || Math.abs(point.x) > 1 || Math.abs(point.y) > 1
-        tag.style.left = `${50 + point.x * 50}%`
-        tag.style.top = `${50 - point.y * 50}%`
-      } else tag.hidden = true
-    }
   }
 
   showScore(active: boolean) { this.scoreboard.hidden = !active }
@@ -330,7 +329,6 @@ export class Hud {
     text(element('debug-cast-terrain'), `${stats.terrain} / ${stats.expired}`)
     text(element('debug-cast-redirects'), String(stats.nearMisses))
     text(element('debug-cast-travel'), `${stats.travel.toFixed(1)} m`)
-    element('debug-fuel').parentElement!.hidden = a.role === 'mech'
     text(element('debug-fuel'), Math.round(rocket.fuel) + ' / ' + m.tuning.rocket.capacity)
   }
 }

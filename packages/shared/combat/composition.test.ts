@@ -134,7 +134,7 @@ it('clears dash state at life, role and phase boundaries', () => {
   for (const reset of [() => resetForPhase(pilot), () => respawn(pilot),
     () => applyDamage(world, { source: second.id, target: pilot.id, delivery: 'weapon', amount: pilot.vitals.max }), () => {
     setRole(pilot, 'mech')
-    expect(dashState(pilot)).toBeUndefined()
+    expect(dashState(pilot)).toEqual({ readyAt: 0 })
     setRole(pilot, 'pilot')
   }, () => restorePilot(pilot, { ...committed, dash: undefined })]) {
     restorePilot(pilot, committed)

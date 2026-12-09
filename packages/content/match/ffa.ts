@@ -1,5 +1,3 @@
-export type BossMode = 'elimination' | 'respawn'
-
 /**
  * Free-for-all: fight over supply drops and loose loot until the clock runs out, then the pilot with the most
  * upgrade chips becomes Titan for the showdown. Values are Bedlock tuning (earlier FFA at `23a4456` where it existed);
@@ -24,8 +22,16 @@ export const ffaRules = {
   supplyHealChance: 0.4, supplyHeal: 40,
   supplyArmorChance: 0.35, supplyAmmoChance: 0.5,
   supplyCreditsMin: 25, supplyCreditsMax: 50,
-  bossDuration: 180, bossRespawnDuration: 120, bossMode: 'elimination' as BossMode,
-  bossHealthFloor: 600, bossHealthPerPilot: 450, bossRespawn: 3,
+  /**
+   * The showdown is a survival round: the Titan wins by outlasting `bossDuration`, the pilots by killing it.
+   * Pilots respawn after `bossRespawn` without the gear they died with, and supply drops keep falling.
+   * Titan health is `bossHealthPerPilot` per opposing pilot, at least `bossHealthFloor`: endless respawns
+   * keep the damage coming for the whole clock, so it is several times a pilot's life.
+   */
+  bossDuration: 120, bossRespawn: 4, bossSpawnProtection: 1.2,
+  bossHealthFloor: 2000, bossHealthPerPilot: 1500,
+  /** The transformation's closing shockwave knocks nearby pilots back without damage. Overlapping pilots get `overlapImpulse`. */
+  transformShockwave: { radius: 9, impulse: 14, lift: 0.45 }, overlapImpulse: 16,
 }
 
 export type FfaRules = typeof ffaRules

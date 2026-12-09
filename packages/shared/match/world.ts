@@ -12,7 +12,7 @@ import type { Vec3 } from '../movement/math'
 import { type CombatWorld, createCombatWorld, spawnPilot, removePilot, disposeCombatWorld, stepCombat } from '../combat/world'
 import { arenaMaps, type ArenaMap, type MapId } from '../../content/maps'
 import { seededRandom } from './random'
-import { beginRound, checkVotes, chooseCandidate, prepareRoundTick, canPlay, finishRoundTick, respawnSite, select } from './round'
+import { beginRound, checkVotes, prepareRoundTick, canPlay, finishRoundTick, respawnSite, select, transformCandidate } from './round'
 import { breakSupply, died, dropWeapon, refillPilotEquipment, settleFieldLoot } from './loot'
 import { armor, type Armor } from '../combat/armor'
 import { beginBoss, recordDamage, resolveBossResult } from './boss'
@@ -88,15 +88,15 @@ export interface Match extends CombatWorld {
   bossDamage: Record<string, number>
   result?: FfaState['result']
   mechKills: number
-  revealAt?: number
-  revealUntil?: number
-  survivorReveal?: FfaState['survivorReveal']
 }
 
 export const operator = component<Operator>('match operator')
 export const pickup = component<FieldLoot>('pickup trigger')
 export const supply = component<Supply>('supply capsule')
 export const delivery = component<Delivery>('supply delivery')
+
+/** The Titan's transformation and the survival round that follows it. */
+export function showdown(match: Match) { return match.status === 'transition' || match.status === 'boss' }
 
 export function operators(match: Match) {
   return match.entities.values(operator).sort((a, b) => a.seat - b.seat)
@@ -127,14 +127,14 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
     authoritative: true, breakable: 'owned',
     policy: {
       allowsDamage: isOpponent, allowsInfluence: isOpponent,
-      respawn: id => respawnSite(match, id), respawnTime: () => match.status === 'boss' ? rules.bossRespawn : rules.respawn,
+      respawn: id => respawnSite(match, id), respawnTime: () => showdown(match) ? rules.bossRespawn : rules.respawn,
+      spawnProtection: () => showdown(match) ? rules.bossSpawnProtection : 0.8,
       latency: source => {
         const viewTick = getOperator(match, source)?.lastInput.viewTick ?? 0
         return viewTick ? Math.max(0, Math.min(MAX_REWIND_TICKS, match.tick - viewTick)) : 0
       },
       refillEquipment: id => refillPilotEquipment(getOperator(match, id)!),
       dropWeapon: (owner, slot) => dropWeapon(match, owner, slot),
-      canRespawn: () => match.status !== 'boss' || rules.bossMode === 'respawn',
       rewind: (source, target) => rewindPose(match, source, target),
       damaged: (damage, amount) => recordDamage(match, damage, amount),
       killed(target, damage) {
@@ -155,8 +155,9 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
   }
   return match
 
+  /** Pilot-on-pilot damage stops as soon as the Titan starts to grow. */
   function isOpponent(source: string, target: string) {
-    return match.status !== 'boss' || (source === match.candidate) !== (target === match.candidate)
+    return !showdown(match) || (source === match.candidate) !== (target === match.candidate)
   }
 }
 
@@ -230,7 +231,7 @@ export function leaveMatch(match: Match, id: string) {
   removePilot(match, id)
   if (match.status === 'countdown' && operators(match).length < 2) match.status = 'lobby'
   if (match.status === 'live' && operators(match).length < 2) select(match)
-  if (match.status === 'transition' && match.candidate === id) chooseCandidate(match)
+  if (match.status === 'transition' && match.candidate === id) transformCandidate(match)
   if (match.status === 'boss') resolveBossResult(match)
   checkVotes(match)
 }

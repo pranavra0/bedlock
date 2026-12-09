@@ -21,51 +21,56 @@ import { meteorDamage } from './abilities'
 import { resolveLanding } from './casting'
 import { dashOf, dashMotion, landingImpact, setLanding } from './effects'
 import { loadout, practiceMotor, swordControl, weaponControl } from './components'
-import { activeModifiers, cancelActionMotion, directionalCharge, extraJump, landingAttack, sweepingStrike } from './operator-actions'
-import { captureActionLanding, moveCharge, prepareActions, type ChargeTravel } from './action-motion'
+import { activeModifiers, aimedPounce, cancelActionMotion, held, sweepingStrike, thrown, transforming } from './operator-actions'
+import { landPounce, prepareActions } from './action-motion'
+import { stepThrownMotor } from '../movement/titan-motor'
 import { strikeLunge } from './sweeping-strike'
 import { impulseBody, redirectContact, redirectedVelocity, takeForce, useRedirect } from './spatial'
 
-export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean }, chargeTravel?: (travel: ChargeTravel) => void) {
-  entity.world.entities.remove(entity.id, landingImpact)
+export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean }) {
+  const { world, id } = entity
+  world.entities.remove(id, landingImpact)
   const previousAim = entity.look.aim
   const aim = entity.look.aim = validateAim(input.aim)
   if (entity.role === 'mech') entity.look.aim.ads = false
-  if (entity.world.tick > entity.weaponControl.fireAt + ticks(0.035)) entity.look.recoil = Math.max(0, entity.look.recoil - t.recoilRecovery * TICK)
+  if (world.tick > entity.weaponControl.fireAt + ticks(0.035)) entity.look.recoil = Math.max(0, entity.look.recoil - t.recoilRecovery * TICK)
   if (isDead(entity.vitals)) {
-    if (entity.vitals.respawnAt > 0 && entity.world.tick >= entity.vitals.respawnAt) respawn(entity)
+    if (entity.vitals.respawnAt > 0 && world.tick >= entity.vitals.respawnAt) respawn(entity)
     return false
   }
+  const m = entity.movement
+  // A held body rides at its holder's hands and can't act. A thrown character flies as a bouncing free body.
+  if (world.entities.get(id, held)) return false
+  const flung = world.entities.get(id, thrown)
+  if (flung) {
+    if (stepThrownMotor(m, flung.profile.restitution, flung.profile.stopSpeed)) world.entities.remove(id, thrown)
+    if (m.position.y < fallDeathY && !world.prediction) applyDamage(world, { source: flung.thrower, target: id, amount: entity.vitals.max,
+      delivery: 'environment', unarmored: true })
+    return false
+  }
+  // A growing Titan is rooted: it can look around, but falls and stands still until the growth ends.
+  if (transforming(entity)) input = { ...input, active: false,
+    movement: { ...input.movement, wish: vec(), jump: false, jumpHeld: false, crouch: false, boost: false, boostPressed: false },
+    combat: { fire: false, melee: false, meleePressed: false } }
 
   const { combat } = input
-  const m = entity.movement
   const grounded = m.grounded
   const mode = m.mode
   const movement = { ...input.movement, facing: facingOf(entity.look.aim.yaw), pitch: entity.look.aim.pitch }
-  const strike = entity.world.entities.get(entity.id, sweepingStrike)
-  const sword = entity.world.entities.get(entity.id, swordControl)
+  const strike = world.entities.get(id, sweepingStrike)
+  const sword = world.entities.get(id, swordControl)
   if (sword) {
     if (combat.parryPressed) prepareParry(entity)
     if (!strike) prepareSword(entity, combat)
   }
-  const jump = entity.world.entities.get(entity.id, extraJump)
-  const charge = entity.world.entities.get(entity.id, directionalCharge)
-  const slam = entity.world.entities.get(entity.id, landingAttack)
-  if (entity.role === 'mech') movement.boost = false
-  if ((jump || charge || slam) && input.active === false) m.jumpBuffer = 0
+  const pounce = world.entities.get(id, aimedPounce)
+  if (pounce && input.active === false) m.jumpBuffer = 0
   const modifiers = activeModifiers(entity)
-  if (charge || slam || strike || modifiers || combat.overdrivePressed) prepareActions(entity, combat, input.active !== false)
-  if (charge?.active?.direction || slam?.started !== undefined || jump && m.rocket.recovery > 0) {
-    movement.jump = movement.jumpHeld = false
-    m.jumpBuffer = 0
-  }
+  if (strike || pounce || modifiers || combat.roarPressed) prepareActions(entity, combat, input.active !== false)
   const requests = prepareMovementRequests(entity, movement, combat, input.active !== false)
   const dash = dashOf(entity)
-  const launched = recovering(entity)
-  const extra = !launched && jump && jump.remaining > 0 && movement.jump && !m.grounded && m.coyoteTime <= TICK
-    && !m.rocket.plunge && m.rocket.recovery <= TICK && !charge?.active?.direction
   const swing = sword?.swordSwing
-  let lunge = (swing && swordLunge(swing, m, entity.world.tick)) ?? strikeLunge(entity)
+  let lunge = (swing && swordLunge(swing, m, world.tick)) ?? strikeLunge(entity)
   if (dash) {
     const steer = length(movement.wish) ? movement.wish : dash.direction
     dash.direction = unit(plus(dash.direction, scale(steer, 0.035)))
@@ -74,10 +79,10 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
     lunge = scale(dash.direction, available)
     dash.distance -= available
     movement.boost = false
-    if (available < distance - cut || dash.distance < cut || entity.world.tick >= dash.until) {
-      entity.world.entities.remove(entity.id, dashMotion)
-      if (available >= distance - cut) impulseBody(entity.world, entity.id, {
-        vector: scale(dash.direction, dash.exitSpeed), strong: false, cause: { kind: 'actor', source: entity.id },
+    if (available < distance - cut || dash.distance < cut || world.tick >= dash.until) {
+      world.entities.remove(id, dashMotion)
+      if (available >= distance - cut) impulseBody(world, id, {
+        vector: scale(dash.direction, dash.exitSpeed), strong: false, cause: { kind: 'actor', source: id },
       })
     }
   }
@@ -85,55 +90,45 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   // Hold the world-space target between aim changes so the moving camera cannot push it ahead of the dive.
   const aimChanged = aim.yaw !== previousAim.yaw || aim.pitch !== previousAim.pitch
     || aim.shoulder !== previousAim.shoulder || aim.ads !== previousAim.ads
-  const correction = !slam && m.rocket.plunge > 0 && !grounded && aimChanged ? meteorPlan(entity, aim) : undefined
+  const correction = m.rocket.plunge > 0 && !grounded && aimChanged ? meteorPlan(entity, aim) : undefined
   if (correction) {
     m.rocket.plungeTarget = correction.target
     m.rocket.plungeFacing = correction.direction
   }
   const plungeFacing = m.rocket.plungeFacing ?? facing
   const before = m.position
-  const impulse = takeForce(entity.world, entity.id, launchTuning.maximumImpulse)
-  const travel = charge?.active?.direction ? moveCharge(entity, impulse) : undefined
-  if (!travel) stepMovement(m, movement, lunge, launchSteering(entity), launchSteering(entity), impulse,
-    { airJump: extra ? jump.profile : undefined,
-      acceleration: activeModifiers(entity)?.acceleration, plungeAffected: Boolean(slam), ...requests })
-  if (jump) {
-    if (extra && !travel) jump.remaining--
-    if (extra || grounded && !m.grounded && m.mode === 'Jump') {
-      emitCombat(entity, { type: 'action', action: 'leap', phase: 'active', point: m.position, actionId: combat.actionSequence || entity.world.tick })
-    }
+  const impulse = takeForce(world, id, launchTuning.maximumImpulse)
+  const fallSpeed = stepMovement(m, movement, lunge, launchSteering(entity), launchSteering(entity), impulse,
+    { acceleration: activeModifiers(entity)?.acceleration, ...requests })
+  if (grounded && !m.grounded && m.mode === 'Jump' && entity.role === 'mech') {
+    emitCombat(entity, { type: 'action', action: 'leap', phase: 'active', point: m.position, actionId: combat.actionSequence || world.tick })
   }
   if (m.position.y < fallDeathY) {
-    if (!entity.world.prediction || entity.role === 'pilot') applyDamage(entity.world, { source: 'fall', target: entity.id, amount: entity.vitals.max,
+    if (!world.prediction || entity.role === 'pilot') applyDamage(world, { source: 'fall', target: id, amount: entity.vitals.max,
       delivery: 'environment', unarmored: true })
     return false
   }
   movementEvents(entity, before, grounded, mode)
   const redirected = tryBouncePad(entity, before)
-  if (jump && m.grounded && !redirected) jump.remaining = jump.profile.count
-  if (travel && chargeTravel) {
-    chargeTravel(redirected ? { ...travel, to: plus(travel.from, scale(minus(travel.to, travel.from), redirected.time)),
-      terrainPoint: undefined, endFraction: redirected.time } : travel)
+  if (!redirected && pounce?.flight && m.grounded && world.tick > pounce.flight.start) {
+    landPounce(entity, fallSpeed ?? 0, length(flat(m.velocity)))
   }
-  if (!redirected && slam) captureActionLanding(entity, plungeFacing)
-  if (!redirected && m.plunged && !slam && entity.world.entities.get(entity.id, loadout)) {
-    entity.world.entities.set(entity.id, landingImpact, { point: m.position, direction: plungeFacing, damage: meteorDamage(m.plungeDrop) })
+  if (!redirected && m.plunged && world.entities.get(id, loadout)) {
+    world.entities.set(id, landingImpact, { point: m.position, direction: plungeFacing, damage: meteorDamage(m.plungeDrop) })
     if (movement.jumpHeld || movement.jump) {
       m.rocket.recovery = 0
-      impulseBody(entity.world, entity.id, { vector: vec(0, 11), strong: false, cause: { kind: 'actor', source: entity.id } })
+      impulseBody(world, id, { vector: vec(0, 11), strong: false, cause: { kind: 'actor', source: id } })
     }
   }
-  if (!slam || !m.rocket.plunge) {
-    const landing = m.rocket.plunge > 0 ? (correction ? correction.landing?.point : plungeLanding(m)) : undefined
-    setLanding(entity, landing, plungeFacing)
-  }
+  const landing = m.rocket.plunge > 0 ? (correction ? correction.landing?.point : plungeLanding(m)) : undefined
+  setLanding(entity, landing, plungeFacing)
   stepAim(entity.look.aimRig, m, entity.look.aim, entity.look.recoil)
   return true
 }
 
 function prepareMovementRequests(entity: Pilot, movement: MovementInput, combat: CombatInput, active: boolean) {
   const dash = dashState(entity)
-  if (!dash || entity.role !== 'pilot') return
+  if (!dash) return
   const { tick } = entity.world
   if (dash.commitment && tick >= dash.commitment.until) delete dash.commitment
   if (!active) return { boostBlocked: Boolean(dash.commitment) }
@@ -205,8 +200,8 @@ function tryBouncePad(entity: Pilot, before: Vec3) {
   if (!contact) return
   useRedirect(entity.world, entity.id, contact)
   if (contact.surface.rechargeAirJump) {
-    const jump = entity.world.entities.get(entity.id, extraJump)
-    if (jump) jump.remaining = jump.profile.count
+    const pounce = entity.world.entities.get(entity.id, aimedPounce)
+    if (pounce) pounce.charges = Math.max(pounce.charges, 1)
   }
   cancelPlunge(movement)
   cancelActionMotion(entity)

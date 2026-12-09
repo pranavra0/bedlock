@@ -156,7 +156,7 @@ export function setRole(entity: Pilot, role: 'pilot' | 'mech') {
   const { id } = entity
   if (role === 'mech') {
     entity.look.aim.ads = false
-    entities.remove(id, dashControl)
+    entities.set(id, dashControl, { readyAt: 0 })
     entities.remove(id, loadout)
     entities.remove(id, swordControl)
     entities.remove(id, weaponControl)
@@ -218,7 +218,7 @@ export function respawn(entity: Pilot) {
   for (const slot of entity.weaponControl.arsenal.slots) slot.reloadAt = 0
   entity.weaponControl.arsenal.switchUntil = 0
   entity.world.policy.refillEquipment?.(entity.id)
-  entity.life.spawnProtectedUntil = entity.world.tick + ticks(0.8)
+  entity.life.spawnProtectedUntil = entity.world.tick + ticks(entity.world.policy.spawnProtection?.(entity.id) ?? 0.8)
   entity.life.killer = undefined
   resetActionTimers(entity)
   clearBufferedInput(entity)

@@ -218,32 +218,20 @@ it('sends direct slot selection once and cycles weapons on X or the wheel', () =
   expect(validateInput({ ...selected, selectSlot: 2 })).toBeUndefined()
 })
 
-it('keeps Titan strike held while charge, slam and Overdrive are press edges', () => {
+it('holds Pounce on RMB and sends Roar as a press edge', () => {
   const mouse = (button: number, down = true) =>
     documentEvents.dispatchEvent(Object.assign(new Event(down ? 'mousedown' : 'mouseup'), { button }))
   mouse(0)
   mouse(2)
-  key('ControlLeft')
   key('KeyR')
   const packet = encodeInput(4, 0, { movement: input.sample(), aim: input.sampleAim(), combat: input.sampleCombat() }, true, 7)
-  expect(decodeInput(packet).combat).toMatchObject({
-    fire: true, fireHeld: true, chargePressed: true, slamPressed: true, overdrivePressed: true,
-  })
-  expect(decodeInput(packet, true).combat).toMatchObject({
-    fire: false, fireHeld: true, chargePressed: false, slamPressed: false, overdrivePressed: false,
-  })
-
-  mouse(2)
-  key('ControlRight')
-  expect(input.sampleCombat()).toMatchObject({ fireHeld: true, chargePressed: false, slamPressed: false })
-  key('ControlRight', false)
-  key('ControlLeft', false)
+  expect(decodeInput(packet).combat).toMatchObject({ fire: true, fireHeld: true, pounceHeld: true, roarPressed: true })
+  expect(decodeInput(packet, true).combat).toMatchObject({ fire: false, fireHeld: true, pounceHeld: true, roarPressed: false })
+  expect(input.sampleCombat()).toMatchObject({ fireHeld: true, pounceHeld: true, roarPressed: false })
   mouse(2, false)
-  key('ControlRight')
+  expect(input.sampleCombat()).toMatchObject({ pounceHeld: false })
   mouse(2)
-  expect(input.sampleCombat()).toMatchObject({ chargePressed: true, slamPressed: true })
-
   documentEvents.pointerLockElement = null
   documentEvents.dispatchEvent(new Event('pointerlockchange'))
-  expect(input.sampleCombat()).toMatchObject({ fireHeld: false, chargePressed: false, slamPressed: false })
+  expect(input.sampleCombat()).toMatchObject({ fireHeld: false, pounceHeld: false })
 })

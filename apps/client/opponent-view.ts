@@ -18,6 +18,9 @@ class OpponentView {
   private role: OperatorState['role'] = 'pilot'
   private readonly marker = new Group()
   private readonly health: Mesh<PlaneGeometry, MeshBasicMaterial>
+  /** The Titan's Roar meter under its health: amber while filling, flashing red when the Roar is ready. */
+  private readonly roar = new Group()
+  private readonly roarFill = new Mesh(rail, new MeshBasicMaterial({ color: 0xffa24a }))
   constructor(private readonly id: string, scene: Scene, color: number, ragdollWorld: RagdollWorld, appearance?: Appearance) {
     this.pilot = new PilotView(scene, ragdollWorld, appearance)
     const signal = new MeshBasicMaterial({ color })
@@ -28,6 +31,13 @@ class OpponentView {
     this.health = new Mesh(rail, signal)
     this.health.position.set(0, -0.151, 0.01)
     this.marker.add(border, new Mesh(glyph, signal), track, this.health)
+    const roarTrack = new Mesh(rail, backing)
+    this.roarFill.position.z = 0.01
+    this.roar.add(roarTrack, this.roarFill)
+    this.roar.position.y = -0.205
+    this.roar.scale.y = 0.6
+    this.roar.visible = false
+    this.marker.add(this.roar)
     scene.add(this.marker)
   }
 
@@ -56,12 +66,22 @@ class OpponentView {
     const fraction = health / maxHealth
     this.health.scale.x = fraction
     this.health.position.x = -0.24 * (1 - fraction)
+    const titan = operator.titan
+    this.roar.visible = Boolean(titan)
+    if (titan) {
+      const energy = titan.roar ? 1 : Math.min(1, titan.energy / 100)
+      this.roarFill.scale.x = Math.max(0.001, energy)
+      this.roarFill.position.x = -0.24 * (1 - energy)
+      const ready = energy >= 1
+      this.roarFill.material.color.setHex(ready && (titan.roar || Math.floor(performance.now() / 180) % 2) ? 0xff3b3b : 0xffa24a)
+    }
   }
 
   dispose() {
     this.pilot.dispose()
     this.marker.removeFromParent()
     this.health.material.dispose()
+    this.roarFill.material.dispose()
   }
 }
 

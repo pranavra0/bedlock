@@ -7,7 +7,7 @@ import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import { seconds } from '../../packages/shared/combat/rules'
 import type { Vec3 } from '../../packages/shared/movement/math'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
-import { titanStrike } from '../../packages/content/mechs/titan'
+import { titanSmash } from '../../packages/content/mechs/titan'
 import { Runner } from './rendering'
 import type { RagdollWorld } from './character/ragdoll-world'
 import type { Appearance } from '../../packages/content/cosmetics/appearance'
@@ -53,14 +53,17 @@ export class PilotView {
     this.revision = state.revision
     this.role = state.role
     const titan = state.role === 'mech'
-    this.runner.setScale((state.standingHeight ?? pilotMovement.standingHeight) / pilotMovement.standingHeight)
+    const full = (state.standingHeight ?? pilotMovement.standingHeight) / pilotMovement.standingHeight
+    // The transformation grows the pilot into the Titan over the transition.
+    const growth = state.titan?.growth
+    this.runner.setScale(growth === undefined ? full : 1 + (full - 1) * growth * growth * (3 - 2 * growth))
     const { position, aim, meleeWindup } = state
     const age = meleeWindup && seconds(tick - meleeWindup.from)
-    const duration = titan ? titanStrike.windup : meleeWindup?.heavy ? swordTuning.heavyWindup : swordTuning.lightWindup
+    const duration = titan ? titanSmash.windup : meleeWindup?.heavy ? swordTuning.heavyWindup : swordTuning.lightWindup
     const windup = meleeWindup && age !== undefined && (titan || age < duration)
       ? { age, heavy: meleeWindup.heavy, duration } : undefined
     const phase = state.titan?.phase
-    const locked = phase === 'charge' || phase === 'strike' || phase === 'strikeWindup' ? state.titan?.direction : undefined
+    const locked = phase === 'pounce' || phase === 'strike' || phase === 'strikeWindup' ? state.titan?.direction : undefined
     this.runner.visible(true)
     if (state.health > 0 && !titan) this.runner.setWeapon(state.weapon)
     this.runner.update(position, local?.grounded === undefined ? state : { ...state, grounded: local.grounded },

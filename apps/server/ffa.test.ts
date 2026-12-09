@@ -360,7 +360,8 @@ it('selects the chip leader as Titan at the time limit even while dead, then sta
   const selecting = session.self()
   expect(selecting.ffa).toMatchObject({ status: 'transition', candidate: 'a' })
   expect(selecting.progression).toContainEqual(expect.objectContaining({ type: 'selection' }))
-  expect(selecting.ffa.pickups).toEqual([])
+  // Loot on the ground at selection stays for the showdown.
+  expect(selecting.ffa.pickups.length).toBeGreaterThan(0)
   expect(selecting.operators.find(row => row.id === 'a')?.role).toBe('mech')
   session.advance(session.endAt - session.tick)
   expect(session.self().ffa.status).toBe('boss')
@@ -468,7 +469,7 @@ it('deploys the Titan, scales boss health, and resets the assault team while it 
   beginBoss(session)
   const boss = session.self()
   expect(boss.ffa.status).toBe('boss')
-  expect(boss.ffa.bossMaxHealth).toBe(900)
+  expect(boss.ffa.bossMaxHealth).toBe(2 * ffaRules.bossHealthPerPilot)
   expect(boss.operators.find(player => player.id === 'a')?.role).toBe('mech')
   expect(boss.operators.filter(player => player.id !== 'a').every(player => player.role === 'pilot')).toBe(true)
   // The assault team keeps what it earned in the FFA, with gunbots docked.
@@ -479,7 +480,6 @@ it('deploys the Titan, scales boss health, and resets the assault team while it 
   expect(pilot.vitals).toMatchObject({ max: 100, value: 100 })
   expect(session.arena('a').movement.tuning).toBe(mechMovement)
   expect(boss.ffa.supplies).toEqual([])
-  expect(pilot.defense.guard.readyAt).toBe(0)
 })
 
 it('prevents friendly damage among pilots and awards boss damage to the assault team', () => {
@@ -506,7 +506,7 @@ it('prevents friendly damage among pilots and awards boss damage to the assault 
 })
 
 it('ends on boss timeout or destruction and preserves a disconnected mech as an AI takeover', () => {
-  const timeout = titan({ bossMode: 'respawn', bossRespawnDuration: 0.1, supplyInterval: 1000 })
+  const timeout = titan({ bossDuration: 0.1, supplyInterval: 1000 })
   timeout.advance(16)
   expect(timeout.self().ffa.result?.winner).toBe('mech')
 
@@ -528,7 +528,7 @@ it('ends on boss timeout or destruction and preserves a disconnected mech as an 
 })
 
 it('respawns pilots during the boss phase and removes a disconnected mech from the rematch roster', () => {
-  const session = titan({ bossMode: 'respawn', bossRespawnDuration: 0.5, bossRespawn: 0.1, supplyInterval: 1000 }, ['a', 'b', 'c'])
+  const session = titan({ bossDuration: 0.5, bossRespawn: 0.1, supplyInterval: 1000 }, ['a', 'b', 'c'])
   const pilot = session.arena('b')
   pilot.vitals.value = 20
   environmentDamage(pilot, 'a', 20)
@@ -548,59 +548,105 @@ it('respawns pilots during the boss phase and removes a disconnected mech from t
   expect(session.self('b').operators.map(operator => operator.id)).toEqual(['b', 'c'])
 })
 
-it('eliminates pilots without respawn and resolves a mutual wipe after all hits', () => {
-  const session = titan({ bossDuration: 5 }, ['a', 'b', 'c'])
-  const mech = session.arena('a')
-  const first = session.arena('b')
-  const last = session.arena('c')
-  environmentDamage(first, 'fall', first.vitals.max)
-  expect(first.vitals.respawnAt).toBe(0)
-  expect(session.act(first.id, { fire: true })).toBe(false)
-  expect(session.self().ffa.survivors).toBe(1)
-  expect(joinMatch(session, 'late')).toBe(false)
-
-  // Both live actors have a collected swing on the same fixed tick.
-  resetMovement(mech.movement, vec(0, 0.018, 27))
-  resetMovement(last.movement, vec(0, 0.018, 24.5))
-  mech.vitals.value = last.vitals.value = 1
-  last.life.spawnProtectedUntil = 0
-  session.act(mech.id, { fire: true }, vec(0, 0, -1))
-  stepMatch(session)
-  session.act(last.id, { meleePressed: true }, vec(0, 0.32, Math.sqrt(1 - 0.32 ** 2)))
-  session.advance(1 + ticks(swordTuning.lightWindup))
-  expect(mech.vitals.value).toBe(0)
-  expect(last.vitals.value).toBe(0)
-  expect(session.self().ffa.result?.winner).toBe('draw')
-  const result = session.result
-  session.advance(3)
-  expect(session.result).toBe(result)
-})
-
-it('gives survival to pilots at the deadline and Titan the win on final departure', () => {
+it('gives the Titan the win on the clock, and on final departure', () => {
   const timed = titan({ bossDuration: 0.2 })
   timed.advance(timed.endAt - timed.tick - 1)
-  expect(timed.act('a', { fire: true })).toBe(true)
+  expect(timed.self().ffa.status).toBe('boss')
   stepMatch(timed)
   const final = timed.self()
-  expect(final.ffa.result?.winner).toBe('pilots')
-  expect(final.events.some(record => record.tick === final.tick && record.event.type === 'action')).toBe(false)
+  expect(final.ffa.result?.winner).toBe('mech')
 
   const departed = titan({ bossDuration: 8 })
   leaveMatch(departed, 'b')
   expect(departed.self().ffa.result?.winner).toBe('mech')
-  expect(departed.bossMaxHealth).toBe(600)
+  expect(departed.bossMaxHealth).toBe(ffaRules.bossHealthFloor)
 })
 
-it('sends a timed last-known position to the Titan seat only', () => {
-  const session = titan({ bossDuration: 20 })
-  session.advance(ticks(8))
-  const snapshots = matchSnapshots(session)
-  const marker = snapshots.get('a')!.ffa.survivorReveal?.[0]
-  expect(marker?.id).toBe('b')
-  expect(snapshots.get('b')!.ffa.survivorReveal).toBeUndefined()
-  resetMovement(session.arena('b').movement, vec(5, 0.018, 25))
-  stepMatch(session)
-  expect(session.self().ffa.survivorReveal?.[0].position).toEqual(marker?.position)
-  session.advance(ticks(1.5))
-  expect(session.self().ffa.survivorReveal).toBeUndefined()
+/** Runs an FFA into selection with every pilot placed by hand, and returns the match in `transition`. */
+function selection(ids = ['a', 'b', 'c'], rules: Partial<FfaRules> = {}) {
+  const session = match({ duration: 1, transition: 0.5, supplyInterval: 1000, ...rules }, ids)
+  session.arena('a').progress.chips = 5
+  const places = [vec(10, 0.018, 28), vec(-6, 0.018, 20), vec(4, 0.018, 16)]
+  ids.forEach((id, index) => resetMovement(session.arena(id).movement, places[index]))
+  session.advance(session.endAt - session.tick)
+  expect(session.status).toBe('transition')
+  return session
+}
+
+it('transforms the Titan in place and leaves every pilot where it stood', () => {
+  const session = selection()
+  const a = session.arena('a')
+  const b = session.arena('b')
+  const c = session.arena('c')
+  setPracticeLoadout(b, { weapon: 'smg', ability: 'dodgeball' })
+  b.weaponControl.arsenal.slots[1].ammo = 3
+  b.vitals.value = 40
+  const titanAt = { ...a.movement.position }
+  expect(titanAt.x).toBeCloseTo(10, 0)
+  expect(titanAt.z).toBeCloseTo(28, 0)
+  const before = [b, c].map(pilot => ({ ...pilot.movement.position }))
+  // The growing Titan is rooted and can't be hurt, and pilots can't hurt each other.
+  session.act('a', {}, vec(0, 0, -1))
+  applyDamage(session, { source: 'b', target: 'a', amount: 50, delivery: 'weapon' })
+  applyDamage(session, { source: 'b', target: 'c', amount: 50, delivery: 'weapon' })
+  expect(a.vitals.value).toBe(a.vitals.max)
+  expect(c.vitals.value).toBe(c.vitals.max)
+  session.advance(session.endAt - session.tick)
+  expect(session.status).toBe('boss')
+  expect(a.movement.position.x).toBeCloseTo(titanAt.x, 1)
+  expect(a.movement.position.z).toBeCloseTo(titanAt.z, 1)
+  ;[b, c].forEach((pilot, index) => {
+    expect(pilot.movement.position.x).toBeCloseTo(before[index].x, 0)
+    expect(pilot.movement.position.z).toBeCloseTo(before[index].z, 0)
+  })
+  // Pilots keep their gear, and are healed and topped up as the clock starts.
+  expect(b.abilities.equipped).toBe('dodgeball')
+  expect(b.weaponControl.arsenal.slots[1]).toMatchObject({ weapon: 'smg', ammo: pilotWeapons.smg.magazine })
+  expect(b.vitals.value).toBe(b.vitals.max)
+})
+
+it('pushes a pilot out of the grown Titan unharmed', () => {
+  const session = selection()
+  const a = session.arena('a')
+  const b = session.arena('b')
+  resetMovement(b.movement, plus(a.movement.position, vec(0.4, 0, 0)))
+  session.advance(session.endAt - session.tick + 1)
+  expect(session.status).toBe('boss')
+  expect(b.vitals.value).toBe(b.vitals.max)
+  expect(b.movement.velocity.x).toBeGreaterThan(5)
+  session.advance(30)
+  expect(Math.hypot(b.movement.position.x - a.movement.position.x, b.movement.position.z - a.movement.position.z))
+    .toBeGreaterThan(a.movement.tuning.radius + 1)
+})
+
+it('respawns a pilot killed by the Titan without its gear, away from the Titan, and keeps its chips', () => {
+  const session = titan({ bossRespawn: 0.2, supplyInterval: 1000 }, ['a', 'b', 'c'])
+  const b = session.arena('b')
+  b.progress.chips = 4
+  setPracticeLoadout(b, { weapon: 'shotgun', ability: 'gravity' })
+  b.armor.value = 20
+  b.life.spawnProtectedUntil = 0
+  applyDamage(session, { source: 'a', target: 'b', amount: 999, delivery: 'melee' })
+  expect(isDead(b.vitals)).toBe(true)
+  expect(session.mechKills).toBe(1)
+  expect(pickups(session).some(loot => loot.kind === 'weapon' && loot.weapon === 'shotgun')).toBe(true)
+  session.advance(ticks(0.2) + 2)
+  expect(isDead(b.vitals)).toBe(false)
+  expect(b.weaponControl.arsenal.slots.map(slot => slot.weapon)).toEqual(['pistol'])
+  expect(b.abilities.equipped).toBeUndefined()
+  expect(b.armor.value).toBe(0)
+  expect(b.progress.chips).toBe(4)
+  expect(b.life.spawnProtectedUntil - session.tick).toBeGreaterThan(ticks(ffaRules.bossSpawnProtection) - 4)
+  const titanAt = session.arena('a').movement.position
+  const seats = session.map.seats.map(seat => Math.hypot(seat.spawn.x - titanAt.x, seat.spawn.z - titanAt.z))
+  expect(Math.hypot(b.movement.position.x - titanAt.x, b.movement.position.z - titanAt.z)).toBeGreaterThan(Math.min(...seats))
+})
+
+it('keeps dropping supplies through the showdown', () => {
+  const session = titan({ supplyInterval: 1, bossDuration: 30 })
+  session.supplyAt = session.tick
+  session.advance(ticks(6))
+  expect(session.status).toBe('boss')
+  const frame = session.self()
+  expect(frame.ffa.supplies.length + frame.ffa.deliveries.length).toBeGreaterThan(0)
 })

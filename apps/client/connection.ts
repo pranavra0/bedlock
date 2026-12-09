@@ -18,7 +18,7 @@ import { readProfiles } from '../../packages/shared/match/profiles'
 import { Vector3 } from 'three'
 import { captureEntityPresentation, interpolateEntities } from './entity-presentation'
 import { isMapId, type ArenaMap, type MapId } from '../../packages/content/maps'
-import { FFA_ROOM, shopDeadline, type SoloOptions } from '../../packages/shared/match/ffa'
+import { FFA_ROOM, shopDeadline, type SoloOptions, type RoundStatus } from '../../packages/shared/match/ffa'
 import { length, minus, plus, scale, vec } from '../../packages/shared/movement/math'
 import { TICK } from '../../packages/shared/movement/tuning'
 import {
@@ -225,12 +225,8 @@ export class MatchConnection {
   ready(value: boolean) { this.room?.send('roundReady', value) }
 
   step(input: ArenaInput, active: boolean) {
-    if (this.local?.status === 'transition') {
-      stepMatch(this.local)
-      return
-    }
-    const canStep = this.ffa?.status === 'live' || this.ffa?.status === 'boss'
-    if (!this.arena || !canStep || this.local && this.local.status !== 'live' && this.local.status !== 'boss') return
+    const playing = (status?: RoundStatus) => status === 'live' || status === 'transition' || status === 'boss'
+    if (!this.arena || !playing(this.ffa?.status) || this.local && !playing(this.local.status)) return
     if (!isDead(this.arena.vitals)) {
       const command = encodeInput(++this.sequence, this.operators.length > 1 ? this.viewTick : 0, input, active, this.arena.life.revision)
       this.pending.push(command)
@@ -364,7 +360,7 @@ export class MatchConnection {
       window.clearTimeout(this.startupTimer)
       const { spawn, yaw } = this.map.seats[local.seat]
       this.arena = spawnPilot(createCombatWorld(this.map, { prediction: true, breakable: 'replicated',
-        allowsDamage: (source, target) => this.ffa?.status !== 'boss' ||
+        allowsDamage: (source, target) => this.ffa?.status !== 'boss' && this.ffa?.status !== 'transition' ||
           (source === this.ffa.candidate) !== (target === this.ffa.candidate),
       }), spawn, {
         id: this.id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH,
@@ -391,7 +387,7 @@ export class MatchConnection {
     syncSalvage(this.arena.world, snapshot.tick, false)
     while (this.pending.length && this.pending[0].sequence <= snapshot.ack) this.pending.shift()
     const round = snapshot.ffa
-    if ((round.status === 'live' || round.status === 'boss') && !isDead(this.arena.vitals)) {
+    if ((round.status === 'live' || round.status === 'transition' || round.status === 'boss') && !isDead(this.arena.vitals)) {
       for (const command of this.pending) {
         if (command.revision === this.arena.life.revision) this.predict(command, false)
       }

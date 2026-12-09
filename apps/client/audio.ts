@@ -28,6 +28,18 @@ const heavyMeleeTones: readonly Tone[] = [
   ['triangle', 268, 720, swordTuning.heavyWindup - swordTuning.heavyCue],
   ['sine', 920, 1410, 0.15],
 ]
+/** The Titan's tells: a rising crouch for the pounce aim, a low swell for the Roar windup, and a growl as it grows. */
+const titanTones: Record<string, readonly Tone[]> = {
+  pounceAim: [['triangle', 110, 220, 0.4]],
+  pounce: [['sawtooth', 160, 70, 0.32, 0, 10], ['sine', 90, 50, 0.3]],
+  roarWindup: [['sawtooth', 70, 140, 0.3, 0, 14], ['triangle', 140, 280, 0.3]],
+  roar: [['sawtooth', 140, 45, 0.9, 0, 22], ['sine', 60, 30, 1.1], ['triangle', 280, 90, 0.7, 0.05]],
+  grab: [['square', 220, 110, 0.12], ['sine', 120, 70, 0.2]],
+  throw: [['sawtooth', 240, 80, 0.25, 0, 12]],
+  rescue: [['triangle', 520, 1040, 0.18], ['sine', 1040, 1560, 0.14, 0.12]],
+  growth: [['sawtooth', 40, 150, 4.6, 0, 18], ['sine', 55, 220, 4.8, 0.2]],
+}
+
 const abilityTones: Record<Ability, readonly Tone[]> = {
   gravity: [['sine', 82, 52, 0.58], ['triangle', 340, 149, 0.43], ['sine', 410, 100, 0.47, 0.12]],
   rift: [['sine', 450, 1400, 0.13], ['triangle', 950, 136, 0.20, 0.11]],
@@ -195,10 +207,13 @@ export class GameAudio {
         this.contactSound('parry', owner, point, listener, facing)
         break
       case 'action':
-        if (event.action === 'seismic' || event.action === 'overdrive' || event.action === 'charge' && event.phase === 'windup') {
-          this.playTones(heavyMeleeTones, point, listener, facing, 0.33, 80, 0.008)
-        } else if (event.action === 'slam') this.play('sword', point, listener, facing, 0.35, 0.57)
-        else if (event.action !== 'strike') this.play('boost', point, listener, facing, 0.35, 0.84)
+        if (event.action === 'strike') this.playTones(heavyMeleeTones, point, listener, facing, 0.2, 80, 0.008)
+        else if (event.action === 'pounce') this.playTones(titanTones[event.phase === 'windup' ? 'pounceAim' : 'pounce'], point, listener, facing, 0.4, 80, 0.01)
+        else if (event.action === 'roar') this.playTones(titanTones[event.phase === 'windup' ? 'roarWindup' : 'roar'], point, listener, facing, 0.55, 60, 0.02)
+        else this.play('boost', point, listener, facing, 0.35, 0.84)
+        break
+      case 'grab':
+        this.playTones(titanTones[event.phase === 'hold' ? 'grab' : event.phase], point, listener, facing, 0.45, 80, 0.01)
         break
       case 'dash':
         this.play('boost', point, listener, facing, 0.4, 1.36)
@@ -297,6 +312,11 @@ export class GameAudio {
     if (docked) this.play('impact', point, listener, facing, 0.47, 0.6)
     this.playTones(docked ? [['triangle', 156, 75, 0.62], ['sine', 79, 36, 0.83]]
       : [['triangle', 132, 207, 1.3], ['sine', 228, 348, 0.52, 0.24]], point, listener, facing, 0.37, 120)
+  }
+
+  /** The selected pilot's growth into the Titan: a long rising growl the whole arena hears. */
+  titanGrowth(point: Vec3, listener: Vec3, facing: Vec3) {
+    this.playTones(titanTones.growth, point, listener, facing, 0.6, 400, 0.3)
   }
 
   progression(event: ProgressEvent, listener: Vec3, facing: Vec3) {

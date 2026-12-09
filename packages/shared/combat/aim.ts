@@ -61,6 +61,17 @@ function cameraBoom(rig: AimState, position: Vec3, { yaw, pitch }: AimInput, rec
   return { anchor, axis: unit(boom), desired, direction }
 }
 
+/** The Titan's third-person camera: high over the shoulder and far back. Its ray aims the pounce. */
+export function titanView(movement: MovementMotor, position: Vec3, { yaw, pitch }: Pick<AimInput, 'yaw' | 'pitch'>) {
+  const facing = facingOf(yaw)
+  const anchor = plus(position, vec(0, movement.height * 0.78))
+  const boom = unit(vec(-facing.x + Math.cos(yaw) * 0.12, 0.18, -facing.z - Math.sin(yaw) * 0.12))
+  const origin = plus(anchor, scale(boom, cameraDistance(movement, anchor, boom, titanCameraDistance)))
+  return { origin, direction: directionOf(yaw, pitch), anchor, boom }
+}
+
+export const titanCameraDistance = 11.5
+
 export function chestPoint(movement: Pick<MovementMotor, 'position' | 'height'>) {
   return plus(movement.position, vec(0, movement.height * 0.74))
 }

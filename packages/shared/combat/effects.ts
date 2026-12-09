@@ -7,7 +7,7 @@ import type { Pilot } from './combatant'
 export const dashMotion = component<RiftDash & { speed: number; exitSpeed: number }>('dash motion')
 export const pendingLanding = component<LandingPreview>('landing preview')
 export const landingImpact = component<(LandingPreview & { damage: number })
-  | (LandingPreview & { action: number; intensity: number; blast: ExplosionDefinition })>('landing impact')
+  | (LandingPreview & { action: number; intensity: number; blast: ExplosionDefinition; spike?: string })>('landing impact')
 
 export const dashOf = ({ world, id }: Pilot) => world.entities.get(id, dashMotion)
 export const landingOf = ({ world, id }: Pilot) => world.entities.get(id, pendingLanding)

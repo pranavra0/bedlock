@@ -82,3 +82,13 @@ export function addAmmo(arsenal: Arsenal, magazines: number) {
   }
   return added
 }
+
+/** Fills every magazine and restores at least a fresh load of spare rounds, as the showdown starts. */
+export function topUpAmmo(arsenal: Arsenal) {
+  for (const slot of arsenal.slots) {
+    const fresh = freshSlot(slot.weapon)
+    slot.ammo = fresh.ammo
+    slot.reserve = Math.max(slot.reserve, fresh.reserve)
+    slot.reloadAt = 0
+  }
+}

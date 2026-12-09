@@ -9,9 +9,9 @@ export interface CombatInput {
   fire: boolean
   fireHeld?: boolean
   actionSequence?: number
-  chargePressed?: boolean
-  slamPressed?: boolean
-  overdrivePressed?: boolean
+  /** The Titan aims a pounce while this is held and leaps on release. */
+  pounceHeld?: boolean
+  roarPressed?: boolean
   melee: boolean
   meleePressed: boolean
   parryPressed?: boolean
@@ -40,8 +40,9 @@ export type CombatEvent =
       melee?: boolean; heavy?: boolean; delivery?: Damage['delivery']; titan?: boolean;
       direction?: Vec3; strength?: number; contact?: { source: Vec3; target: Vec3 } }
   | { type: 'parry'; point: Vec3; source: string; attacker: string; attackerRevision?: number; heavy: boolean; direction: Vec3 }
-  | { type: 'action'; action: 'leap' | 'strike' | 'seismic' | 'charge' | 'slam' | 'overdrive';
-      phase: 'windup' | 'active'; point: Vec3; direction?: Vec3; actionId?: number }
+  | { type: 'action'; action: 'leap' | 'strike' | 'pounce' | 'roar';
+      phase: 'windup' | 'active'; point: Vec3; direction?: Vec3; to?: Vec3; actionId?: number }
+  | { type: 'grab'; phase: 'hold' | 'throw' | 'rescue'; point: Vec3; source: string; target: string; direction?: Vec3; actionId: number }
   | { type: 'lunge'; from: Vec3; direction: Vec3; source: string; target: string }
   | { type: 'drone'; phase: 'deploy' | 'recall' | 'dock' | 'destroyed' | 'reboot'; source: string; point: Vec3; ability?: Ability }
   | { type: 'dash'; point: Vec3; direction: Vec3; actionId: number }

@@ -8,8 +8,8 @@ import { prepareCharacterImpulse, receiveImpulses } from './reaction'
 import { movePilot, resolvePilot } from './motion'
 import { collectMelee, resolveMelee } from './weapons'
 import { collectSweepingStrike, resolveSweepingStrike } from './sweeping-strike'
-import { collectCharge, resolveCharge, resolveActionImpacts, type ChargeTravel } from './action-motion'
-import { directionalCharge, sweepingStrike } from './operator-actions'
+import { carryHeld, collectPounce, collectThrown, resolveActionImpacts, resolvePounce, resolveThrown } from './action-motion'
+import { aimedPounce, sweepingStrike } from './operator-actions'
 import type { ArenaInput, CombatEventRecord } from './combat-input'
 import { motorHitboxes, type CombatPose, type CombatTarget } from './hitboxes'
 import type RAPIER from '@dimforge/rapier3d-compat'
@@ -31,7 +31,8 @@ export interface CombatPolicy {
   respawn(id: string): { spawn: Vec3; yaw: number } | undefined
   refillEquipment?(id: string): void
   respawnTime(id: string): number
-  canRespawn?(id: string): boolean
+  /** Seconds of protection after a respawn. */
+  spawnProtection?(id: string): number
   rewind(source: string, target: Pilot): CombatPose | undefined
   /** Ticks between what the shooter saw and the present, for advancing new bolts. */
   latency?(source: string): number
@@ -161,29 +162,31 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
   const ordered = [...turns].sort((a, b) => (a.initiative ?? 0) - (b.initiative ?? 0)
     || compareEntities(a.pilot.id, b.pilot.id))
   const sweptActions = !world.prediction && ordered.some(({ pilot }) =>
-    world.entities.get(pilot.id, sweepingStrike) || world.entities.get(pilot.id, directionalCharge))
+    world.entities.get(pilot.id, sweepingStrike) || world.entities.get(pilot.id, aimedPounce))
   const starts = sweptActions ? new Map(ordered.map(({ pilot }) => [pilot.id, pilot.movement.position])) : undefined
-  let travels: Map<string, ChargeTravel> | undefined
   const ready = ordered.filter(({ pilot, input }) => {
     if (input.active === false) clearBufferedInput(pilot)
-    return movePilot(pilot, input, starts && world.entities.get(pilot.id, directionalCharge)
-      ? travel => (travels ??= new Map()).set(pilot.id, travel) : undefined)
+    return movePilot(pilot, input)
   })
+  // Held bodies ride at their holders' hands once every holder has moved.
+  carryHeld(world)
 
-  // Capture all melee contacts before resolving any. Rotate action initiative for fairness.
+  // Capture all melee, grab and throw contacts before resolving any. Rotate action initiative for fairness.
   if (rotate && ready.length > 1) ready.push(...ready.splice(0, world.tick % ready.length))
   const melee = ready.map(({ pilot }) => {
     return world.entities.get(pilot.id, sweepingStrike)
       ? collectSweepingStrike(pilot, starts?.get(pilot.id) ?? pilot.movement.position, starts)
       : collectMelee(pilot)
   })
-  const charges = travels && ready.map(({ pilot }) => collectCharge(pilot, travels?.get(pilot.id), starts))
+  const pounces = starts && ready.map(({ pilot }) => collectPounce(pilot, starts.get(pilot.id) ?? pilot.movement.position, starts))
+  const throws = collectThrown(world)
   for (const contact of melee) {
     if (!contact) continue
     if ('profile' in contact) resolveSweepingStrike(contact)
     else resolveMelee(contact)
   }
-  for (const contact of charges ?? []) if (contact) resolveCharge(contact)
+  for (const contact of pounces ?? []) if (contact) resolvePounce(contact)
+  resolveThrown(world, throws)
   for (const { pilot } of ready) resolveActionImpacts(pilot)
   for (const { pilot, input } of ready) resolvePilot(pilot, input.combat)
   advanceDrones(world)

@@ -143,7 +143,7 @@ it.each([0, 1])('carries a pilot and a mech on a first-failure load from leaf %i
   }
 })
 
-it('warns and collapses the bridge after a physical Cataclysm lands on the leaf', () => {
+it('leaves the bridge intact when a pouncing Titan lands on the leaf', () => {
   const match = createMatch()
   try {
     joinMatch(match, 'titan')
@@ -153,18 +153,22 @@ it('warns and collapses the bridge after a physical Cataclysm lands on the leaf'
     const titan = getOperator(match, 'titan')!
     const { x, z } = sluiceFailures[0].bounds
     resetMovement(titan.movement, vec(x, 31, z + 2))
-    queueInput(match, titan.id, encodeInput(1, 0, {
+    const press = (sequence: number, pounceHeld: boolean) => queueInput(match, titan.id, encodeInput(sequence, 0, {
       movement: { wish: vec(), facing: vec(0, 0, -1), jump: false, crouch: false },
-      aim: { yaw: 0, pitch: 0, ads: false, shoulder: 1 },
-      combat: { fire: false, melee: false, meleePressed: false, slamPressed: true },
+      aim: { yaw: 0, pitch: -1.2, ads: false, shoulder: 1 },
+      combat: { fire: false, melee: false, meleePressed: false, pounceHeld },
     }, true, titan.life.revision))
-    for (let step = 0; step < 65 && !match.fractures![0].collapseAt; step++) stepMatch(match)
-    expect(match.fractures![0].collapseAt).toBeGreaterThan(match.tick)
-    expect(match.fractures![0].fallen).toBe(false)
-    expect(match.fractures![1].health).toBe(sluiceFailures[1].health)
-    const deadline = match.fractures![0].collapseAt
-    while (match.tick < deadline) stepMatch(match)
-    expect(match.fractures![0].fallen).toBe(true)
+    press(1, true)
+    stepMatch(match)
+    press(2, false)
+    let landed = false
+    for (let step = 0; step < 240 && !landed; step++) {
+      stepMatch(match)
+      landed = match.events.some(({ event }) => event.type === 'area' && event.blast === 'cataclysm')
+    }
+    expect(landed).toBe(true)
+    expect(match.fractures![0].collapseAt).toBeFalsy()
+    expect(match.fractures![0].health).toBe(sluiceFailures[0].health)
   } finally {
     disposeMatch(match)
   }

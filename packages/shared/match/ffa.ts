@@ -78,8 +78,6 @@ export interface FfaState {
   bossHealth: number
   bossMaxHealth: number
   bossDamage: Record<string, number>
-  survivors?: number
-  survivorReveal?: readonly { id: string; position: Vec3 }[]
   result?: MatchResult
   ranking: Rank[]
   pickups: Loot[]

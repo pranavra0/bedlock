@@ -298,11 +298,8 @@ export class CombatView {
         break
       case 'action':
         if (event.action === 'leap') this.pulse().wave(event.point, 2.4, 0xffc584, 0.28)
-        if (event.action === 'charge' && event.direction) {
-          const origin = plus(event.point, vec(0, 2.4))
-          this.pulse().line(origin, plus(origin, scale(event.direction, event.phase === 'windup' ? 5 : 8)),
-            0xffb46e, 0.12, 0.2)
-        }
+        if (event.action === 'pounce' && event.phase === 'active') this.pulse().wave(event.point, 3.2, 0xffc584, 0.32)
+        if (event.action === 'roar') this.pulse().wave(event.point, event.phase === 'windup' ? 4 : 16, 0xff8a4a, event.phase === 'windup' ? 0.3 : 0.6)
         break
       case 'ability':
         this.ability(event)

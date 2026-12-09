@@ -55,7 +55,7 @@ export class WakeView {
         path = { head: 0, count: 0, revision, warps, samples: Array.from({ length: capacity }, () => new Vector3()) }
         this.paths.set(id, path)
       }
-      const charge = actor.titan?.phase === 'charge'
+      const charge = actor.titan?.phase === 'pounce'
       // A slide throws a ribbon just like flight, hugging the ground.
       const grounded = actor.grounded && !charge && !actor.sliding
       if (path.revision !== revision || path.warps !== warps || actor.health <= 0 || grounded) {
@@ -77,7 +77,7 @@ export class WakeView {
         path.samples[path.head].copy(this.point)
         path.count = Math.min(capacity, path.count + 1)
       }
-      const tint = charge || actor.titan?.overdrive ? colors[0] : id === own ? white : colors[index % colors.length]
+      const tint = charge || actor.titan?.roar ? colors[0] : id === own ? white : colors[index % colors.length]
       const count = Math.min(path.count, this.tier === 'low' ? 14 : capacity)
       if (count < 2) continue
       // One strip per pilot: two vertices per sample, widened across the view so it always reads as a flat painted band.

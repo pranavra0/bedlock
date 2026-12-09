@@ -1,8 +1,9 @@
-import { actionState } from './operator-actions'
+import { actionState, pounceRecharge } from './operator-actions'
+import { pounceTarget } from './action-motion'
 import { landingOf } from './effects'
 import type { EntitySnapshot } from './entity-snapshot'
 import { swordTuning, type PilotWeapon } from '../../content/weapons/pilot'
-import { dot, flat, length, scale, unit, vec, type Vec3 } from '../movement/math'
+import { dot, flat, length, minus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { probeWall } from '../movement/locomotion'
 import type { BouncePad, LandingPreview, GravityField } from './abilities'
 import type { AimInput } from './aim'
@@ -46,16 +47,24 @@ export interface PilotViewState {
   landing?: LandingPreview
   warps?: number
   standingHeight?: number
+  /** Held at a Titan's hands, or flying after a throw. */
+  carried?: boolean
+  thrown?: boolean
   titan?: {
+    /** Ticks until Smash is ready. */
     strike: number
-    charge: number
-    slam: number
-    leap: number
-    seismic: number
-    empowered: boolean
+    pounce: { charges: number; max: number; recharge: number; rechargeTicks: number
+      /** While RMB is held: where the leap would land, and how far the hold has charged (0 to 1). */
+      aim?: Vec3; hold?: number }
+    /** The pilot being held and the ticks before it is thrown on its own. */
+    grip?: { target: string; remaining: number }
+    /** The Roar meter, 0 to 100, and the ticks of surge left. */
     energy: number
-    overdrive: number
-    phase?: 'strike' | 'strikeWindup' | 'chargeWindup' | 'charge' | 'slam' | 'recovery'
+    roar: number
+    roarWindup: boolean
+    /** Growth through the transformation, from 0 to 1. */
+    growth?: number
+    phase?: 'strike' | 'strikeWindup' | 'aim' | 'pounce' | 'roar' | 'recovery'
     direction?: Vec3
   }
 }
@@ -86,24 +95,31 @@ export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'a
   const actions = actionState(arena)
   const strike = actions?.strike
   const slash = strike?.swing
-  const charge = actions?.charge?.active
-  const titan: PilotViewState['titan'] = actions && {
+  const pounce = actions?.pounce
+  const energy = actions?.energy
+  const growth = actions?.growth
+  const roarWindup = energy?.roarAt !== undefined && tick < energy.roarAt
+  const titan: PilotViewState['titan'] = arena.role === 'mech' && actions ? {
     strike: Math.max(0, (strike?.readyAt ?? 0) - tick, arena.defense.attackLockUntil - tick),
-    charge: (actions.charge?.cooldown ?? 0) / 2,
-    slam: (actions.slam?.cooldown ?? 0) / 2,
-    leap: actions.leap?.remaining ?? 0,
-    seismic: Math.max(0, (strike?.empoweredAt ?? 0) - tick),
-    empowered: Boolean(slash?.empowered),
-    energy: actions.energy?.value ?? 0,
-    overdrive: Math.max(0, (actions.energy?.until ?? 0) - tick),
-    phase: charge ? charge.direction ? 'charge' : 'chargeWindup'
-      : actions.slam?.started !== undefined ? 'slam' : slash ? tick < slash.start ? 'strikeWindup' : 'strike'
-        : arena.movement.rocket.recovery > 0 || arena.defense.attackLockUntil > tick ? 'recovery' : undefined,
-    direction: charge?.direction ?? slash?.direction,
-  }
+    pounce: { charges: pounce?.charges ?? 0, max: pounce?.profile.charges ?? 0,
+      recharge: pounce ? pounceRecharge(pounce, tick) : 0, rechargeTicks: pounce ? ticks(pounce.profile.recharge) : 1,
+      ...(pounce?.holdSince !== undefined && {
+        aim: pounceTarget(arena, tick - pounce.holdSince, pounce.profile),
+        hold: Math.min(1, (tick - pounce.holdSince) / ticks(pounce.profile.fullHold)),
+      }) },
+    ...(actions.grip && { grip: { target: actions.grip.target, remaining: Math.max(0, actions.grip.until - tick) } }),
+    energy: energy?.value ?? 0,
+    roar: energy && !roarWindup ? Math.max(0, energy.until - tick) : 0,
+    roarWindup,
+    ...(growth && tick < growth.until && { growth: Math.min(1, (tick - growth.start) / Math.max(1, growth.until - growth.start)) }),
+    phase: roarWindup ? 'roar' : slash ? tick < slash.start ? 'strikeWindup' : 'strike'
+      : pounce?.flight ? 'pounce' : pounce?.holdSince !== undefined ? 'aim'
+        : arena.defense.attackLockUntil > tick ? 'recovery' : undefined,
+    direction: slash?.direction ?? (pounce?.flight && unit(minus(pounce.flight.target, arena.movement.position))),
+  } : undefined
   const swing = arena.swordControl.swordSwing
   const meleeWindup = slash && strike && tick < slash.start
-    ? { from: slash.start - ticks(strike.profile.windup), heavy: slash.empowered }
+    ? { from: slash.start - ticks(strike.profile.windup), heavy: true }
     : isDead(arena.vitals) || arena.role !== 'pilot' ? undefined
     : chargingMelee(arena) ? { from: arena.swordControl.meleeSince, heavy: true }
       : swing && arena.world.tick < swing.start ? { from: swing.start - ticks(swordTuning.lightWindup), heavy: false }
@@ -120,6 +136,8 @@ export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'a
     weapon: activeWeapon(arena), role: arena.role,
     ...(droneView(arena) && { drone: droneView(arena) }),
     ...(staggered(arena) && { staggered: true }),
+    ...(actions?.held && { carried: true }),
+    ...(actions?.thrown && { thrown: true }),
     guarding: guarding(arena), recovering: recovering(arena),
     landing: landingOf(arena), warps: arena.abilities.warps,
   }

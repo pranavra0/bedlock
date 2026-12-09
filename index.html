@@ -198,7 +198,6 @@
         <div class="boss-track"><i id="boss-health-fill"></i></div><span id="boss-health-number"></span>
         <span id="boss-role"></span><span id="boss-survivors"></span>
       </section>
-      <div id="survivor-reveal" aria-hidden="true" hidden></div>
       <section id="selection" class="panel" aria-live="polite" hidden>
         <strong id="selection-name"></strong>
       </section>
@@ -233,12 +232,10 @@
           </div>
           <section id="aim-hud" aria-label="Combat status" hidden>
             <div id="titan-combat-hud" hidden>
-              <div><span class="hud-label">Strike</span><strong id="titan-strike"></strong></div>
-              <div><span class="hud-label">Charge</span><strong id="titan-charge"></strong></div>
-              <div><span class="hud-label">Cataclysm</span><strong id="titan-slam"></strong></div>
-              <div><span class="hud-label">Air jump</span><strong id="titan-leap"></strong></div>
-              <div><span class="hud-label">Seismic</span><strong id="titan-seismic"></strong></div>
-              <div><span class="hud-label">Overdrive</span><strong id="titan-overdrive"></strong></div>
+              <div id="titan-smash"><kbd>LMB</kbd><span class="hud-label">Smash</span><strong></strong></div>
+              <div id="titan-pounce"><kbd>RMB</kbd><span class="hud-label">Pounce</span><span class="titan-pips"><i></i><i></i></span><strong></strong></div>
+              <div id="titan-grip"><kbd>LMB</kbd><span class="hud-label">Throw</span><strong></strong></div>
+              <div id="titan-roar"><kbd>R</kbd><span class="hud-label">Roar</span><strong></strong><meter max="100" value="0" aria-label="Roar meter"></meter></div>
             </div>
             <div id="pilot-combat-hud">
               <div class="ammo-rail" aria-label="Ammunition">

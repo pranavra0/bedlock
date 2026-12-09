@@ -1,5 +1,5 @@
 import { cameraDistance } from '../../packages/shared/movement/motor'
-import { aimPose, directionOf, facingOf } from '../../packages/shared/combat/aim'
+import { aimPose, facingOf, titanView } from '../../packages/shared/combat/aim'
 import type { Pilot } from '../../packages/shared/combat/combatant'
 import { MathUtils, PerspectiveCamera, Vector3 } from 'three'
 import { length, type Vec3, plus, scale, unit, vec } from '../../packages/shared/movement/math'
@@ -23,6 +23,9 @@ export class FollowCamera {
   private dashKick = 0
   private bank = 0
   private boom = 0
+  private shakeFor = 0
+  private shakeDuration = 1
+  private shakeStrength = 0
 
   confirmImpact(strength: number, duration: number, direction?: Vec3) {
     if (this.contactHold.request(duration, 'current')) {
@@ -41,6 +44,16 @@ export class FollowCamera {
 
   dash() { this.dashKick = 4 }
 
+  /** The Titan's Pounce: a wider FOV as it leaves the ground. */
+  pounce() { this.dashKick = 7 }
+
+  /** A short shake, scaled by how hard the Titan landed. */
+  shake(strength: number, duration = 0.28) {
+    if (strength * duration < this.shakeStrength * this.shakeFor) return
+    this.shakeStrength = strength
+    this.shakeFor = this.shakeDuration = duration
+  }
+
   spectate(operator: Pick<OperatorState, 'position' | 'height' | 'aim' | 'role'>, arena: Pilot, elapsed: number, ragdoll?: Vec3) {
     const { position, height, aim } = operator
     const facing = facingOf(aim.yaw)
@@ -52,6 +65,14 @@ export class FollowCamera {
     if (!ragdoll) this.lookAt.addScaledVector(new Vector3(facing.x, aim.pitch * 0.62, facing.z), 4)
     this.view.lookAt(this.lookAt)
     this.fovToward(this.fov, elapsed)
+  }
+
+  private applyShake(scale: number) {
+    if (this.shakeFor <= 0) return
+    const amount = scale * this.shakeStrength * this.shakeFor / this.shakeDuration
+    this.view.position.x += (Math.random() - 0.5) * amount
+    this.view.position.y += (Math.random() - 0.5) * amount
+    this.view.position.z += (Math.random() - 0.5) * amount
   }
 
   private fovToward(target: number, elapsed: number, impact = 0) {
@@ -80,15 +101,14 @@ export class FollowCamera {
     const holdingLimit = contact.held ? Math.min(impactFeedback.maxCameraDistance, 0.28 + Math.max(0, this.impactKick - 3) * 0.018) : impactFeedback.maxCameraDistance
     const follow = this.contactAnchor.update(position, contact.held, contact.elapsed, holdingLimit)
     this.dashKick = MathUtils.damp(this.dashKick, 0, 14, elapsed)
+    this.shakeFor = Math.max(0, this.shakeFor - elapsed)
     if (arena.role === 'mech') {
-      const facing = facingOf(input.yaw)
-      const anchor = plus(follow, vec(0, m.height * 0.78, 0))
-      const direction = unit(vec(-facing.x + Math.cos(input.yaw) * 0.12, 0.18, -facing.z - Math.sin(input.yaw) * 0.12))
-      const available = cameraDistance(arena.movement, anchor, direction, 11.5)
-      this.view.position.copy(plus(anchor, scale(direction, available)))
-      const aim = directionOf(input.yaw, input.pitch)
-      this.view.lookAt(this.lookAt.copy(this.view.position).add(this.cameraForward.copy(aim)))
-      this.fovToward(this.fov + Math.min(9, length(m.velocity) * 0.18), elapsed, this.impactKick)
+      // The same view the simulation casts the Pounce aim from, so the crosshair and the landing agree.
+      const { origin, direction: aim } = titanView(m, follow, input)
+      this.view.position.set(origin.x, origin.y, origin.z)
+      this.applyShake(1)
+      this.view.lookAt(this.lookAt.copy(this.view.position).add(this.cameraForward.set(aim.x, aim.y, aim.z)))
+      this.fovToward(this.fov + Math.min(9, length(m.velocity) * 0.18) + this.dashKick, elapsed, this.impactKick)
       return aim
     }
     const aim = aimPose(arena.look.aimRig, m, follow, input.sampleAim(), arena.look.recoil)
@@ -103,6 +123,7 @@ export class FollowCamera {
     this.view.position.copy(aim.origin).addScaledVector(this.cameraForward, closer - setback)
     if (this.impactDirection.lengthSq() > 0) this.view.position.addScaledVector(this.impactDirection,
       contact.held ? -0.018 * this.impactKick : -0.008 * this.impactKick)
+    this.applyShake(0.3 * (1 - ads))
     this.view.lookAt(this.lookAt.copy(aim.origin).add(this.cameraForward))
     const lateral = m.velocity.x * Math.cos(input.yaw) - m.velocity.z * Math.sin(input.yaw)
     this.bank = MathUtils.damp(this.bank, MathUtils.clamp(lateral * 0.004, -0.07, 0.07) * rush, 6, elapsed)

@@ -143,6 +143,8 @@ interface Pose {
   wallKick?: Vec3
   boost: Vec3
   plunging: boolean
+  carried?: boolean
+  thrown?: boolean
 }
 
 class BladeTrail {
@@ -604,7 +606,8 @@ export class Runner {
 
   setScale(scale: number) {
     if (scale === this.rigScale) return
-    this.resetCombatPose()
+    // The Titan's growth changes scale a little every frame. Only a jump between roles resets the pose.
+    if (Math.abs(scale - this.rigScale) > 0.35) this.resetCombatPose()
     this.rigScale = scale
     this.body.scale.setScalar(scale)
     this.shadow.scale.setScalar(scale)
@@ -743,7 +746,9 @@ export class Runner {
       const wallNormal = !grounded && !plunging ? wall?.normal : undefined
       if (wallNormal) this.wallLocal.set(-wallNormal.x, 0, -wallNormal.z).applyAxisAngle(up, -yaw)
       const wallLean = wallNormal ? 1 : 0
-      const motion: Motion = contactMotion ?? (plunging || titan?.phase === 'charge' ? 'plunge'
+      const carried = pose.carried || pose.thrown
+      const motion: Motion = contactMotion ?? (plunging ? 'plunge' : carried ? 'tuck'
+        : titan?.phase === 'pounce' ? velocity.y > 0 ? 'jump' : 'tuck'
         : this.gestureFor && this.gesture ? this.gesture
           : preparing ? heavyCharge ? 'heavy' : this.side ? 'slashAlt' : 'slash'
             : grounded ? sliding ? slideMotion : crouching ? 'crouch'
@@ -761,7 +766,7 @@ export class Runner {
       const localThrustZ = -thrust.x * Math.sin(yaw) - thrust.z * Math.cos(yaw)
       const airPitch = !grounded ? MathUtils.clamp(-velocity.y * 0.014 - localThrustZ * 0.14, -0.24, 0.27) : 0
       this.lean.rotation.x = MathUtils.damp(this.lean.rotation.x, alive
-        ? titan?.phase === 'chargeWindup' ? -0.22 : plunging ? -0.31 : !grounded ? airPitch + MathUtils.clamp(this.localVelocity.z * 0.006, -0.055, 0.055) - this.wallLocal.z * 0.16 * wallLean
+        ? titan?.phase === 'aim' ? -0.24 : titan?.phase === 'roar' ? 0.22 : plunging ? -0.31 : !grounded ? airPitch + MathUtils.clamp(this.localVelocity.z * 0.006, -0.055, 0.055) - this.wallLocal.z * 0.16 * wallLean
           : MathUtils.clamp(this.localVelocity.z * 0.014, -0.13, 0.13) : 0, 9, poseElapsed)
       this.lean.rotation.z = MathUtils.damp(this.lean.rotation.z,
         alive ? MathUtils.clamp(-this.localVelocity.x * (boosting ? 0.035 : 0.013), boosting ? -0.42 : -0.20,
@@ -819,8 +824,8 @@ export class Runner {
       }
       this.wallReach.apply(poseElapsed, Boolean(clinging), this.body.position, this.wallWorld, this.wallDistance, height, this.facing)
       this.blade.visible = giant || Boolean(sword) || motion === 'plunge'
-      if (heavyCharge || titan && (titan.empowered || titan.seismic === 0 || titan.overdrive > 0)) {
-        this.bladeCharge.update(this.time, heavyCharge ? chargeProgress : titan?.overdrive ? 1 : 0.65)
+      if (heavyCharge || titan && (titan.roar > 0 || titan.roarWindup || titan.energy >= 100)) {
+        this.bladeCharge.update(this.time, heavyCharge ? chargeProgress : titan?.roar ? 1 : 0.65)
       }
       else this.bladeCharge.root.visible = false
       this.sheath.visible = !this.blade.visible

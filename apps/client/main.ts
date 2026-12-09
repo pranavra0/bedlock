@@ -42,14 +42,15 @@ import { arenaScenes } from './environment/arenas'
 import { reviewView } from './environment/lookdev'
 import { makeStage } from './environment/stage'
 import { FlightView } from './flight-view'
-import { Input, meleeCode } from './input'
+import { Input } from './input'
+import { PounceArcs } from './pounce-arc'
 import { pilotName, useCallsigns } from './pilots'
 import { PilotView } from './pilot-view'
 import { RagdollWorld } from './character/ragdoll-world'
 import { OpponentViews } from './opponent-view'
 import { MatchConnection, type EventPhase, type PresentedMatch } from './connection'
 import { contactFor, impactFeedback, type ContactPose } from './impact-feedback'
-import { botTable, DeathShop, element, Hud, showDeathStatus, text } from './ui'
+import { botTable, DeathShop, element, Hud, showDeathStatus, text, updateTitanHud } from './ui'
 import { persistControls } from './developer-ui'
 import { Menu } from './menu'
 import { createMenuCamera, MenuStage } from './menu-stage'
@@ -90,6 +91,7 @@ async function start() {
   const benchmark = benchmarkBuild ? new BrowserBenchmark(renderer, scene, MatchConnection) : undefined
   if (!graybox) arenaScene.modules?.(scene)
   const wakes = new WakeView(scene, stage.tier)
+  const pounceArcs = new PounceArcs(scene)
   const salvage = map.salvage && new SalvageView(scene, stage.materials, graybox)
   let salvagePhase: 'lifting' | 'docked' | undefined
   const fractures = map.failures.length ? new FailureView(scene, stage.materials, stage.tier, graybox, map.failures) : undefined
@@ -248,8 +250,6 @@ async function start() {
     } catch { /* The current session can use these settings. */ }
   }
 
-  const eliminatedInFinale = () => connection?.ffa?.status === 'boss'
-    && isDead(arena.vitals) && arena.vitals.respawnAt === 0
   const availableSpectators = () => connection?.operators.filter(player => player.id !== arena.id && player.health > 0)
     .sort((a, b) => a.seat - b.seat) ?? []
 
@@ -301,7 +301,7 @@ async function start() {
       devPreferences.save()
     }
     if (code === 'Tab' && priorStatus !== 'finished') hud.showScore(true)
-    if ((watching || eliminatedInFinale()) && (code === 'BracketLeft' || code === 'BracketRight')) {
+    if (watching && (code === 'BracketLeft' || code === 'BracketRight')) {
       const players = availableSpectators()
       if (!players.length) return
       const index = players.findIndex(player => player.id === followed)
@@ -378,7 +378,7 @@ async function start() {
   }
 
   const readyCast = () => !isDead(arena.vitals) && arena.role === 'pilot'
-    && (practice || connection?.ffa?.status === 'live' || connection?.ffa?.status === 'boss')
+    && (practice || connection?.ffa?.status === 'live' || connection?.ffa?.status === 'transition' || connection?.ffa?.status === 'boss')
   let lifeContext = ''
   const updateCastContext = () => {
     const life = `${arena.life.revision}/${arena.role}/${isDead(arena.vitals)}/${readyCast()}`
@@ -432,6 +432,14 @@ async function start() {
       if (input.locked && !spectating && !reducedMotion.matches) { camera.dash() }
     }
     if (own && event.type === 'hurt') ownView.hurt(0.035, 0.65)
+    const feel = input.locked && !spectating && !reducedMotion.matches
+    if (own && feel && phase !== 'confirmed' && event.type === 'action' && event.action === 'pounce' && event.phase === 'active') camera.pounce()
+    // A Titan landing or Roar shakes the camera of anyone close enough to feel it, the Titan included.
+    if (feel && event.type === 'area' && (event.blast === 'cataclysm' || event.blast === 'overdrive')) {
+      const distance = length(minus(event.point, arena.movement.position))
+      const reach = event.radius * 2.5
+      if (distance < reach) camera.shake((event.blast === 'overdrive' ? 0.5 : 0.25 + event.radius * 0.02) * (1 - distance / reach))
+    }
     if (event.type === 'parry') {
       if (sameLife(event.attacker, event.attackerRevision)) {
         if (event.attacker === arena.id) ownView.parried()
@@ -507,7 +515,6 @@ async function start() {
     explosions.clear()
     fractures?.clearCues()
     hud.setArena(next, Boolean(connection))
-    hud.survivorReveal(undefined, camera.view)
     showDeathStatus(arena, false)
     element('game').dataset.mode = connection ? 'ffa' : practice ? 'practice' : 'menu'
     menu.session(online ? 'lobby' : connection || practice ? 'pause' : 'home', true)
@@ -593,7 +600,7 @@ async function start() {
     } else previous.add(arena.movement.position).sub(current)
     current.copy(arena.movement.position)
     const state = snapshot.ffa
-    if (priorStatus !== state.status && (state.status === 'transition' || state.status === 'boss')) {
+    if (priorStatus !== state.status && state.status === 'transition' && state.candidate === arena.id) {
       input.clear()
       input.yaw = arena.look.aim.yaw
       input.pitch = arena.look.aim.pitch
@@ -635,6 +642,8 @@ async function start() {
           point: landed ? event.position : plus(event.position, vec(0, 0.56)) }, `${snapshot.tick}/supply`)
       }
       audio.progression(event, spectating?.position ?? arena.movement.position, input.facing())
+      const grower = event.type === 'selection' && snapshot.operators.find(player => player.id === state.candidate)
+      if (grower) audio.titanGrowth(grower.position, spectating?.position ?? arena.movement.position, input.facing())
       const notice = progressNotice(event)
       if (notice) hud.showNotice(notice, performance.now())
     }
@@ -953,7 +962,7 @@ async function start() {
     const simStart = capture || benchmark ? performance.now() : 0
     let edge = true
     const selecting = state?.status === 'transition'
-    const simulate = connection?.isSolo ? Boolean(selecting || (live || boss) && (engaged || dead))
+    const simulate = connection?.isSolo ? Boolean((live || selecting || boss) && (engaged || dead))
       : Boolean(connection?.arena || practice && (input.locked || dead || Boolean(benchmark && capture)))
     const blend = simulate && !review ? clock.advance(elapsed, () => {
       const tickStart = benchmark?.beginTick() ?? 0
@@ -964,7 +973,7 @@ async function start() {
       const command = recorded ? { ...recorded,
         combat: edge ? recorded.combat
           : { ...recorded.combat, deployPressed: false, meleePressed: false,
-            parryPressed: false, dashPressed: false, chargePressed: false, slamPressed: false, overdrivePressed: false,
+            parryPressed: false, dashPressed: false, roarPressed: false,
             reload: false, cycleWeapon: false, dropWeapon: false, selectSlot: undefined },
         movement: edge ? recorded.movement : { ...recorded.movement, jump: false, boostPressed: false },
       } : { movement: input.sample(), combat: input.sampleCombat(), aim: input.sampleAim() }
@@ -984,7 +993,7 @@ async function start() {
     const remote = connection?.remoteOperators() ?? []
     rendered.lerpVectors(previous, current, blend)
     connection?.applyCorrection(rendered, elapsed)
-    const candidates = (watching && live || eliminatedInFinale()) ? availableSpectators() : []
+    const candidates = (watching && live) ? availableSpectators() : []
     const target = candidates.find(player => player.id === followed) ?? candidates[0]
     followed = target?.id
     spectating = target && (remote.find(player => player.id === target.id && player.health > 0) ?? target)
@@ -1027,6 +1036,7 @@ async function start() {
     })
     opponents.update(remote, viewTick, camera.view.quaternion, viewElapsed, groundAt)
     wakes.update([local, ...remote], arena.id, camera.view.position)
+    pounceArcs.update(review || shot?.eye ? [] : [local, ...remote], arena.id)
     abilityView.update(arena, local, remote, elapsed, viewTick)
     effects.update(elapsed, camera.view.quaternion, blend)
     explosions.update(elapsed, camera.view)
@@ -1040,7 +1050,7 @@ async function start() {
     field.routes(debugVisible && showRoutes ? state?.bots : undefined)
     if (debugVisible) text(element('debug-match'), `Seed ${options?.seed} · ${options?.difficulty} · ${connection?.speed}×`)
 
-    const gameplay = !review && (live || boss || practice) && alive && engaged && !spectating && !shot?.eye
+    const gameplay = !review && (live || selecting || boss || practice) && alive && engaged && !spectating && !shot?.eye
     hud.visible(Boolean(gameplay), arena.role === 'mech')
     updateCastContext()
     element('game').dataset.spectating = String(Boolean(spectating))
@@ -1052,20 +1062,11 @@ async function start() {
       text(element('boss-time'), `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`)
       text(element('boss-health-number'), `${Math.ceil(state.bossHealth)} / ${state.bossMaxHealth}`)
       element<HTMLElement>('boss-health-fill').style.scale = `${state.bossMaxHealth ? state.bossHealth / state.bossMaxHealth : 0} 1`
-      text(element('boss-survivors'), state.survivors === undefined ? '' : `${state.survivors} ${state.survivors === 1 ? "pilot" : "pilots"} alive`)
+      text(element('boss-survivors'), arena.id === state.candidate ? 'Survive the clock' : 'Kill the Titan')
       const actions = local.titan
-      if (actions) {
-        const cooldown = (ticks: number) => ticks > 0 ? `${(ticks / 60).toFixed(1)}s` : 'Ready'
-        text(element('titan-strike'), cooldown(actions.strike))
-        text(element('titan-charge'), cooldown(actions.charge))
-        text(element('titan-slam'), cooldown(actions.slam))
-        text(element('titan-leap'), actions.leap ? 'Ready' : 'Used')
-        text(element('titan-seismic'), cooldown(actions.seismic))
-        text(element('titan-overdrive'), actions.overdrive ? `${(actions.overdrive / 60).toFixed(1)}s active`
-          : actions.energy >= 100 ? 'Ready' : `${Math.floor(actions.energy)}%`)
-      }
+      if (actions) updateTitanHud(actions)
       text(element('boss-role'), arena.id === state.candidate
-        ? `LMB / ${meleeCode.slice(3)} Strike · Space Leap · RMB Charge · Ctrl Cataclysm · R Overdrive`
+        ? 'Survive the clock · LMB Smash · RMB hold Pounce · Shift jets/dash · R Roar'
         : (() => {
           const target = mech && vec(mech.position.x - rendered.x, 0, mech.position.z - rendered.z)
           const degrees = target ? (Math.atan2(-target.x, -target.z) - input.yaw) * 180 / Math.PI : 0
@@ -1075,7 +1076,6 @@ async function start() {
         })())
       text(element('boss-label'), mech ? `${pilotName(mech.seat, mech.id, arena.id)} · TITAN` : 'TITAN')
     }
-    hud.survivorReveal(boss && gameplay ? state?.survivorReveal : undefined, camera.view)
     const store = connection?.deathStore
     if (!store) showDeathStatus(arena, Boolean(live || boss || practice), deathKiller)
     pause.hidden = capture || Boolean(review) || Boolean(store) || !menu.developerOpen

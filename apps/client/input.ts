@@ -25,7 +25,6 @@ function isBindableLetter(code: unknown): code is string {
   return typeof code === 'string' && /^Key[A-Z]$/.test(code) && !fixedKeys.has(code)
 }
 
-const isControl = (code: string) => code === 'ControlLeft' || code === 'ControlRight'
 
 export class Input {
   yaw = 0
@@ -112,7 +111,6 @@ export class Input {
         && !this.keys.has('ShiftLeft') && !this.keys.has('ShiftRight')) {
         this.shiftStartedAt = performance.now()
       }
-      if (isControl(event.code) && !this.keys.has('ControlLeft') && !this.keys.has('ControlRight')) this.edges.add('Slam')
       const slot = slotCodes.indexOf(event.code)
       if (slot >= 0) this.selectSlot = slot
       this.keys.add(event.code)
@@ -146,9 +144,8 @@ export class Input {
   sampleCombat(): CombatInput {
     const input = {
       fireHeld: this.fireHeld,
-      chargePressed: this.edges.has('Mouse2'),
-      slamPressed: this.edges.has('Slam'),
-      overdrivePressed: this.edges.has(reloadCode),
+      pounceHeld: this.aiming,
+      roarPressed: this.edges.has(reloadCode),
       reload: this.edges.has(reloadCode),
       cycleWeapon: this.edges.has(cycleCode) || this.edges.has('Wheel'),
       dropWeapon: this.edges.has(dropCode),

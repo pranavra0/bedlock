@@ -1,9 +1,9 @@
-import { getOperator, operators, pickups, clearPickupsAndSupplies } from './world'
+import { getOperator, operators, pickups, clearPickupsAndSupplies, showdown } from './world'
 import { freshFractures, syncFractures } from '../combat/fracture'
 import { isDead, ticks } from '../combat/rules'
 import { removePilot } from '../combat/world'
 import { type Match, joinMatch } from './world'
-import { beginBoss, deployMech, resolveBossResult, driveBossBots, assaultSpawn } from './boss'
+import { beginBoss, deployMech, resolveBossResult, driveBossBots } from './boss'
 import { advanceSupplies, supplyStates, collectLoot, distance, streakPayout } from './loot'
 import { botCommand } from './bot'
 import { queueInput } from './commands'
@@ -23,18 +23,19 @@ export function setReady(match: Match, id: string, ready: boolean) {
   checkVotes(match)
 }
 
-export function canPlay(match: Match) { return match.status === 'live' || match.status === 'boss' }
+/** Pilots keep playing through the Titan's transformation. The Titan itself is rooted while it grows. */
+export function canPlay(match: Match) { return match.status === 'live' || showdown(match) }
 
 export function prepareRoundTick(match: Match, tick: number) {
   if (match.status === 'countdown' && tick >= match.endAt) beginRound(match, tick)
   if (match.status === 'transition' && tick >= match.endAt) beginBoss(match, tick)
   if (match.status === 'boss' && tick >= match.endAt) resolveBossResult(match, tick)
-  if (match.status !== 'live' && match.status !== 'boss') return
-  if (match.status === 'boss') {
+  if (!canPlay(match)) return
+  advanceSupplies(match, tick)
+  if (showdown(match)) {
     driveBossBots(match, tick)
     return
   }
-  advanceSupplies(match, tick)
   const rivals = operators(match)
   const fieldLoot = pickups(match)
   const supplies = supplyStates(match)
@@ -55,7 +56,7 @@ export function finishRoundTick(match: Match) {
   }
   collectLoot(match)
   if (match.status === 'boss') resolveBossResult(match)
-  else if (match.tick >= match.endAt) select(match)
+  else if (match.status === 'live' && match.tick >= match.endAt) select(match)
 }
 
 /** Orders pilots by upgrade chips, then kills, deaths and the seeded seat order. */
@@ -67,17 +68,24 @@ export function ranking(match: Match): Rank[] {
       streak: arena.progress.streak, bounty: streakPayout(match, arena.progress.streak) }))
 }
 
-/** The FFA clock ran out: the top-ranked pilot becomes Titan after a short selection pause. */
+/**
+ * The FFA clock ran out: the top-ranked pilot grows into the Titan where it stands. Everyone else keeps
+ * their place, gear and loot, and keeps playing through the transformation.
+ */
 export function select(match: Match) {
   match.status = 'transition'
   match.endAt = match.tick + ticks(match.rules.transition)
-  clearPickupsAndSupplies(match)
-  for (const arena of operators(match)) resetForPhase(arena)
+  transformCandidate(match)
+}
+
+/** Picks the top-ranked pilot and starts its growth for the rest of the transition. */
+export function transformCandidate(match: Match) {
   chooseCandidate(match)
   const candidate = match.candidate && getOperator(match, match.candidate)
   if (!candidate) return
+  resetForPhase(candidate)
   if (candidate.role !== 'mech') candidate.life.revision++
-  deployMech(match, candidate)
+  deployMech(match, candidate, match.tick, match.endAt)
 }
 
 export function chooseCandidate(match: Match) {
@@ -89,7 +97,6 @@ export function chooseCandidate(match: Match) {
 export function closeRound(match: Match, result: MatchResult, tick = match.tick) {
   if (match.status === 'finished') return
   match.status = 'finished'
-  match.survivorReveal = undefined
   match.endAt = tick + ticks(match.rules.resultDuration)
   match.result = result
   for (const player of operators(match)) {
@@ -127,7 +134,6 @@ export function beginRound(match: Match, tick = match.tick) {
   match.nextId = 0
   match.candidate = null
   match.result = undefined
-  match.survivorReveal = undefined
   match.bossDamage = {}
   match.bossHealth = match.bossMaxHealth = match.mechKills = 0
   match.random = seededRandom(match.seed ^ Math.imul(match.round, 0x9e3779b9))
@@ -136,10 +142,11 @@ export function beginRound(match: Match, tick = match.tick) {
   match.supplyAt = tick + ticks(match.rules.supplyInterval)
 }
 
+/** The seat farthest from danger. In the showdown the Titan is the only danger. */
 export function respawnSite(match: Match, id: string) {
-  if (match.status === 'boss') return assaultSpawn(match, id)
   const self = getOperator(match, id)!
-  const rivals = operators(match).filter(player => player !== self && !isDead(player.vitals))
+  const rivals = operators(match).filter(player => player !== self && !isDead(player.vitals)
+    && (!showdown(match) || player.id === match.candidate))
   const { seats } = match.map
   let best = seats[self.seat]
   let bestScore = -Infinity
