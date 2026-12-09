@@ -4,7 +4,7 @@ import { isDead, ticks } from '../combat/rules'
 import { removePilot } from '../combat/world'
 import { type Match, joinMatch } from './world'
 import { beginBoss, deployMech, resolveBossResult, driveBossBots, assaultSpawn } from './boss'
-import { advanceEquipmentSites, advanceSupplies, resetEquipmentSites, supplyStates, collectLoot, distance, streakPayout } from './loot'
+import { advanceSupplies, supplyStates, collectLoot, distance, streakPayout } from './loot'
 import { botCommand } from './bot'
 import { queueInput } from './commands'
 import { encodeInput } from './protocol'
@@ -35,7 +35,6 @@ export function prepareRoundTick(match: Match, tick: number) {
     driveBossBots(match, tick)
     return
   }
-  advanceEquipmentSites(match, tick)
   advanceSupplies(match, tick)
   const rivals = operators(match)
   const fieldLoot = pickups(match)
@@ -133,7 +132,6 @@ export function beginRound(match: Match, tick = match.tick) {
   match.bossDamage = {}
   match.bossHealth = match.bossMaxHealth = match.mechKills = 0
   match.random = seededRandom(match.seed ^ Math.imul(match.round, 0x9e3779b9))
-  resetEquipmentSites(match, tick)
   match.status = 'live'
   match.endAt = tick + ticks(match.rules.duration)
   match.supplyAt = tick + ticks(match.rules.supplyInterval)

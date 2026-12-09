@@ -10,7 +10,7 @@ import { fieldWeapons, pilotWeapons, weaponSlots } from '../../content/weapons/p
 import { abilityIds } from '../../content/abilities/pilot'
 import { type LootContents, supplyFlight } from './ffa'
 import type { ShopItem } from './protocol'
-import { sluiceSeats, sluiceContains, sluiceSupplies, sluiceEquipmentSites } from '../../content/maps/sluice'
+import { sluiceSeats, sluiceContains, sluiceSupplies } from '../../content/maps/sluice'
 import { groundPosition, canPlace, hasClearPath, sweepStage } from '../physics/stage'
 
 const capsuleShape = new RAPIER.Ball(0.66)
@@ -91,13 +91,13 @@ export function died(match: Match, id: string, damage: Damage) {
   for (let index = 0; index < drop; index++) scatter(match, victim, at, { kind: 'chip', amount: 1 }, { reach: 3.2 })
 }
 
-function spawnPickup(match: Match, position: Vec3, contents: LootContents, site?: number, heldFrom?: string) {
+function spawnPickup(match: Match, position: Vec3, contents: LootContents, heldFrom?: string) {
   const id = ++match.nextId
   const entity = match.entities.create('pickup-' + id)
-  const pickup = match.entities.set(entity, pickupComponent, { id, position, ...contents, site,
+  const pickup = match.entities.set(entity, pickupComponent, { id, position, ...contents,
     ...(heldFrom && { heldFrom, heldUntil: match.tick + ticks(match.rules.dropLockout) }) })
   match.entities.set(entity, transform, pickup)
-  if (site === undefined) match.entities.set(entity, lifetime, { until: match.tick + ticks(match.rules.lootLifetime) })
+  match.entities.set(entity, lifetime, { until: match.tick + ticks(match.rules.lootLifetime) })
 }
 
 export function scatter(match: Match, arena: Operator, at: Vec3, contents: LootContents, options: { reach?: number; heldFrom?: string } = {}) {
@@ -113,22 +113,8 @@ export function scatter(match: Match, arena: Operator, at: Vec3, contents: LootC
     if (!sluiceContains(probe)) continue
     const position = groundPosition(match.terrain, probe, 44)
     if (!position || !canPlace(match.terrain, position, 0.1)) continue
-    spawnPickup(match, position, contents, undefined, options.heldFrom)
+    spawnPickup(match, position, contents, options.heldFrom)
     return
-  }
-}
-
-export function resetEquipmentSites(match: Match, tick: number) {
-  match.equipmentSites.splice(0, match.equipmentSites.length, ...sluiceEquipmentSites.map(() => tick))
-}
-
-export function advanceEquipmentSites(match: Match, tick: number) {
-  for (const [site, availableAt] of match.equipmentSites.entries()) {
-    if (tick < availableAt) continue
-    const position = groundPosition(match.terrain, sluiceEquipmentSites[site], 14)
-    if (!position || !canPlace(match.terrain, position, 0.1)) continue
-    spawnPickup(match, position, drawEquipment(match), site)
-    match.equipmentSites[site] = Infinity
   }
 }
 
@@ -144,8 +130,7 @@ function drawEquipment(match: Match): LootContents {
 
 function takePickup(match: Match, pickup: FieldLoot, collector: string) {
   match.entities.destroy('pickup-' + pickup.id)
-  if (pickup.site !== undefined) match.equipmentSites[pickup.site] = match.tick + ticks(match.rules.equipmentRespawn)
-  const { id: _id, site: _site, heldFrom: _from, heldUntil: _until, ...contents } = pickup
+  const { id: _id, heldFrom: _from, heldUntil: _until, ...contents } = pickup
   match.notices.push({ owner: collector, event: { type: 'pickup', ...contents } })
 }
 
@@ -190,7 +175,7 @@ function grant(match: Match, arena: Operator, pickup: FieldLoot) {
       if (droneOf(arena)?.phase !== 'docked' || arena.abilities.equipped === pickup.ability) return false
       const previous = arena.abilities.equipped
       arena.abilities.equipped = pickup.ability
-      if (previous) spawnPickup(match, pickup.position, { kind: 'ability', ability: previous }, undefined, arena.id)
+      if (previous) spawnPickup(match, pickup.position, { kind: 'ability', ability: previous }, arena.id)
       return true
     }
     case 'chip':

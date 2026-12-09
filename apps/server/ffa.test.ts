@@ -212,29 +212,6 @@ it('absorbs a share of each hit with armor until it runs out, ignores it for fal
   expect(a.armor.value).toBe(0)
 })
 
-it('stocks equipment sites with weapons and abilities and restocks a site after its item is taken', () => {
-  const session = match({ supplyInterval: 1000 })
-  const stocked = pickups(session).filter(loot => loot.site !== undefined)
-  expect(stocked.length).toBeGreaterThan(0)
-  expect(stocked.every(loot => loot.kind === 'weapon' || loot.kind === 'ability')).toBe(true)
-  for (const loot of stocked) {
-    if (loot.kind !== 'weapon') continue
-    const { magazine, reserve } = pilotWeapons[loot.weapon]
-    expect([loot.ammo, loot.reserve]).toEqual([magazine, reserve * magazine])
-  }
-  const a = session.arena('a')
-  const item = stocked[0]
-  resetMovement(a.movement, item.position)
-  stepMatch(session)
-  expect(pickups(session).some(loot => loot.id === item.id)).toBe(false)
-  if (item.kind === 'weapon') expect(a.weaponControl.arsenal.slots.map(slot => slot.weapon)).toContain(item.weapon)
-  else if (item.kind === 'ability') expect(a.abilities.equipped).toBe(item.ability)
-  expect(session.self().progression).toContainEqual(expect.objectContaining({ type: 'pickup', kind: item.kind }))
-  resetMovement(a.movement, vec(10, 0.018, 28))
-  session.advance(ticks(ffaRules.equipmentRespawn))
-  expect(pickups(session).find(loot => loot.site === item.site)?.id).toBeGreaterThan(item.id)
-})
-
 it('leaves a third weapon on the floor at capacity, swaps it in with a drop, and tops up a carried weapon', () => {
   const session = match({ supplyInterval: 1000 })
   for (const loot of pickups(session)) session.entities.destroy('pickup-' + loot.id)

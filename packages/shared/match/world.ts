@@ -40,7 +40,7 @@ export type Operator = Pilot & {
 }
 
 /** `heldFrom` can't collect its own drop until `heldUntil` has passed and it has stepped away, so a swap isn't collected straight back. */
-export type FieldLoot = Loot & { site?: number; heldFrom?: string; heldUntil?: number }
+export type FieldLoot = Loot & { heldFrom?: string; heldUntil?: number }
 
 export type Supply = StructureTarget & {
   ground: Vec3
@@ -71,7 +71,6 @@ export interface Match extends CombatWorld {
   readonly notices: { owner?: string; event: ProgressEvent }[]
   readonly tieOrder: number[]
   /** The tick each equipment site restocks, or Infinity while its item is out. */
-  readonly equipmentSites: number[]
   readonly rules: FfaRules
   readonly seed: number
   readonly solo?: SoloOptions
@@ -147,7 +146,7 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
   const match: Match = {
     ...combat, rules, solo, seed, round, status: 'lobby', debugBots: false,
     votes: new Set(), notices: [],
-    equipmentSites: [], random,
+    random,
     tieOrder: sluiceSeats.map((_, index) => index).sort((a, b) => ties[a] - ties[b] || a - b),
     nextId: 0, supplyAt: 0, endAt: 0, candidate: null,
     bossHealth: 0, bossMaxHealth: 0, bossDamage: {}, mechKills: 0,

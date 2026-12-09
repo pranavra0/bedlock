@@ -31,7 +31,7 @@ function captureSnapshots(match: Match, detach: boolean) {
     bossHealth: match.bossHealth, bossMaxHealth: match.bossMaxHealth, bossDamage: { ...match.bossDamage },
     ...(match.status === 'boss' && match.rules.bossMode === 'elimination' && { survivors: livingOpponents(match).length }),
     ...(match.result && { result: match.result }),
-    pickups: pickups(match).map(({ site: _site, ...pickup }) => pickup),
+    pickups: pickups(match),
     supplies: supplyStates(match),
     deliveries: deliveries(match).map(({ id, release, releaseAt, approach, released }) => ({
       id, release, approach, time: (match.tick - releaseAt) * TICK, released,

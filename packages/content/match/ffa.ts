@@ -8,8 +8,8 @@ export type BossMode = 'elimination' | 'respawn'
 export const ffaRules = {
   duration: 240, countdown: 3, transition: 5, resultDuration: 8,
   respawn: 5, pickupRadius: 1.35, lootLifetime: 24,
-  /** Seconds before a dropped weapon can be collected again by the pilot who dropped it, and before an equipment site restocks. */
-  dropLockout: 1.2, equipmentRespawn: 20,
+  /** Seconds before a dropped weapon can be collected again by the pilot who dropped it. */
+  dropLockout: 1.2,
   baseHealth: 100,
   /** Each chip adds `chipHealth` maximum HP, up to `chipCap` chips. A death drops a third of them, rounded up. */
   chipCap: 15, chipHealth: 10, chipDeathShare: 1 / 3,
