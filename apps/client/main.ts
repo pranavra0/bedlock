@@ -1059,13 +1059,18 @@ async function start() {
       review || connection?.isSolo && !simulate ? 0 : elapsed * (connection?.speed ?? 1), elapsed)
     field.update(fieldState?.pickups ?? [], fieldState?.supplies ?? [], [local, ...remote], now, elapsed, camera.view.quaternion,
       id => id === arena.id ? ownView.shotOrigin(new Vector3()) : opponents.shotOrigin(id, new Vector3()))
+    const round = fieldState?.status
+    audio.atmosphere(map.id, round === 'boss' ? 1 : round === 'transition' ? 0.6 : 0)
     if (engaged && !review) {
       const rocket = arena.movement.rocket
       audio.jet({ boosting: rocket.boosting && !spectating, fuel: rocket.fuel / arena.movement.tuning.rocket.capacity,
         alive: !dead })
       audio.rocketLoops([local, ...remote].flatMap(actor => actor.rockets.filter(flight => flight.model !== 'bolt')),
         camera.view.position, input.facing())
+      const { x, y, z } = arena.movement.velocity
+      audio.motion(dead || spectating ? 0 : Math.hypot(x, y, z))
     } else {
+      audio.motion(0)
       audio.stopJet()
       audio.rocketLoops([], camera.view.position, input.facing())
     }

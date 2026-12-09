@@ -29,7 +29,7 @@ import type { BotReport, Loot, SupplyDelivery, SupplyState } from '../../package
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import { DropshipView, supplyCapsuleModel } from './dropship-view'
 import { cutoutMaterial, symbolShapes, weaponShapes } from './silhouettes'
-import { RocketWake } from './rocket-wake-view'
+import { SmokeWake } from './rocket-wake-view'
 import { palette, type Quality } from './environment/palette'
 
 const ring = new RingGeometry(0.48, 0.51, 32)
@@ -138,7 +138,7 @@ export class FlightView {
   private readonly capsules = new Map<string, { root: Group; shell: Group; marker: Group; health: Mesh }>()
   private readonly ships = new Map<string, DropshipView>()
   private readonly projectiles: { root: Group; body: Mesh; ink: Mesh; exhaust: Mesh; streaks: Mesh[] }[] = []
-  private readonly wake: RocketWake
+  private readonly wake: SmokeWake
   private time = 0
   /** Called where a rocket was just batted, with its new heading. */
   onDeflect?: (point: Vec3, direction: Vec3) => void
@@ -150,7 +150,7 @@ export class FlightView {
   private lastRoutes?: readonly BotReport[]
 
   constructor(private readonly scene: Scene, tier: Quality = 'high') {
-    this.wake = new RocketWake(scene, tier)
+    this.wake = new SmokeWake(scene, tier)
     scene.add(this.route)
     this.route.visible = false
   }

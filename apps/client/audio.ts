@@ -1,21 +1,26 @@
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import type { Ability } from '../../packages/content/abilities/pilot'
 import { swordTuning } from '../../packages/content/weapons/pilot'
-import type { ProgressEvent } from '../../packages/shared/match/ffa'
+import type { LootContents, ProgressEvent } from '../../packages/shared/match/ffa'
 import { seededRandom } from '../../packages/shared/match/random'
 import { dot, length, minus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import type { EventPhase } from './connection'
 import { explosionPresets, type ExplosionKind } from './explosion-presets'
 import { confirmationKind, impactFeedback, type ConfirmationKind, type Hit } from './impact-feedback'
 import { impactSample, impactSamples, type ImpactSample } from './impact-audio'
+import { rewardSample, rewardSamples, type RewardSample } from './reward-audio'
+import { Atmosphere, atmospherePresets, spaceImpulse } from './atmosphere'
+import type { MapId } from '../../packages/content/maps/arena'
+import type { PilotWeapon } from '../../packages/content/weapons/pilot'
 
-const cues = ['rifle', 'smg', 'shotgun', 'precision', 'launcher', 'reload', 'footstep', 'land', 'boost',
-  'sword', 'impact', 'pickup', 'supply'] as const
+const cues = ['rifle', 'smg', 'shotgun', 'precision', 'launcher', 'reload', 'footstep', 'footstep-2', 'footstep-3',
+  'footstep-4', 'land', 'impact', 'supply'] as const
+/** Footsteps rotate through recorded variants so a run never repeats the same step. */
+const footsteps = ['footstep', 'footstep-2', 'footstep-3', 'footstep-4'] as const satisfies readonly Cue[]
 type Cue = typeof cues[number]
 type Tone = readonly [wave: OscillatorType, from: number, to: number, length: number, delay?: number, wobble?: number]
-const bountyTones: readonly Tone[] = [['sine', 523, 523, 0.18], ['sine', 784, 784, 0.3, 0.16]]
-// Bridge: a short blip for chips until pickup audio gets a proper pass.
-const chipTones: readonly Tone[] = [['sine', 1320, 1480, 0.06]]
+/** A bounty is posted: a low, distant two-note horn the whole arena hears. */
+const bountyTones: readonly Tone[] = [['sawtooth', 98, 98, 1.1], ['sawtooth', 147, 147, 1.3, 0.3]]
 // Deploys chirp up, recalls chirp down, and a destroyed drone sputters out.
 const droneTones: Record<string, readonly Tone[]> = {
   deploy: [['square', 660, 1320, 0.09], ['sine', 1320, 1760, 0.06, 0.07]],
@@ -32,7 +37,8 @@ const heavyMeleeTones: readonly Tone[] = [
 const commitTones: readonly Tone[] = [['sine', 1240, 1660, 0.09], ['triangle', 620, 830, 0.12]]
 const guardTones: readonly Tone[] = [['sine', 1880, 1720, 0.22, 0, 0.04], ['triangle', 940, 900, 0.18]]
 const feintTones: readonly Tone[] = [['triangle', 520, 240, 0.12]]
-const airshotTones: readonly Tone[] = [['sine', 1568, 1568, 0.09], ['sine', 2093, 2093, 0.16, 0.07], ['triangle', 3136, 3136, 0.12, 0.12]]
+/** The dash's body: a quick low thump under the whoosh. */
+const dashTones: readonly Tone[] = [['sine', 150, 55, 0.12]]
 
 /** Filtered-noise one-shots: a band sweep from one center to another. */
 interface Sweep { from: number; to: number; length: number; q: number; volume: number; attack?: number; kind?: BiquadFilterType }
@@ -43,6 +49,13 @@ const sweeps = {
   whiff: { from: 1500, to: 240, length: 0.28, q: 1.6, volume: 0.24, attack: 0.01 },
   deflection: { from: 600, to: 5200, length: 0.22, q: 3.5, volume: 0.42, attack: 0.004 },
   guard: { from: 3400, to: 2600, length: 0.12, q: 5, volume: 0.16, attack: 0.004 },
+  dash: { from: 420, to: 3000, length: 0.22, q: 0.8, volume: 0.42, attack: 0.006 },
+  /** A thin bright edge on each swing: the blade cutting air. */
+  lightEdge: { from: 2600, to: 6800, length: 0.09, q: 2.2, volume: 0.16, attack: 0.006 },
+  heavyEdge: { from: 1800, to: 5600, length: 0.16, q: 2, volume: 0.2, attack: 0.01 },
+  /** The heavy's windup: air drawn in, rising toward the strike. */
+  charge: { from: 300, to: 2400, length: swordTuning.heavyWindup - swordTuning.heavyCue, q: 1.1, volume: 0.22, attack: 0.25 },
+  ready: { from: 700, to: 1600, length: 0.12, q: 1.2, volume: 0.14, attack: 0.02 },
 } satisfies Record<string, Sweep>
 
 function noiseSample(context: AudioContext) {
@@ -54,7 +67,27 @@ function noiseSample(context: AudioContext) {
 }
 
 /** The local jetpack: a filtered noise roar with a low rumble, opened by thrust and choked as fuel runs low. */
-interface JetVoice { source: AudioBufferSourceNode; filter: BiquadFilterNode; rumble: OscillatorNode; gain: GainNode }
+interface JetVoice { source: AudioBufferSourceNode; filter: BiquadFilterNode; gain: GainNode }
+/** Air rushing past at speed: deep, soft brown noise that opens and swells with velocity, like a fast swing. */
+interface RushVoice { source: AudioBufferSourceNode; body: BiquadFilterNode; air: BiquadFilterNode; gain: GainNode; airGain: GainNode }
+/** The whole mix sits lower so the guns can hit hard without the limiter flattening them. */
+const headroom = 0.7
+const rush = { from: 11, full: 42, gain: 0.3 }
+
+/** Brown noise: integrated white noise, deep and smooth with no hiss. */
+function brownNoise(context: BaseAudioContext) {
+  const buffer = context.createBuffer(1, Math.ceil(context.sampleRate * 6.1), context.sampleRate)
+  const samples = buffer.getChannelData(0)
+  const random = seededRandom(0x53776e67)
+  let value = 0, peak = 0
+  for (let i = 0; i < samples.length; i++) {
+    value = (value + (random() * 2 - 1) * 0.02) * 0.998
+    samples[i] = value
+    peak = Math.max(peak, Math.abs(value))
+  }
+  for (let i = 0; i < samples.length; i++) samples[i] /= peak
+  return buffer
+}
 interface RocketVoice { source: AudioBufferSourceNode; filter: BiquadFilterNode; gain: GainNode; pan: StereoPannerNode }
 const rocketVoiceLimit = 4
 /** The Titan's tells: a rising crouch for the pounce aim, a low swell for the Roar windup, and a growl as it grows. */
@@ -69,13 +102,36 @@ const titanTones: Record<string, readonly Tone[]> = {
   growth: [['sawtooth', 40, 150, 4.6, 0, 18], ['sine', 55, 220, 4.8, 0.2]],
 }
 
-const abilityTones: Record<Ability, readonly Tone[]> = {
-  gravity: [['sine', 82, 52, 0.58], ['triangle', 340, 149, 0.43], ['sine', 410, 100, 0.47, 0.12]],
-  rift: [['sine', 450, 1400, 0.13], ['triangle', 950, 136, 0.20, 0.11]],
-  bouncePad: [['triangle', 200, 980, 0.2]],
-  meteor: [['sine', 1100, 98, 0.58], ['triangle', 200, 50, 0.47]],
-  dodgeball: [['triangle', 190, 315, 0.17, 0, 0.23], ['sine', 355, 174, 0.24, 0.06, 0.24]],
+/** Casts are air and weight, not beeps: a shaped noise gesture over a low body. */
+const abilityVoices: Record<Ability, { sweep: Sweep; tones: readonly Tone[] }> = {
+  gravity: {
+    sweep: { from: 2400, to: 180, length: 0.65, q: 0.7, volume: 0.34, attack: 0.28, kind: 'lowpass' },
+    tones: [['sine', 70, 44, 0.75], ['triangle', 140, 88, 0.55]],
+  },
+  rift: {
+    sweep: { from: 300, to: 3200, length: 0.3, q: 1.2, volume: 0.32, attack: 0.02 },
+    tones: [['sine', 110, 220, 0.26], ['triangle', 165, 110, 0.3, 0.12]],
+  },
+  bouncePad: {
+    sweep: { from: 250, to: 1400, length: 0.18, q: 1, volume: 0.28, attack: 0.005 },
+    tones: [['sine', 70, 150, 0.22]],
+  },
+  meteor: {
+    sweep: { from: 4000, to: 260, length: 0.8, q: 0.6, volume: 0.36, attack: 0.14, kind: 'lowpass' },
+    tones: [['sine', 160, 45, 0.75], ['triangle', 90, 38, 0.6, 0.1]],
+  },
+  dodgeball: {
+    sweep: { from: 500, to: 2200, length: 0.2, q: 1, volume: 0.26, attack: 0.008 },
+    tones: [['triangle', 130, 200, 0.16]],
+  },
 }
+
+/** How much sub sits under each weapon's report, and how far its distant echo carries. */
+const weaponWeight: Record<PilotWeapon, number> = { pistol: 0.35, smg: 0.25, shotgun: 0.9, sniper: 0.8, launcher: 0.7 }
+
+/** Where a sound sits: level and pan, a distance lowpass, and its send into the shared space. */
+interface Placement { gain: number; pan: number; cutoff: number; send: number }
+const here: Placement = { gain: 1, pan: 0, cutoff: 20000, send: 0.12 }
 
 const dodgeballBoing: readonly Tone[] = [
   ['triangle', 330, 116, 0.43, 0, 0.62],
@@ -105,6 +161,16 @@ function explosionSample(context: AudioContext) {
 export class GameAudio {
   private context?: AudioContext
   private master?: GainNode
+  /** Most of the world: ducked under big moments. */
+  private mix?: GainNode
+  /** The big moments themselves (explosions, kill confirmations), never ducked. */
+  private front?: GainNode
+  /** Send into the shared reverb that makes the arena sound large. */
+  private space?: GainNode
+  private atmosphereBed?: Atmosphere
+  private readonly rewards = new Map<RewardSample, AudioBuffer>()
+  private chipStreak = { count: 0, at: -Infinity }
+  private step = 0
   private volume = 0.65
   private readonly sounds = new Map<Cue, AudioBuffer>()
   private lastShot?: { source: string; at: number }
@@ -119,6 +185,8 @@ export class GameAudio {
   private noise?: AudioBuffer
   private jetVoice?: JetVoice
   private jetOn = false
+  private rushVoice?: RushVoice
+  private lastSpeed = 0
   private duckUntil = 0
   private readonly rockets = new Map<string, RocketVoice>()
 
@@ -127,12 +195,35 @@ export class GameAudio {
       const context = new AudioContext()
       this.context = context
       this.master = context.createGain()
-      this.master.gain.value = this.volume
+      this.master.gain.value = this.volume * headroom
+      // Glue first so layers sit together, then a hard ceiling.
+      const glue = context.createDynamicsCompressor()
+      glue.threshold.value = -20
+      glue.knee.value = 10
+      glue.ratio.value = 2.5
+      glue.attack.value = 0.012
+      glue.release.value = 0.18
       const limiter = context.createDynamicsCompressor()
-      limiter.threshold.value = -8
-      limiter.knee.value = 12
-      limiter.ratio.value = 8
-      this.master.connect(limiter).connect(context.destination)
+      limiter.threshold.value = -6
+      limiter.knee.value = 4
+      limiter.ratio.value = 20
+      limiter.attack.value = 0.002
+      limiter.release.value = 0.1
+      this.master.connect(glue).connect(limiter).connect(context.destination)
+      this.mix = context.createGain()
+      this.mix.connect(this.master)
+      this.front = context.createGain()
+      this.front.connect(this.master)
+      this.space = context.createGain()
+      const reverb = context.createConvolver()
+      reverb.buffer = spaceImpulse(context)
+      const reverbTone = context.createBiquadFilter()
+      reverbTone.type = 'highpass'
+      reverbTone.frequency.value = 110
+      const reverbReturn = context.createGain()
+      reverbReturn.gain.value = 0.3
+      this.space.connect(reverb).connect(reverbTone).connect(reverbReturn).connect(this.master)
+      for (const kind of rewardSamples) this.rewards.set(kind, rewardSample(context, kind))
       for (const kind of Object.keys(impactSamples) as ImpactSample[]) {
         this.impactSounds.set(kind, impactSample(context, kind))
       }
@@ -147,7 +238,7 @@ export class GameAudio {
 
   setVolume(value: number) {
     this.volume = value
-    if (this.master && this.context) this.master.gain.setTargetAtTime(value, this.context.currentTime, 0.05)
+    if (this.master && this.context) this.master.gain.setTargetAtTime(value * headroom, this.context.currentTime, 0.05)
   }
 
   queueConfirmation(event: Hit) {
@@ -174,13 +265,19 @@ export class GameAudio {
     }
     const voice = this.confirmationVoice = { kind, ...this.impactVoice(context, kind) }
     this.lastConfirmation = now
-    voice.gain.connect(this.master!)
+    const { input, release } = this.route(here, 1, this.front)
+    voice.gain.connect(input)
     voice.source.onended = () => {
       if (this.confirmationVoice === voice) this.confirmationVoice = undefined
       voice.source.disconnect()
       voice.gain.disconnect()
+      release()
     }
     voice.source.start()
+    if (kind === 'kill' || kind === 'criticalKill') {
+      this.layer('thump', here, 0.32, 0.85, this.front)
+      this.duck(0.55, 0.16)
+    }
   }
 
   private impactVoice(context: AudioContext, kind: ImpactSample) {
@@ -199,24 +296,23 @@ export class GameAudio {
     const at = context.currentTime
     const last = this.lastContact
     if (last?.owner === owner && last.cue === cue && at - last.at < 0.045) return
-    const offset = minus(point, listener)
-    const distance = length(offset)
-    if (distance > 60) return
+    const placement = this.place(point, listener, facing, 60, 0.15)
+    if (!placement) return
     this.lastContact = { owner, cue, at }
     const { source, gain } = this.impactVoice(context, cue)
-    const pan = context.createStereoPanner()
     source.playbackRate.value *= rate
-    gain.gain.value /= 1 + distance * 0.15
-    pan.pan.value = dot(unit(offset), vec(-facing.z, 0, facing.x)) * Math.min(0.95, distance * 0.15)
-    gain.connect(pan).connect(this.master!)
+    const { input, release } = this.route(placement, 1)
+    gain.connect(input)
     this.contactVoices++
     source.onended = () => {
       this.contactVoices--
       source.disconnect()
       gain.disconnect()
-      pan.disconnect()
+      release()
     }
     source.start()
+    // Melee contact gets body: a sub thump, heavier for heavy hits.
+    this.layer('thump', placement, cue === 'heavy' ? 0.22 : cue === 'parry' || cue === 'deflection' ? 0.14 : 0.1, rate)
   }
 
   event(event: CombatEvent, listener: Vec3, facing: Vec3, phase?: EventPhase,
@@ -229,17 +325,17 @@ export class GameAudio {
         if (this.lastShot?.source === event.source && at - this.lastShot.at < 30) return
         this.lastShot = { source: event.source, at }
         this.play(event.weapon === 'pistol' ? 'rifle' : event.weapon === 'sniper' ? 'precision' : event.weapon, point, listener, facing, 0.42)
+        this.shotWeight(event.weapon, point, listener, facing)
         break
       }
       case 'reload':
         this.play('reload', point, listener, facing, 0.23, event.phase === 'start' ? 0.83 : 1)
         break
       case 'melee':
-        this.play('sword', point, listener, facing, 0.3, event.heavy ? 0.75 : 1.15)
         this.sweep(event.heavy ? sweeps.heavy : sweeps.light, point, listener, facing)
+        this.sweep(event.heavy ? sweeps.heavyEdge : sweeps.lightEdge, point, listener, facing)
         break
       case 'lunge':
-        this.play('boost', point, listener, facing, 0.24, 1.75)
         this.sweep(sweeps.lunge, point, listener, facing)
         break
       case 'drone': this.playTones(droneTones[event.phase] ?? [], point, listener, facing, 0.3, 60, 0.005); break
@@ -251,21 +347,27 @@ export class GameAudio {
         if (event.action === 'strike') this.playTones(heavyMeleeTones, point, listener, facing, 0.2, 80, 0.008)
         else if (event.action === 'pounce') this.playTones(titanTones[event.phase === 'windup' ? 'pounceAim' : 'pounce'], point, listener, facing, 0.4, 80, 0.01)
         else if (event.action === 'roar') this.playTones(titanTones[event.phase === 'windup' ? 'roarWindup' : 'roar'], point, listener, facing, 0.55, 60, 0.02)
-        else this.play('boost', point, listener, facing, 0.35, 0.84)
+        else this.dash(point, listener, facing)
         break
       case 'grab':
         this.playTones(titanTones[event.phase === 'hold' ? 'grab' : event.phase], point, listener, facing, 0.45, 80, 0.01)
         break
-      case 'dash':
-        this.play('boost', point, listener, facing, 0.4, 1.36)
-        break
-      case 'launch': this.play('boost', point, listener, facing, 0.26, 1.4); break
+      case 'dash': this.dash(point, listener, facing); break
+      case 'launch': this.dash(point, listener, facing); break
       case 'hit':
         if (event.melee) this.contactSound(event.heavy || event.titan ? 'heavy' : 'light', owner, point, listener, facing, event.titan ? 0.78 : 1)
         break
-      case 'footstep': this.play('footstep', point, listener, facing, event.heavy ? 0.34 : 0.13, event.heavy ? 0.58 : 1); break
-      case 'land': this.play('land', point, listener, facing, 0.24); break
-      case 'boost': this.play('boost', point, listener, facing, 0.27); break
+      case 'footstep': {
+        const step = footsteps[this.step = (this.step + 1 + Math.floor(Math.random() * 2)) % footsteps.length]
+        this.play(step, point, listener, facing, event.heavy ? 0.4 : 0.17, (event.heavy ? 0.62 : 1) * (0.95 + Math.random() * 0.1))
+        break
+      }
+      case 'land': {
+        this.play('land', point, listener, facing, 0.3, 0.95 + Math.random() * 0.1)
+        const placement = this.place(point, listener, facing, 40, 0.15)
+        if (placement) this.layer('thump', placement, 0.16, 0.8)
+        break
+      }
       case 'area':
         if (!event.authoritative) this.play('impact', point, listener, facing, 0.32)
         break
@@ -274,14 +376,17 @@ export class GameAudio {
         break
       case 'telegraph':
         this.duckJet()
-        if (event.attack === 'heavy') this.playTones(heavyMeleeTones, point, listener, facing, 0.34)
+        if (event.attack === 'heavy') {
+          this.sweep(sweeps.charge, point, listener, facing)
+          this.playTones(heavyMeleeTones, point, listener, facing, 0.12)
+        }
         else if (event.attack === 'commit') this.playTones(commitTones, point, listener, facing, 0.3, 65, 0.004)
         else if (event.attack === 'guard') {
           this.playTones(guardTones, point, listener, facing, 0.26, 65, 0.003)
           this.sweep(sweeps.guard, point, listener, facing)
         } else if (event.attack === 'feint') this.playTones(feintTones, point, listener, facing, 0.22, 65, 0.004)
         else if (event.attack === 'whiff') this.sweep(sweeps.whiff, point, listener, facing)
-        else this.play('sword', point, listener, facing, 0.17, 0.68)
+        else this.sweep(sweeps.ready, point, listener, facing)
         break
       case 'impact':
         if (event.deflection) {
@@ -294,33 +399,47 @@ export class GameAudio {
   }
 
   private playAbility(event: Extract<CombatEvent, { type: 'ability' }>, listener: Vec3, facing: Vec3) {
-    const { ability, cue } = event
+    const { ability, cue, point } = event
     if (ability === 'dodgeball' && (cue === 'bounce' || cue === 'impact')) {
-      this.playTones(dodgeballBoing, event.point, listener, facing, cue === 'bounce' ? 0.47 : 0.40, 76)
+      this.playTones(dodgeballBoing, point, listener, facing, cue === 'bounce' ? 0.47 : 0.40, 76)
       return
     }
-    let tones = abilityTones[ability]
-    let volume = 0.19
     if (cue === 'impact') {
-      if (ability === 'meteor') {
-        tones = [['triangle', 130, 38, 0.44], ['square', 190, 62, 0.17]]
-      } else {
-        tones = [['triangle', 420, 90, 0.1]]
-        volume = 0.09
-      }
+      const placement = this.place(point, listener, facing, ability === 'meteor' ? 120 : 60, 0.1)
+      if (!placement) return
+      this.layer('thump', placement, ability === 'meteor' ? 0.55 : 0.2, ability === 'meteor' ? 0.6 : 0.9)
+      if (ability === 'meteor') this.layer('report', placement, 0.35, 0.8)
+      return
     }
-    this.playTones(tones, event.point, listener, facing, volume)
+    const voice = abilityVoices[ability]
+    this.sweep(voice.sweep, point, listener, facing, 70)
+    this.playTones(voice.tones, point, listener, facing, 0.24, 70, 0.02, 900)
   }
 
-  private playTones(tones: readonly Tone[], point: Vec3, listener: Vec3, facing: Vec3, volume: number, range = 65, attack = 0.02) {
+  /**
+   * Past mid range a shot also sends a dull report that rolls back off the terrain, heard much farther
+   * than the shot itself. The close-up punch is in the recordings.
+   */
+  private shotWeight(weapon: PilotWeapon, point: Vec3, listener: Vec3, facing: Vec3) {
     const context = this.context
     if (!context || context.state !== 'running') return
-    const offset = minus(point, listener)
-    const distance = length(offset)
-    if (distance > range) return
-    const pan = context.createStereoPanner()
-    pan.pan.value = dot(unit(offset), vec(-facing.z, 0, facing.x)) * Math.min(0.95, distance * 0.15)
-    pan.connect(this.master!)
+    const weight = weaponWeight[weapon]
+    const far = this.place(point, listener, facing, 80 + weight * 120, 0.03)
+    const distance = length(minus(point, listener))
+    if (!far || distance < 18) return
+    const fade = Math.min(1, (distance - 18) / 20)
+    // Sound takes time to cross the arena; the delay sells the distance.
+    this.layer('report', { ...far, send: 0.9 }, 0.28 * weight * fade, 0.85 + Math.random() * 0.2, this.mix, Math.min(0.35, distance / 343))
+  }
+
+  /** Synth tones, softened: a lowpass takes the edge off square and saw harmonics. */
+  private playTones(tones: readonly Tone[], point: Vec3, listener: Vec3, facing: Vec3, volume: number, range = 65, attack = 0.02,
+    cutoff = 3200) {
+    const context = this.context
+    if (!context || context.state !== 'running') return
+    const placement = this.place(point, listener, facing, range, range > 100 ? 0.035 : 0.16)
+    if (!placement) return
+    const { input: pan, release } = this.route(placement, 1, this.mix, cutoff)
     let remaining = tones.length
     for (const [wave, from, to, duration, delay = 0, wobble = 0] of tones) {
       const at = context.currentTime + delay
@@ -339,7 +458,7 @@ export class GameAudio {
         oscillator.frequency.exponentialRampToValueAtTime(to, at + duration)
       }
       gain.gain.setValueAtTime(0.0001, at)
-      gain.gain.exponentialRampToValueAtTime(volume / (tones.length * (1 + distance * (range > 100 ? 0.035 : 0.16))), at + attack)
+      gain.gain.exponentialRampToValueAtTime(volume / tones.length, at + attack)
       gain.gain.exponentialRampToValueAtTime(0.0001, at + duration)
       oscillator.connect(gain).connect(pan)
       oscillator.start(at)
@@ -347,23 +466,31 @@ export class GameAudio {
       oscillator.onended = () => {
         oscillator.disconnect()
         gain.disconnect()
-        if (--remaining === 0) pan.disconnect()
+        if (--remaining === 0) release()
       }
     }
   }
 
-  /** A rocket that met an airborne pilot directly: a bright three-note chime for the shooter. */
+  /** A rocket that met an airborne pilot directly: a deep thunk under a dry crack, for the shooter. */
   airshot() {
-    if (!this.context) return
-    this.playTones(airshotTones, vec(), vec(), vec(0, 0, -1), 0.34, 65, 0.004)
+    if (!this.context || this.context.state !== 'running') return
+    this.layer('airshot', here, 0.38, 1, this.front)
+    this.duck(0.7, 0.08)
+  }
+
+  /** The ambient bed for the loaded map; per frame. `tension` 0 is calm, 1 is the Titan showdown. */
+  atmosphere(map: MapId, tension: number) {
+    const context = this.context
+    if (!context || context.state !== 'running') return
+    this.atmosphereBed ??= new Atmosphere(context, this.mix!, atmospherePresets[map])
+    this.atmosphereBed.update(tension)
   }
 
   private sweep(shape: Sweep, point: Vec3, listener: Vec3, facing: Vec3, range = 60) {
     const context = this.context
     if (!context || context.state !== 'running') return
-    const offset = minus(point, listener)
-    const distance = length(offset)
-    if (distance > range) return
+    const placement = this.place(point, listener, facing, range, 0.15)
+    if (!placement) return
     const at = context.currentTime
     const source = context.createBufferSource()
     source.buffer = this.noise ??= noiseSample(context)
@@ -374,19 +501,24 @@ export class GameAudio {
     filter.frequency.exponentialRampToValueAtTime(shape.to, at + shape.length)
     const gain = context.createGain()
     gain.gain.setValueAtTime(0.0001, at)
-    gain.gain.exponentialRampToValueAtTime(shape.volume / (1 + distance * 0.15), at + (shape.attack ?? 0.01))
+    gain.gain.exponentialRampToValueAtTime(shape.volume, at + (shape.attack ?? 0.01))
     gain.gain.exponentialRampToValueAtTime(0.0001, at + shape.length)
-    const pan = context.createStereoPanner()
-    pan.pan.value = dot(unit(offset), vec(-facing.z, 0, facing.x)) * Math.min(0.95, distance * 0.15)
-    source.connect(filter).connect(gain).connect(pan).connect(this.master!)
+    const { input, release } = this.route(placement, 1)
+    source.connect(filter).connect(gain).connect(input)
     source.start(at, Math.random() * 1.5)
     source.stop(at + shape.length + 0.02)
     source.onended = () => {
       source.disconnect()
       filter.disconnect()
       gain.disconnect()
-      pan.disconnect()
+      release()
     }
+  }
+
+  /** A short burst: a rising noise whoosh over a low thump. */
+  private dash(point: Vec3, listener: Vec3, facing: Vec3) {
+    this.sweep(sweeps.dash, point, listener, facing)
+    this.playTones(dashTones, point, listener, facing, 0.3, 60, 0.005)
   }
 
   private duckJet() { this.duckUntil = (this.context?.currentTime ?? 0) + 0.35 }
@@ -409,19 +541,12 @@ export class GameAudio {
       filter.type = 'lowpass'
       filter.Q.value = 0.8
       filter.frequency.value = 500
-      const rumble = context.createOscillator()
-      rumble.type = 'sawtooth'
-      rumble.frequency.value = 46
-      const rumbleGain = context.createGain()
-      rumbleGain.gain.value = 0.12
       const gain = context.createGain()
       gain.gain.value = 0.0001
       source.connect(filter).connect(gain)
-      rumble.connect(rumbleGain).connect(filter)
-      gain.connect(this.master!)
+      gain.connect(this.mix!)
       source.start()
-      rumble.start()
-      voice = this.jetVoice = { source, filter, rumble, gain }
+      voice = this.jetVoice = { source, filter, gain }
     }
     if (!voice) return
     if (on) {
@@ -439,13 +564,55 @@ export class GameAudio {
       const duck = at < this.duckUntil ? 0.45 : 1
       voice.gain.gain.setTargetAtTime(0.2 * sputter * duck, at, 0.03)
       voice.filter.frequency.setTargetAtTime((low ? 650 : 1000) + sputter * 250, at, 0.06)
-      voice.rumble.frequency.setTargetAtTime(low ? 38 : 46, at, 0.1)
     } else if (this.jetOn) {
       // Cutoff: a fast choke rather than a long fade.
       voice.filter.frequency.setTargetAtTime(300, at, 0.04)
       voice.gain.gain.setTargetAtTime(0.0001, at, 0.04)
     }
     this.jetOn = on
+  }
+
+  /**
+   * Per frame: wind rushing past the local pilot's ears, silent at run speed and full at flight speed.
+   * Deep and soft like a fast swing: slow uneven buffeting, a swell while speeding up, and only a
+   * little air on top at the very fastest.
+   */
+  motion(speed: number) {
+    const context = this.context
+    if (!context || context.state !== 'running') return
+    const at = context.currentTime
+    let voice = this.rushVoice
+    if (!voice) {
+      const source = context.createBufferSource()
+      source.buffer = brownNoise(context)
+      source.loop = true
+      const body = context.createBiquadFilter()
+      body.type = 'lowpass'
+      body.Q.value = 0.6
+      body.frequency.value = 200
+      const air = context.createBiquadFilter()
+      air.type = 'bandpass'
+      air.Q.value = 0.7
+      air.frequency.value = 700
+      const gain = context.createGain()
+      gain.gain.value = 0
+      const airGain = context.createGain()
+      airGain.gain.value = 0
+      source.connect(body).connect(gain)
+      source.connect(air).connect(airGain).connect(gain)
+      gain.connect(this.mix!)
+      source.start()
+      voice = this.rushVoice = { source, body, air, gain, airGain }
+    }
+    const amount = Math.max(0, Math.min(1, (speed - rush.from) / (rush.full - rush.from)))
+    const gaining = Math.max(0, Math.min(1, (speed - this.lastSpeed) * 2))
+    this.lastSpeed = speed
+    // Uneven buffeting from a few slow, unrelated waves.
+    const buffet = 1 + 0.22 * (Math.sin(at * 0.9) * 0.5 + Math.sin(at * 1.7 + 1.3) * 0.3 + Math.sin(at * 2.9 + 0.4) * 0.2)
+    voice.gain.gain.setTargetAtTime(rush.gain * amount * amount * buffet * (1 + gaining * 0.35), at, 0.18)
+    voice.body.frequency.setTargetAtTime(160 + amount * 420 * buffet, at, 0.2)
+    voice.air.frequency.setTargetAtTime(500 + amount * 500, at, 0.2)
+    voice.airGain.gain.setTargetAtTime(0.35 * amount * amount, at, 0.2)
   }
 
   /** Stops the jet loop outright, for death, reset and menus. */
@@ -455,9 +622,7 @@ export class GameAudio {
     this.jetOn = false
     if (!voice) return
     voice.source.stop()
-    voice.rumble.stop()
     voice.source.disconnect()
-    voice.rumble.disconnect()
     voice.filter.disconnect()
     voice.gain.disconnect()
   }
@@ -489,7 +654,7 @@ export class GameAudio {
         const gain = context.createGain()
         gain.gain.value = 0.0001
         const pan = context.createStereoPanner()
-        source.connect(filter).connect(gain).connect(pan).connect(this.master!)
+        source.connect(filter).connect(gain).connect(pan).connect(this.mix!)
         source.start(at, Math.random() * 1.5)
         source.onended = () => {
           source.disconnect()
@@ -530,11 +695,26 @@ export class GameAudio {
   progression(event: ProgressEvent, listener: Vec3, facing: Vec3) {
     switch (event.type) {
       case 'supplyArrival': this.play('supply', event.position, listener, facing, 0.5); break
-      case 'pickup':
-        if (event.kind === 'chip') this.playTones(chipTones, listener, listener, facing, 0.12, 65, 0.004)
-        else this.play('pickup', listener, listener, facing, 0.3)
+      case 'pickup': this.pickup(event.kind); break
+      case 'bounty': this.playTones(bountyTones, event.position, listener, facing, 0.4, 260, 0.12, 700); break
+    }
+  }
+
+  /** Things landing in the pilot's hands. Chips in quick succession climb slightly, never into a melody. */
+  private pickup(kind: LootContents['kind']) {
+    const context = this.context
+    if (!context || context.state !== 'running') return
+    const jitter = 0.97 + Math.random() * 0.06
+    switch (kind) {
+      case 'chip': {
+        const at = context.currentTime
+        const streak = this.chipStreak = { count: at - this.chipStreak.at < 0.6 ? this.chipStreak.count + 1 : 0, at }
+        this.layer('chip', here, 0.26, (1 + Math.min(streak.count, 6) * 0.02) * jitter)
         break
-      case 'bounty': this.playTones(bountyTones, event.position, listener, facing, 0.4, 260); break
+      }
+      case 'weapon': this.layer('weapon', here, 0.38, jitter); break
+      case 'ability': this.layer('ability', here, 0.26, jitter); break
+      default: this.layer('satchel', here, 0.3, (kind === 'credits' ? 1.15 : kind === 'armor' ? 0.9 : 1) * jitter)
     }
   }
 
@@ -542,43 +722,108 @@ export class GameAudio {
     const context = this.context
     if (!context || context.state !== 'running') return
     const { sound, pitch, priority } = explosionPresets[kind]
-    const offset = minus(point, listener)
-    const distance = length(offset)
+    const distance = length(minus(point, listener))
     const range = priority >= 5 ? 140 : 38 + sound * 54
-    if (distance >= range || this.blastVoices >= 8 + priority * 2) return
+    const placement = this.place(point, listener, facing, range, priority >= 5 ? 0.05 : 0.12)
+    if (!placement || this.blastVoices >= 8 + priority * 2) return
     const source = context.createBufferSource()
-    const gain = context.createGain()
-    const pan = context.createStereoPanner()
     source.buffer = this.blastSample ??= explosionSample(context)
     source.playbackRate.value = pitch * (0.93 + (seed % 257) / 256 * 0.14)
-    gain.gain.value = sound * (1 - distance / range) / (1 + distance * (priority >= 5 ? 0.05 : 0.12))
-    pan.pan.value = dot(unit(offset), vec(-facing.z, 0, facing.x)) * Math.min(0.95, distance * 0.15)
-    source.connect(gain).connect(pan).connect(this.master!)
+    // Blasts fill the space: they send more and keep more of their highs at range.
+    const level = sound * (1 - distance / range)
+    const blast = { ...placement, send: placement.send * 1.4, cutoff: Math.max(placement.cutoff, 1800) }
+    const { input, release } = this.route(blast, level, this.front)
+    source.connect(input)
     this.blastVoices++
     source.onended = () => {
       this.blastVoices--
       source.disconnect()
-      gain.disconnect()
-      pan.disconnect()
+      release()
     }
     source.start()
+    const felt = level * placement.gain
+    if (felt > 0.12) {
+      this.layer('thump', blast, Math.min(0.55, felt), pitch * 0.8, this.front)
+      this.duck(Math.max(0.4, 1 - felt), 0.1 + Math.min(0.2, felt * 0.3))
+    }
   }
 
   private play(cue: Cue, point: Vec3, listener: Vec3, facing: Vec3, volume: number, rate = 1) {
     const context = this.context
     const buffer = this.sounds.get(cue)
     if (!context || context.state !== 'running' || !buffer) return
-    const offset = minus(point, listener)
-    const distance = length(offset)
-    if (distance > 85) return
+    const placement = this.place(point, listener, facing, 85, 0.15)
+    if (!placement) return
     const source = context.createBufferSource()
-    const gain = context.createGain()
-    const pan = context.createStereoPanner()
     source.buffer = buffer
     source.playbackRate.value = rate
-    gain.gain.value = volume / (1 + distance * 0.15)
-    pan.pan.value = dot(unit(offset), vec(-facing.z, 0, facing.x)) * Math.min(0.95, distance * 0.15)
-    source.connect(gain).connect(pan).connect(this.master!)
+    const { input, release } = this.route(placement, volume)
+    source.connect(input)
+    source.onended = () => { source.disconnect(); release() }
     source.start()
+  }
+
+  /** A synthesized layer: rewards, sub thumps, distant reports. */
+  private layer(kind: RewardSample, placement: Placement, volume: number, rate = 1, bus = this.mix!, delay = 0) {
+    const context = this.context!
+    const source = context.createBufferSource()
+    source.buffer = this.rewards.get(kind)!
+    source.playbackRate.value = rate
+    const { input, release } = this.route(placement, volume, bus)
+    source.connect(input)
+    source.onended = () => { source.disconnect(); release() }
+    source.start(context.currentTime + delay)
+  }
+
+  /**
+   * Distance shapes a sound three ways: it gets quieter, loses its highs, and more of what's heard
+   * comes from the space rather than the source.
+   */
+  private place(point: Vec3, listener: Vec3, facing: Vec3, range: number, falloff: number): Placement | undefined {
+    const offset = minus(point, listener)
+    const distance = length(offset)
+    if (distance > range) return
+    return {
+      gain: 1 / (1 + distance * falloff),
+      pan: distance > 1e-3 ? dot(unit(offset), vec(-facing.z, 0, facing.x)) * Math.min(0.95, distance * 0.15) : 0,
+      cutoff: Math.max(650, 20000 * Math.exp(-distance / 38)),
+      send: 0.12 + 0.55 * Math.min(1, distance / 60),
+    }
+  }
+
+  /** Builds level → distance lowpass → pan → bus, with a post-pan send into the space. */
+  private route(placement: Placement, volume: number, bus = this.mix!, cutoff = 20000) {
+    const context = this.context!
+    const input = context.createGain()
+    input.gain.value = volume * placement.gain
+    const filter = context.createBiquadFilter()
+    filter.type = 'lowpass'
+    filter.frequency.value = Math.min(cutoff, placement.cutoff)
+    filter.Q.value = 0.5
+    const pan = context.createStereoPanner()
+    pan.pan.value = placement.pan
+    const send = context.createGain()
+    send.gain.value = placement.send
+    input.connect(filter).connect(pan).connect(bus)
+    pan.connect(send).connect(this.space!)
+    return {
+      input, release: () => {
+        input.disconnect()
+        filter.disconnect()
+        pan.disconnect()
+        send.disconnect()
+      },
+    }
+  }
+
+  /** Pulls the world down for a beat so a big moment lands. */
+  private duck(depth: number, hold: number) {
+    const context = this.context
+    if (!context || !this.mix) return
+    const at = context.currentTime
+    const gain = this.mix.gain
+    gain.cancelScheduledValues(at)
+    gain.setTargetAtTime(Math.min(depth, gain.value), at, 0.008)
+    gain.setTargetAtTime(1, at + hold, 0.18)
   }
 }

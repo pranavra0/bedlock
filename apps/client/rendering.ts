@@ -5,15 +5,15 @@ import { Ragdoll } from './character/ragdoll'
 import type { RagdollWorld } from './character/ragdoll-world'
 import {
   AnimationClip, AnimationMixer, Box3, BufferAttribute, BufferGeometry, CircleGeometry, Color, ConeGeometry, DataTexture, DoubleSide, Group,
-  DynamicDrawUsage, IcosahedronGeometry, InstancedMesh, LoopOnce, MathUtils, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Vector3,
+  IcosahedronGeometry, LoopOnce, MathUtils, Mesh, MeshBasicMaterial, Quaternion, Vector3,
   OctahedronGeometry, type AnimationAction, type Camera, type Object3D, type Scene, type SkinnedMesh,
 } from 'three'
 import { permanentWeapon, swordTuning, type PilotWeapon } from '../../packages/content/weapons/pilot'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import type { Vec3 } from '../../packages/shared/movement/math'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { CelMaterial } from './environment/materials'
+import { boostWake, SmokeWake } from './rocket-wake-view'
 import { animationClips, model, weaponLength, weaponModel } from './assets/models'
 import { ContactAnchor, ContactHold, impactFeedback, type ContactPose } from './impact-feedback'
 import { Outfit } from './character/outfit/outfit'
@@ -63,30 +63,6 @@ for (let i = 0; i < flameShape.attributes.position.count; i++) {
   flameColor.copy(flameBase).lerp(flameTip, -flameShape.attributes.position.getY(i)).toArray(flameColors, i * 3)
 }
 flameShape.setAttribute('color', new BufferAttribute(flameColors, 3))
-const smokeShape = new IcosahedronGeometry(1, 1)
-const smokeVertices = smokeShape.attributes.position
-for (let index = 0; index < smokeVertices.count; index++) {
-  const x = smokeVertices.getX(index)
-  const y = smokeVertices.getY(index)
-  const z = smokeVertices.getZ(index)
-  const distortion = 1 + Math.sin(x * 6 + y * 4) * 0.10 + Math.cos(z * 6 + y * 3) * 0.08
-  smokeVertices.setXYZ(index, x * distortion, y * distortion, z * distortion)
-}
-smokeVertices.needsUpdate = true
-smokeShape.computeBoundingSphere()
-const smokeOffsets = [
-  [0, 0, 0, 0.43], [0.33, 0.06, 0.12, 0.32], [-0.30, 0.12, -0.09, 0.33],
-  [0.14, 0.24, -0.18, 0.245], [-0.14, -0.02, 0.29, 0.263], [0.08, -0.13, -0.29, 0.237],
-  [0.45, 0.14, -0.27, 0.135], [0.40, 0.19, -0.36, 0.088],
-]
-const smokeLobes = smokeOffsets.map(([x, y, z, size]) => smokeShape.clone()
-  .scale(size * 1.27, size * 0.63, size).translate(x, y, z))
-const smokeCloud = mergeGeometries(smokeLobes)
-for (const lobe of smokeLobes) lobe.dispose()
-smokeShape.dispose()
-const smokeMaterial = new CelMaterial({ color: 0xffffff }, 0.28)
-const smokeFresh = new Color(0xe3d2bc)
-const smokeSettled = new Color(0x9caeae)
 const shadowFalloff = new Uint8Array(32 * 32 * 4)
 for (let index = 0; index < 32 * 32; index++) {
   const radius = Math.hypot((index % 32 - 15.5) / 15.5, (Math.floor(index / 32) - 15.5) / 15.5)
@@ -205,104 +181,31 @@ class BladeTrail {
   }
 }
 
-interface SmokeCloud {
-  position: Vector3
-  velocity: Vector3
-  spin: number
-  age: number
-  life: number
-  floorY: number
-  active: boolean
-}
-
+/** The jetpack's exhaust: the rocket's smoke wake in a thinner, wind-sheared style, laid while boosting or dashing. */
 class BoostCloudTrail {
-  private readonly clouds: SmokeCloud[] = Array.from({ length: 36 }, () => ({
-    position: new Vector3(), velocity: new Vector3(), spin: 0, age: 0, life: 1, floorY: -Infinity, active: false,
-  }))
-  private readonly mesh = new InstancedMesh(smokeCloud, smokeMaterial, this.clouds.length)
+  private readonly wake: SmokeWake
   private readonly backward = new Vector3()
-  private readonly stretch = new Vector3()
-  private readonly turn = new Quaternion()
-  private readonly transform = new Matrix4()
-  private readonly tint = new Color()
-  private untilNext = 0
-  private sequence = 0
+  private readonly direction = new Vector3()
 
   constructor(scene: Scene) {
-    this.mesh.frustumCulled = false
-    this.mesh.count = 0
-    this.mesh.instanceMatrix.setUsage(DynamicDrawUsage)
-    this.mesh.setColorAt(0, smokeFresh)
-    this.mesh.instanceColor!.setUsage(DynamicDrawUsage)
-    scene.add(this.mesh)
+    this.wake = new SmokeWake(scene, 'medium', boostWake)
   }
 
-  update(position: Vector3, boost: Vec3, boosting: boolean, elapsed: number, ground?: Vec3,
-    groundAt?: (position: Vec3) => Vec3 | undefined) {
+  update(position: Vector3, boost: Vec3, boosting: boolean, elapsed: number, ground?: Vec3) {
     if (boosting) {
-      this.untilNext -= elapsed
-      while (this.untilNext <= 0) {
-        this.emit(position, boost, ground)
-        this.untilNext += 0.09
-      }
-    } else this.untilNext = 0
-
-    let count = 0
-    for (const cloud of this.clouds) {
-      if (!cloud.active) continue
-      cloud.age += elapsed
-      const progress = Math.min(1, cloud.age / cloud.life)
-      if (progress >= 1) {
-        cloud.active = false
-        continue
-      }
-      cloud.position.addScaledVector(cloud.velocity, elapsed)
-      cloud.velocity.multiplyScalar(Math.exp(-elapsed * 2.3))
-      const floor = groundAt?.(cloud.position)
-      if (floor) cloud.floorY = floor.y
-      const grow = MathUtils.smoothstep(progress, 0, 0.22)
-      const dissipate = MathUtils.smoothstep(progress, .40, 1)
-      const spread = (.54 + grow * .67) * (1 - dissipate * .96)
-      const lift = spread * (.68 + grow * .32)
-      cloud.position.y = Math.max(cloud.position.y, cloud.floorY + lift * .28)
-      cloud.spin += elapsed * .65
-      this.transform.compose(cloud.position, this.turn.setFromAxisAngle(up, cloud.spin),
-        this.stretch.set(spread, lift, spread))
-      this.mesh.setMatrixAt(count, this.transform)
-      this.mesh.setColorAt(count, this.tint.copy(smokeFresh).lerp(smokeSettled, progress * .82))
-      count++
+      this.direction.set(boost.x, boost.y, boost.z)
+      if (this.direction.lengthSq() < 1e-6) this.direction.set(0, 1, 0)
+      this.direction.normalize()
+      this.backward.copy(position).addScaledVector(this.direction, -0.38)
+      this.wake.trace('boost', this.backward, this.direction, 0, ground?.y)
     }
-    this.mesh.count = count
-    if (count > 0) {
-      this.mesh.instanceMatrix.needsUpdate = true
-      this.mesh.instanceColor!.needsUpdate = true
-    }
+    this.wake.endFrame()
+    this.wake.update(elapsed)
   }
 
-  clear() {
-    this.untilNext = this.mesh.count = 0
-    for (const cloud of this.clouds) cloud.active = false
-  }
+  clear() { this.wake.clear() }
 
-  dispose() {
-    this.mesh.removeFromParent()
-    this.mesh.dispose()
-  }
-
-  private emit(position: Vector3, boost: Vec3, ground?: Vec3) {
-    const cloud = this.clouds.find(candidate => !candidate.active)
-    if (!cloud) return
-    this.backward.set(-boost.x, -boost.y, -boost.z).normalize()
-    cloud.position.copy(position).addScaledVector(this.backward, .38)
-    cloud.position.x += MathUtils.randFloat(-.16, .16)
-    cloud.position.z += MathUtils.randFloat(-.16, .16)
-    cloud.spin = this.sequence++ * 2.39996
-    cloud.age = 0
-    cloud.life = MathUtils.randFloat(.76, 1.33)
-    cloud.floorY = ground?.y ?? -Infinity
-    cloud.velocity.set(this.backward.x * .92, .24 + this.backward.y * .15, this.backward.z * .92)
-    cloud.active = true
-  }
+  dispose() { this.wake.dispose() }
 }
 
 /** Where a deployed or rebooting drone is, from the simulation. */
@@ -874,7 +777,7 @@ export class Runner {
       const width = dashing ? 0.052 * this.dashStrength : 0.043
       nozzle.scale.set(width, length, width)
     }
-    this.boostTrail?.update(this.body.position, thrust, boosting || dashing, elapsed, ground, groundAt)
+    this.boostTrail?.update(this.body.position, thrust, boosting || dashing, elapsed, ground)
 
     this.shadow.visible = Boolean(ground && position.y - ground.y < 3)
     if (ground && this.shadow.visible) {

@@ -14,7 +14,9 @@ Quaternius and Kenney assets use [CC0 1.0 Universal](https://creativecommons.org
 | `supply-dropship.glb` | **Sci-Fi Dropship** by tevy, v1 LOD1 (CC0 1.0). Bedlock baked matte slate, weathered metal and oxide colors into the vertices, removed the deployed landing gear and troop seating, and batched the airframe and lights using a rigid rig for the four engines and rear ramp. The client animates the rig, cargo and exhaust using the match's release timing. [Dropship source and license](https://tevy.dev/models/scifi-dropship) |
 | `chimney.glb`, `switchhouse.glb` | **chimney-large** and **building-h** from City Kit (Industrial) 2.0. Embedded the shared color atlas. Instanced beyond the yard as part of the basin and pump complex. [Kenney City Kit (Industrial)](https://kenney.nl/assets/city-kit-industrial) |
 | `public/textures/dodgeball.webp` | Original Bedlock dodgeball texture. Baked from the game's procedural red rubber, grooves, and lettering. |
-| `public/sfx/*.ogg` | Sci-Fi Sounds 1.0, renamed as listed below. [Kenney Sci-Fi Sounds](https://kenney.nl/assets/sci-fi-sounds) |
+| `public/sfx/rifle.ogg`, `smg.ogg`, `shotgun.ogg`, `precision.ogg`, `launcher.ogg` | Gunshots from The Free Firearm Sound Library (CC0), "Prepared SFX Library": `rifle` is the 1911 near shot (A_42P), `smg` the Carl Gustav M45 near shot (G_31P), `shotgun` the Benelli Nova near shot (O_21P), `precision` the Mosin Nagant near shot (M_21P), and `launcher` the Winchester Model 12 near shot (K_22P) slowed to 0.6× and lowpassed. Each is trimmed from its onset, summed to mono, EQed (chest boost, mud cut, bite), tanh-saturated, mixed with a synthesized pitch-dropping kick, compressed, faded short and limited. The client adds a distant report at range (`apps/client/reward-audio.ts`). [Library](https://opengameart.org/content/the-free-firearm-sound-library) |
+| `public/sfx/footstep*.ogg`, `land.ogg` | Fantozzi's Footsteps (Grass/Sand & Stone) (CC0): `footstep`, `footstep-2`, `footstep-3` and `footstep-4` are SandL1, SandR1, SandL2 and SandR3, trimmed, mono, peak-normalized. `land` layers SandL1 and SandR2, slowed to 0.78×. [Footsteps](https://opengameart.org/content/fantozzis-footsteps-grasssand-stone) |
+| Other `public/sfx/*.ogg` | Sci-Fi Sounds 1.0, renamed as listed below. [Kenney Sci-Fi Sounds](https://kenney.nl/assets/sci-fi-sounds) |
 
 Titan uses the shared pilot rig, outfit and katana at 6.4 units standing height. The former robot model and its animation path were removed.
 
@@ -22,11 +24,9 @@ The audio table uses source filenames without the `.ogg` extension.
 
 | Runtime cue | Original | Runtime cue | Original |
 | --- | --- | --- | --- |
-| rifle | laserSmall_001 | smg | laserRetro_001 |
-| shotgun | laserLarge_002 | precision | laserLarge_003 |
-| launcher | laserRetro_004 | reload | impactMetal_003 |
-| footstep | impactMetal_001 | land | impactMetal_004 |
-| boost | thrusterFire_001 | boost-loop | spaceEngineSmall_001 |
-| sword | thrusterFire_003 | impact | explosionCrunch_001 |
-| pickup | computerNoise_001 | supply | doorOpen_002 |
-| bounty | computerNoise_003 | selection | forceField_004 |
+| reload | impactMetal_003 | sword | thrusterFire_003 |
+| impact | explosionCrunch_001 | supply | doorOpen_002 |
+| pickup | computerNoise_001 | bounty | computerNoise_003 |
+| selection | forceField_004 | | |
+
+`pickup`, `bounty` and `selection` are no longer played: pickups, bounties and rewards are synthesized in `apps/client/reward-audio.ts` and `audio.ts`.
