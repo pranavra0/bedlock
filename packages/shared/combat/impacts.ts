@@ -17,8 +17,11 @@ export function detonate(world: CombatWorld, source: Entity, cause: ImpulseCause
   const { entities } = world
   stressTerrain(world, point, blast.terrainStress, radius)
   const owner = entities.get(source, operatorMotor)
+  const struck = direct && entities.get(direct.id, operatorMotor)
+  // A direct hit on a pilot in the air is an airshot: same damage, its own cue.
+  const airshot = Boolean(struck && !struck.movement.grounded && struck.role === 'pilot')
   if (owner) emitCombat(owner, { type: 'area', point, radius, authoritative: true, blast: blast.cue,
-    ...(normal && { normal }) })
+    ...(normal && { normal }), ...(direct && { direct: true }), ...(airshot && { airshot }) })
 
   const targets = blast.damage > 0 ? targetsIn(world, source) : []
   const selfTarget = entities.get(source, hurtbox)?.target
@@ -53,7 +56,8 @@ export function detonate(world: CombatWorld, source: Entity, cause: ImpulseCause
     if (fraction <= 0 || !wasDirect && !hasClearPath(world.terrain, point, center)) continue
     const direction = plus(unit(offset), vec(0, blast.lift ?? 0))
     const strong = fraction > (blast.strongThreshold ?? Infinity)
-    const push = scale(blast.normalizeImpulse ? unit(direction) : direction, impulse * (blast.impulseFalloff ? fraction : 1))
+    const scaleFor = (wasDirect ? blast.directImpulse ?? 1 : 1) * (id === source ? blast.selfImpulse ?? 1 : 1)
+    const push = scale(blast.normalizeImpulse ? unit(direction) : direction, impulse * scaleFor * (blast.impulseFalloff ? fraction : 1))
     const contribution = { vector: push, strong, cause }
     if (options) queueImpulse(world, id, contribution)
     else impulseBody(world, id, contribution)

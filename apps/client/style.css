@@ -296,6 +296,9 @@ kbd {
 .reticle { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; --spread: 8px; }
 .reticle > i, .reticle > b { position: absolute; background: #f7fafa; box-shadow: 0 0 2px #191d1e; }
 .reticle.titan > i { display: none; }
+.reticle.blocked > i { background: #ff9a6a; }
+.reticle.blocked::after { content: ''; position: absolute; left: -7px; top: 9px; width: 14px; height: 2px;
+  background: #ff9a6a; box-shadow: 0 0 2px #191d1e; transform: rotate(-35deg); }
 .reticle.titan > b { background: #ffca87; }
 .reticle > i:nth-child(1) { width: 1px; height: 5px; left: -.5px; bottom: var(--spread); }
 .reticle > i:nth-child(2) { width: 1px; height: 5px; left: -.5px; top: var(--spread); }

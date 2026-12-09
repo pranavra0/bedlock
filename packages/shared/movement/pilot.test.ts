@@ -41,13 +41,13 @@ it('runs at eight meters per second and jumps about two meters without dash or a
 
 it('drains on accepted ticks, waits before refueling, and rearms after release', () => {
   const controller = pilot(vec(0, 30, 22))
-  const { capacity, consumption, airRefuel, maxSpeed } = pilotMovement.rocket
+  const { capacity, consumption, airRefuel, maxSpeed, refuelDelay } = pilotMovement.rocket
   step(controller, Math.floor(capacity / (consumption / 60)), { boost: true })
   const reserve = controller.rocket.fuel
   expect(reserve).toBeLessThan(consumption / 60)
   expect(controller.rocket?.depleted).toBe(true)
   expect(length(controller.velocity)).toBeLessThanOrEqual(maxSpeed + 1e-6)
-  step(controller, 29, { boost: true })
+  step(controller, Math.round(refuelDelay * 60) - 1, { boost: true })
   expect(controller.rocket?.fuel).toBe(reserve)
   step(controller, 11, { boost: true })
   expect(controller.rocket?.boosting).toBe(false)

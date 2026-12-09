@@ -114,8 +114,10 @@ class BladeCharge {
     blade.add(this.root)
   }
 
-  update(time: number, progress: number) {
+  update(time: number, progress: number, committed = false) {
     this.root.visible = true
+    this.aura.material.color.setHex(committed ? 0xffe9c2 : 0xff8638)
+    this.aura.material.opacity = committed ? 0.55 : 0.36
     const width = 0.065 + 0.065 * progress + Math.sin(time * 48) * 0.012
     this.aura.scale.set(width * 1.8, 0.39 + 0.12 * progress, width * 1.3)
     this.aura.rotation.y = time * 11
@@ -145,6 +147,8 @@ interface Pose {
   plunging: boolean
   carried?: boolean
   thrown?: boolean
+  lunge?: PilotViewState['lunge']
+  guarding?: boolean
 }
 
 class BladeTrail {
@@ -371,6 +375,9 @@ export class Runner {
   private readonly contactAnchor = new ContactAnchor()
   private swingMotion: 'slash' | 'slashAlt' | 'heavy' = 'slash'
   private recoil = 0
+  private recoilPitch = 0
+  private commitFlash = 0
+  private committed = false
   private time = 0
   private droneOrbit = 0
   private dronePlaced = false
@@ -520,7 +527,11 @@ export class Runner {
 
   fire() {
     if (this.ragdoll) return
-    this.recoil = 0.13
+    // The gunbot kicks by weapon weight: the launcher and sniper shove it back, the shotgun bucks, the SMG ticks.
+    const kick = this.weapon === 'launcher' ? 0.34 : this.weapon === 'sniper' ? 0.3 : this.weapon === 'shotgun' ? 0.24
+      : this.weapon === 'smg' ? 0.08 : 0.13
+    this.recoil = kick
+    this.recoilPitch = kick * (this.weapon === 'launcher' || this.weapon === 'shotgun' ? 1.6 : 1)
     this.muzzleFlashFor = muzzleFlashSeconds
     this.muzzleFlash.rotation.z = Math.random() * Math.PI
     this.impactRecoil = this.weapon === 'launcher' || this.weapon === 'sniper' ? 0.12 : 0.046
@@ -686,7 +697,12 @@ export class Runner {
       this.ragdoll.update()
       return
     }
-    const { grounded, sliding, velocity, boost, plunging, height, wall, wallKick } = pose
+    const { grounded, sliding, velocity, boost, height, wall, wallKick } = pose
+    // A guided lunge borrows the dash-strike clip and faces its line of travel.
+    const lunging = alive && Boolean(pose.lunge)
+    const plunging = pose.plunging || lunging
+    if (lunging) yaw = Math.atan2(-pose.lunge!.direction.x, -pose.lunge!.direction.z)
+    const guardStance = alive && Boolean(pose.guarding) && !lunging
     const contact = this.contactHold.advance(elapsed)
     const contactLimit = contact.held
       ? contact.sample === 'heavy' ? 0.28
@@ -728,6 +744,11 @@ export class Runner {
       }
       const preparing = alive && !plunging && this.gestureFor === 0 ? windup : undefined
       const heavyCharge = preparing?.heavy && (giant || preparing.age >= swordTuning.heavyCue)
+      // The commit is a visible flare: the charge snaps hot the instant the strike can no longer be feinted.
+      const committed = Boolean(heavyCharge && !giant && preparing && preparing.age >= swordTuning.heavyCommit)
+      if (committed && !this.committed) this.commitFlash = 0.2
+      this.committed = committed
+      this.commitFlash = Math.max(0, this.commitFlash - elapsed)
       if (landed && this.verticalSpeed < -2.8) this.compression = Math.min(0.22, -this.verticalSpeed * 0.0075)
       this.verticalSpeed = velocity.y
       this.compression = MathUtils.damp(this.compression, 0, 13, poseElapsed)
@@ -751,6 +772,7 @@ export class Runner {
         : titan?.phase === 'pounce' ? velocity.y > 0 ? 'jump' : 'tuck'
         : this.gestureFor && this.gesture ? this.gesture
           : preparing ? heavyCharge ? 'heavy' : this.side ? 'slashAlt' : 'slash'
+            : guardStance ? 'slashAlt'
             : grounded ? sliding ? slideMotion : crouching ? 'crouch'
               : landed || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
               : pushingOff ? 'jump' : crouching || dashing || boosting && speed > 23 ? 'tuck' : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air')
@@ -790,7 +812,10 @@ export class Runner {
         const action = this.actions.get(motion)!
         action.paused = true
         if (contactMotion) action.time = sword.contact
-        else if (preparing) {
+        else if (guardStance && !preparing && !this.gestureFor) {
+          // Guard: the blade held across the body, partway into a backhand load.
+          action.time = sword.load * 0.55
+        } else if (preparing) {
           action.time = heavyCharge ? MathUtils.lerp(0.15, sword.load, MathUtils.smoothstep(chargeProgress, 0, 0.88))
             : sword.load * MathUtils.smoothstep(preparing.age, 0, preparing.duration ?? swordTuning.lightWindup)
         } else {
@@ -825,7 +850,8 @@ export class Runner {
       this.wallReach.apply(poseElapsed, Boolean(clinging), this.body.position, this.wallWorld, this.wallDistance, height, this.facing)
       this.blade.visible = giant || Boolean(sword) || motion === 'plunge'
       if (heavyCharge || titan && (titan.roar > 0 || titan.roarWindup || titan.energy >= 100)) {
-        this.bladeCharge.update(this.time, heavyCharge ? chargeProgress : titan?.roar ? 1 : 0.65)
+        this.bladeCharge.update(this.time, heavyCharge ? Math.min(1.6, chargeProgress + (committed ? 0.25 : 0) + this.commitFlash * 4)
+          : titan?.roar ? 1 : 0.65, committed)
       }
       else this.bladeCharge.root.visible = false
       this.sheath.visible = !this.blade.visible
@@ -932,8 +958,10 @@ export class Runner {
     this.drone.quaternion.copy(this.hipRotation)
     this.droneModel.position.y = 0.16 + Math.sin(this.time * 4.1) * 0.028
     this.droneModel.position.z = 0.2 + this.recoil * 0.25
-    this.recoil = MathUtils.damp(this.recoil, 0, 20, elapsed)
+    this.recoil = MathUtils.damp(this.recoil, 0, this.weapon === 'launcher' || this.weapon === 'sniper' ? 12 : 20, elapsed)
+    this.recoilPitch = MathUtils.damp(this.recoilPitch, 0, 14, elapsed)
     this.gun.position.z = this.recoil
+    this.droneModel.rotation.x = this.recoilPitch
   }
 
   private play(motion: Motion, snap: boolean) {

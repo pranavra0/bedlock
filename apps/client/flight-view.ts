@@ -1,7 +1,9 @@
 import {
+  BackSide,
   BoxGeometry,
   BufferGeometry,
   CanvasTexture,
+  CapsuleGeometry,
   ConeGeometry,
   CylinderGeometry,
   Group,
@@ -27,13 +29,20 @@ import type { BotReport, Loot, SupplyDelivery, SupplyState } from '../../package
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import { DropshipView, supplyCapsuleModel } from './dropship-view'
 import { cutoutMaterial, symbolShapes, weaponShapes } from './silhouettes'
+import { RocketWake } from './rocket-wake-view'
+import { palette, type Quality } from './environment/palette'
 
 const ring = new RingGeometry(0.48, 0.51, 32)
 ring.rotateX(-Math.PI / 2)
 const healthRail = new PlaneGeometry(0.88, 0.043)
-const rocketShape = new ConeGeometry(0.10, 0.38, 7)
-const exhaustShape = new ConeGeometry(0.12, 0.68, 7)
-const rocketShell = new MeshBasicMaterial({ color: 0xffdfb0 })
+// A compact white-hot rocket with an ink edge, a short tapered exhaust and thin speed streaks.
+const rocketShape = new CapsuleGeometry(0.12, 0.42, 3, 8)
+const exhaustShape = new ConeGeometry(0.15, 0.62, 8)
+const streakShape = new BoxGeometry(0.022, 1.9, 0.022)
+const rocketShell = new MeshBasicMaterial({ color: palette.rocketCore, toneMapped: false })
+const rocketInk = new MeshBasicMaterial({ color: palette.rocketInk, side: BackSide })
+const streakMaterial = new MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, depthWrite: false, toneMapped: false })
+const streakOffsets = [0, 2.1, 4.2].map(angle => new Vector3(Math.cos(angle) * 0.24, -1.15, Math.sin(angle) * 0.24))
 // Bolts are thin hot tracers stretched along their flight.
 const boltShape = new CylinderGeometry(0.035, 0.035, 0.9, 5)
 const boltShell = new MeshBasicMaterial({ color: 0xbff4ff, toneMapped: false })
@@ -46,7 +55,7 @@ const muzzleMerge = 14
 
 /** Where an actor's gun is drawn, and the scale it is drawn at. */
 export type MuzzleOf = (actor: string) => { point: Vec3; scale: number } | undefined
-const rocketTrail = new MeshBasicMaterial({ color: 0xff8149, transparent: true, opacity: 0.64, depthWrite: false })
+const rocketTrail = new MeshBasicMaterial({ color: palette.rocketExhaust, transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false })
 const chip = new OctahedronGeometry(0.20)
 const cutoutPlane = new PlaneGeometry(1, 1)
 const supplyShape = new BoxGeometry(0.24, 0.24, 0.24)
@@ -128,7 +137,11 @@ export class FlightView {
   private readonly loot = new Map<number, { root: Group; model: Group }>()
   private readonly capsules = new Map<string, { root: Group; shell: Group; marker: Group; health: Mesh }>()
   private readonly ships = new Map<string, DropshipView>()
-  private readonly projectiles: { root: Group; body: Mesh; exhaust: Mesh }[] = []
+  private readonly projectiles: { root: Group; body: Mesh; ink: Mesh; exhaust: Mesh; streaks: Mesh[] }[] = []
+  private readonly wake: RocketWake
+  private time = 0
+  /** Called where a rocket was just batted, with its new heading. */
+  onDeflect?: (point: Vec3, direction: Vec3) => void
   private readonly launches = new Map<string, { offset: Vector3; scale: number; from: number }>()
   private readonly seen = new Set<string>()
   private readonly up = new Vector3(0, 1, 0)
@@ -136,7 +149,8 @@ export class FlightView {
   private readonly route = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0xe5c58b }))
   private lastRoutes?: readonly BotReport[]
 
-  constructor(private readonly scene: Scene) {
+  constructor(private readonly scene: Scene, tier: Quality = 'high') {
+    this.wake = new RocketWake(scene, tier)
     scene.add(this.route)
     this.route.visible = false
   }
@@ -249,25 +263,34 @@ export class FlightView {
       item.health.position.x = -0.44 * (1 - fraction)
     }
 
+    this.time += elapsed
     let count = 0
     const draw = (projectile: ProjectileFlight, actor: string) => {
       let item = this.projectiles[count]
       if (!item) {
         const root = new Group()
         const body = new Mesh(rocketShape, rocketShell)
+        const ink = new Mesh(rocketShape, rocketInk)
+        ink.scale.setScalar(1.3)
         const exhaust = new Mesh(exhaustShape, rocketTrail)
         exhaust.rotation.x = Math.PI
-        exhaust.position.y = -0.38
-        root.add(body, exhaust)
+        exhaust.position.y = -0.56
+        const streaks = streakOffsets.map(offset => {
+          const streak = new Mesh(streakShape, streakMaterial)
+          streak.position.copy(offset)
+          return streak
+        })
+        root.add(body, ink, exhaust, ...streaks)
         this.scene.add(root)
-        item = { root, body, exhaust }
+        item = { root, body, ink, exhaust, streaks }
         this.projectiles.push(item)
       }
-      const { root, body, exhaust } = item
+      const { root, body, ink, exhaust, streaks } = item
       const bolt = projectile.model === 'bolt'
       body.geometry = bolt ? boltShape : rocketShape
       body.material = bolt ? boltShell : rocketShell
-      exhaust.visible = !bolt
+      exhaust.visible = ink.visible = !bolt
+      for (const streak of streaks) streak.visible = !bolt
       root.visible = true
       this.seen.add(projectile.id)
       let launch = this.launches.get(projectile.id)
@@ -282,13 +305,27 @@ export class FlightView {
       root.position.copy(projectile.position).addScaledVector(launch.offset, 1 - merged)
       root.scale.setScalar(MathUtils.lerp(launch.scale, 1, merged))
       root.quaternion.setFromUnitVectors(this.up, this.direction.copy(projectile.direction))
+      if (!bolt) {
+        // The exhaust flickers short and hot; the streaks stretch in with the merge so they never lead the rocket.
+        const flicker = 0.8 + Math.sin(this.time * 61 + count) * 0.12 + Math.sin(this.time * 97) * 0.08
+        exhaust.scale.set(flicker, flicker * 1.1, flicker)
+        for (const [index, streak] of streaks.entries()) streak.scale.y = merged * (0.75 + 0.25 * Math.sin(this.time * 40 + index * 2))
+        if (this.wake.trace(projectile.id, root.position, projectile.direction, projectile.reflections ?? 0)) {
+          this.onDeflect?.(root.position.clone(), projectile.direction)
+        }
+      }
       count++
     }
     this.seen.clear()
     for (const actor of actors) {
       for (const rocket of actor.rockets) draw(rocket, actor.id)
     }
+    this.wake.endFrame()
+    this.wake.update(elapsed)
     for (const id of this.launches.keys()) if (!this.seen.has(id)) this.launches.delete(id)
     for (let index = count; index < this.projectiles.length; index++) this.projectiles[index].root.visible = false
   }
+
+  /** Clears smoke wakes on a match reset or arena switch. */
+  clearWake() { this.wake.clear() }
 }

@@ -67,20 +67,22 @@ export function spawnFlight(world: CombatWorld, id: Entity, position: Vec3, dire
   return id
 }
 
-export function deflectFlight(world: CombatWorld, id: Entity, source: Entity, direction: Vec3) {
+/** Bats a flight toward `direction` from `at` (its current position by default). Credit moves to the batter. */
+export function deflectFlight(world: CombatWorld, id: Entity, source: Entity, direction: Vec3, at?: Vec3) {
   const { entities } = world
   const state = entities.get(id, flight)
   const owner = entities.get(id, ownership)
   const pose = entities.get(id, transform)
   const speed = entities.get(id, motion)
   if (!state || !owner || !pose || !speed || (state.reflections ?? 0) >= swordDeflection.flightLimit) return false
+  if (at) pose.position = at
   state.discontinuity = { index: (state.discontinuity?.index ?? 0) + 1, point: pose.position, distance: state.distance }
   const contacts = entities.get(id, flightContacts)
   if (contacts) contacts.struck = []
   owner.credit = source
   state.reflections = (state.reflections ?? 0) + 1
   state.direction = direction
-  const burst = Math.min(swordDeflection.maximumSpeed, Math.max(swordDeflection.minimumSpeed, length(speed.velocity)))
+  const burst = Math.min(swordDeflection.maximumSpeed, Math.max(swordDeflection.minimumSpeed, length(speed.velocity) * swordDeflection.boost))
   speed.velocity = scale(direction, burst)
   return true
 }

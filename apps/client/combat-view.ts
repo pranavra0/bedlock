@@ -293,6 +293,20 @@ export class CombatView {
       case 'launch':
         this.pulse().line(event.point, plus(event.point, scale(event.direction, 1.75)), 0xf0ba83, 0.11, 0.19)
         break
+      case 'telegraph': {
+        // Sword reads, at chest height: commit snaps a hot star, a feint breaks into a cool scatter,
+        // a guard rings a pale halo and a whiff collapses into a small gray puff.
+        const chest = plus(event.from, vec(0, 1.25))
+        if (event.attack === 'commit') this.pulse().hitStar(chest, 0xfff0c8, 1.25, 0.16)
+        else if (event.attack === 'feint') this.pulse().wave(chest, 1.4, 0x9fdcff, 0.22)
+        else if (event.attack === 'guard') this.pulse().wave(chest, 0.9, 0xeef8ff, 0.3)
+        else if (event.attack === 'whiff') this.pulse().flash(chest, 0xa9a9b4, 0.22, 0.2)
+        break
+      }
+      case 'lunge':
+        this.pulse().line(plus(event.from, vec(0, 0.9)), plus(event.from, plus(vec(0, 0.9), scale(event.direction, -1.6))),
+          0xffd6a0, 0.09, 0.16)
+        break
       case 'area':
         if (!event.authoritative) this.pulse().wave(event.point, event.radius, 0xe5cfa9, 1.14)
         break

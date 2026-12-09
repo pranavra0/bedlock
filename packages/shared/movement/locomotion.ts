@@ -48,7 +48,7 @@ export interface MovementBurst {
 
 export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?: Vec3, thrustScale = 1, steering = 1, externalImpulse?: Vec3,
   options?: { airJump?: { lift: number; push: number }; acceleration?: number; plungeAffected?: boolean;
-    boostBlocked?: boolean; burst?: MovementBurst }) {
+    boostBlocked?: boolean; burst?: MovementBurst; lateral?: number }) {
   input = validatedInput(input)
   const tuning = motor.tuning.rocket
   const rocket = motor.rocket
@@ -96,21 +96,37 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
   const ridingRamp = motor.grounded && hasWish && tangent.y > 0.08 && pitch < 0.45
   if (rocket.boosting) {
     rocket.depleted = !canSpendFuel(motor, fuelPerTick)
-    if (!motor.grounded) steerBoostInAir(motor, flat(steer), tuning.airTurnRate * thrustScale)
-    const lift = hasWish ? 0.46 : 0.78
-    const climb = tuning.aimedFlight
-      ? Math.max(motor.grounded ? 0.39 : -0.95, 0.31 + pitch * 1.05)
-      : Math.max(0.36, lift + pitch * 0.62)
-    const direction = ridingRamp ? tangent : unit(plus(steer, vec(0, climb)))
-    const horizontal = flat(direction)
-    const along = dot(flat(motor.velocity), unit(horizontal))
-    const driveSpeed = ridingRamp && tuning.aimedFlight ? 24 : tuning.softSpeed
-    const drive = Math.max(0, Math.min(1, (driveSpeed - along) / 5))
-    const diveDrive = tuning.aimedFlight && direction.y < 0 ? Math.min(1.38, drive + -direction.y * 0.55) : drive
-    const ceiling = tuning.aimedFlight && direction.y > 0 ? Math.max(0, 1 - Math.max(0, motor.position.y - 49) / 24) : 1
-    const thrust = scale(plus(scale(horizontal, diveDrive), vec(0, direction.y * (ridingRamp ? diveDrive : ceiling))),
-      (ridingRamp ? tuning.rampAcceleration : tuning.acceleration) * TICK * thrustScale)
-    const applied = ridingRamp ? reject(thrust, motor.surfaceNormal) : thrust
+    const lateral = options?.lateral ?? 1
+    const planar = flat(motor.velocity)
+    const planarSpeed = length(planar)
+    // 0 in slow, precise flight; 1 at cruising speed, where the trajectory carries and turns take time.
+    const fast = smoothstep(8, tuning.softSpeed + 6, planarSpeed)
+    if (!motor.grounded && hasWish) {
+      steerBoostInAir(motor, flat(steer), (tuning.airTurnRate + (tuning.fastTurnRate - tuning.airTurnRate) * fast) * thrustScale * lateral)
+    }
+    let applied: Vec3
+    if (!hasWish && !ridingRamp && tuning.aimedFlight) {
+      // Boost with no direction hovers: pitch sets the climb, and drag bleeds horizontal speed.
+      const climb = tuning.hoverClimb * Math.max(-1, Math.min(1, 0.2 + pitch * 1.2))
+      const needed = (climb - motor.velocity.y) / TICK + (motor.grounded ? 0 : motor.tuning.gravity)
+      const vertical = Math.max(0, Math.min(tuning.acceleration * thrustScale, needed)) * TICK
+      const drag = planarSpeed > 1e-6 ? scale(planar, -Math.min(planarSpeed, tuning.hoverDrag * thrustScale * TICK) / planarSpeed) : vec()
+      applied = plus(drag, vec(0, vertical))
+    } else {
+      const climb = tuning.aimedFlight
+        ? Math.max(motor.grounded ? 0.39 : -0.95, 0.31 + pitch * 1.05)
+        : Math.max(0.36, (hasWish ? 0.46 : 0.78) + pitch * 0.62)
+      const direction = ridingRamp ? tangent : unit(plus(steer, vec(0, climb)))
+      const horizontal = flat(direction)
+      const along = dot(flat(motor.velocity), unit(horizontal))
+      const driveSpeed = ridingRamp && tuning.aimedFlight ? 24 : tuning.softSpeed
+      const drive = Math.max(0, Math.min(1, (driveSpeed - along) / 5))
+      const diveDrive = tuning.aimedFlight && direction.y < 0 ? Math.min(1.38, drive + -direction.y * 0.55) : drive
+      const ceiling = tuning.aimedFlight && direction.y > 0 ? Math.max(0, 1 - Math.max(0, motor.position.y - 49) / 24) : 1
+      const thrust = scale(plus(scale(horizontal, diveDrive), vec(0, direction.y * (ridingRamp ? diveDrive : ceiling))),
+        (ridingRamp ? tuning.rampAcceleration : tuning.acceleration) * TICK * thrustScale)
+      applied = ridingRamp ? reject(thrust, motor.surfaceNormal) : shapeThrust(thrust, planar, planarSpeed, fast, lateral, tuning)
+    }
     rocket.direction = unit(applied)
     motor.velocity = plus(motor.velocity, applied)
     if (motor.grounded && !ridingRamp && motor.velocity.y > 0.08) {
@@ -161,6 +177,26 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
   return diving && motor.plunged ? motor.plungeImpactSpeed : landingSpeed
 }
 
+const smoothstep = (from: number, to: number, value: number) => {
+  const t = Math.max(0, Math.min(1, (value - from) / (to - from)))
+  return t * t * (3 - 2 * t)
+}
+
+/**
+ * Splits horizontal thrust against the current heading. Thrust against the velocity brakes harder;
+ * sideways thrust loses authority at speed so a fast pilot commits to a trajectory.
+ */
+function shapeThrust(thrust: Vec3, planar: Vec3, speed: number, fast: number, lateral: number, tuning: MovementMotor['tuning']['rocket']) {
+  if (speed < 1) return thrust
+  const heading = scale(planar, 1 / speed)
+  const horizontal = flat(thrust)
+  const along = dot(horizontal, heading)
+  const across = minus(horizontal, scale(heading, along))
+  const forward = along < 0 ? Math.max(along * tuning.brake, -speed) : along
+  const side = (1 + (tuning.fastLateral - 1) * fast) * lateral
+  return plus(plus(scale(heading, forward), scale(across, side)), vec(0, thrust.y))
+}
+
 function capSpeed(motor: MovementMotor, cap: number) {
   const speed = length(motor.velocity)
   if (speed > cap) motor.velocity = scale(motor.velocity, cap / speed)
@@ -173,6 +209,8 @@ function steerBoostInAir(motor: MovementMotor, direction: Vec3, turnRate: number
   if (speed < 1e-6 || length(target) < 1e-6) return
 
   const current = scale(horizontal, 1 / speed)
+  // Input against the velocity brakes instead of swinging the heading around.
+  if (dot(current, target) < -0.5) return
   const angle = Math.atan2(current.z * target.x - current.x * target.z, dot(current, target))
   const turn = Math.max(-turnRate * TICK, Math.min(turnRate * TICK, angle))
   const cosine = Math.cos(turn)

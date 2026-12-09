@@ -29,6 +29,8 @@ export interface PilotViewState {
   wallKick?: Vec3
   aim: AimInput
   meleeWindup?: { from: number; heavy: boolean }
+  /** A sword lunge on its way: its line, and whether it is still igniting in place. */
+  lunge?: { direction: Vec3; igniting: boolean }
   boost: Vec3
   plunging: boolean
   health: number
@@ -122,15 +124,17 @@ export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'a
     ? { from: slash.start - ticks(strike.profile.windup), heavy: true }
     : isDead(arena.vitals) || arena.role !== 'pilot' ? undefined
     : chargingMelee(arena) ? { from: arena.swordControl.meleeSince, heavy: true }
-      : swing && arena.world.tick < swing.start ? { from: swing.start - ticks(swordTuning.lightWindup), heavy: false }
+      : swing && !swing.lunge && arena.world.tick < swing.start ? { from: swing.start - ticks(swordTuning.lightWindup), heavy: false }
         : undefined
+  const lunge = swing?.lunge && tick < swing.start && arena.role === 'pilot'
+    ? { direction: swing.lunge.direction, igniting: tick < swing.lunge.travelFrom } : undefined
   return {
     ...(arena.role === 'mech' && { standingHeight: arena.movement.tuning.standingHeight, titan }),
     id: arena.id, position: arena.movement.position, velocity: arena.movement.velocity,
     height: arena.movement.height, grounded: arena.movement.grounded,
     ...(arena.movement.sliding && { sliding: true }),
     ...wallView(arena),
-    aim: arena.look.aim, meleeWindup,
+    aim: arena.look.aim, meleeWindup, ...(lunge && { lunge }),
     boost: arena.movement.rocket.direction, plunging: arena.movement.rocket.plunge > 0,
     health: arena.vitals.value, maxHealth: arena.vitals.max, revision: arena.life.revision,
     weapon: activeWeapon(arena), role: arena.role,

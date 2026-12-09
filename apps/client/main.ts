@@ -41,6 +41,7 @@ import { ExplosionView } from './explosion-view'
 import { arenaScenes } from './environment/arenas'
 import { reviewView } from './environment/lookdev'
 import { makeStage } from './environment/stage'
+import { palette } from './environment/palette'
 import { FlightView } from './flight-view'
 import { Input } from './input'
 import { PounceArcs } from './pounce-arc'
@@ -105,7 +106,7 @@ async function start() {
   const opponents = new OpponentViews(scene, ragdollWorld, id => connection?.appearanceOf(id) ?? appearanceForId(id))
   const effects = new CombatView(scene, arena, ragdollWorld)
   const hud = new Hud(arena)
-  const field = new FlightView(scene)
+  const field = new FlightView(scene, stage.tier)
   const audio = new GameAudio()
   const camera = new FollowCamera()
   const menuCamera = createMenuCamera()
@@ -141,6 +142,8 @@ async function start() {
     audio.explosion(kind, point, spectating?.position ?? arena.movement.position,
       spectating ? facingOf(spectating.aim.yaw) : input.facing(), seed)
   })
+  // A batted rocket flashes in the batter's cool color where its wake kinks.
+  field.onDeflect = point => explosions.flash(point, palette.deflected, 2.4, 7)
   const abilityView = new AbilityView(scene, dodgeball.mesh, stage.tier,
     (point, tint, energy, radius) => explosions.flash(point, tint, energy, radius))
   renderer.initTexture(dodgeball.texture)
@@ -435,6 +438,11 @@ async function start() {
     const feel = input.locked && !spectating && !reducedMotion.matches
     if (own && feel && phase !== 'confirmed' && event.type === 'action' && event.action === 'pounce' && event.phase === 'active') camera.pounce()
     // A Titan landing or Roar shakes the camera of anyone close enough to feel it, the Titan included.
+    // A rocket that meets an airborne pilot directly gets its own bright pop and chime for the shooter.
+    if (event.type === 'area' && event.airshot && own) {
+      explosions.flash(event.point, 0xffffff, 3.2, 9)
+      audio.airshot()
+    }
     if (feel && event.type === 'area' && (event.blast === 'cataclysm' || event.blast === 'overdrive')) {
       const distance = length(minus(event.point, arena.movement.position))
       const reach = event.radius * 2.5
@@ -513,6 +521,8 @@ async function start() {
     effects.setArena(next, next === range)
     abilityView.clear()
     explosions.clear()
+    field.clearWake()
+    audio.stopJet()
     fractures?.clearCues()
     hud.setArena(next, Boolean(connection))
     showDeathStatus(arena, false)
@@ -614,6 +624,8 @@ async function start() {
       camera.clearImpact()
       abilityView.clear()
       explosions.clear()
+    field.clearWake()
+    audio.stopJet()
       fractures?.clearCues()
       field.update([], [], [], 0, 0, camera.view.quaternion)
       field.deliveries([], 0, 0, 0)
@@ -769,6 +781,8 @@ async function start() {
     skipElapsed = true
     abilityView.clear()
     explosions.clear()
+    field.clearWake()
+    audio.stopJet()
     for (const { event, tick, owner, revision } of rangeWorld.events.splice(0)) handleEvent(event, performance.now(), undefined, owner, tick, revision)
     hud.update()
   }
@@ -1045,6 +1059,16 @@ async function start() {
       review || connection?.isSolo && !simulate ? 0 : elapsed * (connection?.speed ?? 1), elapsed)
     field.update(fieldState?.pickups ?? [], fieldState?.supplies ?? [], [local, ...remote], now, elapsed, camera.view.quaternion,
       id => id === arena.id ? ownView.shotOrigin(new Vector3()) : opponents.shotOrigin(id, new Vector3()))
+    if (engaged && !review) {
+      const rocket = arena.movement.rocket
+      audio.jet({ boosting: rocket.boosting && !spectating, fuel: rocket.fuel / arena.movement.tuning.rocket.capacity,
+        alive: !dead })
+      audio.rocketLoops([local, ...remote].flatMap(actor => actor.rockets.filter(flight => flight.model !== 'bolt')),
+        camera.view.position, input.facing())
+    } else {
+      audio.stopJet()
+      audio.rocketLoops([], camera.view.position, input.facing())
+    }
     const debugVisible = Boolean(connection?.isSolo && debug.checked && input.locked)
     element('bot-debug').hidden = !debugVisible
     field.routes(debugVisible && showRoutes ? state?.bots : undefined)

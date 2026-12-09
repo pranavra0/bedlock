@@ -1,29 +1,48 @@
 import { warnedSpan } from '../combat/fracture'
 import { aimPose, facingOf } from '../combat/aim'
 import { isDead, ticks } from '../combat/rules'
-import { activeWeapon, chargingMelee, currentWeapon, showingHeavyWindup } from '../combat/weapons'
-import { parryTuning } from '../../content/combat/pilot'
+import { activeWeapon, chargingMelee, currentWeapon } from '../combat/weapons'
+import { heavyPhase } from '../combat/action-policy'
 import { groundPosition, hasClearPath } from '../physics/stage'
-import { recovering } from '../combat/reaction'
+import { recovering, staggered } from '../combat/reaction'
 import type { ArenaInput } from '../combat/combat-input'
 import type { Pilot } from '../combat/combatant'
 import { arenaMap } from '../combat/world'
 import type { NavigationNode } from '../../content/maps/navigation'
-import { pilotWeapons, swordTuning } from '../../content/weapons/pilot'
+import { pilotWeapons, swordTuning, swordVolume } from '../../content/weapons/pilot'
 import { pilotAbilities } from '../../content/abilities/pilot'
 import { unlimitedReserve } from '../combat/pilot'
 import type { Armor } from '../combat/armor'
 import { droneOf } from '../combat/drone'
 import type { BotDifficulty, BotMeleeStyle, BotReport, Loot, SupplyState } from './ffa'
 import { flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
+import { TICK } from '../movement/tuning'
 import { seededRandom } from './random'
 import { findRoute, type RouteStep } from './navigation'
 
+/**
+ * Difficulty changes how well a bot tracks, how fast it reads and how often it commits, never what it knows.
+ * `track` is the fastest aim turn in rad/s; `drift` is a slow wandering aim error; `lead` is how much of a target's
+ * motion it leads. Parries are decided `parryDelay` ticks (a range) after the bot sees a heavy or lunge cue.
+ */
 const profiles = {
-  Easy: { error: 0.052, reaction: 27, burst: 21, dodge: 0.25, fuel: 24 },
-  Normal: { error: 0.024, reaction: 15, burst: 32, dodge: 0.45, fuel: 13 },
-  Hard: { error: 0.009, reaction: 9, burst: 48, dodge: 0.65, fuel: 8 },
+  Easy: { error: 0.05, drift: 0.04, track: 2.4, lead: 0.4, reaction: 27, burst: 21, dodge: 0.25, fuel: 24,
+    parry: 0.3, parryDelay: [14, 30], aggression: 0.6 },
+  Normal: { error: 0.022, drift: 0.022, track: 4.5, lead: 0.7, reaction: 15, burst: 32, dodge: 0.45, fuel: 13,
+    parry: 0.5, parryDelay: [10, 22], aggression: 1 },
+  Hard: { error: 0.009, drift: 0.011, track: 8, lead: 0.92, reaction: 10, burst: 48, dodge: 0.65, fuel: 8,
+    parry: 0.68, parryDelay: [7, 17], aggression: 1.3 },
 }
+
+/** Fighting tendencies. `ideal` is the preferred range, `melee` scales how often the bot reaches for the blade. */
+const styles = {
+  duelist: { ideal: 3.2, melee: 1, heavy: 0.5, altitude: 0, pursue: 34 },
+  skirmisher: { ideal: 19, melee: 0.3, heavy: 0.15, altitude: 0, pursue: 22 },
+  aerial: { ideal: 9, melee: 0.7, heavy: 0.35, altitude: 4.5, pursue: 30 },
+  rocketeer: { ideal: 13, melee: 0.3, heavy: 0.2, altitude: 1.5, pursue: 26 },
+}
+export type BotStyle = keyof typeof styles
+const styleOrder: BotStyle[] = ['duelist', 'skirmisher', 'aerial', 'rocketeer']
 
 const range = (a: Vec3, b: Vec3) => length(minus(a, b))
 const torso = (position: Vec3, height: number) => plus(position, vec(0, height * 0.79))
@@ -35,6 +54,7 @@ export interface BotBrain {
   readonly random: () => number
   readonly skill: typeof profiles[BotDifficulty]
   readonly meleeStyle: BotMeleeStyle
+  readonly style: BotStyle
   readonly contacts: Map<string, Contact>
   route: RouteStep[]
   target?: Contact
@@ -55,7 +75,10 @@ export interface BotBrain {
   recoveries: number
   heavyUntil: number
   parryAt: number
-  seenWindup?: { id: string; at: number; tried: boolean }
+  /** A heavy or lunge seen on an opponent, and when the bot will act on it. */
+  seenWindup?: { id: string; at: number; tried: boolean; delay: number; parry: boolean }
+  /** The aim the bot has actually turned to; it chases the desired aim at a bounded rate. */
+  aim?: { yaw: number; pitch: number }
   /** When the bot last sent its drone out. */
   deployedAt: number
   intent: string
@@ -63,8 +86,9 @@ export interface BotBrain {
 
 export function createBot(seat: number, seed: number, difficulty: BotDifficulty, meleeStyle: BotMeleeStyle = 'mixed'): BotBrain {
   const random = seededRandom(seed ^ Math.imul(seat + 1, 0x4e5b361d))
+  const style: BotStyle = meleeStyle === 'off' ? 'skirmisher' : styleOrder[seat % styleOrder.length]
   return {
-    seat, random, skill: profiles[difficulty], meleeStyle, contacts: new Map(),
+    seat, random, skill: profiles[difficulty], meleeStyle, style, contacts: new Map(),
     route: [], side: 1, aimError: 0, pitchError: 0, boostUntil: 0,
     plannedAt: 0, revision: -1, recoveries: 0, heavyUntil: 0, parryAt: 0, deployedAt: 0, intent: 'Patrol',
   }
@@ -89,7 +113,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     bot.boostHeld = false
     bot.lastPosition = undefined
     bot.heavyUntil = bot.parryAt = 0
-    bot.seenWindup = undefined
+    bot.seenWindup = bot.aim = undefined
     bot.revision = arena.life.revision
   }
   const map = arenaMap(arena.world)
@@ -109,13 +133,18 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   const step = bot.route[0]
   const target = bot.target
   const distance = target ? range(at, target.point) : Infinity
+  const style = styles[bot.style]
   let wish = unit(flat(minus(step?.position ?? bot.goal ?? at, at)))
   const canFight = target?.visible && distance < 49
-  if (canFight && (bot.intent === 'Pursue' && distance < 22 || bot.intent === 'Disengage')) {
+  const enemy = canFight ? rivals.find(arena => arena.id === target.id) : undefined
+  const weapon = activeWeapon(arena)
+  const ideal = weapon === 'shotgun' ? Math.min(style.ideal, 7) : weapon === 'launcher' ? Math.max(style.ideal, 10) : style.ideal
+  if (canFight && (bot.intent === 'Pursue' && distance < style.pursue || bot.intent === 'Disengage')) {
     const forward = unit(flat(minus(target.point, at)))
     const side = vec(-forward.z * bot.side, 0, forward.x * bot.side)
-    const ideal = activeWeapon(arena) === 'shotgun' ? 8 : 19
-    wish = unit(plus(side, scale(forward, bot.intent === 'Disengage' ? -1.4 : (distance - ideal) / 11)))
+    // Close fighters strafe less and press in; ranged ones circle.
+    const circle = ideal < 6 ? 0.45 : 1
+    wish = unit(plus(scale(side, circle), scale(forward, bot.intent === 'Disengage' ? -1.4 : (distance - ideal) / (ideal < 6 ? 3 : 11))))
     if (!hasClearPath(arena.world.terrain, origin, plus(origin, scale(wish, 2.2)))) wish = scale(side, -1)
   }
   if (!map.contains(plus(at, scale(wish, 4)))) wish = unit(scale(flat(at), -1))
@@ -124,55 +153,120 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   const capsuleCenter = capsule && plus(capsule.position, vec(0, 0.66))
   const shootSupply = capsuleCenter && range(at, capsuleCenter) < 33 && hasClearPath(arena.world.terrain, origin, capsuleCenter)
     && !(canFight && distance < 8)
-  const fire = Boolean((shootSupply || canFight && tick - target.first >= bot.skill.reaction)
+  const reactionReady = Boolean(canFight && tick - target.first >= bot.skill.reaction)
+  const fire = Boolean((shootSupply || reactionReady)
     && (tick + bot.seat * 13) % (bot.skill.burst + 13) < bot.skill.burst)
-  const enemy = canFight && rivals.find(arena => arena.id === target.id)
-  const reactionReady = canFight && tick - target.first >= bot.skill.reaction
   if (recovering(arena)) {
     const landing = safeLanding(arena, wish)
     if (landing) wish = landing
   }
-  const highPursuit = Boolean(canFight && target.point.y > at.y + 3.6 && distance < 49 && bot.intent === 'Pursue')
-  let boosting = m.rocket.fuel > bot.skill.fuel && (pathBoost || highPursuit || tick < bot.boostUntil)
+  const above = canFight ? target.point.y - at.y : 0
+  const highPursuit = Boolean(canFight && distance < 49 && bot.intent === 'Pursue'
+    && (above > 3.6 || style.altitude > 0 && above > -style.altitude && distance < 24))
+  // Duelists close long gaps on jets so they can get to work.
+  const closing = canFight && bot.intent === 'Pursue' && ideal < 6 && distance > 9 && distance < style.pursue
+  let boosting = m.rocket.fuel > bot.skill.fuel && (pathBoost || highPursuit || closing || tick < bot.boostUntil)
   const deploy = chooseDeploy(bot, arena, tick, reactionReady && enemy || undefined)
-  const aimAt = deploy?.point ?? (shootSupply ? capsuleCenter : canFight ? torso(target.point, target.height) : undefined)
+  const aimAt = deploy?.point ?? (shootSupply ? capsuleCenter : enemy ? leadAim(bot, arena, enemy) : canFight ? torso(target.point, target.height) : undefined)
   const camera = aimAt ? aimPose(arena.look.aimRig, m, at, arena.look.aim, arena.look.recoil).origin : origin
   const look = aimAt ? unit(minus(aimAt, camera)) : wish
-  const yaw = length(flat(look)) > 0
-    ? Math.atan2(-look.x, -look.z) + (canFight ? bot.aimError : 0) : arena.look.aim.yaw
-  const pitch = highPursuit && !deploy ? Math.max(0.35, Math.asin(look.y)) : aimAt
-    ? Math.asin(look.y) + bot.pitchError - arena.look.recoil : pathBoost && step.move === 'launch' ? 0.3 : 0
+  const drift = canFight ? bot.skill.drift * (Math.sin(tick * 0.031 + bot.seat * 1.7) + 0.6 * Math.sin(tick * 0.077 + bot.seat * 4.1)) / 1.6 : 0
+  // A freshly (re)acquired target is aimed at loosely until the bot settles on it.
+  const settle = canFight ? 1 + 2.5 * Math.max(0, 1 - (tick - target.first) / Math.max(1, bot.skill.reaction * 1.5)) : 1
+  const desiredYaw = length(flat(look)) > 0
+    ? Math.atan2(-look.x, -look.z) + (canFight ? bot.aimError * settle + drift : 0) : arena.look.aim.yaw
+  const desiredPitch = highPursuit && !deploy ? Math.max(0.35, Math.asin(look.y)) : aimAt
+    ? Math.asin(look.y) + bot.pitchError * settle + drift * 0.5 - arena.look.recoil : pathBoost && step.move === 'launch' ? 0.3 : 0
+  const { yaw, pitch } = trackAim(bot, arena, desiredYaw, desiredPitch, Boolean(deploy))
   const warning = warnedSpan(arena.world, at)
   if (warning) {
     wish = vec(0, 0, at.z < warning.bounds.z ? -1 : 1)
     boosting = m.rocket.fuel > 2
   }
-  const parry = shouldParry(bot, arena, enemy || undefined, tick, distance)
-  // Close targets get a light. Now and then a bot lunges a target a few meters out.
-  const lunge = distance > 3.6 && distance < 6.5 && (tick + bot.seat * 11) % 41 === 0
-  const melee = bot.meleeStyle !== 'off' && Boolean(reactionReady && (distance < 2.6 || lunge) && !chargingMelee(arena) && !parry)
-  if (bot.meleeStyle === 'mixed' && bot.heavyUntil <= tick && !chargingMelee(arena) && !recovering(arena)
-    && reactionReady && distance > 2.5 && distance < 6 && (tick + bot.seat * 17) % 83 === 0) {
+  const threat = readThreat(bot, arena, enemy, tick, distance)
+  const parry = threat === 'parry'
+  const evade = threat === 'evade'
+  if (evade && enemy) wish = unit(vec(-(enemy.movement.position.z - at.z) * bot.side, 0, (enemy.movement.position.x - at.x) * bot.side))
+  const meleeOn = bot.meleeStyle !== 'off'
+  const ready = meleeOn && reactionReady && !chargingMelee(arena) && !parry && enemy && !recovering(arena)
+  const opening = Boolean(enemy && (staggered(enemy) || tick < enemy.defense.attackLockUntil))
+  const roll = (period: number) => (tick + bot.seat * 11) % period === 0
+  const frequency = (chance: number) => roll(Math.max(9, Math.round(40 / Math.max(0.05, chance * style.melee * bot.skill.aggression))))
+  // Lights at close range, lunges from a few meters out, heavies now and then and on openings.
+  const light = ready && distance < swordVolume.light.reach + 0.2 && (opening || frequency(1.4))
+  const lunge = ready && distance > swordVolume.light.reach + 0.6 && distance < 9 && frequency(0.6)
+  if (ready && bot.meleeStyle === 'mixed' && bot.heavyUntil <= tick
+    && distance > 2 && distance < 5.2 && (opening || frequency(style.heavy * 0.5))) {
     bot.heavyUntil = tick + ticks(swordTuning.heavyWindup) + 1
   }
-  const heavy = !parry && tick < bot.heavyUntil
+  const heavy = !parry && !evade && tick < bot.heavyUntil
+  const melee = Boolean(light || lunge) && !heavy
   const rebound = m.rocket.plunge > 0 && Boolean(enemy) && m.rocket.fuel > bot.skill.fuel
   const boostPressed = boosting && !bot.boostHeld
   bot.boostHeld = boosting
-  const selectSlot = preferredSlot(arena)
+  const selectSlot = preferredSlot(arena, bot.style)
   return {
     movement: { wish, facing: facingOf(yaw), boost: boosting, boostPressed, jump: false, jumpHeld: rebound, crouch: false },
-    aim: { yaw, pitch, ads: Boolean(shootSupply || canFight && distance > 8), shoulder: 1 },
-    combat: { fire: fire && !melee && !parry, melee: heavy, meleePressed: melee, parryPressed: parry,
+    aim: { yaw, pitch, ads: Boolean(shootSupply || canFight && distance > 14 && bot.style !== 'duelist'), shoulder: 1 },
+    combat: { fire: fire && !parry, melee: heavy, meleePressed: melee, parryPressed: parry, dashPressed: evade,
       deployPressed: Boolean(deploy), ...(selectSlot !== undefined && { selectSlot }) },
   }
 }
 
-/** Bots carry their pickup over the pistol until it runs dry. */
-function preferredSlot(arena: Pilot) {
+/** Turns the bot's aim toward the desired aim at a bounded rate, so fast movement can outrun its tracking. */
+function trackAim(bot: BotBrain, arena: Pilot, yaw: number, pitch: number, snap: boolean) {
+  const current = bot.aim ?? { yaw: arena.look.aim.yaw, pitch: arena.look.aim.pitch }
+  const limit = bot.skill.track * TICK
+  const turn = Math.atan2(Math.sin(yaw - current.yaw), Math.cos(yaw - current.yaw))
+  const step = (delta: number) => Math.max(-limit, Math.min(limit, delta * 0.45))
+  bot.aim = snap ? { yaw, pitch } : { yaw: current.yaw + step(turn), pitch: current.pitch + step(pitch - current.pitch) }
+  return bot.aim
+}
+
+/** Where to aim at a visible enemy: the torso, led by its motion. Rockets go for the feet of grounded targets. */
+function leadAim(bot: BotBrain, arena: Pilot, enemy: Pilot) {
+  const m = enemy.movement
+  const point = torso(m.position, m.height)
+  const weapon = currentWeapon(arena)
+  const speed = weapon.flight.speed
+  const time = range(torso(arena.movement.position, arena.movement.height), point) / speed
+  const led = plus(point, scale(m.velocity, time * bot.skill.lead))
+  return activeWeapon(arena) === 'launcher' && m.grounded ? vec(led.x, m.position.y + 0.15, led.z) : led
+}
+
+/**
+ * Reads the same cues a player sees: a heavy's preparation or an incoming lunge. After a reaction delay
+ * the bot either parries, dashes aside, or ignores it.
+ */
+function readThreat(bot: BotBrain, arena: Pilot, enemy: Pilot | undefined, tick: number, distance: number): 'parry' | 'evade' | undefined {
+  const swing = enemy?.swordControl.swordSwing
+  const lunging = Boolean(swing?.lunge && tick < swing.start && swing.lunge.target === arena.id)
+  if (!enemy || bot.meleeStyle === 'off' || distance > (lunging ? 13 : 8) || !(lunging || heavyPhase(enemy) && !swing)) {
+    bot.seenWindup = undefined
+    return
+  }
+  if (bot.seenWindup?.id !== enemy.id) {
+    const [low, high] = bot.skill.parryDelay
+    const parries = bot.meleeStyle !== 'light'
+    bot.seenWindup = { id: enemy.id, at: tick, tried: false, delay: low + Math.floor(bot.random() * (high - low + 1)),
+      parry: parries && bot.random() < bot.skill.parry * (bot.style === 'duelist' ? 1.2 : 1) }
+  }
+  const seen = bot.seenWindup
+  if (seen.tried || tick < seen.at + seen.delay) return
+  seen.tried = true
+  if (seen.parry && tick >= Math.max(bot.parryAt, arena.defense.guard.readyAt, arena.defense.attackLockUntil)) {
+    bot.parryAt = tick + 30
+    return 'parry'
+  }
+  return bot.random() < bot.skill.dodge * 0.6 && arena.movement.rocket.fuel > 30 ? 'evade' : undefined
+}
+
+/** Bots carry their pickup over the pistol until it runs dry. A rocketeer reaches for a launcher first. */
+function preferredSlot(arena: Pilot, style: BotStyle) {
   const { slots, selected } = arena.weaponControl.arsenal
   const loaded = (index: number) => slots[index] && (slots[index].ammo > 0 || slots[index].reserve > 0 || unlimitedReserve(slots[index].weapon))
-  const best = slots.length > 1 && loaded(1) ? 1 : 0
+  const launcher = style === 'rocketeer' ? slots.findIndex((slot, index) => slot.weapon === 'launcher' && loaded(index)) : -1
+  const best = launcher >= 0 ? launcher : slots.length > 1 && loaded(1) ? 1 : 0
   return best !== selected && loaded(best) ? best : undefined
 }
 
@@ -187,21 +281,6 @@ function safeLanding(arena: Pilot, wish: Vec3) {
     return length(direction) && contains(destination) && groundPosition(arena.world.terrain, destination, 40)
       && hasClearPath(arena.world.terrain, torso(position, arena.movement.height), torso(destination, arena.movement.height))
   })
-}
-
-function shouldParry(bot: BotBrain, arena: Pilot, enemy: Pilot | undefined, tick: number, distance: number) {
-  if (bot.meleeStyle === 'off' || bot.meleeStyle === 'light' || !(enemy && showingHeavyWindup(enemy)) || distance > 8) {
-    bot.seenWindup = undefined
-    return false
-  }
-  if (bot.seenWindup?.id !== enemy.id) bot.seenWindup = { id: enemy.id, at: tick, tried: false }
-  const windup = bot.seenWindup
-  const parryWindow = enemy.swordControl.meleeSince + ticks(swordTuning.heavyWindup - parryTuning.active * 0.55)
-  if (windup.tried || distance > 5.6 || tick < Math.max(bot.parryAt, arena.defense.guard.readyAt, arena.defense.attackLockUntil,
-    windup.at + Math.min(14, bot.skill.reaction), parryWindow)) return false
-  windup.tried = true
-  bot.parryAt = tick + 30
-  return bot.random() < bot.skill.dodge
 }
 
 /** Sends the gunbot out when the equipped ability suits the moment. The point is where to aim on the deploy tick. */
@@ -314,6 +393,6 @@ function lootValue(arena: Pilot, loot: Loot, { canCollectChips, armor }: BotSens
 }
 
 export function botReport(bot: BotBrain, arena: Pilot): BotReport {
-  return { seat: bot.seat, weapon: currentWeapon(arena).name, intent: bot.intent, target: bot.target?.seat ?? null,
+  return { seat: bot.seat, weapon: currentWeapon(arena).name, intent: `${bot.style} · ${bot.intent}`, target: bot.target?.seat ?? null,
     position: arena.movement.position, goal: bot.goal ?? null, route: bot.route, recoveries: bot.recoveries }
 }

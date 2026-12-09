@@ -4,7 +4,7 @@ import { freshFractures, syncFractures } from './fracture'
 import { clamp, isDead, combatTuning as t, ticks } from './rules'
 import { type Pilot, clearAbilityEffects, respawn } from './combatant'
 import { canParry, deflectMelee } from './weapons'
-import { swordTuning } from '../../content/weapons/pilot'
+import { swordTuning, swordVolume } from '../../content/weapons/pilot'
 import type { PilotWeapon } from '../../content/weapons/pilot'
 import type { Ability } from '../../content/abilities/pilot'
 import { resetDrone } from './drone'
@@ -61,7 +61,7 @@ export function enemyCombat(entity: Pilot, target: Dummy) {
   const delta = minus(chest, origin)
   const rifle = dummyBehavior(target) === 'drone'
   if (!target.strikeAt) {
-    const reach = rifle ? t.droneRange : swordTuning.heavyReach + 2
+    const reach = rifle ? t.droneRange : swordVolume.heavy.reach + 2
     const readyAt = target.readyAt
     if (now < readyAt || length(delta) > reach
       || !hasClearPath(entity.world.terrain, origin, chest)) return
@@ -112,12 +112,12 @@ function sparringLunge(entity: Pilot, target: Dummy, chest: Vec3, delta: Vec3) {
   }
   const origin = dummyStrikeOrigin(target)
   if (age === 0) {
-    const reach = distanceToTerrain(terrain, origin, direction, swordTuning.heavyReach)
+    const reach = distanceToTerrain(terrain, origin, direction, swordVolume.heavy.reach)
     emitCombat(entity, { type: 'melee', from: origin, to: plus(origin, scale(direction, reach)), heavy: true, source: target.id })
   }
   const offset = minus(chest, origin)
-  if (entity.life.spawnProtectedUntil > tick || length(offset) > swordTuning.heavyReach
-    || dot(direction, unit(offset)) < Math.cos(swordTuning.halfArc) || !hasClearPath(terrain, origin, chest)) return
+  if (entity.life.spawnProtectedUntil > tick || length(offset) > swordVolume.heavy.reach
+    || dot(direction, unit(offset)) < Math.cos(swordVolume.heavy.halfWidth) || !hasClearPath(terrain, origin, chest)) return
   finish()
   if (canParry(entity)) {
     deflectMelee(target, entity, origin, chest, true)

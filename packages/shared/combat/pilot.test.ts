@@ -251,7 +251,7 @@ it('commits to the heavy strike once the charge cue plays', () => {
   expect(arena.world.entities.get('target', practiceMotor)!.vitals.value).toBe(100 - swordTuning.heavyDamage)
 })
 
-it('sweeps a finite-speed rocket and caps direct damage at 55 including splash', () => {
+it('sweeps a finite-speed rocket and caps direct damage at its blast damage including splash', () => {
   const { arena, events, step } = pilot()
   setPracticeLoadout(arena, { weapon: 'launcher' })
   step({ fire: true })
@@ -259,7 +259,7 @@ it('sweeps a finite-speed rocket and caps direct damage at 55 including splash',
   expect(arena.world.entities.get('target', practiceMotor)!.vitals.value).toBe(100)
   step({}, 35)
   expect(flightViews(arena.world, arena.id).filter(projectile => projectile.kind === 'launcher')).toHaveLength(0)
-  expect(arena.world.entities.get('target', practiceMotor)!.vitals.value).toBe(45)
+  expect(arena.world.entities.get('target', practiceMotor)!.vitals.value).toBe(100 - launcherFlight.blast.damage)
   expect(events().filter(event => event.type === 'area')).toHaveLength(1)
 })
 

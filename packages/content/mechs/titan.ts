@@ -11,6 +11,8 @@ export const titanMovement = {
   airSpeed: 14, airAcceleration: 40, airMomentumLimit: 60, gravity: 48, jumpHeight: 7,
   // Jet thrust scales with the Titan's heavier gravity so its flight matches a pilot's.
   rocket: { ...pilotMovement.rocket, acceleration: 168, rampAcceleration: 136, maxSpeed: 60, mantle: false, slide: false,
+    softSpeed: 35, airTurnRate: 3.5, fastTurnRate: 3.5, fastLateral: 1, brake: 1, consumption: 31, airRefuel: 13, refuelDelay: 0.5,
+    hoverClimb: 16, hoverDrag: 30,
     plungeDescent: 48, plungeGlideDescent: 14, plungeForwardSpeed: 10, recoverySeconds: 0.22 },
   plungeAcceleration: 64,
 }

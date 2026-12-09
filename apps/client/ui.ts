@@ -2,7 +2,7 @@ import { droneTuning } from '../../packages/content/drone/gunbot'
 import { droneOf } from '../../packages/shared/combat/drone'
 import { ffaRules } from '../../packages/content/match/ffa'
 import { isDead, seconds } from '../../packages/shared/combat/rules'
-import { activeWeapon, hasSlideAmmo, reloadRemaining, showingHeavyWindup, weaponSpread } from '../../packages/shared/combat/weapons'
+import { activeWeapon, hasSlideAmmo, reloadRemaining, canShoot, muzzleObstruction, showingHeavyWindup, weaponSpread } from '../../packages/shared/combat/weapons'
 import { guarding, recovering, staggered } from '../../packages/shared/combat/reaction'
 import { hasClearPath } from '../../packages/shared/physics/stage'
 import { respawnRemaining, type Pilot } from '../../packages/shared/combat/combatant'
@@ -251,6 +251,9 @@ export class Hud {
     this.scope.hidden = !scope
     this.reticle.classList.toggle('iron', irons)
     this.reticle.classList.toggle('scoped', scope)
+    // The gunbot fires from the shoulder: when cover sits between it and the crosshair, the reticle says so.
+    this.reticle.classList.toggle('blocked', this.active && !this.mech && !isDead(this.arena.vitals) && canShoot(this.arena)
+      && Boolean(muzzleObstruction(this.arena)))
     this.hit.hidden = this.hitUntil <= now
     this.hurt.style.opacity = String(Math.max(0, (this.hurtUntil - now) / 365))
     this.notice.hidden = this.noticeUntil <= now

@@ -24,6 +24,15 @@ export const palette = {
   skyBelow: 0x7fb4d8,
   cloud: 0x7f9fe0,
   cloudLight: 0xfff2d6,
+  // Rocket ordnance: a white-hot core, warm exhaust and an illustrated smoke wake with cool shadows.
+  rocketCore: 0xfffbea,
+  rocketInk: 0x231d3d,
+  rocketExhaust: 0xff9a3c,
+  wakeLit: 0xfff4e4,
+  wakeShade: 0x9aaac6,
+  wakeDeep: 0x5f6d8e,
+  /** A batted rocket's new wake and flash. */
+  deflected: 0x86e6ff,
 } as const
 
 const azimuth = -40

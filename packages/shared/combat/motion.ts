@@ -7,14 +7,16 @@ import { enemyCombat } from './practice'
 import { dummyBehavior } from './practice-targets'
 import { chestPoint, directionOf, stepAim, validateAim, facingOf } from './aim'
 import { isDead, ticks, combatTuning as t } from './rules'
-import { type Pilot, respawn } from './combatant'
+import { type Pilot, interruptSword, respawn } from './combatant'
 import type { ArenaInput, CombatInput } from './combat-input'
 import { fallDeathY, TICK } from '../movement/tuning'
 import { prepareParry, prepareSword, resolvePilotCombat, swordLunge } from './weapons'
 import { scale, unit, flat, length, plus, vec, type Vec3, minus, dot, reject } from '../movement/math'
 import { cut } from '../physics/stage'
 import { launchSteering, recovering } from './reaction'
-import { launchTuning, pilotDash } from '../../content/combat/pilot'
+import { launchTuning, pilotDash, pilotLaunch } from '../../content/combat/pilot'
+import { swordTuning } from '../../content/weapons/pilot'
+import { actionPolicy, heavyPhase } from './action-policy'
 import { dashState, type DashControl } from './recovery'
 import { applyDamage } from './damage'
 import { meteorDamage } from './abilities'
@@ -70,7 +72,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const requests = prepareMovementRequests(entity, movement, combat, input.active !== false)
   const dash = dashOf(entity)
   const swing = sword?.swordSwing
-  let lunge = (swing && swordLunge(swing, m, world.tick)) ?? strikeLunge(entity)
+  let lunge = (swing && swordLunge(entity, swing)) ?? strikeLunge(entity)
   if (dash) {
     const steer = length(movement.wish) ? movement.wish : dash.direction
     dash.direction = unit(plus(dash.direction, scale(steer, 0.035)))
@@ -98,8 +100,10 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const plungeFacing = m.rocket.plungeFacing ?? facing
   const before = m.position
   const impulse = takeForce(world, id, launchTuning.maximumImpulse)
-  const fallSpeed = stepMovement(m, movement, lunge, launchSteering(entity), launchSteering(entity), impulse,
-    { acceleration: activeModifiers(entity)?.acceleration, ...requests })
+  const policy = sword ? actionPolicy(entity) : undefined
+  const steering = launchSteering(entity)
+  const fallSpeed = stepMovement(m, movement, lunge, steering * (policy?.thrust ?? 1), steering, impulse,
+    { acceleration: activeModifiers(entity)?.acceleration, lateral: policy?.lateral, ...requests })
   if (grounded && !m.grounded && m.mode === 'Jump' && entity.role === 'mech') {
     emitCombat(entity, { type: 'action', action: 'leap', phase: 'active', point: m.position, actionId: combat.actionSequence || world.tick })
   }
@@ -131,18 +135,19 @@ function prepareMovementRequests(entity: Pilot, movement: MovementInput, combat:
   if (!dash) return
   const { tick } = entity.world
   if (dash.commitment && tick >= dash.commitment.until) delete dash.commitment
-  if (!active) return { boostBlocked: Boolean(dash.commitment) }
+  if (!active) return
   const m = entity.movement
   const mobile = !dashOf(entity) && !m.mantle
     && m.rocket.plunge <= 0 && m.rocket.recovery === 0
-  const burst = prepareDash(entity, dash, movement, combat, mobile && !recovering(entity))
-  return { boostBlocked: Boolean(dash.commitment), burst }
+  // The Titan has no sword actions; only its launch recovery limits the dash.
+  const allowed = entity.world.entities.get(entity.id, swordControl) ? actionPolicy(entity).dash : !recovering(entity)
+  const burst = prepareDash(entity, dash, movement, combat, mobile && allowed)
+  return { burst }
 }
 
 function prepareDash(entity: Pilot, dash: DashControl, movement: MovementInput, combat: CombatInput, mobile: boolean): MovementBurst | undefined {
   const { tick } = entity.world
-  // Heavy and parry commitments hold the pilot in place until they end.
-  if (!mobile || !combat.dashPressed || dash.commitment || tick < dash.readyAt) return
+  if (!mobile || !combat.dashPressed || tick < dash.readyAt) return
   const sequence = combat.actionSequence ?? tick
 
   const m = entity.movement
@@ -158,12 +163,21 @@ function prepareDash(entity: Pilot, dash: DashControl, movement: MovementInput, 
     : hasWish ? unit(plus(scale(aim, dot(wish, facing)), scale(right, dot(wish, right)))) : aim
   const magnitude = length(direction)
   if (!Number.isFinite(magnitude) || magnitude <= cut) return
-  if (!spendFuel(m, entity.baseline.movement.rocket.capacity * pilotDash.fuelFraction)) return
+  // Redirecting out of a launch costs more fuel than an ordinary dash.
+  const cost = pilotDash.fuelFraction * (recovering(entity) ? pilotLaunch.dashFuelScale : 1)
+  if (!spendFuel(m, entity.baseline.movement.rocket.capacity * cost)) return
 
   dash.readyAt = tick + pilotDash.rearmTicks
+  const sword = entity.world.entities.get(entity.id, swordControl)
   // A dash during lunge travel cancels the lunge without the whiff lock.
-  const swing = entity.swordControl.swordSwing
-  if (swing?.lunge && tick < swing.start) entity.swordControl.swordSwing = undefined
+  const swing = sword?.swordSwing
+  if (swing?.lunge && tick < swing.start) sword!.swordSwing = undefined
+  // A dash before the heavy's commitment point is a feint: the heavy is gone and the blade rests a moment.
+  if (sword && heavyPhase(entity) === 'preparing') {
+    interruptSword(entity)
+    sword.meleeAt = Math.max(sword.meleeAt, tick + ticks(swordTuning.feintLock))
+    emitCombat(entity, { type: 'telegraph', from: chestPoint(m), source: entity.id, attack: 'feint' })
+  }
   emitCombat(entity, { type: 'dash', point: chestPoint(m), direction, actionId: sequence })
   return { direction, speed: pilotDash.burstSpeed, opposingRetention: pilotDash.opposingRetention }
 }

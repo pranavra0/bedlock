@@ -43,18 +43,18 @@ export type CombatEvent =
   | { type: 'action'; action: 'leap' | 'strike' | 'pounce' | 'roar';
       phase: 'windup' | 'active'; point: Vec3; direction?: Vec3; to?: Vec3; actionId?: number }
   | { type: 'grab'; phase: 'hold' | 'throw' | 'rescue'; point: Vec3; source: string; target: string; direction?: Vec3; actionId: number }
-  | { type: 'lunge'; from: Vec3; direction: Vec3; source: string; target: string }
+  | { type: 'lunge'; from: Vec3; direction: Vec3; source: string; target: string; travel: number }
   | { type: 'drone'; phase: 'deploy' | 'recall' | 'dock' | 'destroyed' | 'reboot'; source: string; point: Vec3; ability?: Ability }
   | { type: 'dash'; point: Vec3; direction: Vec3; actionId: number }
   | { type: 'launch'; point: Vec3; target: string; direction: Vec3 }
   | { type: 'hurt'; from: Vec3; amount: number }
-  | { type: 'telegraph'; from: Vec3; source: string; attack: 'rifle' | 'melee' | 'heavy' }
+  | { type: 'telegraph'; from: Vec3; source: string; attack: 'rifle' | 'melee' | 'heavy' | 'commit' | 'feint' | 'guard' | 'whiff' }
   | { type: 'impact'; point: Vec3; deflection?: { direction: Vec3; heavy: boolean } }
   | { type: 'respawn' | 'boost' | 'land'; point: Vec3 }
   | { type: 'death'; point: Vec3; mech?: true }
   | { type: 'footstep'; point: Vec3; heavy?: boolean }
   | { type: 'reload'; phase: 'start' | 'finish'; point: Vec3 }
-  | { type: 'area'; point: Vec3; radius: number; authoritative?: boolean;
+  | { type: 'area'; point: Vec3; radius: number; authoritative?: boolean; airshot?: boolean; direct?: boolean;
       blast?: import('../../content/weapons/projectiles').ExplosionDefinition['cue']; normal?: Vec3 }
   | { type: 'ability'; ability: Ability; cue: 'cast' | 'impact' | 'bounce';
       source: string; point: Vec3; to?: Vec3; radius?: number; duration?: number }

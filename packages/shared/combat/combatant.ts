@@ -36,8 +36,11 @@ export interface SwordSwing {
   momentum?: number
   /** The heavy's camera aim at release. The launch follows it within a cone. */
   launch?: Vec3
-  /** A lunge travels `step` per tick along a locked direction until the strike starts. */
-  lunge?: { target: string; direction: Vec3; step: number }
+  /**
+   * A lunge ignites until `travelFrom`, then travels up to `step` per tick toward its target. It steers toward the
+   * target until `guideUntil`, then holds its line until the strike starts.
+   */
+  lunge?: { target: string; direction: Vec3; step: number; travelFrom: number; guideUntil: number }
 }
 
 export interface LookState {

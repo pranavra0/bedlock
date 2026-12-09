@@ -44,7 +44,10 @@ const rocket: ExplosionPreset = {
 export const explosionPresets = {
   ballistic: { ...rocket, priority: 1, size: 0.16, smoke: 2, smokeTime: 0.38, fire: 0, heat: 0,
     dust: 0.55, debris: 3, trails: 0, sparks: 5, waves: 0, light: 0, shake: 0, sound: 0.10, pitch: 2.2 },
-  launcher: rocket,
+  // The launcher's 8.5 splash reads as a tight, hot core with a fast white shock ring and a short smoke bloom,
+  // so the radius shows in the wave rather than in a fireball that hides the target.
+  launcher: { ...rocket, referenceRadius: 8.5, size: 1.25, fire: 7, fireTime: 0.26, smoke: 11, smokeTime: 1.3,
+    sparks: 24, trails: 9, waves: 2, waveRadius: 8.5, waveTime: 0.32, light: 0.62, lightRange: 10, shake: 0.55 },
   seismic: { ...rocket, size: 0.85, smoke: 5, fire: 3, waveRadius: 5,
     waveTime: 0.34, light: 0.45, shake: 0.38, sound: 0.58, pitch: 0.93 },
   cataclysm: { ...rocket, priority: 4, size: 1.65, referenceRadius: 9, surface: true, lift: 0.55, spread: 1.42,

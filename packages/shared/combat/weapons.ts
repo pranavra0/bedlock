@@ -2,19 +2,19 @@ import { emitCombat } from './events'
 import { sweepingStrike } from './operator-actions'
 import { dashOf } from './effects'
 import { stressTerrain } from './fracture'
-import { sweepStage, cut, hasClearPath, distanceToTerrain } from '../physics/stage'
+import { cut, hasClearPath, distanceToTerrain } from '../physics/stage'
 import { chestPoint, aimPose, directionOf } from './aim'
 import { isDead, ticks, seconds, clamp, combatTuning as t } from './rules'
 import { deflectFlight, launchFlight } from './projectiles'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { interruptSword, type Pilot, type SwordSwing } from './combatant'
-import { canDamage, combatTargets, traceShot, sweepTarget, sweepHitboxes, sphereShape, canAffect, strikeOrigin, targetPosition, type CombatTarget } from './hitboxes'
+import { canDamage, combatTargets, traceShot, canAffect, strikeOrigin, targetPosition, type CombatTarget, type Hitbox } from './hitboxes'
 import { unit, vec, plus, scale, minus, length, dot, type Vec3, flat } from '../movement/math'
 import { applyDamage } from './damage'
-import { swordMomentum, swordTuning, pilotWeapons, swordLungeTuning, heavyLaunch, weaponSwitchSeconds, type LauncherProjectileModel, type PilotWeapon } from '../../content/weapons/pilot'
-import { guidanceTarget } from './components'
+import { swordMomentum, swordTuning, swordVolume, pilotWeapons, swordLungeTuning, heavyLaunch, weaponSwitchSeconds, type LauncherProjectileModel, type PilotWeapon } from '../../content/weapons/pilot'
+import { actionPolicy, attacksBlocked, heavyPhase } from './action-policy'
+import { guidanceTarget, hurtbox } from './components'
 import { parryTuning, pilotAttackMovement, swordDeflection } from '../../content/combat/pilot'
-import type { MovementMotor } from '../movement/motor'
 import { activeSlot, activeWeapon as armedWeapon, dropSelected, droneMuzzle, unlimitedReserve } from './pilot'
 import { commandDrone, droneOf } from './drone'
 import { pierceDamage } from './projectiles'
@@ -24,15 +24,11 @@ import { dashState, startMovementCommitment } from './recovery'
 import { guarding } from './reaction'
 import type { CombatInput } from './combat-input'
 import { impulseBody, swordResponse } from './spatial'
-import { body, contactGeometry, contactSphere, lifetime, sphere, transform } from './components'
+import { body, contactSphere, lifetime, motion, sphere, transform } from './components'
 import { flight } from './flight-components'
 import { compareEntities } from '../ecs/world'
 import type { Dummy } from './practice-targets'
 
-const swordShape = new RAPIER.Ball(swordTuning.sweepRadius)
-
-const slashAngles = Array.from({ length: 9 }, (_, index) => (index / 4 - 1) * swordTuning.halfArc)
-  .map(angle => ({ sin: Math.sin(angle), cos: Math.cos(angle) }))
 
 /** The selected weapon. */
 export function activeWeapon(entity: Pilot): PilotWeapon { return armedWeapon(entity.weaponControl.arsenal) }
@@ -58,17 +54,21 @@ export function reloadRemaining(entity: Pilot) {
 
 export function chargingMelee(entity: Pilot) { return entity.swordControl.meleeSince > 0 }
 
+/** The heavy's visible preparation has begun. */
 export function showingHeavyWindup(entity: Pilot) {
   return chargingMelee(entity) && entity.world.tick - entity.swordControl.meleeSince >= ticks(swordTuning.heavyCue)
 }
 
+export { attacksBlocked }
+
 export function weaponSpread(entity: Pilot) {
   const base = currentWeapon(entity).spread * (entity.look.aim.ads ? 0.46 : 1)
-  return base + entity.look.recoil * 0.3
+  return base + entity.look.recoil * 0.12
 }
 
 export function prepareParry(entity: Pilot) {
   const now = entity.world.tick
+  // A heavy that shows its preparation can only be cancelled by a dash feint, never by a free parry.
   if (now < Math.max(entity.defense.guard.readyAt, entity.defense.attackLockUntil) || showingHeavyWindup(entity)
     || entity.swordControl.swordSwing || dashOf(entity)
     || entity.movement.rocket.plunge > 0) return
@@ -78,6 +78,7 @@ export function prepareParry(entity: Pilot) {
   // A whiffed parry locks the blade only. Success clears the lock for the punish.
   entity.swordControl.meleeAt = Math.max(entity.swordControl.meleeAt, until + ticks(parryTuning.whiffBlade))
   startMovementCommitment(entity, 'parry', until)
+  emitCombat(entity, { type: 'telegraph', from: chestPoint(entity.movement), source: entity.id, attack: 'guard' })
 }
 
 export function canParry(entity: Pilot) {
@@ -96,16 +97,15 @@ export function parrySuccess(entity: Pilot) {
   if (action?.kind === 'parry') action.until = now + pilotAttackMovement.parryRecoveryTicks
 }
 
-export function attacksBlocked(entity: Pilot) {
-  return entity.world.tick < Math.max(entity.defense.guard.attackAt, entity.defense.attackLockUntil)
-}
-
 export function prepareSword(entity: Pilot, input: CombatInput) {
   const m = entity.movement
   const now = entity.world.tick
   const dash = dashState(entity)
   const ending = entity.swordControl.swordSwing
   if (ending && now >= ending.start + ticks(ending.heavy ? swordTuning.heavyActive : swordTuning.active)) {
+    if ((ending.heavy || ending.lunge) && !ending.struck.length) {
+      emitCombat(entity, { type: 'telegraph', from: m.position, source: entity.id, attack: 'whiff' })
+    }
     if (ending.heavy && !ending.struck.length) {
       entity.defense.attackLockUntil = now + ticks(swordTuning.heavyWhiff)
       const action = dash?.commitment
@@ -130,9 +130,13 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
     entity.swordControl.meleeSince = entity.world.tick
   }
   const held = now - entity.swordControl.meleeSince
+  // Once the heavy shows its preparation it is latched: releasing the button no longer turns it into a light.
   const heavy = input.melee || showingHeavyWindup(entity)
   if (heavy && held === ticks(swordTuning.heavyCue)) {
     emitCombat(entity, { type: 'telegraph', from: chestPoint(entity.movement), source: entity.id, attack: 'heavy' })
+  }
+  if (heavy && held === ticks(swordTuning.heavyCommit)) {
+    emitCombat(entity, { type: 'telegraph', from: chestPoint(entity.movement), source: entity.id, attack: 'commit' })
     const activeAt = entity.swordControl.meleeSince + ticks(swordTuning.heavyWindup)
     startMovementCommitment(entity, 'heavy', activeAt + ticks(swordTuning.heavyActive) + pilotAttackMovement.heavyRecoveryTicks)
   }
@@ -142,58 +146,111 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
   entity.swordControl.meleeSince = 0
   entity.swordControl.meleeConsumed = heavy && input.melee
   const lunge = heavy ? undefined : lungeTarget(entity)
-  const start = heavy ? now : lunge ? now + ticks(swordLungeTuning.travel) : Math.max(now, windupEnd)
+  const start = heavy ? now : lunge ? now + lunge.ticks : Math.max(now, windupEnd)
   entity.swordControl.meleeAt = now + ticks(swordTuning.repeat)
-  const verticalLimit = heavy ? 0.35 : m.grounded ? 0.42 : 0.92
+  const verticalLimit = heavy ? 0.45 : m.grounded ? 0.42 : 0.92
   const aimed = directionOf(yaw, clamp(pitch, -verticalLimit, verticalLimit))
   entity.swordControl.swordSwing = {
-    start, direction: lunge ? lunge.strike : aimed, struck: [],
+    start, direction: lunge ? lunge.direction : aimed, struck: [],
     ...(heavy && { heavy, actionId: dash?.commitment?.id, launch: directionOf(yaw, pitch) }),
-    ...(lunge && { lunge: { target: lunge.id, direction: lunge.direction, step: lunge.travel / Math.max(1, start - now) } }),
+    ...(lunge && { lunge: { target: lunge.id, direction: lunge.direction, travelFrom: now + ticks(swordLungeTuning.ignition),
+      guideUntil: now + ticks(swordLungeTuning.ignition) + Math.round((lunge.ticks - ticks(swordLungeTuning.ignition)) * swordLungeTuning.guidance),
+      step: swordLungeTuning.speed * TICK } }),
   }
-  if (lunge) emitCombat(entity, { type: 'lunge', from: chestPoint(m), direction: lunge.direction, source: entity.id, target: lunge.id })
+  if (lunge) emitCombat(entity, { type: 'lunge', from: chestPoint(m), direction: lunge.direction, source: entity.id, target: lunge.id,
+    travel: lunge.ticks })
+}
+
+/** Opponents the blade can consider, with their aim point. */
+function bladeTargets(entity: Pilot) {
+  const { entities, tick, policy } = entity.world
+  return entities.query(guidanceTarget).filter(([id, target]) => id !== entity.id && target.eligible(tick) && policy.allowsDamage(entity.id, id))
 }
 
 /**
- * The best lunge target inside the camera cone, or nothing when the closest target is already in reach.
- * Approach speed along the aim lengthens the cone, and a parry punish widens it toward the staggered attacker.
+ * A lunge toward a target near the crosshair, or nothing when an opponent is already inside strike reach
+ * (that press is a plain light). Approach speed along the aim lengthens the range, and a parry punish widens the cone.
  */
 export function lungeTarget(entity: Pilot) {
-  const { entities, tick, policy, terrain } = entity.world
+  const { tick, terrain } = entity.world
   const m = entity.movement
   const from = chestPoint(m)
   const { origin, direction: aim } = aimPose(entity.look.aimRig, m, m.position, entity.look.aim, 0)
+  const forward = unit(flat(aim))
   const { minimumSpeed, fullBonusSpeed } = swordMomentum
   const approach = clamp((dot(m.velocity, aim) - minimumSpeed) / (fullBonusSpeed - minimumSpeed), 0, 1)
   const t = swordLungeTuning
+  const close = swordVolume.light.reach + 0.4
   const punish = entity.defense.punish && tick < entity.defense.punish.until ? entity.defense.punish.target : undefined
-  let best: { id: string; direction: Vec3; strike: Vec3; travel: number; score: number } | undefined
-  for (const [id, target] of entities.query(guidanceTarget)) {
-    if (id === entity.id || !target.eligible(tick) || !policy.allowsDamage(entity.id, id)) continue
+  const candidates = bladeTargets(entity)
+  // Anyone in front who will be inside reach when a light lands gets an ordinary strike,
+  // so close lights never turn into lunges.
+  for (const [, target] of candidates) {
+    const offset = minus(target.point(), from)
+    const closing = Math.max(0, dot(m.velocity, unit(offset))) * swordTuning.lightWindup
+    if (length(offset) - closing <= close && dot(unit(flat(offset)), forward) > Math.cos(swordVolume.light.halfWidth)) return
+  }
+  let best: { id: string; point: Vec3; score: number } | undefined
+  for (const [id, target] of candidates) {
     const point = target.point()
-    const offset = minus(point, from)
-    const distance = length(offset)
+    const distance = length(minus(point, from))
     const punishing = id === punish
     const range = t.range + approach * t.momentumRange + (punishing ? 2 : 0)
     if (distance > range || distance < cut) continue
     const alignment = dot(unit(minus(point, origin)), aim)
     if (alignment < Math.cos(t.halfAngle * (punishing ? 2 : 1))) continue
-    const score = alignment - 0.02 * distance + (punishing ? 1 : 0)
+    // Alignment matters most; nearer targets win close calls. Ties keep the lower entity ID (query order).
+    const score = alignment - 0.025 * distance + (punishing ? 1 : 0)
     if (best && score <= best.score) continue
     if (!hasClearPath(terrain, from, point)) continue
-    const direction = unit(offset)
-    // A target already inside light reach gets an ordinary strike.
-    // Current velocity already covers part of the gap, so the lunge adds only the rest.
-    const inReach = length(flat(offset)) <= swordTuning.reach
-    const carried = Math.max(0, dot(m.velocity, direction)) * t.travel
-    best = { id, direction, strike: direction, travel: inReach ? 0 : Math.max(0, distance - t.stopDistance - carried), score }
+    best = { id, point, score }
   }
-  return best && best.travel > 0 ? best : undefined
+  if (!best) return
+  const intercept = leadPoint(entity, best.id, best.point, t.maxTravel)
+  const direction = unit(minus(intercept, from))
+  const carried = Math.max(0, dot(m.velocity, direction))
+  const travel = Math.max(0, length(minus(intercept, from)) - t.stopDistance)
+  const speed = Math.max(t.speed, carried)
+  const ticksToContact = ticks(t.ignition) + clamp(Math.ceil(travel / (speed * TICK)), 2, ticks(t.maxTravel))
+  return { id: best.id, direction, ticks: ticksToContact }
 }
 
-export function swordLunge(swing: SwordSwing, motor: MovementMotor, now: number) {
+/** A target's aim point led by its velocity over `seconds`, within a credible distance. */
+function leadPoint(entity: Pilot, id: string, point: Vec3, seconds: number) {
+  const velocity = entity.world.entities.get(id, motion)?.velocity
+  if (!velocity) return point
+  const lead = scale(velocity, Math.min(seconds, swordLungeTuning.lead))
+  const distance = length(lead)
+  return plus(point, distance > swordLungeTuning.leadLimit ? scale(lead, swordLungeTuning.leadLimit / distance) : lead)
+}
+
+/**
+ * The blade's movement for this tick. A lunge ignites in place, travels toward its target with a little early
+ * guidance, then holds its committed line and stops short of the target. Swings step forward a little.
+ */
+export function swordLunge(entity: Pilot, swing: SwordSwing) {
+  const motor = entity.movement
+  const now = entity.world.tick
   const elapsed = now - swing.start
-  if (elapsed < 0) return swing.lunge && scale(swing.lunge.direction, swing.lunge.step)
+  if (elapsed < 0) {
+    const lunge = swing.lunge
+    if (!lunge || now < lunge.travelFrom) return
+    const from = chestPoint(motor)
+    const target = entity.world.entities.get(lunge.target, guidanceTarget)
+    const live = target?.eligible(now)
+    if (live && now < lunge.guideUntil) {
+      const desired = unit(minus(leadPoint(entity, lunge.target, target!.point(), seconds(swing.start - now)), from))
+      lunge.direction = turnToward(lunge.direction, desired, swordLungeTuning.turnRate)
+      swing.direction = lunge.direction
+    }
+    // A grounded lunge at a level target runs along the ground instead of grinding into it.
+    const line = motor.grounded && Math.abs(lunge.direction.y) < 0.2 ? unit(flat(lunge.direction)) : lunge.direction
+    // Inherited velocity already covers part of each step, so the lunge adds only the rest.
+    const carried = Math.max(0, dot(motor.velocity, line)) * TICK
+    let step = Math.max(0, lunge.step - carried)
+    if (live) step = Math.min(step, Math.max(0, dot(minus(target!.point(), from), line) - swordLungeTuning.stopDistance - carried))
+    return scale(line, step)
+  }
   const { heavy } = swing
   const direction = heavy && !motor.grounded ? swing.direction : unit(flat(swing.direction))
   if (elapsed === 0 && swing.momentum === undefined) {
@@ -201,10 +258,19 @@ export function swordLunge(swing: SwordSwing, motor: MovementMotor, now: number)
     const { minimumSpeed, fullBonusSpeed } = swordMomentum
     swing.momentum = clamp((approach - minimumSpeed) / (fullBonusSpeed - minimumSpeed), 0, 1)
   }
-  if (elapsed >= (heavy ? swordTuning.heavyLungeTicks : swordTuning.lungeTicks)) return
+  if (swing.lunge || elapsed >= (heavy ? swordTuning.heavyLungeTicks : swordTuning.lungeTicks)) return
   const { lungeBonus } = heavy ? swordMomentum.heavy : swordMomentum.light
   const distance = (heavy ? swordTuning.heavyLunge : swordTuning.lunge) * (motor.grounded || heavy ? 1 : 0.72)
   return scale(direction, distance * (1 + (swing.momentum ?? 0) * lungeBonus))
+}
+
+/** Rotates a unit vector toward another by at most `limit` radians. */
+function turnToward(from: Vec3, to: Vec3, limit: number) {
+  const cosine = clamp(dot(from, to), -1, 1)
+  const angle = Math.acos(cosine)
+  if (angle <= limit || angle < 1e-6) return to
+  const across = minus(to, scale(from, cosine))
+  return unit(plus(scale(from, Math.cos(limit)), scale(unit(across), Math.sin(limit))))
 }
 
 export function resolvePilotCombat(entity: Pilot, input: CombatInput) {
@@ -247,7 +313,7 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput) {
   if (!slot) return
   const weapon = pilotWeapons[slot.weapon]
   if (input.fire) control.fireBufferedUntil = now + ticks(0.08)
-  const firing = !attacksBlocked(entity) && control.fireBufferedUntil >= now
+  const firing = actionPolicy(entity).fire && control.fireBufferedUntil >= now
   const hasReserve = unlimitedReserve(slot.weapon) || slot.reserve > 0
   const wantsReload = input.reload || firing && slot.ammo === 0
   // The gunbot reloads on the shoulder, so a reload can't start while it is away.
@@ -265,102 +331,148 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput) {
   }
 }
 
-export function collectMelee(entity: Pilot) {
+/** The point of a target's hitboxes nearest to `from`. */
+function nearestPart(position: Vec3, parts: readonly Hitbox[], from: Vec3) {
+  let best: Vec3 | undefined
+  let distance = Infinity
+  for (const part of parts) {
+    const center = plus(position, part.center)
+    let point = center
+    if (part.shape instanceof RAPIER.Cuboid) {
+      const half = part.shape.halfExtents
+      point = vec(clamp(from.x, center.x - half.x, center.x + half.x), clamp(from.y, center.y - half.y, center.y + half.y),
+        clamp(from.z, center.z - half.z, center.z + half.z))
+    } else if (part.shape instanceof RAPIER.Ball) {
+      const offset = minus(from, center)
+      const reach = length(offset)
+      point = reach > cut ? plus(center, scale(offset, Math.min(1, part.shape.radius / reach))) : center
+    }
+    const gap = length(minus(point, from))
+    if (gap < distance) {
+      distance = gap
+      best = point
+    }
+  }
+  return best
+}
+
+interface BladeVolume { reach: number; radius: number; halfWidth: number; halfHeight: number }
+
+/** Whether `point` is inside the blade's frontal volume swept from `origin` along `direction`. */
+function insideBlade(origin: Vec3, direction: Vec3, point: Vec3, volume: BladeVolume, padding = 0) {
+  const offset = minus(point, origin)
+  const radius = volume.radius + padding
+  if (length(offset) > volume.reach + radius) return false
+  const across = flat(offset)
+  const spread = length(across)
+  const forward = unit(flat(direction))
+  // Overlapping bodies connect anywhere in the front half, never behind.
+  if (spread <= swordVolume.closeRange) return dot(across, forward) > -0.25 * spread
+  const slack = Math.asin(Math.min(1, radius / spread))
+  if (Math.acos(clamp(dot(scale(across, 1 / spread), forward), -1, 1)) > volume.halfWidth + slack) return false
+  const elevation = Math.atan2(offset.y, spread) - Math.asin(clamp(direction.y, -1, 1))
+  return Math.abs(elevation) <= volume.halfHeight + slack
+}
+
+/**
+ * Gathers what the blade touches this tick without resolving anything. The volume follows both bodies across the tick,
+ * so a fast crossing still connects. Terrain between the chest and the contact blocks it.
+ */
+export function collectMelee(entity: Pilot, starts?: ReadonlyMap<string, Vec3>) {
   const swing = entity.swordControl.swordSwing
   if (isDead(entity.vitals) || !swing || entity.world.tick < swing.start) return
-  const origin = chestPoint(entity.movement)
+  const { world } = entity
+  const { entities, terrain, tick, prediction } = world
+  const m = entity.movement
+  const origin = chestPoint(m)
+  const originBefore = plus(origin, minus(starts?.get(entity.id) ?? m.position, m.position))
+  const shape = swing.heavy ? swordVolume.heavy : swordVolume.light
+  const base = { ...shape, halfHeight: m.grounded ? shape.halfHeight : shape.airHalfHeight }
   const { punish } = entity.defense
-  const punishing = punish && entity.world.tick < punish.until ? punish.target : undefined
-  const reachOf = (id: string) => (swing.heavy ? swordTuning.heavyReach : swordTuning.reach) + (id === punishing ? parryTuning.punishReach : 0)
-  const reach = reachOf(punishing ?? '')
-  const targets = entity.world.prediction ? [] : combatTargets(entity).filter(target => !isDead(target.vitals) && !swing.struck.includes(target.id)
-    && length(flat(minus(targetPosition(target), origin))) <= reachOf(target.id) + (target.kind === 'pilot' ? Math.max(0.85, target.movement.tuning.radius + 0.3) : 0.85)
-    && canAffect(entity, target)
-    && hasClearPath(entity.world.terrain, origin, strikeOrigin(target)))
-  let direction = swing.direction
-  let best = 0.91
-  // A small pull inside the frontal cone helps connect during a fast pass.
-  // It changes the blade aim only. The lunge follows the same input on both peers.
+  const punishing = punish && tick < punish.until ? punish.target : undefined
+  const volumeOf = (id: string) => id === punishing ? { ...base, reach: base.reach + parryTuning.punishReach } : base
+  const targets = prediction ? [] : combatTargets(entity).filter(target => !isDead(target.vitals) && !swing.struck.includes(target.id)
+    && canAffect(entity, target))
   // The guaranteed punish turns the blade fully toward the staggered attacker.
-  for (const target of targets) {
-    const offset = minus(strikeOrigin(target), origin)
-    if (length(offset) > reachOf(target.id) + 0.45) continue
-    const towards = unit(offset)
-    if (target.id === punishing) {
-      direction = towards
-      break
-    }
-    const alignment = dot(swing.direction, towards)
-    if (alignment <= best) continue
-    best = alignment
-    direction = unit(plus(scale(swing.direction, 0.68), scale(towards, 0.32)))
+  let direction = swing.direction
+  const punished = targets.find(target => target.id === punishing)
+  if (punished && length(minus(strikeOrigin(punished), origin)) <= volumeOf(punished.id).reach + 0.45) {
+    direction = unit(minus(strikeOrigin(punished), origin))
   }
-  if (entity.world.tick === swing.start) {
-    emitCombat(entity, { type: 'melee', from: origin, to: plus(origin, scale(direction, distanceToTerrain(entity.world.terrain, origin, direction, reach))),
+  if (tick === swing.start) {
+    emitCombat(entity, { type: 'melee', from: origin, to: plus(origin, scale(direction, distanceToTerrain(terrain, origin, direction, base.reach))),
       source: entity.id, heavy: Boolean(swing.heavy) })
   }
-  const { entities, terrain, tick, prediction } = entity.world
-  const bodies = prediction ? [] : entities.query(swordResponse, transform).flatMap(([id, , pose]) => {
-    const contact = entities.get(id, contactSphere)
-    const collider = contact ?? entities.get(id, sphere)
-    const response = entities.get(id, body)
-    if (id === entity.id || swing.struck.includes(id) || (entities.get(id, lifetime)?.until ?? Infinity) <= tick
-      || response?.available?.(entity.id) === false || !response && !entities.get(id, flight)) return []
-    const parts = entities.get(id, contactGeometry)?.()
-      ?? (collider && [{ shape: sphereShape(collider.radius), center: contact?.center ?? vec() }])
-    return parts?.length ? [{ id, position: pose.position, parts }] : []
-  })
-  if (!targets.length && !bodies.length) return
-  const physical = new Map<string, Vec3>()
-  const contacts = new Map<CombatTarget, Vec3>()
-  const verticalTangent = unit(vec(-direction.x * direction.y, dot(flat(direction), flat(direction)), -direction.z * direction.y))
-  for (const { sin, cos } of slashAngles) {
-    const ray = swing.heavy
-      ? plus(scale(direction, cos), scale(verticalTangent, sin))
-      : vec(direction.x * cos + direction.z * sin, direction.y, direction.z * cos - direction.x * sin)
-    const wall = sweepStage(entity.world.terrain, origin, ray, swordShape, reach)
-    for (const target of targets) {
-      if (contacts.has(target)) continue
-      const impact = sweepTarget(swordShape, origin, ray, target, reach)
-      if (impact === undefined || wall && impact >= wall.time_of_impact) continue
-      contacts.set(target, plus(origin, scale(ray, impact)))
-    }
-    for (const { id, position, parts } of bodies) {
-      if (physical.has(id)) continue
-      const impact = sweepHitboxes(swordShape, origin, ray, position, parts, reach)?.time_of_impact
-      if (impact === undefined || wall && impact >= wall.time_of_impact) continue
-      const point = plus(origin, scale(ray, impact))
-      if (hasClearPath(terrain, origin, point)) physical.set(id, point)
+  const contacts: { target: CombatTarget; point: Vec3 }[] = []
+  for (const target of targets) {
+    const parts = entities.get(target.id, hurtbox)?.parts() ?? []
+    const position = targetPosition(target)
+    const start = starts?.get(target.id) ?? position
+    const volume = volumeOf(target.id)
+    const relative = length(minus(minus(position, start), minus(m.position, starts?.get(entity.id) ?? m.position)))
+    const samples = Math.max(1, Math.ceil(relative / volume.radius))
+    for (let index = samples; index >= 0; index--) {
+      const time = index / samples
+      const from = plus(originBefore, scale(minus(origin, originBefore), time))
+      const point = nearestPart(plus(start, scale(minus(position, start), time)), parts, from)
+      if (!point || !insideBlade(from, direction, point, volume) || !hasClearPath(terrain, from, point)) continue
+      contacts.push({ target, point })
+      break
     }
   }
+  const physical = new Map<string, Vec3>()
+  if (!prediction) for (const [id, , pose] of entities.query(swordResponse, transform)) {
+    const response = entities.get(id, body)
+    const flying = entities.get(id, flight)
+    if (id === entity.id || swing.struck.includes(id) || (entities.get(id, lifetime)?.until ?? Infinity) <= tick
+      || response?.available?.(entity.id) === false || !response && !flying) continue
+    const radius = entities.get(id, contactSphere)?.radius ?? entities.get(id, sphere)?.radius ?? 0.3
+    // A flight is caught anywhere along the step it is about to take, so fast bolts can't skip the blade.
+    const velocity = flying ? entities.get(id, motion)?.velocity : undefined
+    const steps = velocity ? 4 : 0
+    for (let index = 0; index <= steps; index++) {
+      const point = velocity ? plus(pose.position, scale(velocity, TICK * index / steps)) : plus(pose.position, entities.get(id, contactSphere)?.center ?? vec())
+      if (!insideBlade(origin, direction, point, base, radius) || !hasClearPath(terrain, origin, point)) continue
+      physical.set(id, point)
+      break
+    }
+  }
+  if (!contacts.length && !physical.size) return
   return {
-    entity, swing, origin, physical,
-    contacts: [...contacts].sort(([a], [b]) => a.id.localeCompare(b.id))
+    entity, swing, origin, physical, direction,
+    contacts: contacts.sort((a, b) => a.target.id.localeCompare(b.target.id))
       // Only a committed heavy or lunge can be parried. A plain light beats the parrying pilot.
-      .map(([target, point]) => ({ target, point,
+      .map(({ target, point }) => ({ target, point,
         guarding: (swing.heavy || swing.lunge) && target.kind === 'pilot' && canParry(target) ? target : undefined })),
   }
 }
 
-export function resolveMelee({ entity, swing, origin, contacts, physical }: NonNullable<ReturnType<typeof collectMelee>>) {
+export function resolveMelee({ entity, swing, origin, contacts, physical, direction }: NonNullable<ReturnType<typeof collectMelee>>) {
   let countered = false
   for (const { point, guarding } of contacts) {
     if (!guarding || countered) continue
     deflectMelee(entity, guarding, origin, point, Boolean(swing.heavy))
     countered = true
   }
-  for (const { target, point, guarding } of contacts) {
-    if (guarding || isDead(target.vitals)) continue
+  if (countered) return
+  for (const { target, point } of contacts) {
+    if (isDead(target.vitals)) continue
     swing.struck.push(target.id)
     const damage = applyDamage(entity.world, { source: entity.id, target: target.id, point,
       amount: swing.heavy ? swordTuning.heavyDamage : swordTuning.damage,
-      delivery: 'melee', heavy: swing.heavy, direction: swing.direction })
+      delivery: 'melee', heavy: swing.heavy, direction })
     if (target.kind === 'pilot' && target.id === entity.defense.punish?.target) delete entity.defense.punish
+    if (swing.heavy) {
+      // A connected heavy recovers quickly into the follow-up.
+      const action = dashState(entity)?.commitment
+      if (action?.kind === 'heavy') action.until = Math.min(action.until, entity.world.tick + pilotAttackMovement.heavyHitRecoveryTicks)
+    }
     if (isDead(target.vitals)) continue
-    if (damage && !swing.heavy && target.kind === 'pilot' && target.role === 'pilot' && showingHeavyWindup(target)) {
+    // A light only interrupts a heavy that is still preparing. A committed heavy goes through.
+    if (damage && !swing.heavy && target.kind === 'pilot' && target.role === 'pilot' && heavyPhase(target) === 'preparing') {
       interruptSword(target)
     }
-    const away = swing.heavy ? swing.direction : unit(flat(minus(strikeOrigin(target), origin)))
+    const away = swing.heavy ? direction : unit(flat(minus(strikeOrigin(target), origin)))
     const launch = swing.heavy ? aimedLaunch(away, swing.launch) : unit(plus(away, vec(0, 0.17)))
     const { impulseBonus } = swing.heavy ? swordMomentum.heavy : swordMomentum.light
     const push = (swing.heavy ? swordTuning.heavyPush : swordTuning.lightPush) * (1 + (swing.momentum ?? 0) * impulseBonus)
@@ -375,16 +487,26 @@ export function resolveMelee({ entity, swing, origin, contacts, physical }: NonN
     if (!response) continue
     if (!swing.struck.includes(id)) swing.struck.push(id)
     if (response.lastHitAt === world.tick) continue
-    const deflection = world.entities.get(id, flight) && { direction: swing.direction, heavy: Boolean(swing.heavy) }
-    if (deflection) {
-      if (!deflectFlight(world, id, entity.id, swing.direction)) continue
+    const isFlight = Boolean(world.entities.get(id, flight))
+    const aimed = isFlight ? batDirection(entity, point) : direction
+    if (isFlight) {
+      if (!deflectFlight(world, id, entity.id, aimed, point)) continue
     } else {
-      impulseBody(world, id, { vector: scale(swing.direction, swordDeflection.propImpulse),
+      impulseBody(world, id, { vector: scale(direction, swordDeflection.propImpulse),
         strong: false, cause: { kind: 'actor', source: entity.id } })
     }
     response.lastHitAt = world.tick
-    emitCombat(entity, { type: 'impact', point, ...(deflection && { deflection }) })
+    emitCombat(entity, { type: 'impact', point, ...(isFlight && { deflection: { direction: aimed, heavy: Boolean(swing.heavy) } }) })
   }
+}
+
+/** A batted flight heads for whatever the batter's crosshair is on. */
+function batDirection(entity: Pilot, from: Vec3) {
+  const m = entity.movement
+  const aim = aimPose(entity.look.aimRig, m, m.position, entity.look.aim, 0)
+  const sighted = traceShot(entity, aim.origin, aim.direction, 120, combatTargets(entity)).point
+  const direction = unit(minus(sighted, from))
+  return dot(direction, aim.direction) > 0.3 ? direction : aim.direction
 }
 
 /**
@@ -433,8 +555,11 @@ function pilotFire(entity: Pilot) {
   const spread = weaponSpread(entity)
   entity.look.recoil = Math.min(t.recoilLimit, entity.look.recoil + weapon.recoil * (entity.look.aim.ads ? 0.68 : 1))
   const model = 'projectileModel' in weapon ? weapon.projectileModel : undefined
+  // Pellets leave in a fixed ring, turned a little each shot, so a shotgun blast reads the same every time.
+  const turn = weapon.pellets > 1 ? spreadDirection(entity, direction, 1) : undefined
   for (let pellet = 0; pellet < weapon.pellets; pellet++) {
-    const heading = blocked ? direction : spreadDirection(entity, direction, spread)
+    const heading = blocked ? direction : turn ? patternDirection(direction, turn, pellet, weapon.pellets, spread)
+      : spreadDirection(entity, direction, spread)
     launchBolt(entity, from, heading, weapon.flight, model)
     if (pellet < 3) emitCombat(entity, { type: 'shot', from, to: plus(from, scale(heading, 0.7)), source: entity.id, surface: false, weapon: weaponId })
   }
@@ -484,6 +609,35 @@ function weaponLane(entity: Pilot, range: number) {
   const delta = minus(intended.point, muzzle)
   const direction = blocked ? unit(barrel) : dot(delta, aim.direction) > cut ? unit(delta) : aim.direction
   return { from: blocked ? chest : muzzle, direction, blocked }
+}
+
+function patternDirection(forward: Vec3, turn: Vec3, pellet: number, pellets: number, spread: number) {
+  if (pellet === 0) return forward
+  const side = unit(vec(-forward.z, 0, forward.x))
+  if (length(side) < cut) return forward
+  const up = vec(side.y * forward.z - side.z * forward.y, side.z * forward.x - side.x * forward.z,
+    side.x * forward.y - side.y * forward.x)
+  const angle = Math.atan2(dot(turn, up), dot(turn, side)) + (pellet - 1) * 2 * Math.PI / (pellets - 1)
+  // Alternate inner and outer ring so the pattern has a dense core.
+  const radius = spread * (pellet % 2 ? 0.62 : 1)
+  return unit(plus(forward, plus(scale(side, Math.cos(angle) * radius), scale(up, Math.sin(angle) * radius))))
+}
+
+/**
+ * Where the shot would stop short of the crosshair because cover sits between the gunbot and the aim point.
+ * Used by the HUD to show the obstruction instead of a misleading crosshair.
+ */
+export function muzzleObstruction(entity: Pilot) {
+  const weapon = currentWeapon(entity)
+  const m = entity.movement
+  const aim = aimPose(entity.look.aimRig, m, m.position, entity.look.aim, entity.look.recoil)
+  const muzzle = droneMuzzle(m.position, m.height, aim.facing)
+  const intended = traceShot(entity, aim.origin, aim.direction, weapon.range, combatTargets(entity)).point
+  const path = minus(intended, muzzle)
+  const distance = length(path)
+  if (distance < 1) return
+  const trace = traceShot(entity, muzzle, scale(path, 1 / distance), distance, [])
+  return trace.surface && length(minus(trace.point, intended)) > 0.75 ? trace.point : undefined
 }
 
 function spreadDirection(entity: Pilot, forward: Vec3, spread = weaponSpread(entity)) {

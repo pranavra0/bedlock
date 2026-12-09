@@ -161,9 +161,8 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
   stepPracticeTargets(world)
   const ordered = [...turns].sort((a, b) => (a.initiative ?? 0) - (b.initiative ?? 0)
     || compareEntities(a.pilot.id, b.pilot.id))
-  const sweptActions = !world.prediction && ordered.some(({ pilot }) =>
-    world.entities.get(pilot.id, sweepingStrike) || world.entities.get(pilot.id, aimedPounce))
-  const starts = sweptActions ? new Map(ordered.map(({ pilot }) => [pilot.id, pilot.movement.position])) : undefined
+  // Pre-motion positions let swept attacks follow both bodies across the tick.
+  const starts = world.prediction ? undefined : new Map(ordered.map(({ pilot }) => [pilot.id, pilot.movement.position]))
   const ready = ordered.filter(({ pilot, input }) => {
     if (input.active === false) clearBufferedInput(pilot)
     return movePilot(pilot, input)
@@ -176,9 +175,9 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
   const melee = ready.map(({ pilot }) => {
     return world.entities.get(pilot.id, sweepingStrike)
       ? collectSweepingStrike(pilot, starts?.get(pilot.id) ?? pilot.movement.position, starts)
-      : collectMelee(pilot)
+      : collectMelee(pilot, starts)
   })
-  const pounces = starts && ready.map(({ pilot }) => collectPounce(pilot, starts.get(pilot.id) ?? pilot.movement.position, starts))
+  const pounces = starts && ready.some(({ pilot }) => world.entities.get(pilot.id, aimedPounce)) ? ready.map(({ pilot }) => collectPounce(pilot, starts.get(pilot.id) ?? pilot.movement.position, starts)) : undefined
   const throws = collectThrown(world)
   for (const contact of melee) {
     if (!contact) continue

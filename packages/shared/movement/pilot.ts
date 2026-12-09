@@ -43,15 +43,24 @@ export const pilotMovement = {
   groundSnap: 0.14,
   rocket: {
     capacity: 100,
-    consumption: 31,
-    refuelDelay: 0.5,
-    groundRefuel: 41,
-    airRefuel: 13,
-    acceleration: 42,
+    consumption: 36,
+    refuelDelay: 0.75,
+    groundRefuel: 46,
+    airRefuel: 7,
+    acceleration: 38,
     rampAcceleration: 34,
-    airTurnRate: 3.5,
-    softSpeed: 35,
-    maxSpeed: 55,
+    /** Velocity turn rate (rad/s) while boosting, from slow flight down to full speed. */
+    airTurnRate: 5.5,
+    fastTurnRate: 1.3,
+    /** Share of sideways thrust kept at full speed. Slow flight keeps all of it. */
+    fastLateral: 0.3,
+    /** Thrust against the current velocity brakes this much harder than it accelerates. */
+    brake: 1.6,
+    /** Boost with no direction held hovers: climb speed per radian of pitch and horizontal drag. */
+    hoverClimb: 13,
+    hoverDrag: 16,
+    softSpeed: 28,
+    maxSpeed: 48,
     aimedFlight: true,
     plungeDescent: 48,
     plungeGlideDescent: 14,

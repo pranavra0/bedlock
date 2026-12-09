@@ -40,6 +40,10 @@ A pilot carries up to `weaponSlots` (2) weapons in `weaponControl.arsenal` (`pac
 
 A grounded slide (`movement.grounded && movement.sliding`) fires without spending rounds while the magazine holds any. It also cancels a running reload. Fire and reload are refused while the gunbot is not docked (`canShoot`).
 
+Whether a pilot may fire, dash or thrust is decided by `actionPolicy` in `packages/shared/combat/action-policy.ts`, one place for every blade, parry and launch interaction. Firing is blocked during a parry, a heavy's preparation or commitment, and a live heavy swing. Light swings, lunges and ADS leave the gun free. The shotgun fires a fixed pattern: a center pellet with alternating inner and outer rings, turned by the seeded spread. `muzzleObstruction` tells the HUD when cover sits between the shoulder gunbot and the crosshair.
+
+The launcher rocket flies at 52 u/s. Its blast (radius 8.5) scales impulse up for a direct hit (`directImpulse`) and down for the shooter's own rocket jump (`selfImpulse`). The `area` event flags `direct` hits and `airshot`s, which are direct hits on an airborne pilot.
+
 ## Gunbot
 
 Every pilot owns one gunbot, created in `spawnPilot` by `installDrone` (`packages/shared/combat/drone.ts`). The pilot holds its `droneControl` state, and a separate registry entity (`droneId(pilot)`) carries the transform, body, vitals and sword response. Tuning lives in `packages/content/drone/gunbot.ts`.
@@ -62,19 +66,23 @@ Placed forms are server-side spatial entities keyed `'drone'` and replicate thro
 
 The blade has a light tap, a heavy hold and a parry. `swordTuning`, `swordLungeTuning` and `swordMomentum` hold the values.
 
-- **Lunge.** A light tap with an enemy chest inside a 14° cone within 7 units (plus 3 units while moving forward) dashes toward it along a direction locked at the press, stopping short of the chest. The motor clips the dash against cover. A lunge that connects with nothing locks the blade and dash for 0.3 s. A dash cancels a lunge's movement, and a lunge can start from a dash.
-- **Aimed heavy.** A heavy launches along the aim, clamped to a cone around the horizontal. Airborne heavies aimed down stay ordinary strikes. There is no sword dive.
-- **Parry.** A parry that catches a swing staggers the attacker for 0.6 s: the blade, gunbot fire and parry are locked, and steering is reduced. The defender gets a guaranteed punish. A parry that catches nothing locks only the blade, for 0.5 s.
+- **Blade volume.** `swordVolume` authors the hit volume in front of the chest: reach, edge radius, half width and half height (taller in the air). `collectMelee` samples the relative motion of attacker and target between their start and end poses, so a fast pass cannot skip through. Cover must be clear from the chest to the contact. Flights are tested along their next step.
+- **Lunge.** A light tap never lunges when an enemy will be inside reach by the time the light lands. Otherwise the closest-aligned enemy chest in a 22° camera cone within 8 units (plus 4 while moving forward) is the target, and ties go to the lower ID. The lunge ignites in place, then travels at 27 u/s toward a led target point, turning toward it for its guided portion, and stops 1.6 units short. The motor clips it against cover. A lunge that connects with nothing locks the blade and dash for 0.35 s.
+- **Heavy.** Holding the blade prepares a heavy. It telegraphs at `heavyCue` (attack `heavy`), commits at `heavyCommit` (attack `commit`) and strikes at `heavyWindup`. Before the commit, a dash feints: it cancels the heavy, spends the dash and locks the blade for `feintLock`, telegraphing `feint`. After the commit the heavy is locked in and dash and parry are refused. A light hit cancels a heavy still in preparation. A heavy launches along the aim, clamped to a cone around the horizontal. Airborne heavies aimed down stay ordinary strikes.
+- **Parry.** A parry telegraphs `guard`. It drops a heavy hold that has not yet telegraphed, and is refused once the heavy shows; from there only a dash feint cancels. One that catches a swing staggers the attacker for 0.55 s: the blade, gunbot fire and parry are locked, and steering is reduced. One that catches nothing locks only the blade, for 0.45 s.
+- **Whiff.** A heavy or lunge that strikes nothing telegraphs `whiff`.
 
 At the first active tick, the sword samples velocity along its locked lunge direction. The sample maps 4 to 24 units/s of approach to a bonus fraction from zero to one. At full bonus, light gains 25% lunge displacement and 35% outgoing impulse, and heavy gains 40% displacement and 50% impulse. Snapshots carry the fraction in the swing after activation.
 
-The sword sweeps terrain, combat hurtboxes and bodies with the `swordResponse` component. Body membership and geometry are captured before any melee resolves. If two pilots hit the same body that tick, the first in the rotating melee initiative supplies the response. The rocket and Dodgeball install the flight response in their content. A deflection follows the swing's locked direction and keeps the remaining range, lifetime, payload, creator and lifecycle owner, while damage credit moves to the striker. A flight can be redirected at most twice.
+The sword sweeps terrain, combat hurtboxes and bodies with the `swordResponse` component. Body membership and geometry are captured before any melee resolves. If two pilots hit the same body that tick, the first in the rotating melee initiative supplies the response. The rocket and Dodgeball install the flight response in their content. A deflection heads toward the point under the batter's crosshair, gains 10% speed and keeps the remaining range, lifetime, payload, creator and lifecycle owner, while damage credit moves to the striker. A flight can be redirected at most twice.
 
 ## Pilot movement inputs
 
 With no dedicated dash bind, tap Shift to dash, or hold it for 180 ms (`shiftHoldThresholdMs` in `apps/client/input.ts`) to engage sustained jet thrust. Releasing after thrust engages does not dash. With a dash bind assigned in Input settings, Shift engages thrust immediately and never dashes, and the bound key dashes. The bind is unbound by default. WASD supplies the camera-relative dash heading. Grounded headings follow the terrain tangent.
 
-Dash content is in `packages/content/combat/pilot.ts`: an 18 units/s burst for 15% of base fuel capacity, rearming after nine ticks, retaining 25% of opposing speed. Light swings allow jet, slides and dash. Heavy commits movement from its telegraph through the active swing and recovery. Dash input during a heavy or parry commitment is refused and not buffered.
+Dash content is in `packages/content/combat/pilot.ts`: a 19 units/s burst for 16% of base fuel capacity, rearming after nine ticks, retaining 25% of opposing speed. Dashing out of the second half of a launch recovery costs 1.5× fuel. Light swings allow jet, slides and dash. Heavies and parries scale jet thrust and lateral control through `pilotAttackMovement` rather than blocking it. Dash input during a committed heavy or a parry is refused and not buffered.
+
+Flight (`pilotMovement.rocket`) is continuous thrust that turns sharply at low speed and slowly near top speed (`airTurnRate`, `fastTurnRate`, `fastLateral`). Thrust against the current velocity brakes harder (`brake`). Holding the jet with no direction hovers: it climbs gently with pitch and bleeds horizontal speed. Fuel waits `refuelDelay` before refilling, faster on the ground. The Titan overrides these for its heavier feel.
 
 ## Impulses, launch and recovery
 
@@ -112,6 +120,10 @@ The Titan's kit is tuned in `packages/content/mechs/titan.ts`:
 Titan landings and Roar never stress terrain.
 
 Bots (`packages/shared/match/bot.ts`) value loot by kind, pick a slot by range and ammo, and send the gunbot by ability kind.
+
+## Bots
+
+`packages/shared/match/bot.ts` drives bots through the same commands as players. Each seat gets a style: duelist, skirmisher, aerial or rocketeer. With bot melee off, every bot is a skirmisher. Aim turns at a bounded rate and leads moving targets, and rockets aim at the feet of grounded targets. Bots react only to what a player could see, a heavy's preparation or an incoming lunge, after a seeded delay, by parrying or dashing away. They take openings on stagger and attack locks.
 
 ## Maps
 

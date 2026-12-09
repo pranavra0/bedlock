@@ -2,7 +2,8 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { pilotAbilities } from '../../content/abilities/pilot'
 import { launchTuning, pilotLaunch } from '../../content/combat/pilot'
-import { launcherFlight, swordMomentum, swordTuning } from '../../content/weapons/pilot'
+import { swordDeflection } from '../../content/combat/pilot'
+import { launcherFlight, swordMomentum, swordTuning, swordVolume } from '../../content/weapons/pilot'
 import { length, plus, vec, type Vec3 } from '../movement/math'
 import { weaponSpread } from './weapons'
 import { resetMovement } from '../movement/motor'
@@ -159,7 +160,7 @@ it('keeps a capped heavy lunge clipped by cover and keeps the blade inside its a
     for (let i = 1; i < ticks(swordTuning.heavyWindup); i++) stepPilot(pilot, hold)
     const speed = swordMomentum.fullBonusSpeed
     const lunge = swordTuning.heavyLunge * (1 + swordMomentum.heavy.lungeBonus)
-    const propDistance = blocked ? 2 : speed * TICK + lunge + swordTuning.heavyReach + 0.62
+    const propDistance = blocked ? 2 : speed * TICK + lunge + swordVolume.heavy.reach + swordVolume.heavy.radius + 0.62
     const position = plus(chestPoint(pilot.movement), vec(0, 0, -propDistance))
     const prop = testBody(world, 'test prop', position)
     const vitals = createVitals()
@@ -516,18 +517,21 @@ it('bats a rocket into its original shooter while preserving its flight identity
   stepCombat(world, [{ pilot: striker, input: idle }, { pilot: shooter, input: idle }])
   expect(world.entities.get(id, ownership)).toEqual({ origin: shooter.id, lifecycle: shooter.id, credit: striker.id })
   expect(world.entities.get(id, lifetime)?.until).toBe(expires)
-  expect(world.entities.get(id, flight)).toMatchObject({ reflections: 1, direction: forward, discontinuity: { index: 1 } })
+  // The batted rocket heads for the striker's crosshair, which is on the shooter.
+  const batted = world.entities.get(id, flight)!
+  expect(batted).toMatchObject({ reflections: 1, discontinuity: { index: 1 } })
+  expect(batted.direction.z).toBeLessThan(-0.95)
   expect(world.events).toContainEqual(expect.objectContaining({ owner: striker.id,
-    event: expect.objectContaining({ type: 'impact', deflection: { direction: forward, heavy: false } }) }))
+    event: expect.objectContaining({ type: 'impact', deflection: { direction: batted.direction, heavy: false } }) }))
   const replay = arena({ prediction: true })
   restoreCombatEntities(replay, snapshotCombatEntities(world), striker.id)
   expect(replay.entities.get(id, swordResponse)?.lastHitAt).toBe(world.tick)
 
   for (let i = 0; i < 20; i++) stepPilot(striker, idle)
-  expect(shooter.vitals.value).toBe(45)
+  expect(shooter.vitals.value).toBe(100 - launcherFlight.blast.damage)
   expect(world.events).toContainEqual(expect.objectContaining({ owner: striker.id,
     event: expect.objectContaining({ type: 'hit', target: shooter.id, targetRevision: shooter.life.revision,
-      delivery: 'weapon', amount: 55 }) }))
+      delivery: 'weapon', amount: launcherFlight.blast.damage }) }))
 })
 
 it.each(['launcher', 'dodgeball'] as const)('selects sword response from %s flight capabilities', kind => {
@@ -554,7 +558,7 @@ it('clips a sword against cover and gives one simultaneous redirection to an unf
   expect(prop.velocity).toEqual(vec())
 
   const world = arena({ authoritative: true })
-  const b = spawnPilot(world, vec(0, 0.018, -4.8), { id: 'b', spawnYaw: Math.PI })
+  const b = spawnPilot(world, vec(0, 0.018, -5.6), { id: 'b', spawnYaw: Math.PI })
   const a = spawnPilot(world, vec(0, 0.018), { id: 'a' })
   const free = testBody(world, 'test-only-body', plus(chestPoint(a.movement), vec(0, 0, -2)), 2)
   world.entities.set('test-only-body', swordResponse, {})
@@ -584,7 +588,7 @@ it('caps repeated deliberate redirection', () => {
     striker.swordControl.swordSwing = { start: world.tick + 1, direction: forward, struck: [] }
     stepPilot(striker, idle)
     expect(state.reflections).toBe(Math.min(i + 1, 2))
-    if (i < 2) expect(length(free.velocity)).toBeCloseTo(59)
+    if (i < 2) expect(length(free.velocity)).toBeCloseTo(59 * swordDeflection.boost)
   }
 })
 

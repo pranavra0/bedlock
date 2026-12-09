@@ -12,6 +12,10 @@ export interface ExplosionDefinition {
   impulseFalloff?: boolean
   normalizeImpulse?: boolean
   strongThreshold?: number
+  /** Impulse scale for the body a flight hit directly. */
+  directImpulse?: number
+  /** Impulse scale on the shooter, for rocket jumps. */
+  selfImpulse?: number
 }
 
 /** Physical and impact capabilities shared by weapons and abilities. */
