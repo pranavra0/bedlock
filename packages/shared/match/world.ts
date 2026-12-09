@@ -155,9 +155,13 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
   }
   return match
 
-  /** Pilot-on-pilot damage stops as soon as the Titan starts to grow. */
+  /**
+   * Pilot-on-pilot damage stops as soon as the Titan starts to grow. The team rule covers operators only:
+   * supply drops and other structures stay breakable by everyone.
+   */
   function isOpponent(source: string, target: string) {
-    return !showdown(match) || (source === match.candidate) !== (target === match.candidate)
+    if (!showdown(match) || !getOperator(match, target)) return true
+    return (source === match.candidate) !== (target === match.candidate)
   }
 }
 

@@ -505,6 +505,25 @@ it('prevents friendly damage among pilots and awards boss damage to the assault 
   expect(result.bossDamage.b).toBeGreaterThan(0)
 })
 
+it('lets pilots break supply drops during the showdown', () => {
+  const session = titan({ supplyInterval: 0.15, supplyDescent: 0.1, supplyLimit: 1, supplyHealth: 20, bossDuration: 30 })
+  session.advance(16)
+  const supply = session.self('b').ffa.supplies[0]
+  expect(supply).toBeDefined()
+  const pilot = session.arena('b')
+  const ground = minus(supply.position, vec(0, supply.height))
+  resetMovement(pilot.movement, plus(ground, vec(0, 0.018, 3)))
+  resetMovement(session.arena('a').movement, vec(40, 0.018, 40))
+  let broken = false
+  for (let index = 0; index < 76 && !broken; index++) {
+    const { origin } = aimPose(pilot.look.aimRig, pilot.movement, pilot.movement.position, pilot.look.aim, pilot.look.recoil)
+    session.act('b', { fire: true }, unit(minus(plus(ground, vec(0, 0.65)), origin)))
+    stepMatch(session)
+    broken = !supplyStates(session).some(item => item.id === supply.id)
+  }
+  expect(broken).toBe(true)
+})
+
 it('ends on boss timeout or destruction and preserves a disconnected mech as an AI takeover', () => {
   const timeout = titan({ bossDuration: 0.1, supplyInterval: 1000 })
   timeout.advance(16)
