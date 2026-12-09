@@ -2,7 +2,7 @@ import type { TargetDefinition } from '../../shared/combat/practice-targets'
 import { vec, type Vec3 } from '../../shared/movement/math'
 import { sampleHeightfield } from '../../shared/physics/heightfield'
 import { stageTemplate, type StageSolid } from '../../shared/physics/stage'
-import { heightfield } from './architecture'
+import { heightfield, islandSides } from './architecture'
 import type { ArenaMap, Seat } from './arena'
 import { bunker, damFace, overpass, shed, slab, tower, type Fixture } from './fixtures'
 import {
@@ -48,6 +48,8 @@ export interface DunesRecipe {
   berm: { height: number; width: number }
   /** Seats sit on a ring this far out, between the quadrant features. */
   seats: { distance: number; count: number }
+  /** The island's sheer sides drop from the rim to this height. */
+  underside: number
 }
 
 export const dunesRecipe: DunesRecipe = {
@@ -64,6 +66,7 @@ export const dunesRecipe: DunesRecipe = {
   trench: { at: 56, width: 9, depth: 4 },
   berm: { height: 6, width: 18 },
   seats: { distance: 93, count: 8 },
+  underside: -30,
 }
 
 const steps = 64
@@ -187,6 +190,7 @@ export function buildDunes(recipe: DunesRecipe = dunesRecipe): ArenaMap {
 
   const solids: StageSolid[] = [
     field,
+    ...islandSides(field, recipe.underside),
     ...towerFixture.solids,
     ...rings.flatMap(arc => arc.solids),
     ...slabs.flatMap(({ fixture }) => fixture.solids),

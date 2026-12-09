@@ -1,4 +1,5 @@
 import { vec, type Vec3 } from '../../shared/movement/math'
+import { heightfieldPoint } from '../../shared/physics/heightfield'
 import type { StageBox, StageHeightfield, StageHull, StageRoad, StageSolid, StageSweep, StageTone } from '../../shared/physics/stage'
 
 export function block(x: number, y: number, z: number, width: number, height: number, depth: number,
@@ -187,4 +188,44 @@ export function trestle(sweep: StageSweep, spacing: number, groundAt: (x: number
     travelled += span
   }
   return legs
+}
+
+/**
+ * Sheer sides for a floating island: one slim convex wedge under each boundary cell of a
+ * heightfield, running from the rim straight down to `base`. The outer faces are vertical, so
+ * they collide as walls a pilot can kick off. Only the outer face and underside are drawn.
+ */
+export function islandSides(field: StageHeightfield, base: number, tone: StageTone = 'bank', inset = 1): StageHull[] {
+  const { rows, cols, center } = field
+  const point = (row: number, col: number) => heightfieldPoint(field, row, col)
+  const rim: Vec3[] = []
+  for (let col = 0; col < cols; col++) rim.push(point(0, col))
+  for (let row = 0; row < rows; row++) rim.push(point(row, cols))
+  for (let col = cols; col > 0; col--) rim.push(point(rows, col))
+  for (let row = rows; row > 0; row--) rim.push(point(row, 0))
+
+  return rim.map((a, index) => {
+    const b = rim[(index + 1) % rim.length]
+    // Inward is toward the field center along the boundary's normal.
+    const mid = vec((a.x + b.x) / 2 - center.x, 0, (a.z + b.z) / 2 - center.z)
+    const inward = Math.abs(mid.x) * field.size.z > Math.abs(mid.z) * field.size.x
+      ? vec(-Math.sign(mid.x), 0, 0) : vec(0, 0, -Math.sign(mid.z))
+    const inner = (p: Vec3, y: number) => vec(p.x + inward.x * inset, y, p.z + inward.z * inset)
+    // The inner top dips steeper than any walkable grade, so it stays under the ground.
+    const vertices = [a, b, vec(b.x, base, b.z), vec(a.x, base, a.z),
+      inner(a, a.y - 2 * inset), inner(b, b.y - 2 * inset), inner(b, base), inner(a, base)]
+    const faces = [...outward(vertices, [0, 1, 2, 3], vec(-inward.x, 0, -inward.z)),
+      ...outward(vertices, [3, 2, 6, 7], vec(0, -1, 0))]
+    return { vertices, faces, tone }
+  })
+}
+
+/** Two triangles over a quad, each wound so its front faces `facing`. */
+function outward(vertices: readonly Vec3[], [a, b, c, d]: readonly number[], facing: Vec3) {
+  return [[a, b, c], [a, c, d]].flatMap(([p, q, r]) => {
+    const u = vec(vertices[q].x - vertices[p].x, vertices[q].y - vertices[p].y, vertices[q].z - vertices[p].z)
+    const v = vec(vertices[r].x - vertices[p].x, vertices[r].y - vertices[p].y, vertices[r].z - vertices[p].z)
+    const nx = u.y * v.z - u.z * v.y, ny = u.z * v.x - u.x * v.z, nz = u.x * v.y - u.y * v.x
+    return nx * facing.x + ny * facing.y + nz * facing.z >= 0 ? [p, q, r] : [p, r, q]
+  })
 }

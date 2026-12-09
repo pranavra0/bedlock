@@ -3,6 +3,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { flat, length, minus, unit, vec, type Vec3 } from '../../shared/movement/math'
 import { mechMovement } from '../../shared/movement/mech'
+import { pilotMovement } from '../../shared/movement/pilot'
 import { createMotor, type MovementMotor } from '../../shared/movement/motor'
 import { stepMovement, type MovementInput } from '../../shared/movement/locomotion'
 import { triangleSlopes } from '../../shared/physics/heightfield'
@@ -142,4 +143,20 @@ it('keeps cloned stages independent', () => {
   restored.step()
   expect(height(restored)).toBeUndefined()
   expect(height(original)).toBeDefined()
+})
+
+it('rings the island with sheer sides a pilot can kick off', () => {
+  const half = dunesRecipe.size / 2
+  const rim = map.solids.filter(solid => 'vertices' in solid && solid.vertices.some(({ z }) => z === half))
+  expect(rim.length).toBeGreaterThan(0)
+  const world = stage()
+  const motor = createMotor(world, vec(0, dunesRecipe.underside + 20, half + 1.2), pilotMovement)
+  const toward = { wish: vec(0, 0, -1), facing: vec(0, 0, -1) }
+  step(motor, 40, toward)
+  expect(motor.position.z).toBeGreaterThan(half)
+  expect(motor.position.z).toBeLessThan(half + 0.7)
+  step(motor, 1, { ...toward, jump: true })
+  expect(motor.mode).toBe('Wall jump')
+  expect(motor.velocity.y).toBeGreaterThan(0)
+  expect(motor.lastWallNormal?.z).toBeGreaterThan(0.9)
 })
