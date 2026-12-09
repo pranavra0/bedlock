@@ -46,21 +46,4 @@ export const launchTuning = {
 export const pilotLaunch = {
   recovery: 0.27,
   steering: 0.18,
-  reboundWindow: 0.65,
-}
-
-/** A tumbling pilot that slams into a wall without teching is pinned there. */
-export const pilotWallPin = {
-  normalYLimit: 0.25,
-  minimumInwardSpeed: 14,
-  duration: 0.45,
-}
-
-export const pilotWallRebound = {
-  bufferTicks: 9,
-  normalYLimit: 0.25,
-  minimumInwardSpeed: 11,
-  tangentialRetention: 0.80,
-  restitution: 0.82,
-  maximumOutwardSpeed: 16,
 }

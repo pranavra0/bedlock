@@ -23,7 +23,7 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals())
 
-it('sends E as a deploy edge once across the protocol, and ignores retired card keys', () => {
+it('sends E as a deploy edge once across the protocol, and keeps weapon keys separate from it', () => {
   const sample = (active = true) => validateInput(encodeInput(1, 0, {
     movement: input.sample(), aim: input.sampleAim(), combat: input.sampleCombat(),
   }, active, 4))!
@@ -34,10 +34,12 @@ it('sends E as a deploy edge once across the protocol, and ignores retired card 
   key('KeyE', true, true)
   expect(decodeInput(sample()).combat.deployPressed).toBe(false)
   key('KeyE', false)
-  for (const code of ['KeyG', 'KeyX', 'Digit1', 'Digit0', 'KeyR']) key(code)
+  for (const code of ['KeyG', 'KeyX', 'Digit2', 'Digit0', 'KeyR']) key(code)
   const combat = decodeInput(sample()).combat
-  expect(combat).toMatchObject({ deployPressed: false, fire: false, melee: false })
+  expect(combat).toMatchObject({ deployPressed: false, fire: false, melee: false,
+    dropWeapon: true, cycleWeapon: true, reload: true, selectSlot: 1 })
   expect(Object.keys(combat)).not.toContain('castCard')
+  expect(decodeInput(sample()).combat).toMatchObject({ dropWeapon: false, cycleWeapon: false, reload: false, selectSlot: undefined })
   key('KeyE')
   windowEvents.dispatchEvent(new Event('blur'))
   expect(input.sampleCombat().deployPressed).toBe(false)
@@ -55,15 +57,15 @@ it('keeps movement and ADS available while deploying, and sends parry as a press
   expect(input.sampleCombat()).toMatchObject({ parryPressed: false, deployPressed: false })
 })
 
-it('uses a quick Shift tap to dash and engages thrusters only after the hold threshold', () => {
+it('dashes on Shift press and engages thrusters only after the hold threshold', () => {
   vi.useFakeTimers()
   try {
     key('ShiftLeft')
     expect(input.sample()).toMatchObject({ boost: false, boostPressed: true })
+    expect(input.sampleCombat().dashPressed).toBe(true)
     vi.advanceTimersByTime(shiftHoldThresholdMs - 1)
     key('ShiftLeft', false)
     expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })
-    expect(input.sampleCombat().dashPressed).toBe(true)
     expect(input.sampleCombat().dashPressed).toBe(false)
 
     key('ShiftRight')
@@ -72,6 +74,7 @@ it('uses a quick Shift tap to dash and engages thrusters only after the hold thr
     expect(input.sample()).toMatchObject({ boost: true, boostPressed: false })
     key('ShiftRight', false)
     expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })
+    expect(input.sampleCombat().dashPressed).toBe(true)
     expect(input.sampleCombat().dashPressed).toBe(false)
   } finally {
     vi.useRealTimers()
@@ -144,7 +147,7 @@ it('keeps an optional dedicated dash bind edge-triggered and clears it on Escape
   const done = vi.fn()
   input.bind('dashCode', done)
   key('KeyB')
-  key('KeyT')
+  key('KeyG')
   expect(done).not.toHaveBeenCalled()
   key('KeyZ')
   expect(done).toHaveBeenCalledWith('KeyZ')
@@ -163,9 +166,10 @@ it('keeps an optional dedicated dash bind edge-triggered and clears it on Escape
 })
 
 it.each([
-  ['KeyQ', 'KeyX', 'KeyF', 'KeyX'],
+  ['KeyQ', 'KeyV', 'KeyF', 'KeyV'],
   ['KeyP', 'KeyZ', 'KeyP', 'KeyZ'],
-  ['KeyX', 'KeyX', 'KeyX', undefined],
+  ['KeyV', 'KeyV', 'KeyV', undefined],
+  ['KeyX', 'KeyG', 'KeyF', undefined],
   ['KeyE', 'KeyE', 'KeyF', undefined],
 ])('restores saved bindings %s and %s without conflicts', (parry, dash, expectedParry, expectedDash) => {
   input.restoreBindings(parry, dash)
@@ -173,26 +177,43 @@ it.each([
   expect(input.dashCode).toBe(expectedDash)
 })
 
-it('casts Grapple on key down, sustains it across held commands, and releases on key up', () => {
-  key('KeyT')
+it('thrusts on Shift at once with a dedicated dash bind, and never dashes on its release', () => {
+  vi.useFakeTimers()
+  try {
+    input.restoreBindings('KeyF', 'KeyV')
+    key('ShiftLeft')
+    expect(input.sample()).toMatchObject({ boost: true, boostPressed: true })
+    key('ShiftLeft', false)
+    expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })
+    expect(input.sampleCombat().dashPressed).toBe(false)
+    key('KeyV')
+    expect(input.sampleCombat().dashPressed).toBe(true)
+    key('KeyV', false)
+
+    input.restoreBindings('KeyF')
+    key('ShiftLeft')
+    expect(input.sample()).toMatchObject({ boost: false, boostPressed: true })
+    vi.advanceTimersByTime(shiftHoldThresholdMs - 1)
+    key('ShiftLeft', false)
+    expect(input.sampleCombat().dashPressed).toBe(true)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('sends direct slot selection once and cycles weapons on X or the wheel', () => {
   const sample = () => validateInput(encodeInput(1, 0, {
     movement: input.sample(), aim: input.sampleAim(), combat: input.sampleCombat(),
   }, true, 4))!
-  const launch = sample()
-  expect(decodeInput(launch).combat).toMatchObject({ grapplePressed: true, grappleHeld: true, deployPressed: false })
-  expect(decodeInput(launch, true).combat).toMatchObject({ grapplePressed: false, grappleHeld: true })
-  windowEvents.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyT', repeat: true }))
-  expect(decodeInput(sample()).combat).toMatchObject({ grapplePressed: false, grappleHeld: true })
-  key('KeyE')
-  expect(decodeInput(sample()).combat).toMatchObject({ grapplePressed: false, grappleHeld: true, deployPressed: true })
-  key('KeyT', false)
-  expect(decodeInput(sample()).combat).toMatchObject({ grapplePressed: false, grappleHeld: false, grappleReleased: true })
-  key('KeyT')
-  key('KeyT', false)
-  expect(decodeInput(sample()).combat).toMatchObject({ grapplePressed: false, grappleHeld: false })
-  key('KeyT')
-  windowEvents.dispatchEvent(new Event('blur'))
-  expect(decodeInput(sample()).combat).toMatchObject({ grapplePressed: false, grappleHeld: false, grappleReleased: true })
+  key('Digit1')
+  const selected = sample()
+  expect(selected.selectSlot).toBe(0)
+  expect(decodeInput(selected).combat.selectSlot).toBe(0)
+  expect(decodeInput(selected, true).combat.selectSlot).toBeUndefined()
+  expect(sample().selectSlot).toBeUndefined()
+  documentEvents.dispatchEvent(Object.assign(new Event('wheel'), { deltaY: 120 }))
+  expect(decodeInput(sample()).combat.cycleWeapon).toBe(true)
+  expect(validateInput({ ...selected, selectSlot: 2 })).toBeUndefined()
 })
 
 it('keeps Titan strike held while charge, slam and Overdrive are press edges', () => {

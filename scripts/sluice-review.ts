@@ -31,17 +31,17 @@ await page.waitForFunction(() => Boolean(window.bedlockCapture))
 
 const setups: Record<string, CaptureSetup> = {
   crossfire: {
-    seed: 147, bots: 7, spawn: vec(17, 8.51, -8.25), yaw: 0, module: 'rail',
+    seed: 147, bots: 7, spawn: vec(17, 8.51, -8.25), yaw: 0, loadout: { weapon: 'sniper' },
     seats: [vec(30, 8.52, -12), vec(42, 8.52, -9), vec(32, 8, 0), vec(-25, 9, -11),
       vec(-34, 8.52, -12), vec(-14, 4.13, -31), vec(7, -4.98, 7)],
   },
   meteor: {
-    seed: 877, bots: 7, spawn: vec(-17, 38, 1), yaw: 0, module: 'rocket',
+    seed: 877, bots: 7, spawn: vec(-17, 38, 1), yaw: 0, loadout: { weapon: 'launcher' },
     seats: [vec(-24, 8.52, -12), vec(-12, 8.52, -12), vec(15, 8.52, -12), vec(20, 6, -2),
       vec(-29, 0.02, 18), vec(-14, -4.98, -4), vec(-9, 4.13, -31)],
   },
   parry: {
-    seed: 29, bots: 3, spawn: vec(1, 0.018, 32), yaw: 0, module: 'scatter',
+    seed: 29, bots: 3, spawn: vec(1, 0.018, 32), yaw: 0, loadout: { weapon: 'shotgun' },
     seats: [vec(), vec(1.45, 0.018, 29.2), vec(), vec(8, 0.018, 32), vec(), vec(-5, 0.018, 26)],
   },
   engine: {

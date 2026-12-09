@@ -96,12 +96,13 @@
               <summary>Keyboard reference</summary>
               <div class="controls">
                 <span><kbd>WASD</kbd> Move</span><span><kbd>Space</kbd> Jump</span>
-                <span><kbd>Shift</kbd> Tap to dash · hold for thrusters · look up to climb or down to dive</span>
-                <span><kbd>Ctrl</kbd> Hold to crouch · slide at speed</span>
-                <span><kbd>LMB</kbd> Fire the docked drone</span><span><kbd>RMB</kbd> Aim</span>
-                <span><kbd>Q</kbd> Tap to slash or lunge a target in the cone · hold for an aimed heavy · aim steeply down in the air to dive</span>
-                <span><kbd>E</kbd> Deploy the drone where you aim · press again to recall</span>
-                <span><kbd>T</kbd> Hold to grapple, let go to release</span>
+                <span><kbd>Shift</kbd> Hold for thrusters · look up to climb or down to dive · tap to dash unless dash has its own key</span>
+                <span><kbd>Ctrl</kbd> Hold to crouch · slide at speed · a loaded gun fires free while sliding</span>
+                <span><kbd>LMB</kbd> Fire through the docked gunbot</span><span><kbd>RMB</kbd> Aim</span>
+                <span><kbd>R</kbd> Reload</span><span><kbd>1</kbd> <kbd>2</kbd> Select weapon · <kbd>X</kbd> or wheel to switch</span>
+                <span><kbd>G</kbd> Drop weapon · stand on another to swap</span>
+                <span><kbd>Q</kbd> Tap to slash or lunge a target in the cone · hold for an aimed heavy</span>
+                <span><kbd>E</kbd> Send the gunbot to perform its ability · press again to recall</span>
                 <span><kbd id="dash-key">Shift tap</kbd> Directional dash</span>
                 <span><kbd id="parry-key">F</kbd> Parry heavies and lunges</span>
                 <span><kbd>C</kbd> Shoulder</span><span><kbd>Tab</kbd> Scoreboard</span><span><kbd>Esc</kbd> Menu</span>
@@ -147,11 +148,11 @@
             <label id="practice-sparring-control">Range target
               <select id="practice-sparring"><option value="static">Stationary</option><option value="sparring">Sword sparring</option></select>
             </label>
-            <fieldset id="practice-module">
-              <legend>Practice drone</legend>
-              <label>Module <select id="practice-module-choice"></select></label>
-              <label class="check"><input id="practice-grapple-cooldown" type="checkbox" checked /> Grapple cooldown</label>
-              <button id="refill-practice-module" type="button" class="subtle">Recharge module</button>
+            <fieldset id="practice-loadout">
+              <legend>Practice loadout</legend>
+              <label>Weapon <select id="practice-weapon"></select></label>
+              <label>Gunbot ability <select id="practice-ability"></select></label>
+              <button id="refill-practice-loadout" type="button" class="subtle">Refill loadout</button>
             </fieldset>
             <button id="reset-range" type="button" class="subtle">Reset practice</button>
           </fieldset>
@@ -181,8 +182,7 @@
 
       <section id="pilot-round" aria-label="Round status" hidden>
         <span id="pilot-phase" class="hud-label">Free-for-all</span>
-        <time id="pilot-time"></time><span id="pilot-rank"></span>
-        <span id="pilot-lift" hidden></span>
+        <time id="pilot-time"></time><span id="pilot-rank"></span><span id="pilot-bounty"></span>
       </section>
       <section id="boss-hud" class="panel boss-hud" aria-label="Titan battle status" hidden>
         <strong id="boss-label">Titan</strong><span id="boss-time"></span>
@@ -190,14 +190,22 @@
         <span id="boss-role"></span><span id="boss-survivors"></span>
       </section>
       <div id="survivor-reveal" aria-hidden="true" hidden></div>
+      <section id="selection" class="panel" aria-live="polite" hidden>
+        <strong id="selection-name"></strong>
+      </section>
       <section id="respawn" tabindex="-1" class="panel respawn" aria-label="Death status" hidden>
-        <header><strong id="death-title">Respawn</strong><p id="respawn-time"></p></header>
+        <header><strong id="death-title">Respawn</strong><span id="death-credits"></span><p id="respawn-time"></p></header>
+        <div id="death-store" hidden>
+          <div id="shop-catalog" aria-label="Store"></div>
+          <div id="shop-orders"><span>Next life</span><ol id="shop-inventory" aria-label="Next-life equipment"></ol></div>
+          <p id="shop-feedback" role="status"></p>
+        </div>
       </section>
       <section id="scoreboard" class="panel scoreboard" aria-labelledby="scoreboard-title" hidden>
         <h2 id="scoreboard-title">Practice results</h2>
         <dl id="range-score"><div><dt>Targets down</dt><dd id="stats-kills">0</dd></div><div><dt>Deaths</dt><dd id="stats-deaths">0</dd></div></dl>
         <table id="match-score" hidden>
-          <thead><tr><th scope="col">Pilot</th><th scope="col">Banked</th><th scope="col">Carried</th><th scope="col">Kills</th><th scope="col">Deaths</th><th scope="col" hidden>Boss damage</th></tr></thead>
+          <thead><tr><th scope="col">Pilot</th><th scope="col">Chips</th><th scope="col">Streak</th><th scope="col">Kills</th><th scope="col">Deaths</th><th scope="col" hidden>Boss damage</th></tr></thead>
           <tbody></tbody>
         </table>
       </section>
@@ -209,8 +217,8 @@
             <h2 id="health-label" class="hud-label">Health</h2>
             <div id="health-number"><strong id="health-current" class="hud-number">100</strong><span id="health-max"> / 100</span></div>
             <div class="vitals-track" aria-hidden="true"><i id="health-fill"></i></div>
-            <div id="plating" class="hud-label"><span>Plating</span> <strong id="plating-count">0</strong><span id="plating-cap"></span></div>
-            <div class="vitals-track plating-track" aria-hidden="true"><i id="plating-fill"></i></div>
+            <div id="armor" class="hud-label"><span>Armor</span> <strong id="armor-count">0</strong><span id="armor-cap"></span></div>
+            <div class="vitals-track armor-track" aria-hidden="true"><i id="armor-fill"></i></div>
           </section>
           <div id="fuel" hidden>
             <label id="fuel-label" for="fuel-fill" class="hud-label">Fuel</label>
@@ -227,7 +235,7 @@
             </div>
             <div id="pilot-combat-hud">
               <div id="pilot-weapon" class="hud-label"></div>
-              <div class="ammo-rail" aria-label="Drone charge">
+              <div class="ammo-rail" aria-label="Ammunition">
                 <strong id="ammo" class="hud-number"></strong><span id="ammo-capacity"></span>
                 <i id="reload-progress" aria-hidden="true" hidden></i>
               </div>
@@ -244,19 +252,17 @@
             <div id="dash-action">
               <kbd id="dash-hud-key">Shift tap</kbd><span>Dash</span>
             </div>
-            <div id="grapple-action">
-              <kbd>T</kbd><span>Grapple</span><small id="grapple-status"></small>
-            </div>
           </div>
           <div id="equipment-hud">
             <div id="equipment-stack">
-              <div id="drone-card" class="hud-card selected">
-                <i class="weapon-silhouette" aria-hidden="true"></i><strong id="drone-module"></strong>
-                <span id="drone-charge"></span><small id="drone-form"></small>
+              <div class="hud-card weapon-card"><i class="weapon-silhouette" aria-hidden="true"></i><strong></strong><span></span><small></small></div>
+              <div class="hud-card weapon-card"><i class="weapon-silhouette" aria-hidden="true"></i><strong></strong><span></span><small></small></div>
+              <div id="drone-card" class="hud-card">
+                <strong id="drone-ability"></strong><span id="drone-status"></span><small id="drone-form"></small>
               </div>
             </div>
             <div class="equipment-controls">
-              <span><kbd>E</kbd> <b id="drone-action"></b></span><span id="drone-cargo"></span>
+              <span><kbd>E</kbd> <b id="drone-action"></b></span>
             </div>
           </div>
         </section>

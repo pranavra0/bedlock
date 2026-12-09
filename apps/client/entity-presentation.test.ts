@@ -4,7 +4,7 @@ import { spatialView } from '../../packages/shared/combat/presentation'
 import { vec } from '../../packages/shared/movement/math'
 import { captureEntityPresentation, interpolateEntities } from './entity-presentation'
 
-it('holds detached render state in row order and steps across reflection discontinuities', () => {
+it('holds detached render state in row order and steps across deflection discontinuities', () => {
   const origin = 'pilot'
   const owner = { origin, credit: origin }
   const rows: EntitySnapshot[] = [
@@ -12,8 +12,6 @@ it('holds detached render state in row order and steps across reflection discont
       radialForce: { radius: 5, strength: 2 } },
     { id: 'pad', ownership: owner, transform: { position: vec(2) }, lifetime: { until: 100 },
       redirectSurface: { direction: vec(0, 1), normal: vec(0, 1), radius: 2, speed: 5, reuse: 2, cue: 'bouncePad' } },
-    { id: 'mirror', ownership: owner, transform: { position: vec(3) }, lifetime: { until: 100 },
-      reflectSurface: { direction: vec(0, 0, -1), radius: 4, cue: 'mirror' } },
     ...['reflected', 'moving'].map((id): EntitySnapshot => ({
       id, ownership: owner, transform: { position: vec(0, 2) }, motion: { velocity: vec(10) },
       flight: { style: { kind: 'launcher' }, distance: 0, direction: vec(1) },
@@ -23,10 +21,9 @@ it('holds detached render state in row order and steps across reflection discont
   const captured = captureEntityPresentation(rows)
   rows[0].transform!.position.x = 9
   rows[1].redirectSurface!.direction.y = -1
-  rows[2].reflectSurface!.direction.z = 1
-  rows[3].flight!.discontinuity = { index: 1, point: vec(1, 2), distance: 1 }
-  rows[3].ownership = { origin, credit: 'opponent' }
-  for (const row of rows.slice(3)) {
+  rows[2].flight!.discontinuity = { index: 1, point: vec(1, 2), distance: 1 }
+  rows[2].ownership = { origin, credit: 'opponent' }
+  for (const row of rows.slice(2)) {
     row.transform!.position.x = 2
     row.flight!.distance = 2
   }

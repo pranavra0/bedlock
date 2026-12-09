@@ -31,12 +31,11 @@ function captureSnapshots(match: Match, detach: boolean) {
     bossHealth: match.bossHealth, bossMaxHealth: match.bossMaxHealth, bossDamage: { ...match.bossDamage },
     ...(match.status === 'boss' && match.rules.bossMode === 'elimination' && { survivors: livingOpponents(match).length }),
     ...(match.result && { result: match.result }),
-    pickups: pickups(match).map(({ site: _site, heldFrom: _from, heldUntil: _until, ...pickup }) => pickup),
+    pickups: pickups(match).map(({ site: _site, ...pickup }) => pickup),
     supplies: supplyStates(match),
     deliveries: deliveries(match).map(({ id, release, releaseAt, approach, released }) => ({
       id, release, approach, time: (match.tick - releaseAt) * TICK, released,
     })),
-    ...(match.liftVisit && { lift: match.liftVisit }),
     ...(match.debugBots && { bots: roster.flatMap(pilot => pilot.brain ? [botReport(pilot.brain, pilot)] : []) }),
   }
   const snapshots = buildSnapshots(match, ffa, roster, detach)
@@ -47,7 +46,7 @@ function captureSnapshots(match: Match, detach: boolean) {
 function buildSnapshots(match: Match, ffa: FfaState, roster: ReturnType<typeof operators>, detach: boolean): Map<string, MatchSnapshot> {
   const actorViews: OperatorState[] = roster.map(pilot => {
     const { id, ...view } = pilotPoseView(pilot)
-    return { id, seat: pilot.seat, ...view, chips: pilot.plating.chips,
+    return { id, seat: pilot.seat, ...view, chips: pilot.progress.chips, armor: pilot.armor.value,
       ...(pilot.life.spawnProtectedUntil > match.tick && { spawnProtectedUntil: pilot.life.spawnProtectedUntil }) }
   })
   const actors = detach ? structuredClone(actorViews) : actorViews
@@ -61,6 +60,7 @@ function buildSnapshots(match: Match, ffa: FfaState, roster: ReturnType<typeof o
     snapshots.set(id, {
       tick: match.tick, ack: player.ack, self: detach ? snapshotPilot(player) : pilotSnapshotView(player), operators: actors,
       entities, fractures, events: events.filter(({ owner, event }) => owner === id || event.type !== 'hurt'),
+      credits: player.progress.credits, nextLife: [...player.nextLife], shop: player.replies.splice(0),
       ffa: id === match.candidate && !isDead(player.vitals) && match.survivorReveal
         ? { ...ffa, survivorReveal: match.survivorReveal.filter(marker => roster.some(actor => actor.id === marker.id && !isDead(actor.vitals))) }
         : ffa,

@@ -1,12 +1,11 @@
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import type { Ability } from '../../packages/content/abilities/pilot'
 import { swordTuning } from '../../packages/content/weapons/pilot'
-import type { ChipTransfer, ProgressEvent } from '../../packages/shared/match/ffa'
+import type { ProgressEvent } from '../../packages/shared/match/ffa'
 import { seededRandom } from '../../packages/shared/match/random'
 import { dot, length, minus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import type { EventPhase } from './connection'
 import { explosionPresets, type ExplosionKind } from './explosion-presets'
-import type { TrailPose } from './trail-view'
 import { confirmationKind, impactFeedback, type ConfirmationKind, type Hit } from './impact-feedback'
 import { impactSample, impactSamples, type ImpactSample } from './impact-audio'
 
@@ -14,16 +13,7 @@ const cues = ['rifle', 'smg', 'shotgun', 'precision', 'launcher', 'reload', 'foo
   'sword', 'impact', 'pickup', 'supply'] as const
 type Cue = typeof cues[number]
 type Tone = readonly [wave: OscillatorType, from: number, to: number, length: number, delay?: number, wobble?: number]
-// Steals ring like a register, spills tinkle outward, bursts crash, and banking ticks upward.
-const chipTones: Record<ChipTransfer, (count: number) => readonly Tone[]> = {
-  steal: count => [['square', 1568, 1568, 0.07], ['triangle', 2093, 2093, 0.22, 0.06],
-    ...Array.from({ length: Math.min(3, count) }, (_, i): Tone => ['sine', 2637, 2794, 0.09, 0.1 + i * 0.05])],
-  strip: count => Array.from({ length: Math.min(5, count + 1) }, (_, i): Tone => ['triangle', 2400 - i * 180, 1900 - i * 160, 0.08, i * 0.035]),
-  burst: count => [['triangle', 420, 140, 0.4],
-    ...Array.from({ length: Math.min(7, 2 + Math.floor(count / 4)) }, (_, i): Tone => ['triangle', 2600 - i * 150, 1700, 0.1, 0.03 + i * 0.03])],
-  bank: () => [['sine', 1318, 1760, 0.09]],
-  drone: count => Array.from({ length: Math.min(4, count) }, (_, i): Tone => ['sine', 1975 + i * 130, 2217 + i * 130, 0.07, i * 0.045]),
-}
+const bountyTones: readonly Tone[] = [['sine', 523, 523, 0.18], ['sine', 784, 784, 0.3, 0.16]]
 // Deploys chirp up, recalls chirp down, and a destroyed drone sputters out.
 const droneTones: Record<string, readonly Tone[]> = {
   deploy: [['square', 660, 1320, 0.09], ['sine', 1320, 1760, 0.06, 0.07]],
@@ -31,26 +21,17 @@ const droneTones: Record<string, readonly Tone[]> = {
   dock: [['triangle', 880, 880, 0.05], ['sine', 1320, 1320, 0.07, 0.05]],
   destroyed: [['sawtooth', 520, 90, 0.45, 0, 18], ['triangle', 300, 60, 0.35, 0.05]],
   reboot: [['sine', 440, 880, 0.18], ['sine', 880, 1175, 0.12, 0.18]],
-  burnout: [['square', 520, 260, 0.22, 0, 9]],
 }
-const liftBeaconTones: readonly Tone[] = [['sine', 523, 523, 0.35], ['sine', 659, 659, 0.35, 0.38], ['sine', 784, 784, 0.6, 0.76]]
-const liftHornTones: readonly Tone[] = [['sawtooth', 98, 104, 1.1], ['sawtooth', 147, 155, 1.1], ['triangle', 196, 196, 0.9, 0.1]]
 const heavyMeleeTones: readonly Tone[] = [
   ['triangle', 268, 720, swordTuning.heavyWindup - swordTuning.heavyCue],
   ['sine', 920, 1410, 0.15],
 ]
 const abilityTones: Record<Ability, readonly Tone[]> = {
-  rail: [['sawtooth', 164, 64, 0.26], ['triangle', 980, 530, 0.15]],
-  mirror: [['sine', 1540, 920, 0.21], ['triangle', 620, 1200, 0.16, 0.04]],
-  kickback: [['sine', 103, 226, 0.1], ['triangle', 220, 53, 0.34, 0.075]],
   gravity: [['sine', 82, 52, 0.58], ['triangle', 340, 149, 0.43], ['sine', 410, 100, 0.47, 0.12]],
-  knockdown: [['triangle', 960, 300, 0.15], ['square', 380, 180, 0.1, 0.11]],
   rift: [['sine', 450, 1400, 0.13], ['triangle', 950, 136, 0.20, 0.11]],
   bouncePad: [['triangle', 200, 980, 0.2]],
-  arcShot: [['triangle', 2320, 1690, 0.039], ['sine', 3140, 2990, 0.031]],
   meteor: [['sine', 1100, 98, 0.58], ['triangle', 200, 50, 0.47]],
   dodgeball: [['triangle', 190, 315, 0.17, 0, 0.23], ['sine', 355, 174, 0.24, 0.06, 0.24]],
-  grapple: [['triangle', 920, 265, 0.13, 0, 0.1], ['sine', 1410, 780, 0.11, 0.06]],
 }
 
 const dodgeballBoing: readonly Tone[] = [
@@ -58,16 +39,6 @@ const dodgeballBoing: readonly Tone[] = [
   ['sine', 544, 194, 0.34, 0.024, 0.48],
   ['sine', 95, 42, 0.12],
 ]
-const arcDirect: readonly Tone[] = [['triangle', 1490, 1470, 0.089], ['sine', 2220, 2200, 0.106, 0.009], ['sine', 3770, 3250, 0.032]]
-const arcTerrain: readonly Tone[] = [['triangle', 1230, 640, 0.054]]
-const hissRange = 22
-
-interface HissVoice {
-  source: AudioBufferSourceNode
-  filter: BiquadFilterNode
-  gain: GainNode
-  pan: StereoPannerNode
-}
 
 function explosionSample(context: AudioContext) {
   const buffer = context.createBuffer(1, Math.ceil(context.sampleRate * 1.3), context.sampleRate)
@@ -98,8 +69,6 @@ export class GameAudio {
   private lastShot?: { source: string; at: number }
   private blastSample?: AudioBuffer
   private blastVoices = 0
-  private flightNoise?: AudioBuffer
-  private readonly hiss = new Map<string, HissVoice>()
   private readonly impactSounds = new Map<ImpactSample, AudioBuffer>()
   private pendingConfirmation?: ConfirmationKind
   private confirmationVoice?: { kind: ConfirmationKind; source: AudioBufferSourceNode; gain: GainNode }
@@ -228,67 +197,6 @@ export class GameAudio {
     }
   }
 
-  updateArcFlights(flights: readonly TrailPose[], listener: Vec3, facing: Vec3) {
-    const context = this.context
-    if (!context || context.state !== 'running') return
-    for (const id of this.hiss.keys()) {
-      const flight = flights.find(row => row.id === id)
-      if (!flight || length(minus(flight.position, listener)) >= hissRange) this.stopHiss(id)
-    }
-    const right = vec(-facing.z, 0, facing.x)
-    for (const flight of flights) {
-      const offset = minus(flight.position, listener)
-      const distance = length(offset)
-      if (distance >= hissRange) continue
-      let voice = this.hiss.get(flight.id)
-      if (!voice) {
-        if (this.hiss.size >= 8) continue
-        if (!this.flightNoise) {
-          this.flightNoise = context.createBuffer(1, Math.floor(context.sampleRate * 0.5), context.sampleRate)
-          const frames = this.flightNoise.getChannelData(0)
-          const random = seededRandom(0x417263)
-          for (let i = 0; i < frames.length; i++) frames[i] = random() * 2 - 1
-        }
-        const source = context.createBufferSource()
-        const filter = context.createBiquadFilter()
-        const gain = context.createGain()
-        const pan = context.createStereoPanner()
-        source.buffer = this.flightNoise
-        source.loop = true
-        filter.type = 'bandpass'
-        filter.Q.value = 0.85
-        gain.gain.value = 0
-        source.connect(filter).connect(gain).connect(pan).connect(this.master!)
-        source.start()
-        voice = { source, filter, gain, pan }
-        this.hiss.set(flight.id, voice)
-      }
-      const toward = unit(offset)
-      voice.gain.gain.setTargetAtTime(0.12 * (1 - distance / hissRange) ** 2, context.currentTime, 0.024)
-      voice.pan.pan.setTargetAtTime(dot(toward, right) * Math.min(0.9, distance * 0.21), context.currentTime, 0.024)
-      voice.filter.frequency.setTargetAtTime(2900 - dot(flight.direction, toward) * 800, context.currentTime, 0.038)
-    }
-  }
-
-  private stopHiss(id: string) {
-    const voice = this.hiss.get(id)
-    if (!voice || !this.context) return
-    this.hiss.delete(id)
-    const at = this.context.currentTime
-    voice.gain.gain.setTargetAtTime(0, at, 0.012)
-    voice.source.onended = () => {
-      voice.source.disconnect()
-      voice.filter.disconnect()
-      voice.gain.disconnect()
-      voice.pan.disconnect()
-    }
-    voice.source.stop(at + 0.06)
-  }
-
-  clearArcFlights() {
-    for (const id of this.hiss.keys()) this.stopHiss(id)
-  }
-
   event(event: CombatEvent, listener: Vec3, facing: Vec3, phase?: EventPhase,
     owner = 'source' in event ? event.source : '') {
     if (phase === 'confirmed' && event.type === 'shot') return
@@ -298,7 +206,7 @@ export class GameAudio {
         const at = performance.now()
         if (this.lastShot?.source === event.source && at - this.lastShot.at < 30) return
         this.lastShot = { source: event.source, at }
-        this.play(event.weapon === 'pistol' ? 'rifle' : event.weapon === 'revolver' ? 'precision' : event.weapon === 'pipe' ? 'launcher' : event.weapon, point, listener, facing, 0.42)
+        this.play(event.weapon === 'pistol' ? 'rifle' : event.weapon === 'sniper' ? 'precision' : event.weapon, point, listener, facing, 0.42)
         break
       }
       case 'reload':
@@ -306,7 +214,6 @@ export class GameAudio {
         break
       case 'melee': this.play('sword', point, listener, facing, 0.37, event.heavy ? 0.75 : 1.15); break
       case 'lunge': this.play('boost', point, listener, facing, 0.3, 1.75); break
-      case 'pin': this.play('impact', point, listener, facing, 0.62, 0.7); break
       case 'drone': this.playTones(droneTones[event.phase] ?? [], point, listener, facing, 0.3, 60, 0.005); break
       case 'parry':
         this.contactSound('parry', owner, point, listener, facing)
@@ -317,7 +224,6 @@ export class GameAudio {
         } else if (event.action === 'slam') this.play('sword', point, listener, facing, 0.35, 0.57)
         else if (event.action !== 'strike') this.play('boost', point, listener, facing, 0.35, 0.84)
         break
-      case 'rebound': this.play('impact', point, listener, facing, 0.54, 1.24); break
       case 'dash':
         this.play('boost', point, listener, facing, 0.4, 1.36)
         break
@@ -341,17 +247,7 @@ export class GameAudio {
       case 'impact':
         if (event.deflection) this.contactSound('deflection', owner, point, listener, facing)
         break
-      case 'ability':
-        if (event.cue === 'reflect') this.contactSound('deflection', owner, point, listener, facing)
-        else this.playAbility(event, listener, facing)
-        break
-      case 'flight':
-        if (event.style.kind !== 'ability' || event.style.ability !== 'arcShot') break
-        if (event.beat === 'launch') this.playTones(abilityTones.arcShot, point, listener, facing, 0.23, 65, 0.005)
-        if (event.beat === 'direct') this.playTones(arcDirect, point, listener, facing, 0.26, 65, 0.004)
-        if (event.beat === 'terrain') this.playTones(arcTerrain, point, listener, facing, 0.12, 65, 0.006)
-        if (event.beat !== 'launch' && event.beat !== 'turn') this.stopHiss(event.flightId)
-        break
+      case 'ability': this.playAbility(event, listener, facing); break
     }
   }
 
@@ -361,19 +257,13 @@ export class GameAudio {
       this.playTones(dodgeballBoing, event.point, listener, facing, cue === 'bounce' ? 0.47 : 0.40, 76)
       return
     }
-    if (ability === 'kickback' && cue === 'impact') return
     let tones = abilityTones[ability]
     let volume = 0.19
-    if (cue === 'release') {
-      tones = [['triangle', 590, 180, 0.12, 0, 0.2]]
-      volume = 0.14
-    } else if (cue === 'charge') {
-      tones = [['triangle', 100, 890, event.duration ?? 0.65], ['sine', 146, 1120, 0.48, 0.12]]
-    } else if (cue === 'impact') {
+    if (cue === 'impact') {
       if (ability === 'meteor') {
         tones = [['triangle', 130, 38, 0.44], ['square', 190, 62, 0.17]]
       } else {
-        tones = [['triangle', ability === 'rail' ? 620 : 420, 90, 0.1]]
+        tones = [['triangle', 420, 90, 0.1]]
         volume = 0.09
       }
     }
@@ -437,10 +327,7 @@ export class GameAudio {
     switch (event.type) {
       case 'supplyArrival': this.play('supply', event.position, listener, facing, 0.5); break
       case 'pickup': this.play('pickup', listener, listener, facing, 0.3, event.kind === 'chip' ? 1.24 : 1); break
-      case 'chips': this.playTones(chipTones[event.transfer](event.count), event.position, listener, facing,
-        event.transfer === 'bank' ? 0.22 : 0.42, 70, 0.005); break
-      case 'lift': if (event.phase !== 'departed') this.playTones(event.phase === 'beacon' ? liftBeaconTones : liftHornTones,
-        event.position, listener, facing, 0.55, 260); break
+      case 'bounty': this.playTones(bountyTones, event.position, listener, facing, 0.4, 260); break
     }
   }
 

@@ -1,6 +1,6 @@
 import { createMatch, disposeMatch, joinMatch, leaveMatch, stepMatch } from '../../packages/shared/match/world'
 import { withMatchSnapshotViews } from '../../packages/shared/match/snapshots'
-import { queueInput } from '../../packages/shared/match/commands'
+import { queueInput, queuePurchase } from '../../packages/shared/match/commands'
 import { setReady } from '../../packages/shared/match/round'
 import { Room, type Client } from '@colyseus/core'
 import { sluiceSeats } from '../../packages/content/maps/sluice'
@@ -17,6 +17,10 @@ export class PilotRoom extends Room {
   onCreate() {
     this.onMessage('ready', client => { this.subscribed.add(client.sessionId) })
     this.onMessage('input', (client, message: unknown) => { queueInput(this.session, client.sessionId, message) })
+    this.onMessage('shop', (client, message: unknown) => {
+      const reply = queuePurchase(this.session, client.sessionId, message)
+      if (reply) client.send('purchase', reply)
+    })
     this.onMessage('roundReady', (client, ready: unknown) => {
       if (typeof ready !== 'boolean') return
       setReady(this.session, client.sessionId, ready)

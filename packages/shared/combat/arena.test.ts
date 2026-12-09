@@ -1,5 +1,5 @@
 import { practiceMotor } from './components'
-import { setPracticeModule } from './practice'
+import { setPracticeLoadout } from './practice'
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from './world'
 import type { Pilot } from './combatant'
 import { snapshotPilot } from './combat-snapshot'
@@ -69,7 +69,7 @@ describe('fixed-tick combat', () => {
     expect(open.arena.world.entities.get('drone', practiceMotor)!.position.x).toBeGreaterThan(1)
     expect(open.events()).toContainEqual(expect.objectContaining({ type: 'telegraph', attack: 'rifle' }))
     open.step({}, 45)
-    expect(open.events()).toContainEqual(expect.objectContaining({ type: 'shot', source: 'drone', weapon: 'rifle' }))
+    expect(open.events()).toContainEqual(expect.objectContaining({ type: 'shot', source: 'drone', weapon: 'pistol' }))
     expect(open.arena.vitals.value).toBe(87)
     const hidden = yard([drone], [floor, wall])
     hidden.step({}, 230)
@@ -80,7 +80,7 @@ describe('fixed-tick combat', () => {
   it('replays practice combat identically at different render rates', () => {
     const replay = (fps: number) => {
       const { arena, events, step } = yard(pilotRangeTargets, yardBoxes, pilotRangeSpawn)
-      setPracticeModule(arena, 'rocket')
+      setPracticeLoadout(arena, { weapon: 'launcher' })
       const clock = new FixedClock()
       for (let frame = 0; frame < fps * 5; frame++) clock.advance(1 / fps, () => {
         const now = arena.world.tick

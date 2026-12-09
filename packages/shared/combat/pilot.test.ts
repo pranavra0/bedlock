@@ -1,10 +1,9 @@
 import { flightViews, spawnFlight } from './projectiles'
-import { pilotView, spatialView } from './presentation'
 import { restoreCombatEntities, snapshotCombatEntities } from './entity-snapshot'
 import { practiceMotor } from './components'
 import { addPropHurtbox, sphereShape } from './hitboxes'
 import { addBody } from './spatial'
-import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from './world'
+import { stepPilot, disposeCombatWorld, createCombatWorld, practicePolicy, spawnPilot, type CombatPolicy } from './world'
 import { impulseMovement } from '../movement/motor'
 import { canShoot, chargingMelee } from './weapons'
 import type { Pilot } from './combatant'
@@ -14,12 +13,12 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { vec } from '../movement/math'
 import type { StageBox } from '../physics/stage'
-import { setPracticeModule } from './practice'
+import { setPracticeLoadout } from './practice'
 import { droneOf } from './drone'
-import { droneModules, droneTuning } from '../../content/drone/modules'
-import { droneMuzzle } from './pilot'
+import { activeSlot, droneMuzzle } from './pilot'
 import { createVitals, ticks } from './rules'
-import { pilotWeapons, swordTuning } from '../../content/weapons/pilot'
+import { launcherFlight, pilotWeapons, swordTuning } from '../../content/weapons/pilot'
+import type { FlightDefinition } from '../../content/weapons/projectiles'
 
 const arenas: Pilot[] = []
 const floor: StageBox = { center: vec(0, -0.5), size: vec(150, 1, 150), tone: 'floor' }
@@ -32,8 +31,8 @@ const idle: ArenaInput = {
 beforeAll(async () => { await RAPIER.init() })
 afterEach(() => { for (const arena of arenas.splice(0)) disposeCombatWorld(arena.world) })
 
-function pilot(target = vec(0.65, 0, -8), obstacles: StageBox[] = [], start = vec(0, 0.018, 0)) {
-  const world = createCombatWorld([floor, ...obstacles], { targets: [{ id: 'target', position: target }] })
+function pilot(target = vec(0.65, 0, -8), obstacles: StageBox[] = [], start = vec(0, 0.018, 0), policy?: CombatPolicy) {
+  const world = createCombatWorld([floor, ...obstacles], { targets: [{ id: 'target', position: target }], policy })
   const arena = spawnPilot(world, start, { seed: 42 })
   arenas.push(arena)
   const step = (combat: Partial<ArenaInput['combat']> = {}, count = 1, aim = idle.aim) => {
@@ -95,34 +94,60 @@ it('deals full bolt damage to a prop within falloff range and less beyond it', (
   expect(dealt).toBeLessThan(damage)
 })
 
-it('fires the base module forever at its cadence with no reload', () => {
-  const { arena, step } = pilot(vec(40, 0, -8))
-  const shots = () => arena.world.events.filter(({ event }) => event.type === 'shot')
-  step({ fire: true }, 300)
-  const interval = ticks(1 / pilotWeapons.pistol.rate)
-  expect(shots().map(({ tick }) => tick)).toEqual(Array.from({ length: Math.ceil(300 / interval) }, (_, index) => 1 + index * interval))
-  expect(droneOf(arena)).toMatchObject({ module: 'base', charge: droneTuning.charge })
-})
-
-it('spends module charge per shot and burns out to the base module at zero', () => {
+it('fires the pistol at its cadence and reloads its magazine without ever spending reserve', () => {
   const { arena, events, step } = pilot(vec(40, 0, -8))
-  setPracticeModule(arena, 'rail')
-  const drone = droneOf(arena)!
-  const { shotCost } = droneModules.rail
-  step({ fire: true })
-  expect(events()).toContainEqual(expect.objectContaining({ type: 'shot', weapon: 'precision' }))
-  expect(drone.charge).toBe(droneTuning.charge - shotCost)
-  drone.charge = shotCost
-  step({}, ticks(1 / pilotWeapons.precision.rate))
-  step({ fire: true })
-  expect(drone).toMatchObject({ module: 'base', charge: droneTuning.charge })
-  expect(events()).toContainEqual(expect.objectContaining({ type: 'drone', phase: 'burnout', module: 'rail' }))
-  step({}, ticks(1 / pilotWeapons.precision.rate))
-  step({ fire: true })
-  expect(events().filter(event => event.type === 'shot').at(-1)).toMatchObject({ weapon: 'pistol' })
+  const { magazine, rate, reload } = pilotWeapons.pistol
+  const shots = () => arena.world.events.filter(({ event }) => event.type === 'shot').map(({ tick }) => tick)
+  step({ fire: true }, ticks(1 / rate) * (magazine - 1) + ticks(reload) + 1)
+  const fired = shots()
+  expect(fired.length).toBe(magazine + 1)
+  expect(fired.slice(1, magazine).map((tick, index) => tick - fired[index])).toEqual(Array(magazine - 1).fill(ticks(1 / rate)))
+  expect(fired[magazine] - fired[magazine - 1]).toBe(ticks(reload))
+  expect(events().filter(event => event.type === 'reload').map(event => event.type === 'reload' && event.phase)).toEqual(['start', 'finish'])
+  expect(activeSlot(arena.weaponControl.arsenal)).toMatchObject({ weapon: 'pistol', ammo: magazine - 1, reserve: 0 })
 })
 
-it('keeps fire cadence during a slide', () => {
+it('reloads from reserve on demand and when empty, and stops firing once both run out', () => {
+  const { arena, events, step } = pilot(vec(40, 0, -8))
+  setPracticeLoadout(arena, { weapon: 'sniper' })
+  const { magazine, rate, reload, reserve } = pilotWeapons.sniper
+  const slot = activeSlot(arena.weaponControl.arsenal)!
+  expect(slot).toMatchObject({ weapon: 'sniper', ammo: magazine, reserve: reserve * magazine })
+  step({ fire: true })
+  step({}, ticks(1 / rate))
+  step({ fire: true })
+  expect(slot.ammo).toBe(magazine - 2)
+  step({ reload: true })
+  expect(slot.reloadAt).toBeGreaterThan(0)
+  step({}, ticks(reload))
+  expect(slot).toMatchObject({ ammo: magazine, reserve: reserve * magazine - 2, reloadAt: 0 })
+  step({ fire: true }, (magazine + reserve * magazine) * (ticks(1 / rate) + ticks(reload)))
+  const shots = events().filter(event => event.type === 'shot')
+  expect(shots).toHaveLength(magazine + reserve * magazine)
+  expect(shots.every(event => event.type === 'shot' && event.weapon === 'sniper')).toBe(true)
+  expect(slot).toMatchObject({ ammo: 0, reserve: 0, reloadAt: 0 })
+})
+
+it('selects and cycles weapon slots, and drops the selected weapon to the policy', () => {
+  const dropped: string[] = []
+  const { arena, step } = pilot(vec(40, 0, -8), [], undefined,
+    { ...practicePolicy, dropWeapon: (_owner, slot) => { dropped.push(slot.weapon) } })
+  setPracticeLoadout(arena, { weapon: 'smg' })
+  const arsenal = arena.weaponControl.arsenal
+  expect(arsenal.slots.map(slot => slot.weapon)).toEqual(['pistol', 'smg'])
+  expect(arsenal.selected).toBe(1)
+  step({ selectSlot: 0 })
+  expect(arsenal.selected).toBe(0)
+  step({ cycleWeapon: true })
+  expect(arsenal.selected).toBe(1)
+  step({ dropWeapon: true })
+  expect(dropped).toEqual(['smg'])
+  expect(arsenal.slots.map(slot => slot.weapon)).toEqual(['pistol'])
+  step({ dropWeapon: true })
+  expect(dropped).toEqual(['smg'])
+})
+
+it('keeps fire cadence during a grounded slide without spending rounds', () => {
   const { arena, events, step } = pilot()
   const slide = { ...idle.movement, crouch: true }
   const shots = () => events().filter(event => event.type === 'shot')
@@ -136,11 +161,13 @@ it('keeps fire cadence during a slide', () => {
   expect(shots()).toHaveLength(1)
   fire()
   expect(shots()).toHaveLength(2)
+  expect(activeSlot(arena.weaponControl.arsenal)!.ammo).toBe(pilotWeapons.pistol.magazine)
   step()
 })
 
-it('cannot shoot while the drone is away, and shoots again once it docks', () => {
+it('cannot shoot or reload while the gunbot is away, and shoots again once it docks', () => {
   const { arena, events, step } = pilot(vec(40, 0, -8))
+  setPracticeLoadout(arena, { ability: 'gravity' })
   const drone = droneOf(arena)!
   step({ deployPressed: true })
   expect(drone.phase).toBe('deploying')
@@ -148,6 +175,9 @@ it('cannot shoot while the drone is away, and shoots again once it docks', () =>
   step({ fire: true }, 60)
   expect(drone.phase).toBe('deployed')
   expect(events().filter(event => event.type === 'shot')).toHaveLength(0)
+  activeSlot(arena.weaponControl.arsenal)!.ammo = 3
+  step({ reload: true })
+  expect(activeSlot(arena.weaponControl.arsenal)!.reloadAt).toBe(0)
   step({ deployPressed: true })
   expect(drone.phase).toBe('recalling')
   let waited = 0
@@ -160,6 +190,7 @@ it('cannot shoot while the drone is away, and shoots again once it docks', () =>
 
 it('replays a deploy and recall identically from a snapshot', () => {
   const { arena, step } = pilot(vec(40, 0, -8))
+  setPracticeLoadout(arena, { ability: 'gravity' })
   step({ deployPressed: true })
   step({}, 5)
   const before = JSON.parse(JSON.stringify(snapshotPilot(arena)))
@@ -222,7 +253,7 @@ it('commits to the heavy strike once the charge cue plays', () => {
 
 it('sweeps a finite-speed rocket and caps direct damage at 55 including splash', () => {
   const { arena, events, step } = pilot()
-  setPracticeModule(arena, 'rocket')
+  setPracticeLoadout(arena, { weapon: 'launcher' })
   step({ fire: true })
   expect(flightViews(arena.world, arena.id).filter(projectile => projectile.kind === 'launcher')).toHaveLength(1)
   expect(arena.world.entities.get('target', practiceMotor)!.vitals.value).toBe(100)
@@ -232,34 +263,20 @@ it('sweeps a finite-speed rocket and caps direct damage at 55 including splash',
   expect(events().filter(event => event.type === 'area')).toHaveLength(1)
 })
 
-it('detonates a pipe on direct contact once and cancels its fuse', () => {
-  const { arena, events, step } = pilot(vec(0.65, 0, -5))
-  setPracticeModule(arena, 'pipe')
-  step({ fire: true })
-  const launched = flightViews(arena.world)
-  expect(launched).toMatchObject([{ kind: 'launcher', model: 'shell' }])
-  const entityStream = snapshotCombatEntities(arena.world)
-  expect(pilotView(arena).rockets).toMatchObject([{ id: launched[0].id, model: 'shell' }])
-  expect(spatialView(arena.id, entityStream).rockets).toMatchObject([{ id: launched[0].id, model: 'shell' }])
-  step({}, 28)
-  expect(arena.world.entities.get('target', practiceMotor)!.vitals.value).toBe(54)
-  expect(flightViews(arena.world)).toHaveLength(0)
-  step({}, ticks(pilotWeapons.pipe.flight.duration))
-  expect(events().filter(event => event.type === 'area')).toHaveLength(1)
-})
-
-it('preserves a bouncing pipe and its deadline through snapshots, and detonates only on the authority', () => {
+it('preserves a bouncing fused flight and its deadline through snapshots, and detonates only on the authority', () => {
   const wall: StageBox = { center: vec(5, 3, 0), size: vec(0.5, 6, 8), tone: 'wall' }
   const server = pilot(vec(40, 0, -8), [wall])
   const replay = pilot(vec(40, 0, -8), [wall])
   const { world, id } = server.arena
-  const definition = pilotWeapons.pipe.flight
+  // No shipped weapon uses a fused bouncing shell. This one is built from existing flight capabilities.
+  const definition = { ...launcherFlight, speed: 19, radius: 0.17, gravity: 16, duration: 2.3,
+    bounce: { restitution: 0.65, minimumLift: 2.2, tangentialLoss: true }, detonateOnExpiry: true } satisfies FlightDefinition
   spawnFlight(world, 'short-fused-flight', vec(1, 1.3), vec(1), definition, { kind: 'launcher' },
     { origin: id, credit: id, lifecycle: id })
   server.step({}, 19)
   const entities = snapshotCombatEntities(world)
   expect(entities).toContainEqual(expect.objectContaining({ id: 'short-fused-flight',
-    flight: expect.objectContaining({ detonateOnExpiry: true, discontinuity: expect.anything() }),
+    flight: expect.objectContaining({ detonateOnExpiry: true, direction: expect.objectContaining({ x: expect.toSatisfy((x: number) => x < 0) }) }),
     lifetime: { until: ticks(definition.duration) }, ownership: { origin: id, credit: id, lifecycle: id },
   }))
   restorePilot(replay.arena, JSON.parse(JSON.stringify(snapshotPilot(server.arena))))

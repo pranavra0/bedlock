@@ -1,7 +1,7 @@
 import { dot, length, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { TICK } from '../movement/tuning'
 import type { FlightDefinition } from '../../content/weapons/projectiles'
-import { cut, sweepStage } from '../physics/stage'
+import { sweepStage } from '../physics/stage'
 import { sphereShape } from './hitboxes'
 import type { CombatWorld } from './world'
 import type { Collider } from './flight-components'
@@ -29,35 +29,6 @@ export function flightTerrain(world: CombatWorld, position: Vec3, direction: Vec
     }
   }
   return contact
-}
-
-export function forecastBallistic(world: CombatWorld, collider: Collider, position: Vec3, velocity: Vec3,
-  gravity: number, remaining: number, steps: number, life: number) {
-  const path = [position]
-  const distances = [0]
-  let distance = 0
-  let normal: Vec3 | undefined
-  for (let i = 0; i < Math.min(steps, life) && remaining - distance > cut; i++) {
-    const step = ballisticStep(velocity, gravity)
-    velocity = step.velocity
-    const travel = Math.min(remaining - distance, step.distance)
-    if (travel <= cut) {
-      path.push(position)
-      distances.push(distance)
-      continue
-    }
-    const contact = flightTerrain(world, position, step.direction, collider, travel)
-    const advance = contact?.time ?? travel
-    position = plus(position, scale(step.direction, advance))
-    distance += advance
-    path.push(position)
-    distances.push(distance)
-    if (contact) {
-      normal = contact.normal
-      break
-    }
-  }
-  return { path, distances, distance, normal, ended: Boolean(normal) || remaining - distance <= cut || life <= steps }
 }
 
 export function reflect(direction: Vec3, normal: Vec3) {

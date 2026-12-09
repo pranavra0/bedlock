@@ -1,22 +1,20 @@
-import { droneModules, droneTuning } from '../../packages/content/drone/modules'
+import { droneTuning } from '../../packages/content/drone/gunbot'
 import { droneOf } from '../../packages/shared/combat/drone'
-import { salvageRules } from '../../packages/content/match/salvage'
-import { onLiftDeck } from '../../packages/content/maps/lift'
-import { liftSiteName } from '../../packages/content/maps/sluice'
-import { pinnedOf, tetherOf } from '../../packages/shared/combat/effects'
+import { ffaRules } from '../../packages/content/match/ffa'
 import { isDead, seconds } from '../../packages/shared/combat/rules'
-import { grappleRemaining } from '../../packages/shared/combat/grapple'
-import { currentWeapon, showingHeavyWindup, weaponSpread } from '../../packages/shared/combat/weapons'
+import { activeWeapon, hasSlideAmmo, reloadRemaining, showingHeavyWindup, weaponSpread } from '../../packages/shared/combat/weapons'
 import { guarding, recovering, staggered } from '../../packages/shared/combat/reaction'
 import { hasClearPath } from '../../packages/shared/physics/stage'
 import { respawnRemaining, type Pilot } from '../../packages/shared/combat/combatant'
+import { unlimitedReserve } from '../../packages/shared/combat/pilot'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import { Vector3, type PerspectiveCamera } from 'three'
-import { pilotWeapons } from '../../packages/content/weapons/pilot'
-import { pilotAbilities } from '../../packages/content/abilities/pilot'
+import { fieldWeapons, pilotWeapons, weaponSlots } from '../../packages/content/weapons/pilot'
+import { abilityIds, pilotAbilities } from '../../packages/content/abilities/pilot'
 import type { BotReport, FfaState, Loot, Rank } from '../../packages/shared/match/ffa'
+import type { DeathStoreState } from './connection'
 import { dot, flat, length, minus, plus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
-import type { OperatorState } from '../../packages/shared/match/protocol'
+import type { OperatorState, ShopFailure, ShopItem, ShopReply } from '../../packages/shared/match/protocol'
 import { pilotName, pilots } from './pilots'
 import { confirmationKind, impactFeedback, type ConfirmationKind } from './impact-feedback'
 
@@ -51,10 +49,11 @@ export class Hud {
   private readonly hurtDir = element('hurt-dir')
   private readonly scoreboard = element('scoreboard')
   private readonly abilityHud = element('ability-hud')
-  private readonly grapple = element('grapple-action')
-  private readonly grappleStatus = element('grapple-status')
   private readonly pickup = element('ability-pickup')
   private readonly droneCard = element('drone-card')
+  private readonly weaponCards = [...document.querySelectorAll<HTMLElement>('.weapon-card')].map(card => ({
+    card, name: card.querySelector('strong')!, ammo: card.querySelector('span')!, key: card.querySelector('small')!,
+  }))
   private readonly rows = element<HTMLTableElement>('match-score').tBodies[0]
   private noticeUntil = 0
   private hitUntil = 0
@@ -69,9 +68,7 @@ export class Hud {
   private frameSampleAt = 0
   private frameCount = 0
 
-  constructor(private arena: Pilot) {
-    this.grapple.style.setProperty('--ability-color', '#' + pilotAbilities.grapple.color.toString(16))
-  }
+  constructor(private arena: Pilot) {}
 
   visible(active: boolean, mech = false) {
     this.active = active
@@ -125,17 +122,25 @@ export class Hud {
 
   parryKey = 'F'
 
+  /** Names the weapon or ability underfoot, and how to take it. */
   nearbyPickup(pickups: readonly Loot[]) {
     const arena = this.arena
-    const nearby = !this.abilityHud.hidden && pickups.find(pickup => pickup.kind === 'module'
-      && length(minus(pickup.position, arena.movement.position)) <= salvageRules.pickupRadius * 2
+    const nearby = !this.abilityHud.hidden && pickups.find(pickup => (pickup.kind === 'weapon' || pickup.kind === 'ability')
+      && length(minus(pickup.position, arena.movement.position)) <= ffaRules.pickupRadius * 2
       && hasClearPath(arena.world.terrain, plus(arena.movement.position, vec(0, 0.5)), pickup.position))
     this.pickup.hidden = !nearby
-    if (nearby && nearby.kind === 'module') {
-      const module = droneModules[nearby.module]
+    if (!nearby) return
+    const { slots } = arena.weaponControl.arsenal
+    if (nearby.kind === 'weapon') {
+      const carried = slots.some(slot => slot.weapon === nearby.weapon)
+      const full = slots.length >= weaponSlots
+      text(this.pickup, pilotWeapons[nearby.weapon].name + (carried ? ' · ammo' : full ? ' · G to drop yours and swap' : ''))
+    } else if (nearby.kind === 'ability') {
+      const ability = pilotAbilities[nearby.ability]
+      const equipped = arena.abilities.equipped
       const docked = droneOf(arena)?.phase === 'docked'
-      text(this.pickup, module.symbol + ' ' + module.name + ' module · ' + pilotWeapons[module.weapon].name + ' / ' + module.deployed.kind
-        + (docked ? '' : ' · dock the drone to mount'))
+      text(this.pickup, ability.symbol + ' ' + ability.name + (equipped ? ' · replaces ' + pilotAbilities[equipped].name : '')
+        + (docked ? '' : ' · dock the gunbot to take it'))
     }
   }
 
@@ -150,6 +155,7 @@ export class Hud {
     this.update()
   }
 
+  /** Columns: pilot, chips, streak, kills, deaths, and boss damage in the showdown. */
   score(ranking: Rank[], players: OperatorState[], self: string, damage?: Record<string, number>) {
     element<HTMLTableElement>('match-score').tHead!.rows[0].cells[5].hidden = !damage
     while (this.rows.rows.length > ranking.length) this.rows.deleteRow(-1)
@@ -164,45 +170,30 @@ export class Hud {
       const row = this.rows.rows[index]
       const seat = players.find(player => player.id === rank.id)!.seat
       row.style.setProperty('--operator', '#' + pilots[seat].color.toString(16))
-      const values = [pilotName(seat, rank.id, self), rank.banked, rank.carried, rank.kills, rank.deaths, Math.round(damage?.[rank.id] ?? 0)]
+      const values = [pilotName(seat, rank.id, self), rank.chips, rank.streak, rank.kills, rank.deaths, Math.round(damage?.[rank.id] ?? 0)]
       values.forEach((value, column) => text(row.cells[column], String(value)))
       row.cells[5].hidden = !damage
     }
   }
 
-  match(state: FfaState) {
+  match(state: FfaState, players: readonly OperatorState[], credits: number) {
     const remaining = Math.ceil(state.remaining)
     text(element('pilot-time'), `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`)
-    text(element('pilot-phase'), state.status === 'boss' ? 'Titan battle' : 'Free-for-all')
+    text(element('pilot-phase'), state.status === 'boss' ? 'Titan battle' : state.status === 'transition' ? 'Titan selection' : 'Free-for-all')
     const index = state.ranking.findIndex(player => player.id === this.arena.id)
     const rank = state.ranking[index]
-    this.lift(state)
+    const selection = element('selection')
+    selection.hidden = state.status !== 'transition'
+    const chosen = players.find(player => player.id === state.candidate)
+    const candidate = state.candidate === this.arena.id ? 'You' : chosen && pilotName(chosen.seat, chosen.id, this.arena.id)
+    text(element('selection-name'), candidate ? `${candidate} ${candidate === 'You' ? 'become' : 'becomes'} the Titan` : '')
     if (!rank) return
-    text(element('pilot-rank'), `${index + 1} / ${state.ranking.length} · ${rank.banked} banked chips`)
-    text(element('plating-count'), String(rank.carried))
-    text(element('plating-cap'), ' / ' + salvageRules.chipCap)
-    element('plating-fill').style.scale = rank.carried / salvageRules.chipCap + ' 1'
-  }
-
-  /** Lift beacon, landing and banking status. */
-  private lift(state: FfaState) {
-    const readout = element('pilot-lift')
-    const lift = state.status === 'live' ? state.lift : undefined
-    const tick = this.arena.world.tick
-    const clock = (ticks: number) => {
-      const total = Math.max(0, Math.ceil(seconds(ticks)))
-      return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
-    }
-    const site = lift && liftSiteName(lift.pad)
-    const landed = Boolean(lift && tick >= lift.landAt && tick < lift.departAt)
-    const label = !lift || tick < lift.beaconAt || tick >= lift.departAt ? ''
-      : landed ? `${lift.last ? 'Last Lift' : 'Lift'} landed · ${site} · leaves ${clock(lift.departAt - tick)}`
-        : `${lift.last ? 'Last Lift' : 'Lift'} · ${site} · lands ${clock(lift.landAt - tick)}`
-    readout.hidden = !label
-    readout.classList.toggle('landed', landed)
-    text(readout, label)
-    this.playerHud.classList.toggle('banking', landed && Boolean(lift && onLiftDeck(lift.pad, this.arena.movement.position)
-      && this.arena.movement.grounded))
+    const armor = players.find(player => player.id === this.arena.id)?.armor ?? 0
+    text(element('pilot-rank'), `${index + 1} / ${state.ranking.length} · ${rank.chips} chips · ${credits} cr`)
+    text(element('pilot-bounty'), rank.bounty ? `Streak ${rank.streak} · bounty ${rank.bounty} cr` : '')
+    text(element('armor-count'), String(Math.ceil(armor)))
+    text(element('armor-cap'), ' / ' + ffaRules.armor.cap)
+    element('armor-fill').style.scale = armor / ffaRules.armor.cap + ' 1'
   }
 
   event(event: CombatEvent, facing: Vec3, now: number, reduced: boolean) {
@@ -246,7 +237,7 @@ export class Hud {
     const offset = weaponSpread(this.arena) * height * 0.5 / Math.tan(fov * Math.PI / 360)
     this.reticle.style.setProperty('--spread', Math.max(4, offset).toFixed(1) + 'px')
     this.reticle.classList.toggle('ads', ads && !this.mech)
-    const scope = this.active && !this.mech && ads && weapon === 'precision'
+    const scope = this.active && !this.mech && ads && weapon === 'sniper'
     const irons = this.active && !this.mech && ads && !scope
     this.scope.hidden = !scope
     this.reticle.classList.toggle('iron', irons)
@@ -256,15 +247,16 @@ export class Hud {
     this.notice.hidden = this.noticeUntil <= now
   }
 
-  update(grappleAttached = Boolean(tetherOf(this.arena))) {
+  update() {
     const a = this.arena
     const { movement: m } = a
     const rocket = m.rocket
-    const weapon = currentWeapon(a)
+    const { arsenal } = a.weaponControl
+    const slot = arsenal.slots[arsenal.selected]
+    const weapon = pilotWeapons[activeWeapon(a)]
     const drone = droneOf(a)
-    const module = drone && droneModules[drone.module]
-    const unlimited = !module?.shotCost && !module?.deployDrain
-    const charge = drone ? Math.ceil(drone.charge) : 0
+    const docked = drone?.phase === 'docked'
+    const reloading = reloadRemaining(a)
     const reboot = drone?.phase === 'rebooting' ? Math.max(0, seconds(drone.rebootAt - a.world.tick)) : 0
     const lowFuel = rocket.fuel < this.fuelMeter.low
     const health = a.vitals.value / a.vitals.max
@@ -273,45 +265,51 @@ export class Hud {
     this.fuel.classList.toggle('low', lowFuel)
     this.fuel.classList.toggle('boosting', rocket.boosting)
     text(this.fuelLabel, (lowFuel ? 'Low fuel' : 'Fuel') + ' ' + Math.ceil(rocket.fuel) + '/' + m.tuning.rocket.capacity)
-    text(element('pilot-weapon'), drone?.phase === 'docked' ? weapon.name : 'Drone ' + drone?.phase)
-    text(element('ammo-capacity'), unlimited ? '' : ' / ' + droneTuning.charge)
+    text(element('pilot-weapon'), docked ? weapon.name : 'Gunbot ' + drone?.phase)
+    text(element('ammo-capacity'), slot ? ' / ' + (unlimitedReserve(slot.weapon) ? '∞' : slot.reserve) : '')
     this.health.style.scale = health + ' 1'
     this.playerHud.classList.toggle('critical', health <= 0.25)
     text(this.healthCurrent, String(Math.ceil(a.vitals.value)))
     text(this.healthMax, ' / ' + a.vitals.max)
-    text(this.ammo, unlimited ? '∞' : String(charge).padStart(2, '0'))
-    this.ammo.classList.toggle('low', !unlimited && charge <= 20)
+    const slideFire = hasSlideAmmo(a)
+    text(this.ammo, slot ? slideFire ? '∞' : String(slot.ammo).padStart(2, '0') : '')
+    this.ammo.classList.toggle('low', Boolean(slot && !slideFire && slot.ammo <= Math.ceil(weapon.magazine / 4)))
     const parry = a.defense.guard.readyAt - a.world.tick
-    const pin = pinnedOf(a)
-    text(this.warning, pin ? `Pinned · ${seconds(pin.until - a.world.tick).toFixed(1)}s` : '')
+    text(this.warning, '')
     text(this.state, guarding(a) ? 'Parrying' : staggered(a) ? 'Staggered' : a.world.tick < a.defense.guard.attackAt ? 'Parry recovery'
       : recovering(a) ? 'Recovering' : a.world.tick < a.defense.attackLockUntil ? 'Attack recovery'
-      : reboot ? 'Drone rebooting · ' + reboot.toFixed(1) + ' s'
+      : reboot ? 'Gunbot rebooting · ' + reboot.toFixed(1) + ' s'
       : showingHeavyWindup(a) ? 'Heavy melee charge'
-        : drone && drone.phase !== 'docked' ? 'E · Recall the drone to shoot'
+        : drone && !docked ? 'E · Recall the gunbot to shoot'
+        : reloading > 0 ? 'Reloading · ' + reloading.toFixed(1) + ' s'
+        : slot && slot.ammo === 0 ? 'R · Reload'
         : parry > 0 ? `${this.parryKey} Parry · ${seconds(parry).toFixed(1)}s` : '')
-    this.reload.hidden = !reboot
-    this.reload.style.scale = (1 - reboot / droneTuning.reboot) + ' 1'
+    this.reload.hidden = !reboot && !(reloading > 0)
+    this.reload.style.scale = (reboot ? 1 - reboot / droneTuning.reboot : 1 - reloading / weapon.reload) + ' 1'
     text(element('stats-kills'), String(a.life.kills))
     text(element('stats-deaths'), String(a.life.deaths))
-    const grappleCooldown = grappleRemaining(a)
-    this.grapple.classList.toggle('attached', grappleAttached)
-    this.grapple.classList.toggle('cooling', !grappleAttached && grappleCooldown > 0)
-    text(this.grappleStatus, grappleAttached ? 'Latched' : grappleCooldown > 0 ? (Math.ceil(grappleCooldown * 10) / 10).toFixed(1) + 's' : '')
-    if (module && drone) {
-      this.droneCard.dataset.weapon = module.weapon
-      this.droneCard.dataset.phase = drone.phase
-      this.droneCard.style.setProperty('--card-accent', '#' + module.color.toString(16).padStart(6, '0'))
-      text(element('drone-module'), module.symbol + ' ' + module.name)
-      text(element('drone-charge'), unlimited ? pilotWeapons[module.weapon].name : pilotWeapons[module.weapon].name + ' · ' + charge + '%')
-      text(element('drone-form'), 'Deploys as ' + module.deployed.kind)
-      text(element('drone-action'), drone.phase === 'docked' ? 'Deploy' : drone.phase === 'rebooting' ? 'Rebooting'
-        : drone.phase === 'recalling' ? 'Returning' : 'Recall')
-      const cargo = [drone.chips ? drone.chips + '/' + droneTuning.holdChips + ' chips' : '',
-        drone.carried ? droneModules[drone.carried.module].name + ' aboard' : ''].filter(Boolean).join(' · ')
-      text(element('drone-cargo'), cargo)
+    for (const [index, { card, name, ammo, key }] of this.weaponCards.entries()) {
+      const held = arsenal.slots[index]
+      card.hidden = !held
+      if (!held) continue
+      const unlimited = unlimitedReserve(held.weapon)
+      card.dataset.weapon = held.weapon
+      card.classList.toggle('selected', index === arsenal.selected)
+      card.classList.toggle('reloading', held.reloadAt > 0)
+      card.classList.toggle('empty', held.ammo === 0 && held.reserve === 0 && !unlimited)
+      text(name, pilotWeapons[held.weapon].name)
+      text(ammo, held.ammo + ' / ' + (unlimited ? '∞' : held.reserve))
+      text(key, String(index + 1))
     }
-    this.droneCard.hidden = !module
+    const equipped = a.abilities.equipped
+    const ability = equipped && pilotAbilities[equipped]
+    this.droneCard.classList.toggle('away', Boolean(drone && !docked))
+    this.droneCard.style.setProperty('--ability-color', ability ? '#' + ability.color.toString(16).padStart(6, '0') : '')
+    text(element('drone-ability'), ability ? ability.symbol + ' ' + ability.name : 'No ability')
+    text(element('drone-status'), docked ? 'Docked' : drone?.phase === 'rebooting' ? 'Rebooting' : 'Away')
+    text(element('drone-form'), ability ? ability.description : 'Pick one up or buy one')
+    text(element('drone-action'), !ability ? 'No ability' : docked ? 'Deploy'
+      : drone?.phase === 'rebooting' ? 'Rebooting' : drone?.phase === 'recalling' ? 'Returning' : 'Recall')
 
     if (element('telemetry').hidden) return
     const { x, y, z } = m.velocity
@@ -326,10 +324,118 @@ export class Hud {
     text(element('debug-casts'), `${stats.attempts} / ${stats.rejected}`)
     text(element('debug-cast-hits'), `${stats.hits} / ${stats.misses}`)
     text(element('debug-cast-terrain'), `${stats.terrain} / ${stats.expired}`)
-    text(element('debug-cast-redirects'), `${stats.reflected} / ${stats.nearMisses}`)
+    text(element('debug-cast-redirects'), String(stats.nearMisses))
     text(element('debug-cast-travel'), `${stats.travel.toFixed(1)} m`)
     element('debug-fuel').parentElement!.hidden = a.role === 'mech'
     text(element('debug-fuel'), Math.round(rocket.fuel) + ' / ' + m.tuning.rocket.capacity)
+  }
+}
+
+const shopFeedback: Record<ShopFailure, string> = {
+  invalid: 'That item is unavailable.', closed: 'The store has closed.', stale: 'The order is out of date.',
+  late: 'The purchase window has ended.', funds: 'You need more credits.',
+  timeout: 'No reply received.', disconnected: 'Connection lost.',
+}
+
+const itemName = (item: ShopItem) => item.kind === 'weapon' ? pilotWeapons[item.weapon].name : pilotAbilities[item.ability].name
+const itemPrice = (item: ShopItem) => item.kind === 'weapon' ? pilotWeapons[item.weapon].price : pilotAbilities[item.ability].price
+
+/** The between-life store: weapons and gunbot abilities, handed over on respawn. */
+export class DeathShop {
+  private readonly overlay = element('respawn')
+  private readonly panel = element('death-store')
+  private readonly catalog = element('shop-catalog')
+  private readonly feedback = element('shop-feedback')
+  private readonly inventory = element('shop-inventory')
+  private readonly items: { item: ShopItem; button: HTMLButtonElement }[] = []
+  private state?: DeathStoreState
+  private pending = false
+
+  constructor(private readonly buy: (item: ShopItem) => Promise<ShopReply | undefined>) {
+    const catalog: ShopItem[] = [
+      ...fieldWeapons.map(weapon => ({ kind: 'weapon' as const, weapon })),
+      ...abilityIds.map(ability => ({ kind: 'ability' as const, ability })),
+    ]
+    for (const item of catalog) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'shop-card'
+      button.innerHTML = '<strong></strong><small></small><span class="shop-price"></span>'
+      if (item.kind === 'weapon') {
+        const { magazine, reserve } = pilotWeapons[item.weapon]
+        button.dataset.weapon = item.weapon
+        button.style.setProperty('--card-accent', 'var(--accent)')
+        text(button.querySelector('small')!, `Weapon · ${magazine} rounds + ${reserve} spare magazines`)
+      } else {
+        const { color, symbol, description } = pilotAbilities[item.ability]
+        button.style.setProperty('--card-accent', '#' + color.toString(16).padStart(6, '0'))
+        text(button.querySelector('small')!, symbol + ' Gunbot ability · ' + description)
+      }
+      text(button.querySelector('strong')!, itemName(item))
+      text(button.querySelector('.shop-price')!, itemPrice(item) + ' cr')
+      button.onclick = () => { void this.purchase(item, button) }
+      this.catalog.append(button)
+      this.items.push({ item, button })
+    }
+  }
+
+  update(state?: DeathStoreState, killer?: string) {
+    const previous = this.state
+    this.state = state
+    this.panel.hidden = !state
+    this.overlay.classList.toggle('armory-open', Boolean(state))
+    text(element('death-credits'), state ? state.credits + ' cr' : '')
+    if (!state || previous?.revision !== state.revision) {
+      this.pending = false
+      text(this.feedback, state && state.closesAt === undefined ? 'The round ends before your next respawn.' : '')
+    }
+    if (!state) return
+    this.overlay.hidden = false
+    text(element('death-title'), 'Store')
+    const remaining = seconds((state.closesAt ?? state.roundEndsAt) - state.tick).toFixed(1)
+    const countdown = (state.closesAt === undefined ? 'Titan selection in ' : 'Respawn in ') + remaining + ' s'
+    text(element('respawn-time'), countdown + (killer ? ' · ' + killer : ''))
+    if (previous?.revision !== state.revision || previous.nextLife.length !== state.nextLife.length) {
+      this.inventory.replaceChildren(...state.nextLife.map(item => {
+        const entry = document.createElement('li')
+        entry.textContent = itemName(item)
+        return entry
+      }))
+    }
+    this.refreshButtons()
+    if (previous?.revision !== state.revision) this.focusOrder()
+  }
+
+  private focusOrder(preferred?: HTMLButtonElement) {
+    const first = this.catalog.querySelector<HTMLButtonElement>('button:enabled')
+    const target = preferred && !preferred.disabled ? preferred : first ?? this.overlay
+    target.focus()
+  }
+
+  private refreshButtons() {
+    if (!this.state) return
+    const { credits, tick, closesAt } = this.state
+    const closed = this.pending || tick + 1 >= (closesAt ?? 0)
+    for (const { item, button } of this.items) {
+      const affordable = credits >= itemPrice(item)
+      button.dataset.affordable = String(affordable)
+      button.disabled = !affordable || closed
+    }
+  }
+
+  private async purchase(item: ShopItem, button: HTMLButtonElement) {
+    const revision = this.state?.revision
+    if (revision === undefined || this.pending || button.disabled) return
+    const keyboardFocus = document.activeElement === button
+    this.pending = true
+    text(this.feedback, 'Placing order…')
+    this.refreshButtons()
+    const reply = await this.buy(item)
+    if (this.state?.revision !== revision) return
+    this.pending = false
+    text(this.feedback, reply?.ok ? itemName(item) + ' ready for your next life.' : shopFeedback[reply?.reason ?? 'closed'])
+    this.refreshButtons()
+    if (keyboardFocus && (document.activeElement === document.body || document.activeElement === button)) this.focusOrder(button)
   }
 }
 

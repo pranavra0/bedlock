@@ -1,11 +1,10 @@
-import type { ModuleId } from '../../content/drone/modules'
-import { salvageRules, type SalvageRules } from '../../content/match/salvage'
+import { ffaRules, type FfaRules } from '../../content/match/ffa'
 import { syncSalvage } from '../combat/salvage'
 import { advanceFractures } from '../combat/fracture'
 import { isDead, ticks } from '../combat/rules'
 import { clearAbilityEffects, type Pilot } from '../combat/combatant'
 import { BotBrain, createBot } from './bot'
-import { type InputCommand, SPAWN_PITCH, idleInput, encodeInput, MAX_REWIND_TICKS } from './protocol'
+import { type InputCommand, type ShopItem, type ShopReply, type ShopRequest, SPAWN_PITCH, idleInput, encodeInput, MAX_REWIND_TICKS } from './protocol'
 import { type HistoryPose, idleFor, applyCommands, recordHistory, rewindPose } from './commands'
 import type { Loot, ProgressEvent, SoloOptions, RoundStatus, FfaState } from './ffa'
 import type { StructureTarget } from '../combat/hitboxes'
@@ -13,10 +12,9 @@ import type { Vec3 } from '../movement/math'
 import { type CombatWorld, createCombatWorld, spawnPilot, removePilot, disposeCombatWorld, stepCombat } from '../combat/world'
 import { sluiceBounds, createSluiceStage, sluiceSeats } from '../../content/maps/sluice'
 import { seededRandom } from './random'
-import { beginRound, checkVotes, prepareRoundTick, canPlay, finishRoundTick, finishSalvage, respawnSite } from './round'
-import { breakSupply, burstChips, deliverDroneChips, died, knockChips, settleFieldLoot, spillDrone } from './loot'
-import { createPlating, plating, type Plating } from '../combat/plating'
-import { syncLift, type LiftState } from '../combat/lift'
+import { beginRound, checkVotes, chooseCandidate, prepareRoundTick, canPlay, finishRoundTick, respawnSite, select } from './round'
+import { breakSupply, died, dropWeapon, refillPilotEquipment, settleFieldLoot } from './loot'
+import { armor, type Armor } from '../combat/armor'
 import { beginBoss, recordDamage, resolveBossResult } from './boss'
 import { installTitanActions } from '../combat/operator-actions'
 import { component } from '../ecs/world'
@@ -24,10 +22,16 @@ import { component } from '../ecs/world'
 export type Operator = Pilot & {
   readonly seat: number
   readonly progress: Progress
-  readonly plating: Plating
+  readonly armor: Armor
   connected: boolean
   brain?: BotBrain
   queue: InputCommand[]
+  /** Store requests waiting for the next tick, and their replies for the next snapshot. */
+  shops: ShopRequest[]
+  replies: ShopReply[]
+  lastShop: number
+  /** Equipment bought while dead, handed over on respawn. */
+  nextLife: ShopItem[]
   lastInput: InputCommand
   lastInputAt: number
   lastSequence: number
@@ -35,7 +39,7 @@ export type Operator = Pilot & {
   history: Map<number, HistoryPose>
 }
 
-/** `heldFrom` can't collect the loot until `heldUntil`, so a pilot can't vacuum chips knocked off itself. */
+/** `heldFrom` can't collect its own drop until `heldUntil` has passed and it has stepped away, so a swap isn't collected straight back. */
 export type FieldLoot = Loot & { site?: number; heldFrom?: string; heldUntil?: number }
 
 export type Supply = StructureTarget & {
@@ -55,10 +59,10 @@ export interface Delivery {
 }
 
 interface Progress {
-  /** Chips banked on the Lift. They are the score and can't be lost. */
-  banked: number
-  /** Fractional chips toward the next bank while standing on the deck. */
-  banking: number
+  /** Upgrade chips: each adds maximum health, and they rank the FFA. */
+  chips: number
+  credits: number
+  streak: number
   lastGround?: Vec3
 }
 
@@ -66,10 +70,9 @@ export interface Match extends CombatWorld {
   readonly votes: Set<string>
   readonly notices: { owner?: string; event: ProgressEvent }[]
   readonly tieOrder: number[]
-  readonly modulePool: ModuleId[]
-  /** The tick each module site restocks, or Infinity while its module is out. */
-  readonly moduleSites: number[]
-  readonly rules: SalvageRules
+  /** The tick each equipment site restocks, or Infinity while its item is out. */
+  readonly equipmentSites: number[]
+  readonly rules: FfaRules
   readonly seed: number
   readonly solo?: SoloOptions
   round: number
@@ -79,9 +82,6 @@ export interface Match extends CombatWorld {
   nextId: number
   supplyAt: number
   endAt: number
-  /** The current or next Lift visit, and the landing ticks still to come this round. */
-  liftVisit?: LiftState
-  liftLandings: number[]
   candidate: string | null
   bossHealth: number
   bossMaxHealth: number
@@ -120,7 +120,7 @@ export function clearPickupsAndSupplies(match: Match) {
   }
 }
 
-export function createMatch(rules: SalvageRules = salvageRules, solo?: SoloOptions, round = 1,
+export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, round = 1,
   seed = solo?.seed ?? Math.floor(Math.random() * 0x100000000)): Match {
   const combat = createCombatWorld(createSluiceStage, {
     authoritative: true, breakable: 'owned', arenaBounds: sluiceBounds,
@@ -131,12 +131,11 @@ export function createMatch(rules: SalvageRules = salvageRules, solo?: SoloOptio
         const viewTick = getOperator(match, source)?.lastInput.viewTick ?? 0
         return viewTick ? Math.max(0, Math.min(MAX_REWIND_TICKS, match.tick - viewTick)) : 0
       },
-      droneSpill: (owner, at, chips, modules) => spillDrone(match, owner, at, chips, modules),
-      droneDocked: (owner, chips) => deliverDroneChips(match, owner, chips),
+      refillEquipment: id => refillPilotEquipment(match, getOperator(match, id)!),
+      dropWeapon: (owner, slot) => dropWeapon(match, owner, slot),
       canRespawn: () => match.status !== 'boss' || rules.bossMode === 'respawn',
       rewind: (source, target) => rewindPose(match, source, target),
       damaged: (damage, amount) => recordDamage(match, damage, amount),
-      plated: (damage, knocked, direction) => knockChips(match, damage, knocked, direction),
       killed(target, damage) {
         if (match.entities.get(target.id, supply)) breakSupply(match, target.id, damage.source)
         else if (getOperator(match, target.id)) died(match, target.id, damage)
@@ -148,9 +147,9 @@ export function createMatch(rules: SalvageRules = salvageRules, solo?: SoloOptio
   const match: Match = {
     ...combat, rules, solo, seed, round, status: 'lobby', debugBots: false,
     votes: new Set(), notices: [],
-    modulePool: [], moduleSites: [], random,
+    equipmentSites: [], random,
     tieOrder: sluiceSeats.map((_, index) => index).sort((a, b) => ties[a] - ties[b] || a - b),
-    nextId: 0, supplyAt: 0, endAt: 0, liftLandings: [], candidate: null,
+    nextId: 0, supplyAt: 0, endAt: 0, candidate: null,
     bossHealth: 0, bossMaxHealth: 0, bossDamage: {}, mechKills: 0,
   }
   return match
@@ -200,16 +199,15 @@ export function joinMatch(match: Match, id: string, assignedSeat?: number) {
     id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH, baseHealth: match.rules.baseHealth,
   })
   const initial = idleInput(pilot.look.aim, pilot.life.revision)
-  const plate = match.entities.set(id, plating, createPlating(match.rules.plating, match.rules.chipCap))
+  const plate = match.entities.set(id, armor, { value: 0, max: match.rules.armor.cap, share: match.rules.armor.share })
   match.entities.set(id, operator, Object.assign(pilot, {
-    seat, connected: true, progress: { banked: 0, banking: 0 }, plating: plate,
+    seat, connected: true, progress: { chips: 0, credits: match.rules.startingCredits, streak: 0 }, armor: plate,
+    shops: [], replies: [], lastShop: 0, nextLife: [],
     queue: [], lastInput: initial, lastInputAt: match.tick, lastSequence: 0,
     ack: 0, history: new Map(),
   }))
   pilot.life.revision = match.round * 65536
-  if (match.status === 'live') {
-    pilot.life.spawnProtectedUntil = match.tick + ticks(1.5)
-  }
+  if (match.status === 'live') pilot.life.spawnProtectedUntil = match.tick + ticks(1.5)
   return true
 }
 
@@ -226,11 +224,10 @@ export function leaveMatch(match: Match, id: string) {
     return
   }
   match.votes.delete(id)
-  const leaving = getOperator(match, id)
-  if (leaving && match.status === 'live' && !isDead(leaving.vitals)) burstChips(match, leaving)
   removePilot(match, id)
   if (match.status === 'countdown' && operators(match).length < 2) match.status = 'lobby'
-  if (match.status === 'live' && operators(match).length < 2) finishSalvage(match)
+  if (match.status === 'live' && operators(match).length < 2) select(match)
+  if (match.status === 'transition' && match.candidate === id) chooseCandidate(match)
   if (match.status === 'boss') resolveBossResult(match)
   checkVotes(match)
 }
@@ -248,7 +245,6 @@ export function stepMatch(match: Match) {
     if (collapsed) settleFieldLoot(match, tick)
   }
   prepareRoundTick(match, tick)
-  syncLift(match, tick, canPlay(match) ? match.liftVisit : undefined)
   const active = canPlay(match)
   stepCombat(match, applyCommands(match, tick), active)
   if (active) recordHistory(match)

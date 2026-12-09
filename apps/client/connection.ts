@@ -1,19 +1,16 @@
-import { aimTarget, guidanceTarget, transform } from '../../packages/shared/combat/components'
+import { guidanceTarget, transform } from '../../packages/shared/combat/components'
 import { chestPoint } from '../../packages/shared/combat/aim'
 import { installCombatEntities } from '../../packages/shared/combat/entity-snapshot'
-import { droneId, grappleAnchor } from '../../packages/shared/combat/drone'
-import { droneTuning } from '../../packages/content/drone/modules'
 import { flight } from '../../packages/shared/combat/flight-components'
 import { flightViews } from '../../packages/shared/combat/projectiles'
 import { spatialView, type PilotViewState } from '../../packages/shared/combat/presentation'
 import { syncSalvage } from '../../packages/shared/combat/salvage'
-import { syncLift } from '../../packages/shared/combat/lift'
 import { freshFractures, syncFractures } from '../../packages/shared/combat/fracture'
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
-import { isDead, clamp } from '../../packages/shared/combat/rules'
+import { isDead, clamp, ticks } from '../../packages/shared/combat/rules'
 import { createMatch, disposeMatch, startPracticeBattle, startSolo, stepMatch, type Match } from '../../packages/shared/match/world'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
-import { queueInput } from '../../packages/shared/match/commands'
+import { queueInput, queuePurchase } from '../../packages/shared/match/commands'
 import type { Pilot } from '../../packages/shared/combat/combatant'
 import { restorePilot } from '../../packages/shared/combat/combat-snapshot'
 import type { ArenaInput, CombatEvent, CombatEventRecord } from '../../packages/shared/combat/combat-input'
@@ -21,8 +18,7 @@ import type { Room } from '@colyseus/sdk'
 import { Vector3 } from 'three'
 import { captureEntityPresentation, interpolateEntities } from './entity-presentation'
 import { sluiceBounds, createSluiceStage, sluiceSeats } from '../../packages/content/maps/sluice'
-import { FFA_ROOM, type FfaState, type SoloOptions } from '../../packages/shared/match/ffa'
-import { easyCastPoint, type EasyCastTarget } from '../../packages/shared/combat/abilities'
+import { FFA_ROOM, shopDeadline, type SoloOptions } from '../../packages/shared/match/ffa'
 import { length, minus, plus, scale, vec } from '../../packages/shared/movement/math'
 import { TICK } from '../../packages/shared/movement/tuning'
 import {
@@ -34,11 +30,24 @@ import {
   type InputCommand,
   type OperatorState,
   type MatchSnapshot,
+  type ShopFailure,
+  type ShopItem,
+  type ShopReply,
 } from '../../packages/shared/match/protocol'
 
 export type EventPhase = 'predicted' | 'confirmed' | 'remote'
 
-export type PresentedMatch = Pick<MatchSnapshot, 'tick' | 'operators' | 'ffa' | 'progression'>
+export type PresentedMatch = Pick<MatchSnapshot, 'tick' | 'operators' | 'ffa' | 'credits' | 'nextLife' | 'progression'>
+
+/** The between-life store, open while the local pilot is dead in the FFA. */
+export interface DeathStoreState {
+  revision: number
+  tick: number
+  roundEndsAt: number
+  closesAt?: number
+  credits: number
+  nextLife: readonly ShopItem[]
+}
 
 interface InterpolationFrame extends Pick<MatchSnapshot, 'tick' | 'operators'> {
   entities: ReturnType<typeof captureEntityPresentation>
@@ -56,8 +65,7 @@ const predictedEvents = new Set<CombatEvent['type']>([
 ])
 
 function predicts(event: CombatEvent) {
-  if (event.type === 'ability') return event.cue === 'cast' || event.cue === 'charge'
-  if (event.type === 'flight') return event.beat === 'launch' || event.beat === 'turn'
+  if (event.type === 'ability') return event.cue === 'cast'
   return predictedEvents.has(event.type)
     && !(event.type === 'area' && event.authoritative)
 }
@@ -73,11 +81,6 @@ function actionCue({ owner, revision, tick, event }: CombatEventRecord) {
   if (event.type === 'dash') return `${owner}/${revision}/${event.actionId}/dash`
 }
 
-export function knockdownCandidate(actor: OperatorState, status?: FfaState['status']): EasyCastTarget | undefined {
-  if (actor.health <= 0 || status === 'boss' && actor.role !== 'mech') return
-  return { id: actor.id, point: easyCastPoint(actor.position, actor.height), availableAt: actor.knockdownAvailableAt ?? 0 }
-}
-
 export class MatchConnection {
   private readonly predictedCues = new Map<string, number>()
   private readonly pending: InputCommand[] = []
@@ -88,6 +91,9 @@ export class MatchConnection {
   private viewTick = 0
   get presentationTick() { return this.viewTick }
   private sequence = 0
+  private shopSequence = 0
+  private purchases = new Map<number, { revision: number; finish: (reply: ShopReply) => void }>()
+  private confirmedLife?: Pick<MatchSnapshot['self'], 'life' | 'vitals' | 'role'>
   private lastPingAt = -Infinity
   private leaving = false
   private startupTimer?: number
@@ -100,6 +106,14 @@ export class MatchConnection {
   private snapshot?: PresentedMatch
   get operators() { return this.snapshot?.operators ?? [] }
   get ffa() { return this.snapshot?.ffa }
+  get deathStore(): DeathStoreState | undefined {
+    const state = this.confirmedLife
+    const snapshot = this.snapshot
+    if (this.leaving || !state || snapshot?.ffa.status !== 'live' || state.role !== 'pilot' || !isDead(state.vitals)) return
+    const { credits, nextLife, tick } = snapshot
+    const roundEndsAt = tick + ticks(snapshot.ffa.remaining)
+    return { revision: state.life.revision, tick, roundEndsAt, closesAt: shopDeadline(state.vitals.respawnAt, roundEndsAt), credits, nextLife }
+  }
 
   private constructor(private readonly handlers: Handlers, private readonly room?: Room,
     private readonly now = () => performance.now()) {
@@ -107,8 +121,10 @@ export class MatchConnection {
     room.reconnection.enabled = false
     this.startupTimer = window.setTimeout(() => { void this.leave() }, 6000)
     room.onMessage<MatchSnapshot>('snapshot', snapshot => this.receive(snapshot))
+    room.onMessage<ShopReply>('purchase', reply => this.finishPurchase(reply))
     room.onLeave(() => {
       this.leaving = true
+      this.cancelPurchases('disconnected')
       window.clearTimeout(this.startupTimer)
       this.handlers.closed()
       if (this.arena) disposeCombatWorld(this.arena.world)
@@ -153,6 +169,7 @@ export class MatchConnection {
 
   leave() {
     this.leaving = true
+    this.cancelPurchases('closed')
     if (this.room) return this.room.leave()
     if (this.local) disposeMatch(this.local)
     this.local = undefined
@@ -164,6 +181,10 @@ export class MatchConnection {
   ready(value: boolean) { this.room?.send('roundReady', value) }
 
   step(input: ArenaInput, active: boolean) {
+    if (this.local?.status === 'transition') {
+      stepMatch(this.local)
+      return
+    }
     const canStep = this.ffa?.status === 'live' || this.ffa?.status === 'boss'
     if (!this.arena || !canStep || this.local && this.local.status !== 'live' && this.local.status !== 'boss') return
     if (!isDead(this.arena.vitals)) {
@@ -185,6 +206,42 @@ export class MatchConnection {
     }
   }
 
+  /** Orders an item for the next life. Resolves with the server's reply, or a local failure. */
+  shop(item: ShopItem): Promise<ShopReply> {
+    const store = this.deathStore
+    const revision = store?.revision ?? -1
+    const id = ++this.shopSequence
+    if (!store || this.leaving) return Promise.resolve({ id, revision, ok: false, reason: 'closed' })
+    const request = { id, revision, ...item }
+    return new Promise(resolve => {
+      const timeout = window.setTimeout(() => this.finishPurchase({ id, revision, ok: false, reason: 'timeout' }), 3000)
+      this.purchases.set(id, { revision, finish: reply => {
+        window.clearTimeout(timeout)
+        this.purchases.delete(id)
+        resolve(reply)
+      } })
+      if (this.local) {
+        const reply = queuePurchase(this.local, this.id, request)
+        if (reply) this.finishPurchase(reply)
+      } else {
+        try {
+          this.room?.send('shop', request)
+        } catch {
+          this.finishPurchase({ id, revision, ok: false, reason: 'disconnected' })
+        }
+      }
+    })
+  }
+
+  private finishPurchase(reply: ShopReply) {
+    const pending = this.purchases.get(reply.id)
+    if (pending?.revision === reply.revision) pending.finish(reply)
+  }
+
+  private cancelPurchases(reason: ShopFailure) {
+    for (const [id, { revision, finish }] of this.purchases) finish({ id, revision, ok: false, reason })
+  }
+
   applyCorrection(position: Vector3, elapsed: number) {
     this.correction.multiplyScalar(Math.exp(-elapsed * 18))
     if (this.correction.lengthSq() < 0.000001) this.correction.set(0, 0, 0)
@@ -202,7 +259,7 @@ export class MatchConnection {
       const { owner, revision, event, tick } = this.remoteEvents.shift()!
       // An impact already in the world can outlive its owner's pose revision.
       const worldImpact = event.type === 'hit' || event.type === 'area' && event.authoritative || event.type === 'death' && event.mech
-      if ((event.type === 'flight' || currentIds.get(owner) === revision || worldImpact && currentIds.has(owner))
+      if ((currentIds.get(owner) === revision || worldImpact && currentIds.has(owner))
         && !(this.isSolo && this.speed > 4)) {
         this.handlers.event(event, 'remote', owner, tick, revision)
       }
@@ -246,8 +303,13 @@ export class MatchConnection {
       this.predictedCues.clear()
       this.viewTick = 0
     }
-    const { tick, operators, ffa, progression } = snapshot
-    const presentation = this.snapshot = { tick, operators, ffa, progression }
+    const previousStore = this.deathStore
+    const { tick, operators, ffa, progression, credits, nextLife } = snapshot
+    const presentation = this.snapshot = { tick, operators, ffa, progression, credits, nextLife }
+    const { life, vitals, role } = snapshot.self
+    this.confirmedLife = { life, vitals, role }
+    for (const reply of snapshot.shop) this.finishPurchase(reply)
+    if (previousStore && previousStore.revision !== this.deathStore?.revision) this.cancelPurchases('closed')
     this.receivedAt = this.now()
     this.frames.push({ tick, operators, entities: captureEntityPresentation(snapshot.entities) })
     if (this.frames.length > 12) this.frames.shift()
@@ -275,16 +337,6 @@ export class MatchConnection {
         point: () => actor.role === 'mech' ? plus(actor.position, vec(0, actor.height / 2)) : chestPoint(actor),
         eligible: tick => actor.health > 0 && tick >= (actor.spawnProtectedUntil ?? 0),
       })
-      const candidate = knockdownCandidate(actor, snapshot.ffa.status)
-      if (candidate) world.entities.set(id, aimTarget, candidate)
-      // A rival's drone that is out can be grappled. The server decides whether the tether holds.
-      const drone = actor.drone
-      if (drone && actor.health > 0 && (drone.phase === 'deploying' || drone.phase === 'deployed' || drone.phase === 'recalling')) {
-        const anchor = world.entities.create(droneId(actor.id))
-        this.observedOperators.add(anchor)
-        world.entities.set(anchor, transform, { position: drone.position })
-        world.entities.set(anchor, grappleAnchor, { radius: droneTuning.radius, active: () => true })
-      }
     }
     const before = this.arena.movement.position
     const predictedTick = world.tick
@@ -295,7 +347,6 @@ export class MatchConnection {
     restorePilot(this.arena, snapshot.self)
     installCombatEntities(world, snapshot.entities, this.id)
     syncSalvage(this.arena.world, snapshot.tick, false)
-    syncLift(world, snapshot.tick, snapshot.ffa.status === 'live' ? snapshot.ffa.lift : undefined)
     while (this.pending.length && this.pending[0].sequence <= snapshot.ack) this.pending.shift()
     const round = snapshot.ffa
     if ((round.status === 'live' || round.status === 'boss') && !isDead(this.arena.vitals)) {
@@ -331,7 +382,7 @@ export class MatchConnection {
         continue
       }
       const key = actionCue(entry)
-      if (key ? !this.predictedCues.delete(key) : entry.event.type === 'shot' || entry.event.type === 'flight' || !predicts(entry.event)) {
+      if (key ? !this.predictedCues.delete(key) : entry.event.type === 'shot' || !predicts(entry.event)) {
         this.handlers.event(entry.event, 'confirmed', entry.owner, entry.tick, entry.revision)
       }
     }

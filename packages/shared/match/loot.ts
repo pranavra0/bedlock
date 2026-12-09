@@ -1,15 +1,16 @@
 import { getOperator, operators } from './world'
-import { createVitals, isDead, type Damage, ticks, seconds } from '../combat/rules'
-import { addChips, stripPlating } from '../combat/plating'
+import { createVitals, healVitals, isDead, resizeVitals, type Damage, ticks, seconds } from '../combat/rules'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { vec, type Vec3, flat, length, minus, plus, scale, unit } from '../movement/math'
+import { vec, type Vec3, length, minus, plus } from '../movement/math'
 import { delivery, deliveries, pickup as pickupComponent, pickups, supply as supplyComponent, type FieldLoot, type Match, type Operator } from './world'
 import { health, hurtbox, lifetime, transform } from '../combat/components'
-import { baseModule, droneTuning, droneModules, fieldModules, moduleSiteRespawn, type ModuleId } from '../../content/drone/modules'
-import { droneActive, droneOf, mountModule, type HeldModule } from '../combat/drone'
-import { radialForce } from '../combat/spatial'
+import { addAmmo, addWeapon, freshArsenal, freshSlot, unlimitedReserve, type WeaponSlot } from '../combat/pilot'
+import { droneOf } from '../combat/drone'
+import { fieldWeapons, pilotWeapons, weaponSlots } from '../../content/weapons/pilot'
+import { abilityIds } from '../../content/abilities/pilot'
 import { type LootContents, supplyFlight } from './ffa'
-import { sluiceSeats, sluiceContains, sluiceSupplies, sluiceModuleSites } from '../../content/maps/sluice'
+import type { ShopItem } from './protocol'
+import { sluiceSeats, sluiceContains, sluiceSupplies, sluiceEquipmentSites } from '../../content/maps/sluice'
 import { groundPosition, canPlace, hasClearPath, sweepStage } from '../physics/stage'
 
 const capsuleShape = new RAPIER.Ball(0.66)
@@ -20,91 +21,90 @@ export const distance = (a: Vec3, b: Vec3) => length(minus(a, b))
 
 const groundDistance = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z)
 
+export function streakPayout(match: Match, streak: number) {
+  return Math.min(match.rules.bountyCap, streak * match.rules.bountyCredits)
+}
+
+/** Maximum health follows chips: every chip adds the same amount on top of the base. */
+export function syncChipHealth(match: Match, arena: Operator) {
+  const max = match.rules.baseHealth + arena.progress.chips * match.rules.chipHealth
+  arena.baseline.health = max
+  if (arena.role === 'pilot') resizeVitals(arena.vitals, max)
+}
+
+/** Hands over what was bought in the store, on respawn and at the Titan showdown. */
+export function refillPilotEquipment(match: Match, arena: Operator) {
+  if (arena.role !== 'pilot') return
+  for (const item of arena.nextLife.splice(0)) {
+    if (item.kind === 'weapon') addWeapon(arena.weaponControl.arsenal, freshSlot(item.weapon))
+    else arena.abilities.equipped = item.ability
+  }
+}
+
+/** Drops the selected weapon at the pilot's feet with the rounds it still has. */
+export function dropWeapon(match: Match, owner: string, slot: WeaponSlot) {
+  const pilot = getOperator(match, owner)
+  if (!pilot || !canPlay(match)) return
+  scatter(match, pilot, pilot.movement.position, { kind: 'weapon', weapon: slot.weapon, ammo: slot.ammo, reserve: slot.reserve },
+    { reach: 1.2, heldFrom: owner })
+}
+
+const canPlay = (match: Match) => match.status === 'live' || match.status === 'boss'
+
+/**
+ * A death drops the pilot's field weapons and ability, a third of its chips (rounded up),
+ * pays the killer and the victim, and moves the streaks and bounty.
+ */
 export function died(match: Match, id: string, damage: Damage) {
   const victim = getOperator(match, id)!
   if (match.status === 'boss' && id !== match.candidate && damage.source === match.candidate) match.mechKills++
-  if (victim.role !== 'pilot' || match.status !== 'live') return
-  burstChips(match, victim)
-}
-
-/** A destroyed or retired drone drops its chips and modules where it was. */
-export function spillDrone(match: Match, owner: string, at: Vec3, chips: number, modules: readonly HeldModule[]) {
-  const pilot = getOperator(match, owner)
-  if (!pilot || match.status !== 'live') return
-  for (const { module, charge } of modules) scatter(match, pilot, at, { kind: 'module', module, charge }, { reach: 1.4 })
-  for (let index = 0; index < chips; index++) scatter(match, pilot, at, { kind: 'chip', amount: 1 }, { reach: 2.4 })
-  if (chips) match.notices.push({ event: { type: 'chips', transfer: 'burst', target: owner, count: chips, position: at } })
-}
-
-/** A docking drone hands its chips to its pilot. Anything over the cap spills at the pilot's feet. */
-export function deliverDroneChips(match: Match, owner: string, chips: number) {
-  const pilot = getOperator(match, owner)
-  if (!pilot || match.status !== 'live') return
-  const spilled = addChips(pilot.plating, chips)
-  for (let index = 0; index < spilled; index++) scatter(match, pilot, pilot.movement.position, { kind: 'chip', amount: 1 })
-  match.notices.push({ owner, event: { type: 'chips', transfer: 'drone', target: owner, count: chips - spilled, position: pilot.movement.position } })
-}
-
-/** Scatters everything a pilot carries in a ring around it. */
-export function burstChips(match: Match, victim: Operator) {
-  const count = stripPlating(victim.plating)
-  if (!count) return
+  if (victim.role !== 'pilot' || !canPlay(match)) return
   const at = victim.movement.position
-  for (let index = 0; index < count; index++) {
-    scatter(match, victim, at, { kind: 'chip', amount: 1 }, { reach: 3.2, heldFrom: victim.id })
+  const { arsenal } = victim.weaponControl
+  for (const slot of arsenal.slots) {
+    if (slot.weapon !== 'pistol' && slot.ammo + slot.reserve > 0) {
+      scatter(match, victim, at, { kind: 'weapon', weapon: slot.weapon, ammo: slot.ammo, reserve: slot.reserve })
+    }
   }
-  match.notices.push({ event: { type: 'chips', transfer: 'burst', target: victim.id, count, position: at } })
+  victim.weaponControl.arsenal = freshArsenal()
+  const ability = victim.abilities.equipped
+  if (ability) scatter(match, victim, at, { kind: 'ability', ability })
+  victim.abilities.equipped = undefined
+  victim.armor.value = 0
+  if (match.status !== 'live') return
+  const state = victim.progress
+  const attacker = damage.source !== id ? getOperator(match, damage.source) : undefined
+  if (attacker) {
+    const killer = attacker.progress
+    killer.streak++
+    killer.credits += match.rules.killCredits + Math.min(match.rules.streakCap, killer.streak * match.rules.streakCredits)
+      + streakPayout(match, state.streak)
+    if (killer.streak === match.rules.bountyThreshold) {
+      match.notices.push({ event: { type: 'bounty', position: attacker.movement.position } })
+    }
+  }
+  state.streak = 0
+  state.credits += match.rules.deathCredits
+  const drop = Math.ceil(state.chips * match.rules.chipDeathShare)
+  state.chips -= drop
+  syncChipHealth(match, victim)
+  for (let index = 0; index < drop; index++) scatter(match, victim, at, { kind: 'chip', amount: 1 }, { reach: 3.2 })
 }
 
-/**
- * Routes chips knocked off a pilot's plating. A blade hands them to the attacker, up to its cap.
- * Anything else, and any overflow, spills along the hit.
- */
-export function knockChips(match: Match, damage: Damage, knocked: number, direction: Vec3 | undefined) {
-  const victim = getOperator(match, damage.target)
-  if (!victim || match.status !== 'live') return
-  const at = victim.movement.position
-  const attacker = damage.delivery === 'melee' && damage.source !== damage.target ? getOperator(match, damage.source) : undefined
-  const stealing = attacker && attacker.role === 'pilot' && !isDead(attacker.vitals)
-  const spilled = stealing ? addChips(attacker.plating, knocked) : knocked
-  const stolen = knocked - spilled
-  if (stolen) {
-    match.notices.push({ event: { type: 'chips', transfer: 'steal', source: attacker!.id, target: victim.id, count: stolen, position: at, direction } })
-  }
-  if (!spilled) return
-  const toward = direction && flat(direction)
-  for (let index = 0; index < spilled; index++) {
-    scatter(match, victim, at, { kind: 'chip', amount: 1 }, { toward, heldFrom: victim.id })
-  }
-  match.notices.push({ event: { type: 'chips', transfer: 'strip', target: victim.id, count: spilled, position: at,
-    ...(damage.source !== damage.target && getOperator(match, damage.source) && { source: damage.source }), direction } })
-}
 function spawnPickup(match: Match, position: Vec3, contents: LootContents, site?: number, heldFrom?: string) {
   const id = ++match.nextId
   const entity = match.entities.create('pickup-' + id)
   const pickup = match.entities.set(entity, pickupComponent, { id, position, ...contents, site,
-    ...(heldFrom && { heldFrom, heldUntil: match.tick + ticks(match.rules.ownChipLockout) }) })
+    ...(heldFrom && { heldFrom, heldUntil: match.tick + ticks(match.rules.dropLockout) }) })
   match.entities.set(entity, transform, pickup)
   if (site === undefined) match.entities.set(entity, lifetime, { until: match.tick + ticks(match.rules.lootLifetime) })
 }
 
-interface ScatterOptions {
-  /** Flat direction that biases where the loot lands. */
-  toward?: Vec3
-  /** Outer ring radius around the origin. */
-  reach?: number
-  /** The pilot that can't collect it during the lockout. */
-  heldFrom?: string
-}
-
-export function scatter(match: Match, arena: Operator, at: Vec3, contents: LootContents, options: ScatterOptions = {}) {
+export function scatter(match: Match, arena: Operator, at: Vec3, contents: LootContents, options: { reach?: number; heldFrom?: string } = {}) {
   const angle = match.random() * Math.PI * 2
   const reach = options.reach ?? 2
   const radius = 0.65 + match.random() * (reach - 0.65)
-  const toward = options.toward && length(options.toward) > 1e-6 ? unit(options.toward) : undefined
-  const throwDistance = toward ? 1.2 + match.random() * 2.8 : 0
-  const offset = plus(vec(Math.cos(angle) * radius * (toward ? 0.55 : 1), 0, Math.sin(angle) * radius * (toward ? 0.55 : 1)),
-    toward ? scale(toward, throwDistance) : vec())
+  const offset = vec(Math.cos(angle) * radius, 0, Math.sin(angle) * radius)
   const lastGround = arena.progress.lastGround
   const attempts = [plus(at, offset), at]
   if (lastGround) attempts.push(plus(lastGround, offset), lastGround)
@@ -118,101 +118,103 @@ export function scatter(match: Match, arena: Operator, at: Vec3, contents: LootC
   }
 }
 
-export function resetModuleSites(match: Match, tick: number) {
-  match.moduleSites.splice(0, match.moduleSites.length, ...sluiceModuleSites.map(() => tick))
+export function resetEquipmentSites(match: Match, tick: number) {
+  match.equipmentSites.splice(0, match.equipmentSites.length, ...sluiceEquipmentSites.map(() => tick))
 }
 
-export function advanceModuleSites(match: Match, tick: number) {
-  for (const [site, availableAt] of match.moduleSites.entries()) {
+export function advanceEquipmentSites(match: Match, tick: number) {
+  for (const [site, availableAt] of match.equipmentSites.entries()) {
     if (tick < availableAt) continue
-    const position = groundPosition(match.terrain, sluiceModuleSites[site], 14)
+    const position = groundPosition(match.terrain, sluiceEquipmentSites[site], 14)
     if (!position || !canPlace(match.terrain, position, 0.1)) continue
-    spawnPickup(match, position, drawModule(match), site)
-    match.moduleSites[site] = Infinity
+    spawnPickup(match, position, drawEquipment(match), site)
+    match.equipmentSites[site] = Infinity
   }
 }
 
-function drawModule(match: Match): LootContents {
-  if (!match.modulePool.length) match.modulePool.push(...fieldModules)
-  const module = match.modulePool.splice(Math.floor(match.random() * match.modulePool.length), 1)[0]
-  return { kind: 'module', module, charge: droneTuning.charge }
+const pick = <T>(match: Match, items: readonly T[]) => items[Math.floor(match.random() * items.length)]
+
+/** A field weapon with a full load, or an ability. */
+function drawEquipment(match: Match): LootContents {
+  if (match.random() < match.rules.supplyAbilityShare) return { kind: 'ability', ability: pick(match, abilityIds) }
+  const weapon = pick(match, fieldWeapons)
+  const stats = pilotWeapons[weapon]
+  return { kind: 'weapon', weapon, ammo: stats.magazine, reserve: stats.reserve * stats.magazine }
 }
 
 function takePickup(match: Match, pickup: FieldLoot, collector: string) {
   match.entities.destroy('pickup-' + pickup.id)
-  if (pickup.site !== undefined) match.moduleSites[pickup.site] = match.tick + ticks(moduleSiteRespawn)
+  if (pickup.site !== undefined) match.equipmentSites[pickup.site] = match.tick + ticks(match.rules.equipmentRespawn)
   const { id: _id, site: _site, heldFrom: _from, heldUntil: _until, ...contents } = pickup
   match.notices.push({ owner: collector, event: { type: 'pickup', ...contents } })
 }
 
 /**
- * Pilots drive through loot to collect it. A module swaps onto a docked drone.
- * A drone that is out collects what it touches, up to its hold, and delivers it on docking.
+ * Pilots drive through loot to collect it. Loot a pilot can't use stays on the floor: at weapon capacity a new
+ * weapon is swapped in by dropping the selected one while standing on it.
+ * A pilot's own drop stays out of its reach for `dropLockout`, and after that until it steps away,
+ * so standing on a swap doesn't trade back and forth.
  */
 export function collectLoot(match: Match) {
   const players = operators(match)
   for (const pickup of pickups(match)) {
+    if (pickup.heldFrom !== undefined && match.tick >= pickup.heldUntil!) {
+      const holder = getOperator(match, pickup.heldFrom)
+      if (!holder || isDead(holder.vitals) || distance(holder.movement.position, pickup.position) > match.rules.pickupRadius) {
+        pickup.heldFrom = pickup.heldUntil = undefined
+      }
+    }
     for (let index = 0; index < players.length; index++) {
       const arena = players[(match.tick + index) % players.length]
-      if (arena.role !== 'pilot' || isDead(arena.vitals) || pickup.heldFrom === arena.id && match.tick < pickup.heldUntil!) continue
-      const drone = droneOf(arena)
-      if (collectByPilot(arena, pickup) || drone && collectByDrone(drone, pickup)) {
+      if (arena.role !== 'pilot' || isDead(arena.vitals) || pickup.heldFrom === arena.id) continue
+      const at = arena.movement.position
+      if (distance(at, pickup.position) > match.rules.pickupRadius
+        || !hasClearPath(arena.world.terrain, plus(at, vec(0, 0.5)), pickup.position)) continue
+      if (grant(match, arena, pickup)) {
         takePickup(match, pickup, arena.id)
         break
       }
     }
   }
-
-  function collectByPilot(arena: Operator, pickup: FieldLoot) {
-    const at = arena.movement.position
-    if (distance(at, pickup.position) > match.rules.pickupRadius
-      || !hasClearPath(arena.world.terrain, plus(at, vec(0, 0.5)), pickup.position)) return false
-    if (pickup.kind === 'module') {
-      if (droneOf(arena)?.phase !== 'docked') return false
-      mountModule(arena, { module: pickup.module, charge: pickup.charge })
-      return true
-    }
-    if (arena.plating.chips >= arena.plating.cap) return false
-    addChips(arena.plating, pickup.amount)
-    return true
-  }
-
-  function collectByDrone(drone: NonNullable<ReturnType<typeof droneOf>>, pickup: FieldLoot) {
-    if (!droneActive(drone) || distance(drone.pose.position, pickup.position) > droneTuning.collectRadius) return false
-    if (pickup.kind === 'module') {
-      if (drone.carried) return false
-      drone.carried = { module: pickup.module, charge: pickup.charge }
-      return true
-    }
-    if (drone.chips >= droneTuning.holdChips) return false
-    drone.chips += pickup.amount
-    return true
-  }
 }
 
-/** Loose chips inside a drone's field drift toward its center, so a Hook drone can gather a spill. */
-export function pullLoot(match: Match) {
-  const fields = match.entities.query(radialForce, transform)
-  const pull = droneModules.hook.deployed.chipPull
-  for (const loot of pickups(match)) {
-    if (loot.kind !== 'chip') continue
-    let moved = false
-    for (const [, field, pose] of fields) {
-      const offset = minus(pose.position, loot.position)
-      const gap = length(offset)
-      if (gap >= field.radius || gap < 0.05 || !hasClearPath(match.terrain, loot.position, pose.position)) continue
-      loot.position = plus(loot.position, scale(unit(offset), Math.min(gap, pull / 60)))
-      moved = true
-      break
+function grant(match: Match, arena: Operator, pickup: FieldLoot) {
+  const { arsenal } = arena.weaponControl
+  switch (pickup.kind) {
+    case 'weapon':
+      // A carried weapon takes the rounds as reserve. A new one needs a free slot.
+      if (arsenal.slots.length >= weaponSlots && !arsenal.slots.some(slot => slot.weapon === pickup.weapon)) return false
+      addWeapon(arsenal, freshSlot(pickup.weapon, pickup.ammo, pickup.reserve))
+      return true
+    case 'ability': {
+      if (droneOf(arena)?.phase !== 'docked' || arena.abilities.equipped === pickup.ability) return false
+      const previous = arena.abilities.equipped
+      arena.abilities.equipped = pickup.ability
+      if (previous) spawnPickup(match, pickup.position, { kind: 'ability', ability: previous }, undefined, arena.id)
+      return true
     }
-    if (moved || loot.site !== undefined) continue
-    // Chips released from a field fall back to the floor below.
-    const floor = groundPosition(match.terrain, loot.position, 40)
-    if (floor && floor.y < loot.position.y - 0.05) loot.position = plus(loot.position, vec(0, -Math.min(loot.position.y - floor.y, 0.4)))
+    case 'chip':
+      if (arena.progress.chips >= match.rules.chipCap) return false
+      arena.progress.chips = Math.min(match.rules.chipCap, arena.progress.chips + pickup.amount)
+      syncChipHealth(match, arena)
+      return true
+    case 'health':
+      if (arena.vitals.value >= arena.vitals.max) return false
+      healVitals(arena.vitals, pickup.amount)
+      return true
+    case 'armor':
+      if (arena.armor.value >= arena.armor.max) return false
+      arena.armor.value = Math.min(arena.armor.max, arena.armor.value + pickup.amount)
+      return true
+    case 'ammo':
+      if (!arsenal.slots.some(slot => !unlimitedReserve(slot.weapon))) return false
+      addAmmo(arsenal, pickup.amount)
+      return true
+    case 'credits':
+      arena.progress.credits += pickup.amount
+      return true
   }
 }
-
-export { baseModule, type ModuleId }
 
 export function supplyStates(match: Match) {
   return match.entities.values(supplyComponent).map(({ id, position, vitals, ground }) => ({
@@ -311,8 +313,23 @@ export function breakSupply(match: Match, id: string, attacker: string) {
   match.entities.destroy(id)
   if (!player) return
   const { ground, position } = supply
-  const { supplyChipsMin, supplyChipsMax } = match.rules
-  const count = supplyChipsMin + Math.floor(match.random() * (supplyChipsMax - supplyChipsMin + 1))
   match.notices.push({ event: { type: 'supplyBreak', position } })
-  for (let index = count; index > 0; index--) scatter(match, player, ground, { kind: 'chip', amount: 1 }, { reach: 2.6 })
+  for (const contents of supplyContents(match)) scatter(match, player, ground, contents, { reach: 2.6 })
 }
+
+/** Rolls what a broken supply drop spills: chips and credits always, the rest by chance. */
+export function supplyContents(match: Match): LootContents[] {
+  const rules = match.rules
+  const between = (min: number, max: number) => min + Math.floor(match.random() * (max - min + 1))
+  const contents: LootContents[] = []
+  const chips = between(rules.supplyChipsMin, rules.supplyChipsMax)
+  for (let index = 0; index < chips; index++) contents.push({ kind: 'chip', amount: 1 })
+  if (match.random() < rules.supplyEquipmentChance) contents.push(drawEquipment(match))
+  if (match.random() < rules.supplyHealChance) contents.push({ kind: 'health', amount: rules.supplyHeal })
+  if (match.random() < rules.supplyArmorChance) contents.push({ kind: 'armor', amount: rules.armor.pickup })
+  if (match.random() < rules.supplyAmmoChance) contents.push({ kind: 'ammo', amount: 1 })
+  contents.push({ kind: 'credits', amount: between(rules.supplyCreditsMin, rules.supplyCreditsMax) })
+  return contents
+}
+
+export type { ShopItem }

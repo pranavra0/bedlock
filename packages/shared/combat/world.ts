@@ -17,11 +17,10 @@ import { createStage, type StageSource } from '../physics/stage'
 import { plus, vec, type Vec3 } from '../movement/math'
 import { advanceFractures, freshFractures, type FractureState } from './fracture'
 import { syncSalvage, type SalvageRuntime } from './salvage'
-import { syncLift, type LiftRuntime } from './lift'
 import { clamp, combatTuning, isDead, type Damage } from './rules'
 import { compareEntities, Entities } from '../ecs/world'
-import { contactGeometry, dashControl, defense, destroyOwned, grappleControl, health, hurtbox, life, loadout, look, motionController, operatorMotor, swordControl, weaponControl } from './components'
-import { clearEffects, expireAttachedEffects } from './effects'
+import { contactGeometry, dashControl, defense, destroyOwned, health, hurtbox, life, loadout, look, motionController, operatorMotor, swordControl, weaponControl } from './components'
+import { clearEffects } from './effects'
 import { advanceDrones, installDrone, removeDrone } from './drone'
 import { accumulateFields, addBody, advanceFreeBodies, expireSpatial, resolveSpatialImpulses } from './spatial'
 
@@ -36,12 +35,8 @@ export interface CombatPolicy {
   /** Ticks between what the shooter saw and the present, for advancing new bolts. */
   latency?(source: string): number
   damaged(damage: Damage, amount: number): void
-  /** A drone dropped what it held: chips and loose modules with their remaining charge. */
-  droneSpill?(owner: string, at: Vec3, chips: number, modules: readonly import('./drone').HeldModule[]): void
-  /** A drone docked carrying chips. */
-  droneDocked?(owner: string, chips: number): void
-  /** Chips knocked off the target's plating by this hit, before death is resolved. */
-  plated?(damage: Damage, knocked: number, direction: Vec3 | undefined): void
+  /** A pilot dropped a weapon. The match places it as loot. */
+  dropWeapon?(owner: string, slot: import('./pilot').WeaponSlot): void
   killed(target: CombatTarget, damage: Damage): void
 }
 
@@ -60,10 +55,8 @@ export interface CombatWorld {
   readonly prediction: boolean
   readonly mutableTerrain: boolean
   readonly fractures?: FractureState[]
-  grappleCooldown: boolean
   tick: number
   salvage?: SalvageRuntime
-  lift?: LiftRuntime
 }
 
 export function createCombatWorld(solids: StageSource, options: {
@@ -78,7 +71,7 @@ export function createCombatWorld(solids: StageSource, options: {
   const world: CombatWorld = {
     policy: options.policy ?? { ...practicePolicy, allowsDamage: options.allowsDamage ?? practicePolicy.allowsDamage,
       allowsInfluence: options.allowsDamage }, terrain: createStage(solids), authoritative: options.authoritative ?? false, tick: 0,
-    arenaBounds: options.arenaBounds, entities: new Entities(), events: [], grappleCooldown: true,
+    arenaBounds: options.arenaBounds, entities: new Entities(), events: [],
     prediction: options.prediction ?? false, mutableTerrain: options.breakable === 'owned', fractures: options.breakable ? freshFractures() : undefined,
   }
   for (const definition of options.targets ?? []) spawnDummy(world, definition)
@@ -101,7 +94,6 @@ export function spawnPilot(world: CombatWorld, spawn: Vec3, options?: PilotOptio
   world.entities.set(id, swordControl, pilot.swordControl)
   world.entities.set(id, weaponControl, pilot.weaponControl)
   world.entities.set(id, loadout, pilot.abilities)
-  world.entities.set(id, grappleControl, { readyAt: 0 })
   world.entities.set(id, dashControl, { readyAt: 0 })
   world.entities.set(id, motionController, 'character')
   world.entities.set(id, health, pilot.vitals)
@@ -146,7 +138,6 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
   if (!active) return
   if (world.mutableTerrain && !world.authoritative) advanceFractures(world, world.tick)
   if (!world.authoritative) syncSalvage(world, world.tick, true)
-  if (!world.authoritative && world.lift) syncLift(world, world.tick)
 
   // Sample continuous effects against the same pre-motion state.
   accumulateFields(world)
@@ -187,7 +178,6 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
   advanceFlights(world)
   // Late deliveries still share the same character response budget for this tick.
   resolveSpatialImpulses(world)
-  expireAttachedEffects(world)
   expireSpatial(world)
 }
 

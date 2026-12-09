@@ -20,7 +20,7 @@ import {
   type Scene,
 } from 'three'
 import { pilotWeapons } from '../../packages/content/weapons/pilot'
-import { droneModules } from '../../packages/content/drone/modules'
+import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import type { ProjectileFlight } from '../../packages/shared/combat/projectiles'
 import type { BotReport, Loot, SupplyDelivery, SupplyState } from '../../packages/shared/match/ffa'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
@@ -30,19 +30,33 @@ const ring = new RingGeometry(0.48, 0.51, 32)
 ring.rotateX(-Math.PI / 2)
 const healthRail = new PlaneGeometry(0.88, 0.043)
 const rocketShape = new ConeGeometry(0.10, 0.38, 7)
-const pipeShape = new CylinderGeometry(0.13, 0.13, 0.29, 8)
 const exhaustShape = new ConeGeometry(0.12, 0.68, 7)
 const rocketShell = new MeshBasicMaterial({ color: 0xffdfb0 })
-const pipeShell = new MeshBasicMaterial({ color: 0xe1b961 })
 // Bolts are thin hot tracers stretched along their flight.
 const boltShape = new CylinderGeometry(0.035, 0.035, 0.9, 5)
 const boltShell = new MeshBasicMaterial({ color: 0xbff4ff, toneMapped: false })
 const rocketTrail = new MeshBasicMaterial({ color: 0xff8149, transparent: true, opacity: 0.64, depthWrite: false })
 const chip = new OctahedronGeometry(0.20)
-const moduleShape = new BoxGeometry(0.36, 0.22, 0.36)
-const colors = {
+const equipmentShape = new BoxGeometry(0.36, 0.22, 0.36)
+const supplyShape = new BoxGeometry(0.24, 0.24, 0.24)
+const colors: Record<Loot['kind'], MeshBasicMaterial> = {
   chip: new MeshBasicMaterial({ color: 0x77cbe6 }),
-  module: new MeshBasicMaterial({ color: 0xddaa7e }),
+  weapon: new MeshBasicMaterial({ color: 0xddaa7e }),
+  ability: new MeshBasicMaterial({ color: 0xddaa7e }),
+  health: new MeshBasicMaterial({ color: 0x8be08f }),
+  armor: new MeshBasicMaterial({ color: 0xb9c4cc }),
+  ammo: new MeshBasicMaterial({ color: 0xe8c86a }),
+  credits: new MeshBasicMaterial({ color: 0xf2b84b }),
+}
+const weaponTint = 0xddaa7e
+
+/** Weapons and abilities carry a floating name tag; the rest read by color and shape. */
+function lootTag(pickup: Loot) {
+  if (pickup.kind === 'weapon') return pickupTag(pilotWeapons[pickup.weapon].name, weaponTint, '▮')
+  if (pickup.kind === 'ability') {
+    const { name, color, symbol } = pilotAbilities[pickup.ability]
+    return pickupTag(name, color, symbol)
+  }
 }
 const capsuleMaterial = new MeshBasicMaterial({ color: 0xd6b67c })
 const rangeMaterial = new MeshBasicMaterial({ color: 0x413f38 })
@@ -137,12 +151,10 @@ export class FlightView {
       let item = this.loot.get(pickup.id)
       if (!item) {
         const root = new Group()
-        const module = pickup.kind === 'module' ? droneModules[pickup.module] : undefined
-        const labelMaterial = module && pickupTag(module.name + ' / ' + pilotWeapons[module.weapon].name + ' · ' + module.deployed.kind,
-          module.color, module.symbol)
+        const labelMaterial = lootTag(pickup)
         const material = labelMaterial?.jewel ?? colors[pickup.kind]
         const base = new Mesh(ring, material)
-        const display = new Mesh(module ? moduleShape : chip, material)
+        const display = new Mesh(labelMaterial ? equipmentShape : pickup.kind === 'chip' ? chip : supplyShape, material)
         const pivot = new Group()
         pivot.add(display)
         root.add(base, pivot)
@@ -211,11 +223,10 @@ export class FlightView {
         this.projectiles.push(item)
       }
       const { root, body, exhaust } = item
-      const shell = projectile.model === 'shell'
       const bolt = projectile.model === 'bolt'
-      body.geometry = shell ? pipeShape : bolt ? boltShape : rocketShape
-      body.material = shell ? pipeShell : bolt ? boltShell : rocketShell
-      exhaust.visible = !shell && !bolt
+      body.geometry = bolt ? boltShape : rocketShape
+      body.material = bolt ? boltShell : rocketShell
+      exhaust.visible = !bolt
       root.visible = true
       root.position.copy(projectile.position)
       root.quaternion.setFromUnitVectors(this.up, this.direction.copy(projectile.direction))

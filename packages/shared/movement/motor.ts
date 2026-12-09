@@ -1,4 +1,4 @@
-import { vec, type Vec3, plus, scale, dot, reject, flat } from './math'
+import { vec, type Vec3, plus, dot, reject, flat } from './math'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { pilotMovement } from './pilot'
 import { characterGroups, terrainQueries } from '../physics/stage'
@@ -66,9 +66,6 @@ export interface MovementMotor extends MovementState {
   plunged: boolean
   plungeDrop: number
   plungeImpactSpeed: number
-  wallRebound?: Vec3
-  /** The hardest wall contact of the last step, for launch pins. */
-  wallImpact?: { normal: Vec3; speed: number }
 }
 
 export function createMotor(world: RAPIER.World, spawn: Vec3, tuning = pilotMovement): MovementMotor {
@@ -124,7 +121,6 @@ export function resetMovement(motor: MovementMotor, spawn: Vec3) {
   motor.rocket = fullRocket(motor.tuning)
   motor.plunged = false
   motor.plungeDrop = motor.plungeImpactSpeed = 0
-  motor.wallRebound = motor.wallImpact = undefined
   clearWallContact(motor)
 }
 
@@ -154,7 +150,7 @@ function fullRocket(tuning: typeof pilotMovement): RocketState {
     plunge: 0, recovery: 0 }
 }
 
-export function movementView({ physics, tuning, plunged, plungeDrop, plungeImpactSpeed, wallRebound, wallImpact, ...state }: MovementMotor): MovementState {
+export function movementView({ physics, tuning, plunged, plungeDrop, plungeImpactSpeed, ...state }: MovementMotor): MovementState {
   return state
 }
 
@@ -181,15 +177,7 @@ export function cameraDistance(motor: MovementMotor, origin: Vec3, direction: Ve
   return hit ? hit.time_of_impact : distance
 }
 
-export interface WallReboundPolicy {
-  normalYLimit: number
-  minimumInwardSpeed: number
-  tangentialRetention: number
-  restitution: number
-  maximumOutwardSpeed: number
-}
-
-export function slideAgainstTerrain(motor: MovementMotor, delta: Vec3, snap: boolean, detectGround = true, rebound?: WallReboundPolicy) {
+export function slideAgainstTerrain(motor: MovementMotor, delta: Vec3, snap: boolean, detectGround = true) {
   const t = motor.tuning
   // A small downward component allows Rapier to snap to a descending slope.
   if (snap) {
@@ -216,15 +204,7 @@ export function slideAgainstTerrain(motor: MovementMotor, delta: Vec3, snap: boo
     }
     const inward = dot(motor.velocity, normal)
     if (inward >= 0) continue
-    const tangent = reject(motor.velocity, normal)
-    if (-inward > (motor.wallImpact?.speed ?? 0)) motor.wallImpact = { normal, speed: -inward }
-    if (rebound && !motor.wallRebound && Math.abs(normal.y) < rebound.normalYLimit && inward < -rebound.minimumInwardSpeed) {
-      motor.wallRebound = normal
-      motor.velocity = plus(scale(tangent, rebound.tangentialRetention),
-        scale(normal, Math.min(rebound.maximumOutwardSpeed, -inward * rebound.restitution)))
-    } else {
-      motor.velocity = tangent
-    }
+    motor.velocity = reject(motor.velocity, normal)
   }
 
   motor.grounded = detectGround && motor.physics.solver.computedGrounded()

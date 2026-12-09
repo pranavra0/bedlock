@@ -3,7 +3,7 @@ import { minus, type Vec3 } from '../../packages/shared/movement/math'
 import type { Quality } from './environment/palette'
 
 export type ExplosionKind = 'ballistic' | 'launcher' | 'seismic' | 'cataclysm' | 'overdrive'
-  | 'meteor' | 'kickback' | 'rail' | 'capsuleLand' | 'capsuleBreak' | 'collapseGround' | 'collapse' | 'baffle'
+  | 'meteor' | 'capsuleLand' | 'capsuleBreak' | 'collapseGround' | 'collapse' | 'baffle'
 
 export interface ExplosionPreset {
   priority: number
@@ -55,11 +55,6 @@ export const explosionPresets = {
   meteor: { ...rocket, priority: 4, size: 1.65, referenceRadius: 5, surface: true, lift: 0.85,
     spread: 1.14, smoke: 16, fire: 11, debris: 18, trails: 10, trailLength: 1.25,
     waveRadius: 3.9, waveTime: 0.5, light: 0.82, lightRange: 11, shake: 0.85, sound: 0.82, pitch: 0.72 },
-  kickback: { ...rocket, priority: 2, size: 0.43, lift: 0.28, spread: 1.45, smoke: 4, smokeTime: 0.62,
-    fire: 4, fireTime: 0.2, debris: 0, trails: 3, sparks: 7, waves: 0,
-    light: 0.22, lightRange: 4, shake: 0.14, sound: 0.22, pitch: 1.31 },
-  rail: { ...rocket, priority: 2, size: 0.31, smoke: 3, smokeTime: 0.48, fire: 2, fireTime: 0.22,
-    debris: 4, trails: 2, sparks: 9, waves: 0, light: 0.13, lightRange: 3.2, shake: 0, sound: 0.17, pitch: 1.8 },
   capsuleLand: { ...rocket, priority: 2, size: 0.75, surface: true, lift: 0.35, smoke: 8, smokeTime: 1.1,
     fire: 0, heat: 0, dust: 0.8, trails: 0, debris: 7, sparks: 9, waves: 1, waveRadius: 2.4,
     light: 0, shake: 0.24, sound: 0.39, pitch: 0.96 },
@@ -116,10 +111,7 @@ export function combatExplosion(event: CombatEvent): ExplosionCue | undefined {
     }
     case 'ability': {
       const { ability, cue, point, to, radius } = event
-      if (ability === 'meteor' && cue === 'impact' && radius || ability === 'kickback' && cue === 'cast') {
-        return { kind: ability, point, radius: ability === 'meteor' ? radius : undefined, direction: to && minus(to, point) }
-      }
-      if (cue === 'impact' && (ability === 'rail')) return { kind: ability, point }
+      if (ability === 'meteor' && cue === 'impact' && radius) return { kind: ability, point, radius, direction: to && minus(to, point) }
       break
     }
   }

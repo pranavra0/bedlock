@@ -9,7 +9,6 @@ import {
   up,
   down,
   type MovementMode,
-  type WallReboundPolicy,
   rayTerrain,
   syncCollider,
   clearWallContact,
@@ -47,7 +46,7 @@ export interface MovementBurst {
   opposingRetention: number
 }
 
-export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?: Vec3, thrustScale = 1, steering = 1, externalImpulse?: Vec3, rebound?: WallReboundPolicy,
+export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?: Vec3, thrustScale = 1, steering = 1, externalImpulse?: Vec3,
   options?: { airJump?: { lift: number; push: number }; acceleration?: number; plungeAffected?: boolean;
     boostBlocked?: boolean; burst?: MovementBurst }) {
   input = validatedInput(input)
@@ -56,7 +55,6 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
   const before = motor.velocity
   motor.plunged = false
   motor.plungeDrop = motor.plungeImpactSpeed = 0
-  motor.wallRebound = motor.wallImpact = undefined
   rocket.recovery = Math.max(0, rocket.recovery - TICK)
   const diving = rocket.plunge > 0
   motor.jumpBuffer = input.jump ? motor.tuning.jumpBuffer : Math.max(0, motor.jumpBuffer - TICK)
@@ -144,7 +142,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     capSpeed(motor, tuning.maxSpeed)
     const travel = scale(motor.velocity, TICK)
     const downSpeed = -motor.velocity.y
-    slideAgainstTerrain(motor, lunge ? plus(travel, lunge) : travel, motor.grounded, motor.grounded || motor.velocity.y <= 0, rebound)
+    slideAgainstTerrain(motor, lunge ? plus(travel, lunge) : travel, motor.grounded, motor.grounded || motor.velocity.y <= 0)
     if (motor.grounded) landingSpeed = downSpeed
     capSpeed(motor, tuning.maxSpeed)
   }

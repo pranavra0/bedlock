@@ -283,11 +283,6 @@ export class CombatView {
           this.pulse().line(event.from, event.to, 0xffad62, 0.075, 0.13, 0.65)
         }
         break
-      case 'rebound':
-        this.pulse().hitStar(event.point, 0xbbf5ff, 1.25, 0.22)
-        this.pulse().wave(event.point, 1.65, 0xbbf5ff, 0.22)
-        this.pulse().line(event.point, plus(event.point, scale(event.direction, 2)), 0xbbf5ff, 0.11, 0.21)
-        break
       case 'dash': {
         const origin = plus(event.point, vec(0, -0.68))
         const end = plus(origin, scale(event.direction, -1.25))
@@ -329,28 +324,21 @@ export class CombatView {
       if (cue === 'bounce' || cue === 'impact') this.pulse().hitStar(point, color, cue === 'bounce' ? 1.5 : 1.15, 0.24)
       return
     }
-    if (cue === 'charge') {
-      this.pulse().hitStar(point, color, 0.87, 0.25)
-    } else if (cue === 'bounce' && to) {
+    if (cue === 'bounce' && to) {
       this.pulse().hitStar(point, color, 0.95, 0.22)
       this.pulse().line(point, to, color, 0.06, 0.16)
-    } else if (cue === 'marked' || cue === 'knockdown') {
-      if (to) this.pulse().line(to, point, color, 0.043, 0.16, 0.64)
-      this.pulse().hitStar(point, color, 1.15, 0.32)
     } else if (cue === 'impact' && radius) {
       if (ability === 'meteor' && to) this.pulse().shockwave(point, to, 0xffad69, 0.38)
     } else if (cue === 'impact') {
-      if (ability !== 'rail') this.pulse().hitStar(point, color, ability === 'kickback' ? 1.05 : 0.47, 0.18)
+      this.pulse().hitStar(point, color, 0.47, 0.18)
     } else if (ability === 'rift' && to) {
       this.pulse().line(point, to, color, 0.2, 0.18, 0.56)
       this.pulse().hitStar(point, color, 1.7, 0.32)
       this.pulse().hitStar(to, 0xffdbfb, 1.4, 0.23)
-    } else if (ability === 'kickback' && to) {
-      this.pulse().line(point, to, color, 0.22, 0.16, 0.58)
     } else if (ability === 'meteor') {
       this.pulse().hitStar(point, color, 0.9, 0.25)
     } else {
-      this.pulse().flash(point, color, ability === 'rail' ? 0.43 : 0.25, 0.18)
+      this.pulse().flash(point, color, 0.25, 0.18)
     }
   }
 

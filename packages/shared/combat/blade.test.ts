@@ -4,7 +4,6 @@ import { disposeCombatWorld, createCombatWorld, spawnPilot, stepCombat } from '.
 import { operatorMotor } from './components'
 import type { ArenaInput } from './combat-input'
 import type { Pilot } from './combatant'
-import { pinnedOf } from './effects'
 import { recovering } from './reaction'
 import { resetMovement } from '../movement/motor'
 import { restorePilot, snapshotPilot } from './combat-snapshot'
@@ -14,7 +13,7 @@ import { dashState } from './recovery'
 import { length, minus, vec, type Vec3 } from '../movement/math'
 import type { StageBox } from '../physics/stage'
 import { swordLungeTuning, swordTuning } from '../../content/weapons/pilot'
-import { launchTuning, parryTuning, pilotWallPin, pilotWallRebound } from '../../content/combat/pilot'
+import { parryTuning } from '../../content/combat/pilot'
 
 const arenas: Pilot[] = []
 const floor: StageBox = { center: vec(0, -0.5), size: vec(150, 1, 150), tone: 'floor' }
@@ -133,54 +132,29 @@ it('parries a lunge on its strike tick, staggers the attacker and guarantees the
   expect(defender.defense.punish).toBeUndefined()
 })
 
-const pinWall: StageBox = { center: vec(0, 3, -4), size: vec(12, 6, 0.5), tone: 'wall' }
+const wall: StageBox = { center: vec(0, 3, -4), size: vec(12, 6, 0.5), tone: 'wall' }
 
-/** Launches `victim` into the wall and presses Space on `techAt` ticks after the launch. */
-function launchIntoWall(techAt?: number) {
-  const { world, make, step, events } = stage([floor, pinWall])
+it('slides a launched pilot along a wall without pinning it, and recovers it in the air', () => {
+  const { world, make, step } = stage([floor, wall])
   const victim = make('victim', vec(0, 0, 0))
   make('striker', vec(0, 0, 6), Math.PI)
-  impulseBody(world, victim.id, { vector: vec(0, 3, -40), strong: true, cause: { kind: 'actor', source: 'striker' } })
-  for (let tick = 0; tick < 20; tick++) {
-    step(tick === techAt ? { victim: { movement: { jump: true, jumpHeld: true } } } : {})
-    if (events().some(event => event.type === 'pin' || event.type === 'rebound')) break
+  impulseBody(world, victim.id, { vector: vec(6, 3, -40), strong: true, cause: { kind: 'actor', source: 'striker' } })
+  let contact: Vec3 | undefined
+  for (let index = 0; index < 30 && !contact; index++) {
+    step()
+    if (victim.movement.position.z < -3) contact = { ...victim.movement.position }
   }
-  return { world, victim, step, events, contact: tick(world) }
-}
-const tick = (world: { tick: number }) => world.tick
-
-it('pins a tumbling pilot that hits a wall without teching', () => {
-  const { victim, events } = launchIntoWall()
-  expect(events()).toContainEqual(expect.objectContaining({ type: 'pin', target: 'victim' }))
-  const pin = pinnedOf(victim)!
-  expect(pin.until).toBe(victim.world.tick + ticks(pilotWallPin.duration))
-  expect(Math.abs(pin.normal.z)).toBeGreaterThan(0.9)
-  expect(victim.movement.velocity).toEqual(vec())
+  expect(contact).toBeDefined()
+  step({}, 4)
+  // Walls remove the velocity into them and nothing else: the pilot keeps sliding and falling.
+  expect(victim.movement.position.z).toBeGreaterThan(-4)
+  expect(victim.movement.position.x).toBeGreaterThan(contact!.x)
+  expect(length(minus(victim.movement.position, contact!))).toBeGreaterThan(0.1)
+  step({}, 90)
+  expect(recovering(victim)).toBe(false)
 })
 
-it('rebounds a tech inside the buffer and pins one tick outside it', () => {
-  const baseline = launchIntoWall()
-  const contactAfter = baseline.contact - 1
-  const inside = launchIntoWall(contactAfter - (pilotWallRebound.bufferTicks - 1))
-  expect(inside.events()).toContainEqual(expect.objectContaining({ type: 'rebound' }))
-  expect(pinnedOf(inside.victim)).toBeUndefined()
-  const outside = launchIntoWall(contactAfter - pilotWallRebound.bufferTicks)
-  expect(outside.events()).toContainEqual(expect.objectContaining({ type: 'pin' }))
-})
-
-it('holds the pin, keeps the juggle resistance and knocks the pilot off with a strong hit', () => {
-  const { world, victim, step } = launchIntoWall()
-  const at = { ...victim.movement.position }
-  step({ victim: { movement: { wish: vec(1), boost: true, jump: true } } }, 5)
-  expect(length(minus(victim.movement.position, at))).toBeLessThan(1e-6)
-  expect(pinnedOf(victim)).toBeDefined()
-  expect(world.tick).toBeLessThan(victim.defense.recovery.resistUntil)
-  impulseBody(world, victim.id, { vector: vec(0, 0, 20), strong: true, cause: { kind: 'actor', source: 'striker' } })
-  expect(pinnedOf(victim)).toBeUndefined()
-  expect(victim.movement.velocity.z).toBeCloseTo(20 * launchTuning.repeatedScale / victim.movement.tuning.mass, 4)
-})
-
-it('replays a lunge and a pin from snapshots', () => {
+it('replays a lunge from snapshots', () => {
   const lunge = stage()
   const attacker = lunge.make('attacker', vec())
   lunge.make('target', vec(0.4, 0, -6), Math.PI)
@@ -192,14 +166,6 @@ it('replays a lunge and a pin from snapshots', () => {
   restorePilot(attacker, saved)
   lunge.step({}, 4)
   expect(attacker.movement.position).toEqual(expected)
-
-  const pin = launchIntoWall()
-  const state = snapshotPilot(pin.victim)
-  expect(state.effects.pinned).toBeDefined()
-  pin.step({}, 3)
-  restorePilot(pin.victim, state)
-  expect(pinnedOf(pin.victim)).toEqual(state.effects.pinned)
-  expect(recovering(pin.victim) || pin.victim.world.tick < (pin.victim.defense.recovery.resistUntil)).toBe(true)
 })
 
 it('aims the heavy launch with the camera inside the launch cone', () => {
@@ -222,17 +188,23 @@ it('aims the heavy launch with the camera inside the launch cone', () => {
   expect(level.z).toBeLessThan(high.z)
 })
 
-it('turns an airborne heavy aimed steeply down into a Meteor dive', () => {
+it('keeps airborne light and heavy attacks as ordinary strikes when aimed steeply down', () => {
   const { make, step, events } = stage()
-  const attacker = make('attacker', vec(0, 7, 0))
+  const attacker = make('attacker', vec(0, 2.2, 0))
   const target = make('target', vec(0, 0, -2), Math.PI)
-  const hold = { combat: { melee: true }, aim: { pitch: -1.2 } }
-  step({ attacker: { combat: { melee: true, meleePressed: true }, aim: { pitch: -1.2 } } })
-  step({ attacker: hold }, ticks(swordTuning.heavyWindup))
-  expect(attacker.movement.rocket.plunge).toBe(1)
-  expect(events()).toContainEqual(expect.objectContaining({ type: 'ability', ability: 'meteor', cue: 'cast' }))
-  expect(events()).not.toContainEqual(expect.objectContaining({ type: 'melee', source: 'attacker' }))
-  step({ attacker: { aim: { pitch: -1.2 } } }, 60)
-  expect(events()).toContainEqual(expect.objectContaining({ type: 'ability', ability: 'meteor', cue: 'impact' }))
-  expect(target.vitals.value).toBeLessThan(100)
+  const down = { pitch: -1.2 }
+  step({ attacker: { combat: { melee: true, meleePressed: true }, aim: down } })
+  step({ attacker: { combat: { melee: true }, aim: down } }, ticks(swordTuning.heavyWindup))
+  expect(attacker.movement.rocket.plunge).toBe(0)
+  expect(events()).not.toContainEqual(expect.objectContaining({ type: 'ability', ability: 'meteor' }))
+  expect(events()).toContainEqual(expect.objectContaining({ type: 'melee', source: 'attacker', heavy: true }))
+
+  const air = stage()
+  const slasher = air.make('slasher', vec(0, 2.2, 0))
+  air.make('dummy', vec(0, 0, -2), Math.PI)
+  air.step({ slasher: { combat: { meleePressed: true }, aim: down } })
+  air.step({}, ticks(swordTuning.lightWindup) + 1)
+  expect(slasher.movement.rocket.plunge).toBe(0)
+  expect(air.events()).toContainEqual(expect.objectContaining({ type: 'melee', source: 'slasher' }))
+  expect(target.vitals.value).toBeLessThanOrEqual(100)
 })

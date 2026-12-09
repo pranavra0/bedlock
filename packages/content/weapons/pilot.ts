@@ -1,4 +1,4 @@
-import type { ExplosionDefinition, FlightDefinition } from './projectiles'
+import type { FlightDefinition } from './projectiles'
 
 interface WeaponStats {
   name: string
@@ -8,9 +8,16 @@ interface WeaponStats {
   /** Flat aim range for the lane trace. Flights carry their own range. */
   range: number
   pellets: number
+  magazine: number
+  /** Seconds to refill the magazine. */
+  reload: number
+  /** Spare magazines carried with the weapon. */
+  reserve: number
+  /** Store price in credits. */
+  price: number
 }
 
-export type LauncherProjectileModel = 'shell' | 'bolt'
+export type LauncherProjectileModel = 'bolt'
 
 type WeaponDefinition = WeaponStats & { flight: FlightDefinition; projectileModel?: LauncherProjectileModel }
 
@@ -34,26 +41,35 @@ export function boltFlight(damage: number, { speed = 140, radius = 0.12, range =
 
 export const permanentWeapon = 'pistol'
 
+/**
+ * The five pilot weapons. Handling, magazines and reloads start from Bedlock's earlier tuning (`23a4456`);
+ * SideArms' own statistics are unverified. `reserve` counts spare magazines, and the pistol's reserve never runs out.
+ */
 export const pilotWeapons = {
-  [permanentWeapon]: { name: 'Bolt', rate: 4, spread: 0.013, recoil: 0.008, range: 100, pellets: 1,
+  [permanentWeapon]: { name: 'Pistol', rate: 4, spread: 0.013, recoil: 0.008, range: 100, pellets: 1,
+    magazine: 12, reload: 1.4, reserve: Infinity, price: 0,
     projectileModel: 'bolt', flight: boltFlight(9) },
-  rifle: { name: 'Hook bolts', rate: 7, spread: 0.013, recoil: 0.008, range: 100, pellets: 1,
-    projectileModel: 'bolt', flight: boltFlight(8, { speed: 150 }) },
-  shotgun: { name: 'Scatter', rate: 1.2, spread: 0.083, recoil: 0.035, range: 38, pellets: 7,
+  smg: { name: 'SMG', rate: 12, spread: 0.022, recoil: 0.006, range: 60, pellets: 1,
+    magazine: 32, reload: 1.5, reserve: 2, price: 120,
+    projectileModel: 'bolt', flight: boltFlight(6, { speed: 150, range: 60, falloff: 15 }) },
+  shotgun: { name: 'Shotgun', rate: 1.2, spread: 0.083, recoil: 0.035, range: 38, pellets: 7,
+    magazine: 6, reload: 2, reserve: 2, price: 150,
     projectileModel: 'bolt', flight: boltFlight(7, { speed: 110, range: 38, falloff: 9, floor: 0.45 }) },
-  precision: { name: 'Rail', rate: 1.1, spread: 0.003, recoil: 0.046, range: 155, pellets: 1,
+  sniper: { name: 'Sniper', rate: 1.1, spread: 0.003, recoil: 0.046, range: 155, pellets: 1,
+    magazine: 5, reload: 2.1, reserve: 1, price: 200,
     projectileModel: 'bolt', flight: boltFlight(40, { speed: 230, radius: 0.16, range: 155, falloff: 75, hits: 2, push: 4 }) },
-  launcher: { name: 'Rocket', rate: 0.9, spread: 0.009, recoil: 0.03, range: launcherStats.range, pellets: 1, flight: launcherFlight },
-  revolver: { name: 'Prism', rate: 2.2, spread: 0.0045, recoil: 0.038, range: 110, pellets: 1,
-    projectileModel: 'bolt', flight: boltFlight(30, { speed: 170, range: 110, falloff: 48 }) },
-  pipe: { name: 'Pipe', rate: 1.1, spread: 0.01, recoil: 0.032, range: 105, pellets: 1, projectileModel: 'shell',
-    flight: { speed: 19, radius: 0.17, gravity: 16, duration: 2.3, swordDeflectable: true, reportFlight: true,
-      bounce: { restitution: 0.65, minimumLift: 2.2, tangentialLoss: true }, detonateOnExpiry: true,
-      blast: { damage: 46, radius: 7, selfScale: 0.45, impulse: 16, terrainStress: 55,
-        cue: 'launcher', lift: 0.38, impulseFalloff: true } } },
+  launcher: { name: 'Rocket launcher', rate: 0.9, spread: 0.009, recoil: 0.03, range: launcherStats.range, pellets: 1,
+    magazine: 3, reload: 2.2, reserve: 1, price: 200, flight: launcherFlight },
 } satisfies Record<string, WeaponDefinition>
 
 export type PilotWeapon = keyof typeof pilotWeapons
+export const weaponIds = Object.keys(pilotWeapons) as PilotWeapon[]
+/** Weapons that appear as loot and in the store. The pistol is every pilot's spawn weapon. */
+export const fieldWeapons = weaponIds.filter(id => id !== permanentWeapon)
+export const isWeapon = (value: unknown): value is PilotWeapon => typeof value === 'string' && Object.hasOwn(pilotWeapons, value)
+/** Two weapon slots. A pickup at capacity replaces the selected weapon. */
+export const weaponSlots = 2
+export const weaponSwitchSeconds = 0.2
 export const swordTuning = {
   damage: 26, reach: 3.4, sweepRadius: 0.34, halfArc: 0.94, active: 0.115, buffer: 0.18,
   lunge: 0.17, lungeTicks: 4, repeat: 0.5, lightWindup: 0.10, heavyCue: 0.20, heavyWindup: 0.35,
@@ -77,9 +93,6 @@ export const swordLungeTuning = {
 
 /** A heavy launches along the camera aim, clamped to a cone around the default launch line. */
 export const heavyLaunch = { halfAngle: 35 * Math.PI / 180, lift: 0.25 }
-
-/** An airborne heavy aimed steeper than this turns into a Meteor dive. */
-export const swordDive = { pitch: -50 * Math.PI / 180 }
 
 // Provisional approach-speed bonuses for the pilot sword.
 export const swordMomentum = {

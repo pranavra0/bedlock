@@ -5,26 +5,33 @@ import { clamp, isDead, combatTuning as t, ticks } from './rules'
 import { type Pilot, clearAbilityEffects, respawn } from './combatant'
 import { canParry, deflectMelee } from './weapons'
 import { swordTuning } from '../../content/weapons/pilot'
-import { baseModule, droneTuning, type ModuleId } from '../../content/drone/modules'
-import { droneOf, resetDrone } from './drone'
-import { freshCastStats, type EasyCastTarget } from './abilities'
+import type { PilotWeapon } from '../../content/weapons/pilot'
+import type { Ability } from '../../content/abilities/pilot'
+import { resetDrone } from './drone'
+import { freshCastStats } from './abilities'
+import { addWeapon, freshArsenal, freshSlot } from './pilot'
 import { dot, minus, length, plus, scale, unit, flat, vec, type Vec3 } from '../movement/math'
 import { distanceToTerrain, hasClearPath, cut } from '../physics/stage'
 import { impulseBody } from './spatial'
 import { applyDamage } from './damage'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { traceShot, castPlayer } from './hitboxes'
-import { downUntil, markOf } from './effects'
-import { destroyOwned, grappleControl, practiceMotor } from './components'
+import { destroyOwned, practiceMotor } from './components'
 import { cancelStrike, dummyBehavior, dummyStrikeOrigin, resetDummy, slideDummy, type Dummy } from './practice-targets'
-import type { CombatWorld } from './world'
 
-/** Docks the drone with a fully charged practice module. */
-export function setPracticeModule(entity: Pilot, module: ModuleId = baseModule) {
-  resetDrone(entity, false)
-  const drone = droneOf(entity)
-  if (drone) Object.assign(drone, { module, charge: droneTuning.charge })
+/** Practice equipment: the pistol plus one chosen weapon, and the chosen ability, all full. */
+export interface PracticeLoadout { weapon?: PilotWeapon; ability?: Ability }
+
+export function setPracticeLoadout(entity: Pilot, loadout: PracticeLoadout) {
+  resetDrone(entity)
+  const arsenal = entity.weaponControl.arsenal = freshArsenal()
+  if (loadout.weapon) addWeapon(arsenal, freshSlot(loadout.weapon))
+  entity.abilities.equipped = loadout.ability
   entity.weaponControl.fireBufferedUntil = 0
+}
+
+export function practiceLoadout(entity: Pilot): PracticeLoadout {
+  return { weapon: entity.weaponControl.arsenal.slots[1]?.weapon, ability: entity.abilities.equipped }
 }
 
 export function refillPracticeVitals(entity: Pilot) {
@@ -36,14 +43,7 @@ export function refillPracticeVitals(entity: Pilot) {
   rocket.refuelIn = 0
 }
 
-export function setPracticeGrappleCooldown(world: CombatWorld, enabled: boolean) {
-  world.grappleCooldown = enabled
-  if (enabled) return
-  for (const grapple of world.entities.values(grappleControl)) grapple.readyAt = 0
-
-}
-
-export function resetRange(entity: Pilot, module: ModuleId = droneOf(entity)?.module ?? baseModule) {
+export function resetRange(entity: Pilot, loadout = practiceLoadout(entity)) {
   syncFractures(entity.world, freshFractures())
   entity.life.kills = entity.life.deaths = entity.weaponControl.shots = 0
   for (const target of entity.world.entities.values(practiceMotor)) resetDummy(target, entity.world.tick)
@@ -51,13 +51,7 @@ export function resetRange(entity: Pilot, module: ModuleId = droneOf(entity)?.mo
   clearAbilityEffects(entity)
   entity.abilities.stats = freshCastStats()
   respawn(entity)
-  setPracticeModule(entity, module)
-}
-
-export function practiceEasyCastTargets(entity: Pilot): EasyCastTarget[] {
-  return [...entity.world.entities.values(practiceMotor)].filter(target => !isDead(target.vitals))
-    .map(target => ({ id: target.id, point: dummyStrikeOrigin(target),
-      availableAt: Math.max(downUntil(target), (markOf(target)?.at ?? -1) + 1) }))
+  setPracticeLoadout(entity, loadout)
 }
 
 export function enemyCombat(entity: Pilot, target: Dummy) {
@@ -68,7 +62,7 @@ export function enemyCombat(entity: Pilot, target: Dummy) {
   const rifle = dummyBehavior(target) === 'drone'
   if (!target.strikeAt) {
     const reach = rifle ? t.droneRange : swordTuning.heavyReach + 2
-    const readyAt = rifle ? target.readyAt : Math.max(target.readyAt, downUntil(target))
+    const readyAt = target.readyAt
     if (now < readyAt || length(delta) > reach
       || !hasClearPath(entity.world.terrain, origin, chest)) return
     target.strikeAt = now + ticks(rifle ? t.droneWindup : swordTuning.heavyWindup)
@@ -101,7 +95,7 @@ function sparringLunge(entity: Pilot, target: Dummy, chest: Vec3, delta: Vec3) {
     cancelStrike(target)
     target.readyAt = tick + ticks(t.dummyCooldown)
   }
-  if (age >= ticks(swordTuning.heavyActive) || tick < downUntil(target)) {
+  if (age >= ticks(swordTuning.heavyActive)) {
     finish()
     return
   }
@@ -148,7 +142,7 @@ function enemyShot(entity: Pilot, target: Dummy, aim: Vec3) {
   const playerHit = castPlayer(entity, ray, entity.movement, distance)
   if (playerHit) distance = playerHit.distance
   const point = ray.pointAt(distance)
-  emitCombat(entity, { type: 'shot', from, to: point, source: target.id, surface: !playerHit && trace.surface, weapon: 'rifle' })
+  emitCombat(entity, { type: 'shot', from, to: point, source: target.id, surface: !playerHit && trace.surface, weapon: 'pistol' })
   const victim = playerHit ? entity.id : trace.target?.id
   const headshot = playerHit ? playerHit.headshot : trace.headshot
   if (victim) applyDamage(entity.world, { source: target.id, target: victim, delivery: 'weapon',

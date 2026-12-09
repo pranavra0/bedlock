@@ -1,0 +1,150 @@
+# Gameplay simulation
+
+Practice, local matches, authoritative rooms and client replay use the shared 60 Hz combat tick. Match rules prepare commands, supply drops, terrain changes and bot decisions around that tick. The client renders views of the simulated state.
+
+The game this simulates is described in `BEDLOCK_SIDEARMS_CORE_SPEC.md`: two weapon slots with magazines, a blade, a gunbot that either fires the selected weapon or performs one ability, and a free-for-all that ends in a Titan showdown.
+
+## Entities and components
+
+`packages/shared/ecs/world.ts` owns entity membership and typed component columns. An entity ID is a string. A component token is a unique symbol with an associated TypeScript type. `query(transform, motion, body)` returns typed rows in ID order, even when factories run in a different order. A query captures membership at entry. Its values are mutable for that phase, and later queries see additions and removals.
+
+Character factories register a tuned Rapier motor and separate look, life, weapon, melee, defense and loadout data. The `Pilot` handle exposes those same component values to AI, input and presentation. Pilot dash, directional charge, extra jump, sweeping strike, landing attack and damage energy are separate actor capabilities. The Titan factory installs the last five on the transformed operator. Practice targets have their own movement driver, with the shared physical and damage capabilities. Pickups, supply capsules and deliveries have their own IDs and components in the match's combat registry. Match pilots also carry the `armor` component (`packages/shared/combat/armor.ts`).
+
+A projectile owns its transform, velocity, swept collision shape and any optional effects. Launch origin identifies the object in presentation. Damage credit changes when a blade bats the flight. Lifecycle ownership determines what is removed on disconnect or mode reset. Death clears a pilot's attached effects and placed surfaces, while launched flights can finish. Round transitions also remove flights and match pickups.
+
+Rapier terrain, the game clock, rules and the event stream are world resources. Rapier shapes and character motor bindings stay in the simulation process. Rendering, audio and HUD read projections.
+
+## Tick phases
+
+`stepCombat` in `packages/shared/combat/world.ts`:
+
+1. The match updates terrain and round state, prepares supplies, commits queued store purchases and decodes each seat's input. On an elimination deadline it resolves the completed prior tick before accepting another action. Practice queues input directly, and prediction restores the acknowledged state before replay.
+2. Sample live force fields against pre-motion poses. Prepare action commitments and move each actor using its motor. Record pre-motion actor positions for relative sweeps. A directional charge locks aim at the end of windup and sweeps the motor capsule against terrain. The plunge motor (Meteor) records descent speed before resolving ground contact. Redirect surfaces can cancel charge or plunge before landing impacts are collected.
+3. Collect ordinary melee, sweeping strikes and charge contacts from the completed movement pass before resolving any of them. Confirmed melee and ability hit events capture source and target positions at the damage boundary, before queued impulses are flushed, so client hitstop can hold both characters at the touch pose. Melee uses seat order rotated by the tick, and charge sorts by swept contact time and entity ID. Parrying a sweeping strike cancels its future samples. The contacts already collected on that tick still resolve. Finish landing payloads after those contacts, then resolve weapons, gunbot commands, reloads and slot changes. Advance gunbots after every pilot has resolved.
+4. Apply queued spatial impulses as one vector per body. Advance free bodies and swept flights, then flush any remaining queued impulses against the same per-tick response budget. Terrain limits flight travel and bounce or redirection ends the segment. Normal casts can launch a flight in the current tick. New fields enter the next force sample.
+5. Clear expired entities and surface cooldowns. The match records pose history for hitscan rewind, collects field loot and resolves the round or boss outcome after the whole tick.
+
+## Pilot weapons
+
+Content lives in `packages/content/weapons/pilot.ts`. The roster is the pistol, SMG, shotgun, sniper and rocket launcher. Every bullet weapon fires bolts (`boltFlight`): sword-deflectable piercing flights with headshots and distance falloff. The launcher fires `launcherFlight`. On the server, a fresh flight immediately sweeps `policy.latency` ticks of catch-up against rewound pilot poses, so a lead that was correct on the shooter's screen lands. The catch-up is clamped to `MAX_REWIND_TICKS` and is zero for prediction and practice.
+
+A pilot carries up to `weaponSlots` (2) weapons in `weaponControl.arsenal` (`packages/shared/combat/pilot.ts`). Each `WeaponSlot` holds its loaded `ammo`, spare `reserve` rounds and a running `reloadAt` tick. Content `reserve` counts spare magazines and `freshSlot` converts it to rounds. The pistol's reserve is unlimited: its slot keeps `reserve` at zero and `unlimitedReserve` reports it. Every pilot spawns with the pistol alone.
+
+`resolvePilotCombat` in `weapons.ts` runs in this order each tick:
+
+- A finished reload moves rounds from reserve into the magazine.
+- Slot selection (`selectSlot`, keys 1 and 2) or cycling (`cycleWeapon`, X or the wheel) switches weapons and starts `weaponSwitchSeconds` of switch time.
+- `dropWeapon` (G) drops the selected weapon through `policy.dropWeapon`, unless it is the last one carried.
+- R reloads, and an empty magazine reloads on its own.
+- Firing spends one round.
+
+A grounded slide (`movement.grounded && movement.sliding`) fires without spending rounds while the magazine holds any. It also cancels a running reload. Fire and reload are refused while the gunbot is not docked (`canShoot`).
+
+## Gunbot
+
+Every pilot owns one gunbot, created in `spawnPilot` by `installDrone` (`packages/shared/combat/drone.ts`). The pilot holds its `droneControl` state, and a separate registry entity (`droneId(pilot)`) carries the transform, body, vitals and sword response. Tuning lives in `packages/content/drone/gunbot.ts`.
+
+Docked on the shoulder, the gunbot fires the selected weapon. E (`deployPressed`) sends it to perform the equipped ability (`abilities.equipped`), and a second press recalls it early. With no ability equipped the press is refused and recorded as a rejection. The phases are `docked`, `deploying`, `deployed`, `recalling` and `rebooting`. The pilot can't fire or reload in any phase but `docked`. A deployed gunbot has 45 health and mass 0.6. Blades, blasts and fields push it, and it takes pads other than its own. At zero health it reboots on the dock for 6 s. The equipped ability survives the reboot. Death resets the gunbot.
+
+The five abilities live in `packages/content/abilities/pilot.ts`. Each is selected by its `kind`, so a new ID with an existing kind needs no new code:
+
+| Ability | Kind | What the gunbot does |
+| --- | --- | --- |
+| Dodgeball | `projectile` | Rides a bouncing ball placed by a clearance search. The ball launches enemies on contact. |
+| Courtesy Launch | `pad` | Flies to the aim point and flattens into a redirect surface. |
+| Skyhook | `field` | Flies to the aim point and holds a radial force. |
+| Wrong Way | `dash` | Stays where it was cast while the pilot takes the rift dash. It heads home `linger` after the move ends. |
+| Meteor | `plunge` | Stays where it was cast while the pilot dives to the camera's aim point and lands a slam and forward wave. |
+
+Placed forms are server-side spatial entities keyed `'drone'` and replicate through the entity stream. Snapshots carry `ArenaState.drone`, so prediction replays deploy, travel, recall and dock.
+
+## Blade
+
+The blade has a light tap, a heavy hold and a parry. `swordTuning`, `swordLungeTuning` and `swordMomentum` hold the values.
+
+- **Lunge.** A light tap with an enemy chest inside a 14° cone within 7 units (plus 3 units while moving forward) dashes toward it along a direction locked at the press, stopping short of the chest. The motor clips the dash against cover. A lunge that connects with nothing locks the blade and dash for 0.3 s. A dash cancels a lunge's movement, and a lunge can start from a dash.
+- **Aimed heavy.** A heavy launches along the aim, clamped to a cone around the horizontal. Airborne heavies aimed down stay ordinary strikes. There is no sword dive.
+- **Parry.** A parry that catches a swing staggers the attacker for 0.6 s: the blade, gunbot fire and parry are locked, and steering is reduced. The defender gets a guaranteed punish. A parry that catches nothing locks only the blade, for 0.5 s.
+
+At the first active tick, the sword samples velocity along its locked lunge direction. The sample maps 4 to 24 units/s of approach to a bonus fraction from zero to one. At full bonus, light gains 25% lunge displacement and 35% outgoing impulse, and heavy gains 40% displacement and 50% impulse. Snapshots carry the fraction in the swing after activation.
+
+The sword sweeps terrain, combat hurtboxes and bodies with the `swordResponse` component. Body membership and geometry are captured before any melee resolves. If two pilots hit the same body that tick, the first in the rotating melee initiative supplies the response. The rocket and Dodgeball install the flight response in their content. A deflection follows the swing's locked direction and keeps the remaining range, lifetime, payload, creator and lifecycle owner, while damage credit moves to the striker. A flight can be redirected at most twice.
+
+## Pilot movement inputs
+
+With no dedicated dash bind, tap Shift to dash, or hold it for 180 ms (`shiftHoldThresholdMs` in `apps/client/input.ts`) to engage sustained jet thrust. Releasing after thrust engages does not dash. With a dash bind assigned in Input settings, Shift engages thrust immediately and never dashes, and the bound key dashes. The bind is unbound by default. WASD supplies the camera-relative dash heading. Grounded headings follow the terrain tangent.
+
+Dash content is in `packages/content/combat/pilot.ts`: an 18 units/s burst for 15% of base fuel capacity, rearming after nine ticks, retaining 25% of opposing speed. Light swings allow jet, slides and dash. Heavy commits movement from its telegraph through the active swing and recovery. Dash input during a heavy or parry commitment is refused and not buffered.
+
+## Impulses, launch and recovery
+
+Instantaneous impulses carry a vector, a physical strength flag and either an actor source or an environmental cause. Each flush delivers contributions in submission order and visits bodies in entity ID order. Free bodies add the summed vector divided by mass. Continuous forces, redirects, damage and structural stress each use their separate paths.
+
+An eligible hostile impulse against a living pilot scales by `1 + 0.6 × (1 − health / maxHealth)`. The motor adapter sums the prepared vectors, applies the strong-batch resistance and caps total response at 24 velocity units per tick. An accepted launch cuts steering and propulsion to 18%, and interrupts dash, plunge and sword movement. Steering recovers after 16 ticks at pilot mass and repeated-launch resistance lasts 22 ticks. Walls stop a launched pilot's velocity into them and nothing else: there is no pin, tech or launch rebound. The motor's ordinary wall jump still works near walls.
+
+A confirmed light sword hit interrupts a surviving pilot's telegraphed heavy windup. The press must be released before another heavy windup.
+
+## Damage, armor and chips
+
+`applyDamage` in `packages/shared/combat/damage.ts` is the single damage boundary. Armor absorbs `share` (half) of each accepted hit until it runs out (`absorbHit`), then the rest goes to health. `damage.unarmored` skips armor, and environment damage such as falls is always unarmored. Armor is capped at `ffaRules.armor.cap`, comes from pickups and is lost on death. A destroyed or reset pilot also resets its gunbot.
+
+Upgrade chips live in `progress.chips` on the match operator. Each chip adds `chipHealth` (10) maximum health on top of `baseHealth` (100), up to `chipCap` (15) chips. `syncChipHealth` keeps the vitals in step. A death in the live FFA drops `ceil(chips × chipDeathShare)` (one third, rounded up) as loose chips.
+
+## FFA, Titan selection and showdown
+
+A match moves through `lobby`, `countdown`, `live`, `transition`, `boss` and `finished`. `packages/content/match/ffa.ts` holds `ffaRules`.
+
+- **Live.** Pilots fight over loot until the clock runs out or fewer than two remain. Supply capsules arrive on a ship, descend, and break into chips, credits and rolled drops: equipment (a field weapon with a full load, or an ability), health, armor and ammo. Equipment sites on Sluice (`sluiceEquipmentSites`) stock a weapon or ability and restock `equipmentRespawn` seconds after it is taken.
+- **Collection.** `collectLoot` gives loot to the first eligible pilot inside `pickupRadius` with a clear path. A new weapon needs a free slot, and a carried weapon takes the rounds into its reserve. To swap at capacity, drop the selected weapon while standing on the new one. An ability is collected only by a docked gunbot and replaces the equipped one, which drops. A pilot's own drop stays out of its reach for `dropLockout` and then until it steps away, so a swap never trades back on its own. Chips respect the cap, and health and armor stop at full.
+- **Death.** A pilot drops its field weapons that still hold rounds and its ability, then respawns with the pistol alone. It loses its armor and a third of its chips. The killer earns `killCredits` plus a streak bonus plus the victim's bounty, and the victim earns `deathCredits`. Reaching `bountyThreshold` kills in a streak announces a bounty.
+- **Store.** While dead and before the respawn, a pilot can buy weapons or abilities with credits (`queuePurchase` in `commands.ts`, room message `'shop'`). Purchases are checked on receipt and committed at the start of the next tick. Replies travel in the per-player snapshot (`shop`), and the bought items wait in `nextLife` until `refillPilotEquipment` hands them over on respawn.
+- **Selection.** `ranking` orders pilots by chips, then kills, fewer deaths and the seeded seat order. When the clock runs out, `select` clears loot and supplies, picks the top-ranked pilot, transforms it into the Titan and enters `transition` for `transition` seconds. A candidate who leaves during the transition is replaced by the next in the ranking.
+- **Showdown.** `beginBoss` resets the assault team at the assault spawns at full health. Pilots keep the weapons and ability they earned and receive anything still waiting in `nextLife`. Friendly damage between pilots is off. The showdown ends on Titan destruction, elimination or the deadline, and records `{ winner, mech, mechKills, damage }`. A rematch resets the score.
+
+Bots (`packages/shared/match/bot.ts`) value loot by kind, pick a slot by range and ammo, and send the gunbot by ability kind.
+
+## Snapshots and replay
+
+`combat-snapshot.ts` stores local character component values and movement state, including the arsenal and gunbot. `entity-snapshot.ts` stores one stream of physical entity rows, including remote fields, pads, ballistic state, contact cooldowns, timers and attribution. Match snapshots carry that stream alongside operator poses with chips and armor, progression, terrain state and ordered events. Credits, `nextLife` and store replies go only to their owner. Pickup and supply views are match projections.
+
+On receipt, the client restores terrain, the local character and the physical entity stream, then replays unacknowledged commands for the current life revision. A remote field can pull the local motor, and a remote pad can redirect compatible movement during replay. Remote projectile damage, character launches, terrain damage, score, store results and round outcomes come from the server. The server keeps pose history for hitscan rewind.
+
+## Author an ability or physical entity
+
+Start with Skyhook and Dodgeball in `packages/content/abilities/pilot.ts`. A new entry with `kind: 'field'` uses the same placement, lifetime and force system. A bouncing ball can use this definition in the same catalog:
+
+```ts
+springOrb: {
+  name: 'Spring Orb', symbol: '●', description: 'The gunbot rides a small bouncing orb', color: 0xffaa66, price: 90,
+  kind: 'projectile', placement: 'clearance', radius: 0.5, speed: 20, gravity: 18, duration: 5,
+  bounce: { restitution: 0.8, minimumLift: 3 },
+}
+```
+
+Set `launch` to add a contact impulse, `pierce` for direct damage or `blast` for an explosion. `spawnFlight` also accepts the bundle directly for traps and fixtures. `detonateOnExpiry` gives a fused flight that explodes when its lifetime ends. No shipped weapon uses it, and `pilot.test.ts` covers it with a test-only flight.
+
+For a free-moving prop, create an ID and call `addBody(world, id, { position }, { velocity }, { mass: 2 })`. It can receive fields, impulses and redirect surfaces. Add `contactSphere` to give it geometry for body contacts such as Dodgeball's launch. Add `swordResponse` to let a sword push it. Use `addPropHurtbox` independently for health and damage geometry.
+
+For a new mechanic, add the smallest component that describes its data, install it from the factory or activation plan, and consume it in the appropriate phase. Keep event cues and asset selection at the presentation boundary.
+
+## Testing behavior
+
+- `composition.test.ts` and `drone.test.ts` show test-only bodies, test-only abilities built from existing kinds, cross-owner interactions and snapshot replay.
+- `abilities.test.ts` covers each ability, the blade, dash and recovery.
+- `pilot.test.ts` covers magazines, reloads, slots, slide fire and the gunbot fire lock.
+- `apps/server/ffa.test.ts` covers supplies, chips, armor, equipment, the weapon and ability swap rules, credits, the store, selection and the Titan showdown.
+
+`apps/server/parity.test.ts` hashes the shared tick state and ordered events in the practice yard and through a seeded FFA into Titan selection.
+
+### Sidearms trace comparison
+
+The sidearms pass changed every checkpoint on purpose: modules, charge, plating, the Lift, grapple and rebound are gone, and weapons have magazines. The practice script now equips the SMG and Skyhook, and resets to the launcher and Courtesy Launch at tick 301. The match runs a 10 s FFA, then expects the `transition` status and a candidate at tick 720.
+
+Before recording, two consecutive runs produced identical checkpoints. An event probe of the practice script confirmed what the trace exercises:
+
+- 14 SMG shots and 1 launcher shot with its blast.
+- Two Skyhook deploys, with recall and dock.
+- One Courtesy Launch deploy, with recall and dock.
+- Melee, telegraphs from the training target, and the range reset.
+
+The match checkpoints were recorded again after two loot fixes: equipment reserve is converted to rounds, and own drops are held until the pilot steps away. Environment damage also became unarmored in the same pass.

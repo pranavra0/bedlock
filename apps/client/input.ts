@@ -3,11 +3,15 @@ import type { CombatInput } from '../../packages/shared/combat/combat-input'
 import { plus, scale, unit, vec } from '../../packages/shared/movement/math'
 import { facingOf, type AimInput } from '../../packages/shared/combat/aim'
 
+/** Without a dedicated dash bind, Shift dashes on press and engages thrusters once held this long. */
 export const shiftHoldThresholdMs = 180
-/** E sends the drone to where the pilot aims, and calls it back. */
+/** E sends the gunbot out to perform the equipped ability, and calls it back. */
 export const deployCode = 'KeyE'
-const grappleCode = 'KeyT'
-const shortcutKeys = new Set(['Tab', deployCode, 'KeyM', grappleCode, 'BracketLeft', 'BracketRight', 'F2', 'F3', 'F4'])
+export const reloadCode = 'KeyR'
+export const cycleCode = 'KeyX'
+export const dropCode = 'KeyG'
+const slotCodes = ['Digit1', 'Digit2']
+const shortcutKeys = new Set(['Tab', deployCode, 'KeyM', 'BracketLeft', 'BracketRight', 'F2', 'F3', 'F4', cycleCode, dropCode, ...slotCodes])
 
 const movementKeys = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight',
@@ -15,7 +19,7 @@ const movementKeys = new Set([
 export const meleeCode = 'KeyQ'
 const defaultParryCode = 'KeyF'
 type Binding = 'parryCode' | 'dashCode'
-const fixedKeys = new Set([...movementKeys, ...shortcutKeys, 'KeyR', meleeCode, 'KeyC', 'KeyH'])
+const fixedKeys = new Set([...movementKeys, ...shortcutKeys, reloadCode, meleeCode, 'KeyC', 'KeyH'])
 
 function isBindableLetter(code: unknown): code is string {
   return typeof code === 'string' && /^Key[A-Z]$/.test(code) && !fixedKeys.has(code)
@@ -35,14 +39,13 @@ export class Input {
   private jump = false
   private boostPressed = false
   private shiftStartedAt?: number
-  private shiftThrustersEngaged = false
   private dashPressed = false
   private fireHeld = false
   parryCode = defaultParryCode
   dashCode?: string
   private binding?: Binding
   private onBinding?: (code: string | undefined) => void
-  private grappleReleased = false
+  private selectSlot?: number
 
   constructor(
     public readonly canvas: HTMLCanvasElement,
@@ -75,6 +78,9 @@ export class Input {
       if (event.button === 0) this.fireHeld = false
       if (event.button === 2) this.aiming = false
     })
+    document.addEventListener('wheel', event => {
+      if (this.locked && event.deltaY !== 0) this.edges.add('Wheel')
+    }, { passive: true })
     document.addEventListener('mousemove', (event) => {
       if (!this.locked) return
       this.yaw -= event.movementX * 0.0022 * this.sensitivity
@@ -105,33 +111,23 @@ export class Input {
       if ((event.code === 'ShiftLeft' || event.code === 'ShiftRight')
         && !this.keys.has('ShiftLeft') && !this.keys.has('ShiftRight')) {
         this.shiftStartedAt = performance.now()
-        this.shiftThrustersEngaged = false
         this.boostPressed = true
+        // A dedicated dash bind leaves Shift as pure thrust.
+        if (!this.dashCode) this.dashPressed = true
       }
       if (isControl(event.code) && !this.keys.has('ControlLeft') && !this.keys.has('ControlRight')) this.edges.add('Slam')
+      const slot = slotCodes.indexOf(event.code)
+      if (slot >= 0) this.selectSlot = slot
       this.keys.add(event.code)
       this.edges.add(event.code)
       if (event.code === 'Space') this.jump = true
       onShortcut(event.code)
     })
     window.addEventListener('keyup', (event) => {
-      if (event.code === grappleCode) this.clearGrapple()
       const shiftKey = event.code === 'ShiftLeft' || event.code === 'ShiftRight'
       const wasDown = this.keys.delete(event.code)
-      if (shiftKey && wasDown && !this.keys.has('ShiftLeft') && !this.keys.has('ShiftRight')) {
-        const heldFor = performance.now() - (this.shiftStartedAt ?? performance.now())
-        if (!this.shiftThrustersEngaged && heldFor < shiftHoldThresholdMs) this.dashPressed = true
-        this.shiftStartedAt = undefined
-        this.shiftThrustersEngaged = false
-      }
+      if (shiftKey && wasDown && !this.keys.has('ShiftLeft') && !this.keys.has('ShiftRight')) this.shiftStartedAt = undefined
     })
-  }
-
-  get grappleHeld() { return this.keys.has(grappleCode) }
-
-  clearGrapple() {
-    if (this.keys.delete(grappleCode)) this.grappleReleased = true
-    this.edges.delete(grappleCode)
   }
 
   restoreBindings(parry: unknown, dash?: unknown) {
@@ -150,20 +146,21 @@ export class Input {
       fireHeld: this.fireHeld,
       chargePressed: this.edges.has('Mouse2'),
       slamPressed: this.edges.has('Slam'),
-      overdrivePressed: this.edges.has('KeyR'),
+      overdrivePressed: this.edges.has(reloadCode),
+      reload: this.edges.has(reloadCode),
+      cycleWeapon: this.edges.has(cycleCode) || this.edges.has('Wheel'),
+      dropWeapon: this.edges.has(dropCode),
+      selectSlot: this.selectSlot,
       fire: this.fireHeld || this.edges.has('Mouse0'),
       melee: this.keys.has(meleeCode),
       meleePressed: this.edges.has(meleeCode),
       deployPressed: this.edges.has(deployCode),
       parryPressed: this.edges.has(this.parryCode),
       dashPressed: this.dashPressed || Boolean(this.dashCode && this.edges.has(this.dashCode)),
-      grapplePressed: this.edges.has(grappleCode),
-      grappleHeld: this.grappleHeld,
-      grappleReleased: this.grappleReleased,
     }
     this.edges.clear()
     this.dashPressed = false
-    this.grappleReleased = false
+    this.selectSlot = undefined
     return input
   }
 
@@ -178,8 +175,7 @@ export class Input {
     const across = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA'))
     const shiftHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
     const boost = shiftHeld && this.shiftStartedAt !== undefined
-      && performance.now() - this.shiftStartedAt >= shiftHoldThresholdMs
-    if (boost) this.shiftThrustersEngaged = true
+      && (this.dashCode !== undefined || performance.now() - this.shiftStartedAt >= shiftHoldThresholdMs)
     const input = {
       facing,
       wish: unit(plus(scale(facing, ahead), scale(right, across))),
@@ -196,11 +192,10 @@ export class Input {
   facing() { return facingOf(this.yaw) }
 
   clear() {
-    this.clearGrapple()
     this.keys.clear()
+    this.selectSlot = undefined
     this.jump = this.boostPressed = false
     this.shiftStartedAt = undefined
-    this.shiftThrustersEngaged = false
     this.dashPressed = false
     this.fireHeld = this.aiming = false
     this.edges.clear()

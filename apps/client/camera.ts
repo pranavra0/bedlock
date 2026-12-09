@@ -108,7 +108,7 @@ export class FollowCamera {
     this.bank = MathUtils.damp(this.bank, MathUtils.clamp(lateral * 0.004, -0.07, 0.07) * rush, 6, elapsed)
     this.view.rotateZ(this.bank)
     const boost = rush * 13
-    const aimedFov = weapon === 'precision' ? 22 : 52
+    const aimedFov = weapon === 'sniper' ? 22 : 52
     this.fovToward(this.fov + boost * (1 - ads) + this.dashKick * (1 - ads * 0.75)
       + (aimedFov - this.fov) * ads, elapsed, this.impactKick * (1 - ads))
     return aim.direction

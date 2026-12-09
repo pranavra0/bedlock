@@ -6,9 +6,8 @@ import { cut } from '../physics/stage'
 import { chestPoint } from './aim'
 import { interruptSword, type Pilot } from './combatant'
 import type { Impulse, ImpulseCause, SubmittedImpulse } from './components'
-import { chargedShot, dashMotion, downUntil, markOf, pendingLanding, landingImpact, pinned } from './effects'
+import { dashMotion, pendingLanding, landingImpact } from './effects'
 import { emitCombat } from './events'
-import { releaseGrapple } from './grapple'
 import { beginRecovery, dashState, healthImpulseMultiplier } from './recovery'
 import { activeModifiers, cancelActionMotion, sweepingStrike } from './operator-actions'
 import { isDead } from './rules'
@@ -18,19 +17,11 @@ export function guarding(entity: Pilot) { return !isDead(entity.vitals) && entit
 
 export function recovering(entity: Pilot) { return entity.world.tick < entity.defense.recovery.until }
 
-export function knockedDown(entity: Pilot) { return entity.world.tick < downUntil(entity) }
-
-export function knockdownAvailableAt(entity: Pilot) { return Math.max(entity.life.spawnProtectedUntil, entity.defense.recovery.resistUntil, (markOf(entity)?.at ?? -1) + 1) }
-
 export function staggered(entity: Pilot) { return entity.world.tick < (entity.defense.staggerUntil ?? 0) }
 
 export function launchSteering(entity: Pilot) {
-  const launched = recovering(entity) ? (entity.role === 'pilot' && !knockedDown(entity) ? pilotLaunch : launchTuning).steering : 1
+  const launched = recovering(entity) ? (entity.role === 'pilot' ? pilotLaunch : launchTuning).steering : 1
   return staggered(entity) ? Math.min(launched, parryTuning.staggerSteering) : launched
-}
-
-export function propulsionScale(entity: Pilot) {
-  return knockedDown(entity) ? entity.movement.tuning.propulsionResistance : launchSteering(entity)
 }
 
 export function isHostileImpulse({ id, life, vitals, world: { policy, tick } }: Pilot, cause: ImpulseCause) {
@@ -72,17 +63,13 @@ export function receiveImpulses(entity: Pilot, contributions: readonly Submitted
   const hostileMagnitude = entity.role === 'pilot' ? dot(hostileLaunch, direction) : length(hostileLaunch)
   const accepted = !isDead(entity.vitals) && hostileMagnitude / mass * resistance > cut
     && beginRecovery(state, tick, (entity.role === 'pilot' ? pilotLaunch : launchTuning).recovery / Math.sqrt(mass),
-      launchTuning.resistance, entity.role === 'pilot' ? pilotLaunch.reboundWindow : 0)
+      launchTuning.resistance)
   state.impulseUsed += magnitude
-  // Any strong hostile hit knocks a pinned pilot off the wall, even inside the juggle resistance.
-  if (length(hostileLaunch) > cut) entity.world.entities.remove(entity.id, pinned)
   impulseMovement(entity.movement, scale(direction, magnitude))
   if (accepted) {
     const dash = dashState(entity)
     if (dash) delete dash.commitment
-    releaseGrapple(entity)
     entity.world.entities.remove(entity.id, dashMotion)
-    entity.world.entities.remove(entity.id, chargedShot)
     cancelPlunge(entity.movement)
     cancelActionMotion(entity)
     entity.world.entities.remove(entity.id, landingImpact)

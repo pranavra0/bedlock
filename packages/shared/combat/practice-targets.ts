@@ -4,7 +4,6 @@ import { TICK } from '../movement/tuning'
 import { castStageShape, stageRays } from '../physics/stage-queries'
 import { contactGeometry, health, hurtbox, motionController, practiceMotor } from './components'
 import { addGuidanceTarget } from './guidance'
-import { descentMark, downUntil, forcedDescent } from './effects'
 import { createVitals, isDead, resetVitals, type Vitals } from './rules'
 import { addBody, sumImpulses, takeForce } from './spatial'
 import type { CombatWorld } from './world'
@@ -78,8 +77,6 @@ export function resetDummy(dummy: Dummy, now: number) {
   dummy.velocity = vec()
   cancelStrike(dummy)
   dummy.readyAt = now + 45
-  dummy.world.entities.remove(dummy.id, forcedDescent)
-  dummy.world.entities.remove(dummy.id, descentMark)
   dummy.knocked = false
 }
 
@@ -94,15 +91,14 @@ export function stepDummy(dummy: Dummy, now: number, world: RAPIER.World) {
   const patrol = dummy.definition.patrol
   const wave = patrol ? Math.sin(2 * Math.PI * (now * TICK / patrol.period + (patrol.phase ?? 0))) : 0
   const goal = patrol ? plus(dummy.definition.position, scale(patrol.offset, wave)) : dummy.definition.position
-  if (patrol?.airborne && !dummy.knocked && downUntil(dummy) <= now) {
+  if (patrol?.airborne && !dummy.knocked) {
     dummy.position = goal
     dummy.velocity = scale(minus(goal, dummy.previous), 1 / TICK)
     return
   }
   const toward = minus(goal, dummy.position)
-  const knockedDown = now < downUntil(dummy)
-  const walking = !knockedDown && !dummy.knocked && !dummy.lunge && (patrol || length(toward) > 0.04)
-  if (!walking && !dummy.knocked && !knockedDown) return
+  const walking = !dummy.knocked && !dummy.lunge && (patrol || length(toward) > 0.04)
+  if (!walking && !dummy.knocked) return
   if (walking) {
     const stride = unit(vec(toward.x, 0, toward.z))
     const limit = (patrol ? Math.max(2.5, 2 * Math.PI * length(patrol.offset) / patrol.period) : 2)
@@ -120,7 +116,7 @@ export function stepDummy(dummy: Dummy, now: number, world: RAPIER.World) {
   if (dummy.velocity.y <= 0 && floor) {
     dummy.position = plus(dummy.position, vec(0, 0.16 - floor.timeOfImpact))
     dummy.velocity.y = 0
-    if (dummy.knocked || knockedDown) {
+    if (dummy.knocked) {
       dummy.velocity = scale(dummy.velocity, 0.88)
       if (length(dummy.velocity) < 0.35) dummy.knocked = false
     }

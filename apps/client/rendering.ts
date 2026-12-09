@@ -302,7 +302,6 @@ export class Runner {
   private readonly sheath = new Group()
   private readonly footPlant = new FootPlant(this.pilot, [['thigh_l', 'calf_l', 'foot_l'], ['thigh_r', 'calf_r', 'foot_r']])
   private readonly feet: Object3D[]
-  private readonly leftHand: Object3D
   private compression = 0
   private verticalSpeed = 0
   private impactRecoil = 0
@@ -371,7 +370,6 @@ export class Runner {
     }
     this.head = this.pilot.getObjectByName('Head')!
     this.spine = this.pilot.getObjectByName('spine_01')!
-    this.leftHand = this.pilot.getObjectByName('hand_l')!
     this.pilot.traverse(node => {
       if (!(node instanceof Mesh)) return
       const materials = Array.isArray(node.material) ? node.material : [node.material]
@@ -467,7 +465,7 @@ export class Runner {
   fire() {
     if (this.ragdoll) return
     this.recoil = 0.13
-    this.impactRecoil = this.weapon === 'launcher' || this.weapon === 'precision' ? 0.12 : 0.046
+    this.impactRecoil = this.weapon === 'launcher' || this.weapon === 'sniper' ? 0.12 : 0.046
   }
 
   melee(heavy: boolean, alternate = this.side) {
@@ -550,7 +548,6 @@ export class Runner {
 
   get ragdollPosition() { return this.ragdoll?.position }
 
-  grappleOrigin(target: Vector3) { return this.leftHand.getWorldPosition(target) }
 
   shotOrigin(target: Vector3) {
     return this.dronePlaced && this.drone.visible ? this.gun.getWorldPosition(target) : undefined

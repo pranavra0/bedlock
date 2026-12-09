@@ -2,7 +2,7 @@ import type { EntitySnapshot } from '../../packages/shared/combat/entity-snapsho
 import { minus, plus, scale } from '../../packages/shared/movement/math'
 
 export type PresentedEntity = Pick<EntitySnapshot, 'id' | 'transform' | 'motion' | 'lifetime' | 'ownership'
-  | 'flight' | 'radialForce' | 'redirectSurface' | 'reflectSurface'>
+  | 'flight' | 'radialForce' | 'redirectSurface'>
 
 export function captureEntityPresentation(rows: readonly EntitySnapshot[]) {
   const byId = new Map<string, PresentedEntity>()
@@ -10,7 +10,7 @@ export function captureEntityPresentation(rows: readonly EntitySnapshot[]) {
 
   // Detach the rendered fields before the client gives the mutable rows to prediction.
   for (const row of rows) {
-    const { id, transform, motion, lifetime, ownership, flight, radialForce, redirectSurface, reflectSurface } = row
+    const { id, transform, motion, lifetime, ownership, flight, radialForce, redirectSurface } = row
     if (!transform) continue
     const item: PresentedEntity = {
       id, transform: { position: { ...transform.position } },
@@ -24,10 +24,6 @@ export function captureEntityPresentation(rows: readonly EntitySnapshot[]) {
       radialForce: radialForce && { ...radialForce },
       redirectSurface: redirectSurface && {
         ...redirectSurface, direction: { ...redirectSurface.direction }, normal: { ...redirectSurface.normal },
-      },
-      reflectSurface: reflectSurface && {
-        ...reflectSurface, direction: { ...reflectSurface.direction },
-        ...(reflectSurface.anchor && { anchor: { ...reflectSurface.anchor } }),
       },
     }
     byId.set(id, item)

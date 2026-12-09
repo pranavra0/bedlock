@@ -1,14 +1,14 @@
 import { resetMovement } from '../packages/shared/movement/motor'
 import { aimPose, facingOf } from '../packages/shared/combat/aim'
-import { impulseBody } from '../packages/shared/combat/spatial'
 import { createMatch, getOperator, operators, pickups, type Match } from '../packages/shared/match/world'
 import { environmentDamage } from '../packages/shared/combat/damage'
-import { setPracticeModule } from '../packages/shared/combat/practice'
+import { setPracticeLoadout } from '../packages/shared/combat/practice'
 import { droneOf } from '../packages/shared/combat/drone'
 import { scatter } from '../packages/shared/match/loot'
 import { parryTuning, pilotDash } from '../packages/content/combat/pilot'
-import { salvageRules } from '../packages/content/match/salvage'
+import { ffaRules } from '../packages/content/match/ffa'
 import { pilotWeapons, swordTuning } from '../packages/content/weapons/pilot'
+import { pilotAbilities } from '../packages/content/abilities/pilot'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -31,7 +31,7 @@ class TestRoom extends PilotRoom {
   private placed = false
 
   protected override createMatch() {
-    testRound = createMatch({ ...salvageRules, countdown: 1, duration: 120, supplyInterval: 7,
+    testRound = createMatch({ ...ffaRules, countdown: 1, duration: 120, supplyInterval: 7,
       supplyDescent: 1.2, supplyHealth: 25, supplyChipsMin: 4, supplyChipsMax: 4 }, undefined, 1, 47)
     return testRound
   }
@@ -48,7 +48,7 @@ class TestRoom extends PilotRoom {
     for (const arena of operators(this.session)) {
       resetMovement(arena.movement, marks[arena.seat])
       if (arena.seat === 0) {
-        setPracticeModule(arena, 'prism')
+        setPracticeLoadout(arena, { ability: 'dodgeball' })
       }
     }
     super.stepMatch()
@@ -95,12 +95,14 @@ const unlocked = async (page: Page) => {
   await page.locator('#pause').waitFor()
 }
 
-async function awaitRespawn(page: Page, module: string) {
+/** Waits out a fall death. In the FFA the store opens, so the respawn is awaited without pointer lock. */
+async function awaitRespawn(page: Page, ability: string) {
   await page.locator('#respawn').waitFor()
   await waitText(page, '#respawn-time', 'Fall')
   await page.locator('#respawn').waitFor({ state: 'hidden', timeout: 24000 })
+  if (await page.locator('#play').isVisible()) await page.locator('#play').click()
   await locked(page)
-  await waitText(page, '#drone-module', module)
+  await waitText(page, '#drone-ability', ability)
 }
 
 async function until<T>(read: () => T | undefined | false, timeout = 12000): Promise<T> {
@@ -171,15 +173,15 @@ try {
   ` })
   if (!networkOnly) {
     // Give the browser's local match a short test round, like the network TestRoom.
-    await page.route(url => url.pathname.endsWith('/packages/content/match/salvage.ts') && !url.searchParams.has('playtest-original'),
+    await page.route(url => url.pathname.endsWith('/packages/content/match/ffa.ts') && !url.searchParams.has('playtest-original'),
       async route => {
         const original = new URL(route.request().url())
         original.searchParams.set('playtest-original', '1')
         const source = JSON.stringify(original.pathname + original.search)
         await route.fulfill({ contentType: 'text/javascript', body: [
           `export * from ${source}`,
-          `import { salvageRules as rules } from ${source}`,
-          'export const salvageRules = { ...rules, duration: 35 }',
+          `import { ffaRules as rules } from ${source}`,
+          'export const ffaRules = { ...rules, duration: 35, transition: 1, bossDuration: 8 }',
         ].join('\n') })
       })
   }
@@ -233,15 +235,15 @@ try {
   await capture(page, 'solo-bots')
   await page.keyboard.press('F4')
   await page.evaluate(() => window.dispatchEvent(new Event('bedlock-test-death')))
-  await awaitRespawn(page, 'Bolt')
-  console.log('Local FFA respawn kept pointer lock and restored the base drone module.')
+  await awaitRespawn(page, 'No ability')
+  console.log('Local FFA death opened the store and respawned with the pistol and no ability.')
   await unlocked(page)
   await page.locator('#open-developer').click()
   await page.locator('#solo-speed').selectOption('32')
   await page.locator('#menu-back').click()
   await page.locator('#restart-solo').click()
   await locked(page)
-  await waitText(page, '#lobby-status', 'win', 120000)
+  await waitText(page, '#lobby-status', 'Titan', 120000)
   assert.equal(await page.locator('#lobby-roster li').count(), 8)
   await capture(page, 'solo-results')
   await page.locator('#leave-match').click()
@@ -286,32 +288,32 @@ try {
   await locked(page)
   await page.locator('#equipment-hud').waitFor()
   await page.waitForTimeout(350)
-  await waitText(page, '#drone-module', 'Bolt')
-  await waitText(page, '#drone-action', 'Deploy')
+  await waitText(page, '#drone-ability', 'No ability')
   await waitText(page, '#pilot-weapon', pilotWeapons.pistol.name)
-  assert.equal(await page.locator('#ammo').textContent(), '∞')
+  assert.equal(await page.locator('#ammo-capacity').textContent(), ' / ∞')
   await capture(page, 'practice-ground')
 
   await unlocked(page)
   await page.locator('#open-developer').click()
-  const cooldowns = page.getByRole('checkbox', { name: 'Grapple cooldown' })
-  assert.equal(await cooldowns.isChecked(), true)
-  await cooldowns.uncheck()
-  await page.locator('#practice-module-choice').selectOption('scatter')
+  await page.locator('#practice-weapon').selectOption('shotgun')
+  await page.locator('#practice-ability').selectOption('gravity')
   await page.locator('#reset-range').click()
-  assert.equal(await cooldowns.isChecked(), false)
   await page.locator('#menu-back').click()
   await page.locator('#play').click()
   await locked(page)
-  await waitText(page, '#drone-module', 'Scatter')
+  await waitText(page, '#drone-ability', pilotAbilities.gravity.name)
+  await waitText(page, '#pilot-weapon', pilotWeapons.shotgun.name)
   await page.keyboard.press('e')
   await waitText(page, '#drone-action', 'Recall')
-  await waitText(page, '#weapon-state', 'Recall the drone')
+  await waitText(page, '#weapon-state', 'Recall the gunbot')
   await page.keyboard.press('e')
   await waitText(page, '#drone-action', 'Deploy', 8000)
+  await page.keyboard.press('1')
+  await waitText(page, '#pilot-weapon', pilotWeapons.pistol.name)
+  await page.keyboard.press('x')
+  await waitText(page, '#pilot-weapon', pilotWeapons.shotgun.name)
   await unlocked(page)
   await page.locator('#open-developer').click()
-  await cooldowns.check()
 
   // Give the sword drill its own stationary target. The previous shockwave can move it.
   await page.locator('#reset-range').click()
@@ -361,24 +363,22 @@ try {
   } finally { await page.keyboard.up('q') }
   await unlocked(page)
   await page.locator('#open-developer').click()
-  await page.locator('#practice-module-choice').selectOption('rocket')
+  await page.locator('#practice-weapon').selectOption('launcher')
   await page.locator('#reset-range').click()
   await page.locator('#menu-back').click()
   await page.locator('#play').click()
   await locked(page)
   await page.locator('#equipment-hud').waitFor()
-  await waitText(page, '#drone-module', 'Rocket')
-  await waitText(page, '#ammo', '100')
+  await waitText(page, '#pilot-weapon', pilotWeapons.launcher.name)
+  await waitText(page, '#ammo', String(pilotWeapons.launcher.magazine).padStart(2, '0'))
   await capture(page, 'practice-launcher')
-  // Rocket shots spend module charge until the module burns out back to the base Bolt.
+  // Emptying the magazine starts a reload that refills it from reserve.
   await page.mouse.down()
-  try { await waitText(page, '#drone-module', 'Bolt', 30000) }
+  try { await waitText(page, '#weapon-state', 'Reloading', 12000) }
   finally { await page.mouse.up() }
-  await waitText(page, '#pilot-weapon', pilotWeapons.pistol.name)
-  assert.equal(await page.locator('#ammo').textContent(), '∞')
+  await waitText(page, '#ammo', String(pilotWeapons.launcher.magazine).padStart(2, '0'), 8000)
   await unlocked(page)
   await page.locator('#leave-match').click()
-  assert.equal(await cooldowns.isVisible(), false)
   assert.deepEqual(gameRequests, [])
   page.off('request', record)
   console.log('Chromium solo FFA-to-Titan results, bot spectating, both Titan practice roles, range abilities and a confirmed sword hit passed offline.')
@@ -411,30 +411,15 @@ try {
   await waitText(page, '#network-population', 'Match in progress')
   const atStart = await until(() => peers[0].snapshot?.ffa.status === 'live' && peers[0].snapshot)
   const browserId = atStart.operators.find(player => player.seat === 0)!.id
-  await waitText(page, '#drone-module', 'Prism')
+  await waitText(page, '#drone-ability', pilotAbilities.dodgeball.name)
   await page.keyboard.press('e')
-  // Peers see the deployed drone through the operator view and its mirror form through the entity stream.
+  // Peers see the deployed gunbot through the operator view and its ball through the entity stream.
   await until(() => [...peers[0].received.values()].some(snapshot => snapshot.operators.some(actor =>
     actor.id === browserId && actor.drone && actor.drone.phase !== 'docked')))
   await until(() => [...peers[0].received.values()].some(snapshot => snapshot.events.some(({ owner, event }) =>
     owner === browserId && event.type === 'drone' && event.phase === 'deploy')))
   await page.keyboard.press('e')
   await until(() => droneOf(getOperator(testRound, browserId)!)?.phase === 'docked')
-  assert.equal(await page.locator('#equipment-stack').getByText('Grapple').count(), 0)
-  assert.equal(await page.locator('#grapple-action kbd').textContent(), 'T')
-  placeAt(browserId, vec(4, 0.018, 38))
-  await page.evaluate(() => document.dispatchEvent(new MouseEvent('mousemove', { movementY: 105 })))
-  await page.keyboard.down('t')
-  try {
-    await page.locator('#grapple-action.attached').waitFor()
-    await until(() => peers[0].snapshot?.operators.find(actor => actor.id === browserId)?.grapple)
-  } finally { await page.keyboard.up('t') }
-  await page.locator('#grapple-action.cooling').waitFor()
-  await until(() => [...peers[0].received.values()].some(snapshot => snapshot.events.some(({ owner, event }) =>
-    owner === browserId && event.type === 'ability' && event.ability === 'grapple' && event.cue === 'release')))
-  await until(() => peers[0].snapshot && !peers[0].snapshot.operators.find(actor => actor.id === browserId)?.grapple)
-  await page.evaluate(() => document.dispatchEvent(new MouseEvent('mousemove', { movementY: -105 })))
-  console.log(`Grapple attachment and release replicated at ${rtt} ms simulated RTT.`)
   assert.equal(await page.locator('#dash-hud-key').textContent(), 'Shift tap')
   const dashEvents = () => [...peers[0].received.values()].flatMap(frame => frame.events)
     .filter(({ owner, event }) => owner === browserId && event.type === 'dash')
@@ -463,60 +448,26 @@ try {
   // Keep the launched peer on the apron for the later supply-capsule check.
   placeAt(attackerPilot.id, vec(0, 0.018, 26))
 
-  const defender = peers[1]
-  const striker = peers[2]
   const lootPeer = peers[0]
   const airborneTarget = getOperator(testRound, browserId)!
-  const knownLoot = { kind: 'module', module: 'scatter', charge: 57 } as const
+  const knownLoot = { kind: 'weapon', weapon: 'shotgun', ammo: 5, reserve: 4 } as const
   const before = testRound.nextId
   scatter(testRound, airborneTarget, vec(10, 0.018, 28), knownLoot)
-  const drop = await until(() => lootPeer.snapshot?.ffa.pickups.find(item => item.id > before && item.kind === 'module'))
+  const drop = await until(() => lootPeer.snapshot?.ffa.pickups.find(item => item.id > before && item.kind === 'weapon'))
   placeAt(browserId, drop!.position)
-  await until(() => droneOf(airborneTarget)?.module === 'scatter')
-  await waitText(page, '#combat-notice', 'Scatter module mounted')
-  await waitText(page, '#drone-module', 'Scatter')
+  await until(() => airborneTarget.weaponControl.arsenal.slots.some(slot => slot.weapon === 'shotgun'))
+  await waitText(page, '#combat-notice', pilotWeapons.shotgun.name + ' acquired')
   airborneTarget.movement.position = vec(46, 9, 40)
   airborneTarget.movement.velocity = vec(0, 13, -25)
   airborneTarget.movement.grounded = false
   environmentDamage(airborneTarget, 'fall', 250)
-  const dropped = pickups(testRound).find(item => item.id > drop!.id && item.kind === 'module')
-  assert.ok(dropped?.kind === 'module')
-  assert.deepEqual([dropped.module, dropped.charge], ['scatter', 57])
+  const dropped = pickups(testRound).find(item => item.id > drop!.id && item.kind === 'weapon')
+  assert.ok(dropped?.kind === 'weapon')
+  assert.deepEqual([dropped.weapon, dropped.ammo, dropped.reserve], ['shotgun', 5, 4])
   await until(() => [...lootPeer.received.values()].some(frame => frame.ffa.pickups.some(item => item.id === dropped.id)))
-  await awaitRespawn(page, 'Bolt')
-  assert.equal(droneOf(airborneTarget)?.module, 'base')
-  console.log('Online FFA module drop with exact charge and respawn passed.')
-
-  const reboundPeer = peers[3]
-  const reboundPilot = getOperator(testRound, reboundPeer.room.sessionId)!
-  // The west face of the east perimeter wall is about 15 launch ticks away.
-  const pressOffset = Math.max(0, 12 - Math.round(rtt * 0.06))
-  placeAt(reboundPilot.id, vec(50.55, 1.8, 9))
-  const launchedAt = reboundPilot.world.tick
-  const launchCause = { kind: 'actor', source: striker.room.sessionId } as const
-  impulseBody(reboundPilot.world, reboundPilot.id, { vector: vec(20), strong: true, cause: launchCause })
-  const { resistUntil, reboundUntil } = reboundPilot.defense.recovery
-  assert.ok(reboundUntil && reboundUntil > launchedAt, 'The launch fixture must grant a rebound window')
-  impulseBody(reboundPilot.world, reboundPilot.id, { vector: vec(1), strong: true, cause: launchCause })
-  assert.equal(reboundPilot.defense.recovery.reboundUntil, reboundUntil)
-  assert.equal(reboundPilot.defense.recovery.resistUntil, resistUntil)
-  let jumpSent = false
-  const reboundSamples: unknown[] = []
-  const stopRebound = reboundPeer.room.onMessage<MatchSnapshot>('snapshot', frame => {
-    if (frame.tick >= launchedAt && frame.tick < launchedAt + 28) {
-      reboundSamples.push({ tick: frame.tick - launchedAt, ack: frame.ack, x: frame.self.movement.position.x,
-        vx: frame.self.movement.velocity.x, armed: frame.self.defense.recovery.reboundInputUntil })
-    }
-    if (jumpSent || frame.tick < launchedAt + pressOffset) return
-    jumpSent = true
-    send(reboundPeer, -Math.PI / 2, 0, vec(), { jump: true })
-  })
-  const rebound = await until(() => [...reboundPeer.received.values()].flatMap(frame => frame.events).find(
-    ({ owner, event, tick }) => owner === reboundPilot.id && event.type === 'rebound' && tick > launchedAt))
-    .catch(error => { throw new Error('Rebound fixture did not reach the wall with a buffered jump. ' + JSON.stringify(reboundSamples), { cause: error }) })
-    .finally(stopRebound)
-  assert.equal(reboundPilot.defense.recovery.reboundUntil, undefined)
-  console.log(`Timed jump rebounded from the perimeter wall ${rebound.tick - launchedAt} ticks after launch at ${rtt} ms RTT.`)
+  await awaitRespawn(page, 'No ability')
+  assert.deepEqual(airborneTarget.weaponControl.arsenal.slots.map(slot => slot.weapon), ['pistol'])
+  console.log('Online FFA weapon drop with exact ammunition and respawn passed.')
 
   drive = setInterval(() => {
     for (const [index, peer] of peers.entries()) {
@@ -569,19 +520,21 @@ try {
   assert.deepEqual(broken.operators, duplicate.operators)
   placeAt(browserId, chip.position)
   await waitText(page, '#pilot-rank', 'chips')
-  const progressed = await until(() => supplier.snapshot?.ffa.ranking.find(row => row.id === browserId && row.carried > 0))
+  const progressed = await until(() => supplier.snapshot?.ffa.ranking.find(row => row.id === browserId && row.chips > 0))
   assert.equal(progressed.id, browserId)
   testRound.endAt = Math.min(testRound.endAt, testRound.tick + 120)
-  await waitText(page, '#lobby-status', 'win', 24000)
+  await until(() => testRound.status === 'boss', 24000)
+  testRound.endAt = Math.min(testRound.endAt, testRound.tick + 120)
+  await waitText(page, '#lobby-status', 'Titan', 24000)
   for (const peer of peers) peer.room.send('roundReady', true)
   await page.locator('#round-ready').click()
   await waitText(page, '#network-population', 'Round 2')
   const rematch = await until(() => supplier.snapshot?.ffa.round === 2 && supplier.snapshot)
-  assert.equal(rematch.self.drone?.module, 'base')
+  assert.equal(rematch.self.abilities.equipped, undefined)
   assert.equal(rematch.ffa.candidate, null)
-  assert.ok(rematch.ffa.ranking.every(row => !row.banked && !row.carried && !row.kills && !row.deaths))
+  assert.ok(rematch.ffa.ranking.every(row => !row.chips && !row.kills && !row.deaths))
   assert.deepEqual(errors, [])
-  console.log(`Chromium plus seven Colyseus peers passed at ${rtt} ms simulated RTT. Drone deploy and recall, parry, modules, respawn, salvage result and rematch agreed.`)
+  console.log(`Chromium plus seven Colyseus peers passed at ${rtt} ms simulated RTT. Gunbot deploy and recall, parry, weapon drops, respawn, Titan result and rematch agreed.`)
 } finally {
   if (drive) clearInterval(drive)
   await context.close()

@@ -7,11 +7,11 @@ import { health, hurtbox, operatorMotor, practiceMotor } from './components'
 import { gainDamageEnergy } from './operator-actions'
 import type { CombatWorld } from './world'
 import { minus, unit } from '../movement/math'
-import { absorbHit, plating } from './plating'
+import { absorbHit, armor } from './armor'
 import { resetDrone } from './drone'
 
 export function environmentDamage(entity: Pilot, source: string, amount: number) {
-  applyDamage(entity.world, { source, target: entity.id, amount, delivery: 'environment' })
+  applyDamage(entity.world, { source, target: entity.id, amount, delivery: 'environment', unarmored: true })
 }
 
 export function applyDamage(world: CombatWorld, damage: Damage) {
@@ -31,12 +31,11 @@ export function applyDamage(world: CombatWorld, damage: Damage) {
   const contact = (damage.delivery === 'melee' || damage.delivery === 'ability') && sourcePosition && targetPosition
     ? { source: { ...sourcePosition }, target: { ...targetPosition } }
     : undefined
-  const plate = damage.unplated ? undefined : entities.get(damage.target, plating)
-  const plated = plate && absorbHit(plate, damage.amount)
-  const amount = damageVitals(vitals, damage.amount - (plated?.absorbed ?? 0), tick) + (plated?.absorbed ?? 0)
+  const plate = damage.unarmored ? undefined : entities.get(damage.target, armor)
+  const absorbed = plate ? absorbHit(plate, damage.amount) : 0
+  const amount = damageVitals(vitals, damage.amount - absorbed, tick) + absorbed
   if (!amount) return
   const direction = damage.direction ?? (attacker && attacker !== target ? unit(minus(point, strikeOrigin(attacker))) : undefined)
-  if (plated?.knocked) policy.plated?.(damage, plated.knocked, direction)
   gainDamageEnergy(world, damage, amount, vitals.max)
   policy.damaged(damage, amount)
   const killed = isDead(vitals)
@@ -49,7 +48,6 @@ export function applyDamage(world: CombatWorld, damage: Damage) {
       ...((titan || damage.delivery === 'ability') && { strength: damage.amount }),
       ...(damage.delivery === 'melee' && { melee: true, heavy: damage.heavy }),
       ...(contact && { contact }),
-      ...(damage.flightId && { flightId: damage.flightId }),
     } })
     if (source && killed && hit.scoresKill !== false) source.life.kills++
   }
@@ -62,8 +60,7 @@ export function applyDamage(world: CombatWorld, damage: Damage) {
   emitCombat(victim, { type: 'hurt', from: attacker && attacker !== victim ? strikeOrigin(attacker) : point, amount })
   if (killed) {
     clearBufferedInput(victim)
-    // Dying drops the drone's module and anything it was carrying.
-    resetDrone(victim, true)
+    resetDrone(victim)
     clearAbilityEffects(victim)
     victim.life.killer = damage.source
     victim.vitals.respawnAt = policy.canRespawn?.(victim.id) === false ? 0 : tick + ticks(policy.respawnTime(victim.id))

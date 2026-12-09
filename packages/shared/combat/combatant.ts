@@ -8,9 +8,10 @@ import { pilotMovement } from '../movement/pilot'
 import { mechMovement } from '../movement/mech'
 import { type Vec3, vec } from '../movement/math'
 import type { CombatWorld } from './world'
-import { dashControl, destroyOwned, grappleControl, loadout, operatorMotor, practiceMotor, swordControl, weaponControl } from './components'
+import { dashControl, destroyOwned, loadout, operatorMotor, practiceMotor, swordControl, weaponControl } from './components'
 import { clearSpatial } from './spatial'
-import { clearEffects, tether } from './effects'
+import { clearEffects } from './effects'
+import { freshArsenal, type Arsenal } from './pilot'
 import { type GuardState, type RecoveryState, dashState, freshGuard, freshRecovery } from './recovery'
 import { type AbilityState, freshAbilities } from './abilities'
 import { installTitanActions, restoreActions } from './operator-actions'
@@ -60,6 +61,7 @@ export interface WeaponControl {
   fireBufferedUntil: number
   shots: number
   projectileSequence: number
+  arsenal: Arsenal
 }
 
 export interface SwordControl {
@@ -112,7 +114,7 @@ export function createPilot(world: CombatWorld, position: Vec3, options: PilotOp
     abilities: freshAbilities(),
     look: { aim: { yaw, pitch, ads: false, shoulder: 1 }, aimRig: createAimRig(), recoil: 0, stride: 0 },
     life: { kills: 0, deaths: 0, revision: 0, spawnProtectedUntil: 0, impactAt: 0 },
-    weaponControl: { fireAt: 0, fireBufferedUntil: 0, shots: 0, projectileSequence: 0 },
+    weaponControl: { fireAt: 0, fireBufferedUntil: 0, shots: 0, projectileSequence: 0, arsenal: freshArsenal() },
     swordControl: { meleeAt: 0, meleeBufferedUntil: 0, meleeSince: 0, meleeConsumed: false },
     defense: freshDefense(),
   }
@@ -126,10 +128,8 @@ export function respawnRemaining(entity: Pilot) { return seconds(entity.vitals.r
 export function clearAbilityEffects(entity: Pilot) {
   clearSpatial(entity.world, entity.id)
   clearEffects(entity)
-  const grapple = entity.world.entities.get(entity.id, grappleControl)
-  if (grapple) grapple.readyAt = 0
   restoreActions(entity)
-  resetDrone(entity, false)
+  resetDrone(entity)
   entity.abilities.rejection = undefined
   cancelPlunge(entity.movement)
   if (dashState(entity)) entity.world.entities.set(entity.id, dashControl, { readyAt: 0 })
@@ -140,6 +140,8 @@ export function resetForPhase(entity: Pilot) {
   clearBufferedInput(entity)
   clearAbilityEffects(entity)
   destroyOwned(entity.world.entities, entity.id)
+  entity.weaponControl.arsenal.switchUntil = 0
+  for (const slot of entity.weaponControl.arsenal.slots) slot.reloadAt = 0
   resetActionTimers(entity)
 }
 
@@ -154,8 +156,6 @@ export function setRole(entity: Pilot, role: 'pilot' | 'mech') {
   const { id } = entity
   if (role === 'mech') {
     entity.look.aim.ads = false
-    entities.remove(id, tether)
-    entities.remove(id, grappleControl)
     entities.remove(id, dashControl)
     entities.remove(id, loadout)
     entities.remove(id, swordControl)
@@ -166,7 +166,6 @@ export function setRole(entity: Pilot, role: 'pilot' | 'mech') {
   } else {
     clearAbilityEffects(entity)
     entities.set(id, loadout, entity.abilities)
-    entities.set(id, grappleControl, { readyAt: 0 })
     entities.set(id, dashControl, { readyAt: 0 })
     entities.set(id, swordControl, entity.swordControl)
     entities.set(id, weaponControl, entity.weaponControl)
@@ -216,6 +215,9 @@ export function respawn(entity: Pilot) {
   entity.look.aim.yaw = site?.yaw ?? entity.spawn.yaw
   entity.look.aim.pitch = entity.spawn.pitch
   resetAim(entity.look.aimRig, entity.look.aim.shoulder)
+  for (const slot of entity.weaponControl.arsenal.slots) slot.reloadAt = 0
+  entity.weaponControl.arsenal.switchUntil = 0
+  entity.world.policy.refillEquipment?.(entity.id)
   entity.life.spawnProtectedUntil = entity.world.tick + ticks(0.8)
   entity.life.killer = undefined
   resetActionTimers(entity)

@@ -29,7 +29,6 @@ export class PilotView {
 
   get ragdollPosition() { return this.runner.ragdollPosition }
 
-  grappleOrigin(target: Vector3) { return this.runner.grappleOrigin(target) }
   shotOrigin(target: Vector3) { return this.runner.shotOrigin(target) }
 
   update(state: PilotViewState, tick: number, elapsed: number, groundAt: (position: Vec3) => Vec3 | undefined, local?: LocalPose) {

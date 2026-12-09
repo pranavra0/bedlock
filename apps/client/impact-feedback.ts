@@ -76,9 +76,6 @@ export function contactFor(event: CombatEvent): ImpactContact | undefined {
   if (event.type === 'impact' && event.deflection) {
     return { kind: 'deflection', duration: hitstop.deflection, pose: event.deflection.heavy ? 'heavy' : 'light' }
   }
-  if (event.type === 'ability' && event.cue === 'reflect') {
-    return { kind: 'deflection', duration: hitstop.deflection, pose: 'current' }
-  }
   if (event.type === 'area' && event.authoritative && event.blast === 'cataclysm') {
     return { kind: 'titan', duration: hitstop.titan[0], pose: 'current' }
   }

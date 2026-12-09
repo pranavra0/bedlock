@@ -1,21 +1,21 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
 import { disposeCombatWorld, createCombatWorld, practicePolicy, spawnPilot, stepCombat, type CombatPolicy } from './world'
-import { operatorMotor, transform } from './components'
+import { operatorMotor } from './components'
 import type { ArenaInput } from './combat-input'
 import type { Pilot } from './combatant'
 import { aimPose, chestPoint } from './aim'
-import { tetherOf } from './effects'
 import { pilotView } from './presentation'
 import { applyDamage } from './damage'
 import { impulseBody } from './spatial'
-import { setPracticeModule } from './practice'
-import { droneId, droneOf, type HeldModule } from './drone'
+import { setPracticeLoadout, type PracticeLoadout } from './practice'
+import { droneId, droneOf } from './drone'
 import { canShoot } from './weapons'
 import { ticks } from './rules'
 import { flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import type { StageBox } from '../physics/stage'
-import { droneModules, droneTuning, type DroneModule, type ModuleId } from '../../content/drone/modules'
+import { droneTuning } from '../../content/drone/gunbot'
+import { pilotAbilities, type Ability } from '../../content/abilities/pilot'
 import { pilotWeapons } from '../../content/weapons/pilot'
 
 const arenas: Pilot[] = []
@@ -27,21 +27,21 @@ const idle: ArenaInput = {
 }
 type Controls = { [K in keyof ArenaInput]?: Partial<ArenaInput[K]> }
 
-// A module the content never ships: an existing weapon and an existing deployed form under a new id.
-const testModule = 'test-lift' as ModuleId
-const modules = droneModules as unknown as Record<string, DroneModule>
-modules[testModule] = { name: 'Test lift', symbol: '?', color: 0xffffff, weapon: 'rifle', shotCost: 10, deployDrain: 0,
-  deployed: { kind: 'pad', ability: 'bouncePad' } }
-// A drone that only hovers, so a test can push it around without its form acting on anyone.
-const inertModule = 'test-inert' as ModuleId
-modules[inertModule] = { name: 'Test inert', symbol: '?', color: 0xffffff, weapon: 'pistol', shotCost: 0, deployDrain: 0,
-  deployed: { kind: 'mirror', radius: 0.2, cue: 'mirror' } }
+// Abilities the content never ships, built from existing forms under new ids.
+const abilities = pilotAbilities as unknown as Record<string, unknown>
+const testAbility = 'test-lift' as Ability
+abilities[testAbility] = { name: 'Test lift', symbol: '?', description: '', color: 0xffffff, price: 1,
+  kind: 'pad', radius: 1, duration: 4, reuse: 0.5, speed: 12 }
+// A gunbot that only hovers, so a test can push it around without its form acting on anyone.
+const inertAbility = 'test-inert' as Ability
+abilities[inertAbility] = { name: 'Test inert', symbol: '?', description: '', color: 0xffffff, price: 1,
+  kind: 'field', radius: 0.2, duration: 30, strength: 0 }
 
 beforeAll(async () => { await RAPIER.init() })
 afterEach(() => { for (const arena of arenas.splice(0)) disposeCombatWorld(arena.world) })
 afterAll(() => {
-  delete modules[testModule]
-  delete modules[inertModule]
+  delete abilities[testAbility]
+  delete abilities[inertAbility]
 })
 
 function stage(policy?: CombatPolicy) {
@@ -65,12 +65,12 @@ function stage(policy?: CombatPolicy) {
       stepCombat(world, turns, true, false)
     }
   }
-  /** Sends a pilot's drone out with a module and waits until its deployed form is armed. */
-  const deploy = (arena: Pilot, module: ModuleId, aim?: Controls['aim']) => {
-    setPracticeModule(arena, module)
+  /** Equips an ability, sends the pilot's gunbot to perform it and waits for its deployed form. */
+  const deploy = (arena: Pilot, ability: Ability, aim?: Controls['aim'], loadout: PracticeLoadout = {}) => {
+    setPracticeLoadout(arena, { ...loadout, ability })
     step({ [arena.id]: { combat: { deployPressed: true }, aim } })
     const drone = droneOf(arena)!
-    for (let tick = 0; tick < 120 && (drone.phase !== 'deployed' || world.tick < drone.armedAt); tick++) step({ [arena.id]: { aim } })
+    for (let tick = 0; tick < 120 && drone.phase !== 'deployed'; tick++) step({ [arena.id]: { aim } })
     expect(drone.phase).toBe('deployed')
     return drone
   }
@@ -88,29 +88,36 @@ function lookAt(arena: Pilot, point: Vec3) {
   return aim
 }
 
-it('runs a module id the content never ships through firing, charge, its deployed form and recall', () => {
+it('runs an ability id the content never ships through its deployed form and recall, holding fire while it is out', () => {
   const { make, step, deploy, events } = stage()
   const pilot = make('pilot', vec())
-  setPracticeModule(pilot, testModule)
+  setPracticeLoadout(pilot, { weapon: 'smg', ability: testAbility })
   step({ pilot: { combat: { fire: true } } })
-  expect(events()).toContainEqual(expect.objectContaining({ type: 'shot', weapon: 'rifle' }))
-  expect(droneOf(pilot)!.charge).toBe(droneTuning.charge - 10)
-  step({}, ticks(1 / pilotWeapons.rifle.rate))
-  deploy(pilot, testModule, { pitch: -1 })
+  expect(events()).toContainEqual(expect.objectContaining({ type: 'shot', weapon: 'smg' }))
+  step({}, ticks(1 / pilotWeapons.smg.rate) + 1)
+  deploy(pilot, testAbility, { pitch: -1 }, { weapon: 'smg' })
   const pad = pilotView(pilot).pads[0]
-  expect(pad).toMatchObject({ cue: 'bouncePad' })
+  expect(pad).toMatchObject({ cue: testAbility })
   expect(pad.normal.y).toBeGreaterThan(0.9)
+  expect(canShoot(pilot)).toBe(false)
+  const shots = () => events().filter(event => event.type === 'shot' && event.source === pilot.id).length
+  const before = shots()
+  step({ pilot: { combat: { fire: true } } }, 6)
+  expect(shots()).toBe(before)
   step({ pilot: { combat: { deployPressed: true } } })
   expect(pilotView(pilot).pads).toHaveLength(0)
+  for (let tick = 0; tick < 120 && !canShoot(pilot); tick++) step()
+  expect(canShoot(pilot)).toBe(true)
+  expect(pilot.abilities.equipped).toBe(testAbility)
 })
 
 it('redirects a drone knocked into a rival pad, but not off the pad it is holding', () => {
   const { make, step, deploy, events, world } = stage()
   const padder = make('padder', vec(6, 0, 0))
   const owner = make('owner', vec(-6, 0, 0))
-  const pad = deploy(padder, 'rocket', { pitch: -1.1 })
+  const pad = deploy(padder, 'bouncePad', { pitch: -1.1 })
   const padPoint = pad.pose.position
-  const drone = deploy(owner, inertModule, { pitch: 0.2 })
+  const drone = deploy(owner, inertAbility, { pitch: 0.2 })
   drone.pose.position = plus(padPoint, vec(0, 1.6, 0))
   drone.motion.velocity = vec()
   impulseBody(world, droneId(owner.id), { vector: vec(0, -12, 0), strong: true, cause: { kind: 'actor', source: padder.id } })
@@ -131,9 +138,9 @@ it('pulls a rival drone into a Skyhook field', () => {
   const { make, step, deploy } = stage()
   const hooker = make('hooker', vec(0, 0, 4))
   const rival = make('rival', vec(6, 0, 4))
-  const field = deploy(hooker, 'hook', { pitch: -0.15 })
+  const field = deploy(hooker, 'gravity', { pitch: -0.15 })
   const center = field.pose.position
-  const drone = deploy(rival, inertModule, { pitch: 0.2 })
+  const drone = deploy(rival, inertAbility, { pitch: 0.2 })
   drone.pose.position = plus(center, vec(3, 0.5, 0))
   drone.motion.velocity = vec()
   const start = length(minus(drone.pose.position, center))
@@ -141,48 +148,30 @@ it('pulls a rival drone into a Skyhook field', () => {
   expect(length(minus(drone.pose.position, center))).toBeLessThan(start - 0.3)
 })
 
-it('latches a grapple onto a moving drone, follows it, and lets a blade cut the tether by batting the drone', () => {
+it('lets a blade bat a deployed gunbot and damage it', () => {
   const { make, step, deploy, world } = stage()
   const owner = make('owner', vec(0, 0, -16), Math.PI)
-  const climber = make('climber', vec())
   const batter = make('batter', vec(3, 0, -8))
-  const drone = deploy(owner, inertModule, { yaw: Math.PI, pitch: 0.25 })
+  const drone = deploy(owner, inertAbility, { yaw: Math.PI, pitch: 0.25 })
   drone.pose.position = vec(0, 6, -8)
-  const aim = lookAt(climber, drone.pose.position)
-  step({ climber: { aim, combat: { grapplePressed: true, grappleHeld: true } } })
-  const cable = tetherOf(climber)
-  expect(cable?.anchor).toBe(droneId(owner.id))
-  drone.motion.velocity = vec(9, 0, 0)
-  step({ climber: { aim, combat: { grappleHeld: true } } }, 4)
-  expect(tetherOf(climber)?.point.x).toBeGreaterThan(0.2)
-  expect(world.entities.get(droneId(owner.id), transform)!.position.x).toBeGreaterThan(0.2)
-
-  // The batter swings at the drone. Any strong enough knock frees the climber.
+  drone.motion.velocity = vec()
   const target = drone.pose.position
-  resetBesideDrone(batter, target)
+  batter.movement.position = plus(vec(target.x, target.y - 1.3, target.z), vec(1.6, 0, 0))
+  batter.movement.velocity = vec()
+  batter.movement.grounded = false
   const swing = lookAt(batter, target)
-  step({ climber: { aim, combat: { grappleHeld: true } }, batter: { aim: swing, combat: { meleePressed: true } } })
-  for (let tick = 0; tick < 20 && tetherOf(climber); tick++) step({ climber: { aim, combat: { grappleHeld: true } }, batter: { aim: swing } })
-  expect(tetherOf(climber)).toBeUndefined()
+  step({ batter: { aim: swing, combat: { meleePressed: true } } })
+  for (let tick = 0; tick < 20 && drone.vitals.value === droneTuning.health; tick++) step({ batter: { aim: swing } })
   expect(world.events.map(({ event }) => event)).toContainEqual(expect.objectContaining({ type: 'hit', delivery: 'melee', target: droneId(owner.id) }))
   expect(drone.vitals.value).toBeLessThan(droneTuning.health)
-
-  function resetBesideDrone(pilot: Pilot, point: Vec3) {
-    pilot.movement.position = plus(vec(point.x, point.y - 1.3, point.z), vec(1.6, 0, 0))
-    pilot.movement.velocity = vec()
-    pilot.movement.grounded = false
-  }
+  expect(length(drone.motion.velocity)).toBeGreaterThan(0.5)
 })
 
-it('reboots a drone destroyed while recalling, spills what it carried, and keeps the pilot from shooting until it is back', () => {
-  const spills: { at: Vec3; chips: number; modules: HeldModule[] }[] = []
-  const { make, step, deploy, world, events } = stage({ ...practicePolicy,
-    droneSpill: (_owner, at, chips, held) => { spills.push({ at, chips, modules: [...held] }) } })
+it('reboots a gunbot destroyed while recalling, keeps its ability equipped, and keeps the pilot from shooting until it is back', () => {
+  const { make, step, deploy, world, events } = stage()
   const pilot = make('pilot', vec())
   const rival = make('rival', vec(8, 0, 0))
-  const drone = deploy(pilot, 'rail', { pitch: -0.3 })
-  drone.chips = 4
-  drone.carried = { module: 'hook', charge: 30 }
+  const drone = deploy(pilot, inertAbility, { pitch: -0.3 })
   step({ pilot: { combat: { deployPressed: true } } })
   expect(drone.phase).toBe('recalling')
   step()
@@ -190,11 +179,9 @@ it('reboots a drone destroyed while recalling, spills what it carried, and keeps
     point: drone.pose.position })
   step()
   expect(drone.phase).toBe('rebooting')
-  expect(events()).toContainEqual(expect.objectContaining({ type: 'drone', phase: 'destroyed', module: 'rail' }))
-  expect(spills).toHaveLength(1)
-  expect(spills[0].chips).toBe(4)
-  expect(spills[0].modules).toEqual([expect.objectContaining({ module: 'rail' }), { module: 'hook', charge: 30 }])
-  expect(drone).toMatchObject({ module: 'base', chips: 0, carried: undefined })
+  expect(events()).toContainEqual(expect.objectContaining({ type: 'drone', phase: 'destroyed', ability: inertAbility }))
+  expect(drone.ability).toBeUndefined()
+  expect(pilot.abilities.equipped).toBe(inertAbility)
   expect(canShoot(pilot)).toBe(false)
   step({ pilot: { combat: { fire: true, deployPressed: true } } }, ticks(droneTuning.reboot) - 3)
   expect(events().filter(event => event.type === 'shot' && event.source === pilot.id)).toHaveLength(0)
@@ -203,7 +190,6 @@ it('reboots a drone destroyed while recalling, spills what it carried, and keeps
   expect(drone.phase).toBe('docked')
   expect(drone.vitals.value).toBe(droneTuning.health)
   expect(canShoot(pilot)).toBe(true)
-  expect(spills).toHaveLength(1)
 })
 
 it('lands a 120 ms shooter’s lead on a strafing target only with spawn-time lag compensation', () => {

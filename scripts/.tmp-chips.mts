@@ -1,7 +1,7 @@
 /uimport RAPIER from '@dimforge/rapier3d-compat'
 import { createMatch, startSolo, stepMatch, getOperator, disposeMatch } from '../packages/shared/match/world'
 import { createBot } from '../packages/shared/match/bot'
-import { ffaRules } from '../packages/shared/match/ffa'
+import { ffaRules } from '../packages/content/match/ffa'
 import { ranking } from '../packages/shared/match/round'
 await RAPIER.init()
 for (let seed = 1; seed <= 6; seed++) {

@@ -1,6 +1,6 @@
-import { abilityCue, emitCombat } from './events'
+import { emitCombat } from './events'
 import { sweepingStrike } from './operator-actions'
-import { chargeOf, dashOf, setLanding } from './effects'
+import { dashOf } from './effects'
 import { stressTerrain } from './fracture'
 import { sweepStage, cut, hasClearPath, distanceToTerrain } from '../physics/stage'
 import { chestPoint, aimPose, directionOf } from './aim'
@@ -11,16 +11,12 @@ import { interruptSword, type Pilot, type SwordSwing } from './combatant'
 import { canDamage, combatTargets, traceShot, sweepTarget, sweepHitboxes, sphereShape, canAffect, strikeOrigin, targetPosition, type CombatTarget } from './hitboxes'
 import { unit, vec, plus, scale, minus, length, dot, type Vec3, flat } from '../movement/math'
 import { applyDamage } from './damage'
-import { swordMomentum, swordTuning, pilotWeapons, swordLungeTuning, heavyLaunch, swordDive, type LauncherProjectileModel, type PilotWeapon } from '../../content/weapons/pilot'
-import { pilotAbilities } from '../../content/abilities/pilot'
-import { meteorPlan } from './meteor'
-import { startPlunge } from '../movement/plunge'
+import { swordMomentum, swordTuning, pilotWeapons, swordLungeTuning, heavyLaunch, weaponSwitchSeconds, type LauncherProjectileModel, type PilotWeapon } from '../../content/weapons/pilot'
 import { guidanceTarget } from './components'
 import { parryTuning, pilotAttackMovement, swordDeflection } from '../../content/combat/pilot'
 import type { MovementMotor } from '../movement/motor'
-import { droneMuzzle } from './pilot'
-import { baseModule, droneModules } from '../../content/drone/modules'
-import { commandDrone, droneOf, spendCharge } from './drone'
+import { activeSlot, activeWeapon as armedWeapon, dropSelected, droneMuzzle, unlimitedReserve } from './pilot'
+import { commandDrone, droneOf } from './drone'
 import { pierceDamage } from './projectiles'
 import { TICK } from '../movement/tuning'
 import type { FlightDefinition } from '../../content/weapons/projectiles'
@@ -38,15 +34,27 @@ const swordShape = new RAPIER.Ball(swordTuning.sweepRadius)
 const slashAngles = Array.from({ length: 9 }, (_, index) => (index / 4 - 1) * swordTuning.halfArc)
   .map(angle => ({ sin: Math.sin(angle), cos: Math.cos(angle) }))
 
-/** The docked weapon of the drone's current module. */
-export function activeWeapon(entity: Pilot): PilotWeapon {
-  return droneModules[droneOf(entity)?.module ?? baseModule].weapon
-}
+/** The selected weapon. */
+export function activeWeapon(entity: Pilot): PilotWeapon { return armedWeapon(entity.weaponControl.arsenal) }
 
 export function currentWeapon(entity: Pilot) { return pilotWeapons[activeWeapon(entity)] }
 
-/** Only a docked drone can fire. */
+/** Only a docked gunbot can fire. */
 export function canShoot(entity: Pilot) { return droneOf(entity)?.phase === 'docked' }
+
+function inGroundedSlide(entity: Pilot) {
+  return entity.movement.grounded && entity.movement.sliding
+}
+
+/** A grounded slide fires without spending rounds, while the magazine is loaded and not reloading. */
+export function hasSlideAmmo(entity: Pilot) {
+  const slot = activeSlot(entity.weaponControl.arsenal)
+  return Boolean(slot) && inGroundedSlide(entity) && slot!.ammo > 0 && !slot!.reloadAt
+}
+
+export function reloadRemaining(entity: Pilot) {
+  return seconds((activeSlot(entity.weaponControl.arsenal)?.reloadAt ?? 0) - entity.world.tick)
+}
 
 export function chargingMelee(entity: Pilot) { return entity.swordControl.meleeSince > 0 }
 
@@ -133,10 +141,6 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
   const windupEnd = entity.swordControl.meleeSince + ticks(swordTuning.lightWindup)
   entity.swordControl.meleeSince = 0
   entity.swordControl.meleeConsumed = heavy && input.melee
-  if (heavy && !m.grounded && pitch < swordDive.pitch) {
-    startDive(entity)
-    return
-  }
   const lunge = heavy ? undefined : lungeTarget(entity)
   const start = heavy ? now : lunge ? now + ticks(swordLungeTuning.travel) : Math.max(now, windupEnd)
   entity.swordControl.meleeAt = now + ticks(swordTuning.repeat)
@@ -148,18 +152,6 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
     ...(lunge && { lunge: { target: lunge.id, direction: lunge.direction, step: lunge.travel / Math.max(1, start - now) } }),
   }
   if (lunge) emitCombat(entity, { type: 'lunge', from: chestPoint(m), direction: lunge.direction, source: entity.id, target: lunge.id })
-}
-
-/** An airborne heavy aimed steeply down becomes a Meteor plunge and lands with its shockwave. */
-function startDive(entity: Pilot) {
-  const m = entity.movement
-  const { target, direction, landing } = meteorPlan(entity, entity.look.aim)
-  const dash = dashState(entity)
-  if (dash?.commitment?.kind === 'heavy') delete dash.commitment
-  entity.swordControl.meleeAt = entity.world.tick + ticks(swordTuning.repeat)
-  startPlunge(m, target, direction)
-  setLanding(entity, landing?.point, direction)
-  abilityCue(entity, 'meteor', 'cast', chestPoint(m), { to: landing?.point, radius: pilotAbilities.meteor.radius })
 }
 
 /**
@@ -218,16 +210,59 @@ export function swordLunge(swing: SwordSwing, motor: MovementMotor, now: number)
 export function resolvePilotCombat(entity: Pilot, input: CombatInput) {
   const now = entity.world.tick
   const control = entity.weaponControl
+  const arsenal = control.arsenal
+  const point = chestPoint(entity.movement)
   commandDrone(entity, input.deployPressed)
+  const sliding = inGroundedSlide(entity)
+  const slot = activeSlot(arsenal)
+  for (const pending of arsenal.slots) {
+    if (!pending.reloadAt) continue
+    // A grounded slide with rounds loaded cancels the reload and keeps firing for free.
+    if (pending === slot && sliding && pending.ammo > 0) pending.reloadAt = 0
+    else if (now >= pending.reloadAt) {
+      const unlimited = unlimitedReserve(pending.weapon)
+      const rounds = Math.min(pilotWeapons[pending.weapon].magazine - pending.ammo, unlimited ? Infinity : pending.reserve)
+      pending.ammo += rounds
+      if (!unlimited) pending.reserve -= rounds
+      pending.reloadAt = 0
+      if (pending === slot) emitCombat(entity, { type: 'reload', phase: 'finish', point })
+    }
+  }
+  const switchTo = input.selectSlot ?? (input.cycleWeapon ? (arsenal.selected + 1) % arsenal.slots.length : undefined)
+  if (switchTo !== undefined && switchTo !== arsenal.selected && arsenal.slots[switchTo]) {
+    arsenal.selected = switchTo
+    arsenal.switchUntil = now + ticks(weaponSwitchSeconds)
+    control.fireBufferedUntil = 0
+    return
+  }
+  if (input.dropWeapon) {
+    const dropped = dropSelected(arsenal)
+    if (dropped) {
+      arsenal.switchUntil = now + ticks(weaponSwitchSeconds)
+      if (!entity.world.prediction) entity.world.policy.dropWeapon?.(entity.id, dropped)
+    }
+    control.fireBufferedUntil = 0
+    return
+  }
+  if (!slot) return
+  const weapon = pilotWeapons[slot.weapon]
   if (input.fire) control.fireBufferedUntil = now + ticks(0.08)
   const firing = !attacksBlocked(entity) && control.fireBufferedUntil >= now
-  if (!firing || now < control.fireAt || !canShoot(entity)) return
-  const weapon = currentWeapon(entity)
+  const hasReserve = unlimitedReserve(slot.weapon) || slot.reserve > 0
+  const wantsReload = input.reload || firing && slot.ammo === 0
+  // The gunbot reloads on the shoulder, so a reload can't start while it is away.
+  if (wantsReload && canShoot(entity) && (!sliding || slot.ammo === 0) && slot.ammo < weapon.magazine && !slot.reloadAt && hasReserve) startReload()
+  if (!firing || slot.ammo === 0 || slot.reloadAt || now < Math.max(control.fireAt, arsenal.switchUntil) || !canShoot(entity)) return
+  if (!sliding) slot.ammo--
   control.fireAt = now + ticks(1 / weapon.rate)
   control.fireBufferedUntil = 0
   pilotFire(entity)
-  const module = droneOf(entity)?.module ?? baseModule
-  spendCharge(entity, droneModules[module].shotCost)
+  if (slot.ammo === 0 && hasReserve) startReload()
+
+  function startReload() {
+    slot!.reloadAt = now + ticks(weapon.reload)
+    emitCombat(entity, { type: 'reload', phase: 'start', point })
+  }
 }
 
 export function collectMelee(entity: Pilot) {

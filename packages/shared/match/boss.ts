@@ -3,7 +3,8 @@ import { resetMovement } from '../movement/motor'
 import { facingOf } from '../combat/aim'
 import { isDead, resetVitals, resizeVitals, type Damage, ticks } from '../combat/rules'
 import type { Match, Operator } from './world'
-import { closeRound } from './round'
+import { chooseCandidate, closeRound } from './round'
+import { refillPilotEquipment } from './loot'
 import { resetForPhase, setRole, setAim } from '../combat/combatant'
 import { mechSpawn, sluiceSeats, assaultSpawns } from '../../content/maps/sluice'
 import { encodeInput } from './protocol'
@@ -38,7 +39,9 @@ export function deployMech(match: Match, pilot: Operator, tick = match.tick) {
 export function beginBoss(match: Match, tick = match.tick) {
   const mech = match.candidate && getOperator(match, match.candidate)
   if (!mech) {
-    finishBoss(match, 'draw', tick)
+    chooseCandidate(match)
+    if (!match.candidate) finishBoss(match, 'draw', tick)
+    else beginBoss(match, tick)
     return
   }
   match.bossDamage = {}
@@ -61,6 +64,7 @@ export function beginBoss(match: Match, tick = match.tick) {
       arena.progress.lastGround = spawn
       resetMovement(arena.movement, spawn)
       setAim(arena, { yaw, pitch: 0, ads: false, shoulder: 1 })
+      refillPilotEquipment(match, arena)
       arena.vitals.value = arena.vitals.max
       arena.movement.rocket.fuel = arena.movement.tuning.rocket.capacity
       arena.vitals.respawnAt = 0
@@ -85,7 +89,7 @@ export function assaultSpawn(match: Match, id: string) {
 }
 
 export function finishBoss(match: Match, winner: 'pilots' | 'mech' | 'draw', tick = match.tick) {
-  closeRound(match, { mode: 'titan', winner, mech: match.candidate, mechKills: match.mechKills, damage: { ...match.bossDamage } }, tick)
+  closeRound(match, { winner, mech: match.candidate, mechKills: match.mechKills, damage: { ...match.bossDamage } }, tick)
 }
 
 export function livingOpponents(match: Match) {

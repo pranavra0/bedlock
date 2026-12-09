@@ -100,17 +100,8 @@ export const sluiceSupplies = [
   vec(18, 8.5, -12), vec(-8, 8.5, -12), vec(9, -5, 2), vec(-4, -5, -23), vec(47, 15, -37.7),
 ]
 
-/** Lift pads: the south lawn and the decks at either end of the transfer span. */
-export const sluiceLiftSites = [
-  { name: 'South lawn', pad: vec(0, 0, 30) },
-  { name: 'West deck', pad: vec(-48, 8.5, -13) },
-  { name: 'East deck', pad: vec(48, 8.5, -10.5) },
-]
-export const sluiceLiftPads = sluiceLiftSites.map(site => site.pad)
-export const liftSiteName = (pad: Vec3) =>
-  sluiceLiftSites.find(site => site.pad.x === pad.x && site.pad.z === pad.z)?.name ?? 'Lift pad'
-
-export const sluiceModuleSites = [
+/** Equipment sites restock a weapon or ability after it is taken. */
+export const sluiceEquipmentSites = [
   vec(-13, 0, 35), vec(30, 0, 29), vec(49, 0, 12), vec(48, 0, -48),
   vec(4, 0, -47), vec(-30, 0, -47), vec(-52, 0, -10), vec(-36, 0, 39),
   vec(-10, 4.1, -30), vec(18, 8.5, -12), vec(9, -5, 2), vec(-4, -5, -23),

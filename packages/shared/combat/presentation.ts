@@ -1,20 +1,17 @@
 import { actionState } from './operator-actions'
-import { chargeOf, markOf, landingOf, tetherOf } from './effects'
+import { landingOf } from './effects'
 import type { EntitySnapshot } from './entity-snapshot'
 import { swordTuning, type PilotWeapon } from '../../content/weapons/pilot'
 import type { Vec3 } from '../movement/math'
-import type { BouncePad, Grapple, LandingPreview, GravityField, KnockdownMark, MirrorBarrier, RailCharge } from './abilities'
+import type { BouncePad, LandingPreview, GravityField } from './abilities'
 import type { AimInput } from './aim'
-import { mirrorBarrier } from './effects'
 import type { Pilot } from './combatant'
 import { isDead, ticks } from './rules'
-import { guarding, recovering, knockedDown, knockdownAvailableAt } from './reaction'
+import { guarding, recovering, staggered } from './reaction'
 import { activeWeapon, chargingMelee } from './weapons'
 import { droneOf, type DronePhase } from './drone'
-import type { ModuleId } from '../../content/drone/modules'
-import { pinnedOf } from './effects'
-import { staggered } from './reaction'
-import { ownedSpatial, radialForce, redirectSurface, reflectSurface } from './spatial'
+import type { Ability } from '../../content/abilities/pilot'
+import { ownedSpatial, radialForce, redirectSurface } from './spatial'
 import { projectileGroups, type AbilityProjectile, type ProjectileFlight } from './projectiles'
 
 export interface PilotViewState {
@@ -37,18 +34,11 @@ export interface PilotViewState {
   abilities?: readonly Omit<AbilityProjectile, 'struck'>[]
   fields: readonly GravityField[]
   pads: readonly BouncePad[]
-  rail?: RailCharge
-  grapple?: Grapple
-  mirror?: MirrorBarrier
   guarding?: boolean
   recovering?: boolean
-  pinned?: boolean
   staggered?: boolean
   drone?: DroneView
-  mark?: KnockdownMark
   landing?: LandingPreview
-  knockedDown?: boolean
-  knockdownAvailableAt?: number
   warps?: number
   standingHeight?: number
   titan?: {
@@ -65,18 +55,16 @@ export interface PilotViewState {
   }
 }
 
-/** What remote peers need to render and grapple a drone. */
+/** What remote peers need to render a gunbot. */
 export interface DroneView {
   phase: DronePhase
-  module: ModuleId
+  ability?: Ability
   position: Vec3
   facing: Vec3
-  charge: number
-  chips: number
   health: number
 }
 
-export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'abilities' | 'pads' | 'fields' | 'mirror'> {
+export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'abilities' | 'pads' | 'fields'> {
   const { tick } = arena.world
   const actions = actionState(arena)
   const strike = actions?.strike
@@ -113,34 +101,28 @@ export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'a
     health: arena.vitals.value, maxHealth: arena.vitals.max, revision: arena.life.revision,
     weapon: activeWeapon(arena), role: arena.role,
     ...(droneView(arena) && { drone: droneView(arena) }),
-    ...(pinnedOf(arena) && { pinned: true }),
     ...(staggered(arena) && { staggered: true }),
-    rail: isDead(arena.vitals) ? undefined : chargeOf(arena),
-    ...(tetherOf(arena) && !isDead(arena.vitals) && { grapple: tetherOf(arena) }),
-    guarding: guarding(arena), recovering: recovering(arena), mark: markOf(arena),
-    landing: landingOf(arena), knockedDown: knockedDown(arena) && !isDead(arena.vitals), warps: arena.abilities.warps,
-    knockdownAvailableAt: knockdownAvailableAt(arena),
+    guarding: guarding(arena), recovering: recovering(arena),
+    landing: landingOf(arena), warps: arena.abilities.warps,
   }
 }
 
 function droneView(arena: Pilot): DroneView | undefined {
   const state = droneOf(arena)
   if (!state || arena.role !== 'pilot') return
-  return { phase: state.phase, module: state.module, position: state.pose.position, facing: state.facing,
-    charge: state.charge, chips: state.chips, health: state.vitals.value }
+  return { phase: state.phase, ...(state.ability && { ability: state.ability }), position: state.pose.position,
+    facing: state.facing, health: state.vitals.value }
 }
 
 export function pilotView(arena: Pilot): PilotViewState {
   const { launcher, ability } = projectileGroups(arena)
   const pad = ownedSpatial(arena.world, arena.id, redirectSurface)
   const field = ownedSpatial(arena.world, arena.id, radialForce)
-  const reflector = ownedSpatial(arena.world, arena.id, reflectSurface)[0]
   return {
     ...pilotPoseView(arena), rockets: launcher, abilities: ability,
     pads: pad.map(([, surface, , pose, life]) => ({ source: arena.id, point: pose.position, until: life.until,
       radius: surface.radius, cue: surface.cue, normal: surface.normal, direction: surface.direction })),
     fields: field.map(([, force, , pose, life]) => ({ point: pose.position, until: life.until, radius: force.radius, cue: force.cue ?? 'gravity' })),
-    mirror: mirrorBarrier(arena) ?? (reflector && { point: reflector[3].position, until: reflector[4].until, direction: reflector[1].direction }),
   }
 }
 
@@ -150,7 +132,6 @@ export function spatialView(id: string, rows: readonly EntitySnapshot[]) {
   const abilities: AbilityProjectile[] = []
   const fields: GravityField[] = []
   const pads: BouncePad[] = []
-  let mirror: MirrorBarrier | undefined
   for (const row of rows) {
     if (row.ownership?.origin !== id || !row.transform) continue
     const point = row.transform.position
@@ -167,7 +148,6 @@ export function spatialView(id: string, rows: readonly EntitySnapshot[]) {
     if (until === undefined) continue
     if (row.radialForce) fields.push({ point, until, cue: row.radialForce.cue ?? 'gravity', radius: row.radialForce.radius })
     if (row.redirectSurface) pads.push({ point, source: id, until, ...row.redirectSurface })
-    if (row.reflectSurface) mirror = { point, until, direction: row.reflectSurface.direction }
   }
-  return { rockets, abilities, fields, pads, mirror }
+  return { rockets, abilities, fields, pads }
 }

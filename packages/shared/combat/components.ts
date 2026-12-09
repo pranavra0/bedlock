@@ -5,7 +5,7 @@ import type { Defense, LifeState, LookState, Pilot, SwordControl, WeaponControl 
 import type { Dummy } from './practice-targets'
 import type { CombatTarget, CombatPose, Hitbox } from './hitboxes'
 import type { Vitals } from './rules'
-import type { AbilityState, EasyCastTarget } from './abilities'
+import type { AbilityState } from './abilities'
 import type { DashControl } from './recovery'
 
 export const operatorMotor = component<Pilot>('controlled motor')
@@ -14,11 +14,9 @@ export const life = component<LifeState>('life cycle')
 export const weaponControl = component<WeaponControl>('weapon control')
 export const swordControl = component<SwordControl>('melee control')
 export const defense = component<Defense>('defense')
-export const grappleControl = component<{ readyAt: number }>('grapple control')
 export const dashControl = component<DashControl>('pilot dash control')
 export const loadout = component<AbilityState>('ability loadout')
 export const practiceMotor = component<Dummy>('practice motor')
-export const aimTarget = component<EasyCastTarget>('observed aim target')
 export const guidanceTarget = component<{ point: () => Vec3; eligible: (tick: number) => boolean }>('guidance aim point')
 export const health = component<Vitals>('health')
 
@@ -52,7 +50,7 @@ export interface Body {
   impulse?: (contributions: readonly SubmittedImpulse[]) => void
 }
 export const body = component<Body>('force response')
-export const sphere = component<Pick<FlightDefinition, 'radius' | 'arenaBounded' | 'reflectable'>>('swept sphere')
+export const sphere = component<Pick<FlightDefinition, 'radius' | 'arenaBounded'>>('swept sphere')
 export const contactSphere = component<{ radius: number; center?: Vec3 }>('body contact sphere')
 export const contactGeometry = component<() => readonly Hitbox[]>('body contact geometry')
 export const force = component<{ delta: Vec3 }>('accumulated force')

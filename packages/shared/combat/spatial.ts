@@ -17,11 +17,9 @@ export interface RedirectSurface {
   rechargeAirJump?: boolean
   cue: Ability
 }
-export interface ReflectSurface { direction: Vec3; radius: number; cue: Ability; anchor?: Vec3 }
 
 export const radialForce = component<RadialForce>('radial force')
 export const redirectSurface = component<RedirectSurface>('redirect surface')
-export const reflectSurface = component<ReflectSurface>('reflect surface')
 export const surfaceContacts = component<Map<Entity, number>>('surface contact cooldown')
 export const swordResponse = component<{ lastHitAt?: number }>('sword response')
 export const replica = component<true>('snapshot replica')
@@ -48,9 +46,6 @@ export const spawnForceField = (world: CombatWorld, source: Entity, point: Vec3,
 
 export const spawnRedirectSurface = (world: CombatWorld, source: Entity, point: Vec3, until: number, effect: RedirectSurface, key = 'redirect') =>
   placeSpatial(world, source, key, redirectSurface, point, until, effect)
-
-export const spawnReflectSurface = (world: CombatWorld, source: Entity, point: Vec3, until: number, effect: ReflectSurface, key = 'reflector') =>
-  placeSpatial(world, source, key, reflectSurface, point, until, effect)
 
 export function ownedSpatial<T>(world: CombatWorld, source: Entity, kind: ReturnType<typeof component<T>>) {
   return world.entities.query(kind, ownership, transform, lifetime)

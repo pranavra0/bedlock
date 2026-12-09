@@ -1,4 +1,4 @@
-import type { ModuleId } from '../../../packages/content/drone/modules'
+import type { PracticeLoadout } from '../../../packages/shared/combat/practice'
 import type { ArenaInput, CombatEvent } from '../../../packages/shared/combat/combat-input'
 import type { FractureState } from '../../../packages/shared/combat/fracture'
 import type { OperatorState } from '../../../packages/shared/match/protocol'
@@ -10,8 +10,8 @@ export interface CaptureSetup {
   bots: number
   spawn: Vec3
   yaw: number
-  /** The drone module the captured pilot starts with. */
-  module?: ModuleId
+  /** The weapon and ability the captured pilot starts with. */
+  loadout?: PracticeLoadout
   seats?: Vec3[]
   mech?: boolean
 }
