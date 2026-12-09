@@ -3,7 +3,7 @@ import type { CombatInput } from '../../packages/shared/combat/combat-input'
 import { plus, scale, unit, vec } from '../../packages/shared/movement/math'
 import { facingOf, type AimInput } from '../../packages/shared/combat/aim'
 
-/** Without a dedicated dash bind, Shift dashes on press and engages thrusters once held this long. */
+/** Without a dedicated dash bind, Shift dashes when released sooner than this, and engages thrusters once held this long. */
 export const shiftHoldThresholdMs = 180
 /** E sends the gunbot out to perform the equipped ability, and calls it back. */
 export const deployCode = 'KeyE'
@@ -37,7 +37,7 @@ export class Input {
   private readonly keys = new Set<string>()
   private readonly edges = new Set<string>()
   private jump = false
-  private boostPressed = false
+  private boosting = false
   private shiftStartedAt?: number
   private dashPressed = false
   private fireHeld = false
@@ -111,9 +111,6 @@ export class Input {
       if ((event.code === 'ShiftLeft' || event.code === 'ShiftRight')
         && !this.keys.has('ShiftLeft') && !this.keys.has('ShiftRight')) {
         this.shiftStartedAt = performance.now()
-        this.boostPressed = true
-        // A dedicated dash bind leaves Shift as pure thrust.
-        if (!this.dashCode) this.dashPressed = true
       }
       if (isControl(event.code) && !this.keys.has('ControlLeft') && !this.keys.has('ControlRight')) this.edges.add('Slam')
       const slot = slotCodes.indexOf(event.code)
@@ -126,7 +123,12 @@ export class Input {
     window.addEventListener('keyup', (event) => {
       const shiftKey = event.code === 'ShiftLeft' || event.code === 'ShiftRight'
       const wasDown = this.keys.delete(event.code)
-      if (shiftKey && wasDown && !this.keys.has('ShiftLeft') && !this.keys.has('ShiftRight')) this.shiftStartedAt = undefined
+      if (shiftKey && wasDown && !this.keys.has('ShiftLeft') && !this.keys.has('ShiftRight')) {
+        // A tap dashes on release; a hold past the threshold was thrust. A dedicated dash bind leaves Shift as pure thrust.
+        if (!this.dashCode && this.shiftStartedAt !== undefined
+          && performance.now() - this.shiftStartedAt < shiftHoldThresholdMs) this.dashPressed = true
+        this.shiftStartedAt = undefined
+      }
     })
   }
 
@@ -182,10 +184,11 @@ export class Input {
       jump: this.jump,
       jumpHeld: this.keys.has('Space'),
       boost,
-      boostPressed: this.boostPressed,
+      boostPressed: boost && !this.boosting,
       crouch: this.keys.has('ControlLeft') || this.keys.has('ControlRight'),
     }
-    this.jump = this.boostPressed = false
+    this.jump = false
+    this.boosting = boost
     return input
   }
 
@@ -194,7 +197,7 @@ export class Input {
   clear() {
     this.keys.clear()
     this.selectSlot = undefined
-    this.jump = this.boostPressed = false
+    this.jump = this.boosting = false
     this.shiftStartedAt = undefined
     this.dashPressed = false
     this.fireHeld = this.aiming = false

@@ -50,31 +50,32 @@ it('keeps movement and ADS available while deploying, and sends parry as a press
   key('KeyW')
   key('ShiftLeft')
   documentEvents.dispatchEvent(Object.assign(new Event('mousedown'), { button: 2 }))
-  expect(input.sample()).toMatchObject({ boost: false, boostPressed: true, wish: { z: -1 } })
+  expect(input.sample()).toMatchObject({ boost: false, boostPressed: false, wish: { z: -1 } })
   expect(input.sampleAim().ads).toBe(true)
   key('KeyF')
   expect(input.sampleCombat()).toMatchObject({ parryPressed: true, deployPressed: true, melee: false, meleePressed: false })
   expect(input.sampleCombat()).toMatchObject({ parryPressed: false, deployPressed: false })
 })
 
-it('dashes on Shift press and engages thrusters only after the hold threshold', () => {
+it('dashes on a Shift tap release and only thrusts once held past the threshold', () => {
   vi.useFakeTimers()
   try {
     key('ShiftLeft')
-    expect(input.sample()).toMatchObject({ boost: false, boostPressed: true })
-    expect(input.sampleCombat().dashPressed).toBe(true)
+    expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })
+    expect(input.sampleCombat().dashPressed).toBe(false)
     vi.advanceTimersByTime(shiftHoldThresholdMs - 1)
     key('ShiftLeft', false)
     expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })
+    expect(input.sampleCombat().dashPressed).toBe(true)
     expect(input.sampleCombat().dashPressed).toBe(false)
 
     key('ShiftRight')
-    expect(input.sample()).toMatchObject({ boost: false, boostPressed: true })
+    expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })
     vi.advanceTimersByTime(shiftHoldThresholdMs)
+    expect(input.sample()).toMatchObject({ boost: true, boostPressed: true })
     expect(input.sample()).toMatchObject({ boost: true, boostPressed: false })
     key('ShiftRight', false)
     expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })
-    expect(input.sampleCombat().dashPressed).toBe(true)
     expect(input.sampleCombat().dashPressed).toBe(false)
   } finally {
     vi.useRealTimers()
@@ -88,15 +89,15 @@ it('encodes delayed thrusters, keeps Shift sides continuous, and clears input on
     const sample = (active = true) => validateInput(encodeInput(1, 0, {
       movement: input.sample(), aim: input.sampleAim(), combat: input.sampleCombat(),
     }, active, 4))!
-    const pressed = sample()
-    expect(decodeInput(pressed).movement).toMatchObject({ boost: false, boostPressed: true })
-    expect(decodeInput(pressed, true).movement).toMatchObject({ boost: false, boostPressed: false })
+    expect(decodeInput(sample()).movement).toMatchObject({ boost: false, boostPressed: false })
 
     key('ShiftRight')
     key('ShiftLeft', false)
     expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })
     vi.advanceTimersByTime(shiftHoldThresholdMs)
-    expect(decodeInput(sample()).movement).toMatchObject({ boost: true, boostPressed: false })
+    const engaged = sample()
+    expect(decodeInput(engaged).movement).toMatchObject({ boost: true, boostPressed: true })
+    expect(decodeInput(engaged, true).movement).toMatchObject({ boost: true, boostPressed: false })
     key('ShiftRight', false)
     expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })
     expect(input.sampleCombat().dashPressed).toBe(false)
@@ -192,7 +193,8 @@ it('thrusts on Shift at once with a dedicated dash bind, and never dashes on its
 
     input.restoreBindings('KeyF')
     key('ShiftLeft')
-    expect(input.sample()).toMatchObject({ boost: false, boostPressed: true })
+    expect(input.sample()).toMatchObject({ boost: false, boostPressed: false })
+    expect(input.sampleCombat().dashPressed).toBe(false)
     vi.advanceTimersByTime(shiftHoldThresholdMs - 1)
     key('ShiftLeft', false)
     expect(input.sampleCombat().dashPressed).toBe(true)
