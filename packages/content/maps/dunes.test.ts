@@ -90,29 +90,29 @@ it('lets the mech stand on the central mound and walk out under the ring overpas
   expect(mound.grounded).toBe(true)
 
   // Under arc one, away from the slabs: out from the mound's skirt to beyond the deck.
-  const start = polar(22, 22)
+  const start = polar(22, 33)
   const outward = unit(flat(polar(22, 1)))
   const mech = createMotor(world, vec(start.x, groundPosition(world, vec(start.x, 20, start.z), 30)!.y + 0.3, start.z), mechMovement)
   step(mech, 10, {})
   let lowest = Infinity
-  for (let tick = 0; tick < 360 && length(flat(mech.position)) < 45; tick++) {
+  for (let tick = 0; tick < 540 && length(flat(mech.position)) < 68; tick++) {
     step(mech, 1, { wish: outward, facing: outward })
     const radius = length(flat(mech.position))
-    if (radius > 31 && radius < 39) lowest = Math.min(lowest, dunesRecipe.ring.height - dunesRecipe.ring.height + mech.position.y)
+    if (radius > 48.5 && radius < 56.5) lowest = Math.min(lowest, dunesRecipe.ring.height - dunesRecipe.ring.height + mech.position.y)
   }
-  expect(length(flat(mech.position))).toBeGreaterThan(45)
+  expect(length(flat(mech.position))).toBeGreaterThan(68)
   expect(lowest).toBeLessThan(dunesRecipe.ring.channel + 0.1)
 })
 
 function slabRun(boost: boolean) {
   const world = stage()
   const slabStep = dunesRecipe.slabs.at[0]
-  const start = polar(slabStep, 58)
+  const start = polar(slabStep, 76)
   const pilot = createMotor(world, vec(start.x, groundPosition(world, vec(start.x, 20, start.z), 30)!.y + 0.3, start.z))
   step(pilot, 10, {})
   const inward = unit(flat(polar(slabStep, -1)))
   let highest = -Infinity
-  for (let tick = 0; tick < 300 && length(flat(pilot.position)) > (boost ? 20 : dunesRecipe.ring.radius); tick++) {
+  for (let tick = 0; tick < 300 && length(flat(pilot.position)) > (boost ? dunesRecipe.ring.radius - 15 : dunesRecipe.ring.radius); tick++) {
     // A boost on level ground lifts off, so boost only on the slab itself.
     step(pilot, 1, { wish: inward, facing: inward, boost: boost && pilot.grounded && pilot.surfaceNormal.y < 0.98 })
     highest = Math.max(highest, pilot.position.y)

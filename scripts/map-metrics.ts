@@ -60,7 +60,7 @@ const eyes = Array.from({ length: 200 }, () => {
   const { x, y, z } = standing[Math.floor(random() * standing.length)]
   return vec(x, y + 1.4, z)
 })
-const sightEdges = [0, 15, 30, 50, 80, 300]
+const sightEdges = [0, 15, 30, 50, 80, 120, Infinity]
 const pairs = sightEdges.slice(1).map(() => ({ open: 0, total: 0 }))
 for (let a = 0; a < eyes.length; a++) {
   for (let b = a + 1; b < eyes.length; b++) {

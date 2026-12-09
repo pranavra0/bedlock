@@ -61,7 +61,7 @@ it('leaves no ground edge whose loss strands part of the ground', () => {
       expect(cut.reduce((sum, seen) => sum + seen, 0), `edge ${from}-${to}`).toBe(whole)
     }
   }
-})
+}, 30_000)
 
 it('keeps grid nodes off steep ground and out of fixture footprints', () => {
   const field = heightfield(vec(), { x: 30, z: 30 }, 1.5, (x) => x > 5 ? (x - 5) * 1.5 : 0)

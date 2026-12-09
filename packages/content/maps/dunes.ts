@@ -52,18 +52,18 @@ export interface DunesRecipe {
 
 export const dunesRecipe: DunesRecipe = {
   seed: 7321,
-  size: 150,
+  size: 225,
   cell: 1.5,
   dunes: { wavelength: 18, amplitude: 4.5, ripple: 1.2 },
-  mound: { radius: 22, height: 7, tower: 24 },
-  ring: { radius: 35, height: 10, width: 7, gaps: 2, gapSteps: 6, channel: 1 },
+  mound: { radius: 33, height: 7, tower: 24 },
+  ring: { radius: 52.5, height: 10, width: 7, gaps: 2, gapSteps: 6, channel: 1 },
   slabs: { at: [16, 44, 52], pitch: 0.6, width: 6 },
-  dam: { at: 8, distance: 50, half: 18, height: 7 },
-  hollow: { at: 24, distance: 50, radius: 15, depth: 3, sheds: 3 },
-  crater: { at: 40, distance: 52, radius: 11, depth: 5, lip: 2 },
-  trench: { at: 56, width: 6, depth: 4 },
-  berm: { height: 6, width: 12 },
-  seats: { distance: 62, count: 8 },
+  dam: { at: 8, distance: 75, half: 27, height: 7 },
+  hollow: { at: 24, distance: 75, radius: 22.5, depth: 3, sheds: 3 },
+  crater: { at: 40, distance: 78, radius: 16.5, depth: 5, lip: 2 },
+  trench: { at: 56, width: 9, depth: 4 },
+  berm: { height: 6, width: 18 },
+  seats: { distance: 93, count: 8 },
 }
 
 const steps = 64
@@ -92,7 +92,7 @@ export function buildDunes(recipe: DunesRecipe = dunesRecipe): ArenaMap {
   const damNormal = polar(recipe.dam.at, 1)
   const hollow = polar(recipe.hollow.at, recipe.hollow.distance)
   const craterCenter = polar(recipe.crater.at, recipe.crater.distance)
-  const trenchPath = [polar(recipe.trench.at + 1, 40), polar(recipe.trench.at - 1, 53), polar(recipe.trench.at + 1, 66)]
+  const trenchPath = [polar(recipe.trench.at + 1, 60), polar(recipe.trench.at - 1, 80), polar(recipe.trench.at + 1, 99)]
   const shape: Landscape = {
     base: (() => {
       const swell = dunes(recipe.seed, recipe.dunes.wavelength, recipe.dunes.amplitude)
@@ -160,7 +160,7 @@ export function buildDunes(recipe: DunesRecipe = dunesRecipe): ArenaMap {
   const hollowLevel = natural(hollow.x, hollow.z)
   const sheds = Array.from({ length: recipe.hollow.sheds }, (_, index) => {
     const step = recipe.hollow.at + 8 + Math.round(index * steps / recipe.hollow.sheds)
-    const offset = polar(step, 7.5)
+    const offset = polar(step, 11.25)
     return shed(vec(hollow.x + offset.x, hollowLevel, hollow.z + offset.z), inward(step))
   })
 
@@ -170,7 +170,7 @@ export function buildDunes(recipe: DunesRecipe = dunesRecipe): ArenaMap {
     const point = polar(step, recipe.seats.distance)
     return { footprint: { center: point, half: { x: 2.5 } }, height: natural(point.x, point.z), blend: 6 }
   })
-  const mechAt = polar(16, 20)
+  const mechAt = polar(16, 30)
   const mechPad: Pad = { footprint: { center: mechAt, half: { x: 3 } }, height: natural(mechAt.x, mechAt.z), blend: 5 }
 
   const fixtures = [towerFixture, ...slabs.map(({ fixture }) => fixture), bunkerFixture, ...sheds]
@@ -199,12 +199,12 @@ export function buildDunes(recipe: DunesRecipe = dunesRecipe): ArenaMap {
     const spawn = grounded(polar(step, recipe.seats.distance))
     return { spawn, yaw: Math.atan2(spawn.x, spawn.z) }
   })
-  const assaultSpawns = seatSteps.map(step => grounded(polar(step, 24)))
+  const assaultSpawns = seatSteps.map(step => grounded(polar(step, 36)))
   const supplies = [
-    polar(0, 13), polar(32, 13), polar(0, ring.radius), polar(32, ring.radius),
+    polar(0, 20), polar(32, 20), polar(0, ring.radius), polar(32, ring.radius),
     { x: damFoot.x + damNormal.x * 17, z: damFoot.z + damNormal.z * 17 },
     { x: damFoot.x - damNormal.x * 5, z: damFoot.z - damNormal.z * 5 },
-    hollow, craterCenter, trenchPath[1], polar(28, 47),
+    hollow, craterCenter, trenchPath[1], polar(28, 70),
   ].map(point => grounded(point, 0))
 
   const navigationFixtures = [...ringDrops, towerFixture.links,
@@ -218,21 +218,21 @@ export function buildDunes(recipe: DunesRecipe = dunesRecipe): ArenaMap {
     fixtures: navigationFixtures, bridges,
   })
 
-  const rangeSpawn = grounded(polar(16, 58))
+  const rangeSpawn = grounded(polar(16, 76))
   const practiceTargets: TargetDefinition[] = [
-    { id: 'range', position: grounded({ x: 6, z: 49 }, 0) },
+    { id: 'range', position: grounded({ x: 6, z: 67 }, 0) },
     { id: 'bridge', position: vec(polar(13, ring.radius).x, ring.height + 0.2, polar(13, ring.radius).z) },
-    { id: 'cover-edge', position: grounded(polar(20, 44), 0) },
-    { id: 'crossing', position: grounded(polar(12, 29), 2.4), patrol: { offset: vec(5.2, 0, 0), period: 1.8, airborne: true } },
-    { id: 'patrol', position: grounded(polar(20, 28), 0), behavior: 'drone', patrol: { offset: vec(4.2, 0, 0), period: 5.4 } },
+    { id: 'cover-edge', position: grounded(polar(20, 66), 0) },
+    { id: 'crossing', position: grounded(polar(12, 44), 2.4), patrol: { offset: vec(5.2, 0, 0), period: 1.8, airborne: true } },
+    { id: 'patrol', position: grounded(polar(20, 42), 0), behavior: 'drone', patrol: { offset: vec(4.2, 0, 0), period: 5.4 } },
   ]
 
   return {
     id: 'dunes', name: 'Dunes',
     createStage: stageTemplate(solids), solids, bounds, contains,
     seats, mechSpawn: grounded(mechAt), assaultSpawns, supplies,
-    patrol: [polar(0, 13), polar(8, 24), polar(0, ring.radius), { x: damFoot.x - damNormal.x * 5, z: damFoot.z - damNormal.z * 5 }, hollow, craterCenter, trenchPath[1],
-      polar(32, ring.radius), polar(40, 24), polar(28, 47)].map(point => grounded(point, 0)),
+    patrol: [polar(0, 20), polar(8, 36), polar(0, ring.radius), { x: damFoot.x - damNormal.x * 5, z: damFoot.z - damNormal.z * 5 }, hollow, craterCenter, trenchPath[1],
+      polar(32, ring.radius), polar(40, 36), polar(28, 70)].map(point => grounded(point, 0)),
     failures: [],
     routes: () => routes,
     slopedShortcuts: true,
@@ -240,8 +240,8 @@ export function buildDunes(recipe: DunesRecipe = dunesRecipe): ArenaMap {
       spawn: rangeSpawn,
       starts: {
         stationary: { spawn: rangeSpawn, yaw: 0 },
-        crossing: { spawn: grounded(polar(12, 30)), yaw: 0 },
-        cover: { spawn: grounded(polar(20, 46)), yaw: 0 },
+        crossing: { spawn: grounded(polar(12, 45)), yaw: 0 },
+        cover: { spawn: grounded(polar(20, 68)), yaw: 0 },
         aerial: { spawn: grounded({ x: 11, z: 0 }, 13), yaw: 0 },
       },
       targets: practiceTargets,
