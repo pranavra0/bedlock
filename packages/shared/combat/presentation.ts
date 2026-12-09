@@ -2,7 +2,8 @@ import { actionState } from './operator-actions'
 import { landingOf } from './effects'
 import type { EntitySnapshot } from './entity-snapshot'
 import { swordTuning, type PilotWeapon } from '../../content/weapons/pilot'
-import type { Vec3 } from '../movement/math'
+import { dot, flat, length, scale, unit, vec, type Vec3 } from '../movement/math'
+import { probeWall } from '../movement/locomotion'
 import type { BouncePad, LandingPreview, GravityField } from './abilities'
 import type { AimInput } from './aim'
 import type { Pilot } from './combatant'
@@ -21,6 +22,10 @@ export interface PilotViewState {
   height: number
   grounded: boolean
   sliding?: boolean
+  /** A wall a jump could push off while airborne: its flat normal and the gap from the capsule to its face. */
+  wall?: { normal: Vec3; gap: number }
+  /** Normal of the wall just pushed off, for a moment after a wall jump, so clients can play the push-off. */
+  wallKick?: Vec3
   aim: AimInput
   meleeWindup?: { from: number; heavy: boolean }
   boost: Vec3
@@ -64,6 +69,18 @@ export interface DroneView {
   health: number
 }
 
+function wallView({ movement: m }: Pilot): Pick<PilotViewState, 'wall' | 'wallKick'> {
+  const wallKick = m.wallKick > 0 ? m.lastWallNormal ?? undefined : undefined
+  if (m.grounded || !m.tuning.rocket.wallJump) return wallKick ? { wallKick } : {}
+  // A pilot pressed into a wall has no velocity left to aim the probe with, so test the four axes instead.
+  const heading = flat(m.velocity)
+  const moving = length(heading) > 0.5
+  const probe = moving ? probeWall(m, heading) : probeWall(m, vec(0, 0, 1)) ?? probeWall(m, vec(0, 0, -1))
+  const normal = probe && unit(flat(probe.hit.normal1))
+  const wall = probe && normal && { normal, gap: Math.max(0, probe.hit.time_of_impact * dot(unit(probe.direction), scale(normal, -1))) }
+  return { ...(wall && { wall }), ...(wallKick && { wallKick }) }
+}
+
 export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'abilities' | 'pads' | 'fields'> {
   const { tick } = arena.world
   const actions = actionState(arena)
@@ -96,6 +113,7 @@ export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'a
     id: arena.id, position: arena.movement.position, velocity: arena.movement.velocity,
     height: arena.movement.height, grounded: arena.movement.grounded,
     ...(arena.movement.sliding && { sliding: true }),
+    ...wallView(arena),
     aim: arena.look.aim, meleeWindup,
     boost: arena.movement.rocket.direction, plunging: arena.movement.rocket.plunge > 0,
     health: arena.vitals.value, maxHealth: arena.vitals.max, revision: arena.life.revision,

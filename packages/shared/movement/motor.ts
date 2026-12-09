@@ -36,6 +36,8 @@ export interface MovementState {
   height: number
   jumpBuffer: number
   coyoteTime: number
+  /** Seconds left of the push-off cue after a wall jump. Presentation reads it. */
+  wallKick: number
   sliding: boolean
   mode: MovementMode
   airMode: MovementMode
@@ -75,7 +77,7 @@ export function createMotor(world: RAPIER.World, spawn: Vec3, tuning = pilotMove
   solver.setMinSlopeSlideAngle(tuning.maxSlope)
   const motor: MovementMotor = {
     position: { ...spawn }, velocity: vec(), acceleration: vec(), grounded: false, surfaceNormal: up,
-    height: tuning.standingHeight, jumpBuffer: 0, coyoteTime: 0, sliding: false, mode: 'Idle', airMode: 'Airborne',
+    height: tuning.standingHeight, jumpBuffer: 0, coyoteTime: 0, wallKick: 0, sliding: false, mode: 'Idle', airMode: 'Airborne',
     lastWall: null, lastWallNormal: null, rocket: fullRocket(tuning), mantle: null,
     tuning, plunged: false, plungeDrop: 0, plungeImpactSpeed: 0,
     physics: {
@@ -116,6 +118,7 @@ export function resetMovement(motor: MovementMotor, spawn: Vec3) {
   motor.sliding = false
   motor.jumpBuffer = 0
   motor.coyoteTime = 0
+  motor.wallKick = 0
   motor.mantle = null
   motor.mode = 'Idle'
   motor.rocket = fullRocket(motor.tuning)
@@ -166,7 +169,7 @@ export function restoreMovement(motor: MovementMotor, state: MovementState) {
   motor.position = copy.position
   setHeight(motor, height)
   Object.assign(motor, copy, {
-    height, jumpBuffer: Math.max(0, state.jumpBuffer), coyoteTime: Math.max(0, state.coyoteTime),
+    height, jumpBuffer: Math.max(0, state.jumpBuffer), coyoteTime: Math.max(0, state.coyoteTime), wallKick: Math.max(0, state.wallKick ?? 0),
     plunged: false, plungeDrop: 0, plungeImpactSpeed: 0,
   })
   syncCollider(motor)

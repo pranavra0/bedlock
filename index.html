@@ -181,8 +181,7 @@
       </section>
 
       <section id="pilot-round" aria-label="Round status" hidden>
-        <span id="pilot-phase" class="hud-label">Free-for-all</span>
-        <time id="pilot-time"></time><span id="pilot-rank"></span><span id="pilot-bounty"></span>
+        <time id="pilot-time"></time><span id="pilot-rank"></span><span id="pilot-phase"></span>
       </section>
       <section id="boss-hud" class="panel boss-hud" aria-label="Titan battle status" hidden>
         <strong id="boss-label">Titan</strong><span id="boss-time"></span>
@@ -213,16 +212,14 @@
       <div class="combat-hud">
         <div id="frame-counter" aria-label="Frames per second">60 FPS</div>
         <div class="combat-readouts">
-          <section id="player-hud" aria-labelledby="health-label" hidden>
-            <h2 id="health-label" class="hud-label">Health</h2>
-            <div id="health-number"><strong id="health-current" class="hud-number">100</strong><span id="health-max"> / 100</span></div>
+          <section id="player-hud" aria-label="Health" hidden>
+            <strong id="health-current" class="hud-number">100</strong>
             <div class="vitals-track" aria-hidden="true"><i id="health-fill"></i></div>
-            <div id="armor" class="hud-label"><span>Armor</span> <strong id="armor-count">0</strong><span id="armor-cap"></span></div>
             <div class="vitals-track armor-track" aria-hidden="true"><i id="armor-fill"></i></div>
+            <span id="armor-count" hidden></span>
           </section>
           <div id="fuel" hidden>
-            <label id="fuel-label" for="fuel-fill" class="hud-label">Fuel</label>
-            <meter id="fuel-fill" max="100" low="10" optimum="100" value="100"></meter>
+            <meter id="fuel-fill" aria-label="Fuel" max="100" low="10" optimum="100" value="100"></meter>
           </div>
           <section id="aim-hud" aria-label="Combat status" hidden>
             <div id="titan-combat-hud" hidden>
@@ -234,11 +231,11 @@
               <div><span class="hud-label">Overdrive</span><strong id="titan-overdrive"></strong></div>
             </div>
             <div id="pilot-combat-hud">
-              <div id="pilot-weapon" class="hud-label"></div>
               <div class="ammo-rail" aria-label="Ammunition">
                 <strong id="ammo" class="hud-number"></strong><span id="ammo-capacity"></span>
                 <i id="reload-progress" aria-hidden="true" hidden></i>
               </div>
+              <div id="pilot-weapon"></div>
               <div id="weapon-state"></div>
             </div>
           </section>
@@ -248,22 +245,12 @@
             <div id="ability-pickup" hidden></div>
             <div id="ability-message" role="status" hidden></div>
           </div>
-          <div class="permanent-actions">
-            <div id="dash-action">
-              <kbd id="dash-hud-key">Shift tap</kbd><span>Dash</span>
-            </div>
-          </div>
           <div id="equipment-hud">
-            <div id="equipment-stack">
-              <div class="hud-card weapon-card"><i class="weapon-silhouette" aria-hidden="true"></i><strong></strong><span></span><small></small></div>
-              <div class="hud-card weapon-card"><i class="weapon-silhouette" aria-hidden="true"></i><strong></strong><span></span><small></small></div>
-              <div id="drone-card" class="hud-card">
-                <strong id="drone-ability"></strong><span id="drone-status"></span><small id="drone-form"></small>
-              </div>
-            </div>
-            <div class="equipment-controls">
-              <span><kbd>E</kbd> <b id="drone-action"></b></span>
-            </div>
+            <ol id="equipment-stack">
+              <li class="weapon-card"><kbd></kbd><strong></strong></li>
+              <li class="weapon-card"><kbd></kbd><strong></strong></li>
+              <li id="drone-card"><kbd>E</kbd><strong id="drone-ability"></strong><b id="drone-action" hidden></b></li>
+            </ol>
           </div>
         </section>
       </div>

@@ -1,11 +1,12 @@
 import { PilotBody } from './character/pilot-body'
 import { FootPlant } from './character/foot-plant'
+import { WallReach } from './character/wall-reach'
 import { Ragdoll } from './character/ragdoll'
 import type { RagdollWorld } from './character/ragdoll-world'
 import {
   AnimationClip, AnimationMixer, Box3, BufferAttribute, BufferGeometry, CircleGeometry, Color, ConeGeometry, DataTexture, DoubleSide, Group,
   DynamicDrawUsage, IcosahedronGeometry, InstancedMesh, LoopOnce, MathUtils, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Vector3,
-  type AnimationAction, type Object3D, type Scene, type SkinnedMesh,
+  OctahedronGeometry, type AnimationAction, type Camera, type Object3D, type Scene, type SkinnedMesh,
 } from 'three'
 import { permanentWeapon, swordTuning, type PilotWeapon } from '../../packages/content/weapons/pilot'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
@@ -13,18 +14,18 @@ import type { Vec3 } from '../../packages/shared/movement/math'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { CelMaterial } from './environment/materials'
-import { animationClips, model, weaponModel } from './assets/models'
+import { animationClips, model, weaponLength, weaponModel } from './assets/models'
 import { ContactAnchor, ContactHold, impactFeedback, type ContactPose } from './impact-feedback'
 
 const names = {
   idle: 'Idle_Loop', run: 'Jog_Fwd_Loop', jump: 'Jump_Start', air: 'Jump_Loop', land: 'Jump_Land',
-  crouch: 'Jump_Land', tuck: 'NinjaJump_Idle_Loop', slide: 'Jump_Land',
+  crouch: 'Jump_Land', tuck: 'NinjaJump_Idle_Loop', slide: 'Slide_Loop', slideStart: 'Slide_Start',
   slash: 'Sword_Regular_A', slashAlt: 'Sword_Attack', heavy: 'Sword_Attack', plunge: 'Sword_Dash',
   impact: 'Hit_Chest',
 }
 type Motion = keyof typeof names
 
-const oneShots = new Set<Motion>(['jump', 'land', 'slash', 'slashAlt', 'heavy', 'plunge', 'impact'])
+const oneShots = new Set<Motion>(['jump', 'land', 'slideStart', 'slash', 'slashAlt', 'heavy', 'plunge', 'impact'])
 // Clip sample times for the loaded pose, contact, follow-through and recovery.
 const swordPoses = {
   slash: { load: 0.20, contact: 0.24, follow: 0.30, end: 0.43, followTime: 0.085, duration: 0.25 },
@@ -32,10 +33,22 @@ const swordPoses = {
   heavy: { load: 0.33, contact: 0.40, follow: 0.56, end: 1.27, followTime: 0.13, duration: 0.48 },
 }
 const swordPose = (motion?: Motion) => motion === 'slash' || motion === 'slashAlt' || motion === 'heavy' ? swordPoses[motion] : undefined
-const groundedPoseTime = { crouch: 0.27, slide: 0.20 }
+const groundedPoseTime = { crouch: 0.27 }
+/** The authored slide drop is 0.83 s. Play it fast so the slide reads as immediate. */
+const slideIntroSeconds = 0.36
 const crouchArm = /^(clavicle|upperarm|lowerarm|hand)_[lr]\.quaternion$/
 const up = new Vector3(0, 1, 0)
 const forward = new Vector3(0, 0, -1)
+
+/**
+ * Aiming down sights shows the gun as a camera-locked viewmodel instead of the
+ * world-space gunbot. It is shrunk so it reads at the same size from up close,
+ * and placed in the lower-right so it never covers the reticle. The rear of the
+ * gun sits just past the near plane; the muzzle (the group origin) lies ahead.
+ */
+const viewmodel = { scale: 0.34, rear: new Vector3(0.078, -0.072, -0.13) }
+const muzzleFlashSeconds = 0.05
+const muzzleSpark = new OctahedronGeometry(1)
 const contactShape = new CircleGeometry(0.49, 20)
 contactShape.rotateX(-Math.PI / 2)
 const flameShape = new ConeGeometry(1, 1, 8)
@@ -124,6 +137,8 @@ interface Pose {
   velocity: Vec3
   grounded: boolean
   sliding?: boolean
+  wall?: { normal: Vec3; gap: number }
+  wallKick?: Vec3
   boost: Vec3
   plunging: boolean
 }
@@ -297,10 +312,23 @@ export class Runner {
   private readonly droneMixer = new AnimationMixer(this.droneModel)
   private readonly gun = new Group()
   private readonly tool = new Group()
+  private readonly muzzleFlash = new Mesh(muzzleSpark, new MeshBasicMaterial({
+    color: 0xffc373, transparent: true, depthWrite: false, fog: false,
+  }))
+  private muzzleFlashFor = 0
+  /** The gunbot's own world pose; the drawn pose blends it toward the viewmodel. */
+  private readonly hipPosition = new Vector3()
+  private readonly hipRotation = new Quaternion()
+  private readonly sightPosition = new Vector3()
+  private held = false
   private readonly blade = new Group()
   private readonly bladeCharge = new BladeCharge(this.blade)
   private readonly sheath = new Group()
   private readonly footPlant = new FootPlant(this.pilot, [['thigh_l', 'calf_l', 'foot_l'], ['thigh_r', 'calf_r', 'foot_r']])
+  private readonly wallReach = new WallReach(this.pilot, [['upperarm_l', 'lowerarm_l', 'hand_l'], ['upperarm_r', 'lowerarm_r', 'hand_r']],
+    [['thigh_l', 'calf_l', 'foot_l'], ['thigh_r', 'calf_r', 'foot_r']])
+  private readonly wallWorld = new Vector3()
+  private wallDistance = 0
   private readonly feet: Object3D[]
   private compression = 0
   private verticalSpeed = 0
@@ -348,6 +376,9 @@ export class Runner {
   private yawOffset = 0
   private hipYaw = 0
   private blendFor = 0
+  private slideIntro = 0
+  private kicked = false
+  private readonly wallLocal = new Vector3()
   private strideRate = 1
   private weapon?: PilotWeapon
   private readonly jetClock = { value: 0 }
@@ -414,7 +445,7 @@ export class Runner {
         ? source.tracks.filter(track => !/pelvis\.position$/i.test(track.name)
           && !/pelvis\.quaternion$/i.test(track.name))
         : source.tracks
-      if (name === 'crouch' || name === 'tuck' || name === 'slide') {
+      if (name === 'crouch' || name === 'tuck') {
         clipTracks = clipTracks.map(track => {
           // Bring the pose into the crouched capsule along the rig's vertical axis.
           if (track.name === 'pelvis.position') {
@@ -440,7 +471,10 @@ export class Runner {
     this.droneModel.rotation.y = Math.PI
     this.droneModel.position.set(0, 0.16, 0.2)
     this.drone.add(this.droneModel, this.gun)
-    this.gun.add(this.tool)
+    this.gun.add(this.tool, this.muzzleFlash)
+    this.muzzleFlash.visible = false
+    this.muzzleFlash.position.z = -0.05
+    this.muzzleFlash.renderOrder = 2
     if (companion) scene.add(this.drone)
     this.nozzles = this.feet.map(() => {
       const nozzle = new Mesh(flameShape, this.jetMaterial)
@@ -465,6 +499,8 @@ export class Runner {
   fire() {
     if (this.ragdoll) return
     this.recoil = 0.13
+    this.muzzleFlashFor = muzzleFlashSeconds
+    this.muzzleFlash.rotation.z = Math.random() * Math.PI
     this.impactRecoil = this.weapon === 'launcher' || this.weapon === 'sniper' ? 0.12 : 0.046
   }
 
@@ -516,7 +552,7 @@ export class Runner {
     this.mixer.stopAllAction()
     this.motion = this.gesture = undefined
     this.grounded = undefined
-    this.gestureFor = this.blendFor = this.trailFor = this.recoil = this.yawOffset = this.hipYaw = 0
+    this.gestureFor = this.blendFor = this.trailFor = this.recoil = this.yawOffset = this.hipYaw = this.slideIntro = 0
     this.contactHold.clear()
     this.contactAnchor.clear()
     this.swingMotion = 'slash'
@@ -527,6 +563,9 @@ export class Runner {
     this.posed = false
     this.droneOrbit = 0
     this.dronePlaced = false
+    this.held = false
+    this.muzzleFlashFor = 0
+    this.muzzleFlash.visible = false
     this.droneBounce = this.droneBounceVelocity = 0
     this.compression = this.verticalSpeed = this.impactRecoil = 0
     this.dashFor = 0
@@ -549,8 +588,33 @@ export class Runner {
   get ragdollPosition() { return this.ragdoll?.position }
 
 
+  /** The muzzle, and the scale it is drawn at (below 1 when shown as the ADS viewmodel). */
   shotOrigin(target: Vector3) {
-    return this.dronePlaced && this.drone.visible ? this.gun.getWorldPosition(target) : undefined
+    if (!this.dronePlaced || !this.drone.visible) return undefined
+    this.drone.updateMatrixWorld()
+    return { point: this.gun.getWorldPosition(target), scale: this.drone.scale.x }
+  }
+
+  /**
+   * Called after the camera has moved this frame. Blends the gunbot from its
+   * world pose to a pose fixed in camera space, so the sights cannot lag,
+   * bob or swing in front of the view however the body moves.
+   */
+  holdInView(camera: Camera, ads: number) {
+    const t = MathUtils.smoothstep(ads, 0, 1)
+    if (!this.held || !this.weapon || !this.drone.visible || t <= 0) return
+    camera.updateMatrixWorld()
+    const scale = MathUtils.lerp(1, viewmodel.scale, t)
+    this.sightPosition.copy(viewmodel.rear)
+    this.sightPosition.z -= weaponLength(this.weapon) * viewmodel.scale
+    this.sightPosition.applyMatrix4(camera.matrixWorld)
+    this.drone.position.lerpVectors(this.hipPosition, this.sightPosition, t)
+    this.drone.quaternion.slerpQuaternions(this.hipRotation, camera.quaternion, t)
+    this.drone.scale.setScalar(scale)
+    // The robot itself steps aside; only its gun is raised to the eye. The
+    // sniper's scope overlay replaces the gun entirely.
+    this.droneModel.visible = t < 0.5
+    this.tool.visible = !(this.weapon === 'sniper' && t > 0.5)
   }
 
   private startRagdoll(velocity: Vec3) {
@@ -585,7 +649,7 @@ export class Runner {
       this.ragdoll.update()
       return
     }
-    const { grounded, sliding, velocity, boost, plunging, height } = pose
+    const { grounded, sliding, velocity, boost, plunging, height, wall, wallKick } = pose
     const contact = this.contactHold.advance(elapsed)
     const contactLimit = contact.held
       ? contact.sample === 'heavy' ? 0.28
@@ -633,12 +697,24 @@ export class Runner {
       this.impactRecoil = MathUtils.damp(this.impactRecoil, 0, 18, poseElapsed)
       const crouchOffset = giant && crouching ? 0.12 : 0
       this.lean.position.y = grounded ? -this.compression - crouchOffset : 0
+      // Slides enter with the authored drop, then hold the loop. Anything else resets the intro.
+      if (!grounded || !sliding) this.slideIntro = 0
+      else if (this.motion !== 'slide' && this.motion !== 'slideStart') this.slideIntro = slideIntroSeconds
+      else this.slideIntro = Math.max(0, this.slideIntro - poseElapsed)
+      const slideMotion: Motion = this.slideIntro > 0 ? 'slideStart' : 'slide'
+      // A wall jump replays the jump start once. Clients without physics read the cue from the snapshot.
+      const pushingOff = Boolean(wallKick) && !this.kicked
+      this.kicked = Boolean(wallKick)
+      // Tilt away from a wall while airborne beside it, so the planted foot and hand carry the pose.
+      const wallNormal = !grounded && !plunging ? wall?.normal : undefined
+      if (wallNormal) this.wallLocal.set(-wallNormal.x, 0, -wallNormal.z).applyAxisAngle(up, -yaw)
+      const wallLean = wallNormal ? 1 : 0
       const motion: Motion = contactMotion ?? (plunging || titan?.phase === 'charge' ? 'plunge'
         : this.gestureFor && this.gesture ? this.gesture
           : preparing ? heavyCharge ? 'heavy' : this.side ? 'slashAlt' : 'slash'
-            : grounded ? sliding ? 'slide' : crouching ? 'crouch'
+            : grounded ? sliding ? slideMotion : crouching ? 'crouch'
               : landed || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
-              : crouching || dashing || boosting && speed > 23 ? 'tuck' : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air')
+              : pushingOff ? 'jump' : crouching || dashing || boosting && speed > 23 ? 'tuck' : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air')
       const sword = swordPose(motion)
       if (plunging && this.motion !== 'plunge') this.trailFor = 0.22
       const targetRate = MathUtils.clamp(speed / (4.9 * this.rigScale), 0.42, 1.65) * (reverse ? -1 : 1)
@@ -651,11 +727,11 @@ export class Runner {
       const localThrustZ = -thrust.x * Math.sin(yaw) - thrust.z * Math.cos(yaw)
       const airPitch = !grounded ? MathUtils.clamp(-velocity.y * 0.014 - localThrustZ * 0.14, -0.24, 0.27) : 0
       this.lean.rotation.x = MathUtils.damp(this.lean.rotation.x, alive
-        ? titan?.phase === 'chargeWindup' ? -0.22 : plunging ? -0.31 : !grounded ? airPitch + MathUtils.clamp(this.localVelocity.z * 0.006, -0.055, 0.055)
+        ? titan?.phase === 'chargeWindup' ? -0.22 : plunging ? -0.31 : !grounded ? airPitch + MathUtils.clamp(this.localVelocity.z * 0.006, -0.055, 0.055) - this.wallLocal.z * 0.16 * wallLean
           : MathUtils.clamp(this.localVelocity.z * 0.014, -0.13, 0.13) : 0, 9, poseElapsed)
       this.lean.rotation.z = MathUtils.damp(this.lean.rotation.z,
         alive ? MathUtils.clamp(-this.localVelocity.x * (boosting ? 0.035 : 0.013), boosting ? -0.42 : -0.20,
-          boosting ? 0.42 : 0.20) : 0, 10, poseElapsed)
+          boosting ? 0.42 : 0.20) + this.wallLocal.x * 0.2 * wallLean : 0, 10, poseElapsed)
 
       // Procedural aim is applied after mixer sampling and removed before it samples again.
       const aimPitch = alive && !plunging && !sword ? Math.asin(direction.y) : 0
@@ -685,6 +761,7 @@ export class Runner {
         }
       }
       this.footPlant.restore()
+      this.wallReach.restore()
       this.mixer.update(poseElapsed)
       this.headPose.copy(this.head.quaternion)
       this.spinePose.copy(this.spine.quaternion)
@@ -696,6 +773,14 @@ export class Runner {
         this.footPlant.apply(groundAt, position.y, 0.32 * this.rigScale, (this.compression + crouchOffset) * this.rigScale,
           1 - MathUtils.smoothstep(speed, 0.9, 2.5), this.rigScale)
       }
+      // Airborne beside a wall, the nearest hand goes to its face.
+      const clinging = alive && !grounded && !plunging && !sword && !wallKick && wall
+      if (clinging) {
+        // Keep the last wall while the reach fades out so the hand leaves along the wall instead of dropping to the feet.
+        this.wallWorld.set(-wall.normal.x, 0, -wall.normal.z)
+        this.wallDistance = (pilotMovement.radius + wall.gap) * this.rigScale
+      }
+      this.wallReach.apply(poseElapsed, Boolean(clinging), this.body.position, this.wallWorld, this.wallDistance, height, this.facing)
       this.blade.visible = giant || Boolean(sword) || motion === 'plunge'
       if (heavyCharge || titan && (titan.empowered || titan.seismic === 0 || titan.overdrive > 0)) {
         this.bladeCharge.update(this.time, heavyCharge ? chargeProgress : titan?.overdrive ? 1 : 0.65)
@@ -730,12 +815,22 @@ export class Runner {
     }
 
     this.drone.visible = this.companion && !giant
+    this.held = false
+    this.drone.scale.setScalar(1)
+    this.muzzleFlashFor = Math.max(0, this.muzzleFlashFor - elapsed)
+    this.muzzleFlash.visible = this.muzzleFlashFor > 0
+    if (this.muzzleFlash.visible) {
+      const life = this.muzzleFlashFor / muzzleFlashSeconds
+      this.muzzleFlash.scale.set(0.09 * (0.6 + life * 0.4), 0.09 * (0.6 + life * 0.4), 0.16 * life)
+      this.muzzleFlash.material.opacity = life
+    }
     if (!this.drone.visible) return
     this.droneMixer.update(elapsed)
     if (away) {
       // The simulated drone is out: follow its position and leave the gun behind.
       this.tool.visible = false
       this.droneModel.visible = true
+      this.droneModel.scale.setScalar(0.37)
       this.barrel.set(away.position.x, away.position.y, away.position.z)
       if (!this.dronePlaced || this.drone.position.distanceToSquared(this.barrel) > 64) this.drone.position.copy(this.barrel)
       else this.drone.position.lerp(this.barrel, 1 - Math.exp(-elapsed * 30))
@@ -747,8 +842,12 @@ export class Runner {
       this.droneModel.position.y = 0.16 + Math.sin(this.time * (away.phase === 'rebooting' ? 11 : 4.1)) * sway
       this.droneModel.rotation.z = away.phase === 'rebooting' ? Math.sin(this.time * 7) * 0.5 : 0
       this.recoil = MathUtils.damp(this.recoil, 0, 20, elapsed)
+      this.hipPosition.copy(this.drone.position)
+      this.hipRotation.copy(this.drone.quaternion)
       return
     }
+    this.held = true
+    this.droneModel.visible = true
     this.tool.visible = true
     this.droneModel.rotation.z = 0
     this.droneOrbit += elapsed * (1.15 + Math.min(speed * 0.2, 1.15) + (boosting ? 0.7 : 0))
@@ -770,23 +869,25 @@ export class Runner {
     this.droneBounceVelocity += (-this.droneBounce * 46 - this.droneBounceVelocity * 12) * elapsed
     this.droneBounce += this.droneBounceVelocity * elapsed
     this.barrel.y += this.droneBounce
-    if (aiming) this.barrel.set(position.x + this.facing.x * 0.9, position.y + height * 0.68,
-      position.z + this.facing.z * 0.9)
+    // Cartoon squash and stretch: the gunbot elongates as it springs and flattens as it lands.
+    const stretch = MathUtils.clamp(this.droneBounceVelocity * 0.09, -0.22, 0.22)
+    this.droneModel.scale.set(0.37 * (1 - stretch * 0.5), 0.37 * (1 + stretch), 0.37 * (1 - stretch * 0.5))
     this.aim.copy(direction)
     this.targetRotation.setFromUnitVectors(forward, this.aim)
     this.targetRotation.multiply(this.droneBank.setFromAxisAngle(forward,
       MathUtils.clamp(-this.localVelocity.x * 0.025 + orbitCos * 0.12, -0.24, 0.24)))
     if (!this.dronePlaced) {
-      this.drone.position.copy(this.barrel)
+      this.hipPosition.copy(this.barrel)
+      this.hipRotation.copy(this.targetRotation)
       this.dronePlaced = true
     } else {
-      const followRate = aiming ? 24 : 8.5
-      this.drone.position.x = MathUtils.damp(this.drone.position.x, this.barrel.x, followRate, elapsed)
-      this.drone.position.y = MathUtils.damp(this.drone.position.y, this.barrel.y, followRate, elapsed)
-      this.drone.position.z = MathUtils.damp(this.drone.position.z, this.barrel.z, followRate, elapsed)
+      this.hipPosition.x = MathUtils.damp(this.hipPosition.x, this.barrel.x, 8.5, elapsed)
+      this.hipPosition.y = MathUtils.damp(this.hipPosition.y, this.barrel.y, 8.5, elapsed)
+      this.hipPosition.z = MathUtils.damp(this.hipPosition.z, this.barrel.z, 8.5, elapsed)
     }
-    this.drone.quaternion.slerp(this.targetRotation, this.recoil > 0.05 ? 1 : 1 - Math.exp(-elapsed * 34))
-    this.droneModel.visible = !aiming
+    this.hipRotation.slerp(this.targetRotation, this.recoil > 0.05 ? 1 : 1 - Math.exp(-elapsed * 34))
+    this.drone.position.copy(this.hipPosition)
+    this.drone.quaternion.copy(this.hipRotation)
     this.droneModel.position.y = 0.16 + Math.sin(this.time * 4.1) * 0.028
     this.droneModel.position.z = 0.2 + this.recoil * 0.25
     this.recoil = MathUtils.damp(this.recoil, 0, 20, elapsed)
@@ -806,7 +907,7 @@ export class Runner {
         if (candidate !== action && (snap || candidate !== previous)) candidate.stop()
       }
       action.reset().setEffectiveWeight(1).play()
-      if (motion === 'crouch' || motion === 'slide') {
+      if (motion === 'crouch') {
         action.time = groundedPoseTime[motion]
         action.paused = true
       }
@@ -823,6 +924,7 @@ export class Runner {
     if (motion === 'run') action.setEffectiveTimeScale(this.strideRate)
     else if (motion === 'plunge') action.setEffectiveTimeScale(duration / 0.42)
     else if (motion === 'impact') action.setEffectiveTimeScale(duration / 0.23)
+    else if (motion === 'slideStart') action.setEffectiveTimeScale(duration / slideIntroSeconds)
     else if (motion === 'jump' || motion === 'land') action.setEffectiveTimeScale(duration / 0.22)
   }
 

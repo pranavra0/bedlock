@@ -2,9 +2,9 @@
 export const palette = {
   shadow: 0x3e4264,
   ink: 0x27313f,
-  concrete: 0xbcb6a0,
-  steel: 0x748d90,
-  roof: 0x879598,
+  concrete: 0xcbc4aa,
+  steel: 0x5f8f98,
+  roof: 0x7a98a2,
   trim: 0xd7d4c3,
   pavement: 0xa29d90,
   asphalt: 0x74777d,
@@ -12,16 +12,16 @@ export const palette = {
   roadPaint: 0xdfded2,
   bank: 0xa6a483,
   facade: 0x97998a,
-  hazard: 0x9b5b49,
+  hazard: 0xc4583c,
   lane: 0xd4c4a4,
   rim: 0xddecf2,
   sun: 0xffd3a1,
-  skyZenith: 0x334b88,
-  skyHorizon: 0x9bacc9,
-  skyWarm: 0xf5d6bd,
-  skyBelow: 0x839cae,
-  cloud: 0x667bb5,
-  cloudLight: 0xffe7be,
+  skyZenith: 0x1f63d8,
+  skyHorizon: 0x8fc4ec,
+  skyWarm: 0xffe2b8,
+  skyBelow: 0x7fb4d8,
+  cloud: 0x7f9fe0,
+  cloudLight: 0xfff2d6,
 } as const
 
 const azimuth = -40
@@ -34,7 +34,7 @@ export const style = {
     direction: [Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)] as const, threshold: 0.27 },
   shadow: { tint: 0.33, resolution: 2048, span: 154, bias: 0.0008 },
   rim: { threshold: 0.23, strength: 0.91 },
-  fog: { density: 0.0072, baseHeight: -4, falloff: 0.048, near: 28, max: 0.94, sunWarmth: 0.47, actorDensity: 0.0022 },
+  fog: { density: 0.0034, baseHeight: -4, falloff: 0.048, near: 55, max: 0.66, sunWarmth: 0.47, actorDensity: 0.0009 },
 } as const
 
 export const quality = {

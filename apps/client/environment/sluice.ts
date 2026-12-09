@@ -1,5 +1,5 @@
 import { sluiceFailures } from '../../../packages/content/maps/failures'
-import { Quaternion, Vector3, type Group, type Scene } from 'three'
+import { Quaternion, Vector3, type Scene } from 'three'
 import { sluiceIntakeSolids, sluiceSolids } from '../../../packages/content/maps/sluice'
 import { addStageSolid } from './architecture'
 import type { EnvironmentKit } from './kit'
@@ -53,16 +53,16 @@ function dressRunways(kit: EnvironmentKit) {
   }
 }
 
-export function buildSluice(kit: EnvironmentKit, gate: Group | undefined, tier: Quality) {
+export function buildSluice(kit: EnvironmentKit, dressed: boolean, tier: Quality) {
   for (const solid of sluiceSolids) {
     if (sluiceFailures.some(part => part.intact === solid)) continue
-    const appearance = !gate ? 'graybox' : sluiceIntakeSolids.has(solid) ? 'plain' : 'standard'
+    const appearance = !dressed ? 'graybox' : sluiceIntakeSolids.has(solid) ? 'plain' : 'standard'
     addStageSolid(kit, solid, appearance)
   }
-  if (!gate) return false
+  if (!dressed) return false
   dressTransfer(kit)
   dressRunways(kit)
-  buildSluiceSetting(kit, gate)
+  buildSluiceSetting(kit)
   buildPressureWorks(kit)
   plantSluice(kit, tier === 'low')
   return true

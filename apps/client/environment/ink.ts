@@ -43,7 +43,10 @@ export function makeEnvironmentInk(strokes: readonly InkStroke[]) {
         vec3 view = mix(start, end, position.x);
         vec4 clip = mix(a, b, position.x);
         float fade = 1.0 - smoothstep(30.0, 150.0, length(view));
-        float width = mix(.38, .96, fade) * mix(.77, 1.0, weight);
+        // Pen pressure: taper toward each end and drift along the stroke, seeded per stroke.
+        float seed = fract(sin(dot(strokeStart, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+        float pressure = mix(.55, 1.0, pow(sin(position.x * 3.14159), .5)) * (.86 + .28 * sin(position.x * 9.0 + seed * 6.283));
+        float width = mix(.38, .96, fade) * mix(.77, 1.0, weight) * pressure * 1.12;
         float extent = width + .8;
         clip.xy += across * position.y * extent * 2.0 / uViewport * clip.w;
         // Resolve depth ties along the source edge with a small view-space offset.

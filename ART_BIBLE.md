@@ -1,27 +1,61 @@
 # Art and environment
 
-Bedlock takes place in weathered industrial ruins. Use broad silhouettes, quiet backgrounds and readable high-speed combat. Phantom Dust is a reference for atmosphere and scale, not assets or layouts.
+Bedlock is industrial anime with the energy of old multiplayer frag montages. Influences are GunZ, Jet Set Radio, FLCL and Guilty Gear, with Mirror's Edge-like architectural clarity. Concrete spillways and steel gantries sit under a bright summer-in-Japan sky. Shopify's [BFCM skate game](https://shopify.engineering/bfcm-skate-game) is a reference for clean, performant browser stylization, not subject matter. Take influence from none of these directly; copy no assets, layouts or characters.
+
+The world is large, calm and legible. Players, pickups and combat cues are the loudest things on screen.
+
+## Color script
+
+- **Sky is the one big color moment.** Keep the bright, saturated blue and the illustrated clouds. Haze must not flatten it into overcast.
+- **World is restrained.** Concrete, slate, aged steel and oxide, with a few deliberate accents such as signage, paint bands and graffiti. Keep large surfaces close in value so the eye finds actors first.
+- **Actors and cues carry saturation.** Pilots, gunbots, weapons, chips, health, armor and ability effects each get a distinct hue. Hostile launches and danger read differently from voluntary flight.
+- Use the runtime palette in `apps/client/environment/palette.ts`. Add colors there, not inline.
+- Match phases may shift the sky: bright day for FFA, warmer light as the Titan showdown begins. Change light and sky, never gameplay readability.
 
 ## Rendering
 
-- Use two diffuse tones with a crisp boundary, cool shadows and a narrow directional rim on actors. Keep outlines restrained and contact shadows soft.
-- Separate foreground, middle distance and distant ruins with illustrated clouds and haze. Keep nearby enemies and landing surfaces readable.
-- Favor dusty concrete, slate, aged steel, oxide and pale sky colors. Reserve strong contrast and saturation for actors, pickups and combat cues. Use the runtime palette in `apps/client/environment/palette.ts`.
-- Use one shared procedural grain source for architecture. Let large stains, seams and fine aggregate read at different distances. Blend projection axes on sloped stone where the tier has room for it. Keep moving modules’ paint attached to the module.
-- Use simple pilot, gunbot and mech silhouettes, expressive animation and brief, legible attack effects. Preserve attack telegraphs and avoid obscuring opponents.
-- Keep the HUD compact; prioritize health, fuel, ammo, crosshair and phase information.
+- Crisp cel shading: two diffuse tones with a hard boundary, cool shadows and a narrow directional rim on actors.
+- Selective ink outlines. Heavier on actors and key silhouettes, lighter or absent on distant architecture. Contact and airborne shadows stay soft and establish position.
+- Separate foreground, middle distance and distant ruins with illustrated clouds, light haze and value steps. Haze fades distance but must never wash out nearby enemies or landing surfaces.
+- Keep post-processing light. Avoid muddy realism, neon cyberpunk and heavy bloom or blur.
+- Use one shared procedural grain source for architecture. Let large stains, seams and fine aggregate read at different distances. Blend projection axes on sloped stone where the tier has room. Keep moving modules' paint attached to the module.
+
+## Motion and effects
+
+Expressive effects driven by actual motion are the signature. The game should look fast even in a still frame.
+
+- Jet ribbons show speed and direction. Dashes get a brief directional accent.
+- Smoke, dust, steam and clouds react to movement: trails, shear, drifting columns after explosions. These are visual only and must not hide opponents or block sight lines.
+- Blade arcs match damaging reach. Parries have a distinct stance, a ring flash and a metallic bell.
+- Hitstop, ink flashes and cancel afterimages mark contact. Reserve strong effects for major exchanges. Simulation, networking and mouse aim never freeze.
+- The gunbot has personality. Docked, deployed, returning and unavailable states read through animation, sound and equipment cues rather than interface elements.
+- Ability effects communicate their physical behavior, reach and danger.
+
+## Characters
+
+- Individual pilots in utility streetwear with expressive poses, compact jet equipment, blades and companion robots. Avoid generic soldiers and heavy armor.
+- Silhouette is the identity. Cloth, ribbons and headgear exaggerate motion and set pilots apart at a distance.
+- Titan reads as a distinct, larger figure, not a scaled pilot.
+- Preserve attack telegraphs and keep opponents unobscured.
 
 ## Maps and assets
 
-- Build recognizable ruined infrastructure with plausible original functions and deliberate structural failures. Sluice centers on the transfer bridge, spillway, return chute and intake gantry.
-- Preserve open flight routes, ramps, multiple approaches to high ground and mech clearance. Decorative geometry must not snag movement or create invisible collision.
+- Distinctive spillways, gantries, ramps and towers with large readable shapes, restrained graffiti, signage and wear. Sluice centers on the transfer bridge, spillway, return chute and intake gantry.
+- Geometry communicates routes, launch angles and natural encounters. Preserve open flight routes, ramps, multiple approaches to high ground and Titan clearance. Decorative geometry must not snag movement or create invisible collision.
 - Author shared solids in `packages/content/maps/` using the existing architecture builders. Keep client paint, trim and fittings flush with collision geometry; instance repeated props.
 - Use licensed assets, record their sources and modifications in [ASSETS.md](ASSETS.md), and keep runtime assets in `public/`.
+
+## HUD
+
+- Ultra-minimal, retro-digital typography and graphics. Keep the health treatment close to the body.
+- Show health, fuel, armor, ammunition, selected weapon, chip count, crosshair, the equipped ability, gunbot availability and necessary ranking. Avoid large ability bars, charge meters and cooldown grids.
+- Weapons, abilities, chips, health and armor pickups must be visually distinguishable.
+- Airborne shadows and drop lines establish spatial position. Music and effects must not mask combat cues.
 
 ## Developer views
 
 - `?lookdev=character`: pilot camera, animation and lighting comparisons.
 - Development server: `?lookdev=ground&quality=medium`; other fixed views are `ramp`, `high`, `down`, `mech`. Add `&light=soft` or `&graybox` to compare lighting or collision geometry. `?graybox` alone enables playable graybox.
 - `?quality=medium` or `?quality=low`: lower render cost.
-- Development comparisons: add `&finish=classic` to isolate the previous material treatment and pressure-wheel batch, or `&aa=smaa` to try screen-space antialiasing. Match the camera and quality tier between captures.
-- Compare the same gameplay viewpoints before and after visual changes. Check ground and aerial routes, bot navigation, mech clearance, silhouettes and frame time.
+- Development comparisons: add `&finish=classic` to isolate the previous material treatment, or `&aa=smaa` to try screen-space antialiasing. Match the camera and quality tier between captures.
+- Compare the same gameplay viewpoints before and after visual changes. Check ground and aerial routes, bot navigation, Titan clearance, silhouettes and frame time.

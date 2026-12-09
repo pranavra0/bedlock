@@ -357,6 +357,12 @@ const fragmentShader = /* glsl */ `
     }
   #endif
 
+  /** Hard-edged threshold: painted patches have a crisp boundary, not a soft gradient. */
+  float crisp(float n, float t) {
+    float w = clamp(fwidth(n) * .8, .004, .05);
+    return smoothstep(t - w, t + w, n);
+  }
+
   float line(float p, float width) {
     float edge = abs(fract(p + 0.5) - 0.5);
     return 1.0 - smoothstep(width, width + fwidth(p), edge);
@@ -432,14 +438,15 @@ const fragmentShader = /* glsl */ `
         float fineRunoff = smoothstep(0.0, .35, close) * .26;
         if (fineRunoff > 0.0) runoff = mix(runoff, surfaceNoise(p * vec2(3.6, 0.25)), fineRunoff);
       #endif
-      float broad = smoothstep(.44, .66, blooms);
-      float recess = smoothstep(.51, .74, runoff) * (.17 + .83 * broad);
+      float broad = crisp(blooms, .52);
+      float inner = crisp(blooms, .64);
+      float recess = crisp(runoff, .64) * (.25 + .75 * broad);
       #if LAYERED == 1
         if (close > .02) {
           // Broad cast mottling sits behind smaller aggregate. Both fade before they turn into pursuit noise.
           float grains = stoneGrain(vSurfacePoint + vec3(3.0, 0.0, 11.0), weights, vec2(4.7, 3.4));
           float tooth = smoothstep(.53, .70, grains) - smoothstep(.24, .43, 1.0 - grains) * .26;
-          paint *= 1.0 + (tooth - .20) * close * (kind == 3 ? .17 : .10);
+          paint *= 1.0 + (tooth - .20) * close * (kind == 3 ? .08 : .05);
         }
       #endif
       if (kind == 3) {
@@ -448,16 +455,18 @@ const fragmentShader = /* glsl */ `
           float lift = line(p.y / 2.2, .002) * close;
           vec2 bolt = abs(fract((p + vec2(0.50, 0.13)) / vec2(2.4, 2.2) + .5) - .5);
           float tie = (1.0 - smoothstep(.012, .026, length(bolt))) * close;
-          paint *= 1.0 - (.24 * formwork + .14 * lift + .24 * tie);
-          paint = mix(paint, paint * vec3(.57, .69, .70), recess * .72);
+          paint *= 1.0 - (.34 * formwork + .20 * lift + .30 * tie);
+          paint = mix(paint, paint * vec3(.60, .72, .80), recess * .78);
+          // Cool painted patches sit in the lower tone, warm ones above: a two-tone hand-painted wash.
+          paint = mix(paint, paint * vec3(.86, .92, 1.0), inner * .55);
           float lineHeight = vWorld.y + blooms * .49 + 4.7;
           float tide = (1.0 - smoothstep(0.12, .56, abs(lineHeight))) * (0.16 + .26 * broad);
           paint *= 1.0 - tide;
         }
-        paint *= .90 + .16 * broad;
+        paint *= .86 + .14 * broad + .06 * inner;
       } else {
         float joint = line(p.y / 3.9, .0028) * close;
-        paint *= .93 + .10 * blooms - joint * .24;
+        paint *= .88 + .11 * broad + .05 * inner - joint * .32;
         paint = mix(paint, paint * vec3(.62, .52, .47), recess * (wall ? .57 : .26));
       }
     } else if (kind == 11) {

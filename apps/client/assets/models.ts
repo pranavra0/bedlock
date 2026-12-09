@@ -1,5 +1,6 @@
 import {
-  Box3, Group, LOD, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, SkinnedMesh, Vector3, type BufferGeometry,
+  Box3, Group, LOD, Matrix3, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, SkinnedMesh, Vector3,
+  type BufferGeometry,
 } from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
@@ -107,11 +108,65 @@ const weaponSize: Record<PilotWeapon, readonly [number, number]> = {
   sniper: [0.94, -Math.PI / 2], launcher: [0.68, Math.PI],
 }
 const weapons = new Map<PilotWeapon, Group>()
+export const weaponLength = (id: PilotWeapon) => weaponSize[id][0]
+
+/**
+ * Replaces every skinned mesh under root with a static mesh in its posed shape.
+ * Weapons are rigid props: measured and drawn as skins, their unskinned
+ * geometry and their posed geometry disagree, and the gun lands off its mount.
+ */
+function bakeSkins(root: Object3D) {
+  root.updateMatrixWorld(true)
+  const skins: SkinnedMesh[] = []
+  root.traverse(node => { if ((node as SkinnedMesh).isSkinnedMesh) skins.push(node as SkinnedMesh) })
+  const blend = new Matrix4()
+  const bone = new Matrix4()
+  const skin = new Matrix4()
+  const normalMatrix = new Matrix3()
+  const point = new Vector3()
+  for (const mesh of skins) {
+    const { skeleton, bindMatrix, bindMatrixInverse } = mesh
+    const geometry = mesh.geometry.clone()
+    const position = geometry.getAttribute('position')
+    const normal = geometry.getAttribute('normal')
+    const index = geometry.getAttribute('skinIndex')
+    const weight = geometry.getAttribute('skinWeight')
+    for (let vertex = 0; vertex < position.count; vertex++) {
+      blend.multiplyScalar(0)
+      for (let influence = 0; influence < 4; influence++) {
+        const w = weight.getComponent(vertex, influence)
+        if (!w) continue
+        const joint = index.getComponent(vertex, influence)
+        bone.multiplyMatrices(skeleton.bones[joint].matrixWorld, skeleton.boneInverses[joint])
+        for (let element = 0; element < 16; element++) blend.elements[element] += bone.elements[element] * w
+      }
+      skin.multiplyMatrices(bindMatrixInverse, blend).multiply(bindMatrix)
+      point.fromBufferAttribute(position, vertex).applyMatrix4(skin)
+      position.setXYZ(vertex, point.x, point.y, point.z)
+      if (normal) {
+        point.fromBufferAttribute(normal, vertex).applyMatrix3(normalMatrix.getNormalMatrix(skin)).normalize()
+        normal.setXYZ(vertex, point.x, point.y, point.z)
+      }
+    }
+    geometry.deleteAttribute('skinIndex')
+    geometry.deleteAttribute('skinWeight')
+    geometry.computeBoundingBox()
+    geometry.computeBoundingSphere()
+    const rigid = new Mesh(geometry, mesh.material)
+    rigid.name = mesh.name
+    rigid.position.copy(mesh.position)
+    rigid.quaternion.copy(mesh.quaternion)
+    rigid.scale.copy(mesh.scale)
+    mesh.parent!.add(rigid)
+    mesh.removeFromParent()
+  }
+}
 
 export function weaponModel(id: PilotWeapon) {
   let normalized = weapons.get(id)
   if (!normalized) {
-    const src = model(id === 'pistol' ? 'rifle' : id === 'sniper' ? 'precision' : id, id === 'shotgun')
+    const src = model(id === 'pistol' ? 'rifle' : id === 'sniper' ? 'precision' : id, true)
+    bakeSkins(src)
     if (id === 'launcher') src.getObjectByName('Turret_Cannon_Base')?.removeFromParent()
     const pivot = new Group()
     pivot.rotation.y = weaponSize[id][1]
@@ -126,7 +181,7 @@ export function weaponModel(id: PilotWeapon) {
     normalized.add(pivot)
     weapons.set(id, normalized)
   }
-  return id === 'shotgun' ? clone(normalized) : normalized.clone(true)
+  return normalized.clone(true)
 }
 
 export function fitModel(object: Object3D, height: number) {

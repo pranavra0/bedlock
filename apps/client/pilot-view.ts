@@ -1,5 +1,5 @@
 import type { ContactPose } from './impact-feedback'
-import type { Scene, Vector3 } from 'three'
+import type { Camera, Scene, Vector3 } from 'three'
 import { swordTuning } from '../../packages/content/weapons/pilot'
 import { directionOf } from '../../packages/shared/combat/aim'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
@@ -16,6 +16,8 @@ interface LocalPose {
   direction: Vec3
   aiming: boolean
   grounded?: boolean
+  /** The camera this frame was framed with, and how far the aim rig has blended to the sights. */
+  sights?: { camera: Camera; ads: number }
 }
 
 export class PilotView {
@@ -52,6 +54,7 @@ export class PilotView {
       locked ? Math.atan2(-locked.x, -locked.z) : local?.yaw ?? aim.yaw, locked ?? local?.direction ?? directionOf(aim.yaw, aim.pitch), elapsed, state.health > 0,
       !titan && state.drone && state.drone.phase !== 'docked' ? state.drone : undefined, windup, state.grounded ? position : groundAt(position), !titan && local?.aiming,
       (local || titan) ? groundAt : undefined, state.titan)
+    if (local?.sights && !titan) this.runner.holdInView(local.sights.camera, local.sights.ads)
   }
 
   attack(event: CombatEvent, role: PilotViewState['role']) {

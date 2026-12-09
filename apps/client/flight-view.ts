@@ -22,9 +22,11 @@ import {
 import { pilotWeapons } from '../../packages/content/weapons/pilot'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import type { ProjectileFlight } from '../../packages/shared/combat/projectiles'
+import type { Vec3 } from '../../packages/shared/movement/math'
 import type { BotReport, Loot, SupplyDelivery, SupplyState } from '../../packages/shared/match/ffa'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import { DropshipView, supplyCapsuleModel } from './dropship-view'
+import { cutoutMaterial, symbolShapes, weaponShapes } from './silhouettes'
 
 const ring = new RingGeometry(0.48, 0.51, 32)
 ring.rotateX(-Math.PI / 2)
@@ -35,9 +37,18 @@ const rocketShell = new MeshBasicMaterial({ color: 0xffdfb0 })
 // Bolts are thin hot tracers stretched along their flight.
 const boltShape = new CylinderGeometry(0.035, 0.035, 0.9, 5)
 const boltShell = new MeshBasicMaterial({ color: 0xbff4ff, toneMapped: false })
+/**
+ * Shots fly from the simulated muzzle, which is not where the gun is drawn.
+ * A projectile is drawn from the drawn muzzle at first sight and merges onto
+ * its simulated path over this distance, so every shot visibly leaves the gun.
+ */
+const muzzleMerge = 14
+
+/** Where an actor's gun is drawn, and the scale it is drawn at. */
+export type MuzzleOf = (actor: string) => { point: Vec3; scale: number } | undefined
 const rocketTrail = new MeshBasicMaterial({ color: 0xff8149, transparent: true, opacity: 0.64, depthWrite: false })
 const chip = new OctahedronGeometry(0.20)
-const equipmentShape = new BoxGeometry(0.36, 0.22, 0.36)
+const cutoutPlane = new PlaneGeometry(1, 1)
 const supplyShape = new BoxGeometry(0.24, 0.24, 0.24)
 const colors: Record<Loot['kind'], MeshBasicMaterial> = {
   chip: new MeshBasicMaterial({ color: 0x77cbe6 }),
@@ -48,11 +59,31 @@ const colors: Record<Loot['kind'], MeshBasicMaterial> = {
   ammo: new MeshBasicMaterial({ color: 0xe8c86a }),
   credits: new MeshBasicMaterial({ color: 0xf2b84b }),
 }
-const weaponTint = 0xddaa7e
+const cutouts = new Map<string, MeshBasicMaterial>()
+const cutout = (key: string, make: () => MeshBasicMaterial) => {
+  let material = cutouts.get(key)
+  if (!material) cutouts.set(key, material = make())
+  return material
+}
+
+/** Guns, health, armor and abilities stand on the ground as flat inked cutouts you can read from across the arena. */
+function lootCutout(pickup: Loot): { material: MeshBasicMaterial; width: number; height: number } | undefined {
+  if (pickup.kind === 'weapon') {
+    return { material: cutout(pickup.weapon, () => cutoutMaterial(weaponShapes[pickup.weapon], 2.5)), width: 1.5, height: 0.6 }
+  }
+  if (pickup.kind === 'ability') {
+    const { color } = pilotAbilities[pickup.ability]
+    return { material: cutout('ability:' + pickup.ability, () => cutoutMaterial(symbolShapes.ability, 1, '#' + color.toString(16).padStart(6, '0'))),
+      width: 0.72, height: 0.72 }
+  }
+  if (pickup.kind === 'health') return { material: cutout('health', () => cutoutMaterial(symbolShapes.health, 1, '#ff4f8b')), width: 0.62, height: 0.62 }
+  if (pickup.kind === 'armor') return { material: cutout('armor', () => cutoutMaterial(symbolShapes.armor, 0.9, '#3fe0ee')), width: 0.6, height: 0.66 }
+  return undefined
+}
 
 /** Weapons and abilities carry a floating name tag; the rest read by color and shape. */
 function lootTag(pickup: Loot) {
-  if (pickup.kind === 'weapon') return pickupTag(pilotWeapons[pickup.weapon].name, weaponTint, '▮')
+  if (pickup.kind === 'weapon') return pickupTag(pilotWeapons[pickup.weapon].name, 0x231d3d, '')
   if (pickup.kind === 'ability') {
     const { name, color, symbol } = pilotAbilities[pickup.ability]
     return pickupTag(name, color, symbol)
@@ -70,18 +101,22 @@ function pickupTag(name: string, color: number, symbol: string) {
   canvas.width = 384
   canvas.height = 88
   const ctx = canvas.getContext('2d')!
-  ctx.fillStyle = '#202529'
-  ctx.strokeStyle = '#' + color.toString(16)
+  ctx.fillStyle = '#231d3d'
+  ctx.beginPath()
+  ctx.roundRect(16, 17, 360, 66, 10)
+  ctx.fill()
+  ctx.fillStyle = '#fff4dc'
+  ctx.strokeStyle = '#231d3d'
   ctx.lineWidth = 6
   ctx.beginPath()
-  ctx.roundRect(8, 9, 368, 70, 16)
+  ctx.roundRect(8, 9, 360, 66, 10)
   ctx.fill()
   ctx.stroke()
-  ctx.fillStyle = ctx.strokeStyle
-  ctx.font = '700 41px system-ui'
+  ctx.fillStyle = '#231d3d'
+  ctx.font = '600 41px system-ui, sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText(symbol + '  ' + name, 192, 44, 345)
+  ctx.fillText((symbol ? symbol + '  ' : '') + name, 188, 43, 330)
   const map = new CanvasTexture(canvas)
   map.colorSpace = SRGBColorSpace
   const item = { jewel: new MeshBasicMaterial({ color }), label: new SpriteMaterial({ map, depthWrite: false }) }
@@ -94,6 +129,8 @@ export class FlightView {
   private readonly capsules = new Map<string, { root: Group; shell: Group; marker: Group; health: Mesh }>()
   private readonly ships = new Map<string, DropshipView>()
   private readonly projectiles: { root: Group; body: Mesh; exhaust: Mesh }[] = []
+  private readonly launches = new Map<string, { offset: Vector3; scale: number; from: number }>()
+  private readonly seen = new Set<string>()
   private readonly up = new Vector3(0, 1, 0)
   private readonly direction = new Vector3()
   private readonly route = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0xe5c58b }))
@@ -141,7 +178,7 @@ export class FlightView {
   }
 
   update(pickups: readonly Loot[], supplies: readonly SupplyState[], actors: readonly PilotViewState[],
-    now: number, elapsed: number, camera: Scene['quaternion']) {
+    now: number, elapsed: number, camera: Scene['quaternion'], muzzleOf?: MuzzleOf) {
     const visiblePickups = new Set(pickups.map(pickup => pickup.id))
     for (const [id, item] of this.loot) {
       if (visiblePickups.has(id)) continue
@@ -155,7 +192,9 @@ export class FlightView {
         const labelMaterial = lootTag(pickup)
         const material = labelMaterial?.jewel ?? colors[pickup.kind]
         const base = new Mesh(ring, material)
-        const display = new Mesh(labelMaterial ? equipmentShape : pickup.kind === 'chip' ? chip : supplyShape, material)
+        const flat = lootCutout(pickup)
+        const display = new Mesh(flat ? cutoutPlane : pickup.kind === 'chip' ? chip : supplyShape, flat?.material ?? material)
+        if (flat) display.scale.set(flat.width, flat.height, 1)
         const pivot = new Group()
         pivot.add(display)
         root.add(base, pivot)
@@ -172,7 +211,8 @@ export class FlightView {
       item.root.position.copy(pickup.position)
       item.root.position.y -= 0.088
       item.model.position.y = 0.48 + Math.sin(now * 0.003 + pickup.id) * 0.065
-      item.model.rotation.y = now * 0.0015
+      // Sway instead of spinning, so a flat cutout is never edge-on.
+      item.model.rotation.y = Math.sin(now * 0.0016 + pickup.id) * 0.9
     }
     for (const [id, item] of this.capsules) {
       if (supplies.some(supply => supply.id === id)) continue
@@ -210,7 +250,7 @@ export class FlightView {
     }
 
     let count = 0
-    const draw = (projectile: ProjectileFlight) => {
+    const draw = (projectile: ProjectileFlight, actor: string) => {
       let item = this.projectiles[count]
       if (!item) {
         const root = new Group()
@@ -229,13 +269,26 @@ export class FlightView {
       body.material = bolt ? boltShell : rocketShell
       exhaust.visible = !bolt
       root.visible = true
-      root.position.copy(projectile.position)
+      this.seen.add(projectile.id)
+      let launch = this.launches.get(projectile.id)
+      if (!launch) {
+        const muzzle = muzzleOf?.(actor)
+        launch = { offset: new Vector3(), scale: muzzle?.scale ?? 1, from: projectile.distance }
+        // A remote shot first seen far down its path has nothing left to merge.
+        if (muzzle && projectile.distance < muzzleMerge) launch.offset.copy(muzzle.point).sub(projectile.position)
+        this.launches.set(projectile.id, launch)
+      }
+      const merged = MathUtils.smoothstep(projectile.distance - launch.from, 0, muzzleMerge)
+      root.position.copy(projectile.position).addScaledVector(launch.offset, 1 - merged)
+      root.scale.setScalar(MathUtils.lerp(launch.scale, 1, merged))
       root.quaternion.setFromUnitVectors(this.up, this.direction.copy(projectile.direction))
       count++
     }
+    this.seen.clear()
     for (const actor of actors) {
-      for (const rocket of actor.rockets) draw(rocket)
+      for (const rocket of actor.rockets) draw(rocket, actor.id)
     }
+    for (const id of this.launches.keys()) if (!this.seen.has(id)) this.launches.delete(id)
     for (let index = count; index < this.projectiles.length; index++) this.projectiles[index].root.visible = false
   }
 }

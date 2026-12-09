@@ -265,16 +265,17 @@ export class CombatView {
     if (this.training) for (const target of this.targets) target.holdContact(id, duration, pose, position)
   }
 
-  event(event: CombatEvent, phase?: EventPhase, shotOrigin?: Vec3) {
+  /** A shot drawn from a visible gun starts at its muzzle, which draws its own flash. */
+  event(event: CombatEvent, phase?: EventPhase, shotOrigin?: { point: Vec3; scale: number }) {
     if (this.training) for (const target of this.targets) target.event(event)
     switch (event.type) {
       case 'shot': {
         const own = event.source === 'player'
-        const from = shotOrigin ?? event.from
-        if (phase !== 'predicted') {
-          this.pulse().line(from, event.to, own ? 0xffe5ad : 0xff9f66, own ? 0.023 : 0.045, own ? 0.082 : 0.19)
-        }
-        if (phase !== 'confirmed') this.pulse().flash(from, 0xffc373, own ? 0.115 : 0.15, 0.074)
+        // Bolts carry the shot itself. Only a shot with no drawn gun gets a
+        // streak and flash here; a drawn gun shows its own flash.
+        if (shotOrigin) break
+        if (phase !== 'predicted') this.pulse().line(event.from, event.to, own ? 0xffe5ad : 0xff9f66, own ? 0.023 : 0.045, own ? 0.082 : 0.19)
+        if (phase !== 'confirmed') this.pulse().flash(event.from, 0xffc373, own ? 0.115 : 0.15, 0.074)
         break
       }
       case 'melee':

@@ -24,6 +24,7 @@ export const pilotMovement = {
   wallNormalY: 0.25,
   wallRepeatDot: 1.01,
   wallPush: 10,
+  wallKickCue: 0.25,
   wallJumpHeight: 7,
   mantleMinHeight: 0.45,
   mantleMaxHeight: 2.05,

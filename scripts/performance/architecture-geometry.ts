@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Group, Mesh } from 'three'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { EnvironmentKit } from '../../apps/client/environment/kit'
 import { EnvironmentMaterials } from '../../apps/client/environment/materials'
 import { buildSluice } from '../../apps/client/environment/sluice'
@@ -18,15 +17,13 @@ const directory = await mkdtemp(fileURLToPath(new URL('.architecture-reference-'
 
 // The fixture bakes mesh attributes and never samples image data.
 Object.assign(globalThis, { self: globalThis, createImageBitmap: async () => ({ width: 1, height: 1, close() {} }) })
-const bytes = await readFile(new URL('../../public/environment/sluice-lock.glb', import.meta.url))
-const { scene: gate } = await new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), '')
 const materials = new EnvironmentMaterials(false, 'medium', true)
 
 function build(Kit: typeof EnvironmentKit) {
   const root = new Group()
   const start = performance.now()
   const kit = new Kit(root, materials)
-  buildSluice(kit, gate, 'medium')
+  buildSluice(kit, true, 'medium')
   const assembled = performance.now()
   kit.build({ bakeShadow: false, drawInk: false })
   return {

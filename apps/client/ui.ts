@@ -16,6 +16,7 @@ import type { DeathStoreState } from './connection'
 import { dot, flat, length, minus, plus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import type { OperatorState, ShopFailure, ShopItem, ShopReply } from '../../packages/shared/match/protocol'
 import { pilotName, pilots } from './pilots'
+import { clipPath, symbolShapes, weaponShapes } from './silhouettes'
 import { confirmationKind, impactFeedback, type ConfirmationKind } from './impact-feedback'
 
 export function element<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -24,6 +25,16 @@ export function element<T extends HTMLElement = HTMLElement>(id: string): T {
 export const text = (node: HTMLElement, value: string) => {
   if (node.textContent !== value) node.textContent = value
 }
+/** Sets text and gives the numeral a springy pop when it changes. */
+const bounce = (node: HTMLElement, value: string, strength = 1.28) => {
+  if (node.textContent === value) return
+  node.textContent = value
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  node.animate([{ scale: String(strength), rotate: '-4deg' }, { scale: '0.94', offset: 0.5 }, { scale: '1', rotate: '0deg' }],
+    { duration: 240, easing: 'ease-out' })
+}
+
+const streakCallouts: Record<number, string> = { 2: 'DOUBLE', 3: 'TRIPLE', 4: 'RAMPAGE', 5: 'UNSTOPPABLE', 6: 'LEGENDARY' }
 
 export class Hud {
   private readonly reticle = element('reticle')
@@ -33,12 +44,10 @@ export class Hud {
   private readonly cues = element('combat-cues')
   private readonly warning = element('pilot-warning')
   private readonly fuel = element('fuel')
-  private readonly fuelLabel = element('fuel-label')
   private readonly fuelMeter = element<HTMLMeterElement>('fuel-fill')
   private readonly playerHud = element('player-hud')
   private readonly health = element('health-fill')
   private readonly healthCurrent = element('health-current')
-  private readonly healthMax = element('health-max')
   private readonly ammo = element('ammo')
   private readonly state = element('weapon-state')
   private readonly reload = element('reload-progress')
@@ -52,7 +61,7 @@ export class Hud {
   private readonly pickup = element('ability-pickup')
   private readonly droneCard = element('drone-card')
   private readonly weaponCards = [...document.querySelectorAll<HTMLElement>('.weapon-card')].map(card => ({
-    card, name: card.querySelector('strong')!, ammo: card.querySelector('span')!, key: card.querySelector('small')!,
+    card, name: card.querySelector('strong')!, key: card.querySelector('kbd')!,
   }))
   private readonly rows = element<HTMLTableElement>('match-score').tBodies[0]
   private noticeUntil = 0
@@ -63,6 +72,7 @@ export class Hud {
   private hitKind: ConfirmationKind = 'hit'
   private hitAnimation?: Animation
   private mech = false
+  private streak = 0
   private readonly revealPoint = new Vector3()
   private active = false
   private frameSampleAt = 0
@@ -134,19 +144,17 @@ export class Hud {
     if (nearby.kind === 'weapon') {
       const carried = slots.some(slot => slot.weapon === nearby.weapon)
       const full = slots.length >= weaponSlots
-      text(this.pickup, pilotWeapons[nearby.weapon].name + (carried ? ' · ammo' : full ? ' · G to drop yours and swap' : ''))
+      text(this.pickup, pilotWeapons[nearby.weapon].name + (carried ? ' +ammo' : full ? ' · G swap' : ''))
     } else if (nearby.kind === 'ability') {
       const ability = pilotAbilities[nearby.ability]
-      const equipped = arena.abilities.equipped
       const docked = droneOf(arena)?.phase === 'docked'
-      text(this.pickup, ability.symbol + ' ' + ability.name + (equipped ? ' · replaces ' + pilotAbilities[equipped].name : '')
-        + (docked ? '' : ' · dock the gunbot to take it'))
+      text(this.pickup, ability.name + (docked ? '' : ' · recall gunbot'))
     }
   }
 
   setArena(arena: Pilot, match: boolean) {
     this.arena = arena
-    this.noticeUntil = this.hitUntil = this.hurtUntil = this.hitTime = this.hitTotal = 0
+    this.noticeUntil = this.hitUntil = this.hurtUntil = this.hitTime = this.hitTotal = this.streak = 0
     this.hitAnimation?.cancel()
     element('range-score').hidden = match
     element('match-score').hidden = !match
@@ -176,10 +184,10 @@ export class Hud {
     }
   }
 
-  match(state: FfaState, players: readonly OperatorState[], credits: number) {
+  match(state: FfaState, players: readonly OperatorState[]) {
     const remaining = Math.ceil(state.remaining)
     text(element('pilot-time'), `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`)
-    text(element('pilot-phase'), state.status === 'boss' ? 'Titan battle' : state.status === 'transition' ? 'Titan selection' : 'Free-for-all')
+    text(element('pilot-phase'), state.status === 'boss' ? 'Titan' : state.status === 'transition' ? 'Titan next' : '')
     const index = state.ranking.findIndex(player => player.id === this.arena.id)
     const rank = state.ranking[index]
     const selection = element('selection')
@@ -189,10 +197,10 @@ export class Hud {
     text(element('selection-name'), candidate ? `${candidate} ${candidate === 'You' ? 'become' : 'becomes'} the Titan` : '')
     if (!rank) return
     const armor = players.find(player => player.id === this.arena.id)?.armor ?? 0
-    text(element('pilot-rank'), `${index + 1} / ${state.ranking.length} · ${rank.chips} chips · ${credits} cr`)
-    text(element('pilot-bounty'), rank.bounty ? `Streak ${rank.streak} · bounty ${rank.bounty} cr` : '')
-    text(element('armor-count'), String(Math.ceil(armor)))
-    text(element('armor-cap'), ' / ' + ffaRules.armor.cap)
+    text(element('pilot-rank'), `${index + 1} / ${state.ranking.length} · ${rank.chips}`)
+    if (rank.streak > this.streak && rank.streak >= 2) this.showNotice(streakCallouts[Math.min(rank.streak, 6)] + ' ×' + rank.streak, performance.now())
+    this.streak = rank.streak
+    element('armor-count').hidden = armor <= 0
     element('armor-fill').style.scale = armor / ffaRules.armor.cap + ' 1'
   }
 
@@ -231,6 +239,8 @@ export class Hud {
   showNotice(value: string, now: number) {
     text(this.notice, value)
     this.noticeUntil = now + 1100
+    this.notice.getAnimations().forEach(animation => animation.cancel())
+    this.notice.animate([{ scale: '1.9', opacity: 0 }, { scale: '0.92', opacity: 1, offset: 0.35 }, { scale: '1' }], { duration: 300, easing: 'ease-out' })
   }
 
   animate(now: number, fov: number, height: number, ads: boolean, weapon: string) {
@@ -264,15 +274,14 @@ export class Hud {
     this.fuelMeter.value = rocket.fuel
     this.fuel.classList.toggle('low', lowFuel)
     this.fuel.classList.toggle('boosting', rocket.boosting)
-    text(this.fuelLabel, (lowFuel ? 'Low fuel' : 'Fuel') + ' ' + Math.ceil(rocket.fuel) + '/' + m.tuning.rocket.capacity)
+    this.fuel.classList.toggle('spent', rocket.fuel < m.tuning.rocket.capacity)
     text(element('pilot-weapon'), docked ? weapon.name : 'Gunbot ' + drone?.phase)
     text(element('ammo-capacity'), slot ? ' / ' + (unlimitedReserve(slot.weapon) ? '∞' : slot.reserve) : '')
     this.health.style.scale = health + ' 1'
     this.playerHud.classList.toggle('critical', health <= 0.25)
-    text(this.healthCurrent, String(Math.ceil(a.vitals.value)))
-    text(this.healthMax, ' / ' + a.vitals.max)
+    bounce(this.healthCurrent, String(Math.ceil(a.vitals.value)))
     const slideFire = hasSlideAmmo(a)
-    text(this.ammo, slot ? slideFire ? '∞' : String(slot.ammo).padStart(2, '0') : '')
+    bounce(this.ammo, slot ? slideFire ? '∞' : String(slot.ammo).padStart(2, '0') : '', 1.14)
     this.ammo.classList.toggle('low', Boolean(slot && !slideFire && slot.ammo <= Math.ceil(weapon.magazine / 4)))
     const parry = a.defense.guard.readyAt - a.world.tick
     text(this.warning, '')
@@ -288,26 +297,21 @@ export class Hud {
     this.reload.style.scale = (reboot ? 1 - reboot / droneTuning.reboot : 1 - reloading / weapon.reload) + ' 1'
     text(element('stats-kills'), String(a.life.kills))
     text(element('stats-deaths'), String(a.life.deaths))
-    for (const [index, { card, name, ammo, key }] of this.weaponCards.entries()) {
+    for (const [index, { card, name, key }] of this.weaponCards.entries()) {
       const held = arsenal.slots[index]
       card.hidden = !held
       if (!held) continue
-      const unlimited = unlimitedReserve(held.weapon)
-      card.dataset.weapon = held.weapon
       card.classList.toggle('selected', index === arsenal.selected)
-      card.classList.toggle('reloading', held.reloadAt > 0)
-      card.classList.toggle('empty', held.ammo === 0 && held.reserve === 0 && !unlimited)
+      card.classList.toggle('empty', held.ammo === 0 && held.reserve === 0 && !unlimitedReserve(held.weapon))
       text(name, pilotWeapons[held.weapon].name)
-      text(ammo, held.ammo + ' / ' + (unlimited ? '∞' : held.reserve))
       text(key, String(index + 1))
     }
     const equipped = a.abilities.equipped
     const ability = equipped && pilotAbilities[equipped]
+    this.droneCard.hidden = !ability
     this.droneCard.classList.toggle('away', Boolean(drone && !docked))
     this.droneCard.style.setProperty('--ability-color', ability ? '#' + ability.color.toString(16).padStart(6, '0') : '')
-    text(element('drone-ability'), ability ? ability.symbol + ' ' + ability.name : 'No ability')
-    text(element('drone-status'), docked ? 'Docked' : drone?.phase === 'rebooting' ? 'Rebooting' : 'Away')
-    text(element('drone-form'), ability ? ability.description : 'Pick one up or buy one')
+    text(element('drone-ability'), ability ? ability.name : 'No ability')
     text(element('drone-action'), !ability ? 'No ability' : docked ? 'Deploy'
       : drone?.phase === 'rebooting' ? 'Rebooting' : drone?.phase === 'recalling' ? 'Returning' : 'Recall')
 
@@ -363,12 +367,13 @@ export class DeathShop {
       button.innerHTML = '<strong></strong><small></small><span class="shop-price"></span>'
       if (item.kind === 'weapon') {
         const { magazine, reserve } = pilotWeapons[item.weapon]
-        button.dataset.weapon = item.weapon
-        button.style.setProperty('--card-accent', 'var(--accent)')
+        button.style.setProperty('--shape', clipPath(weaponShapes[item.weapon]))
         text(button.querySelector('small')!, `Weapon · ${magazine} rounds + ${reserve} spare magazines`)
       } else {
         const { color, symbol, description } = pilotAbilities[item.ability]
         button.style.setProperty('--card-accent', '#' + color.toString(16).padStart(6, '0'))
+        button.style.setProperty('--shape', clipPath(symbolShapes.ability))
+        button.style.setProperty('--shape-w', '1.68rem')
         text(button.querySelector('small')!, symbol + ' Gunbot ability · ' + description)
       }
       text(button.querySelector('strong')!, itemName(item))

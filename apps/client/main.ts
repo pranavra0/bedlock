@@ -42,7 +42,6 @@ import { ExplosionView } from './explosion-view'
 import { buildSluice, addSluiceModules } from './environment/sluice'
 import { reviewView } from './environment/lookdev'
 import { makeStage } from './environment/stage'
-import { loadSpillgate } from './environment/spillway'
 import { FlightView } from './flight-view'
 import { Input, meleeCode } from './input'
 import { pilotName } from './pilots'
@@ -78,8 +77,8 @@ async function start() {
   let captureNow = 0
   const review = import.meta.env.DEV ? reviewView(search.get('lookdev')) : undefined
   const graybox = import.meta.env.DEV && search.has('graybox')
-  const [, , gate, dodgeball] = await Promise.all([RAPIER.init(), loadModels(), graybox ? undefined : loadSpillgate(), loadDodgeball()])
-  const stage = makeStage(canvas, (kit, tier) => buildSluice(kit, gate, tier), [0, 0, 0])
+  const [, , dodgeball] = await Promise.all([RAPIER.init(), loadModels(), loadDodgeball()])
+  const stage = makeStage(canvas, (kit, tier) => buildSluice(kit, !graybox, tier), [0, 0, 0])
   const ragdollWorld = new RagdollWorld(createSluiceStage, sluiceFailures)
   const { scene, renderer } = stage
   const benchmark = benchmarkBuild ? new BrowserBenchmark(renderer, scene, MatchConnection) : undefined
@@ -395,7 +394,7 @@ async function start() {
     if (own && sourceIsSelf && (phase !== 'confirmed' || event.type === 'melee')) ownView.attack(event, arena.role)
     if (own && event.type === 'dash') {
       ownView.attack(event, arena.role)
-      if (input.locked && !spectating && !reducedMotion.matches) camera.dash()
+      if (input.locked && !spectating && !reducedMotion.matches) { camera.dash() }
     }
     if (own && event.type === 'hurt') ownView.hurt(0.035, 0.65)
     if (event.type === 'parry') {
@@ -578,7 +577,7 @@ async function start() {
       field.deliveries([], 0, 0, 0)
     }
     hud.score(state.ranking, snapshot.operators, arena.id, state.result?.damage)
-    hud.match(state, snapshot.operators, snapshot.credits)
+    hud.match(state, snapshot.operators)
     if (debug.checked && state.bots) botTable(state.bots)
     deathKiller = arena.life.killer === 'fall' ? 'Fall' : arena.life.killer === arena.id ? 'Self damage'
       : arena.life.killer ? playerLabel(arena.life.killer) ?? 'Opponent' : undefined
@@ -810,7 +809,6 @@ async function start() {
       text(button, label)
       text(element(hint), action === 'dashCode' ? dashHint : label)
       if (action === 'parryCode' && code) hud.parryKey = label
-      if (action === 'dashCode') text(element('dash-hud-key'), dashHint)
     }
     update(input[action])
     button.onclick = () => {
@@ -961,6 +959,7 @@ async function start() {
     const viewTick = connection?.presentationTick ?? arena.world.tick
     ownView.update(local, arena.world.tick, viewElapsed, groundAt, {
       yaw: input.yaw, direction: aim, aiming: input.aiming, grounded: review?.grounded,
+      sights: spectating || review || shot?.eye ? undefined : { camera: camera.view, ads: arena.look.aimRig.ads },
     })
     const ragdollPosition = ownView.ragdollPosition
     if (ragdollPosition && !spectating && !review && !shot?.eye) camera.spectate(local, arena, elapsed, ragdollPosition)
@@ -975,14 +974,15 @@ async function start() {
       }
     })
     opponents.update(remote, viewTick, camera.view.quaternion, viewElapsed, groundAt)
-    wakes.update([local, ...remote], arena.id)
+    wakes.update([local, ...remote], arena.id, camera.view.position)
     abilityView.update(arena, local, remote, elapsed, viewTick)
     effects.update(elapsed, camera.view.quaternion, blend)
     explosions.update(elapsed, camera.view)
     const fieldState = connection?.ffa
     field.deliveries(fieldState?.deliveries ?? [], now,
       review || connection?.isSolo && !simulate ? 0 : elapsed * (connection?.speed ?? 1), elapsed)
-    field.update(fieldState?.pickups ?? [], fieldState?.supplies ?? [], [local, ...remote], now, elapsed, camera.view.quaternion)
+    field.update(fieldState?.pickups ?? [], fieldState?.supplies ?? [], [local, ...remote], now, elapsed, camera.view.quaternion,
+      id => id === arena.id ? ownView.shotOrigin(new Vector3()) : opponents.shotOrigin(id, new Vector3()))
     const debugVisible = Boolean(connection?.isSolo && debug.checked && input.locked)
     element('bot-debug').hidden = !debugVisible
     field.routes(debugVisible && showRoutes ? state?.bots : undefined)

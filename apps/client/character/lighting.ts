@@ -126,18 +126,23 @@ export const characterLightingGLSL = /* glsl */ `
 
 export function pilotOutline(finish: CharacterFinish, source: MeshStandardMaterial) {
   if (source.alphaTest || source.transparent || (finish !== 'hair' && finish !== 'armor' && finish !== 'suit')) return
-  const color = finish === 'hair' ? 0x30222d : finish === 'armor' ? 0x232f3c : 0x192732
-  return actorOutline(color, 1.32, 9, 29, outlineStrength)
+  return actorOutline(inkFrom(source.color), 1.32, 9, 29, outlineStrength)
 }
 
 export function companionOutline(source: MeshStandardMaterial) {
   if (source.alphaTest || source.transparent || source.name === 'Eye' || source.name === 'Black') return
-  return actorOutline(0x232c3e, .87, 8, 25)
+  return actorOutline(inkFrom(source.color), .87, 8, 25)
+}
+
+/** Ink is the surface's own colour pushed deep and toward violet, so lines read as drawn in a darker shade of the fill. */
+const inkViolet = new Color(0x1b1535)
+function inkFrom(fill: Color) {
+  return fill.clone().multiplyScalar(0.3).lerp(inkViolet, 0.45)
 }
 
 export type ActorOutline = { material: MeshBasicMaterial; range: number }
 
-function actorOutline(color: number, width: number, near: number, far: number, strength = { value: 1 }): ActorOutline {
+function actorOutline(color: Color, width: number, near: number, far: number, strength = { value: 1 }): ActorOutline {
   const outline = new MeshBasicMaterial({ color, name: 'Actor outline', side: BackSide, toneMapped: false, fog: false })
   outline.onBeforeCompile = shader => {
     shader.uniforms.uOutlineStrength = strength
@@ -152,7 +157,12 @@ function actorOutline(color: number, width: number, near: number, far: number, s
         vec2 direction = normal.xy + normal.z * mvPosition.xy / depth;
         vec2 extrusion = direction / max(length(direction), .55);
         float distanceToEye = length(mvPosition.xyz);
-        float width = uOutlineWidth.x * uOutlineStrength * (1.0 - smoothstep(uOutlineWidth.y, uOutlineWidth.z, distanceToEye));
+        // Hand-inked weight: heavier on the silhouette-facing rim, lighter where the surface turns toward the eye, with a slow wobble.
+        float facing = clamp(abs(normal.z), 0.0, 1.0);
+        vec3 wobbleAt = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        float wobble = .82 + .36 * sin(wobbleAt.x * 7.3 + wobbleAt.y * 5.1 + wobbleAt.z * 6.2);
+        float width = uOutlineWidth.x * uOutlineStrength * mix(1.25, .7, facing) * wobble
+          * (1.0 - smoothstep(uOutlineWidth.y, uOutlineWidth.z, distanceToEye));
         gl_Position.xy -= extrusion * width * 2.0 * gl_Position.w / uOutlineViewport;
       `)
     shader.fragmentShader = 'uniform float uOutlineStrength;\n' + shader.fragmentShader

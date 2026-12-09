@@ -1,10 +1,10 @@
 import './lookdev.css'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { Color, Scene, Vector3 } from 'three'
+import { BoxGeometry, Color, Mesh, MeshBasicMaterial, Scene, Vector3 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { swordTuning } from '../../../packages/content/weapons/pilot'
 import { pilotMovement } from '../../../packages/shared/movement/pilot'
-import { vec } from '../../../packages/shared/movement/math'
+import { vec, type Vec3 } from '../../../packages/shared/movement/math'
 import { loadModels } from '../assets/models'
 import { RagdollWorld } from './ragdoll-world'
 import { FollowCamera } from '../camera'
@@ -17,7 +17,8 @@ const cameraViews = {
   'three-quarter': [-1.94, 1.18, -3.12], gameplay: [0.66, 1.68, 3.45],
 } as const
 
-interface PreviewMotion { label: string; air?: boolean; velocity?: number[]; thrust?: number[]; replay?: number }
+/** `wall` is the flat direction from the pilot to the wall face. `kick` previews the push-off from it. */
+interface PreviewMotion { label: string; air?: boolean; velocity?: number[]; thrust?: number[]; replay?: number; wall?: [number, number]; kick?: boolean }
 
 const motions = {
   idle: { label: 'Idle' }, run: { label: 'Run', velocity: [0, 0, -6] },
@@ -35,6 +36,12 @@ const motions = {
   plunge: { label: 'Sword dive', air: true, velocity: [0, -12, -6], replay: 1.25 },
   impact: { label: 'Hit reaction', replay: 1.1 },
   death: { label: 'Knockout', replay: 2.3 },
+  wallRight: { label: 'Wall cling (right)', air: true, velocity: [0, -3, 0], wall: [1, 0] },
+  wallLeft: { label: 'Wall cling (left)', air: true, velocity: [0, -3, 0], wall: [-1, 0] },
+  wallAhead: { label: 'Wall cling (ahead)', air: true, velocity: [0, -3, 0], wall: [0, -1] },
+  wallDiagonal: { label: 'Wall cling (ahead right)', air: true, velocity: [0, -3, 0], wall: [0.7, -0.7] },
+  wallRun: { label: 'Wall approach', air: true, velocity: [4, -1, -6], wall: [1, 0] },
+  wallKick: { label: 'Wall jump', air: true, velocity: [-6, 7, 0], wall: [1, 0], kick: true, replay: 1.1 },
 } satisfies Record<string, PreviewMotion>
 
 const controlsSpec = [
@@ -100,7 +107,12 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
   const position = new Vector3()
   const facing = new Vector3(0, 0, -1)
   const origin = new Vector3()
-  const pose = { height: pilotMovement.standingHeight, velocity, grounded: true, boost, plunging: false }
+  const pose: { height: number; velocity: Vector3; grounded: boolean; boost: Vector3; plunging: boolean
+    wall?: { normal: Vec3; gap: number }; wallKick?: Vec3 } = { height: pilotMovement.standingHeight, velocity, grounded: true, boost, plunging: false }
+  const gap = 0.05
+  const wallMesh = new Mesh(new BoxGeometry(0.2, 6, 6), new MeshBasicMaterial({ color: 0xc9d3dc }))
+  wallMesh.visible = false
+  scene.add(wallMesh)
 
   function step(elapsed: number) {
     ragdollWorld.step(elapsed)
@@ -111,6 +123,16 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
       velocity.fromArray(animation.velocity ?? [0, 0, 0])
       boost.fromArray(animation.thrust ?? [0, 0, 0])
       position.set(0, animation.air ? 0.15 : 0, 0)
+      wallMesh.visible = Boolean(animation.wall)
+      pose.wall = pose.wallKick = undefined
+      if (animation.wall) {
+        const [x, z] = animation.wall
+        const normal = vec(-x, 0, -z)
+        if (animation.kick) pose.wallKick = normal
+        else pose.wall = { normal, gap }
+        wallMesh.position.set(x * (pilotMovement.radius + gap + 0.1), 3, z * (pilotMovement.radius + gap + 0.1))
+        wallMesh.rotation.y = -Math.atan2(z, x)
+      }
       if (motion === 'jump' || motion === 'land') {
         runner.update(origin, { ...pose, grounded: !pose.grounded }, 0, facing, 0, true, undefined)
       }

@@ -126,22 +126,6 @@ class PlantGeometry {
     this.triangle(center, tip, right, lit, color, color)
   }
 
-  vine(x: number, y: number, z: number, length: number, bend: number) {
-    const top = new Vector3(x, y, z)
-    const steps = Math.ceil(length * 2)
-    let last = top
-    for (let i = 1; i <= steps; i++) {
-      const t = i / steps
-      const sway = Math.sin(t * 8 + bend) * (.15 + t * .45) + t * bend
-      const branch = new Vector3(x + sway, y - t * length, z + Math.sin(t * 13) * .21 + t * .12)
-      this.twig(last, branch, .055 * (1 - .8 * t), .05 * (1 - .8 * t))
-      const size = (.46 + .51 * this.random()) * (1 - .55 * t)
-      this.leaf(branch, .28 + this.random() * .53, size, size * .4, -.36, -.69, olive)
-      this.leaf(branch, Math.PI - this.random() * .54, size * .83, size * .31, -.24, -.75, sage)
-      last = branch
-    }
-  }
-
   reeds(x: number, y: number, z: number, spread: number, height: number, count: number) {
     for (let i = 0; i < count; i++) {
       const offset = Math.sqrt(this.random()) * spread
@@ -186,7 +170,6 @@ export function plantSluice(kit: EnvironmentKit, lowDetail: boolean) {
     [-35, -.62, -63.7, 5.5, .5], [-20, -.48, -62.4, 7.6, 3.9], [-14, -.64, -63.1, 5.9, 5],
     [52, -.48, -62.8, 7.6, 1.1], [59, -.38, -62.2, 5.8, 2.4], [66.1, -.55, 29.6, 8.2, 2.1],
     [66.3, -.64, 24.7, 5.5, 2.2], [-29, -.66, 65.9, 8.8, 2.8], [3, -.72, 62.6, 6.9, 3.9],
-    [-37, -4.6, -87, 8.4, 1.9], [29, -4.6, -86, 9.4, 1.6], [48, -4.0, -86, 7.2, 1],
   ]) shore(x, z).tree(x, y, z, size, angle)
   for (const [x, y, z, size, angle] of [
     [-65, -.62, 30, 1.54, 2.2], [-65.6, -.7, 30.6, 1.1, 1], [-65.1, -.67, 26, 1.25, -.6],
@@ -201,14 +184,6 @@ export function plantSluice(kit: EnvironmentKit, lowDetail: boolean) {
     shore(x, z).broadleaves(x, y, z, size, angle, 8)
     shore(x, z).reeds(x, y, z, size * 1.1, size * .73, 53)
   }
-  for (const [x, y, z, length, sway] of [
-    [-24.2, 31.8, -87.50, 5.4, -.5], [-24.88, 31.6, -87.40, 7.0, -.56],
-    [-23.61, 31.9, -87.38, 4.2, .33], [-26.21, 31.6, -87.41, 6.32, -.13],
-    [-27.51, 31.8, -87.49, 3.42, -.42], [-19.17, 31.8, -87.46, 2.41, -.81],
-    [47.4, 25.6, -89.01, 6.7, .43], [49.02, 26.2, -88.96, 7.65, 1.02],
-    [51.41, 23.14, -88.94, 3.42, -.41], [68.97, 18.14, -88.90, 6.3, .47],
-    [8.35, 28.12, -88.95, 3.18, -.45], [7.51, 28.4, -88.95, 2.24, .46],
-  ]) shore(x, z).vine(x, y, z, length, sway)
   for (const cluster of districts.values()) kit.mesh('leaf', cluster.mesh(), true)
 
   const inlays = new PlantGeometry()

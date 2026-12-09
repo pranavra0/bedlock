@@ -7,7 +7,6 @@ import { EnvironmentKit } from './kit'
 import { EnvironmentMaterials, staticShadowLayer } from './materials'
 import { makeGameRenderer } from '../game-renderer'
 import { palette, readQuality, style, type Quality } from './palette'
-import { addPressureWheels } from './valves'
 import { addSluiceSteam } from './steam'
 
 function bakeSun(renderer: WebGLRenderer, scene: Scene, materials: EnvironmentMaterials, center: Vector3, span: number, resolution: number) {
@@ -55,7 +54,6 @@ export function makeStage(canvas: HTMLCanvasElement, build: (kit: EnvironmentKit
   const atmosphere = addAtmosphere(scene, materials)
   if (finished) {
     addSluiceSteam(root, materials, tier)
-    if (!classicFinish) addPressureWheels(root, materials)
   }
 
   return {

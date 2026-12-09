@@ -59,6 +59,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
   const diving = rocket.plunge > 0
   motor.jumpBuffer = input.jump ? motor.tuning.jumpBuffer : Math.max(0, motor.jumpBuffer - TICK)
   motor.coyoteTime = motor.grounded ? motor.tuning.coyoteTime : Math.max(0, motor.coyoteTime - TICK)
+  motor.wallKick = Math.max(0, motor.wallKick - TICK)
   const burst = options?.burst
   if (motor.mantle || tuning.mantle && !burst && !diving && !motor.grounded && (motor.jumpBuffer > 0 || input.jumpHeld) && tryMantle(motor, input)) {
     rocket.boosting = false
@@ -257,26 +258,38 @@ function jumpWithSpeed(motor: MovementMotor, height: number, mode: MovementMode)
   motor.airMode = mode
 }
 
-function tryWallJump(motor: MovementMotor, input: MovementInput) {
-  const direction = length(input.wish) ? input.wish : input.facing
-  // Check each side as well as the approach so a player can push off while
-  // running parallel to a wall. Prefer the closest eligible surface.
-  const side = vec(-direction.z, 0, direction.x)
+/** Directions to test for a wall: the approach heading and both flanks, so a pilot can push off while running parallel to it. */
+function wallProbeDirections(heading: Vec3) {
+  const side = vec(-heading.z, 0, heading.x)
+  return [heading, side, scale(side, -1)]
+}
+
+/** Closest wall a wall jump could use from here, or null. Shared by the jump itself and by presentation. */
+export function probeWall(motor: MovementMotor, heading: Vec3) {
+  if (!length(heading)) return null
   let closest: RAPIER.ColliderShapeCastHit | null = null
-  for (const approach of [direction, side, scale(side, -1)]) {
+  let direction = heading
+  for (const approach of wallProbeDirections(unit(heading))) {
     const hit = sweepTerrain(motor, plus(motorCenter(motor), vec(0, motor.tuning.collisionMargin * 2)), approach, motor.height === motor.tuning.standingHeight ? motor.physics.standing : motor.physics.crouching, motor.tuning.wallReach)
     if (!hit || Math.abs(hit.normal1.y) > motor.tuning.wallNormalY) continue
     if (motor.lastWall === hit.collider.handle && motor.lastWallNormal
       && dot(motor.lastWallNormal, hit.normal1) > motor.tuning.wallRepeatDot) continue
-    if (!closest || hit.time_of_impact < closest.time_of_impact) closest = hit
+    if (!closest || hit.time_of_impact < closest.time_of_impact) { closest = hit; direction = approach }
   }
-  if (!closest) return false
+  return closest && { hit: closest, direction }
+}
+
+function tryWallJump(motor: MovementMotor, input: MovementInput) {
+  const probe = probeWall(motor, length(input.wish) ? input.wish : input.facing)
+  if (!probe) return false
+  const closest = probe.hit
 
   const normal = unit(flat(closest.normal1))
   motor.lastWall = closest.collider.handle
   motor.lastWallNormal = normal
   motor.velocity = plus(reject(flat(motor.velocity), normal), scale(normal, motor.tuning.wallPush))
   jumpWithSpeed(motor, motor.tuning.wallJumpHeight, 'Wall jump')
+  motor.wallKick = motor.tuning.wallKickCue
   return true
 }
 
