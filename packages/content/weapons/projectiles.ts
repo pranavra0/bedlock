@@ -34,7 +34,9 @@ export interface FlightDefinition {
     /** Damage falls from full at `start` travel to `floor` of full at the end of the range. */
     falloff?: { start: number; floor: number }
     /** Damage multiplier for a contact on a headshot hitbox. */
-    headshot?: number }
+    headshot?: number
+    /** Upward share added to the push direction, so a shove lifts the target off the ground. */
+    pushLift?: number }
   launch?: { strength: number; lift: number }
   blast?: ExplosionDefinition
   /** Scripted paths and shots that should retain their authored trajectory can opt out. */

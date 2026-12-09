@@ -15,6 +15,8 @@ interface WeaponStats {
   reserve: number
   /** Store price in credits. */
   price: number
+  /** Impulse on the shooter, opposite the aim, per shot. */
+  kick?: number
 }
 
 export type LauncherProjectileModel = 'bolt'
@@ -37,9 +39,9 @@ export const launcherFlight = {
  * The server advances a new bolt by the shooter's latency against rewound poses.
  */
 export function boltFlight(damage: number, { speed = 190, radius = 0.12, range = 100, falloff = 35, floor = 0.4,
-  hits = 1, push = 0, terrainStress = damage * 0.46 } = {}): FlightDefinition {
+  hits = 1, push = 0, pushLift = 0, terrainStress = damage * 0.46 } = {}): FlightDefinition {
   return { speed, radius, range, swordDeflectable: true,
-    pierce: { damage, push, hits, terrainStress, nearMargin: 0.4, delivery: 'weapon',
+    pierce: { damage, push, hits, terrainStress, nearMargin: 0.4, delivery: 'weapon', ...(pushLift && { pushLift }),
       falloff: { start: falloff, floor }, headshot: 1.35 } }
 }
 
@@ -56,9 +58,10 @@ export const pilotWeapons = {
   smg: { name: 'SMG', rate: 12, spread: 0.011, recoil: 0.0045, range: 60, pellets: 1,
     magazine: 32, reload: 1.5, reserve: 2, price: 120,
     projectileModel: 'bolt', flight: boltFlight(6, { speed: 175, range: 60, falloff: 18 }) },
-  shotgun: { name: 'Shotgun', rate: 1.15, spread: 0.068, recoil: 0.034, range: 38, pellets: 7,
-    magazine: 6, reload: 2, reserve: 2, price: 150,
-    projectileModel: 'bolt', flight: boltFlight(7, { speed: 150, range: 38, falloff: 9, floor: 0.45 }) },
+  // A two-shell blaster: each blast shoves the target hard and kicks the shooter back.
+  shotgun: { name: 'Shotgun', rate: 2.2, spread: 0.068, recoil: 0.04, range: 38, pellets: 7,
+    magazine: 2, reload: 1.5, reserve: 5, price: 150, kick: 10,
+    projectileModel: 'bolt', flight: boltFlight(7, { speed: 150, range: 38, falloff: 9, floor: 0.45, push: 4.4, pushLift: 0.35 }) },
   sniper: { name: 'Sniper', rate: 1.1, spread: 0.002, recoil: 0.05, range: 155, pellets: 1,
     magazine: 5, reload: 2.1, reserve: 1, price: 200,
     projectileModel: 'bolt', flight: boltFlight(40, { speed: 320, radius: 0.16, range: 155, falloff: 75, hits: 2, push: 4 }) },

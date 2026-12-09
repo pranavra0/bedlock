@@ -104,6 +104,12 @@ export function pierceDamage(pierce: NonNullable<FlightDefinition['pierce']>, tr
   return pierce.damage * (1 - fraction * (1 - falloff.floor))
 }
 
+/** A piercing hit's shove along the shot, tilted up by `pushLift`. */
+export function piercePush(pierce: NonNullable<FlightDefinition['pierce']>, direction: Vec3) {
+  const along = pierce.pushLift ? unit(plus(flat(direction), vec(0, pierce.pushLift))) : direction
+  return scale(along, pierce.push)
+}
+
 export function flightViews(world: CombatWorld, origin?: Entity) {
   return world.entities.query(flight, ownership, transform).flatMap(([id, state, owner, pose]) => {
     if (origin !== undefined && owner.origin !== origin) return []
@@ -216,7 +222,7 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
       amount: pierceDamage(pierce, state.distance + time, range) * (headshot ? pierce.headshot! : 1),
       delivery: pierce.delivery ?? 'ability', ...(headshot && { headshot }),
     })
-    if (!isDead(target.vitals)) impulseBody(world, target.id, { vector: scale(direction, pierce.push), strong: false, cause })
+    if (!isDead(target.vitals)) impulseBody(world, target.id, { vector: piercePush(pierce, direction), strong: false, cause })
     if (actor && ability) abilityCue(actor, ability, 'impact', point)
     contacts.struck.push(target.id)
     contacts.hit = true

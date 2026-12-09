@@ -17,7 +17,7 @@ import { guidanceTarget, hurtbox } from './components'
 import { parryTuning, pilotAttackMovement, swordDeflection } from '../../content/combat/pilot'
 import { activeSlot, activeWeapon as armedWeapon, dropSelected, droneMuzzle, unlimitedReserve } from './pilot'
 import { commandDrone, droneOf } from './drone'
-import { pierceDamage } from './projectiles'
+import { pierceDamage, piercePush } from './projectiles'
 import { TICK } from '../movement/tuning'
 import type { FlightDefinition } from '../../content/weapons/projectiles'
 import { dashState, startMovementCommitment } from './recovery'
@@ -563,6 +563,9 @@ function pilotFire(entity: Pilot) {
     launchBolt(entity, from, heading, weapon.flight, model)
     if (pellet < 3) emitCombat(entity, { type: 'shot', from, to: plus(from, scale(heading, 0.7)), source: entity.id, surface: false, weapon: weaponId })
   }
+  // The blast shoves the shooter back along the aim.
+  if ('kick' in weapon) impulseBody(entity.world, entity.id, {
+    vector: scale(direction, -weapon.kick), strong: false, cause: { kind: 'actor', source: entity.id } })
 }
 
 /**
@@ -583,7 +586,7 @@ function launchBolt(entity: Pilot, from: Vec3, direction: Vec3, definition: Flig
           amount: pierceDamage(pierce, travelled, definition.range ?? Infinity) * (trace.headshot ? pierce.headshot ?? 1 : 1),
           ...(trace.headshot && { headshot: true }), point: trace.point })
         if (pierce.push && !isDead(trace.target.vitals)) impulseBody(world, trace.target.id, {
-          vector: scale(direction, pierce.push), strong: false, cause: { kind: 'actor', source: entity.id } })
+          vector: piercePush(pierce, direction), strong: false, cause: { kind: 'actor', source: entity.id } })
       }
       if (pierce.hits <= 1) return
     }
