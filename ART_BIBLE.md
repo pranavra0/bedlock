@@ -34,6 +34,8 @@ Expressive effects driven by actual motion are the signature. The game should lo
 ## Characters
 
 - Individual pilots in utility streetwear with expressive poses, compact jet equipment, blades and companion robots. Avoid generic soldiers and heavy armor.
+- Pilots are anime: a round head with a small chin, large drawn eyes set flush in a flat face, a slim neck and long slender limbs. Body A is curvy and narrow-waisted; body B is lean rather than bulky. Faces are drawn, never sculpted.
+- Every pilot starts from swimwear and layers clothes on top (top, outerwear, bottoms, legwear, shoes, headwear, back, charms). Players dress their own pilot; nothing is locked. Dyes stay matte; no glow on cosmetics.
 - Silhouette is the identity. Cloth, ribbons and headgear exaggerate motion and set pilots apart at a distance.
 - Titan reads as a distinct, larger figure, not a scaled pilot.
 - Preserve attack telegraphs and keep opponents unobscured.
@@ -48,6 +50,7 @@ Expressive effects driven by actual motion are the signature. The game should lo
 ## HUD
 
 - Ultra-minimal, retro-digital typography and graphics. Keep the health treatment close to the body.
+- Menus follow the HUD: plain text commands on a dark fade, one rust accent, no cards, paint bands or tab bars. The pilot standing in the sky carries the colour.
 - Show health, fuel, armor, ammunition, selected weapon, chip count, crosshair, the equipped ability, gunbot availability and necessary ranking. Avoid large ability bars, charge meters and cooldown grids.
 - Weapons, abilities, chips, health and armor pickups must be visually distinguishable.
 - Airborne shadows and drop lines establish spatial position. Music and effects must not mask combat cues.

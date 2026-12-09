@@ -28,7 +28,7 @@ Each phase ends green on `npm test` and `npm run build`. Browser playtests are t
 Update the Characters section of `ART_BIBLE.md` in Phase 0 to say this.
 
 ### Proportions
-- Teen-proportioned body (Universal Base Characters ships Teen proportions on the same rig), head scaled about 1.25×, slightly larger hands and feet so poses and boots read.
+- Muv-Luv is the guide: slender, long-limbed and curvy, not chibi and not athletic. The stock Superhero bodies are remodelled in bind space at load (`animeBody` in `outfit/anatomy.ts`): every head vertex slides onto an anime head (a round cranium smoothly joined to a cone that ends in a small, forward chin, with full cheeks below the eye line), the neck, arms, shoulders and waist slim toward their bone axes, and body A's chest swells. Skin weights are untouched. The head bone is scaled 1.2× when posing.
 - Silhouette comes from hair, headwear, outerwear and the back slot. Bodies stay slim so the clothing carries the identity.
 
 ### Face
@@ -156,9 +156,7 @@ export interface Appearance {
 - **Settings.** The current settings form, restyled.
 
 ### Chrome
-- **Top bar:** the Bedlock wordmark on the left, then the tabs Home · Pilot · Play · Settings, and fullscreen and gear icons on the right.
-- **Bottom bar:** the callsign with a small portrait rendered from the pilot's head, the network status, and a large **Play** button at the right, always visible.
-- **Style:** slate and ink panels with hard edges and a paint-band accent stripe, retro-digital type for labels and numbers, and the rust accent for focus and hover. The sky is the only large color area. Panels are opaque, not glass.
+- **Revised after the first pass:** the tab bar, bottom dock, cards and paint bands were too loud next to the minimal HUD and were removed. The menu stays the original text stack on a dark fade (Play · Pilot · Practice · Settings), with the rust accent only for hover, focus and selection. The pilot standing on a hover pad in the sky carries all the colour.
 - **In-match menus:** pause, lobby and results stay compact side panels in the same style. Lobby rows show each pilot's head portrait and callsign beside the seat color.
 - **Behavior to keep:** the `Menu` class's page history, Escape and Back, keyboard focus and the developer toggle. The page union grows to include `'pilot'`.
 
@@ -170,9 +168,11 @@ export interface Appearance {
 - **Saving:** changes save to localStorage immediately. There is no confirm step.
 
 ### Menu stage
-`apps/client/menu-scene.ts` grows into `MenuStage`, which owns a dressed `Runner` and the gunbot in the menu scene, and blends the camera between the Home framing (pilot left of center, map behind) and the Pilot framing (pilot centered, closer, slightly low angle). It uses the existing menu camera and renderer. Nothing new is simulated.
+`apps/client/menu-scene.ts` became `apps/client/menu-stage.ts`. `MenuStage`, which owns a dressed `Runner` and the gunbot in the menu scene, and blends the camera between the Home framing (pilot left of center, map behind) and the Pilot framing (pilot centered, closer, slightly low angle). It uses the existing menu camera and renderer. Nothing new is simulated.
 
 ## Asset pipeline
+
+**As built:** no Blender cosmetics. Body B (`pilot-b.glb`) comes from the Standard pack's Superhero male via `scripts/characters/build-pilot-b.py`; both bodies are remodelled at load. Garments are shells copied from the body's own triangles, skirts and coats are generated rings, hair is procedural locks plus spring chains, and accessories are built from primitives, all in `apps/client/character/outfit/`. Dyes are matte by construction (no emissive on cosmetics), replacing the planned hue-distance validator. The rest of this section is the original plan, kept for when hero assets arrive.
 
 Source files live outside `public/` in `art/characters/` (.blend files plus the source packs). Headless Blender scripts in `scripts/characters/` export runtime glbs to `public/models/cosmetics/`, so every runtime asset can be rebuilt. `ASSETS.md` records every source and every change.
 

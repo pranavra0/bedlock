@@ -72,7 +72,7 @@ const finishes = {
 export type CharacterFinish = keyof typeof finishes
 
 export function pilotFinish(material: MeshStandardMaterial): CharacterFinish {
-  return material.name === 'MI_Superhero_Female' ? 'suit' : 'faceDetail'
+  return material.name.startsWith('MI_Superhero_') ? 'suit' : 'faceDetail'
 }
 
 export function characterUniforms(finish: CharacterFinish) {
@@ -132,6 +132,28 @@ export function pilotOutline(finish: CharacterFinish, source: MeshStandardMateri
 export function companionOutline(source: MeshStandardMaterial) {
   if (source.alphaTest || source.transparent || source.name === 'Eye' || source.name === 'Black') return
   return actorOutline(inkFrom(source.color), .87, 8, 25)
+}
+
+/**
+ * Ink for generated outfit pieces. `clip` outlines only the part of a garment
+ * shell its coverage keeps, matching the garment's own discard.
+ */
+export function outfitOutline(fill: Color, clip = false) {
+  const outline = actorOutline(inkFrom(fill), 1.32, 9, 29, outlineStrength)
+  const ink = outline.material.onBeforeCompile
+  outline.material.onBeforeCompile = (shader, renderer) => {
+    ink(shader, renderer)
+    // Basic materials only transform normals when skinned; rigid props need them too.
+    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>',
+      '#ifndef USE_SKINNING\nvec3 transformedNormal = normalMatrix * vec3(normal);\n#endif\n#include <project_vertex>')
+    if (!clip) return
+    shader.vertexShader = 'attribute vec2 garment;\nvarying float vGarment;\n' + shader.vertexShader
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGarment = garment.x;')
+    shader.fragmentShader = 'varying float vGarment;\n' + shader.fragmentShader
+      .replace('void main() {', 'void main() { if (vGarment < 0.0) discard;')
+  }
+  outline.material.customProgramCacheKey = () => clip ? 'outfit-outline-clip' : 'outfit-outline'
+  return outline
 }
 
 /** Ink is the surface's own colour pushed deep and toward violet, so lines read as drawn in a darker shade of the fill. */

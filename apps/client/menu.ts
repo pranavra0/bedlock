@@ -1,6 +1,6 @@
 import { element } from './ui'
 
-type Page = 'home' | 'play' | 'session' | 'settings' | 'developer'
+export type Page = 'home' | 'play' | 'pilot' | 'session' | 'settings' | 'developer'
 type Context = 'home' | 'pause' | 'lobby' | 'results'
 
 export class Menu {
@@ -13,10 +13,12 @@ export class Menu {
   private readonly history: { page: Page; focus: HTMLElement | null }[] = []
   private page: Page = 'home'
   private context: Context = 'home'
+  /** Told whenever the visible page or context changes. */
+  onChange?: (page: Page, context: Context) => void
 
   constructor() {
     for (const [id, page] of [
-      ['open-play', 'play'], ['home-settings', 'settings'], ['pause-settings', 'settings'],
+      ['open-play', 'play'], ['open-pilot', 'pilot'], ['home-settings', 'settings'], ['pause-settings', 'settings'],
       ['match-config', 'developer'], ['open-developer', 'developer'],
     ] as const) element(id).onclick = () => this.open(page)
     element('menu-back').onclick = () => this.back()
@@ -51,6 +53,7 @@ export class Menu {
   }
 
   get developerOpen() { return this.page === 'developer' }
+  get current() { return { page: this.page, context: this.context } }
 
   focus() {
     const controls = this.sections.get(this.page)?.querySelectorAll<HTMLElement>(
@@ -66,11 +69,12 @@ export class Menu {
     for (const [name, section] of this.sections) section.hidden = name !== page
     if (page === 'play' || page === 'session') this.sections.get(page)?.prepend(element('primary-action'))
     this.title.textContent = {
-      home: 'Bedlock', play: 'Play', settings: 'Settings', developer: 'Developer',
+      home: 'Bedlock', play: 'Play', pilot: 'Pilot', settings: 'Settings', developer: 'Developer',
       session: { home: 'Bedlock', pause: 'Paused', lobby: 'Multiplayer', results: 'Results' }[this.context],
     }[page]
     element('menu-back').hidden = this.history.length === 0
     element('open-developer').hidden = page === 'developer'
     this.panel.scrollTop = 0
+    this.onChange?.(page, this.context)
   }
 }

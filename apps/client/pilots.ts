@@ -5,6 +5,11 @@ export const pilots = [
   { name: 'Cyan', color: 0x69b3d1 }, { name: 'Rose', color: 0xc5809d },
 ]
 
+let callsignOf: (id: string) => string | undefined = () => undefined
+
+/** Where chosen callsigns come from; seat names fill in for pilots without one. */
+export function useCallsigns(lookup: (id: string) => string | undefined) { callsignOf = lookup }
+
 export function pilotName(seat: number, id: string, self: string) {
-  return pilots[seat].name + (id === self ? ' · You' : id.startsWith('bot-') ? ' · Bot' : '')
+  return (callsignOf(id) ?? pilots[seat].name) + (id === self ? ' · You' : id.startsWith('bot-') ? ' · Bot' : '')
 }

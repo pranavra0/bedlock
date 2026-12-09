@@ -5,6 +5,7 @@ import { setReady } from '../../packages/shared/match/round'
 import { Room, type Client } from '@colyseus/core'
 import { defaultMapId, isMapId, type MapId } from '../../packages/content/maps'
 import { SNAPSHOT_INTERVAL } from '../../packages/shared/match/protocol'
+import { ProfileTable } from '../../packages/shared/match/profiles'
 
 export interface RoomOptions { map?: unknown }
 
@@ -13,6 +14,8 @@ export class PilotRoom extends Room<{ metadata: { map: MapId } }> {
   protected session!: Match
   protected createMatch(map: MapId) { return createMatch(undefined, undefined, 1, undefined, map) }
   private readonly subscribed = new Set<string>()
+  /** Appearances, sent beside the match and never inside its snapshots. */
+  protected readonly profiles = new ProfileTable()
   private roundLocked = false
 
   override onCreate(options?: RoomOptions) {
@@ -23,6 +26,10 @@ export class PilotRoom extends Room<{ metadata: { map: MapId } }> {
     this.onMessage('ready', client => {
       client.send('map', this.session.map.id)
       this.subscribed.add(client.sessionId)
+      client.send('profiles', this.profiles.table())
+    })
+    this.onMessage('appearance', (client, appearance: unknown) => {
+      if (this.profiles.change(client.sessionId, appearance, this.session.status)) this.broadcast('profiles', this.profiles.table())
     })
     this.onMessage('input', (client, message: unknown) => { queueInput(this.session, client.sessionId, message) })
     this.onMessage('shop', (client, message: unknown) => {
@@ -48,13 +55,16 @@ export class PilotRoom extends Room<{ metadata: { map: MapId } }> {
     }, 60)
   }
 
-  override onJoin(client: Client) {
+  override onJoin(client: Client, options?: { appearance?: unknown }) {
     if (!joinMatch(this.session, client.sessionId)) throw new Error('The room is full or the round is underway.')
+    this.profiles.join(client.sessionId, options?.appearance)
+    this.broadcast('profiles', this.profiles.table())
   }
 
   override onLeave(client: Client) {
     this.subscribed.delete(client.sessionId)
     leaveMatch(this.session, client.sessionId)
+    if (this.profiles.leave(client.sessionId)) this.broadcast('profiles', this.profiles.table())
     this.updateLock()
   }
 

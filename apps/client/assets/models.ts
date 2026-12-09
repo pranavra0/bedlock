@@ -11,9 +11,9 @@ import { batchPaintedPanels } from './paint-batches'
 
 const loader = new GLTFLoader()
 const models = new Map<string, GLTF>()
-const filenames = ['pilot', 'hair', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'capsule', 'health',
+const filenames = ['pilot', 'pilot-b', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'capsule', 'health',
   'support', 'supply-dropship']
-const combatModels = new Set(['pilot', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher'])
+const combatModels = new Set(['pilot', 'pilot-b', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher'])
 const sceneryRim = new Map([['support', 0.18], ['supply-dropship', 0.63]])
 
 const outlineMaterials = new Map<CelMaterial, ActorOutline>()
@@ -34,13 +34,14 @@ export async function loadModels(names: readonly string[] = filenames) {
             palette.set(source, material)
             return material
           }
-          const surface = name === 'pilot' ? pilotFinish(source) : name === 'hair' ? 'hair' : finish
+          const body = name === 'pilot' || name === 'pilot-b'
+          const surface = body ? pilotFinish(source) : finish
           material = new CelMaterial({
             name: source.name, color: source.color, map: source.map, vertexColors: source.vertexColors, side: source.side,
             transparent: source.transparent, alphaTest: source.alphaTest, opacity: source.opacity,
             emissive: source.emissive, emissiveIntensity: source.emissiveIntensity, emissiveMap: source.emissiveMap,
           }, surface)
-          const outline = name === 'pilot' && typeof surface !== 'number' ? pilotOutline(surface, source)
+          const outline = body && typeof surface !== 'number' ? pilotOutline(surface, source)
             : name === 'drone' ? companionOutline(source) : undefined
           if (outline) outlineMaterials.set(material, outline)
           palette.set(source, material)

@@ -16,6 +16,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { CelMaterial } from './environment/materials'
 import { animationClips, model, weaponLength, weaponModel } from './assets/models'
 import { ContactAnchor, ContactHold, impactFeedback, type ContactPose } from './impact-feedback'
+import { Outfit } from './character/outfit/outfit'
+import { defaultAppearance, type Appearance } from '../../packages/content/cosmetics/appearance'
 
 const names = {
   idle: 'Idle_Loop', run: 'Jog_Fwd_Loop', jump: 'Jump_Start', air: 'Jump_Loop', land: 'Jump_Land',
@@ -304,8 +306,9 @@ export class Runner {
   private readonly body = new PilotBody()
   private rigScale = 1
   private readonly lean = new Group()
-  private readonly pilot = model('pilot', true)
-  private readonly mixer = new AnimationMixer(this.pilot)
+  private readonly pilot: Object3D
+  private readonly mixer: AnimationMixer
+  private readonly outfit: Outfit
   private readonly actions = new Map<Motion, AnimationAction>()
   private readonly drone = new Group()
   private readonly droneModel = model('drone', true)
@@ -324,9 +327,8 @@ export class Runner {
   private readonly blade = new Group()
   private readonly bladeCharge = new BladeCharge(this.blade)
   private readonly sheath = new Group()
-  private readonly footPlant = new FootPlant(this.pilot, [['thigh_l', 'calf_l', 'foot_l'], ['thigh_r', 'calf_r', 'foot_r']])
-  private readonly wallReach = new WallReach(this.pilot, [['upperarm_l', 'lowerarm_l', 'hand_l'], ['upperarm_r', 'lowerarm_r', 'hand_r']],
-    [['thigh_l', 'calf_l', 'foot_l'], ['thigh_r', 'calf_r', 'foot_r']])
+  private readonly footPlant: FootPlant
+  private readonly wallReach: WallReach
   private readonly wallWorld = new Vector3()
   private wallDistance = 0
   private readonly feet: Object3D[]
@@ -378,6 +380,7 @@ export class Runner {
   private blendFor = 0
   private slideIntro = 0
   private kicked = false
+  private readonly bodyId: Appearance['body']
   private readonly wallLocal = new Vector3()
   private strideRate = 1
   private weapon?: PilotWeapon
@@ -386,7 +389,13 @@ export class Runner {
     depthWrite: false })
 
   constructor(scene: Scene, private readonly ragdollWorld: RagdollWorld,
-    private readonly companion = true, showBoostClouds = true) {
+    private readonly companion = true, showBoostClouds = true, appearance: Appearance = defaultAppearance) {
+    this.bodyId = appearance.body
+    this.pilot = model(appearance.body === 'b' ? 'pilot-b' : 'pilot', true)
+    this.mixer = new AnimationMixer(this.pilot)
+    this.footPlant = new FootPlant(this.pilot, [['thigh_l', 'calf_l', 'foot_l'], ['thigh_r', 'calf_r', 'foot_r']])
+    this.wallReach = new WallReach(this.pilot, [['upperarm_l', 'lowerarm_l', 'hand_l'], ['upperarm_r', 'lowerarm_r', 'hand_r']],
+      [['thigh_l', 'calf_l', 'foot_l'], ['thigh_r', 'calf_r', 'foot_r']])
     this.jetMaterial.onBeforeCompile = shader => {
       shader.uniforms.jetTime = this.jetClock
       shader.vertexShader = 'varying float vJetDistance;\n' + shader.vertexShader.replace('#include <begin_vertex>',
@@ -411,11 +420,6 @@ export class Runner {
     this.feet = ['foot_l', 'foot_r'].map(name => this.pilot.getObjectByName(name)!)
     this.body.add(this.lean)
     this.lean.add(this.pilot)
-    const hair = model('hair')
-    hair.position.set(0, -0.023, -0.018)
-    this.pilot.add(hair)
-    this.head.attach(hair)
-
     const katana = model('katana')
     const bounds = new Box3().setFromObject(katana, true)
     const bladeScale = 1.08 / (bounds.max.y - bounds.min.y)
@@ -486,7 +490,21 @@ export class Runner {
     if (showBoostClouds) this.boostTrail = new BoostCloudTrail(scene)
     scene.add(this.shadow, this.body)
     this.setWeapon(permanentWeapon)
+    this.outfit = new Outfit(this.pilot, appearance, { gunbot: this.droneModel, katanas: [this.blade, this.sheath] })
   }
+
+  /**
+   * Restyles the pilot in place. A different base body needs a new rig, so
+   * that returns false and the caller builds a new Runner.
+   */
+  setAppearance(appearance: Appearance) {
+    if (appearance.body !== this.bodyId) return false
+    this.outfit.apply(appearance)
+    return true
+  }
+
+  /** Shows a facial expression for a while (menu reactions, emotes). */
+  express(expression: Parameters<Outfit['express']>[0], seconds: number) { this.outfit.express(expression, seconds) }
 
   setWeapon(id: PilotWeapon) {
     if (this.weapon === id) return
@@ -510,6 +528,7 @@ export class Runner {
     if (!heavy) this.side = !this.side
     this.gestureFor = swordPoses[this.gesture].duration
     this.trailFor = heavy ? 0.23 : 0.13
+    this.outfit.express('fierce', heavy ? 0.7 : 0.4)
     this.trail.idle()
   }
 
@@ -518,6 +537,7 @@ export class Runner {
     this.trailFor = 0
     this.gesture = 'impact'
     this.gestureFor = 0.23
+    this.outfit.express('shock', 0.6)
   }
 
   dash(direction: Vec3) {
@@ -535,6 +555,7 @@ export class Runner {
     this.damageFlashFor = Math.max(this.damageFlashFor, duration)
     this.damageFlashDuration = Math.max(this.damageFlashDuration, duration)
     this.damageFlashStrength = Math.max(this.damageFlashStrength, MathUtils.clamp(strength, 0.65, 1))
+    this.outfit.express(strength > 0.9 ? 'shock' : 'squint', 0.35 + duration * 3)
     if (this.gestureFor > 0 || this.motion === 'plunge' || this.blendFor > 0) return
     this.gesture = 'impact'
     this.gestureFor = 0.21
@@ -560,6 +581,8 @@ export class Runner {
     this.damageFlashStrength = 0
     this.damageFlashDuration = 0
     for (const material of this.damageMaterials) material.damageFlash.value = 0
+    for (const material of this.outfit.materials) material.damageFlash.value = 0
+    this.outfit.resetFace()
     this.posed = false
     this.droneOrbit = 0
     this.dronePlaced = false
@@ -621,6 +644,7 @@ export class Runner {
     // Leaving the mixer untouched preserves all sampled bones, including the
     // ones the ragdoll does not drive. The dead update path never advances it.
     this.ragdoll = new Ragdoll(this.pilot, this.ragdollWorld, velocity, this.rigScale)
+    this.outfit.knockout()
     this.drone.visible = this.shadow.visible = this.blade.visible = this.sheath.visible = false
     this.bladeCharge.root.visible = false
     this.nozzles.forEach(nozzle => { nozzle.visible = false })
@@ -628,7 +652,12 @@ export class Runner {
     this.boostTrail?.clear()
   }
 
-  update(position: Vec3, pose: Pose, yaw: number, direction: Vec3, elapsed: number, alive: boolean,
+  update(...args: Parameters<Runner['animate']>) {
+    this.animate(...args)
+    this.outfit.update(args[4])
+  }
+
+  private animate(position: Vec3, pose: Pose, yaw: number, direction: Vec3, elapsed: number, alive: boolean,
     away: DroneAway | undefined, windup?: { age: number; heavy: boolean; duration?: number }, ground?: Vec3, aiming = false,
     groundAt?: (position: Vec3) => Vec3 | undefined, titan?: PilotViewState['titan']) {
     this.body.invalidatePose()
@@ -639,9 +668,11 @@ export class Runner {
       const decay = plateau ? 1 : MathUtils.smoothstep(this.damageFlashFor / this.damageFlashDuration, 0, 0.82)
       const flash = MathUtils.clamp(this.damageFlashStrength * decay, 0, 1)
       for (const material of this.damageMaterials) material.damageFlash.value = flash
+      for (const material of this.outfit.materials) material.damageFlash.value = flash
     } else {
       this.damageFlashDuration = this.damageFlashStrength = 0
       for (const material of this.damageMaterials) material.damageFlash.value = 0
+      for (const material of this.outfit.materials) material.damageFlash.value = 0
     }
     const giant = this.rigScale !== 1
     if (alive && this.ragdoll) this.resetCombatPose()
@@ -763,6 +794,7 @@ export class Runner {
       this.footPlant.restore()
       this.wallReach.restore()
       this.mixer.update(poseElapsed)
+      this.outfit.pose()
       this.headPose.copy(this.head.quaternion)
       this.spinePose.copy(this.spine.quaternion)
       this.posed = true
@@ -940,6 +972,7 @@ export class Runner {
   dispose() {
     this.ragdoll?.dispose()
     this.ragdoll = undefined
+    this.outfit.dispose()
     this.mixer.uncacheRoot(this.pilot)
     this.droneMixer.uncacheRoot(this.droneModel)
     this.trail.dispose()

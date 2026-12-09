@@ -19,7 +19,8 @@
 }
 
 .launch[data-context="home"][data-page="home"],
-.launch[data-context="home"][data-page="play"] {
+.launch[data-context="home"][data-page="play"],
+.launch[data-context="home"][data-page="pilot"] {
   inset: 0;
   width: 100%;
   max-height: none;
@@ -124,3 +125,71 @@
 .seed-controls { display: flex; align-items: center; gap: .35rem; }
 .controls { display: grid; gap: .4rem; margin-top: .5rem; }
 .launch summary { cursor: pointer; }
+
+/* Home: who you are, one quiet line under the commands. */
+.pilot-line { margin-top: 1rem; font-size: .85rem; color: var(--muted); }
+.pilot-line #home-callsign { color: var(--paper); }
+
+/* Pilot: slots on the left, options beside them, the pilot standing on the right. */
+.launch[data-page="pilot"] h1 { margin-bottom: clamp(1rem, 3vh, 2rem); }
+.launch[data-context="home"][data-page="pilot"] { padding-top: clamp(1.5rem, 8vh, 5rem); }
+.pilot-editor {
+  flex: 1;
+  min-height: 0;
+  width: min(50rem, 100%);
+  display: grid;
+  grid-template-columns: 15rem 1fr;
+  gap: 2rem;
+}
+.slot-list { display: grid; align-content: start; overflow: auto; scrollbar-width: thin; }
+.slot-button {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: .75rem;
+  border: 0;
+  padding: .3rem 0;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
+  text-align: left;
+}
+.slot-button strong { font-weight: 500; flex: none; }
+.slot-button small { font-size: .75rem; color: var(--muted); opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.slot-button:hover { background: transparent; color: var(--paper); }
+.slot-button[aria-current="true"] { color: var(--paper); }
+.slot-button[aria-current="true"] strong { box-shadow: inset 0 -2px var(--rust); }
+.slot-panel { min-height: 0; overflow: auto; scrollbar-width: thin; padding-right: .5rem; }
+.slot-panel header { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding-bottom: .4rem; border-bottom: 1px solid var(--line); }
+.slot-panel h2 { font-size: 1.05rem; font-weight: 550; }
+.slot-panel header .subtle { color: var(--muted); }
+.option-group { margin-top: 1rem; }
+.option-group h3 { font-size: .7rem; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-bottom: .35rem; }
+.option-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: 0 1rem; }
+.option-tile {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  border: 0;
+  padding: .3rem 0;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
+  font-size: .9rem;
+  text-align: left;
+}
+.option-tile:hover { background: transparent; color: var(--paper); }
+.option-tile[aria-pressed="true"] { color: var(--paper); text-decoration: underline; text-decoration-color: var(--rust); text-underline-offset: .3em; }
+.tile-chips { display: flex; flex: none; }
+.tile-chips i { width: .55rem; height: .9rem; }
+.swatches { display: flex; flex-wrap: wrap; gap: 3px; }
+.swatch { width: 1.3rem; height: 1.3rem; padding: 0; border: 0; }
+.swatch:hover { outline: 1px solid var(--muted); outline-offset: 1px; }
+.swatch[aria-pressed="true"] { outline: 2px solid var(--paper); outline-offset: 1px; }
+.callsign-field { display: grid; gap: .35rem; font-size: .7rem; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-top: 1rem; }
+.launch .callsign-field input { font-size: 1.05rem; letter-spacing: 0; text-transform: none; padding: .35rem .45rem; }
+@media (max-width: 48rem) {
+  .pilot-editor { grid-template-columns: 1fr; grid-template-rows: auto 1fr; gap: 1rem; }
+  .slot-list { display: flex; flex-wrap: wrap; gap: 0 1rem; }
+}
+.launch[data-page="pilot"] #primary-action { display: none; }

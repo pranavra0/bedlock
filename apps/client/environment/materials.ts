@@ -202,7 +202,7 @@ export class CelMaterial extends MeshToonMaterial {
       `)
   }
 
-  override customProgramCacheKey() {
+  override customProgramCacheKey(): string {
     return typeof this.finish !== 'number' ? 'cel-actor' : 'cel-world'
   }
 

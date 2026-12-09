@@ -13,6 +13,8 @@ import type { Pilot } from '../../packages/shared/combat/combatant'
 import { restorePilot } from '../../packages/shared/combat/combat-snapshot'
 import type { ArenaInput, CombatEvent, CombatEventRecord } from '../../packages/shared/combat/combat-input'
 import type { Room } from '@colyseus/sdk'
+import { appearanceForId, type Appearance } from '../../packages/content/cosmetics/appearance'
+import { readProfiles } from '../../packages/shared/match/profiles'
 import { Vector3 } from 'three'
 import { captureEntityPresentation, interpolateEntities } from './entity-presentation'
 import { isMapId, type ArenaMap, type MapId } from '../../packages/content/maps'
@@ -58,6 +60,8 @@ interface Handlers {
   closed(): void
   /** The room runs a different map from the one this page built. */
   wrongMap?(map: MapId): void
+  /** Someone's appearance or callsign changed. */
+  profiles?(): void
 }
 
 const predictedEvents = new Set<CombatEvent['type']>([
@@ -102,6 +106,10 @@ export class MatchConnection {
   private debug = false
   speed = 1
   private readonly correction = new Vector3()
+  private profiles = new Map<string, Appearance>()
+  private readonly fallbacks = new Map<string, Appearance>()
+  /** This pilot's own appearance; online, the server's copy wins once it arrives. */
+  private ownAppearance?: Appearance
   arena?: Pilot
   rtt?: number
   private snapshot?: PresentedMatch
@@ -130,6 +138,10 @@ export class MatchConnection {
     })
     room.onMessage<MatchSnapshot>('snapshot', snapshot => this.receive(snapshot))
     room.onMessage<ShopReply>('purchase', reply => this.finishPurchase(reply))
+    room.onMessage('profiles', (table: unknown) => {
+      this.profiles = readProfiles(table)
+      this.handlers.profiles?.()
+    })
     room.onLeave(() => {
       this.leaving = true
       this.cancelPurchases('disconnected')
@@ -141,16 +153,39 @@ export class MatchConnection {
     queueMicrotask(() => room.send('ready'))
   }
 
-  static async connect(endpoint: string, invite: string | null, handlers: Handlers, map: ArenaMap) {
+  static async connect(endpoint: string, invite: string | null, handlers: Handlers, map: ArenaMap, appearance?: Appearance) {
     const { Client } = await import('@colyseus/sdk')
     const client = new Client(endpoint)
     const name = FFA_ROOM
-    const room = invite ? await client.joinById(invite) : await client.joinOrCreate(name, { map: map.id })
+    const room = invite ? await client.joinById(invite, { appearance }) : await client.joinOrCreate(name, { map: map.id, appearance })
     if (room.name !== name) {
       await room.leave()
       throw new Error('This invite is for a different game mode.')
     }
-    return new MatchConnection(handlers, map, room)
+    const connection = new MatchConnection(handlers, map, room)
+    connection.ownAppearance = appearance
+    return connection
+  }
+
+  /** How a pilot in this match looks. Bots and pilots without a profile get a stable outfit from their ID. */
+  appearanceOf(id: string): Appearance {
+    const own = id === this.id ? this.ownAppearance : undefined
+    if (own && !this.room) return own
+    const profile = this.profiles.get(id) ?? own
+    if (profile) return profile
+    let fallback = this.fallbacks.get(id)
+    if (!fallback) this.fallbacks.set(id, fallback = appearanceForId(id))
+    return fallback
+  }
+
+  /** Callsign a pilot chose, if any. */
+  callsignOf(id: string) { return this.appearanceOf(id).callsign || undefined }
+
+  /** Changes this pilot's outfit; online the room accepts it between rounds only. */
+  setAppearance(appearance: Appearance) {
+    this.ownAppearance = appearance
+    this.room?.send('appearance', appearance)
+    if (!this.room) this.handlers.profiles?.()
   }
 
   static solo(handlers: Handlers, map: ArenaMap, now?: () => number) { return new MatchConnection(handlers, map, undefined, now) }

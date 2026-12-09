@@ -11,10 +11,13 @@ import { FollowCamera } from '../camera'
 import { makeGameRenderer } from '../game-renderer'
 import { Runner } from '../rendering'
 import { characterLooks, setCharacterLook, type CharacterLook, type CharacterLookName } from './lighting'
+import { decodeAppearance, defaultAppearance, randomAppearance, type Appearance } from '../../../packages/content/cosmetics/appearance'
+import { expressions, type Expression } from './outfit/face'
 
 const cameraViews = {
   front: [0, 1.14, -3.65], rear: [0, 1.14, 3.65], side: [-3.65, 1.14, 0],
   'three-quarter': [-1.94, 1.18, -3.12], gameplay: [0.66, 1.68, 3.45],
+  face: [0, 1.62, -1.05], 'face-side': [-0.78, 1.62, -0.72], 'face-rear': [0.55, 1.75, 0.95],
 } as const
 
 /** `wall` is the flat direction from the pilot to the wall face. `kick` previews the push-off from it. */
@@ -102,6 +105,21 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
   let showCompanion = view === 'gameplay'
   let runner: Runner
   let age = 0
+  // ?outfit=<encoded appearance>, ?seed=<n> for a random one, ?body=a|b, ?expression=<name>, ?grid=<count> for a line-up.
+  const seed = query.get('seed')
+  const outfitQuery = query.get('outfit')
+  let appearance: Appearance = outfitQuery ? decodeAppearance(outfitQuery) : seed ? randomAppearance(Number(seed)) : defaultAppearance
+  const bodyQuery = query.get('body')
+  if (bodyQuery === 'a' || bodyQuery === 'b') appearance = { ...appearance, body: bodyQuery }
+  const expressionQuery = query.get('expression') as Expression | null
+  const held = expressionQuery && (expressions as readonly string[]).includes(expressionQuery) ? expressionQuery : undefined
+  const gridCount = Math.min(12, Number(query.get('grid') ?? 0))
+  const lineup: Runner[] = []
+  const makeRunner = () => {
+    const made = new Runner(scene, ragdollWorld, showCompanion, false, appearance)
+    if (held) made.express(held, Infinity)
+    return made
+  }
   const velocity = new Vector3()
   const boost = new Vector3()
   const position = new Vector3()
@@ -150,7 +168,7 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
         boost.set(0, 0, 0)
       }
     }
-    let windup
+    let windup: { age: number; heavy: boolean } | undefined
     if (motion === 'slash' || motion === 'slashAlt' || motion === 'heavy') {
       const heavy = motion === 'heavy'
       const strikeAt = heavy ? swordTuning.heavyWindup : swordTuning.lightWindup
@@ -158,6 +176,11 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
       else if (age < strikeAt) runner.melee(heavy, motion === 'slashAlt')
     }
     runner.update(position, pose, 0, facing, elapsed, motion !== 'death', undefined, windup)
+    lineup.forEach((pilot, index) => {
+      const spot = new Vector3((index + 1) * 0.95 * (index % 2 ? -1 : 1) * Math.ceil((index + 1) / 2) / ((index + 1)), 0, 0)
+      spot.x = (index % 2 ? -1 : 1) * Math.ceil((index + 1) / 2) * 0.95
+      pilot.update(spot, pose, 0, facing, elapsed, motion !== 'death', undefined, windup)
+    })
     age += elapsed
   }
 
@@ -173,7 +196,9 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
     view = name
     camera.fov = view === 'gameplay' ? gameFov : 35
     camera.position.fromArray(cameraViews[view])
+    if (gridCount) camera.position.multiplyScalar(1 + gridCount * 0.28)
     if (view === 'gameplay') orbit.target.set(0.66, 1.46, -4)
+    else if (view.startsWith('face')) orbit.target.set(0, 1.58, 0)
     else orbit.target.set(0, 1.03, 0)
     camera.updateProjectionMatrix()
     orbit.update()
@@ -198,8 +223,11 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
   window.addEventListener('resize', resize)
   resize()
 
-  await loadModels(['pilot', 'hair', 'drone', 'katana', 'rifle'])
-  runner = new Runner(scene, ragdollWorld, showCompanion, false)
+  await loadModels(['pilot', 'pilot-b', 'drone', 'katana', 'rifle'])
+  runner = makeRunner()
+  for (let index = 0; index < gridCount; index++) {
+    lineup.push(new Runner(scene, ragdollWorld, showCompanion, false, randomAppearance(Number(seed ?? 1) * 31 + index + 1)))
+  }
   restart()
   setView(view)
   setCharacterLook(look)
@@ -236,7 +264,7 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
     companion.onchange = () => {
       showCompanion = companion.checked
       runner.dispose()
-      runner = new Runner(scene, ragdollWorld, showCompanion, false)
+      runner = makeRunner()
       restart()
     }
     const companionLabel = document.createElement('label')

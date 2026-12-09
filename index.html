@@ -57,12 +57,22 @@
         <p id="pause-message" role="status" hidden></p>
         <nav class="menu-stack" aria-label="Main menu" data-menu-page="home">
           <button id="open-play" class="command" type="button">Play</button>
+          <button id="open-pilot" class="command" type="button">Pilot</button>
           <button id="practice" type="button" class="command" disabled>Practice</button>
           <button id="home-settings" class="command" type="button">Settings</button>
+          <p class="pilot-line"><span id="home-callsign">Unnamed pilot</span> <span id="home-last"></span></p>
         </nav>
         <div class="menu-stack" data-menu-page="play" hidden>
           <button id="join-match" type="button" class="command" disabled><span id="join-match-label">Multiplayer</span></button>
           <button id="match-config" class="command" type="button">Match setup</button>
+        </div>
+        <div id="pilot-editor" class="pilot-editor" data-menu-page="pilot" hidden>
+          <nav class="slot-list" aria-label="Outfit slots"></nav>
+          <div class="slot-panel" role="group" aria-labelledby="slot-title">
+            <header><h2 id="slot-title">Name and body</h2>
+              <button id="pilot-random" type="button" class="subtle">Randomize</button></header>
+            <div class="slot-options"></div>
+          </div>
         </div>
         <div class="menu-stack" data-menu-page="session" hidden>
           <div id="round-lobby" hidden>

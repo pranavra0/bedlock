@@ -43,7 +43,7 @@ import { reviewView } from './environment/lookdev'
 import { makeStage } from './environment/stage'
 import { FlightView } from './flight-view'
 import { Input, meleeCode } from './input'
-import { pilotName } from './pilots'
+import { pilotName, useCallsigns } from './pilots'
 import { PilotView } from './pilot-view'
 import { RagdollWorld } from './character/ragdoll-world'
 import { OpponentViews } from './opponent-view'
@@ -52,7 +52,10 @@ import { contactFor, impactFeedback, type ContactPose } from './impact-feedback'
 import { botTable, DeathShop, element, Hud, showDeathStatus, text } from './ui'
 import { persistControls } from './developer-ui'
 import { Menu } from './menu'
-import { createMenuCamera } from './menu-scene'
+import { createMenuCamera, MenuStage } from './menu-stage'
+import { PilotEditor, type EditorFocus } from './pilot-editor'
+import { loadAppearance, loadLastMatch, saveAppearance, saveLastMatch } from './profile'
+import { appearanceForId } from '../../packages/content/cosmetics/appearance'
 import './style.css'
 import './menu.css'
 
@@ -95,14 +98,43 @@ async function start() {
   const range = spawnPilot(rangeWorld, map.practice.spawn, { pilotTuning: rangeTuning })
   let arena = range
   let connection: MatchConnection | undefined
-  const ownView = new PilotView(scene, ragdollWorld)
-  const opponents = new OpponentViews(scene, ragdollWorld)
+  let appearance = loadAppearance()
+  const ownView = new PilotView(scene, ragdollWorld, appearance)
+  const opponents = new OpponentViews(scene, ragdollWorld, id => connection?.appearanceOf(id) ?? appearanceForId(id))
   const effects = new CombatView(scene, arena, ragdollWorld)
   const hud = new Hud(arena)
   const field = new FlightView(scene)
   const audio = new GameAudio()
   const camera = new FollowCamera()
   const menuCamera = createMenuCamera()
+  const menuStage = new MenuStage(scene, ragdollWorld, menuCamera, appearance, canvas)
+  let editorFocus: EditorFocus = 'body'
+  const editor = new PilotEditor(appearance, next => {
+    appearance = next
+    saveAppearance(next)
+    ownView.setAppearance(next)
+    menuStage.setAppearance(next)
+    connection?.setAppearance(next)
+    showIdentity()
+  }, focus => {
+    editorFocus = focus
+    if (menu.current.page === 'pilot') menuStage.show(true, focus)
+  })
+  function showIdentity() {
+    const name = appearance.callsign || 'Unnamed pilot'
+    text(element('home-callsign'), name)
+    rosterSignature = ''
+  }
+  function showLastMatch() {
+    const last = loadLastMatch()
+    if (last) text(element('home-last'), `· last match #${last.place} of ${last.pilots}`)
+  }
+  menu.onChange = (page, context) => {
+    const front = context === 'home' && !connection && !practice
+    menuStage.show(front, page === 'pilot' ? editorFocus : 'home')
+    if (front && page === 'pilot') editor.shown()
+  }
+  useCallsigns(id => id === arena.id ? appearance.callsign || undefined : connection?.callsignOf(id))
   const explosions = new ExplosionView(scene, stage.tier, ({ kind, point, seed }) => {
     audio.explosion(kind, point, spectating?.position ?? arena.movement.position,
       spectating ? facingOf(spectating.aim.yaw) : input.facing(), seed)
@@ -175,6 +207,8 @@ async function start() {
   let priorStatus: FfaState['status'] | undefined
   let round = 0
   let rosterSignature = ''
+  showIdentity()
+  showLastMatch()
   let deathKiller: string | undefined
   let shopRevision: number | undefined
   let focusResume = false
@@ -606,6 +640,12 @@ async function start() {
     }
     syncLobby(state, snapshot.operators)
     if (priorStatus !== state.status && state.status === 'finished') {
+      const place = state.ranking.findIndex(rank => rank.id === arena.id)
+      const mine = state.ranking[place]
+      if (mine) {
+        saveLastMatch({ place: place + 1, pilots: state.ranking.length, chips: mine.chips, kills: mine.kills, deaths: mine.deaths, at: Date.now() })
+        showLastMatch()
+      }
       pause.hidden = capture || Boolean(review)
       if (input.locked) document.exitPointerLock()
       hud.showScore(false)
@@ -633,6 +673,7 @@ async function start() {
       if (connection?.code) url.searchParams.set('ffa', connection.code)
       location.replace(url)
     },
+    profiles() { rosterSignature = '' },
   }
 
   function restartSolo() {
@@ -761,7 +802,7 @@ async function start() {
       let joining: MatchConnection | undefined
       joining = await MatchConnection.connect(endpoint, pilotInvite, {
         ...handlers, closed() { if (connection === joining) handlers.closed() },
-      }, map)
+      }, map, appearance)
       connection = joining
     } catch {
       message.hidden = false
@@ -956,6 +997,7 @@ async function start() {
       camera.view.lookAt(shot.focus.x, shot.focus.y, shot.focus.z)
     }
     let viewElapsed = elapsed
+    if (!connection && !practice && !review) menuStage.update(elapsed)
     if (review) {
       viewElapsed = reviewFramed ? 0 : 1
       reviewFramed = true
@@ -1043,7 +1085,6 @@ async function start() {
       play.focus()
     }
     hud.animate(now, camera.view.fov, canvas.clientHeight, input.aiming, weapon)
-    audio.updateBoost(Boolean(engaged && alive && arena.movement.rocket.boosting && !spectating && (live || practice)), length(arena.movement.velocity), arena.movement.velocity.y)
     if (now - lastHud > 42) {
       hud.update()
       hud.nearbyPickup(fieldState?.pickups ?? [])

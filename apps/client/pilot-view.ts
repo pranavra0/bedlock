@@ -10,6 +10,7 @@ import { pilotMovement } from '../../packages/shared/movement/pilot'
 import { titanStrike } from '../../packages/content/mechs/titan'
 import { Runner } from './rendering'
 import type { RagdollWorld } from './character/ragdoll-world'
+import type { Appearance } from '../../packages/content/cosmetics/appearance'
 
 interface LocalPose {
   yaw: number
@@ -21,12 +22,24 @@ interface LocalPose {
 }
 
 export class PilotView {
-  private readonly runner: Runner
+  private runner: Runner
   private revision?: number
   private role?: PilotViewState['role']
+  private appearance?: Appearance
 
-  constructor(scene: Scene, ragdollWorld: RagdollWorld) {
-    this.runner = new Runner(scene, ragdollWorld)
+  constructor(private readonly scene: Scene, private readonly ragdollWorld: RagdollWorld, appearance?: Appearance) {
+    this.appearance = appearance
+    this.runner = new Runner(scene, ragdollWorld, true, true, appearance)
+  }
+
+  /** Restyles the pilot; a different base body rebuilds the rig. */
+  setAppearance(appearance: Appearance) {
+    if (appearance === this.appearance) return
+    this.appearance = appearance
+    if (this.runner.setAppearance(appearance)) return
+    this.runner.dispose()
+    this.runner = new Runner(this.scene, this.ragdollWorld, true, true, appearance)
+    this.revision = undefined
   }
 
   get ragdollPosition() { return this.runner.ragdollPosition }

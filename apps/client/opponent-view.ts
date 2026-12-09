@@ -7,6 +7,7 @@ import type { OperatorState } from '../../packages/shared/match/protocol'
 import { pilots } from './pilots'
 import { PilotView } from './pilot-view'
 import type { RagdollWorld } from './character/ragdoll-world'
+import type { Appearance } from '../../packages/content/cosmetics/appearance'
 
 const glyph = new CircleGeometry(0.105, 4)
 const rail = new PlaneGeometry(0.48, 0.046)
@@ -17,8 +18,8 @@ class OpponentView {
   private role: OperatorState['role'] = 'pilot'
   private readonly marker = new Group()
   private readonly health: Mesh<PlaneGeometry, MeshBasicMaterial>
-  constructor(private readonly id: string, scene: Scene, color: number, ragdollWorld: RagdollWorld) {
-    this.pilot = new PilotView(scene, ragdollWorld)
+  constructor(private readonly id: string, scene: Scene, color: number, ragdollWorld: RagdollWorld, appearance?: Appearance) {
+    this.pilot = new PilotView(scene, ragdollWorld, appearance)
     const signal = new MeshBasicMaterial({ color })
     const border = new Mesh(glyph, backing)
     border.scale.setScalar(1.23)
@@ -38,6 +39,7 @@ class OpponentView {
   }
 
   parried() { this.pilot.parried() }
+  setAppearance(appearance: Appearance) { this.pilot.setAppearance(appearance) }
   holdContact(duration: number, pose: ContactPose, position?: Vec3) { this.pilot.holdContact(duration, pose, position) }
 
   shotOrigin(target: Vector3) { return this.pilot.shotOrigin(target) }
@@ -66,7 +68,8 @@ class OpponentView {
 export class OpponentViews {
   private readonly players = new Map<string, OpponentView>()
 
-  constructor(private readonly scene: Scene, private readonly ragdollWorld: RagdollWorld) {}
+  constructor(private readonly scene: Scene, private readonly ragdollWorld: RagdollWorld,
+    private readonly appearanceOf?: (id: string) => Appearance) {}
 
   event(id: string, event: CombatEvent) {
     this.players.get(id)?.event(event)
@@ -88,10 +91,11 @@ export class OpponentViews {
     }
     for (const operator of operators) {
       let view = this.players.get(operator.id)
+      const appearance = this.appearanceOf?.(operator.id)
       if (!view) {
-        view = new OpponentView(operator.id, this.scene, pilots[operator.seat].color, this.ragdollWorld)
+        view = new OpponentView(operator.id, this.scene, pilots[operator.seat].color, this.ragdollWorld, appearance)
         this.players.set(operator.id, view)
-      }
+      } else if (appearance) view.setAppearance(appearance)
       view.update(operator, tick, rotation, elapsed, groundAt)
     }
   }

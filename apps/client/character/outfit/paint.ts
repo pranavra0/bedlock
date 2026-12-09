@@ -1,0 +1,102 @@
+import {
+  Color, DoubleSide, LOD, Mesh, Object3D, SkinnedMesh, Vector4, type BufferGeometry, type Material, type MeshToonMaterialParameters,
+} from 'three'
+import { CelMaterial } from '../../environment/materials'
+import { outfitOutline, type CharacterFinish } from '../lighting'
+
+/** Cel material for a generated outfit piece. */
+export function cel(color: number | Color, finish: CharacterFinish = 'suit', parameters: MeshToonMaterialParameters = {}) {
+  return new CelMaterial({ color: new Color(color), ...parameters }, finish)
+}
+
+export interface GarmentPaint {
+  base: number
+  trim?: number
+  /** Width of the contrasting band along the garment's edge, in metres. */
+  trimWidth?: number
+  stripe?: number
+  /** Stripes per metre of height; 0 for none. */
+  stripeFrequency?: number
+  /** Fraction of each stripe period painted in the stripe colour. */
+  stripeDuty?: number
+}
+
+/**
+ * A garment shell's material. The `garment` attribute carries the signed
+ * distance to the garment's edge (x) and the bind-space height (y): the shader
+ * discards outside the edge, paints a trim band along it and stripes by height.
+ */
+export class GarmentMaterial extends CelMaterial {
+  readonly trim = { value: new Color() }
+  readonly stripe = { value: new Color() }
+  readonly bands = { value: new Vector4() }
+
+  constructor(paint: GarmentPaint, finish: CharacterFinish = 'suit') {
+    super({ color: new Color(paint.base), side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }, finish)
+    this.setPaint(paint)
+  }
+
+  setPaint(paint: GarmentPaint) {
+    this.color.set(paint.base)
+    this.trim.value.set(paint.trim ?? paint.base)
+    this.stripe.value.set(paint.stripe ?? paint.trim ?? paint.base)
+    this.bands.value.set(paint.trim === undefined ? 0 : paint.trimWidth ?? 0.018, paint.stripeFrequency ?? 0, paint.stripeDuty ?? 0.5, 0)
+  }
+
+  override onBeforeCompile(shader: Parameters<CelMaterial['onBeforeCompile']>[0]) {
+    super.onBeforeCompile(shader)
+    shader.uniforms.uTrim = this.trim
+    shader.uniforms.uStripe = this.stripe
+    shader.uniforms.uBands = this.bands
+    shader.vertexShader = 'attribute vec2 garment;\nvarying vec2 vGarment;\n' + shader.vertexShader
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGarment = garment;')
+    shader.fragmentShader = 'uniform vec3 uTrim, uStripe;\nuniform vec4 uBands;\nvarying vec2 vGarment;\n' + shader.fragmentShader
+      .replace('#include <color_fragment>', /* glsl */ `
+        #include <color_fragment>
+        if (vGarment.x < 0.0) discard;
+        if (uBands.y > 0.0 && fract(vGarment.y * uBands.y) < uBands.z) diffuseColor.rgb = uStripe;
+        if (vGarment.x < uBands.x) diffuseColor.rgb = uTrim;
+      `)
+  }
+
+  override customProgramCacheKey() { return 'cel-garment' }
+
+  override clone() {
+    const copy = new GarmentMaterial({ base: 0 })
+    copy.copy(this)
+    copy.trim.value.copy(this.trim.value)
+    copy.stripe.value.copy(this.stripe.value)
+    copy.bands.value.copy(this.bands.value)
+    return copy as this
+  }
+}
+
+/** Adds the pilot's ink line to a generated mesh, skinned or rigid. */
+export function inked<T extends Mesh>(mesh: T, clip = false) {
+  const fill = (mesh.material as CelMaterial).color
+  const { material, range } = outfitOutline(fill, clip)
+  const outline = (mesh as unknown as SkinnedMesh).isSkinnedMesh
+    ? new SkinnedMesh(mesh.geometry, material)
+    : new Mesh(mesh.geometry, material)
+  if (outline instanceof SkinnedMesh) {
+    const skin = mesh as unknown as SkinnedMesh
+    outline.bind(skin.skeleton, skin.bindMatrix)
+    outline.frustumCulled = false
+  }
+  outline.name = 'outfit:ink'
+  const lod = new LOD()
+  lod.addLevel(outline)
+  lod.addLevel(new Object3D(), range)
+  mesh.add(lod)
+  return mesh
+}
+
+/** Disposes geometry and materials under a root; textures are owned by their caches. */
+export function disposeTree(root: Object3D) {
+  root.traverse(node => {
+    const mesh = node as Mesh<BufferGeometry, Material | Material[]>
+    if (!mesh.isMesh) return
+    mesh.geometry.dispose()
+    for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) material.dispose()
+  })
+}

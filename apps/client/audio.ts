@@ -9,11 +9,13 @@ import { explosionPresets, type ExplosionKind } from './explosion-presets'
 import { confirmationKind, impactFeedback, type ConfirmationKind, type Hit } from './impact-feedback'
 import { impactSample, impactSamples, type ImpactSample } from './impact-audio'
 
-const cues = ['rifle', 'smg', 'shotgun', 'precision', 'launcher', 'reload', 'footstep', 'land', 'boost', 'boost-loop',
+const cues = ['rifle', 'smg', 'shotgun', 'precision', 'launcher', 'reload', 'footstep', 'land', 'boost',
   'sword', 'impact', 'pickup', 'supply'] as const
 type Cue = typeof cues[number]
 type Tone = readonly [wave: OscillatorType, from: number, to: number, length: number, delay?: number, wobble?: number]
 const bountyTones: readonly Tone[] = [['sine', 523, 523, 0.18], ['sine', 784, 784, 0.3, 0.16]]
+// Bridge: a short blip for chips until pickup audio gets a proper pass.
+const chipTones: readonly Tone[] = [['sine', 1320, 1480, 0.06]]
 // Deploys chirp up, recalls chirp down, and a destroyed drone sputters out.
 const droneTones: Record<string, readonly Tone[]> = {
   deploy: [['square', 660, 1320, 0.09], ['sine', 1320, 1760, 0.06, 0.07]],
@@ -64,8 +66,6 @@ export class GameAudio {
   private master?: GainNode
   private volume = 0.65
   private readonly sounds = new Map<Cue, AudioBuffer>()
-  private boost?: AudioBufferSourceNode
-  private boostGain?: GainNode
   private lastShot?: { source: string; at: number }
   private blastSample?: AudioBuffer
   private blastVoices = 0
@@ -171,30 +171,6 @@ export class GameAudio {
       pan.disconnect()
     }
     source.start()
-  }
-
-  updateBoost(active: boolean, speed = 0, vertical = 0) {
-    const context = this.context
-    const buffer = this.sounds.get('boost-loop')
-    if (!context || !buffer) return
-    if (active && !this.boost) {
-      const source = context.createBufferSource()
-      const gain = context.createGain()
-      source.buffer = buffer
-      source.loop = true
-      gain.gain.value = 0
-      source.connect(gain).connect(this.master!)
-      gain.gain.setTargetAtTime(0.26, context.currentTime, 0.08)
-      source.start()
-      this.boost = source
-      this.boostGain = gain
-    } else if (active && this.boost) {
-      this.boost.playbackRate.setTargetAtTime(0.72 + Math.min(0.87, speed / 70 + Math.abs(vertical) / 140), context.currentTime, 0.11)
-    } else if (!active && this.boost) {
-      this.boostGain!.gain.setTargetAtTime(0, context.currentTime, 0.04)
-      this.boost.stop(context.currentTime + 0.17)
-      this.boost = this.boostGain = undefined
-    }
   }
 
   event(event: CombatEvent, listener: Vec3, facing: Vec3, phase?: EventPhase,
@@ -326,7 +302,10 @@ export class GameAudio {
   progression(event: ProgressEvent, listener: Vec3, facing: Vec3) {
     switch (event.type) {
       case 'supplyArrival': this.play('supply', event.position, listener, facing, 0.5); break
-      case 'pickup': this.play('pickup', listener, listener, facing, 0.3, event.kind === 'chip' ? 1.24 : 1); break
+      case 'pickup':
+        if (event.kind === 'chip') this.playTones(chipTones, listener, listener, facing, 0.12, 65, 0.004)
+        else this.play('pickup', listener, listener, facing, 0.3)
+        break
       case 'bounty': this.playTones(bountyTones, event.position, listener, facing, 0.4, 260); break
     }
   }
