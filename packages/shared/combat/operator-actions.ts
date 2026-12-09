@@ -69,6 +69,7 @@ export function actionState({ world: { entities }, id }: Pilot) {
   const slam = entities.get(id, landingAttack)
   const energy = entities.get(id, damageEnergy)
   if (leap || strike || charge || slam || energy) return { leap, strike, charge, slam, energy }
+  return undefined
 }
 
 export function restoreActions({ world: { entities }, id }: Pilot, state?: ReturnType<typeof actionState>) {

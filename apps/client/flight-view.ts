@@ -57,6 +57,7 @@ function lootTag(pickup: Loot) {
     const { name, color, symbol } = pilotAbilities[pickup.ability]
     return pickupTag(name, color, symbol)
   }
+  return undefined
 }
 const capsuleMaterial = new MeshBasicMaterial({ color: 0xd6b67c })
 const rangeMaterial = new MeshBasicMaterial({ color: 0x413f38 })

@@ -149,6 +149,7 @@ export function ballPlacement(entity: Pilot, aim: Vec3) {
     }
     if (hasClearPath(terrain, from, point) && canPlace(terrain, point, radius)) return { point, direction }
   }
+  return undefined
 }
 
 /** E sends the docked gunbot to perform the equipped ability. E again recalls it early. */

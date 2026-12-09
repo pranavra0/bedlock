@@ -513,6 +513,7 @@ try {
     const frame = supplier.snapshot
     if (frame && !frame.ffa.supplies.some(item => item.id === supply.id)
       && frame.ffa.pickups.some(item => item.kind === 'chip')) return frame
+    return undefined
   }).finally(() => clearInterval(shoot))
   const chip = broken.ffa.pickups.find(item => item.kind === 'chip')!
   const duplicate = await until(() => peers[1].received.get(broken.tick))

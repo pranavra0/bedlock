@@ -7,14 +7,14 @@ import { sluiceSeats } from '../../packages/content/maps/sluice'
 import { SNAPSHOT_INTERVAL } from '../../packages/shared/match/protocol'
 
 export class PilotRoom extends Room {
-  maxClients = sluiceSeats.length
-  maxMessagesPerSecond = 150
+  override maxClients = sluiceSeats.length
+  override maxMessagesPerSecond = 150
   protected readonly session = this.createMatch()
   protected createMatch() { return createMatch() }
   private readonly subscribed = new Set<string>()
   private roundLocked = false
 
-  onCreate() {
+  override onCreate() {
     this.onMessage('ready', client => { this.subscribed.add(client.sessionId) })
     this.onMessage('input', (client, message: unknown) => { queueInput(this.session, client.sessionId, message) })
     this.onMessage('shop', (client, message: unknown) => {
@@ -40,17 +40,17 @@ export class PilotRoom extends Room {
     }, 60)
   }
 
-  onJoin(client: Client) {
+  override onJoin(client: Client) {
     if (!joinMatch(this.session, client.sessionId)) throw new Error('The room is full or the round is underway.')
   }
 
-  onLeave(client: Client) {
+  override onLeave(client: Client) {
     this.subscribed.delete(client.sessionId)
     leaveMatch(this.session, client.sessionId)
     this.updateLock()
   }
 
-  onDispose() { disposeMatch(this.session) }
+  override onDispose() { disposeMatch(this.session) }
 
   protected stepMatch() { stepMatch(this.session) }
 

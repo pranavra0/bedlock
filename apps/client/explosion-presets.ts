@@ -115,4 +115,5 @@ export function combatExplosion(event: CombatEvent): ExplosionCue | undefined {
       break
     }
   }
+  return undefined
 }

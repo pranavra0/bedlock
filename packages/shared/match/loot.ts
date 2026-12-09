@@ -33,7 +33,7 @@ export function syncChipHealth(match: Match, arena: Operator) {
 }
 
 /** Hands over what was bought in the store, on respawn and at the Titan showdown. */
-export function refillPilotEquipment(match: Match, arena: Operator) {
+export function refillPilotEquipment(arena: Operator) {
   if (arena.role !== 'pilot') return
   for (const item of arena.nextLife.splice(0)) {
     if (item.kind === 'weapon') addWeapon(arena.weaponControl.arsenal, freshSlot(item.weapon))

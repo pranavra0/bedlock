@@ -64,7 +64,7 @@ export function beginBoss(match: Match, tick = match.tick) {
       arena.progress.lastGround = spawn
       resetMovement(arena.movement, spawn)
       setAim(arena, { yaw, pitch: 0, ads: false, shoulder: 1 })
-      refillPilotEquipment(match, arena)
+      refillPilotEquipment(arena)
       arena.vitals.value = arena.vitals.max
       arena.movement.rocket.fuel = arena.movement.tuning.rocket.capacity
       arena.vitals.respawnAt = 0

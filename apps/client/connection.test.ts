@@ -5,7 +5,7 @@ import type { ArenaInput } from '../../packages/shared/combat/combat-input'
 import { getOperator, operators } from '../../packages/shared/match/world'
 import { vec } from '../../packages/shared/movement/math'
 import { pilotDash } from '../../packages/content/combat/pilot'
-import { applyDamage, environmentDamage } from '../../packages/shared/combat/damage'
+import { applyDamage } from '../../packages/shared/combat/damage'
 import type { Operator } from '../../packages/shared/match/world'
 
 beforeAll(async () => { await RAPIER.init() })

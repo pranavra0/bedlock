@@ -1,4 +1,4 @@
-import { createMotor, resetMovement, restoreMovement, snapshotMovement, MovementMotor } from './motor'
+import { createMotor, resetMovement, restoreMovement, snapshotMovement, type MovementMotor } from './motor'
 import { startPlunge } from './plunge'
 import { stepMovement, type MovementInput } from './locomotion'
 import RAPIER from '@dimforge/rapier3d-compat'

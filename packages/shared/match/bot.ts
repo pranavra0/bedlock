@@ -224,6 +224,7 @@ function chooseDeploy(bot: BotBrain, arena: Pilot, tick: number, enemy?: Pilot):
     bot.deployedAt = tick
     return { point }
   }
+  return undefined
 }
 
 function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pilot & { seat: number })[], pickups: readonly Loot[], supplies: readonly SupplyState[], sense: BotSense) {

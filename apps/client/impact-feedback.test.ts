@@ -1,16 +1,19 @@
 import { expect, it } from 'vitest'
-import { confirmationKind, contactFor, ContactAnchor, ContactHold, type Hit } from './impact-feedback'
+import { confirmationKind, contactFor, ContactAnchor, ContactHold, impactFeedback, type Hit } from './impact-feedback'
 import { vec } from '../../packages/shared/movement/math'
 
 const hit: Hit = { type: 'hit', target: 'victim', point: vec(), amount: 7, killed: false, headshot: false, delivery: 'weapon' }
 
 it('gives ordinary weapon hits a light hitstop and scales powerful impacts by nominal strength', () => {
-  expect(contactFor(hit)).toMatchObject({ kind: 'light', duration: 0.085, pose: 'current', target: 'victim' })
+  const { hitstop, finishingHold } = impactFeedback
+  expect(contactFor(hit)).toMatchObject({ kind: 'light', duration: hitstop.weapon, pose: 'current', target: 'victim' })
+  expect(contactFor({ ...hit, killed: true })?.duration).toBeCloseTo(hitstop.weapon + finishingHold)
   expect(confirmationKind({ ...hit, killed: true, headshot: true })).toBe('criticalKill')
-  expect(contactFor({ ...hit, melee: true })).toMatchObject({ duration: 0.085, pose: 'light' })
-  expect(contactFor({ ...hit, melee: true, heavy: true })).toMatchObject({ duration: 0.14, pose: 'heavy' })
-  expect(contactFor({ ...hit, delivery: 'ability', strength: 75 })?.duration).toBe(0.14)
-  expect(contactFor({ ...hit, titan: true, strength: 160 })?.duration).toBe(0.18)
+  expect(contactFor({ ...hit, melee: true })).toMatchObject({ duration: hitstop.light, pose: 'light' })
+  expect(contactFor({ ...hit, melee: true, heavy: true })).toMatchObject({ duration: hitstop.heavy, pose: 'heavy' })
+  expect(contactFor({ ...hit, delivery: 'ability', strength: 0 })?.duration).toBe(hitstop.ability[0])
+  expect(contactFor({ ...hit, delivery: 'ability', strength: 75 })?.duration).toBe(hitstop.ability[1])
+  expect(contactFor({ ...hit, titan: true, strength: 160 })?.duration).toBe(hitstop.titan[1])
 })
 
 it('samples the strongest pending contact, bounds repeated holds, and resumes with leftover frame time', () => {
@@ -18,13 +21,13 @@ it('samples the strongest pending contact, bounds repeated holds, and resumes wi
   hold.request(0.035, 'reaction')
   hold.request(0.065, 'heavy')
   expect(hold.advance(0.016)).toEqual({ held: true, sample: 'heavy', elapsed: 0 })
-  hold.request(0.10, 'heavy')
+  expect(hold.request(0.035, 'reaction')).toBe(false)
   expect(hold.advance(0.05)).toEqual({ held: true, sample: undefined, elapsed: 0 })
   const released = hold.advance(0.020)
   expect(released.held).toBe(false)
   expect(released.elapsed).toBeCloseTo(0.005)
-  hold.request(0.065, 'heavy')
-  expect(hold.advance(0.016).held).toBe(false)
+  expect(hold.request(0.035, 'reaction')).toBe(true)
+  expect(hold.advance(0.016)).toEqual({ held: true, sample: 'reaction', elapsed: 0 })
 
   hold.clear()
   hold.request(0.035, 'reaction')

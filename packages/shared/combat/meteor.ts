@@ -30,6 +30,7 @@ export function meteorPlan(entity: Pilot, aim: AimInput) {
     const probe = plus(plus(position, across), vec(0, collisionMargin))
     const ground = rayTerrain(m, probe, down, depth)
     if (ground && ground.normal.y >= m.physics.walkableNormal) return plus(probe, scale(down, ground.timeOfImpact))
+    return undefined
   }
   const onReticle = hit && hit.normal.y >= m.physics.walkableNormal && aimed.y < position.y && length(offset) <= tuning.range
   const target = onReticle ? aimed : under(horizontal) ?? under(vec())

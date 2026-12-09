@@ -206,7 +206,7 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
   const redirectTime = redirect ? redirect.time * travel : Infinity
   const interactionLimit = Math.min(stop, redirectTime)
 
-  if (pierce && contacts) for (const { target, time, contact } of hits) {
+  if (pierce && contacts) for (const { target, time } of hits) {
     if (time >= interactionLimit) break
     const point = plus(position, scale(direction, time))
     const headshot = pierce.headshot !== undefined && contactHeadshot(target, point, collider.radius)

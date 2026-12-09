@@ -1,8 +1,6 @@
-import { guidanceTarget, transform } from '../../packages/shared/combat/components'
+import { guidanceTarget } from '../../packages/shared/combat/components'
 import { chestPoint } from '../../packages/shared/combat/aim'
 import { installCombatEntities } from '../../packages/shared/combat/entity-snapshot'
-import { flight } from '../../packages/shared/combat/flight-components'
-import { flightViews } from '../../packages/shared/combat/projectiles'
 import { spatialView, type PilotViewState } from '../../packages/shared/combat/presentation'
 import { syncSalvage } from '../../packages/shared/combat/salvage'
 import { freshFractures, syncFractures } from '../../packages/shared/combat/fracture'
@@ -55,7 +53,7 @@ interface InterpolationFrame extends Pick<MatchSnapshot, 'tick' | 'operators'> {
 
 interface Handlers {
   ready(arena: Pilot): void
-  snapshot(snapshot: PresentedMatch, snapped: boolean, correctedFlights: readonly string[]): void
+  snapshot(snapshot: PresentedMatch, snapped: boolean): void
   event(event: CombatEvent, phase: EventPhase, owner: string, tick: number, revision: number): void
   closed(): void
 }
@@ -79,6 +77,7 @@ function actionCue({ owner, revision, tick, event }: CombatEventRecord) {
   if (event.type === 'action') return `${owner}/${revision}/${event.actionId ?? tick}/${event.action}/${event.phase}`
   if (event.type === 'melee' && event.actionId !== undefined) return `${owner}/${revision}/${event.actionId}/melee`
   if (event.type === 'dash') return `${owner}/${revision}/${event.actionId}/dash`
+  return undefined
 }
 
 export class MatchConnection {
@@ -175,6 +174,7 @@ export class MatchConnection {
     this.local = undefined
     if (this.arena) disposeCombatWorld(this.arena.world)
     this.arena = undefined
+    return undefined
   }
 
 
@@ -339,8 +339,6 @@ export class MatchConnection {
       })
     }
     const before = this.arena.movement.position
-    const predictedTick = world.tick
-    const predictedFlights = roundChanged ? [] : flightViews(world, this.id)
     const revision = this.arena.life.revision
     const warps = this.arena.abilities.warps
     syncFractures(this.arena.world, snapshot.fractures ?? freshFractures())
@@ -360,19 +358,7 @@ export class MatchConnection {
     if (snapped) this.correction.set(0, 0, 0)
     else this.correction.add(difference).clampLength(0, 1)
     if (starting) this.handlers.ready(this.arena)
-    const correctedFlights: string[] = []
-    for (const prior of predictedFlights) {
-      const next = world.entities.get(prior.id, transform)
-      const state = world.entities.get(prior.id, flight)
-      if (!next || !state) continue
-      const travel = state.distance - prior.distance
-      const offset = minus(next.position, prior.position)
-      const changed = world.tick === predictedTick
-        ? length(offset) > 0.07
-        : travel < -0.07 || length(minus(offset, scale(prior.direction, travel))) > 0.42
-      if (changed && prior.discontinuity?.index === state.discontinuity?.index) correctedFlights.push(prior.id)
-    }
-    this.handlers.snapshot(presentation, snapped, correctedFlights)
+    this.handlers.snapshot(presentation, snapped)
     for (const entry of snapshot.events) {
       if (entry.owner !== this.id) {
         // The local body already uses the confirmed state for this contact.

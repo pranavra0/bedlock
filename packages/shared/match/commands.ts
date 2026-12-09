@@ -38,6 +38,7 @@ function shopFailure(match: Match, player: Operator, request: ShopRequest, tick:
   if (player.life.revision !== request.revision) return 'stale'
   if (match.status !== 'live' || player.role !== 'pilot' || !isDead(player.vitals)) return 'closed'
   if (tick >= (shopDeadline(player.vitals.respawnAt, match.endAt) ?? 0)) return 'late'
+  return undefined
 }
 
 /** Checks a store request now and queues it for the next tick. A reply comes back only on refusal. */
@@ -53,6 +54,7 @@ export function queuePurchase(match: Match, id: string, message: unknown): ShopR
   const reason = shopFailure(match, player, request, match.tick + 1)
   if (reason) return { ...receipt, ok: false, reason }
   player.shops.push(request)
+  return undefined
 }
 
 function commitPurchases(match: Match, player: Operator, tick: number) {

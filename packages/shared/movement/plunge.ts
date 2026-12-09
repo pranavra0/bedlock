@@ -58,4 +58,5 @@ export function plungeLanding(motor: MovementMotor, target = motor.rocket.plunge
   } finally {
     syncCollider(motor)
   }
+  return undefined
 }

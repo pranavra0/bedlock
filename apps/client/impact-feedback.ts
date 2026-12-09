@@ -79,6 +79,7 @@ export function contactFor(event: CombatEvent): ImpactContact | undefined {
   if (event.type === 'area' && event.authoritative && event.blast === 'cataclysm') {
     return { kind: 'titan', duration: hitstop.titan[0], pose: 'current' }
   }
+  return undefined
 }
 
 const posePriority = { current: 0, reaction: 1, light: 2, heavy: 2 }
@@ -86,7 +87,6 @@ const posePriority = { current: 0, reaction: 1, light: 2, heavy: 2 }
 export class ContactHold {
   private pending?: { duration: number; pose: ContactPose }
   private remaining = 0
-  private activeDuration = 0
   private repeatFrame = false
   private activePriority = 0
 
@@ -105,7 +105,6 @@ export class ContactHold {
     const sample = this.pending?.pose
     if (this.pending) {
       this.remaining = this.pending.duration
-      this.activeDuration = this.pending.duration
       this.activePriority = Math.max(posePriority[this.pending.pose] * 100, Math.min(100, this.pending.duration * 1000))
       this.repeatFrame = true
       this.pending = undefined
@@ -113,7 +112,7 @@ export class ContactHold {
     }
     const consumed = Math.min(this.remaining, elapsed)
     this.remaining -= consumed
-    if (this.remaining <= 0) this.activeDuration = this.activePriority = 0
+    if (this.remaining <= 0) this.activePriority = 0
     // A single contact frame looks like a pose change at a lower refresh rate.
     const repeat = this.repeatFrame && elapsed <= impactFeedback.maxRepeatedFrameTime
     this.repeatFrame = false
@@ -123,7 +122,7 @@ export class ContactHold {
 
   clear() {
     this.pending = undefined
-    this.remaining = this.activeDuration = this.activePriority = 0
+    this.remaining = this.activePriority = 0
     this.repeatFrame = false
   }
 }

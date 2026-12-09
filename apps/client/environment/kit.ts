@@ -23,6 +23,7 @@ class ArchitectureBatch {
 
   geometry() {
     if (this.count) return architectureGeometry(this.parts, this.count)
+    return undefined
   }
 }
 

@@ -553,7 +553,7 @@ async function start() {
     }
   }
 
-  function receive(snapshot: PresentedMatch, snapped: boolean, correctedFlights: readonly string[]) {
+  function receive(snapshot: PresentedMatch, snapped: boolean) {
     if (snapped) {
       previous.copy(arena.movement.position)
     } else previous.add(arena.movement.position).sub(current)

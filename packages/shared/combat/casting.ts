@@ -40,6 +40,7 @@ export function activationBlocked(entity: Pilot, pilotAction: boolean): CastReje
   // The pilot dash resolves in pre-motion, ahead of ability activation.
   if (pilotAction && dashState(entity)?.readyAt === tick + pilotDash.rearmTicks) return 'Action in progress'
   if (pilotAction && (showingHeavyWindup(entity) || entity.swordControl.swordSwing?.heavy)) return 'Action in progress'
+  return undefined
 }
 
 /** Plans Wrong Way or Meteor against the current aim. `apply` commits it to the pilot. */
@@ -98,6 +99,7 @@ function meteorImpact(entity: Pilot, landing: LandingPreview & { damage: number 
   }
   spatialImpulse(entity.world, entity.id, origin, center => {
     if (meteorContains(landing, center)) return plus(scale(unit(flat(minus(center, point))), 3), vec(0, lift))
+    return undefined
   })
   entity.abilities.stats.hits += hits
   if (!hits) entity.abilities.stats.misses++

@@ -115,6 +115,7 @@ export function groundPosition(world: RAPIER.World, position: Vec3, depth: numbe
   const from = plus(position, vec(0, 0.3))
   const hit = stageSurface(world, from, vec(0, -1), depth, false)
   if (hit && hit.normal.y >= 0.65) return plus(from, vec(0, 0.12 - hit.timeOfImpact))
+  return undefined
 }
 
 export function distanceToTerrain(world: RAPIER.World, origin: Vec3, direction: Vec3, distance: number) {

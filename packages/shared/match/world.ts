@@ -3,7 +3,7 @@ import { syncSalvage } from '../combat/salvage'
 import { advanceFractures } from '../combat/fracture'
 import { isDead, ticks } from '../combat/rules'
 import { clearAbilityEffects, type Pilot } from '../combat/combatant'
-import { BotBrain, createBot } from './bot'
+import { type BotBrain, createBot } from './bot'
 import { type InputCommand, type ShopItem, type ShopReply, type ShopRequest, SPAWN_PITCH, idleInput, encodeInput, MAX_REWIND_TICKS } from './protocol'
 import { type HistoryPose, idleFor, applyCommands, recordHistory, rewindPose } from './commands'
 import type { Loot, ProgressEvent, SoloOptions, RoundStatus, FfaState } from './ffa'
@@ -131,7 +131,7 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
         const viewTick = getOperator(match, source)?.lastInput.viewTick ?? 0
         return viewTick ? Math.max(0, Math.min(MAX_REWIND_TICKS, match.tick - viewTick)) : 0
       },
-      refillEquipment: id => refillPilotEquipment(match, getOperator(match, id)!),
+      refillEquipment: id => refillPilotEquipment(getOperator(match, id)!),
       dropWeapon: (owner, slot) => dropWeapon(match, owner, slot),
       canRespawn: () => match.status !== 'boss' || rules.bossMode === 'respawn',
       rewind: (source, target) => rewindPose(match, source, target),

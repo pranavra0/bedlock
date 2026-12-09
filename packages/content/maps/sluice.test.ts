@@ -1,4 +1,4 @@
-import { createMotor, MovementMotor } from '../../shared/movement/motor'
+import { createMotor, type MovementMotor } from '../../shared/movement/motor'
 import { stepMovement } from '../../shared/movement/locomotion'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'

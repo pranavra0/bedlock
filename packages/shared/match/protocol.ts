@@ -119,6 +119,7 @@ export function validateShop(value: unknown): ShopRequest | undefined {
   if (!receipt || !record(value)) return
   if (value.kind === 'weapon' && isWeapon(value.weapon) && value.weapon !== 'pistol') return { ...receipt, kind: 'weapon', weapon: value.weapon }
   if (value.kind === 'ability' && isAbility(value.ability)) return { ...receipt, kind: 'ability', ability: value.ability }
+  return undefined
 }
 
 export function shopReceipt(value: unknown) {

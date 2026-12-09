@@ -208,6 +208,7 @@ export function sweepHitboxes(shape: RAPIER.Shape, origin: Vec3, direction: Vec3
     if (hit && hit.time_of_impact < (nearest?.time_of_impact ?? Infinity)) nearest = hit
   }
   if (nearest && nearest.time_of_impact <= distance) return nearest
+  return undefined
 }
 
 function overlapsBallSweep(start: Vec3, end: Vec3, radius: number, center: Vec3, half: Vec3) {
@@ -234,6 +235,7 @@ function castHitboxes(ray: RAPIER.Ray, position: Vec3, parts: readonly Hitbox[],
     headshot = Boolean(part.headshot)
   }
   if (distance < limit) return { distance, headshot }
+  return undefined
 }
 
 export function castPlayer(entity: Pilot, ray: RAPIER.Ray, { position, height }: CombatPose, limit: number) {

@@ -320,6 +320,7 @@ export class AbilityView {
       if (hit && hit.normal.y >= arena.movement.physics.walkableNormal) {
         return { point: plus(start, scale(down, hit.timeOfImpact)), normal: hit.normal }
       }
+      return undefined
     }
     const count = this.tier === 'low' ? 6 : 10
     for (let i = 0; i < count; i++) {
@@ -367,6 +368,7 @@ export class AbilityView {
       const from = vec(at.x, point.y + hitHeight, at.z)
       const hit = stageSurface(terrain, from, down, hitHeight * 2, false)
       if (hit && hit.normal.y >= arena.movement.physics.walkableNormal) return plus(from, vec(0, 0.075 - hit.timeOfImpact))
+      return undefined
     }
     const edge = (angle: number, reach: number) => {
       const offset = plus(scale(direction, Math.cos(angle)), scale(across, Math.sin(angle)))

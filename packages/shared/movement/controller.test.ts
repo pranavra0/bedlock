@@ -1,4 +1,4 @@
-import { cameraDistance, createMotor, impulseMovement, restoreMovement, snapshotMovement, MovementMotor } from './motor'
+import { cameraDistance, createMotor, impulseMovement, restoreMovement, snapshotMovement, type MovementMotor } from './motor'
 import { stepMovement, type MovementInput } from './locomotion'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'

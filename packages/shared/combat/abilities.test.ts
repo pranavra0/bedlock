@@ -93,7 +93,7 @@ function blast(target: Pilot, source: Pilot, strength = 26) {
 
 it('launches enemies with a giant dodgeball that survives repeated bounces and snapshot restore', () => {
   const reboundWall: StageBox = { center: vec(0, 5, 14.25), size: vec(24, 10, 0.5), tone: 'wall' }
-  const { make, step, deploy, events } = stage([floor, reboundWall], { x: 18, z: 22 })
+  const { make, step, events } = stage([floor, reboundWall], { x: 18, z: 22 })
   const caster = make('caster', vec())
   const enemy = make('enemy', vec(0, 0, -10))
   step({}, 90)
@@ -599,8 +599,8 @@ it('keeps a light swing active through jet, dash and sliding', () => {
 it('parries simultaneous swings and holds dash until the commitment ends', () => {
   const { make, step, events } = stage([floor, { ...wall, center: vec(0, 2, -16) }])
   const pilot = make('pilot', vec())
-  const first = make('first', vec(-0.3, 0, -2), Math.PI)
-  const second = make('second', vec(0.3, 0, -2), Math.PI)
+  make('first', vec(-0.3, 0, -2), Math.PI)
+  make('second', vec(0.3, 0, -2), Math.PI)
   step({}, 10)
   const heavy = { combat: { melee: true } }
   step({ first: { combat: { melee: true, meleePressed: true } }, second: { combat: { melee: true, meleePressed: true } } })

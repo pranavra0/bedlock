@@ -10,7 +10,6 @@ import { explosionLightUniforms, setExplosionLight } from './explosion-lighting'
 import { explosionPresets, explosionQuality, type ExplosionCue, type ExplosionPreset } from './explosion-presets'
 
 const up = new Vector3(0, 1, 0)
-const right = new Vector3(1, 0, 0)
 const tau = 2 * Math.PI
 type Kind = keyof typeof explosionQuality.high.pool
 type Solid = Exclude<Kind, 'trail'>
@@ -54,8 +53,6 @@ function particle() {
     phase: 0, size: 0, heat: 0, dust: 0, width: 0, length: 0, floor: -Infinity,
   }
 }
-
-type Particle = ReturnType<typeof particle>
 
 function batch(kind: Solid, shape: BufferGeometry, capacity: number) {
   const effect = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(DynamicDrawUsage)
