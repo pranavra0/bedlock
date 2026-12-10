@@ -37,7 +37,7 @@ export const styleKits: readonly StyleKit[] = [
     },
     fit: { fit: 1, rise: 1, taper: -1 },
     neutrals: [0, 1, 4, 5, 29, 30, 3], accents: [10, 22, 7, 25, 11, 20],
-    hair: ['spiky', 'messy', 'sidecut', 'bob', 'ponytail'], hairDyes: [22, 10, 0],
+    hair: ['messy', 'swept', 'bob', 'pixie'], hairDyes: [22, 10, 0],
     eyes: ['sharp', 'round', 'sleepy'], brows: ['bold', 'soft', 'thin'], marks: ['none', 'none', 'bandage'],
   },
   {
@@ -50,7 +50,7 @@ export const styleKits: readonly StyleKit[] = [
     },
     fit: { fit: -1, taper: -2, length: 0 },
     neutrals: [5, 4, 3, 31, 2], accents: [23, 24, 26, 10, 19],
-    hair: ['sidecut', 'spiky', 'long', 'bob', 'ponytail'], hairDyes: [0, 1, 23, 31],
+    hair: ['swept', 'pixie', 'hime', 'bob', 'flowing'], hairDyes: [0, 1, 23, 31],
     eyes: ['sleepy', 'sharp', 'cat'], brows: ['thin', 'bold'], marks: ['none', 'none', 'stripe'],
   },
   {
@@ -63,7 +63,7 @@ export const styleKits: readonly StyleKit[] = [
     },
     fit: { length: -1, fit: 0 },
     neutrals: [0, 14, 18, 5, 15, 16], accents: [19, 13, 15, 6, 17, 21],
-    hair: ['twintails', 'buns', 'bob', 'long', 'ponytail'], hairDyes: [13, 15, 16, 19, 14],
+    hair: ['twintails', 'fluffy', 'tufts', 'bob', 'flowing'], hairDyes: [13, 15, 16, 19, 14],
     eyes: ['sparkle', 'round', 'star'], brows: ['soft', 'thin'], marks: ['blush', 'blush', 'heart', 'none'],
   },
   {
@@ -76,7 +76,7 @@ export const styleKits: readonly StyleKit[] = [
     },
     fit: { fit: 1, length: 0 },
     neutrals: [5, 4, 3, 8], accents: [7, 19, 20, 6, 0],
-    hair: ['long', 'messy', 'sidecut', 'spiky'], hairDyes: [0, 7, 19, 20, 8],
+    hair: ['hime', 'messy', 'swept', 'pixie'], hairDyes: [0, 7, 19, 20, 8],
     eyes: ['cat', 'sharp'], brows: ['angry', 'thin', 'bold'], marks: ['stripe', 'bandage', 'none', 'none'],
   },
   {
@@ -88,7 +88,7 @@ export const styleKits: readonly StyleKit[] = [
     },
     fit: { fit: 0, length: -1, taper: -1 },
     neutrals: [0, 1, 4, 5, 3], accents: [22, 7, 10, 25, 23, 11],
-    hair: ['ponytail', 'spiky', 'messy', 'bob', 'buns'], hairDyes: [10, 22],
+    hair: ['tufts', 'messy', 'swept', 'bob', 'fluffy'], hairDyes: [10, 22],
     eyes: ['round', 'sharp', 'sparkle'], brows: ['soft', 'bold'], marks: ['none', 'none', 'freckles'],
   },
   {
@@ -101,7 +101,7 @@ export const styleKits: readonly StyleKit[] = [
     },
     fit: { fit: 1, taper: 1 },
     neutrals: [5, 0, 4, 29, 8, 31], accents: [7, 15, 12, 24, 21],
-    hair: ['long', 'ponytail', 'sidecut', 'buns'], hairDyes: [0, 7, 20],
+    hair: ['hime', 'flowing', 'swept', 'pixie'], hairDyes: [0, 7, 20],
     eyes: ['sharp', 'sleepy', 'cat'], brows: ['thin', 'soft'], marks: ['none', 'none', 'stripe'],
   },
 ]

@@ -13,6 +13,7 @@ import { Runner } from '../rendering'
 import { characterLooks, setCharacterLook, type CharacterLook, type CharacterLookName } from './lighting'
 import { decodeAppearance, defaultAppearance, randomAppearance, type Appearance } from '../../../packages/content/cosmetics/appearance'
 import { expressions, type Expression } from './outfit/face'
+import { hairStyles, type HairStyle } from '../../../packages/content/cosmetics/catalog'
 
 const cameraViews = {
   front: [0, 1.14, -3.65], rear: [0, 1.14, 3.65], side: [-3.65, 1.14, 0],
@@ -106,12 +107,16 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
   let showCompanion = view === 'gameplay'
   let runner: Runner
   let age = 0
-  // ?outfit=<encoded appearance>, ?seed=<n> for a random one, ?body=a|b, ?expression=<name>, ?grid=<count> for a line-up.
+  // ?outfit=<encoded appearance>, ?seed=<n> for a random one, ?body=a|b, ?hair=<style>, ?bare=1 for no gear,
+  // ?expression=<name>, ?grid=<count> for a line-up.
   const seed = query.get('seed')
   const outfitQuery = query.get('outfit')
   let appearance: Appearance = outfitQuery ? decodeAppearance(outfitQuery) : seed ? randomAppearance(Number(seed)) : defaultAppearance
   const bodyQuery = query.get('body')
   if (bodyQuery === 'a' || bodyQuery === 'b') appearance = { ...appearance, body: bodyQuery }
+  const hairQuery = query.get('hair')
+  if (hairQuery && (hairStyles as readonly string[]).includes(hairQuery)) appearance = { ...appearance, hair: hairQuery as HairStyle }
+  if (query.get('bare') === '1') appearance = { ...appearance, items: {} }
   const expressionQuery = query.get('expression') as Expression | null
   const held = expressionQuery && (expressions as readonly string[]).includes(expressionQuery) ? expressionQuery : undefined
   const gridCount = Math.min(12, Number(query.get('grid') ?? 0))
@@ -187,6 +192,7 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
 
   function restart() {
     runner.resetCombatPose()
+    if (held) runner.express(held, Infinity)
     age = 0
     // When paused, sample past the transition so a newly selected pose is visible.
     const frames = !playing && !capture ? 10 : 1
@@ -226,7 +232,7 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
   window.addEventListener('resize', resize)
   resize()
 
-  await loadModels(['pilot', 'pilot-b', 'drone', 'katana', 'rifle'])
+  await loadModels(['pilot', 'pilot-b', 'hair', 'drone', 'katana', 'rifle'])
   runner = makeRunner()
   for (let index = 0; index < gridCount; index++) {
     lineup.push(new Runner(scene, ragdollWorld, showCompanion, false, randomAppearance(Number(seed ?? 1) * 31 + index + 1)))

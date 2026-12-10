@@ -10,7 +10,8 @@ export type BodyId = typeof bodies[number]
 export const eyeShapes = ['sparkle', 'round', 'sharp', 'sleepy', 'star', 'cat'] as const
 export const browShapes = ['soft', 'bold', 'angry', 'thin'] as const
 export const faceMarks = ['none', 'blush', 'freckles', 'bandage', 'whiskers', 'stripe', 'heart'] as const
-export const hairStyles = ['spiky', 'bob', 'twintails', 'ponytail', 'long', 'messy', 'sidecut', 'buns'] as const
+/** Authored styles in public/models/hair.glb; see scripts/characters/build-anime-pilots.py. */
+export const hairStyles = ['messy', 'swept', 'bob', 'pixie', 'fluffy', 'tufts', 'twintails', 'flowing', 'hime'] as const
 
 export type EyeShape = typeof eyeShapes[number]
 export type BrowShape = typeof browShapes[number]
@@ -53,7 +54,7 @@ export interface CosmeticItem {
   readonly fitNames?: Partial<Record<FitAxis, FitNames>>
   /** Other slots this item fills; they must be empty. */
   readonly occupies?: readonly GearSlot[]
-  /** Headwear that sits on the crown hides the hair's crown locks. */
+  /** Headwear that covers the crown grows to fit over the hair. */
   readonly hair?: 'free' | 'capped'
 }
 
@@ -146,6 +147,6 @@ export const markLabels: Record<FaceMark, string> = {
   none: 'None', blush: 'Blush', freckles: 'Freckles', bandage: 'Bandage', whiskers: 'Whiskers', stripe: 'War paint', heart: 'Heart',
 }
 export const hairLabels: Record<HairStyle, string> = {
-  spiky: 'Spiky', bob: 'Bob', twintails: 'Twin tails', ponytail: 'Ponytail', long: 'Long', messy: 'Messy',
-  sidecut: 'Side swept', buns: 'Space buns',
+  messy: 'Messy', swept: 'Swept', bob: 'Bob', pixie: 'Pixie', fluffy: 'Fluffy', tufts: 'Tufts', twintails: 'Twin tails',
+  flowing: 'Flowing', hime: 'Hime cut',
 }

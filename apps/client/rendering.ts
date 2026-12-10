@@ -14,7 +14,7 @@ import type { Vec3 } from '../../packages/shared/movement/math'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
 import { CelMaterial } from './environment/materials'
 import { boostWake, SmokeWake } from './rocket-wake-view'
-import { animationClips, model, weaponLength, weaponModel } from './assets/models'
+import { animationClips, model, modelScene, weaponLength, weaponModel } from './assets/models'
 import { ContactAnchor, ContactHold, impactFeedback, type ContactPose } from './impact-feedback'
 import { Outfit } from './character/outfit/outfit'
 import { defaultAppearance, type Appearance } from '../../packages/content/cosmetics/appearance'
@@ -353,6 +353,10 @@ export class Runner {
 
     const clips = animationClips('pilot')
     const idleTracks = clips.find(clip => clip.name === names.idle)!.tracks
+    // The clips are authored on body A; pelvis travel follows this body's own hips.
+    const clipHips = modelScene('pilot').getObjectByName('pelvis')!.position
+    const hips = this.pilot.getObjectByName('pelvis')!.position.clone()
+    const hipScale = hips.z / clipHips.z
     // The source character faces +Z. Simulation yaw zero faces -Z.
     this.pilot.rotation.y = Math.PI
     for (const name of Object.keys(names) as Motion[]) {
@@ -365,6 +369,18 @@ export class Runner {
         ? source.tracks.filter(track => !/pelvis\.position$/i.test(track.name)
           && !/pelvis\.quaternion$/i.test(track.name))
         : source.tracks
+      if (hipScale !== 1) {
+        clipTracks = clipTracks.map(track => {
+          if (track.name !== 'pelvis.position') return track
+          const fitted = track.clone()
+          for (let at = 0; at < fitted.values.length; at += 3) {
+            fitted.values[at] = hips.x + (fitted.values[at] - clipHips.x) * hipScale
+            fitted.values[at + 1] = hips.y + (fitted.values[at + 1] - clipHips.y) * hipScale
+            fitted.values[at + 2] = hips.z + (fitted.values[at + 2] - clipHips.z) * hipScale
+          }
+          return fitted
+        })
+      }
       if (name === 'crouch' || name === 'tuck') {
         clipTracks = clipTracks.map(track => {
           // Bring the pose into the crouched capsule along the rig's vertical axis.

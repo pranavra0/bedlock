@@ -6,7 +6,7 @@ import { CelMaterial } from '../../environment/materials'
 import {
   buildBackItem, buildCharm, buildFaceGear, buildGarmentExtras, buildGunbotGear, buildHeadwear, buildLimbExtras, type PropBuild,
 } from './accessories'
-import { Anatomy, pilotParts } from './anatomy'
+import { Anatomy, pilotBody } from './anatomy'
 import { FaceDriver, faceMesh, type Expression } from './face'
 import { buildShell, buildSkirt, fitOf, garmentPaint, garmentRecipe, layerOf, type ShellRecipe } from './garments'
 import { buildHair } from './hair'
@@ -14,9 +14,6 @@ import { Stance } from './stance'
 import { disposeTree } from './paint'
 import { bodyTexture } from './skin'
 import type { ChainRibbon, ChainTube, SpringChain } from './springs'
-
-/** Anime proportions: the head is drawn larger than the base body's. */
-export const headScale = 1.2
 
 export interface OutfitMounts {
   /** The gunbot model, for hats. */
@@ -34,7 +31,6 @@ type Chain = { chain: SpringChain; mesh: ChainTube | ChainRibbon }
  */
 export class Outfit {
   readonly anatomy: Anatomy
-  private readonly head: Object3D
   private readonly headFrame: Group
   private readonly spineFrame: Group
   private readonly thighFrames: Group[]
@@ -56,9 +52,8 @@ export class Outfit {
   private gunbotTop?: { position: Vector3; size: number }
 
   constructor(readonly pilot: Object3D, appearance: Appearance, private readonly mounts: OutfitMounts = {}) {
-    const { body, eyes, brows } = pilotParts(pilot)
-    this.anatomy = new Anatomy(pilot, body, eyes)
-    this.head = this.anatomy.bones.get('Head')!
+    const body = pilotBody(pilot)
+    this.anatomy = new Anatomy(pilot, body)
     const { head } = this.anatomy
     this.headFrame = this.anatomy.frame('Head', head.center)
     const spine = this.anatomy.bindPosition('spine_03')
@@ -71,9 +66,6 @@ export class Outfit {
     this.stance = new Stance(this.anatomy)
     this.loose.name = 'outfit:loose'
     pilot.add(this.loose)
-    if (brows) brows.visible = false
-    // The drawn face replaces the realistic eyes.
-    if (eyes) eyes.visible = false
     this.bodySource = (body.material as CelMaterial).map ?? undefined
     const { mesh, layout } = faceMesh(this.anatomy)
     this.faceMaterial = mesh.material
@@ -90,16 +82,16 @@ export class Outfit {
     if (key === this.key) return
     this.key = key
     this.clear()
-    const { body } = pilotParts(this.pilot)
+    const body = pilotBody(this.pilot)
     const skin = skinTones[appearance.skin]
     const bodyMaterial = body.material as CelMaterial
     if (this.bodySource) bodyMaterial.map = bodyTexture(this.bodySource, skin, dyes[appearance.base])
     this.face.restyle(faceStyle(appearance))
     const items = appearance.items
     const tints = (slot: GearSlot) => items[slot]!.tints.map(index => dyes[index])
-    const capped = items.headwear ? cosmeticById.get(items.headwear.id)?.hair === 'capped' : false
-
-    const hair = buildHair(this.headFrame, this.anatomy.head, appearance.hair, dyes[appearance.hairColor], dyes[appearance.hairTip], capped)
+    const headBone = this.anatomy.bindPosition('Head').sub(this.anatomy.head.center)
+    const hair = buildHair(this.headFrame, headBone, body.userData.faceWidth as number, appearance.hair, dyes[appearance.hairColor],
+      dyes[appearance.hairTip])
     this.parts.push(hair.root)
     for (const { chain, tube } of hair.chains) this.track({ chain, mesh: tube })
 
@@ -118,7 +110,17 @@ export class Outfit {
         calf: this.calfFrames.map((frame, index) => ({ frame, side: index ? -1 : 1 })),
       }, worn.id, colors))
     }
-    if (items.headwear) this.props(buildHeadwear(this.headFrame, this.anatomy.head, items.headwear.id, tints('headwear')))
+    if (items.headwear) {
+      const headwear = buildHeadwear(this.headFrame, this.anatomy.head, items.headwear.id, tints('headwear'))
+      // Headwear is sized to the skull; the authored hair is fuller, so hats grow to sit over the hair at the crown.
+      const { head } = this.anatomy
+      const eyeLine = (head.eyes[0]?.center.y ?? head.center.y) - head.center.y
+      const skull = Math.max(head.radius.x, head.radius.z)
+      if (cosmeticById.get(items.headwear.id)?.hair === 'capped') {
+        headwear.root.scale.setScalar(Math.min(1.35, Math.max(1, hair.crown(eyeLine + 0.03) / (skull * 1.08))))
+      }
+      this.props(headwear)
+    }
     if (items.faceAccessory) this.props(buildFaceGear(this.headFrame, this.anatomy.head, items.faceAccessory.id, tints('faceAccessory')))
     if (items.back) this.props(buildBackItem(this.spineFrame, items.back.id, tints('back'), this.shoulders, this.chest))
     if (items.charm) {
@@ -144,7 +146,6 @@ export class Outfit {
 
   /** Called after the rig is animated and before world matrices are taken; `poise` is how idle the pilot is, 0 to 1. */
   pose(poise = 0) {
-    this.head.scale.setScalar(headScale)
     this.stance.apply(poise)
   }
 
