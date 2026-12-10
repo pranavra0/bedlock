@@ -63,6 +63,8 @@ export const pilotMovement = {
     hover: true,
     /** Hover climb at level pitch, in units of `hoverClimb`. */
     hoverBias: 0.2,
+    /** Pitch (radians) either side of level that the hover ignores, so an ordinary camera tilt holds altitude. */
+    hoverDeadzone: 0,
     /** Fuel use while hovering, as a share of `consumption`. */
     hoverFuel: 1,
     softSpeed: 28,

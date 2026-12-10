@@ -29,7 +29,7 @@ import { landPounce, prepareActions } from './action-motion'
 import { stepThrownMotor } from '../movement/titan-motor'
 import { airMeleeCues, canGetUp, dashOutOfReactions, hangMotion, knockedDown, settleAirReactions } from './air-melee'
 import { strikeLunge } from './sweeping-strike'
-import { airTurnScale, chargeMotion, spendStored } from './air-duel'
+import { airTurnScale, chargeMotion, holdHoverSpeed, spendStored } from './air-duel'
 import { impulseBody, redirectContact, redirectedVelocity, takeForce, useRedirect } from './spatial'
 
 export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean }) {
@@ -112,6 +112,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const gravityScale = sword ? Math.min(hangMotion(entity), chargeMotion(entity)) : 1
   const rig = entity.role === 'pilot' ? rigTuning(entity) : undefined
   const rope = downed ? undefined : tetherRope(entity)
+  if (sword) holdHoverSpeed(entity, rig?.hoverHold, step)
   const fallSpeed = stepMovement(m, step, lunge, steering * (policy?.thrust ?? 1), steering, impulse,
     { acceleration: activeModifiers(entity)?.acceleration, lateral: policy?.lateral, boostBlocked: policy?.jetsCut,
       gravityScale, turnScale: sword ? airTurnScale(entity) : undefined, glide: gravityScale === 1 ? rig?.glide : undefined,

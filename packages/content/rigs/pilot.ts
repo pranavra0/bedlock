@@ -20,6 +20,20 @@ export interface RigTuning {
   glide?: GlideTuning
   burst?: BurstTuning
   tether?: TetherTuning
+  hoverHold?: HoverHoldTuning
+}
+
+/**
+ * Anchor: braking into a hover holds the speed it killed, like the heavy charge does. The next dash, heavy or lunge
+ * spends it, so a pilot can stop dead and leave just as fast.
+ */
+export interface HoverHoldTuning {
+  /** Slower than this, a hover holds nothing. */
+  minimumSpeed: number
+  /** Share of the speed at the start of the hover that is held. */
+  store: number
+  /** Seconds the held speed lasts after the hover catches it. A faster entry replaces it and restarts the clock. */
+  seconds: number
 }
 
 /** Kite: off the jets the pilot glides. Turning rotates its speed instead of bleeding it, and diving feeds it. */
@@ -64,6 +78,9 @@ export interface TetherTuning {
 export const rigIds = ['kite', 'anchor', 'tether', 'comet'] as const
 export type Rig = typeof rigIds[number]
 
+/** A practice rig stand installs its rig on a pilot this close to it. */
+export const rigStandRadius = 1.8
+
 export const isRig = (value: unknown): value is Rig => rigIds.includes(value as Rig)
 
 export const pilotRigs: Record<Rig, RigTuning> = {
@@ -77,11 +94,14 @@ export const pilotRigs: Record<Rig, RigTuning> = {
   },
   anchor: {
     name: 'Anchor', symbol: '⚓', color: 0xf0a85a,
-    description: 'Holds still in the air. Short, quick dashes and a hard brake.',
-    // Hover holds altitude at level pitch, stops dead and sips fuel. Top speed is low.
-    rocket: { hoverBias: 0, hoverDrag: 42, hoverFuel: 0.45, brake: 3, airTurnRate: 7.5, fastTurnRate: 2.4,
+    description: 'Hovers in place for free and keeps the speed it stopped. Dart or swing out to spend it.',
+    // A hummingbird: hover holds altitude at level pitch, stops dead and burns no fuel. Fuel still refills only
+    // while the jets are off, so the tank is a budget of darts (about six or seven).
+    // Level-ish camera pitches hold altitude. Top speed is low.
+    rocket: { hoverBias: 0, hoverDeadzone: 0.3, hoverDrag: 42, hoverFuel: 0, brake: 3, airTurnRate: 7.5, fastTurnRate: 2.4,
       softSpeed: 22, maxSpeed: 38 },
-    dash: { burstSpeed: 14, fuelFraction: 0.1, rearmTicks: 5 },
+    dash: { burstSpeed: 14, fuelFraction: 0.15, rearmTicks: 5 },
+    hoverHold: { minimumSpeed: 6, store: 0.85, seconds: 1.5 },
   },
   tether: {
     name: 'Tether', symbol: '⥉', color: 0xc78cff,

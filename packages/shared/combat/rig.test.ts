@@ -46,3 +46,17 @@ it('hooks an unfamiliar living body with the Tether, yanks it, and replays the l
   expect(pilot.movement.tuning.rocket).toMatchObject({ hover: true })
   expect(reeled).toBeLessThan(-0.5)
 })
+
+it('lets an Anchor hover in place without fuel while its tank stays a budget of darts', () => {
+  const world = createCombatWorld([floor], { authoritative: true })
+  worlds.push(world)
+  const pilot = spawnPilot(world, vec(0, 12, 0), { id: 'pilot' })
+  equipRig(pilot, 'anchor')
+  pilot.movement.velocity = vec(0, 0, -20)
+  pilot.movement.rocket.fuel = 40
+  const hover: ArenaInput = { ...input(), movement: { ...input().movement, boost: true } }
+  for (let tick = 0; tick < 300; tick++) stepCombat(world, [{ pilot, input: hover }], true, false)
+  expect(pilot.movement.grounded).toBe(false)
+  expect(Math.abs(pilot.movement.velocity.z)).toBeLessThan(0.5)
+  expect(pilot.movement.rocket.fuel).toBeCloseTo(40)
+})

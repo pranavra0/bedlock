@@ -2,6 +2,7 @@ import type RAPIER from '@dimforge/rapier3d-compat'
 import type { TargetDefinition } from '../../shared/combat/practice-targets'
 import type { CombatWorld } from '../../shared/combat/world'
 import type { Vec3 } from '../../shared/movement/math'
+import type { Rig } from '../rigs/pilot'
 import type { StageSolid } from '../../shared/physics/stage'
 import type { Breakable } from './failures'
 import type { NavigationNode } from './navigation'
@@ -40,8 +41,12 @@ export interface ArenaMap {
   routes(world: CombatWorld): readonly NavigationNode[]
   /** Bots may take straight shortcuts up and down slopes that keep floor support. */
   slopedShortcuts?: boolean
-  practice: { spawn: Vec3; starts: PracticeStarts; targets: readonly TargetDefinition[] }
+  /** `rigs`: practice rig stands, each placed where its rig has something to fly at. A point above its ground. */
+  practice: { spawn: Vec3; starts: PracticeStarts; targets: readonly TargetDefinition[]; rigs: readonly RigStand[] }
 }
+
+/** A practice rig stand. It never runs out: flying into it installs the rig. */
+export interface RigStand { rig: Rig; position: Vec3 }
 
 export function isMapId(value: unknown): value is MapId {
   return typeof value === 'string' && (mapIds as readonly string[]).includes(value)

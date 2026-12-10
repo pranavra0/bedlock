@@ -3,7 +3,7 @@ import { vec, type Vec3 } from '../../shared/movement/math'
 import { stageTemplate, type StageSolid } from '../../shared/physics/stage'
 import { block, deck, ramp, road, terrainGrid, viaduct } from './architecture'
 import { routeGraph } from './navigation'
-import type { ArenaMap } from './arena'
+import type { ArenaMap, RigStand } from './arena'
 import { fractureMask } from '../../shared/combat/fracture'
 
 import { sluiceFailures } from './failures'
@@ -119,6 +119,17 @@ export const sluiceRangeTargets: TargetDefinition[] = [
     patrol: { offset: vec(4.2, 0, 0), period: 5.4 } },
 ]
 
+/**
+ * Kite at the top of the kicker, to glide out over the bowl. Anchor beside the start, over the bowl's edge.
+ * Tether against the kicker's side, with the chute and the viaduct to swing from. Comet on the open south bank.
+ */
+export const sluiceRigStands: RigStand[] = [
+  { rig: 'kite', position: vec(19, 7, 23.5) },
+  { rig: 'anchor', position: vec(-3, 1, 33) },
+  { rig: 'tether', position: vec(10, 1, 30) },
+  { rig: 'comet', position: vec(-20, 1, 42) },
+]
+
 const points = {
   south: vec(0, 0, 30), southRim: vec(1, 0, 20.5), southBowl: vec(1, -5, 5.5),
   channel: vec(1, -5, -9), drain: vec(0, -5, 0), northBowl: vec(1, -5, -32), northRim: vec(1, 0, -47.25),
@@ -198,5 +209,5 @@ export const sluiceMap: ArenaMap = {
   seats: sluiceSeats, mechSpawn, assaultSpawns, supplies: sluiceSupplies, patrol: sluicePatrol,
   failures: sluiceFailures, salvage: sluiceSalvage,
   routes: world => sluiceRouteVariants[(fractureMask(world) & 3) | (world.salvage?.pose.phase === 'docked' ? 4 : 0)],
-  practice: { spawn: sluiceRangeSpawn, starts: sluicePracticeStarts, targets: sluiceRangeTargets },
+  practice: { spawn: sluiceRangeSpawn, starts: sluicePracticeStarts, targets: sluiceRangeTargets, rigs: sluiceRigStands },
 }

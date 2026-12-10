@@ -7,13 +7,14 @@ import { canParry, deflectMelee } from './weapons'
 import { swordTuning, swordVolume } from '../../content/weapons/pilot'
 import type { PilotWeapon } from '../../content/weapons/pilot'
 import type { Ability } from '../../content/abilities/pilot'
-import type { Rig } from '../../content/rigs/pilot'
+import { rigStandRadius, type Rig } from '../../content/rigs/pilot'
+import type { RigStand } from '../../content/maps/arena'
 import { equipRig } from './rig'
 import { resetDrone } from './drone'
 import { freshCastStats } from './abilities'
 import { addWeapon, freshArsenal, freshSlot } from './pilot'
 import { dot, minus, length, plus, scale, unit, flat, vec, type Vec3 } from '../movement/math'
-import { distanceToTerrain, hasClearPath, cut } from '../physics/stage'
+import { distanceToTerrain, groundPosition, hasClearPath, cut } from '../physics/stage'
 import { impulseBody } from './spatial'
 import { applyDamage } from './damage'
 import RAPIER from '@dimforge/rapier3d-compat'
@@ -38,6 +39,20 @@ export function setPracticeLoadout(entity: Pilot, loadout: PracticeLoadout) {
 
 export function practiceLoadout(entity: Pilot): PracticeLoadout {
   return { weapon: entity.weaponControl.arsenal.slots[1]?.weapon, ability: entity.abilities.equipped, rig: entity.rig.id }
+}
+
+/** The map's practice rig stands, set on the ground under each point. */
+export function placeRigStands(world: CombatWorld, stands: readonly RigStand[]): RigStand[] {
+  return stands.map(stand => ({ ...stand, position: groundPosition(world.terrain, stand.position, 4) ?? stand.position }))
+}
+
+/** A living pilot that reaches a stand for a rig it isn't carrying takes that rig. Returns the rig it took. */
+export function touchRigStands(entity: Pilot, stands: readonly RigStand[]): Rig | undefined {
+  if (isDead(entity.vitals) || entity.role !== 'pilot') return
+  const stand = stands.find(({ rig, position }) => rig !== entity.rig.id && length(minus(entity.movement.position, position)) <= rigStandRadius)
+  if (!stand) return
+  equipRig(entity, stand.rig)
+  return stand.rig
 }
 
 export function refillPracticeVitals(entity: Pilot) {

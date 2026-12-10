@@ -15,7 +15,8 @@ import { isDead, clamp } from '../../packages/shared/combat/rules'
 import { pilotView } from '../../packages/shared/combat/presentation'
 import { clearBufferedInput, type Pilot } from '../../packages/shared/combat/combatant'
 import { groundPosition, stageSurface } from '../../packages/shared/physics/stage'
-import { claimPracticePrize, keepPracticePrism, practiceLoadout, refillPracticeVitals, resetRange as resetPractice, setPracticeLoadout,
+import { claimPracticePrize, keepPracticePrism, placeRigStands, practiceLoadout, refillPracticeVitals, resetRange as resetPractice, setPracticeLoadout,
+  touchRigStands,
   type PracticeLoadout } from '../../packages/shared/combat/practice'
 import { prismState, strikeStates } from '../../packages/shared/match/prism'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
@@ -27,7 +28,7 @@ import { abilityIds, isAbility, pilotAbilities } from '../../packages/content/ab
 import { isRig, pilotRigs, rigIds } from '../../packages/content/rigs/pilot'
 import { facingOf } from '../../packages/shared/combat/aim'
 import { activeWeapon } from '../../packages/shared/combat/weapons'
-import { botDifficulties, type FfaState, type ProgressEvent, type SoloOptions } from '../../packages/shared/match/ffa'
+import { botDifficulties, type FfaState, type Loot, type ProgressEvent, type SoloOptions } from '../../packages/shared/match/ffa'
 import { ffaRules } from '../../packages/content/match/ffa'
 import { FixedClock } from '../../packages/shared/movement/clock'
 import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
@@ -122,6 +123,16 @@ async function start() {
     if (!arrived) return
     orbital.arrive(arrived)
     audio.prismArrival(arrived, arena.movement.position, input.facing())
+  }
+  /** Rig stands on the range: fly into one to take its rig. Drawn as the match's rig pickups. */
+  const rigStands = placeRigStands(rangeWorld, map.practice.rigs)
+  const rigStandLoot: Loot[] = rigStands.map(({ rig, position }, index) => ({ id: -1 - index, kind: 'rig', rig, position }))
+  function touchRangeRigs() {
+    const rig = touchRigStands(range, rigStands)
+    if (!rig) return
+    syncPracticeLoadout()
+    hud.showNotice(pilotRigs[rig].name + ' rig · ' + pilotRigs[rig].description, performance.now())
+    audio.progression({ type: 'pickup', kind: 'rig', rig, position: range.movement.position }, arena.movement.position, input.facing())
   }
   const rangeTuning = { ...pilotMovement, rocket: { ...pilotMovement.rocket } }
   const range = spawnPilot(rangeWorld, map.practice.spawn, { pilotTuning: rangeTuning })
@@ -1061,7 +1072,10 @@ async function start() {
       if (connection) connection.step(command, engaged && !watching)
       else {
         stepPilot(arena, command)
-        if (practice && arena === range) keepRangePrism()
+        if (practice && arena === range) {
+          keepRangePrism()
+          touchRangeRigs()
+        }
       }
       current.copy(arena.movement.position)
       if (arena.abilities.warps !== warps || length(minus(current, previous)) > 2) previous.copy(current)
@@ -1147,7 +1161,7 @@ async function start() {
     const fieldState = connection?.ffa
     field.deliveries(fieldState?.deliveries ?? [], now,
       review || connection?.isSolo && !simulate ? 0 : elapsed * (connection?.speed ?? 1), elapsed)
-    field.update(fieldState?.pickups ?? [], fieldState?.supplies ?? [], [local, ...remote], now, elapsed, camera.view.quaternion,
+    field.update(ranged ? rigStandLoot : fieldState?.pickups ?? [], fieldState?.supplies ?? [], [local, ...remote], now, elapsed, camera.view.quaternion,
       id => id === arena.id ? ownView.shotOrigin(new Vector3()) : opponents.shotOrigin(id, new Vector3()))
     if (engaged && !review) {
       const rocket = arena.movement.rocket

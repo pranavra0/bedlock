@@ -115,7 +115,8 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     let applied: Vec3
     if (hovering) {
       // Boost with no direction hovers: pitch sets the climb, and drag bleeds horizontal speed.
-      const climb = tuning.hoverClimb * Math.max(-1, Math.min(1, tuning.hoverBias + pitch * 1.2))
+      const tilt = Math.sign(pitch) * Math.max(0, Math.abs(pitch) - tuning.hoverDeadzone)
+      const climb = tuning.hoverClimb * Math.max(-1, Math.min(1, tuning.hoverBias + tilt * 1.2))
       const needed = (climb - motor.velocity.y) / TICK + (motor.grounded ? 0 : motor.tuning.gravity * gravityScale)
       const vertical = Math.max(0, Math.min(tuning.acceleration * thrustScale, needed)) * TICK
       const drag = planarSpeed > 1e-6 ? scale(planar, -Math.min(planarSpeed, tuning.hoverDrag * thrustScale * TICK) / planarSpeed) : vec()

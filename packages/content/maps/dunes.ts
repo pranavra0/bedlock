@@ -249,6 +249,16 @@ export function buildDunes(recipe: DunesRecipe = dunesRecipe): ArenaMap {
         aerial: { spawn: grounded({ x: 11, z: 0 }, 13), yaw: 0 },
       },
       targets: practiceTargets,
+      // Kite on the ring deck at the top of the ramp ahead of the start: a 10 m drop to dive off.
+      // Anchor beside the start, in the open by the stationary target. Tether between the dam and the ring,
+      // with the deck overhead, the dam face behind and the crossing target beyond. Comet out past the
+      // cover target, where the open sand outside the ring runs a long way.
+      rigs: [
+        { rig: 'kite', position: vec(polar(16, ring.radius).x, ring.height + 1, polar(16, ring.radius).z) },
+        { rig: 'anchor', position: grounded(polar(14.5, 73), 1) },
+        { rig: 'tether', position: grounded(polar(12, 63), 1) },
+        { rig: 'comet', position: grounded(polar(19.5, 86), 1) },
+      ],
     },
   }
 }
