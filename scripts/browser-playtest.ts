@@ -32,7 +32,7 @@ class TestRoom extends PilotRoom {
 
   protected override createMatch() {
     testRound = createMatch({ ...ffaRules, countdown: 1, duration: 120, supplyInterval: 7,
-      supplyDescent: 1.2, supplyHealth: 25, supplyChipsMin: 4, supplyChipsMax: 4 }, undefined, 1, 47, 'sluice')
+      supplyDescent: 1.2, supplyHealth: 25, supplyPatchesMin: 4, supplyPatchesMax: 4 }, undefined, 1, 47, 'sluice')
     return testRound
   }
 
@@ -511,16 +511,16 @@ try {
   const broken = await until(() => {
     const frame = supplier.snapshot
     if (frame && !frame.ffa.supplies.some(item => item.id === supply.id)
-      && frame.ffa.pickups.some(item => item.kind === 'chip')) return frame
+      && frame.ffa.pickups.some(item => item.kind === 'patch' && !item.down)) return frame
     return undefined
   }).finally(() => clearInterval(shoot))
-  const chip = broken.ffa.pickups.find(item => item.kind === 'chip')!
+  const patch = broken.ffa.pickups.find(item => item.kind === 'patch' && !item.down)!
   const duplicate = await until(() => peers[1].received.get(broken.tick))
   assert.deepEqual(broken.ffa, duplicate.ffa)
   assert.deepEqual(broken.operators, duplicate.operators)
-  placeAt(browserId, chip.position)
+  placeAt(browserId, patch.position)
   await waitText(page, '#pilot-rank', '/')
-  const progressed = await until(() => supplier.snapshot?.ffa.ranking.find(row => row.id === browserId && row.chips > 0))
+  const progressed = await until(() => supplier.snapshot?.ffa.ranking.find(row => row.id === browserId && row.patches > 0))
   assert.equal(progressed.id, browserId)
   testRound.endAt = Math.min(testRound.endAt, testRound.tick + 120)
   await until(() => testRound.status === 'boss', 24000)
@@ -532,7 +532,7 @@ try {
   const rematch = await until(() => supplier.snapshot?.ffa.round === 2 && supplier.snapshot)
   assert.equal(rematch.self.abilities.equipped, undefined)
   assert.equal(rematch.ffa.candidate, null)
-  assert.ok(rematch.ffa.ranking.every(row => !row.chips && !row.kills && !row.deaths))
+  assert.ok(rematch.ffa.ranking.every(row => !row.patches && !row.kills && !row.deaths))
   assert.deepEqual(errors, [])
   console.log(`Chromium plus seven Colyseus peers passed at ${rtt} ms simulated RTT. Gunbot deploy and recall, parry, weapon drops, respawn, Titan result and rematch agreed.`)
 } finally {

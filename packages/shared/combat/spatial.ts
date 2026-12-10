@@ -22,6 +22,12 @@ export const radialForce = component<RadialForce>('radial force')
 export const redirectSurface = component<RedirectSurface>('redirect surface')
 export const surfaceContacts = component<Map<Entity, number>>('surface contact cooldown')
 export const swordResponse = component<{ lastHitAt?: number }>('sword response')
+/**
+ * A loose object the blade bats rather than pushes: a light sends it toward the batter's crosshair at `light`
+ * (plus `lift` upward), a heavy along the swing at `heavy`. The owner of the object applies the new velocity.
+ */
+export interface BladeBat { light: number; heavy: number; lift: number; batted(striker: Entity, velocity: Vec3): void }
+export const bladeBat = component<BladeBat>('blade bat')
 export const replica = component<true>('snapshot replica')
 export const effectSlot = component<{ key: string }>('effect slot')
 const pendingImpulse = component<SubmittedImpulse[]>('pending spatial impulse')

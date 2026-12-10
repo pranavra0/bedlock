@@ -31,7 +31,6 @@ export interface CombatPolicy {
   allowsDamage(source: string, target: string): boolean
   allowsInfluence?(source: string, target: string): boolean
   respawn(id: string): { spawn: Vec3; yaw: number } | undefined
-  refillEquipment?(id: string): void
   respawnTime(id: string): number
   /** Seconds of protection after a respawn. */
   spawnProtection?(id: string): number
@@ -39,6 +38,10 @@ export interface CombatPolicy {
   /** Ticks between what the shooter saw and the present, for advancing new bolts. */
   latency?(source: string): number
   damaged(damage: Damage, amount: number): void
+  /** A blade launch (`launch`) or spike landed on a surviving pilot, along `direction`. Called after its damage. */
+  knocked?(source: string, target: string, kind: 'launch' | 'spike', direction: Vec3): void
+  /** A parry caught `attacker`'s swing. */
+  parried?(defender: string, attacker: string): void
   /** A pilot dropped a weapon. The match places it as loot. */
   dropWeapon?(owner: string, slot: import('./pilot').WeaponSlot): void
   killed(target: CombatTarget, damage: Damage): void

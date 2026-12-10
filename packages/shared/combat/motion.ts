@@ -116,7 +116,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const fallSpeed = stepMovement(m, step, lunge, steering * (policy?.thrust ?? 1), steering, impulse,
     { acceleration: activeModifiers(entity)?.acceleration, lateral: policy?.lateral, boostBlocked: policy?.jetsCut,
       gravityScale, turnScale: sword ? airTurnScale(entity) : undefined, glide: gravityScale === 1 ? rig?.glide : undefined,
-      rope, ...requests })
+      rope, skate: rig?.skate, ...requests })
   if (sword) settleAirReactions(entity)
   if (grounded && !m.grounded && m.mode === 'Jump' && entity.role === 'mech') {
     emitCombat(entity, { type: 'action', action: 'leap', phase: 'active', point: m.position, actionId: combat.actionSequence || world.tick })
@@ -187,6 +187,7 @@ function prepareDash(entity: Pilot, dash: DashControl, movement: MovementInput, 
     return
   }
   const cost = tuning.fuelFraction * (recovering(entity) && !gettingUp ? pilotLaunch.dashFuelScale : 1)
+    * (m.grounded ? tuning.groundFuel : 1)
   if (!spendFuel(m, entity.baseline.movement.rocket.capacity * cost)) return
   dashOutOfReactions(entity)
 
@@ -204,7 +205,7 @@ function prepareDash(entity: Pilot, dash: DashControl, movement: MovementInput, 
   // Tether: the press fires the line instead, when it finds something to hook. Getting up from a knockdown always dashes.
   if (!gettingUp && entity.role === 'pilot' && fireTether(entity)) return
   emitCombat(entity, { type: 'dash', point: chestPoint(m), direction, actionId: sequence })
-  const speed = Math.max(dashSpeed(entity), spendStored(entity))
+  const speed = Math.max(dashSpeed(entity) + (m.grounded ? tuning.groundSpeed : 0), spendStored(entity))
   return { direction, speed, opposingRetention: tuning.opposingRetention }
 }
 

@@ -10,6 +10,7 @@ import { RagdollWorld } from './ragdoll-world'
 import { FollowCamera } from '../camera'
 import { makeGameRenderer } from '../game-renderer'
 import { Runner } from '../rendering'
+import { isRig, type Rig } from '../../../packages/content/rigs/pilot'
 import { characterLooks, setCharacterLook, type CharacterLook, type CharacterLookName } from './lighting'
 import { decodeAppearance, defaultAppearance, randomAppearance, type Appearance } from '../../../packages/content/cosmetics/appearance'
 import { expressions, type Expression } from './outfit/face'
@@ -23,7 +24,11 @@ const cameraViews = {
 } as const
 
 /** `wall` is the flat direction from the pilot to the wall face. `kick` previews the push-off from it. */
-interface PreviewMotion { label: string; air?: boolean; velocity?: number[]; thrust?: number[]; replay?: number; wall?: [number, number]; kick?: boolean }
+interface PreviewMotion {
+  label: string; air?: boolean; velocity?: number[]; thrust?: number[]; replay?: number; wall?: [number, number]; kick?: boolean
+  /** Fires a dash at the start, for rig bursts and darts. `tether` is a Tether line's far end. */
+  dash?: boolean; tether?: [number, number, number]
+}
 
 const motions = {
   idle: { label: 'Idle' }, run: { label: 'Run', velocity: [0, 0, -6] },
@@ -47,6 +52,10 @@ const motions = {
   wallDiagonal: { label: 'Wall cling (ahead right)', air: true, velocity: [0, -3, 0], wall: [0.7, -0.7] },
   wallRun: { label: 'Wall approach', air: true, velocity: [4, -1, -6], wall: [1, 0] },
   wallKick: { label: 'Wall jump', air: true, velocity: [-6, 7, 0], wall: [1, 0], kick: true, replay: 1.1 },
+  glide: { label: 'Rig: glide', air: true, velocity: [0, -1, -16] },
+  hover: { label: 'Rig: hover', air: true, velocity: [0, 0, 0], thrust: [0, 1, 0] },
+  burst: { label: 'Rig: burst or dart', air: true, velocity: [0, 0, -20], dash: true, replay: 4 },
+  line: { label: 'Rig: line out', air: true, velocity: [0, 2, -8], tether: [3, 6, -9] },
 } satisfies Record<string, PreviewMotion>
 
 const controlsSpec = [
@@ -119,11 +128,14 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
   if (query.get('bare') === '1') appearance = { ...appearance, items: {} }
   const expressionQuery = query.get('expression') as Expression | null
   const held = expressionQuery && (expressions as readonly string[]).includes(expressionQuery) ? expressionQuery : undefined
+  // ?rig=kite|anchor|tether|comet straps a flight rig on.
+  const rigQuery = isRig(query.get('rig')) ? query.get('rig') as Rig : undefined
   const gridCount = Math.min(12, Number(query.get('grid') ?? 0))
   const lineup: Runner[] = []
   const makeRunner = () => {
     const made = new Runner(scene, ragdollWorld, showCompanion, false, appearance)
     if (held) made.express(held, Infinity)
+    if (rigQuery) made.setRig(rigQuery)
     return made
   }
   const velocity = new Vector3()
@@ -132,7 +144,7 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
   const facing = new Vector3(0, 0, -1)
   const origin = new Vector3()
   const pose: { height: number; velocity: Vector3; grounded: boolean; boost: Vector3; plunging: boolean
-    wall?: { normal: Vec3; gap: number }; wallKick?: Vec3 } = { height: pilotMovement.standingHeight, velocity, grounded: true, boost, plunging: false }
+    wall?: { normal: Vec3; gap: number }; wallKick?: Vec3; tether?: Vec3 } = { height: pilotMovement.standingHeight, velocity, grounded: true, boost, plunging: false }
   const gap = 0.05
   const wallMesh = new Mesh(new BoxGeometry(0.2, 6, 6), new MeshBasicMaterial({ color: 0xc9d3dc }))
   wallMesh.visible = false
@@ -162,6 +174,8 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
         runner.update(origin, { ...pose, grounded: !pose.grounded }, 0, facing, 0, true, undefined)
       }
       if (motion === 'impact') runner.hurt()
+      if (animation.dash) runner.dash(vec(0, 0, -1))
+      pose.tether = animation.tether && vec(...animation.tether)
     }
     if (motion === 'fuel') {
       if (age < 0.58) {
@@ -233,10 +247,12 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
   window.addEventListener('resize', resize)
   resize()
 
-  await loadModels(['pilot', 'pilot-b', 'hair', 'drone', 'katana', 'rifle'])
+  await loadModels(['pilot', 'pilot-b', 'hair', 'drone', 'katana', 'rifle', 'rigs'])
   runner = makeRunner()
   for (let index = 0; index < gridCount; index++) {
-    lineup.push(new Runner(scene, ragdollWorld, showCompanion, false, randomAppearance(Number(seed ?? 1) * 31 + index + 1)))
+    const pilot = new Runner(scene, ragdollWorld, showCompanion, false, randomAppearance(Number(seed ?? 1) * 31 + index + 1))
+    if (rigQuery) pilot.setRig(rigQuery)
+    lineup.push(pilot)
   }
   restart()
   setView(view)

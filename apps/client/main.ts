@@ -29,7 +29,7 @@ import { isRig, pilotRigs, rigIds } from '../../packages/content/rigs/pilot'
 import { facingOf } from '../../packages/shared/combat/aim'
 import { activeWeapon } from '../../packages/shared/combat/weapons'
 import { botDifficulties, type FfaState, type Loot, type ProgressEvent, type SoloOptions } from '../../packages/shared/match/ffa'
-import { ffaRules } from '../../packages/content/match/ffa'
+import { patchSummary, pilotPatches } from '../../packages/content/patches/pilot'
 import { FixedClock } from '../../packages/shared/movement/clock'
 import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
@@ -61,7 +61,7 @@ import { RagdollWorld } from './character/ragdoll-world'
 import { OpponentViews } from './opponent-view'
 import { MatchConnection, type EventPhase, type PresentedMatch } from './connection'
 import { contactFor, impactFeedback, type ContactPose } from './impact-feedback'
-import { botTable, DeathShop, element, Hud, showDeathStatus, text, updateTitanHud } from './ui'
+import { botTable, element, Hud, showDeathStatus, text, updateTitanHud } from './ui'
 import { persistControls } from './developer-ui'
 import { Menu } from './menu'
 import { createMenuCamera, MenuStage } from './menu-stage'
@@ -263,9 +263,6 @@ async function start() {
   showIdentity()
   showLastMatch()
   let deathKiller: string | undefined
-  let shopRevision: number | undefined
-  let focusResume = false
-  const deathShop = new DeathShop(item => connection?.shop(item) ?? Promise.resolve(undefined))
 
   seed.value = newSeed()
   try {
@@ -568,8 +565,6 @@ async function start() {
     priorStatus = undefined
     round = 0
     deathKiller = undefined
-    shopRevision = undefined
-    focusResume = false
     spectating = followed = undefined
     previous.copy(next.movement.position)
     current.copy(previous)
@@ -633,16 +628,16 @@ async function start() {
     text(playLabel, solo || entered ? 'Resume' : 'Enter match')
     text(ready, finished ? hasVoted ? 'Cancel rematch vote' : 'Vote rematch' : hasVoted ? 'Cancel ready' : 'Ready')
     if (roster.hidden || state.status === 'live' || boss) return
-    const signature = players.map(player => player.id).join(',') + '/' + state.ready.join(',') + '/' + state.ranking.map(({ id, chips, kills, deaths }) =>
-      `${id}/${chips}/${kills}/${deaths}/${state.ready.includes(id)}`).join(',') + '/' + state.status
+    const signature = players.map(player => player.id).join(',') + '/' + state.ready.join(',') + '/' + state.ranking.map(({ id, patches, kills, deaths }) =>
+      `${id}/${patches}/${kills}/${deaths}/${state.ready.includes(id)}`).join(',') + '/' + state.status
     if (signature === rosterSignature) return
     rosterSignature = signature
-    roster.replaceChildren(...(finished ? state.ranking : players.map(({ id }) => ({ id, chips: 0, kills: 0, deaths: 0 }))).map((rank, index) => {
+    roster.replaceChildren(...(finished ? state.ranking : players.map(({ id }) => ({ id, patches: 0, kills: 0, deaths: 0 }))).map((rank, index) => {
       const row = document.createElement('li')
       const label = document.createElement('strong')
       const value = document.createElement('span')
       label.textContent = (finished ? `${index + 1}. ` : '') + (playerLabel(rank.id) ?? rank.id)
-      value.textContent = finished ? `${rank.chips} chips · ${rank.kills} K / ${rank.deaths} D`
+      value.textContent = finished ? `${rank.patches} patches · ${rank.kills} K / ${rank.deaths} D`
         + (titan ? ` · ${Math.round(titan.damage[rank.id] ?? 0)} boss dmg` : '')
         : state.ready.includes(rank.id) ? 'Ready' : 'Not ready'
       row.append(label, value)
@@ -650,15 +645,16 @@ async function start() {
     }))
   }
 
-  /** Tells the local pilot what it collected and when a bounty goes up. */
+  /** Tells the local pilot what it collected or spilled, and when a bounty goes up. */
   function progressNotice(event: ProgressEvent) {
     if (event.type === 'bounty') return 'Bounty posted'
+    if (event.type === 'spill') return pilotPatches[event.patch].name + ' patch knocked out'
+    if (event.type === 'steal') return 'Stole ' + pilotPatches[event.patch].name + ' · ' + patchSummary(event.patch)
     if (event.type === 'prismBreak') return event.owner === arena.id ? 'Orbital Barrage · T to strike'
       : (playerLabel(event.owner) ?? 'A pilot') + ' holds the barrage'
     if (event.type !== 'pickup') return
     switch (event.kind) {
-      case 'chip': return 'Chip collected · +' + event.amount * ffaRules.chipHealth + ' max HP'
-      case 'credits': return '+' + event.amount + ' credits'
+      case 'patch': return patchSummary(event.patch, event.down)
       case 'health': return 'Health restored'
       case 'armor': return 'Armor +' + event.amount
       case 'ammo': return 'Ammo collected'
@@ -700,18 +696,6 @@ async function start() {
     if (debug.checked && state.bots) botTable(state.bots)
     deathKiller = arena.life.killer === 'fall' ? 'Fall' : arena.life.killer === arena.id ? 'Self damage'
       : arena.life.killer ? playerLabel(arena.life.killer) ?? 'Opponent' : undefined
-    const store = connection?.deathStore
-    if (store && shopRevision !== store.revision) {
-      menu.session('pause', true)
-      pause.hidden = true
-      input.clear()
-      hud.showScore(false)
-      if (document.pointerLockElement === canvas) document.exitPointerLock()
-      text(playLabel, 'Resume')
-    }
-    if (!store && shopRevision !== undefined && state.status === 'live') focusResume = true
-    shopRevision = store?.revision
-    deathShop.update(store, deathKiller)
     for (const event of snapshot.progression) {
       if (event.type === 'supplyArrival' || event.type === 'supplyBreak') {
         const landed = event.type === 'supplyArrival'
@@ -739,7 +723,7 @@ async function start() {
       const place = state.ranking.findIndex(rank => rank.id === arena.id)
       const mine = state.ranking[place]
       if (mine) {
-        saveLastMatch({ place: place + 1, pilots: state.ranking.length, chips: mine.chips, kills: mine.kills, deaths: mine.deaths, at: Date.now() })
+        saveLastMatch({ place: place + 1, pilots: state.ranking.length, patches: mine.patches, kills: mine.kills, deaths: mine.deaths, at: Date.now() })
         showLastMatch()
       }
       pause.hidden = capture || Boolean(review)
@@ -1117,7 +1101,7 @@ async function start() {
     local.position = rendered
     const alive = local.health > 0
     const viewTick = connection?.presentationTick ?? arena.world.tick
-    ownView.update(local, arena.world.tick, viewElapsed, groundAt, {
+    ownView.update({ ...local, patches: arena.patches }, arena.world.tick, viewElapsed, groundAt, {
       yaw: input.yaw, direction: aim, aiming: input.aiming, grounded: review?.grounded,
       sights: spectating || review || shot?.eye ? undefined : { camera: camera.view, ads: arena.look.aimRig.ads },
     })
@@ -1207,14 +1191,9 @@ async function start() {
         })())
       text(element('boss-label'), mech ? `${pilotName(mech.seat, mech.id, arena.id)} · TITAN` : 'TITAN')
     }
-    const store = connection?.deathStore
-    if (!store) showDeathStatus(arena, Boolean(live || boss || practice), deathKiller)
-    pause.hidden = capture || Boolean(review) || Boolean(store) || !menu.developerOpen
+    showDeathStatus(arena, Boolean(live || boss || practice), deathKiller)
+    pause.hidden = capture || Boolean(review) || !menu.developerOpen
       && (input.locked || !element('respawn').hidden) && priorStatus !== 'finished'
-    if (focusResume && !pause.hidden && !play.hidden) {
-      focusResume = false
-      play.focus()
-    }
     hud.animate(now, camera.view.fov, canvas.clientHeight, input.aiming, weapon)
     if (now - lastHud > 42) {
       hud.update()

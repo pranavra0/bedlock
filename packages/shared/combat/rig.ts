@@ -1,4 +1,4 @@
-import { pilotRigs, rigDash, type Rig } from '../../content/rigs/pilot'
+import type { Rig } from '../../content/rigs/pilot'
 import { dot, length, minus, plus, scale, unit, type Vec3 } from '../movement/math'
 import { motorCenter } from '../movement/motor'
 import type { MovementRope } from '../movement/locomotion'
@@ -6,6 +6,7 @@ import { distanceToTerrain, hasClearPath } from '../physics/stage'
 import { chestPoint, directionOf } from './aim'
 import type { Pilot } from './combatant'
 import { applyRoleProfile } from './combatant'
+import { rigPatches } from './patches'
 import { body, health, transform } from './components'
 import { emitCombat } from './events'
 import { droneId } from './drone'
@@ -30,9 +31,11 @@ export interface TetherLine { anchor: Vec3; target?: Entity; until: number }
 
 export const freshRig = (id?: Rig): RigState => ({ ...(id && { id }), burstAt: 0 })
 
-export function rigTuning(entity: Pilot) { return entity.rig.id ? pilotRigs[entity.rig.id] : undefined }
+/** The rig's tuning, with its movement patches applied. */
+export function rigTuning(entity: Pilot) { return entity.rig.id ? rigPatches(entity, entity.rig.id).tuning : undefined }
 
-export function dashTuning(entity: Pilot) { return rigDash(entity.role === 'pilot' ? entity.rig.id : undefined) }
+/** The dash, with the rig's and its movement patches applied. */
+export function dashTuning(entity: Pilot) { return rigPatches(entity, entity.role === 'pilot' ? entity.rig.id : undefined).dash }
 
 /** Installs a rig, or the standard flight with none. The motor keeps its state. */
 export function equipRig(entity: Pilot, rig: Rig | undefined) {

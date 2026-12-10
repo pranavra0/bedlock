@@ -13,6 +13,7 @@ import { activeModifiers, cancelActionMotion, sweepingStrike } from './operator-
 import { isDead } from './rules'
 import { endHang } from './air-melee'
 import { sumImpulses } from './spatial'
+import { launchCapScale } from './patches'
 
 export function guarding(entity: Pilot) { return !isDead(entity.vitals) && entity.world.tick < entity.defense.guard.until }
 
@@ -56,7 +57,7 @@ export function receiveImpulses(entity: Pilot, contributions: readonly Submitted
   const mass = entity.movement.tuning.mass
   const resisted = strong && tick < state.resistUntil
   const resistance = strongExternal ? activeModifiers(entity)?.strongImpulseResistance ?? 1 : 1
-  const magnitude = Math.min(launchTuning.maximumImpulse - state.impulseUsed,
+  const magnitude = Math.min(launchTuning.maximumImpulse * launchCapScale(entity, contributions) - state.impulseUsed,
     length(push) / mass * resistance * (resisted ? launchTuning.repeatedScale : 1))
   if (magnitude <= cut) return
   const direction = unit(push)

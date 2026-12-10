@@ -34,8 +34,8 @@ export class GarmentMaterial extends CelMaterial {
   readonly stripe = { value: new Color() }
   readonly bands = { value: new Vector4() }
 
-  constructor(paint: GarmentPaint, finish: CharacterFinish = 'suit') {
-    super({ color: new Color(paint.base), side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }, finish)
+  constructor(paint: GarmentPaint) {
+    super({ color: new Color(paint.base), side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }, 'cloth')
     this.setPaint(paint)
   }
 
@@ -57,9 +57,18 @@ export class GarmentMaterial extends CelMaterial {
     shader.fragmentShader = 'uniform vec3 uTrim, uStripe;\nuniform vec4 uBands;\nvarying vec2 vGarment;\n' + shader.fragmentShader
       .replace('#include <color_fragment>', /* glsl */ `
         #include <color_fragment>
+        float edgeAA = max(0.0001, fwidth(vGarment.x) * 0.6);
+        float heightAA = max(0.0001, fwidth(vGarment.y) * 0.6);
         if (vGarment.x < 0.0) discard;
-        if (uBands.y > 0.0 && fract(vGarment.y * uBands.y) < uBands.z) diffuseColor.rgb = uStripe;
-        if (vGarment.x < uBands.x || vGarment.y < uBands.w) diffuseColor.rgb = uTrim;
+        if (uBands.y > 0.0) {
+          float stripeDist = abs(fract(vGarment.y * uBands.y) - 0.5);
+          float stripeAA = min(0.5, heightAA * uBands.y);
+          float stripe = 1.0 - smoothstep(uBands.z * 0.5 - stripeAA, uBands.z * 0.5 + stripeAA, stripeDist);
+          diffuseColor.rgb = mix(diffuseColor.rgb, uStripe, stripe);
+        }
+        float trim = uBands.x > 0.0 ? 1.0 - smoothstep(uBands.x - edgeAA, uBands.x + edgeAA, vGarment.x) : 0.0;
+        float tread = 1.0 - smoothstep(uBands.w - heightAA, uBands.w + heightAA, vGarment.y);
+        diffuseColor.rgb = mix(diffuseColor.rgb, uTrim, max(trim, tread));
       `)
   }
 

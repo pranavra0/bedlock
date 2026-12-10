@@ -13,8 +13,6 @@ interface WeaponStats {
   reload: number
   /** Spare magazines carried with the weapon. */
   reserve: number
-  /** Store price in credits. */
-  price: number
   /** Impulse on the shooter, opposite the aim, per shot. */
   kick?: number
 }
@@ -53,20 +51,20 @@ export const permanentWeapon = 'pistol'
  */
 export const pilotWeapons = {
   [permanentWeapon]: { name: 'Pistol', rate: 4.5, spread: 0.004, recoil: 0.007, range: 100, pellets: 1,
-    magazine: 12, reload: 1.3, reserve: Infinity, price: 0,
+    magazine: 12, reload: 1.3, reserve: Infinity,
     projectileModel: 'bolt', flight: boltFlight(9) },
   smg: { name: 'SMG', rate: 12, spread: 0.011, recoil: 0.0045, range: 60, pellets: 1,
-    magazine: 32, reload: 1.5, reserve: 2, price: 120,
+    magazine: 32, reload: 1.5, reserve: 2,
     projectileModel: 'bolt', flight: boltFlight(6, { speed: 175, range: 60, falloff: 18 }) },
   // A two-shell blaster: each blast shoves the target hard and kicks the shooter back.
   shotgun: { name: 'Shotgun', rate: 2.2, spread: 0.068, recoil: 0.04, range: 38, pellets: 7,
-    magazine: 2, reload: 1.5, reserve: 5, price: 150, kick: 10,
+    magazine: 2, reload: 1.5, reserve: 5, kick: 10,
     projectileModel: 'bolt', flight: boltFlight(7, { speed: 150, range: 38, falloff: 9, floor: 0.45, push: 4.4, pushLift: 0.35 }) },
   sniper: { name: 'Sniper', rate: 1.1, spread: 0.002, recoil: 0.05, range: 155, pellets: 1,
-    magazine: 5, reload: 2.1, reserve: 1, price: 200,
+    magazine: 5, reload: 2.1, reserve: 1,
     projectileModel: 'bolt', flight: boltFlight(40, { speed: 320, radius: 0.16, range: 155, falloff: 75, hits: 2, push: 4 }) },
   launcher: { name: 'Rocket launcher', rate: 1.05, spread: 0.004, recoil: 0.034, range: launcherStats.range, pellets: 1,
-    magazine: 4, reload: 2.2, reserve: 1, price: 200, flight: launcherFlight },
+    magazine: 4, reload: 2.2, reserve: 1, flight: launcherFlight },
 } satisfies Record<string, WeaponDefinition>
 
 export type PilotWeapon = keyof typeof pilotWeapons

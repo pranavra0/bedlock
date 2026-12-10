@@ -48,7 +48,7 @@ function buildSnapshots(match: Match, ffa: FfaState, roster: ReturnType<typeof o
   const actorViews: OperatorState[] = roster.map(pilot => {
     const { id, ...view } = pilotPoseView(pilot)
     const held = match.entities.get(id, barrage)
-    return { id, seat: pilot.seat, ...view, chips: pilot.progress.chips, armor: pilot.armor.value,
+    return { id, seat: pilot.seat, ...view, patches: { ...pilot.patches }, armor: pilot.armor.value,
       ...(held && { barrage: held.charges }),
       ...(pilot.life.spawnProtectedUntil > match.tick && { spawnProtectedUntil: pilot.life.spawnProtectedUntil }) }
   })
@@ -63,7 +63,6 @@ function buildSnapshots(match: Match, ffa: FfaState, roster: ReturnType<typeof o
     snapshots.set(id, {
       tick: match.tick, ack: player.ack, self: detach ? snapshotPilot(player) : pilotSnapshotView(player), operators: actors,
       entities, fractures, holes: detach ? match.holes.map(hole => ({ ...hole })) : match.holes, events: events.filter(({ owner, event }) => owner === id || event.type !== 'hurt'),
-      credits: player.progress.credits, nextLife: [...player.nextLife], shop: player.replies.splice(0),
       ffa,
       progression: match.notices.filter(notice => !notice.owner || notice.owner === id).map(notice => notice.event),
     })

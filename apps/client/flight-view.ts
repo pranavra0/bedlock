@@ -23,6 +23,7 @@ import {
 } from 'three'
 import { pilotWeapons } from '../../packages/content/weapons/pilot'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
+import { pilotPatches } from '../../packages/content/patches/pilot'
 import { pilotRigs } from '../../packages/content/rigs/pilot'
 import type { ProjectileFlight } from '../../packages/shared/combat/projectiles'
 import type { Vec3 } from '../../packages/shared/movement/math'
@@ -57,17 +58,19 @@ const muzzleMerge = 14
 /** Where an actor's gun is drawn, and the scale it is drawn at. */
 export type MuzzleOf = (actor: string) => { point: Vec3; scale: number } | undefined
 const rocketTrail = new MeshBasicMaterial({ color: palette.rocketExhaust, transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false })
-const chip = new OctahedronGeometry(0.20)
+const patchShape = new OctahedronGeometry(0.24)
+/** A down-patch is a red arrow pointing at the floor. */
+const downShape = new ConeGeometry(0.24, 0.46, 4).rotateX(Math.PI)
+const downMaterial = new MeshBasicMaterial({ color: 0xe0383a })
 const cutoutPlane = new PlaneGeometry(1, 1)
 const supplyShape = new BoxGeometry(0.24, 0.24, 0.24)
 const colors: Record<Loot['kind'], MeshBasicMaterial> = {
-  chip: new MeshBasicMaterial({ color: 0x77cbe6 }),
+  patch: new MeshBasicMaterial({ color: 0x77cbe6 }),
   weapon: new MeshBasicMaterial({ color: 0xddaa7e }),
   ability: new MeshBasicMaterial({ color: 0xddaa7e }),
   health: new MeshBasicMaterial({ color: 0x8be08f }),
   armor: new MeshBasicMaterial({ color: 0xb9c4cc }),
   ammo: new MeshBasicMaterial({ color: 0xe8c86a }),
-  credits: new MeshBasicMaterial({ color: 0xf2b84b }),
   rig: new MeshBasicMaterial({ color: 0xc78cff }),
 }
 const rigShape = new OctahedronGeometry(0.36)
@@ -76,6 +79,14 @@ const rigMaterial = (pickup: Loot) => {
   if (pickup.kind !== 'rig') return undefined
   let material = rigMaterials.get(pickup.rig)
   if (!material) rigMaterials.set(pickup.rig, material = new MeshBasicMaterial({ color: pilotRigs[pickup.rig].color }))
+  return material
+}
+const patchMaterials = new Map<string, MeshBasicMaterial>()
+/** A patch is a small jewel in its stat's color. */
+const patchMaterial = (pickup: Loot) => {
+  if (pickup.kind !== 'patch') return undefined
+  let material = patchMaterials.get(pickup.patch)
+  if (!material) patchMaterials.set(pickup.patch, material = new MeshBasicMaterial({ color: pilotPatches[pickup.patch].color }))
   return material
 }
 const cutouts = new Map<string, MeshBasicMaterial>()
@@ -218,11 +229,13 @@ export class FlightView {
       if (!item) {
         const root = new Group()
         const labelMaterial = lootTag(pickup)
-        const material = labelMaterial?.jewel ?? colors[pickup.kind]
+        const material = labelMaterial?.jewel ?? patchMaterial(pickup) ?? colors[pickup.kind]
         const base = new Mesh(ring, material)
         const flat = lootCutout(pickup)
         const rig = rigMaterial(pickup)
-        const display = new Mesh(flat ? cutoutPlane : rig ? rigShape : pickup.kind === 'chip' ? chip : supplyShape, flat?.material ?? rig ?? material)
+        const down = pickup.kind === 'patch' && pickup.down
+        const display = new Mesh(flat ? cutoutPlane : rig ? rigShape : down ? downShape : pickup.kind === 'patch' ? patchShape : supplyShape,
+          flat?.material ?? rig ?? (down ? downMaterial : material))
         if (flat) display.scale.set(flat.width, flat.height, 1)
         const pivot = new Group()
         pivot.add(display)

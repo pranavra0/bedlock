@@ -1,6 +1,6 @@
-import { Box3, Group, Matrix4, Mesh, Vector3, type MeshBasicMaterial, type Object3D, type Texture } from 'three'
+import { Box3, Group, Matrix4, Mesh, Vector3, type MeshBasicMaterial, type Object3D } from 'three'
 import { appearanceKey, type Appearance, type WornItem } from '../../../../packages/content/cosmetics/appearance'
-import { cosmeticById, type GearSlot } from '../../../../packages/content/cosmetics/catalog'
+import type { GearSlot } from '../../../../packages/content/cosmetics/catalog'
 import { dyes, eyeColors, skinTones } from '../../../../packages/content/cosmetics/palette'
 import { CelMaterial } from '../../environment/materials'
 import {
@@ -12,7 +12,8 @@ import { buildShell, buildSkirt, fitOf, garmentPaint, garmentRecipe, layerOf, ty
 import { buildHair } from './hair'
 import { Stance } from './stance'
 import { disposeTree } from './paint'
-import { bodyTexture } from './skin'
+import { Harness } from './harness'
+import { PilotSkinMaterial } from './skin'
 import type { ChainRibbon, ChainTube, SpringChain } from './springs'
 
 export interface OutfitMounts {
@@ -39,9 +40,9 @@ export class Outfit {
   private readonly loose = new Group()
   private readonly parts: Object3D[] = []
   private chains: Chain[] = []
+  private skirts: ReturnType<typeof buildSkirt>[] = []
   private spinners: Object3D[] = []
   private ornaments: { mesh: Object3D; chain: SpringChain }[] = []
-  private readonly bodySource?: Texture
   private readonly face: FaceDriver
   private readonly stance: Stance
   private readonly faceMaterial: MeshBasicMaterial
@@ -49,6 +50,16 @@ export class Outfit {
   private readonly chest: number
   private flashable: CelMaterial[] = []
   private key?: string
+  private readonly spineOrigin: Vector3
+  /** The flight rig mounts here, on the harness back plate. */
+  readonly rigMount = new Group()
+  private harness?: Harness
+  private harnessClearance = 0
+  private clearance = 0
+  private rigColor?: number
+  private patchTiles: { colors: readonly number[]; glow: boolean } = { colors: [], glow: false }
+  private backItem?: Object3D
+  private backChains: Object3D[] = []
   private gunbotTop?: { position: Vector3; size: number }
 
   constructor(readonly pilot: Object3D, appearance: Appearance, private readonly mounts: OutfitMounts = {}) {
@@ -60,13 +71,15 @@ export class Outfit {
     const girth = this.anatomy.girth(spine.y, 0.03, 16)
     this.chest = girth.radius[0] + girth.radius[8]
     this.shoulders = this.anatomy.bindPosition('upperarm_l').distanceTo(this.anatomy.bindPosition('upperarm_r'))
-    this.spineFrame = this.anatomy.frame('spine_03', new Vector3(girth.center.x, spine.y, girth.center.z))
+    this.spineOrigin = new Vector3(girth.center.x, spine.y, girth.center.z)
+    this.spineFrame = this.anatomy.frame('spine_03', this.spineOrigin)
+    this.rigMount.name = 'outfit:rig'
+    this.spineFrame.add(this.rigMount)
     this.thighFrames = ['thigh_l', 'thigh_r'].map(name => this.anatomy.frame(name, this.anatomy.bindPosition(name)))
     this.calfFrames = ['calf_l', 'calf_r'].map(name => this.anatomy.frame(name, this.anatomy.bindPosition(name)))
     this.stance = new Stance(this.anatomy)
     this.loose.name = 'outfit:loose'
     pilot.add(this.loose)
-    this.bodySource = (body.material as CelMaterial).map ?? undefined
     const { mesh, layout } = faceMesh(this.anatomy)
     this.faceMaterial = mesh.material
     this.headFrame.add(mesh)
@@ -82,10 +95,9 @@ export class Outfit {
     if (key === this.key) return
     this.key = key
     this.clear()
-    const body = pilotBody(this.pilot)
-    const skin = skinTones[appearance.skin]
-    const bodyMaterial = body.material as CelMaterial
-    if (this.bodySource) bodyMaterial.map = bodyTexture(this.bodySource, skin, dyes[appearance.base])
+    const body = this.anatomy.body
+    const bodyMaterial = body.material
+    if (bodyMaterial instanceof PilotSkinMaterial) bodyMaterial.dye(skinTones[appearance.skin], dyes[appearance.base])
     this.face.restyle(faceStyle(appearance))
     const items = appearance.items
     const tints = (slot: GearSlot) => items[slot]!.tints.map(index => dyes[index])
@@ -96,6 +108,9 @@ export class Outfit {
     for (const { chain, tube } of hair.chains) this.track({ chain, mesh: tube })
 
     const recipes = layered(items)
+    // The harness sits over the outermost layer on the torso.
+    this.clearance = 0.006 + Math.max(0, ...(['top', 'outerwear'] as const).flatMap(slot =>
+      (recipes[slot]?.shells ?? []).map(shell => shell.thickness + (shell.drape?.torso ?? 0) * 0.012)))
     for (const slot of ['legwear', 'bottoms', 'top', 'shoes', 'outerwear'] as const) {
       const worn = items[slot]
       const recipe = recipes[slot]
@@ -103,7 +118,11 @@ export class Outfit {
       const colors = tints(slot)
       const paint = garmentPaint(worn.id, colors)
       for (const shell of recipe.shells) this.add(buildShell(this.anatomy, shell, paint, layerOf[slot]), this.pilot)
-      if (recipe.skirt) this.add(buildSkirt(this.anatomy, recipe.skirt, { ...paint, trimWidth: 0.025 }, layerOf[slot]), this.pilot)
+      if (recipe.skirt) {
+        const skirt = buildSkirt(this.anatomy, recipe.skirt, { ...paint, trimWidth: 0.010 }, layerOf[slot])
+        this.parts.push(skirt.frame)
+        this.skirts.push(skirt)
+      }
       this.props(buildGarmentExtras(this.spineFrame, worn.id, colors, this.shoulders, this.chest))
       this.props(buildLimbExtras({
         thigh: this.thighFrames.map((frame, index) => ({ frame, side: index ? -1 : 1 })),
@@ -111,18 +130,18 @@ export class Outfit {
       }, worn.id, colors))
     }
     if (items.headwear) {
-      const headwear = buildHeadwear(this.headFrame, this.anatomy.head, items.headwear.id, tints('headwear'))
-      // Headwear is sized to the skull; the authored hair is fuller, so hats grow to sit over the hair at the crown.
-      const { head } = this.anatomy
-      const eyeLine = (head.eyes[0]?.center.y ?? head.center.y) - head.center.y
-      const skull = Math.max(head.radius.x, head.radius.z)
-      if (cosmeticById.get(items.headwear.id)?.hair === 'capped') {
-        headwear.root.scale.setScalar(Math.min(1.35, Math.max(1, hair.crown(eyeLine + 0.03) / (skull * 1.08))))
-      }
-      this.props(headwear)
+      this.props(buildHeadwear(this.headFrame, this.anatomy.head, hair.crown, items.headwear.id, tints('headwear')))
     }
     if (items.faceAccessory) this.props(buildFaceGear(this.headFrame, this.anatomy.head, items.faceAccessory.id, tints('faceAccessory')))
-    if (items.back) this.props(buildBackItem(this.spineFrame, items.back.id, tints('back'), this.shoulders, this.chest))
+    this.backItem = undefined
+    this.backChains = []
+    if (items.back) {
+      const back = buildBackItem(this.spineFrame, items.back.id, tints('back'), this.shoulders, this.chest)
+      this.props(back)
+      this.backItem = back.root
+      this.backChains = back.chains.map(({ mesh }) => mesh)
+    }
+    this.wearRig(this.rigColor)
     if (items.charm) {
       for (const katana of this.mounts.katanas ?? []) {
         const charm = buildCharm(katana, items.charm.id, tints('charm')) as PropBuild & { ornament: Mesh }
@@ -144,6 +163,41 @@ export class Outfit {
     this.collectMaterials()
   }
 
+  /**
+   * Straps the harness on for a flight rig in its colour, or takes it off. A cosmetic back item hides while a rig is
+   * worn, since both sit on the upper back. The harness stays on without a rig while it carries patch tiles.
+   */
+  wearRig(color: number | undefined) {
+    this.rigColor = color
+    if (this.backItem) this.backItem.visible = color === undefined
+    for (const mesh of this.backChains) mesh.visible = color === undefined
+    this.fitHarness()
+  }
+
+  /** Patch tiles on the harness straps, one color per patch; `glow` for a pilot carrying a big pile. */
+  wearPatches(colors: readonly number[], glow: boolean) {
+    this.patchTiles = { colors, glow }
+    this.fitHarness()
+  }
+
+  private fitHarness() {
+    const color = this.rigColor
+    const tiles = this.patchTiles
+    if (color === undefined && !tiles.colors.length) {
+      if (this.harness) this.harness.root.visible = false
+      return
+    }
+    if (!this.harness || this.harnessClearance !== this.clearance) {
+      this.harness?.dispose()
+      this.harness = new Harness(this.anatomy, this.spineFrame, this.spineOrigin, this.clearance)
+      this.harnessClearance = this.clearance
+      this.rigMount.position.copy(this.harness.mount)
+    }
+    this.harness.root.visible = true
+    this.harness.setAccent(color ?? 0xffffff)
+    this.harness.showTiles(tiles.colors, tiles.glow)
+  }
+
   /** Called after the rig is animated and before world matrices are taken; `poise` is how idle the pilot is, 0 to 1. */
   pose(poise = 0) {
     this.stance.apply(poise)
@@ -155,6 +209,7 @@ export class Outfit {
   /** Called once per frame after the rig is posed. */
   update(elapsed: number) {
     this.face.update(elapsed)
+    for (const skirt of this.skirts) skirt.update()
     for (const { chain, mesh } of this.chains) {
       chain.update(elapsed)
       mesh.refresh()
@@ -185,6 +240,10 @@ export class Outfit {
     this.clear()
     this.faceMaterial.dispose()
     this.loose.removeFromParent()
+    // The rig model belongs to the caller; the harness is ours.
+    this.rigMount.clear()
+    this.harness?.dispose()
+    this.harness = undefined
     for (const frame of [this.headFrame, this.spineFrame, ...this.thighFrames, ...this.calfFrames]) {
       disposeTree(frame)
       frame.removeFromParent()
@@ -236,6 +295,7 @@ export class Outfit {
     }
     this.parts.length = 0
     this.chains = []
+    this.skirts = []
     this.spinners = []
     this.ornaments = []
   }
@@ -256,8 +316,8 @@ type ClothingSlot = 'legwear' | 'bottoms' | 'top' | 'shoes' | 'outerwear'
 
 /**
  * Each garment's recipe at its fit, adjusted so layers stay in order whatever
- * the fits: outerwear falls at least as far as the top beneath it and sits
- * outside it, and trousers tuck into footwear that comes up the leg.
+ * the fits: outerwear clears the top beneath it, and trousers tuck into
+ * footwear that comes up the leg.
  */
 function layered(items: Appearance['items']) {
   const recipes: Partial<Record<ClothingSlot, ReturnType<typeof garmentRecipe>>> = {}

@@ -1,4 +1,4 @@
-import { BufferGeometry, Float32BufferAttribute, MathUtils, SkinnedMesh, Uint16BufferAttribute, Vector3 } from 'three'
+import { BufferGeometry, Float32BufferAttribute, FrontSide, MathUtils, Matrix4, Mesh, SkinnedMesh, Uint16BufferAttribute, Vector3 } from 'three'
 import { cosmeticById, fitRange, type FitAxis } from '../../../../packages/content/cosmetics/catalog'
 import type { Anatomy, CoverGroup } from './anatomy'
 import { gather, relax, weld, weldedNormals } from './surface'
@@ -32,7 +32,7 @@ export interface ShellRecipe {
   rim?: number
   /**
    * How much of the gap between the body and a straight fall the fabric
-   * fills, 0 to 1: a torso falls from the chest, sleeves from the upper arm,
+   * fills, 0 to 1: a torso hangs from the shoulders, sleeves from the upper arm,
    * legs from the upper thigh. This is what makes loose clothes hang instead
    * of inflating around every curve.
    */
@@ -43,6 +43,8 @@ export interface ShellRecipe {
   sole?: number
   /** Leaves the front open, this many metres either side of the centre line. */
   open?: number
+  /** Cut in bind space, independent of the neck's skin weights. */
+  neckline?: 'crew' | 'tank' | 'dress' | 'open'
   /** Relaxation passes: more for heavier fabric and for footwear. */
   smooth?: number
   /** Footwear: fills each cross-section of the foot to its outer envelope, so toes merge into a toe box. */
@@ -70,20 +72,21 @@ const dial = (value: number | undefined, low: number, mid: number, high: number)
   return k < 0 ? mid + (mid - low) * k : mid + (high - mid) * k
 }
 
-const torso = { pelvis: all, spine_01: all, spine_02: all, spine_03: all, clavicle: all } as const
+const torso = { pelvis: all, spine_01: all, spine_02: all, spine_03: all, clavicle: all, thigh: all } as const
 const legs = { pelvis: all, spine_01: all, spine_02: all } as const
 const feet = { foot: all, ball: all } as const
 
 /** A top's shared shape, from its fit, length and sleeve dials. */
 function top(fit: Fit, shape: {
   hem: [number, number, number]; cuff?: [number, number, number]; thickness: [number, number, number]
-  drape: [number, number, number]; cover?: ShellRecipe['cover']; open?: number; taper?: number
+  drape: [number, number, number]; cover?: ShellRecipe['cover']; open?: number; taper?: number; neckline?: ShellRecipe['neckline']
 }): ShellRecipe {
   const drape = dial(fit.fit, ...shape.drape)
   return {
     cover: shape.cover ?? torso, thickness: dial(fit.fit, ...shape.thickness), hem: dial(fit.length, ...shape.hem),
     cuff: shape.cuff && dial(fit.sleeves, ...shape.cuff), open: shape.open, taper: shape.taper,
-    drape: { torso: drape, sleeves: Math.min(1, drape * 1.1) }, smooth: Math.round(4 + drape * 12),
+    neckline: shape.neckline ?? (shape.cover?.neck ? undefined : shape.open ? 'open' : 'crew'),
+    drape: { torso: drape, sleeves: Math.min(1, drape * 1.1) }, smooth: Math.round(1 + drape * 8),
   }
 }
 
@@ -91,7 +94,7 @@ function bottoms(fit: Fit, shape: { inseam: [number, number, number]; thickness:
   const drape = dial(fit.fit, ...shape.drape)
   return {
     cover: legs, waist: dial(fit.rise, 0.12, 0.4, 0.78), inseam: dial(fit.length, ...shape.inseam), thickness: dial(fit.fit, ...shape.thickness),
-    drape: { torso: drape * 0.3, legs: drape }, taper: dial(fit.taper, ...shape.taper), smooth: Math.round(4 + drape * 10),
+    drape: { torso: drape * 0.3, legs: drape }, taper: dial(fit.taper, ...shape.taper), smooth: Math.round(1 + drape * 8),
   }
 }
 
@@ -102,21 +105,21 @@ function footwear(fit: Fit, rim: [number, number, number], thickness: number, so
 /** What each garment is made of, shaped by its fit controls. */
 export function garmentRecipe(id: string, fit: Fit): { shells: ShellRecipe[]; skirt?: SkirtRecipe } {
   switch (id) {
-    case 'tee': return { shells: [top(fit, { hem: [0.95, 0.28, -0.12], cuff: [0.18, 0.5, 0.92], thickness: [0.005, 0.009, 0.016], drape: [0.12, 0.45, 0.92] })] }
-    case 'crop': return { shells: [top(fit, { hem: [1.22, 0.98, 0.62], cuff: [0.1, 0.24, 0.6], thickness: [0.004, 0.007, 0.013], drape: [0, 0.2, 0.75] })] }
-    case 'tank': return { shells: [top(fit, { hem: [0.92, 0.22, -0.1], thickness: [0.004, 0.007, 0.012], drape: [0, 0.3, 0.8], cover: { ...torso, clavicle: [-9, 0.3] } })] }
+    case 'tee': return { shells: [top(fit, { hem: [0.95, 0.28, -0.12], cuff: [0.18, 0.5, 0.92], thickness: [0.0025, 0.006, 0.014], drape: [0, 0.48, 0.92] })] }
+    case 'crop': return { shells: [top(fit, { hem: [1.22, 0.98, 0.62], cuff: [0.1, 0.24, 0.6], thickness: [0.0025, 0.005, 0.012], drape: [0, 0.26, 0.75] })] }
+    case 'tank': return { shells: [top(fit, { hem: [0.92, 0.34, -0.1], thickness: [0.0025, 0.005, 0.012], drape: [0, 0.13, 0.64], neckline: 'tank' })] }
     case 'sailor': return { shells: [top(fit, { hem: [0.85, 0.42, 0], cuff: [0.22, 0.5, 1.0], thickness: [0.006, 0.009, 0.015], drape: [0.15, 0.4, 0.85] })] }
-    case 'turtleneck': return { shells: [top(fit, { hem: [0.75, 0.12, -0.12], cuff: [1.0, 1.93, 1.98], thickness: [0.005, 0.008, 0.014], drape: [0, 0.2, 0.7], cover: { ...torso, neck: [-9, 0.75] }, taper: -0.6 })] }
+    case 'turtleneck': return { shells: [top(fit, { hem: [0.75, 0.12, -0.12], cuff: [1.0, 1.93, 1.98], thickness: [0.0025, 0.006, 0.013], drape: [0, 0.2, 0.7], cover: { ...torso, neck: [-9, 0.75] }, taper: -0.6 })] }
     case 'dress': {
       const waist = dial(fit.rise, 0.45, 0.7, 0.95)
       return {
-        shells: [{ cover: { ...torso, clavicle: [-9, 0.3] }, thickness: 0.007, hem: waist - 0.12, drape: { torso: 0.15 }, smooth: 5 }],
-        skirt: { waist, length: dial(fit.length, 0.28, 0.42, 0.62), flare: dial(fit.taper, 0.12, 0.42, 0.8), pleats: 9 },
+        shells: [{ cover: torso, neckline: 'dress', thickness: 0.004, hem: waist - 0.12, drape: { torso: 0.24 }, smooth: 3 }],
+        skirt: { waist, length: dial(fit.length, 0.28, 0.42, 0.62), flare: dial(fit.taper, 0.15, 0.34, 0.6), pleats: 9 },
       }
     }
-    case 'hoodie': return { shells: [top(fit, { hem: [0.62, 0.05, -0.15], cuff: [1.3, 1.95, 1.99], thickness: [0.013, 0.02, 0.03], drape: [0.3, 0.65, 1], taper: -0.8 })] }
-    case 'bomber': return { shells: [top(fit, { hem: [0.75, 0.42, 0.1], cuff: [1.3, 1.94, 1.99], thickness: [0.015, 0.02, 0.027], drape: [0.25, 0.55, 0.9], open: 0.012, taper: -0.9 })] }
-    case 'oversized': return { shells: [top(fit, { hem: [0.35, -0.05, -0.15], cuff: [1.2, 1.62, 1.95], thickness: [0.02, 0.028, 0.036], drape: [0.55, 0.85, 1], open: 0.05 })] }
+    case 'hoodie': return { shells: [top(fit, { hem: [0.62, 0.12, -0.15], cuff: [1.3, 1.95, 1.99], thickness: [0.007, 0.014, 0.023], drape: [0.52, 0.84, 1], taper: -0.8 })] }
+    case 'bomber': return { shells: [top(fit, { hem: [0.75, 0.42, 0.1], cuff: [1.3, 1.94, 1.99], thickness: [0.008, 0.015, 0.022], drape: [0.43, 0.73, 0.95], open: 0.014, taper: -0.9 })] }
+    case 'oversized': return { shells: [top(fit, { hem: [0.35, -0.05, -0.15], cuff: [1.2, 1.62, 1.95], thickness: [0.011, 0.018, 0.026], drape: [0.65, 0.9, 1], open: 0.044, taper: -0.6 })] }
     case 'longcoat': return {
       shells: [top(fit, { hem: [-0.05, -0.05, -0.05], cuff: [1.35, 1.95, 1.99], thickness: [0.013, 0.018, 0.026], drape: [0.2, 0.45, 0.8], open: 0.045, taper: -0.4 })],
       skirt: { waist: 0.55, length: dial(fit.length, 0.36, 0.58, 0.82), flare: dial(fit.fit, 0.16, 0.28, 0.45), open: 0.32, split: 0.12 },
@@ -125,7 +128,7 @@ export function garmentRecipe(id: string, fit: Fit): { shells: ShellRecipe[]; sk
       shells: [top(fit, { hem: [-0.05, -0.05, -0.05], cuff: [1.05, 1.45, 1.85], thickness: [0.02, 0.026, 0.032], drape: [0.6, 0.85, 1], open: 0.06, taper: 0.9 })],
       skirt: { waist: 0.65, length: dial(fit.length, 0.16, 0.3, 0.56), flare: dial(fit.fit, 0.15, 0.25, 0.4), open: 0.38 },
     }
-    case 'shorts': return { shells: [bottoms(fit, { inseam: [0.12, 0.3, 0.72], thickness: [0.007, 0.012, 0.02], drape: [0.1, 0.55, 1], taper: [0, 0.2, 0.6] })] }
+    case 'shorts': return { shells: [bottoms(fit, { inseam: [0.12, 0.3, 0.72], thickness: [0.003, 0.009, 0.018], drape: [0, 0.42, 0.9], taper: [0, 0.2, 0.6] })] }
     case 'pleated': {
       const waist = dial(fit.rise, 0.3, 0.55, 0.9)
       return {
@@ -133,13 +136,13 @@ export function garmentRecipe(id: string, fit: Fit): { shells: ShellRecipe[]; sk
         skirt: { waist, length: dial(fit.length, 0.19, 0.27, 0.46), flare: dial(fit.taper, 0.12, 0.32, 0.55), pleats: 18 },
       }
     }
-    case 'cargo': return { shells: [bottoms(fit, { inseam: [1.5, 1.93, 2.02], thickness: [0.012, 0.017, 0.024], drape: [0.3, 0.7, 1], taper: [-1, -0.25, 0.5] })] }
-    case 'joggers': return { shells: [bottoms(fit, { inseam: [1.55, 1.95, 2.02], thickness: [0.01, 0.014, 0.02], drape: [0.2, 0.5, 0.85], taper: [-1, -0.8, 0] })] }
+    case 'cargo': return { shells: [bottoms(fit, { inseam: [1.5, 1.93, 2.02], thickness: [0.006, 0.012, 0.021], drape: [0.12, 0.57, 1], taper: [-1, -0.25, 0.5] })] }
+    case 'joggers': return { shells: [bottoms(fit, { inseam: [1.55, 1.95, 2.02], thickness: [0.0035, 0.01, 0.018], drape: [0, 0.42, 0.85], taper: [-1, -0.8, 0] })] }
     case 'wide': return { shells: [bottoms(fit, { inseam: [1.55, 2.0, 2.06], thickness: [0.012, 0.015, 0.02], drape: [0.65, 0.92, 1], taper: [0, 0.55, 1] })] }
     case 'socks': return { shells: [{ cover: feet, rim: dial(fit.length, 1.86, 1.66, 1.05), thickness: 0.004, smooth: 8, last: true }] }
     case 'thigh-highs':
     case 'striped': return { shells: [{ cover: feet, rim: dial(fit.length, 0.85, 0.34, 0.12), thickness: 0.0045, smooth: 8, last: true }] }
-    case 'tights': return { shells: [{ cover: { ...legs, ...feet, thigh: all, calf: all }, waist: 0.35, thickness: 0.003, smooth: 8, last: true }] }
+    case 'tights': return { shells: [{ cover: { ...legs, ...feet, thigh: all, calf: all }, waist: 0.35, thickness: 0.0025, smooth: 1 }] }
     case 'leg-warmers': {
       const rim = dial(fit.length, 1.55, 1.25, 1.0)
       return { shells: [{ cover: { calf: [rim - 1, 0.97] }, thickness: dial(fit.fit, 0.01, 0.017, 0.026), smooth: Math.round(dial(fit.fit, 4, 8, 14)) }] }
@@ -179,9 +182,9 @@ export function garmentPaint(id: string, colors: number[]): GarmentPaint {
     case 'haori':
     case 'dress':
     case 'pleated':
-      return { base, trim: second, trimWidth: 0.014 }
+      return { base, trim: second, trimWidth: 0.007 }
     case 'sailor': return { base, trim: second, trimWidth: 0.02 }
-    case 'bomber': return { base, trim: second, trimWidth: 0.035 }
+    case 'bomber': return { base, trim: second, trimWidth: 0.017 }
     case 'sneakers':
     case 'platforms':
     case 'boots':
@@ -196,6 +199,7 @@ const edge = 0.1
 export const layerOf: Record<string, number> = { legwear: 0, bottoms: 1, top: 2, shoes: 3, outerwear: 4 }
 
 const torsoGroups = new Set<CoverGroup | undefined>(['pelvis', 'spine_01', 'spine_02', 'spine_03'])
+const panelCurve = 0.03
 
 /** Sets a two-bone limb's spans so cover ends (or starts) at `at`: 0 at the first joint, 1 at the second, 2 at the third. */
 function limbSpan(cover: Partial<Record<CoverGroup, Span>>, upper: CoverGroup, lower: CoverGroup, at: number, side: 'end' | 'start') {
@@ -205,8 +209,104 @@ function limbSpan(cover: Partial<Record<CoverGroup, Span>>, upper: CoverGroup, l
 }
 
 interface Limb { joints: [Vector3, Vector3, Vector3]; radius: number; end: number }
-interface Drapes { chest: { y: number; center: Vector3; radius: Float32Array }; arms: Limb[]; legs: Limb[] }
+interface TorsoDrape {
+  center: Vector3
+  halfWidth: number
+  front: Float32Array
+  step: number
+  low: number
+  chestAt: number
+}
+
+interface Drapes { torso: TorsoDrape; arms: Limb[]; legs: Limb[] }
 const drapeCache = new WeakMap<Anatomy, Drapes>()
+
+function torsoDrape(anatomy: Anatomy): TorsoDrape {
+  const neck = anatomy.bindPosition('neck_01')
+  const chest = anatomy.bindPosition('spine_03')
+  const hip = anatomy.bindPosition('pelvis')
+  const halfWidth = anatomy.bindPosition('upperarm_l').distanceTo(anatomy.bindPosition('upperarm_r')) / 2
+  const low = hip.y - 0.06
+  const step = 0.018
+  const front = new Float32Array(Math.ceil((neck.y - low) / step) + 1).fill(-Infinity)
+  for (let at = 0; at < anatomy.positions.length; at += 3) {
+    const x = anatomy.positions[at], y = anatomy.positions[at + 1], z = anatomy.positions[at + 2]
+    if (!torsoGroups.has(anatomy.dominant(at / 3)) || z < chest.z + 0.01) continue
+    const row = Math.round((y - low) / step)
+    if (row < 0 || row >= front.length) continue
+    const across = (x - neck.x) / halfWidth
+    // Fit one shallow convex panel across the ribs. Sampling the outer envelope
+    // in this space bridges the center of the chest and softens the underbust.
+    front[row] = Math.max(front[row], z + panelCurve * across * across)
+  }
+  const chestAt = Math.round((chest.y - low) / step)
+  for (let row = 0; row < front.length; row++) {
+    if (Number.isFinite(front[row])) continue
+    let above = row + 1
+    while (above < front.length && !Number.isFinite(front[above])) above++
+    const below = front[row - 1]
+    front[row] = Number.isFinite(below) && above < front.length ? MathUtils.lerp(below, front[above], 1 / (above - row + 1))
+      : Number.isFinite(below) ? below : front[above] ?? chest.z
+  }
+  const fall = Math.max(...front.slice(chestAt - 4, chestAt + 3))
+  for (let row = 0; row < chestAt; row++) front[row] = Math.max(front[row], fall - 0.18 * (chestAt - row) * step)
+  const profile = front.slice()
+  for (let row = 1; row < front.length - 1; row++) front[row] = (profile[row - 1] + 2 * profile[row] + profile[row + 1]) / 4
+  return { center: chest, halfWidth, front, step, low, chestAt }
+}
+
+function panelDepth(shape: TorsoDrape, across: number, bodyY: number) {
+  const row = MathUtils.clamp((bodyY - shape.low) / shape.step, 0, shape.front.length - 1)
+  const lower = Math.floor(row)
+  const front = MathUtils.lerp(shape.front[lower], shape.front[Math.min(lower + 1, shape.front.length - 1)], row - lower)
+  const drop = 0.012 * (1 - MathUtils.smoothstep(row, shape.chestAt, shape.chestAt + 5))
+  return front - panelCurve * across * across + drop
+}
+
+function panelWeight(shape: TorsoDrape, x: number, z: number) {
+  const across = Math.abs(x - shape.center.x) / shape.halfWidth
+  const face = 1 - MathUtils.smoothstep(across, 0.89, 1.26)
+  return face * MathUtils.smoothstep(z - shape.center.z, -0.008, 0.043)
+}
+
+function hangTorso(point: Vector3, bodyY: number, shape: TorsoDrape, amount: number, ease: number) {
+  const x = point.x - shape.center.x
+  const across = Math.abs(x) / shape.halfWidth
+  point.z += Math.max(0, panelDepth(shape, across, bodyY) + ease - point.z) * amount * panelWeight(shape, point.x, point.z)
+  // Allow some room through the waist while leaving the shoulders and hips
+  // as the widest points of the silhouette.
+  const row = (bodyY - shape.low) / shape.step
+  const waist = MathUtils.smoothstep(row, 1, 7) * (1 - MathUtils.smoothstep(row, shape.chestAt - 4, shape.chestAt + 1))
+  const side = MathUtils.smoothstep(across, 0.35, 0.8)
+  const width = shape.halfWidth * 0.93 + ease
+  point.x += Math.sign(x) * Math.max(0, width - Math.abs(x)) * side * waist * amount
+}
+
+function necklineCut(anatomy: Anatomy, neckline: NonNullable<ShellRecipe['neckline']>) {
+  const neck = anatomy.bindPosition('neck_01')
+  const chest = anatomy.bindPosition('spine_03')
+  const shoulder = anatomy.bindPosition('upperarm_l')
+  const halfWidth = shoulder.distanceTo(anatomy.bindPosition('upperarm_r')) / 2
+  const length = neck.y - chest.y
+  const sleeveless = neckline === 'tank' || neckline === 'dress'
+  const frontDrop = neckline === 'dress' ? 0.92 : neckline === 'tank' ? 0.80 : neckline === 'open' ? 0.74 : 0.39
+  const backDrop = sleeveless ? 0.52 : 0.18
+  const inner = halfWidth * (neckline === 'dress' ? 0.64 : neckline === 'tank' ? 0.55 : 0.51)
+  return (x: number, y: number, z: number) => {
+    const across = Math.abs(x - neck.x)
+    const front = MathUtils.smoothstep(z - neck.z, -0.034, 0.042)
+    const drop = length * MathUtils.lerp(backDrop, frontDrop, front)
+    const scoop = Math.min(1, (across / inner) ** 2)
+    let cut = Math.max(across - inner, neck.y + 0.010 - drop * (1 - scoop) - y)
+    if (sleeveless) {
+      const pit = neck.y - length * 1.17
+      const taper = MathUtils.smoothstep(y, pit, shoulder.y + 0.025)
+      const armhole = halfWidth * MathUtils.lerp(1.13, neckline === 'dress' ? 0.86 : 0.90, taper)
+      cut = Math.min(cut, Math.max(pit - y, armhole - across))
+    }
+    return cut
+  }
+}
 
 /** Nearest point on a two-bone limb: `u` runs 0 to 1 down the first bone and 1 to 2 down the second. */
 function onLimb(limb: Limb, x: number, y: number, z: number) {
@@ -223,12 +323,10 @@ function onLimb(limb: Limb, x: number, y: number, z: number) {
   return best
 }
 
-/** Reference shapes fabric falls from: the chest ring, and each limb's upper radius and cuff radius. */
+/** Reference shapes fabric falls from: the torso envelope and each limb's upper and cuff radii. */
 function drapes(anatomy: Anatomy): Drapes {
   const cached = drapeCache.get(anatomy)
   if (cached) return cached
-  const chestY = anatomy.bindPosition('spine_03').y
-  const ring = anatomy.girth(chestY, 0.03, 24)
   const count = anatomy.positions.length / 3
   const limb = (names: string[], group: CoverGroup, cuff: CoverGroup): Limb => {
     const joints = names.map(name => anatomy.bindPosition(name)) as Limb['joints']
@@ -248,7 +346,7 @@ function drapes(anatomy: Anatomy): Drapes {
     return shape
   }
   const result: Drapes = {
-    chest: { y: chestY, center: ring.center, radius: ring.radius },
+    torso: torsoDrape(anatomy),
     arms: ['l', 'r'].map(side => limb([`upperarm_${side}`, `lowerarm_${side}`, `hand_${side}`], 'upperarm', 'lowerarm')),
     legs: ['l', 'r'].map(side => limb([`thigh_${side}`, `calf_${side}`, `foot_${side}`], 'thigh', 'calf')),
   }
@@ -280,6 +378,9 @@ export function buildShell(anatomy: Anatomy, recipe: ShellRecipe, paint: Garment
   const count = source.getAttribute('position').count
   const coverage = new Float32Array(count)
   const cover = { ...recipe.cover }
+  const neckline = recipe.neckline && necklineCut(anatomy, recipe.neckline)
+  if (neckline) cover.neck = all
+  if (recipe.neckline === 'tank' || recipe.neckline === 'dress') cover.upperarm = [-9, 0.08]
   if (recipe.cuff !== undefined) limbSpan(cover, 'upperarm', 'lowerarm', recipe.cuff, 'end')
   if (recipe.inseam !== undefined) limbSpan(cover, 'thigh', 'calf', recipe.inseam, 'end')
   if (recipe.rim !== undefined) limbSpan(cover, 'thigh', 'calf', recipe.rim, 'start')
@@ -288,24 +389,21 @@ export function buildShell(anatomy: Anatomy, recipe: ShellRecipe, paint: Garment
   const ribs = anatomy.bindPosition('spine_02').y
   const hemY = recipe.hem === undefined ? undefined : hip + (ribs - hip) * recipe.hem
   const waistY = recipe.waist === undefined ? undefined : hip + (ribs - hip) * recipe.waist
+  const chest = anatomy.bindPosition('spine_03')
   for (let vertex = 0; vertex < count; vertex++) {
-    const y = anatomy.positions[vertex * 3 + 1]
+    const x = anatomy.positions[vertex * 3], y = anatomy.positions[vertex * 3 + 1], z = anatomy.positions[vertex * 3 + 2]
     let value = anatomy.blend(source, vertex, (bone, t) => {
       const span = boneSpans[bone]
       if (!span) return -edge
       const axis = anatomy.axes[bone]
-      let distance = Math.min(t - span[0], span[1] - t) * axis.length
-      // Torso hems run level all round, like cut cloth, rather than along the spine bones.
-      if (torsoGroups.has(axis.group)) {
-        if (hemY !== undefined) distance = Math.min(distance, y - hemY)
-        if (waistY !== undefined) distance = Math.min(distance, waistY - y)
-      }
-      return MathUtils.clamp(distance, -edge, edge)
+      return MathUtils.clamp(Math.min(t - span[0], span[1] - t) * axis.length, -edge, edge)
     })
-    if (recipe.open) {
-      const x = anatomy.positions[vertex * 3]
-      const z = anatomy.positions[vertex * 3 + 2]
-      if (z > anatomy.head.center.z - 0.02) value = Math.min(value, Math.abs(x - anatomy.head.center.x) - recipe.open)
+    if (hemY !== undefined) value = Math.min(value, y - hemY)
+    if (waistY !== undefined) value = Math.min(value, waistY - y)
+    if (neckline) value = Math.min(value, neckline(x, y, z))
+    if (recipe.open !== undefined) {
+      // Keep the opening vertical down the front and let it join the collar.
+      value = Math.min(value, Math.max(chest.z + 0.012 - z, Math.abs(x - chest.x) - recipe.open))
     }
     coverage[vertex] = value
   }
@@ -341,12 +439,15 @@ export function buildShell(anatomy: Anatomy, recipe: ShellRecipe, paint: Garment
     return total
   }
   const shape = recipe.drape ? drapes(anatomy) : undefined
+  const torsoEase = MathUtils.smoothstep(recipe.drape?.torso ?? 0, 0, 0.86)
   const taper = recipe.taper ?? 0
-  const base = recipe.thickness + layer * 0.0025
+  const base = recipe.thickness + layer * 0.001
   const body = new Float32Array(order.length * 3)
   const normals = new Float32Array(order.length * 3)
   const cloth = new Float32Array(order.length * 3)
+  const tension = new Float32Array(order.length)
   const point = new Vector3()
+  const normal = new Vector3()
   let ground = Infinity
   order.forEach((vertex, at) => {
     for (let axis = 0; axis < 3; axis++) {
@@ -357,26 +458,19 @@ export function buildShell(anatomy: Anatomy, recipe: ShellRecipe, paint: Garment
     const facing = normals[at * 3 + 1]
     let offset = base
     if (recipe.sole && facing < -0.55) offset += recipe.sole * Math.min(1, (-facing - 0.55) / 0.3)
-    point.fromArray(body, at * 3).addScaledVector(new Vector3().fromArray(normals, at * 3), offset)
+    point.fromArray(body, at * 3)
+    normal.fromArray(normals, at * 3)
+    const trunk = share(vertex, group => torsoGroups.has(group) || group === 'clavicle')
+    const panel = torsoEase * trunk * MathUtils.smoothstep(normal.z, 0.24, 0.84)
+    if (shape) tension[at] = torsoEase * trunk * panelWeight(shape.torso, point.x, point.z)
+      * (1 - MathUtils.smoothstep(point.y, chest.y + 0.045, chest.y + 0.11))
+    // On the face of a loose panel the seam allowance goes forward. An offset
+    // along every skin normal pulls the cloth into the curves under it.
+    point.addScaledVector(normal, offset * (1 - panel))
+    point.z += offset * panel
     if (shape && recipe.drape) {
-      const { torso = 0, sleeves = 0, legs = 0 } = recipe.drape
-      if (torso > 0 && point.y < shape.chest.y) {
-        const weight = share(vertex, group => torsoGroups.has(group)) * MathUtils.smoothstep(shape.chest.y - point.y, 0, 0.08)
-        const dx = point.x - shape.chest.center.x
-        const dz = point.z - shape.chest.center.z
-        const r = Math.hypot(dx, dz)
-        const bins = shape.chest.radius.length
-        const bin = Math.floor(((Math.atan2(dx, dz) / (Math.PI * 2)) + 1) % 1 * bins) % bins
-        // Cloth falls a little inward as it drops, and hangs softer at the front, so a
-        // loose top skims down from the chest instead of tenting forward off it.
-        const front = Math.max(0, dz / Math.max(r, 1e-4))
-        const gap = shape.chest.radius[bin] - 0.16 * (shape.chest.y - point.y) + offset - r
-        if (gap > 0 && r > 1e-4) {
-          const scale = (r + gap * torso * weight * (1 - 0.35 * front)) / r
-          point.x = shape.chest.center.x + dx * scale
-          point.z = shape.chest.center.z + dz * scale
-        }
-      }
+      const { sleeves = 0, legs = 0 } = recipe.drape
+      if (torsoEase > 0 && trunk > 0) hangTorso(point, body[at * 3 + 1], shape.torso, torsoEase * trunk, offset)
       const arm = share(vertex, group => group === 'upperarm' || group === 'lowerarm')
       if (sleeves > 0 && arm > 0) hang(point, shape.arms, sleeves * arm, offset, taper, 0.07)
       const leg = share(vertex, group => group === 'thigh' || group === 'calf')
@@ -402,7 +496,10 @@ export function buildShell(anatomy: Anatomy, recipe: ShellRecipe, paint: Garment
   order.forEach((_, at) => {
     const i = at * 3
     const lift = (cloth[i] - body[i]) * normals[i] + (cloth[i + 1] - body[i + 1]) * normals[i + 1] + (cloth[i + 2] - body[i + 2]) * normals[i + 2]
-    if (lift < minimum) for (let axis = 0; axis < 3; axis++) cloth[i + axis] += normals[i + axis] * (minimum - lift)
+    const bridged = shape && torsoEase > 0.5 && cloth[i + 2] - body[i + 2] > base * 1.7
+      && Math.abs(body[i] - shape.torso.center.x) < shape.torso.halfWidth * 0.94
+      && body[i + 2] > shape.torso.center.z + 0.04 && body[i + 1] > shape.torso.low
+    if (!bridged && lift < minimum) for (let axis = 0; axis < 3; axis++) cloth[i + axis] += normals[i + axis] * (minimum - lift)
     // Soles are flat: nothing hangs below the tread.
     cloth[i + 1] = Math.max(cloth[i + 1], sole)
   })
@@ -428,9 +525,25 @@ export function buildShell(anatomy: Anatomy, recipe: ShellRecipe, paint: Garment
   geometry.setAttribute('garment', new Float32BufferAttribute(garment, 2))
   geometry.setIndex(indices)
   weldedNormals(geometry, welded)
+  if (shape && torsoEase > 0.45) {
+    const surface = shape.torso
+    const clothNormals = geometry.getAttribute('normal')
+    for (let at = 0; at < clothNormals.count; at++) {
+      const stiffness = MathUtils.smoothstep(tension[at], 0.42, 0.98)
+      if (stiffness === 0) continue
+      const x = (cloth[at * 3] - surface.center.x) / surface.halfWidth
+      const y = cloth[at * 3 + 1]
+      const rise = (panelDepth(surface, x, y + 0.012) - panelDepth(surface, x, y - 0.012)) / 0.024
+      // A taut panel spans the small folds of the source topology.
+      normal.set(2 * panelCurve * x / surface.halfWidth, -rise, 1).transformDirection(inverseBind)
+      point.fromBufferAttribute(clothNormals, at).lerp(normal, stiffness).normalize()
+      clothNormals.setXYZ(at, point.x, point.y, point.z)
+    }
+  }
   // The tread takes the trim colour, so footwear reads as an upper on a sole.
   const soleLine = recipe.sole ? sole + recipe.sole + 0.012 : undefined
-  return skinned(anatomy, geometry, soleLine === undefined ? paint : { ...paint, soleLine })
+  const outline = recipe.last === true || (recipe.drape?.torso ?? 0) < 0.42
+  return skinned(anatomy, geometry, soleLine === undefined ? paint : { ...paint, soleLine }, outline)
 }
 
 /**
@@ -502,83 +615,148 @@ function shoeLast(anatomy: Anatomy, order: number[], cloth: Float32Array, share:
   }
 }
 
+/** Builds a skirt in the pelvis frame. Its panels clear the moving legs before drawing. */
 export function buildSkirt(anatomy: Anatomy, recipe: SkirtRecipe, paint: GarmentPaint, layer: number) {
   const hip = anatomy.bindPosition('pelvis').y
   const ribs = anatomy.bindPosition('spine_02').y
   const top = hip + (ribs - hip) * recipe.waist
-  const rings = 7
-  const columns = 40
+  const rings = 9
+  const columns = Math.max(48, (recipe.pleats ?? 0) * 5)
   const bins = 24
-  const margin = 0.014 + layer * 0.004
-  const profile = Array.from({ length: bins }, () => 0)
-  const bones = anatomy.body.skeleton.bones.map(bone => bone.name)
-  const pelvis = bones.indexOf('pelvis')
-  const spine = bones.indexOf('spine_01')
-  const thighs = [bones.indexOf('thigh_r'), bones.indexOf('thigh_l')]
-  const legSide = Math.sign(anatomy.bindPosition('thigh_l').x) || 1
+  const margin = 0.009 + layer * 0.0025
+  const profile = new Float32Array(bins)
   const positions: number[] = []
-  const joints: number[] = []
-  const weights: number[] = []
   const garment: number[] = []
   const indices: number[] = []
-  let center = new Vector3()
+  const center = anatomy.girth(top, 0.02, bins).center
   const open = recipe.open ?? 0
   const split = recipe.split ?? 0
-  const thetas: number[] = []
-  for (let column = 0; column <= columns; column++) {
-    thetas.push(open + (Math.PI * 2 - open * 2) * column / columns)
-  }
+  const angles = Array.from({ length: columns + 1 }, (_, column) => {
+    const theta = open + (Math.PI * 2 - open * 2) * column / columns
+    return { theta, x: Math.sin(theta), z: Math.cos(theta) }
+  })
+  const rest: number[][] = []
   for (let ring = 0; ring <= rings; ring++) {
     const along = ring / rings
     const y = top - recipe.length * along
-    const girth = anatomy.girth(y, 0.025, bins)
-    if (ring === 0) center = girth.center
+    const girth = anatomy.girth(y, 0.018, bins, center)
     for (let bin = 0; bin < bins; bin++) profile[bin] = Math.max(profile[bin], girth.radius[bin] + margin)
-    for (const theta of thetas) {
-      const bin = Math.floor(((theta / (Math.PI * 2)) % 1 + 1) % 1 * bins) % bins
-      let radius = profile[bin] + recipe.flare * recipe.length * along * along * 0.9
-      if (recipe.pleats && ring > 0) radius *= 1 + Math.abs(Math.sin(theta * recipe.pleats / 2)) * 0.05 * along
-      const behind = Math.abs(((theta - Math.PI) + Math.PI * 3) % (Math.PI * 2) - Math.PI)
-      const splitHere = split && behind < split && along > 0.35
-      positions.push(center.x + Math.sin(theta) * radius, y, center.z + Math.cos(theta) * radius + (splitHere ? 0 : 0))
-      const side = Math.sin(theta) * legSide
-      const leg = along * along * 0.85
-      const left = leg * MathUtils.clamp(0.5 + side * 1.4, 0, 1)
-      const right = leg * MathUtils.clamp(0.5 - side * 1.4, 0, 1)
-      joints.push(pelvis, spine, thighs[1], thighs[0])
-      weights.push((1 - leg) * 0.85, (1 - leg) * 0.15, left, right)
+    const averaged = profile.map((radius, bin) => {
+      const adjacent = (profile[(bin + 1) % bins] + profile[(bin + bins - 1) % bins]) * 0.5
+      return MathUtils.lerp(radius, adjacent, 0.4)
+    })
+    rest.push(angles.map(({ theta, x, z }) => {
+      const sample = theta / (Math.PI * 2) * bins + bins - 0.5
+      const bin = Math.floor(sample)
+      let radius = MathUtils.lerp(averaged[bin % bins], averaged[(bin + 1) % bins], sample - bin)
+        + recipe.flare * recipe.length * along ** 1.6 * 0.8
+      if (recipe.pleats) radius *= 1 + Math.abs(Math.sin(theta * recipe.pleats / 2)) * 0.05 * along
+      positions.push(center.x + x * radius, y, center.z + z * radius)
       const hem = (1 - along) * recipe.length
-      garment.push(splitHere ? Math.min(hem, behind - split) : hem, y)
-    }
+      const vent = Math.max((0.35 - along) * recipe.length, (Math.abs(theta - Math.PI) - split) * radius)
+      garment.push(split ? Math.min(hem, vent) : hem, y)
+      return radius
+    }))
   }
-  const width = thetas.length
+  const width = angles.length
   for (let ring = 0; ring < rings; ring++) {
-    for (let column = 0; column < width - 1; column++) {
+    for (let column = 0; column < columns; column++) {
       const a = ring * width + column
       const b = a + width
       indices.push(a, b, a + 1, a + 1, b, b + 1)
     }
   }
   const geometry = new BufferGeometry()
-  // The skirt is authored in bind space; the body mesh's own space differs only by its bind matrix.
-  const inverseBind = anatomy.body.bindMatrix.clone().invert()
-  const point = new Vector3()
-  for (let at = 0; at < positions.length; at += 3) {
-    point.fromArray(positions, at).applyMatrix4(inverseBind).toArray(positions, at)
-  }
-  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
-  geometry.setAttribute('skinIndex', new Uint16BufferAttribute(joints, 4))
-  geometry.setAttribute('skinWeight', new Float32BufferAttribute(weights, 4))
+  const position = new Float32BufferAttribute(positions, 3)
+  geometry.setAttribute('position', position)
   geometry.setAttribute('garment', new Float32BufferAttribute(garment, 2))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
-  return skinned(anatomy, geometry, paint)
+  const frame = anatomy.frame('pelvis', new Vector3())
+  const mesh = new Mesh(geometry, new GarmentMaterial(paint))
+  mesh.name = 'outfit:skirt'
+  mesh.frustumCulled = false
+  frame.add(mesh)
+
+  const legs = drapes(anatomy).legs.map((limb, at) => {
+    const side = at ? 'r' : 'l'
+    const bones = ['thigh', 'calf', 'foot'].map(joint => anatomy.bones.get(`${joint}_${side}`)!)
+    const ball = (segment: number, along: number, radius: number) => ({ segment, along, radius, center: new Vector3() })
+    // Overlapping samples of the thigh and calf, with extra clearance for the lining.
+    const samples = [
+      ...Array.from({ length: 7 }, (_, index) => ball(0, index / 6, limb.radius * (1.09 - index * 0.053) + 0.012)),
+      ...Array.from({ length: 5 }, (_, index) => ball(1, index / 4, limb.radius * (0.75 - index * 0.046) + 0.01)),
+    ]
+    return { bones, samples, joints: bones.map(() => new Vector3()) }
+  })
+  const inverse = new Matrix4()
+  const clearance = new Float32Array(width)
+  const relaxed = new Float32Array(width)
+  const seam = new Vector3()
+  const farEdge = new Vector3()
+
+  function update() {
+    frame.updateWorldMatrix(true, false)
+    inverse.copy(frame.matrixWorld).invert()
+    for (const leg of legs) {
+      leg.bones.forEach((bone, index) => bone.getWorldPosition(leg.joints[index]).applyMatrix4(inverse))
+      for (const { center, segment, along } of leg.samples) center.lerpVectors(leg.joints[segment], leg.joints[segment + 1], along)
+    }
+    for (let ring = 1; ring <= rings; ring++) {
+      const y = top - recipe.length * ring / rings
+      clearance.set(rest[ring])
+      for (const leg of legs) {
+        for (const sample of leg.samples) {
+          const dy = y - sample.center.y
+          const radius2 = sample.radius ** 2 - dy * dy
+          if (radius2 <= 0) continue
+          const x = sample.center.x - center.x
+          const z = sample.center.z - center.z
+          angles.forEach((angle, column) => {
+            const side = x * angle.z - z * angle.x
+            if (side * side >= radius2) return
+            const reach = x * angle.x + z * angle.z + Math.sqrt(radius2 - side * side)
+            clearance[column] = Math.max(clearance[column], reach)
+          })
+        }
+      }
+      // Ease the panels onto each leg over several columns, keeping the
+      // latitude of the waist seam and the shaped opening on coat tails.
+      const ease = MathUtils.smoothstep(top - y, 0.008, 0.066)
+      for (let column = 0; column < width; column++) {
+        let radius = clearance[column]
+        for (let offset = -4; offset <= 4; offset++) {
+          const at = open ? MathUtils.clamp(column + offset, 0, columns) : (column + offset + columns) % columns
+          radius = Math.max(radius, clearance[at] - Math.abs(offset) * 0.010)
+        }
+        relaxed[column] = MathUtils.lerp(rest[ring][column], radius, ease)
+      }
+      angles.forEach(({ x, z }, column) => {
+        position.setXYZ(ring * width + column, center.x + x * relaxed[column], y, center.z + z * relaxed[column])
+      })
+    }
+    position.needsUpdate = true
+    geometry.computeVertexNormals()
+    if (!open) {
+      const normals = geometry.getAttribute('normal')
+      for (let ring = 0; ring <= rings; ring++) {
+        const first = ring * width
+        const last = first + columns
+        seam.fromBufferAttribute(normals, first).add(farEdge.fromBufferAttribute(normals, last)).normalize()
+        normals.setXYZ(first, seam.x, seam.y, seam.z)
+        normals.setXYZ(last, seam.x, seam.y, seam.z)
+      }
+      normals.needsUpdate = true
+    }
+  }
+  return { frame, update }
 }
 
-function skinned(anatomy: Anatomy, geometry: BufferGeometry, paint: GarmentPaint) {
+function skinned(anatomy: Anatomy, geometry: BufferGeometry, paint: GarmentPaint, outline = true) {
   const mesh = new SkinnedMesh(geometry, new GarmentMaterial(paint))
+  if (!outline) mesh.material.side = FrontSide
   mesh.name = 'outfit:garment'
   mesh.bind(anatomy.body.skeleton, anatomy.body.bindMatrix)
   mesh.frustumCulled = false
-  return inked(mesh, true)
+  return outline ? inked(mesh, true) : mesh
 }

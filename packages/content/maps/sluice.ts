@@ -122,12 +122,14 @@ export const sluiceRangeTargets: TargetDefinition[] = [
 /**
  * Kite at the top of the kicker, to glide out over the bowl. Anchor beside the start, over the bowl's edge.
  * Tether against the kicker's side, with the chute and the viaduct to swing from. Comet on the open south bank.
+ * Keel at the south rim, to skate down into the bowl.
  */
 export const sluiceRigStands: RigStand[] = [
   { rig: 'kite', position: vec(19, 7, 23.5) },
   { rig: 'anchor', position: vec(-3, 1, 33) },
   { rig: 'tether', position: vec(10, 1, 30) },
   { rig: 'comet', position: vec(-20, 1, 42) },
+  { rig: 'keel', position: vec(-8, 1, 24) },
 ]
 
 const points = {

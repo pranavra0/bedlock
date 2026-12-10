@@ -8,6 +8,9 @@ export const pilotDash = {
   fuelFraction: 0.16,
   rearmTicks: 9,
   opposingRetention: 0.25,
+  /** A grounded dash adds this speed, and costs this share of the usual fuel. */
+  groundSpeed: 0,
+  groundFuel: 1,
 }
 
 /**

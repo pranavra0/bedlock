@@ -31,11 +31,46 @@ A rig is a flight capability installed on the pilot. You find rigs on the map an
 | **Anchor** | Short dashes, holds still in the air, stronger brake | Duelist that wins hangs |
 | **Tether** | Swings off terrain and off pilots | Pulls fights in and slingshots |
 | **Comet** | One charged burst, wide turns | Crosses the map and opens with a heavy |
+| **Keel** | Runs, slides and skates; weak jets | Wins on the ground and comes up off ramps and walls |
 
 **What this needs:** rig tuning in `packages/content`. Rigs adapt the existing motor and flight capabilities, with only Tether's swing as a new mechanic. They also need a rig pickup, snapshot and prediction fields, a visible silhouette for each rig, and bot handling for each rig.
 
 ## 4. Patches
-Chips become small stackable **patches**: HP (as now), fuel, turning, blade reach and armor. Getting hit spills some of your patches and a death spills more, so fights are about stealing them. Patches have per-stat caps and stay small. The rig is the identity, not the patches.
+Chips become stackable **patches** that pull against each other, like City Trial's: **Lift** (your rig's trick: glide, hover hold, burst or tether; without one, a bigger tank), **Thrust**, **Turn**, **Edge** (blade reach) and **Weight** (hits harder and is thrown less far, but flies worse). Each rig has its own cap per stat, so a rig swap reshapes your build and drops the overflow. Red **down-patches** in drops take one away, down to −2; a negative Weight makes you a lighter pilot.
+
+Fights move patches by verb: gunfire and lights pop them out slowly; a launch knocks two out along the launch line for the chaser to catch, even in mid-air; a spike drives three into the ground beneath the victim; a parry steals one straight into your hands. A death spills half and clears down-patches. The rig is still the identity; patches shape it. The pilot with the most patches becomes the Titan (to be revisited).
+
+### 4b. Patches, second pass (C3b)
+The first pass made patches City Trial's stats with Bedlock numbers: linear bumps you can't feel, and the hoarder wins by avoiding fights. The spill verbs are the part that works. This pass puts the weight on how patches move, and makes the movement kinds read through the rig.
+
+1. **The blade bats loose patches.** Any blade swing that touches a loose patch, flying or on the ground, sends it off. A light sends it toward the crosshair at about 18 u/s, a heavy along the swing at about 30 u/s. The batter can collect it at once; everyone else is held off for 0.3 s. A victim who bats back its own spill can take it straight back. A successful parry pulls every loose patch within 4 m into the parrier's hands. Red down-patches bat too, so you can knock one into a rival.
+2. **Loaded pilots leak.** The damage per trickled patch is `30 × 8 / max(8, carried)`: 30 up to 8 carried, 15 at 16, 10 at 24. A launch or spike knocks out one more per 10 carried. The leader becomes the piñata.
+3. **Movement patches read through the rig.** Lift is how much of the rig's trick, Thrust how hard it pushes, Turn how well it steers:
+
+   | | Lift (how much) | Thrust (how hard) | Turn (how well it steers) |
+   |---|---|---|---|
+   | No rig | +10% tank | +7% acceleration, +4.5% top speed | +9% air turn |
+   | Kite | −10% glide gravity | +0.1 dive gain, +3% top speed | +0.25 glide turn, −10% glide drag |
+   | Anchor | +0.2 s hover hold, −8% dart fuel | +3% held speed (up to 100%), +1 dart speed | −1 dart rearm tick |
+   | Tether | +3 range, +0.2 s line | +1 reel, +0.05 slingshot | +0.02 rad hook cone |
+   | Comet | −8% recharge | +2 burst speed | +0.15 fast turn (its weakness, capped low) |
+
+   A rig swap reinterprets the same pile: Thrust gathered as Kite dive speed becomes Comet burst speed.
+3b. **Ground play.** Running tops out at 8 u/s while the jets cruise at 28–48, so the ground is a place you leave. Two parts:
+   - **Keel**, a fifth rig that lives on the ground. It runs fast, its slides keep their speed and pick up speed downhill, and its ground dash chains into a slide without bleeding speed. Its jets are weak with a small tank, so it climbs by wall kicks and ramps, not by thrust. Dunes slopes and the city's streets are its terrain. It is built from the motor's run, slide and dash tuning, and only gets a new mechanic if slide carry can't be tuned there. Its Lift, Thrust and Turn read through it like the other rigs:
+
+     | | Lift (how much) | Thrust (how hard) | Turn (how well it steers) |
+     |---|---|---|---|
+     | Keel | longer slides and skates (less slide friction and skate bleed) | +run speed, +ground dash speed | +slide steer, +skate turn |
+
+   - **Stride**, a sixth kind that every rig collects: each patch adds run speed, ground acceleration, slide carry and ground dash speed, and makes a grounded dash cheaper. The caps are rig-shaped: Keel high, Kite and Anchor low. It sits with Edge, Weight and Drone as a kind that doesn't read through the rig.
+   - First numbers (in `packages/content`): Keel runs at 12 u/s (8 standard), slides with 1.4 friction (4.5), ground-dashes at 15 + 8 for 0.6 of the fuel, and skates above run speed losing 3.5 u/s each second. Its tank is 65 and its jets push 27 (38), ramps 44. Each Stride adds 0.6 run speed, 6% ground acceleration and 0.8 ground-dash speed, takes 8% off slide friction and 7% off the ground dash's fuel. Stride caps: Keel 7, no rig 4, Tether and Comet 3, Kite and Anchor 2.
+   - The skate is the one new mechanic: tuning alone could keep a crouch-slide's speed, but not a ground dash's or a landing's while running.
+   - Open: whether a grounded dash should rearm faster for everyone.
+4. **Drone** replaces nothing and joins the set: +6% fire rate and +1 magazine round per patch, the first way to build toward the gun. The set is Lift, Thrust, Turn (movement through the rig), Edge (blade), Weight (body) and Drone (gun).
+5. **Readable builds.** Patches show as colored tiles on the harness, and a pilot carrying 16 or more glows faintly. Presentation only.
+
+Order: 1 and 2 together, then 3, then 4, then 5.
 
 ## 5. Abilities
 The store and credits go. Abilities come from drops and the map as **charges or a timer**. The current five stay as the starting pool. New ones should change the map or the fight: cutting holes, raising buildings, Orbital Barrage, Prism. The Capsule (it drifts down, the last pilot to bat it owns it, and it pays out on landing) is one source of these abilities.
@@ -55,6 +90,7 @@ Bigger and more vertical than the current arenas. Dunes becomes the outskirts. A
 - **C1.** Air brake, whiff carry, look-back camera and the parry changes, on the current game. Playtest.
 - **C2.** Rigs: Anchor and Kite first, then Comet and Tether.
 - **C3.** Patches replace chips. Getting hit spills patches. Remove the store and credits.
+- **C3b.** Batted patches and the leak, then rig-shaped movement patches, Drone, and readable builds (section 4b). Then ground play: Keel and Stride (3b).
 - **C4.** Abilities become pickups with charges, with the Capsule as their source.
 - **C5.** An event scheduler. Dropships move onto it, then two new events.
 - **C6.** The map core and a 6-minute scramble.

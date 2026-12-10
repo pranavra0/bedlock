@@ -4,7 +4,8 @@ import { isDead, ticks } from '../combat/rules'
 import { removePilot } from '../combat/world'
 import { type Match, joinMatch } from './world'
 import { beginBoss, deployMech, resolveBossResult, driveBossBots } from './boss'
-import { advanceSupplies, supplyStates, collectLoot, distance, placeStartingRigs, streakPayout } from './loot'
+import { advanceSupplies, supplyStates, collectLoot, distance, flyLoot, placeStartingRigs, hasBounty } from './loot'
+import { patchTotal } from '../../content/patches/pilot'
 import { botCommand } from './bot'
 import { queueInput } from './commands'
 import { encodeInput } from './protocol'
@@ -47,7 +48,7 @@ export function prepareRoundTick(match: Match, tick: number) {
     const { id, brain: bot, lastSequence } = arena
     if (!bot || isDead(arena.vitals)) continue
     queueInput(match, id, encodeInput(lastSequence + 1, 0, botCommand(bot, arena, tick, rivals, fieldLoot, supplies,
-      { canCollectChips: arena.progress.chips < match.rules.chipCap, armor: arena.armor, prism }), true, arena.life.revision))
+      { armor: arena.armor, prism }), true, arena.life.revision))
   }
 }
 
@@ -58,18 +59,19 @@ export function finishRoundTick(match: Match) {
       arena.progress.lastGround = arena.movement.position
     }
   }
+  flyLoot(match)
   collectLoot(match)
   if (match.status === 'boss') resolveBossResult(match)
   else if (match.status === 'live' && match.tick >= match.endAt) select(match)
 }
 
-/** Orders pilots by upgrade chips, then kills, deaths and the seeded seat order. */
+/** Orders pilots by patches carried, then kills, deaths and the seeded seat order. */
 export function ranking(match: Match): Rank[] {
-  return operators(match).sort((a, b) => b.progress.chips - a.progress.chips
+  return operators(match).sort((a, b) => patchTotal(b.patches) - patchTotal(a.patches)
     || b.life.kills - a.life.kills || a.life.deaths - b.life.deaths
     || match.tieOrder.indexOf(a.seat) - match.tieOrder.indexOf(b.seat))
-    .map(arena => ({ id: arena.id, chips: arena.progress.chips, kills: arena.life.kills, deaths: arena.life.deaths,
-      streak: arena.progress.streak, bounty: streakPayout(match, arena.progress.streak) }))
+    .map(arena => ({ id: arena.id, patches: patchTotal(arena.patches), kills: arena.life.kills, deaths: arena.life.deaths,
+      streak: arena.progress.streak, bounty: hasBounty(match, arena) }))
 }
 
 /**

@@ -773,26 +773,28 @@ export class GameAudio {
   progression(event: ProgressEvent, listener: Vec3, facing: Vec3) {
     switch (event.type) {
       case 'supplyArrival': this.play('supply', event.position, listener, facing, 0.5); break
-      case 'pickup': this.pickup(event.kind); break
+      case 'pickup': this.pickup(event.kind, event.kind === 'patch' && event.down); break
+      case 'steal': this.pickup('patch'); break
       case 'bounty': this.playTones(bountyTones, event.position, listener, facing, 0.4, 260, 0.12, 700); break
     }
   }
 
-  /** Things landing in the pilot's hands. Chips in quick succession climb slightly, never into a melody. */
-  private pickup(kind: LootContents['kind']) {
+  /** Things landing in the pilot's hands. Patches in quick succession climb slightly, never into a melody. */
+  private pickup(kind: LootContents['kind'], down = false) {
     const context = this.context
     if (!context || context.state !== 'running') return
     const jitter = 0.97 + Math.random() * 0.06
     switch (kind) {
-      case 'chip': {
+      case 'patch': {
         const at = context.currentTime
         const streak = this.chipStreak = { count: at - this.chipStreak.at < 0.6 ? this.chipStreak.count + 1 : 0, at }
-        this.layer('chip', here, 0.26, (1 + Math.min(streak.count, 6) * 0.02) * jitter)
+        // A down-patch lands an octave-ish low.
+        this.layer('chip', here, 0.26, (down ? 0.62 : 1 + Math.min(streak.count, 6) * 0.02) * jitter)
         break
       }
       case 'weapon': this.layer('weapon', here, 0.38, jitter); break
       case 'ability': this.layer('ability', here, 0.26, jitter); break
-      default: this.layer('satchel', here, 0.3, (kind === 'credits' ? 1.15 : kind === 'armor' ? 0.9 : 1) * jitter)
+      default: this.layer('satchel', here, 0.3, (kind === 'armor' ? 0.9 : 1) * jitter)
     }
   }
 

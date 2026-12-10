@@ -204,18 +204,13 @@
         <strong id="selection-name"></strong>
       </section>
       <section id="respawn" tabindex="-1" class="panel respawn" aria-label="Death status" hidden>
-        <header><strong id="death-title">Respawn</strong><span id="death-credits"></span><p id="respawn-time"></p></header>
-        <div id="death-store" hidden>
-          <div id="shop-catalog" aria-label="Store"></div>
-          <div id="shop-orders"><span>Next life</span><ol id="shop-inventory" aria-label="Next-life equipment"></ol></div>
-          <p id="shop-feedback" role="status"></p>
-        </div>
+        <header><strong id="death-title">Respawn</strong><p id="respawn-time"></p></header>
       </section>
       <section id="scoreboard" class="panel scoreboard" aria-labelledby="scoreboard-title" hidden>
         <h2 id="scoreboard-title">Practice results</h2>
         <dl id="range-score"><div><dt>Targets down</dt><dd id="stats-kills">0</dd></div><div><dt>Deaths</dt><dd id="stats-deaths">0</dd></div></dl>
         <table id="match-score" hidden>
-          <thead><tr><th scope="col">Pilot</th><th scope="col">Chips</th><th scope="col">Streak</th><th scope="col">Kills</th><th scope="col">Deaths</th><th scope="col" hidden>Boss damage</th></tr></thead>
+          <thead><tr><th scope="col">Pilot</th><th scope="col">Patches</th><th scope="col">Streak</th><th scope="col">Kills</th><th scope="col">Deaths</th><th scope="col" hidden>Boss damage</th></tr></thead>
           <tbody></tbody>
         </table>
       </section>
@@ -260,6 +255,7 @@
               <li class="weapon-card"><kbd></kbd><strong></strong></li>
               <li id="drone-card"><kbd>E</kbd><strong id="drone-ability"></strong><b id="drone-action" hidden></b></li>
               <li id="rig-card" hidden><kbd>Rig</kbd><strong id="rig-name"></strong><b id="rig-state" hidden></b></li>
+              <li id="patch-card" hidden><kbd>Patches</kbd><strong id="patch-list"></strong></li>
               <li id="barrage-card" hidden><kbd>T</kbd><strong>Orbital</strong><span class="titan-pips"><i></i><i></i><i></i></span></li>
             </ol>
           </div>

@@ -16,7 +16,7 @@ import {
 import { TICK } from './tuning'
 import { advancePlunge, cancelPlunge } from './plunge'
 import RAPIER from '@dimforge/rapier3d-compat'
-import type { GlideTuning } from '../../content/rigs/pilot'
+import type { GlideTuning, SkateTuning } from '../../content/rigs/pilot'
 
 /** A line pulling the pilot toward `anchor`: closing speed is held at `reel` or more, the rest of the velocity swings free. */
 export interface MovementRope { anchor: Vec3; reel: number }
@@ -53,7 +53,7 @@ export interface MovementBurst {
 export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?: Vec3, thrustScale = 1, steering = 1, externalImpulse?: Vec3,
   options?: { airJump?: { lift: number; push: number }; acceleration?: number; plungeAffected?: boolean;
     boostBlocked?: boolean; burst?: MovementBurst; lateral?: number; gravityScale?: number; turnScale?: number
-    glide?: GlideTuning; rope?: MovementRope }) {
+    glide?: GlideTuning; rope?: MovementRope; skate?: SkateTuning }) {
   input = validatedInput(input)
   const tuning = motor.tuning.rocket
   const rocket = motor.rocket
@@ -150,7 +150,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     }
     if (!diving) {
       const glide = options?.glide
-      if (motor.grounded) accelerateOnGround(motor, input.wish, steering, options?.acceleration)
+      if (motor.grounded) accelerateOnGround(motor, input.wish, steering, options?.acceleration, options?.skate)
       else if (glide && length(flat(motor.velocity)) >= glide.minimumSpeed) gravityScale *= glideInAir(motor, input.wish, pitch, steering, glide)
       else accelerateInAir(motor, scale(input.wish, steering), options?.acceleration)
     }
@@ -306,7 +306,7 @@ function shouldSlide(motor: MovementMotor) {
   return speed >= (movingDownhill ? t.slideDownhillStartSpeed : t.slideStartSpeed)
 }
 
-function accelerateOnGround(motor: MovementMotor, wish: Vec3, steering = 1, acceleration = 1) {
+function accelerateOnGround(motor: MovementMotor, wish: Vec3, steering = 1, acceleration = 1, skate?: SkateTuning) {
   const t = motor.tuning
   const tangent = unit(reject(wish, motor.surfaceNormal))
   const carried = reject(motor.velocity, motor.surfaceNormal)
@@ -318,10 +318,31 @@ function accelerateOnGround(motor: MovementMotor, wish: Vec3, steering = 1, acce
     motor.velocity = plus(scale(steered, speed), downhill)
     return
   }
-  const speed = motor.height === t.standingHeight ? t.runSpeed : t.crouchSpeed
+  const standing = motor.height === t.standingHeight
+  if (skate && standing && length(tangent) > 0) {
+    // Keel: faster than a run with WASD along the run, the speed carries and WASD steers it.
+    const carriedSpeed = length(carried)
+    const heading = carriedSpeed > 1e-6 ? scale(carried, 1 / carriedSpeed) : tangent
+    if (carriedSpeed > t.runSpeed && dot(heading, tangent) > 0.3) {
+      const kept = Math.max(t.runSpeed, carriedSpeed - skate.bleed * TICK)
+      motor.velocity = scale(turnToward(heading, tangent, skate.turnRate * steering * TICK), kept)
+      return
+    }
+  }
+  const speed = standing ? t.runSpeed : t.crouchSpeed
   const difference = minus(scale(tangent, speed), carried)
   const rate = length(wish) ? t.groundAcceleration * acceleration : t.groundFriction
   motor.velocity = plus(carried, scale(unit(difference), Math.min(length(difference), rate * TICK * steering)))
+}
+
+/** `from` turned toward `to` by at most `angle` radians, in the plane they share. Both are unit vectors. */
+function turnToward(from: Vec3, to: Vec3, angle: number) {
+  const cosine = Math.max(-1, Math.min(1, dot(from, to)))
+  const between = Math.acos(cosine)
+  if (between <= angle) return to
+  const across = unit(minus(to, scale(from, cosine)))
+  if (length(across) < 1e-6) return from
+  return unit(plus(scale(from, Math.cos(angle)), scale(across, Math.sin(angle))))
 }
 
 function accelerateInAir(motor: MovementMotor, wish: Vec3, acceleration = 1) {

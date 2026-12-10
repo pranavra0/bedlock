@@ -5,7 +5,7 @@ import { facingOf, titanView } from '../combat/aim'
 import { clamp, isDead, resetVitals, resizeVitals, type Damage, ticks } from '../combat/rules'
 import type { Match, Operator } from './world'
 import { chooseCandidate, closeRound } from './round'
-import { refillPilotEquipment, supplyStates } from './loot'
+import { supplyStates } from './loot'
 import { resetForPhase, setRole } from '../combat/combatant'
 import { topUpAmmo } from '../combat/pilot'
 import { encodeInput } from './protocol'
@@ -88,7 +88,6 @@ export function beginBoss(match: Match, tick = match.tick) {
   mech.vitals.value = match.bossHealth = match.bossMaxHealth
   for (const arena of operators(match)) {
     if (arena === mech || isDead(arena.vitals)) continue
-    refillPilotEquipment(arena)
     topUpAmmo(arena.weaponControl.arsenal)
     arena.vitals.value = arena.vitals.max
     arena.movement.rocket.fuel = arena.movement.tuning.rocket.capacity
@@ -174,7 +173,7 @@ export function driveBossBots(match: Match, tick: number) {
     } else {
       // Pilots re-arm from loot and supply drops, and fight the Titan from range.
       command = botCommand(bot, arena, tick, [titan], loot, supplies,
-        { canCollectChips: arena.progress.chips < match.rules.chipCap, armor: arena.armor })
+        { armor: arena.armor })
       const away = flat(minus(m.position, titan.movement.position))
       if (length(away) < 10) command.movement.wish = unit(away)
     }

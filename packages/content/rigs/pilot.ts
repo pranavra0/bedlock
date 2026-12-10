@@ -6,9 +6,9 @@ import { pilotDash } from '../combat/pilot'
  * supply drops, and drops it on death. No rig means the standard flight model. A rig adds no buttons: it changes
  * what jets and dash are good for.
  *
- * - `rocket` overrides the motor's flight tuning.
+ * - `rocket` overrides the motor's flight tuning, and `ground` its running and sliding.
  * - `dash` overrides `pilotDash`.
- * - `glide`, `burst` and `tether` switch on a rig mechanic.
+ * - `glide`, `burst`, `tether`, `hoverHold` and `skate` switch on a rig mechanic.
  */
 export interface RigTuning {
   name: string
@@ -16,11 +16,31 @@ export interface RigTuning {
   description: string
   color: number
   rocket: Partial<typeof pilotMovement.rocket>
+  ground?: Partial<GroundTuning>
   dash: Partial<typeof pilotDash>
   glide?: GlideTuning
   burst?: BurstTuning
   tether?: TetherTuning
   hoverHold?: HoverHoldTuning
+  skate?: SkateTuning
+}
+
+/** The motor's running and sliding tuning, which a rig can override. */
+export type GroundTuning = Pick<typeof pilotMovement, 'runSpeed' | 'groundAcceleration' | 'slideFriction' | 'slideSteer'
+  | 'slideStartSpeed' | 'slideDownhillStartSpeed' | 'slideEndSpeed'>
+
+export const groundTuningKeys = ['runSpeed', 'groundAcceleration', 'slideFriction', 'slideSteer', 'slideStartSpeed',
+  'slideDownhillStartSpeed', 'slideEndSpeed'] as const satisfies readonly (keyof GroundTuning)[]
+
+/**
+ * Keel: running faster than its run speed with the stick held along the run, the pilot keeps the speed instead of
+ * being slowed back to a run. A ground dash or a landing carries on as a skate, steered by WASD.
+ */
+export interface SkateTuning {
+  /** Speed lost per second while skating above run speed. */
+  bleed: number
+  /** Velocity turn rate (rad/s) toward WASD while skating. */
+  turnRate: number
 }
 
 /**
@@ -75,7 +95,7 @@ export interface TetherTuning {
   releaseDistance: number
 }
 
-export const rigIds = ['kite', 'anchor', 'tether', 'comet'] as const
+export const rigIds = ['kite', 'anchor', 'tether', 'comet', 'keel'] as const
 export type Rig = typeof rigIds[number]
 
 /** A practice rig stand installs its rig on a pilot this close to it. */
@@ -117,6 +137,17 @@ export const pilotRigs: Record<Rig, RigTuning> = {
     dash: { fuelFraction: 0.3, rearmTicks: 30, opposingRetention: 0.6 },
     burst: { minimumSpeed: 20, maximumSpeed: 48, charge: 3.5 },
   },
+  keel: {
+    name: 'Keel', symbol: '⛸', color: 0x5fd0ff,
+    description: 'Lives on the ground: fast runs, long slides, and ground dashes that skate on. Weak jets; climb by ramps and wall kicks.',
+    // A small, weak tank that refills fast on the ground. Ramps push harder than the jets do in the air.
+    rocket: { capacity: 65, acceleration: 27, rampAcceleration: 44, groundRefuel: 75, softSpeed: 25, maxSpeed: 52 },
+    // Slides keep their speed and start downhill sooner, so a dune face or a street slope pays out.
+    ground: { runSpeed: 12, groundAcceleration: 72, slideFriction: 1.4, slideSteer: 6, slideDownhillStartSpeed: 3.5 },
+    // A ground dash goes further and costs less than an air one.
+    dash: { burstSpeed: 15, groundSpeed: 8, groundFuel: 0.6, fuelFraction: 0.14 },
+    skate: { bleed: 3.5, turnRate: 2.6 },
+  },
 }
 
 const profiles = new WeakMap<typeof pilotMovement, Map<Rig, typeof pilotMovement>>()
@@ -127,7 +158,7 @@ export function rigMovement(rig: Rig | undefined, base = pilotMovement): typeof 
   let byRig = profiles.get(base)
   if (!byRig) profiles.set(base, byRig = new Map())
   let profile = byRig.get(rig)
-  if (!profile) byRig.set(rig, profile = { ...base, rocket: { ...base.rocket, ...pilotRigs[rig].rocket } })
+  if (!profile) byRig.set(rig, profile = { ...base, ...pilotRigs[rig].ground, rocket: { ...base.rocket, ...pilotRigs[rig].rocket } })
   return profile
 }
 

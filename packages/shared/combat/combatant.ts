@@ -18,7 +18,8 @@ import { installTitanActions, restoreActions } from './operator-actions'
 import { cancelStrike } from './practice-targets'
 import { resetDrone } from './drone'
 import { freshRig, type RigState } from './rig'
-import { rigMovement } from '../../content/rigs/pilot'
+import { noPatches, type PatchCounts } from '../../content/patches/pilot'
+import { effectivePatches, patchedMovement } from './patches'
 
 export interface PilotOptions {
   id?: string
@@ -113,6 +114,8 @@ export interface Pilot {
   readonly abilities: AbilityState
   /** The flight rig and its mechanic's state. See `rig.ts`. */
   readonly rig: RigState
+  /** Stackable stat patches. See `patches.ts`. */
+  readonly patches: PatchCounts
   role: 'pilot' | 'mech'
 }
 
@@ -130,6 +133,7 @@ export function createPilot(world: CombatWorld, position: Vec3, options: PilotOp
     weaponSeed: seed, role: 'pilot',
     abilities: freshAbilities(),
     rig: freshRig(),
+    patches: noPatches(),
     look: { aim: { yaw, pitch, ads: false, shoulder: 1 }, aimRig: createAimRig(), recoil: 0, stride: 0 },
     life: { kills: 0, deaths: 0, revision: 0, spawnProtectedUntil: 0, impactAt: 0 },
     weaponControl: { fireAt: 0, fireBufferedUntil: 0, shots: 0, projectileSequence: 0, arsenal: freshArsenal() },
@@ -192,13 +196,13 @@ export function setRole(entity: Pilot, role: 'pilot' | 'mech') {
   applyRoleProfile(entity)
 }
 
-/** Restores the role's movement profile (a pilot's follows its rig) and, for pilots, the baseline health ceiling. */
+/** Restores the role's movement profile (a pilot's follows its rig and patches) and, for pilots, the health ceiling. */
 export function applyRoleProfile(entity: Pilot) {
   if (entity.role === 'mech') {
     setMovementProfile(entity.movement, mechMovement)
     return
   }
-  setMovementProfile(entity.movement, rigMovement(entity.rig.id, entity.baseline.movement))
+  setMovementProfile(entity.movement, patchedMovement(entity.baseline.movement, entity.rig.id, effectivePatches(entity)))
   entity.vitals.max = entity.baseline.health
   entity.vitals.value = Math.min(entity.vitals.max, entity.vitals.value)
 }
@@ -236,7 +240,6 @@ export function respawn(entity: Pilot) {
   resetAim(entity.look.aimRig, entity.look.aim.shoulder)
   for (const slot of entity.weaponControl.arsenal.slots) slot.reloadAt = 0
   entity.weaponControl.arsenal.switchUntil = 0
-  entity.world.policy.refillEquipment?.(entity.id)
   entity.life.spawnProtectedUntil = entity.world.tick + ticks(entity.world.policy.spawnProtection?.(entity.id) ?? 0.8)
   entity.life.killer = undefined
   resetActionTimers(entity)

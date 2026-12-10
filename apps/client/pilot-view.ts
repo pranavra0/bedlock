@@ -1,10 +1,10 @@
 import type { ContactPose } from './impact-feedback'
-import { BufferGeometry, Float32BufferAttribute, Line, LineBasicMaterial, type Camera, type Scene, type Vector3 } from 'three'
-import { pilotRigs } from '../../packages/content/rigs/pilot'
+import type { Camera, Scene, Vector3 } from 'three'
 import { swordTuning } from '../../packages/content/weapons/pilot'
 import { directionOf } from '../../packages/shared/combat/aim'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
+import type { PatchCounts } from '../../packages/content/patches/pilot'
 import { seconds } from '../../packages/shared/combat/rules'
 import type { Vec3 } from '../../packages/shared/movement/math'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
@@ -31,16 +31,10 @@ export class PilotView {
   private appearance?: Appearance
   private readonly wallSurface: WallSurfaceAt = (origin, direction, distance) =>
     stageSurface(this.ragdollWorld.world, origin, direction, distance)
-  /** The Tether line, from the pilot's chest to whatever it hooked. */
-  private readonly line = new Line(new BufferGeometry().setAttribute('position', new Float32BufferAttribute(new Float32Array(6), 3)),
-    new LineBasicMaterial({ color: pilotRigs.tether.color }))
 
   constructor(private readonly scene: Scene, private readonly ragdollWorld: RagdollWorld, appearance?: Appearance) {
     this.appearance = appearance
     this.runner = new Runner(scene, ragdollWorld, true, true, appearance, this.wallSurface)
-    this.line.visible = false
-    this.line.frustumCulled = false
-    scene.add(this.line)
   }
 
   /** Restyles the pilot; a different base body rebuilds the rig. */
@@ -57,7 +51,7 @@ export class PilotView {
 
   shotOrigin(target: Vector3) { return this.runner.shotOrigin(target) }
 
-  update(state: PilotViewState, tick: number, elapsed: number, groundAt: (position: Vec3) => Vec3 | undefined, local?: LocalPose) {
+  update(state: PilotViewState & { patches?: PatchCounts }, tick: number, elapsed: number, groundAt: (position: Vec3) => Vec3 | undefined, local?: LocalPose) {
     if (this.revision !== undefined && (this.revision !== state.revision || this.role !== state.role)) {
       this.runner.resetCombatPose()
     }
@@ -77,23 +71,13 @@ export class PilotView {
     const locked = phase === 'pounce' || phase === 'strike' || phase === 'strikeWindup' ? state.titan?.direction : undefined
     this.runner.visible(true)
     this.runner.setRig(titan ? undefined : state.rig)
-    this.drawLine(state)
+    this.runner.setPatches(titan || state.health <= 0 ? undefined : state.patches)
     if (state.health > 0 && !titan) this.runner.setWeapon(state.weapon)
     this.runner.update(position, local?.grounded === undefined ? state : { ...state, grounded: local.grounded },
       locked ? Math.atan2(-locked.x, -locked.z) : local?.yaw ?? aim.yaw, locked ?? local?.direction ?? directionOf(aim.yaw, aim.pitch), elapsed, state.health > 0,
       !titan && state.drone && state.drone.phase !== 'docked' ? state.drone : undefined, windup, state.grounded ? position : groundAt(position), !titan && local?.aiming,
       (local || titan) ? groundAt : undefined, state.titan)
     if (local?.sights && !titan) this.runner.holdInView(local.sights.camera, local.sights.ads)
-  }
-
-  private drawLine(state: PilotViewState) {
-    this.line.visible = Boolean(state.tether) && state.health > 0
-    if (!state.tether) return
-    const points = this.line.geometry.getAttribute('position') as Float32BufferAttribute
-    const { position, height, tether } = state
-    points.setXYZ(0, position.x, position.y + height * 0.62, position.z)
-    points.setXYZ(1, tether.x, tether.y, tether.z)
-    points.needsUpdate = true
   }
 
   attack(event: CombatEvent, role: PilotViewState['role']) {
@@ -114,8 +98,5 @@ export class PilotView {
 
   dispose() {
     this.runner.dispose()
-    this.line.removeFromParent()
-    this.line.geometry.dispose()
-    this.line.material.dispose()
   }
 }

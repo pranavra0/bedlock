@@ -4,7 +4,7 @@ import { advanceFractures } from '../combat/fracture'
 import { isDead, ticks } from '../combat/rules'
 import { clearAbilityEffects, type Pilot } from '../combat/combatant'
 import { type BotBrain, createBot } from './bot'
-import { type InputCommand, type ShopItem, type ShopReply, type ShopRequest, SPAWN_PITCH, idleInput, encodeInput, MAX_REWIND_TICKS } from './protocol'
+import { type InputCommand, SPAWN_PITCH, idleInput, encodeInput, MAX_REWIND_TICKS } from './protocol'
 import { type HistoryPose, idleFor, applyCommands, recordHistory, rewindPose } from './commands'
 import type { Loot, ProgressEvent, SoloOptions, RoundStatus, FfaState } from './ffa'
 import type { StructureTarget } from '../combat/hitboxes'
@@ -13,7 +13,7 @@ import { type CombatWorld, createCombatWorld, spawnPilot, removePilot, disposeCo
 import { arenaMaps, type ArenaMap, type MapId } from '../../content/maps'
 import { seededRandom } from './random'
 import { beginRound, checkVotes, prepareRoundTick, canPlay, finishRoundTick, respawnSite, select, transformCandidate } from './round'
-import { breakSupply, died, dropWeapon, refillPilotEquipment, settleFieldLoot } from './loot'
+import { breakSupply, died, dropWeapon, knockPatches, pullPatches, settleFieldLoot, spillOnHit, stealPatch } from './loot'
 import { armor, type Armor } from '../combat/armor'
 import { beginBoss, recordDamage, resolveBossResult } from './boss'
 import { installTitanActions } from '../combat/operator-actions'
@@ -28,12 +28,6 @@ export type Operator = Pilot & {
   connected: boolean
   brain?: BotBrain
   queue: InputCommand[]
-  /** Store requests waiting for the next tick, and their replies for the next snapshot. */
-  shops: ShopRequest[]
-  replies: ShopReply[]
-  lastShop: number
-  /** Equipment bought while dead, handed over on respawn. */
-  nextLife: ShopItem[]
   lastInput: InputCommand
   lastInputAt: number
   lastSequence: number
@@ -42,7 +36,11 @@ export type Operator = Pilot & {
 }
 
 /** `heldFrom` can't collect its own drop until `heldUntil` has passed and it has stepped away, so a swap isn't collected straight back. */
-export type FieldLoot = Loot & { heldFrom?: string; heldUntil?: number }
+export type FieldLoot = Loot & { heldFrom?: string; heldUntil?: number
+  /** Loose loot still flying, until it lands (`flyLoot`). */
+  velocity?: Vec3
+  /** A batted patch: only `battedBy` can collect it before `batUntil`. */
+  battedBy?: string; batUntil?: number }
 
 export type Supply = StructureTarget & {
   ground: Vec3
@@ -61,9 +59,8 @@ export interface Delivery {
 }
 
 interface Progress {
-  /** Upgrade chips: each adds maximum health, and they rank the FFA. */
-  chips: number
-  credits: number
+  /** Hostile damage taken toward the next patch spill. */
+  spill: number
   streak: number
   lastGround?: Vec3
 }
@@ -140,10 +137,17 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
         const viewTick = getOperator(match, source)?.lastInput.viewTick ?? 0
         return viewTick ? Math.max(0, Math.min(MAX_REWIND_TICKS, match.tick - viewTick)) : 0
       },
-      refillEquipment: id => refillPilotEquipment(getOperator(match, id)!),
       dropWeapon: (owner, slot) => dropWeapon(match, owner, slot),
       rewind: (source, target) => rewindPose(match, source, target),
-      damaged: (damage, amount) => recordDamage(match, damage, amount),
+      damaged: (damage, amount) => {
+        recordDamage(match, damage, amount)
+        spillOnHit(match, damage, amount)
+      },
+      knocked: (_source, target, kind, direction) => knockPatches(match, target, kind, direction),
+      parried: (defender, attacker) => {
+        stealPatch(match, defender, attacker)
+        pullPatches(match, defender)
+      },
       killed(target, damage) {
         if (match.entities.get(target.id, supply)) breakSupply(match, target.id, damage.source)
         else if (match.entities.get(target.id, prize)) claimPrize(match, target.id, damage.source)
@@ -217,8 +221,7 @@ export function joinMatch(match: Match, id: string, assignedSeat?: number) {
   const initial = idleInput(pilot.look.aim, pilot.life.revision)
   const plate = match.entities.set(id, armor, { value: 0, max: match.rules.armor.cap, share: match.rules.armor.share })
   match.entities.set(id, operator, Object.assign(pilot, {
-    seat, connected: true, progress: { chips: 0, credits: match.rules.startingCredits, streak: 0 }, armor: plate,
-    shops: [], replies: [], lastShop: 0, nextLife: [],
+    seat, connected: true, progress: { spill: 0, streak: 0 }, armor: plate,
     queue: [], lastInput: initial, lastInputAt: match.tick, lastSequence: 0,
     ack: 0, history: new Map(),
   }))

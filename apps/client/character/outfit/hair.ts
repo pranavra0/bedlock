@@ -1,4 +1,4 @@
-import { Color, DoubleSide, Float32BufferAttribute, FrontSide, Group, Mesh, type BufferGeometry, type Object3D, type Texture } from 'three'
+import { Box3, Color, DoubleSide, Float32BufferAttribute, FrontSide, Group, Mesh, Vector3, type BufferGeometry, type Object3D, type Texture } from 'three'
 import type { HairStyle } from '../../../../packages/content/cosmetics/catalog'
 import { CelMaterial } from '../../environment/materials'
 import { modelScene } from '../../assets/models'
@@ -16,8 +16,13 @@ import type { ChainTube, SpringChain } from './springs'
 export interface HairBuild {
   root: Group
   chains: { chain: SpringChain; tube: ChainTube }[]
-  /** Widest half-extent (x or z) of the hair above `crownFrom`, in the frame's units. */
-  crown: (crownFrom: number) => number
+  crown: HairCrown
+}
+
+export interface HairCrown {
+  bounds: (from: number, halfWidth: number) => Box3
+  topAt: (x: number, z: number, reach: number) => number
+  tuck: (bandY: number, height: number, width: number, depth: number, centerZ: number) => void
 }
 
 type HairMesh = Mesh<BufferGeometry, CelMaterial>
@@ -36,17 +41,51 @@ export function buildHair(frame: Object3D, origin: { x: number; y: number; z: nu
   root.position.set(origin.x, origin.y, origin.z)
   root.scale.setScalar(faceWidth / (library.userData.faceWidth as number))
   frame.add(root)
-  const crown = (crownFrom: number) => {
-    let widest = 0
+  const visit = (sample: (point: Vector3) => void) => {
+    const point = new Vector3()
     for (const mesh of root.children as HairMesh[]) {
       const position = mesh.geometry.getAttribute('position')
       for (let vertex = 0; vertex < position.count; vertex++) {
-        if (position.getY(vertex) * root.scale.y + root.position.y < crownFrom) continue
-        widest = Math.max(widest, Math.abs(position.getX(vertex) * root.scale.x + root.position.x),
-          Math.abs(position.getZ(vertex) * root.scale.z + root.position.z))
+        sample(point.fromBufferAttribute(position, vertex).multiply(root.scale).add(root.position))
       }
     }
-    return widest
+  }
+  const crown: HairCrown = {
+    bounds: (from, halfWidth) => {
+      const box = new Box3()
+      visit(point => {
+        if (point.y >= from && Math.abs(point.x) <= halfWidth) box.expandByPoint(point)
+      })
+      return box
+    },
+    topAt: (x, z, reach) => {
+      let y = -Infinity
+      visit(point => {
+        if ((point.x - x) ** 2 + (point.z - z) ** 2 < reach ** 2) y = Math.max(y, point.y)
+      })
+      return y
+    },
+    tuck: (bandY, height, width, depth, centerZ) => {
+      for (const mesh of root.children as HairMesh[]) {
+        const position = mesh.geometry.getAttribute('position')
+        const point = new Vector3()
+        for (let vertex = 0; vertex < position.count; vertex++) {
+          point.fromBufferAttribute(position, vertex).multiply(root.scale).add(root.position)
+          const rise = (point.y - bandY) / height
+          if (rise <= 0) continue
+          // Tuck high tufts under the dome and leave the fringe and tails free below the band.
+          const brimBlend = Math.min(1, rise * 6)
+          const radial = Math.hypot(point.x / width, (point.z - centerZ) / depth)
+          const dome = Math.sqrt(Math.max(0.04, 1 - Math.min(0.96, rise) ** 2)) * 0.94
+          const scale = 1 - (1 - Math.min(1, dome / Math.max(1e-4, radial))) * brimBlend
+          point.set(point.x * scale, Math.min(point.y, bandY + height * 0.96), centerZ + (point.z - centerZ) * scale)
+          point.sub(root.position).divide(root.scale)
+          position.setXYZ(vertex, point.x, point.y, point.z)
+        }
+        position.needsUpdate = true
+        mesh.geometry.computeBoundingSphere()
+      }
+    },
   }
   if (!source) return { root, chains: [], crown }
   const color = new Color(hairColor)

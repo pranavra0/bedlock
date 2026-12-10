@@ -11,7 +11,7 @@ import { TICK } from '../movement/tuning'
 import { type StageBox } from '../physics/stage'
 import { contactSphere, health, lifetime, motion, ownership, transform } from './components'
 import { createCombatWorld, disposeCombatWorld, removePilot, spawnPilot, stepCombat, stepPilot, type CombatWorld } from './world'
-import { addBody, impulseBody, queueImpulse, resolveSpatialImpulses, spawnForceField, swordResponse } from './spatial'
+import { addBody, bladeBat, impulseBody, queueImpulse, resolveSpatialImpulses, spawnForceField, swordResponse } from './spatial'
 import { flight } from './flight-components'
 import { launchFlight, spawnFlight } from './projectiles'
 import { restoreCombatEntities, snapshotCombatEntities } from './entity-snapshot'
@@ -609,4 +609,23 @@ it('keeps weapon spread independent of how fast the shooter moves', () => {
     expect(weaponSpread(moving)).toBe(weaponSpread(still))
     moving.look.recoil = still.look.recoil = 0
   }
+})
+
+it('bats any loose object with a blade bat: a light toward the crosshair, a heavy along the swing, once per swing', () => {
+  const world = arena({ authoritative: true })
+  const pilot = spawnPilot(world, vec(0, 0.018), { id: 'batter' })
+  // Not a flight, not a body: only a transform, a sword response and a blade bat.
+  const struck: { striker: string; velocity: Vec3 }[] = []
+  world.entities.create('pebble')
+  world.entities.set('pebble', transform, { position: vec(0.4, 1, -2.4) })
+  world.entities.set('pebble', swordResponse, {})
+  world.entities.set('pebble', bladeBat, { light: 18, heavy: 30, lift: 2,
+    batted: (striker, velocity) => struck.push({ striker, velocity }) })
+  stepCombat(world, [{ pilot, input: { ...idle, combat: { ...idle.combat, meleePressed: true } } }])
+  for (let tick = 0; tick < ticks(swordTuning.lightWindup) + 4; tick++) stepCombat(world, [{ pilot, input: idle }])
+  expect(struck).toHaveLength(1)
+  expect(struck[0].striker).toBe('batter')
+  expect(struck[0].velocity.z).toBeLessThan(-12)
+  expect(struck[0].velocity.y).toBeGreaterThan(0)
+  expect(world.events.some(({ event }) => event.type === 'impact' && Boolean(event.deflection))).toBe(true)
 })

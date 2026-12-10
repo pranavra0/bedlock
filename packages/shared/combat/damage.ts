@@ -32,9 +32,10 @@ export function applyDamage(world: CombatWorld, damage: Damage) {
   const contact = (damage.delivery === 'melee' || damage.delivery === 'ability') && sourcePosition && targetPosition
     ? { source: { ...sourcePosition }, target: { ...targetPosition } }
     : undefined
+  const incoming = damage.amount
   const plate = damage.unarmored ? undefined : entities.get(damage.target, armor)
-  const absorbed = plate ? absorbHit(plate, damage.amount) : 0
-  const amount = damageVitals(vitals, damage.amount - absorbed, tick) + absorbed
+  const absorbed = plate ? absorbHit(plate, incoming) : 0
+  const amount = damageVitals(vitals, incoming - absorbed, tick) + absorbed
   if (!amount) return
   const direction = damage.direction ?? (attacker && attacker !== target ? unit(minus(point, strikeOrigin(attacker))) : undefined)
   gainDamageEnergy(world, damage, amount, vitals.max)

@@ -18,7 +18,12 @@ import { boostWake, SmokeWake } from './rocket-wake-view'
 import { animationClips, model, modelScene, weaponLength, weaponModel } from './assets/models'
 import { ContactAnchor, ContactHold, impactFeedback, type ContactPose } from './impact-feedback'
 import { Outfit } from './character/outfit/outfit'
-import { RigSilhouette } from './rig-view'
+import { RigView } from './rig-view'
+import { patchIds, pilotPatches, spillable, type PatchCounts } from '../../packages/content/patches/pilot'
+
+/** A pilot carrying this many patches glows faintly. */
+const patchGlowAt = 16
+const downPatchColor = 0xff5a5a
 import type { Rig } from '../../packages/content/rigs/pilot'
 import { defaultAppearance, type Appearance } from '../../packages/content/cosmetics/appearance'
 
@@ -130,6 +135,8 @@ interface Pose {
   guarding?: boolean
   exposed?: boolean
   knockedDown?: boolean
+  /** The far end of a Tether line while one is out. */
+  tether?: Vec3
 }
 
 class BladeTrail {
@@ -220,8 +227,7 @@ export class Runner {
   private readonly body = new PilotBody()
   private rigScale = 1
   private readonly lean = new Group()
-  private readonly rigMount = new Group()
-  private readonly rig = new RigSilhouette(this.rigMount)
+  private readonly rig: RigView
   private readonly pilot: Object3D
   private readonly mixer: AnimationMixer
   private readonly outfit: Outfit
@@ -341,9 +347,6 @@ export class Runner {
     this.feet = ['foot_l', 'foot_r'].map(name => this.pilot.getObjectByName(name)!)
     this.body.add(this.lean)
     this.lean.add(this.pilot)
-    // Behind the shoulder blades: the pilot faces -z in body space.
-    this.rigMount.position.set(0, 1.2, 0.2)
-    this.lean.add(this.rigMount)
     const katana = model('katana')
     const bounds = new Box3().setFromObject(katana, true)
     const bladeScale = 1.08 / (bounds.max.y - bounds.min.y)
@@ -351,9 +354,6 @@ export class Runner {
     katana.position.y -= (bounds.min.y + (bounds.max.y - bounds.min.y) * 0.13) * bladeScale
     this.blade.add(katana)
     this.sheath.add(katana.clone(true))
-    this.sheath.position.set(0.19, 0.08, -0.12)
-    this.sheath.rotation.set(-0.18, 0.12, 2.58)
-    this.pilot.getObjectByName('spine_03')!.add(this.sheath)
     this.blade.position.y = 0.07
     this.blade.rotation.set(0.26, 0, -1.38)
     this.pilot.getObjectByName('hand_r')!.add(this.blade)
@@ -431,6 +431,20 @@ export class Runner {
     scene.add(this.shadow, this.body)
     this.setWeapon(permanentWeapon)
     this.outfit = new Outfit(this.pilot, appearance, { gunbot: this.droneModel, katanas: [this.blade, this.sheath] })
+    this.hangSheath()
+    this.rig = new RigView(this.outfit.rigMount, scene, color => this.outfit.wearRig(color))
+  }
+
+  /** The idle katana floats off the right hip, hilt forward and up, blade sweeping back past the seat. */
+  private hangSheath() {
+    const { anatomy } = this.outfit
+    const right = Math.sign(anatomy.bindPosition('thigh_r').x) || -1
+    const height = anatomy.bindPosition('pelvis').y + 0.03
+    const girth = anatomy.girth(height, 0.03, 16)
+    const side = girth.radius[right < 0 ? 12 : 4]
+    const hip = new Vector3(girth.center.x + right * (side + 0.07), height, girth.center.z + 0.02)
+    anatomy.frame('pelvis', hip).add(this.sheath)
+    this.sheath.quaternion.setFromUnitVectors(up, new Vector3(right * 0.12, -0.55, -1).normalize())
   }
 
   /**
@@ -488,6 +502,7 @@ export class Runner {
     this.dashDirection.copy(direction)
     this.dashFor = 0.12
     this.dashStrength = 1.15
+    this.rig.dash()
   }
 
   holdContact(duration: number, pose: ContactPose, position?: Vec3) {
@@ -596,6 +611,7 @@ export class Runner {
     this.drone.visible = this.shadow.visible = this.blade.visible = this.sheath.visible = false
     this.bladeCharge.root.visible = false
     this.nozzles.forEach(nozzle => { nozzle.visible = false })
+    this.rig.idle()
     this.trail.idle()
     this.boostTrail?.clear()
   }
@@ -797,6 +813,7 @@ export class Runner {
       }
       else this.bladeCharge.root.visible = false
       this.sheath.visible = !this.blade.visible
+      this.sheath.position.y = Math.sin(this.time * 2.4) * 0.012
     }
     if (!alive && !contact.held) {
       this.startRagdoll(velocity)
@@ -806,8 +823,9 @@ export class Runner {
     if (this.trailFor > 0) {
       if (!contact.held || contact.sample) this.trail.sample(this.blade, 0.93, this.trailFor)
     } else this.trail.idle()
+    this.rig.update(elapsed, { grounded, velocity, boosting, tether: alive ? pose.tether : undefined })
     for (const [index, nozzle] of this.nozzles.entries()) {
-      nozzle.visible = boosting || dashing
+      nozzle.visible = boosting || dashing && !this.rig.burstExhaust
       if (!nozzle.visible) continue
       this.feet[index].localToWorld(nozzle.position.set(0, 0.075, 0))
       this.exhaust.copy(thrust).normalize()
@@ -943,9 +961,20 @@ export class Runner {
   /** Shows the rig on the pilot's back, or none. */
   setRig(rig: Rig | undefined) { this.rig.set(rig) }
 
+  /** Shows the patches carried as tiles on the harness: one per patch, red for a down-patch. A big pile glows. */
+  setPatches(patches: PatchCounts | undefined) {
+    const colors: number[] = []
+    for (const id of patchIds) {
+      const count = patches?.[id] ?? 0
+      for (let index = 0; index < Math.abs(count); index++) colors.push(count < 0 ? downPatchColor : pilotPatches[id].color)
+    }
+    this.outfit.wearPatches(colors, Boolean(patches) && spillable(patches!) >= patchGlowAt)
+  }
+
   visible(value: boolean) {
     this.body.visible = value
     if (value) return
+    this.rig.idle()
     this.drone.visible = this.shadow.visible = false
     this.nozzles.forEach(nozzle => { nozzle.visible = false })
     this.trail.idle()
@@ -955,6 +984,7 @@ export class Runner {
   dispose() {
     this.ragdoll?.dispose()
     this.ragdoll = undefined
+    this.rig.dispose()
     this.outfit.dispose()
     this.mixer.uncacheRoot(this.pilot)
     this.droneMixer.uncacheRoot(this.droneModel)

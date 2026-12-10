@@ -43,6 +43,8 @@ export interface HeadShape {
   chin: number
   /** Front-most point of the face. */
   front: number
+  /** Front surface at a bind-space coordinate. */
+  frontAt: (x: number, y: number) => number | undefined
 }
 
 export class Anatomy {
@@ -142,7 +144,7 @@ export class Anatomy {
   }
 
   /** Average radius of the body around the vertical axis at a height, by azimuth bin. */
-  girth(height: number, band: number, bins = 16) {
+  girth(height: number, band: number, bins = 16, about?: Vector3) {
     const radius = new Float32Array(bins)
     const center = new Vector3()
     let count = 0
@@ -155,7 +157,8 @@ export class Anatomy {
       center.z += this.positions[vertex * 3 + 2]
       count++
     }
-    if (count) center.multiplyScalar(1 / count)
+    if (about) center.copy(about)
+    else if (count) center.multiplyScalar(1 / count)
     for (let vertex = 0; vertex < this.positions.length / 3; vertex++) {
       const y = this.positions[vertex * 3 + 1]
       if (Math.abs(y - height) > band) continue
@@ -180,22 +183,50 @@ export class Anatomy {
     const box = new Box3()
     const point = new Vector3()
     const count = this.positions.length / 3
+    const onHead = new Uint8Array(count)
     for (let vertex = 0; vertex < count; vertex++) {
       if (this.dominant(vertex) !== 'head') continue
+      onHead[vertex] = 1
       box.expandByPoint(point.fromArray(this.positions, vertex * 3))
     }
+    const triangles: number[] = []
+    const index = this.body.geometry.index!
+    for (let face = 0; face < index.count; face += 3) {
+      const a = index.getX(face), b = index.getX(face + 1), c = index.getX(face + 2)
+      if (onHead[a] || onHead[b] || onHead[c]) triangles.push(a * 3, b * 3, c * 3)
+    }
+    const frontAt = (x: number, y: number) => frontSurface(this.positions, triangles, x, y)
     // The base model says where the drawn face's eyes go (scripts/characters/build-anime-pilots.py).
     const anime = this.body.userData.animeFace as AnimeFace
     const eyes = [-1, 1].map(side => {
       const x = side < 0 ? 2 * box.getCenter(point).x - anime.eyeX : anime.eyeX
-      return { center: new Vector3(x, anime.eyeY, box.max.z), size: new Vector3(anime.eyeSize, anime.eyeSize * 0.8, 0.01) }
+      return { center: new Vector3(x, anime.eyeY, frontAt(x, anime.eyeY) ?? box.max.z), size: new Vector3(anime.eyeSize, anime.eyeSize * 0.8, 0.01) }
     })
     const eyeHeight = anime.eyeY
     const top = box.max.y
     const center = new Vector3((box.min.x + box.max.x) / 2, (eyeHeight + top) / 2 - 0.01, (box.min.z + box.max.z) / 2 - 0.005)
     const radius = new Vector3((box.max.x - box.min.x) / 2, (top - eyeHeight) / 2 + 0.035, (box.max.z - box.min.z) / 2)
-    return { center, radius, eyes, chin: box.min.y, front: box.max.z }
+    return { center, radius, eyes, chin: box.min.y, front: box.max.z, frontAt }
   }
+}
+
+/** Intersect a forward-facing ray by interpolating depth on triangles in the xy plane. */
+function frontSurface(positions: Float32Array, triangles: number[], x: number, y: number) {
+  let front: number | undefined
+  for (let face = 0; face < triangles.length; face += 3) {
+    const a = triangles[face], b = triangles[face + 1], c = triangles[face + 2]
+    const bx = positions[b] - positions[a], by = positions[b + 1] - positions[a + 1]
+    const cx = positions[c] - positions[a], cy = positions[c + 1] - positions[a + 1]
+    const dx = x - positions[a], dy = y - positions[a + 1]
+    const det = bx * cy - by * cx
+    if (Math.abs(det) < 1e-9) continue
+    const u = (dx * cy - dy * cx) / det
+    const v = (dy * bx - dx * by) / det
+    if (u < 0 || v < 0 || u + v > 1) continue
+    const z = positions[a + 2] * (1 - u - v) + positions[b + 2] * u + positions[c + 2] * v
+    front = Math.max(front ?? -Infinity, z)
+  }
+  return front
 }
 
 /** Finds the body of a loaded pilot model. */
