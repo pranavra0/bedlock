@@ -1,6 +1,6 @@
 import { PilotBody } from './character/pilot-body'
 import { FootPlant } from './character/foot-plant'
-import { WallReach } from './character/wall-reach'
+import { WallReach, type WallSurfaceAt } from './character/wall-reach'
 import { Ragdoll } from './character/ragdoll'
 import type { RagdollWorld } from './character/ragdoll-world'
 import {
@@ -12,6 +12,7 @@ import { permanentWeapon, swordTuning, type PilotWeapon } from '../../packages/c
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import type { Vec3 } from '../../packages/shared/movement/math'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
+import { titanMovement } from '../../packages/content/mechs/titan'
 import { CelMaterial } from './environment/materials'
 import { boostWake, SmokeWake } from './rocket-wake-view'
 import { animationClips, model, modelScene, weaponLength, weaponModel } from './assets/models'
@@ -309,13 +310,13 @@ export class Runner {
     depthWrite: false })
 
   constructor(scene: Scene, private readonly ragdollWorld: RagdollWorld,
-    private readonly companion = true, showBoostClouds = true, appearance: Appearance = defaultAppearance) {
+    private readonly companion = true, showBoostClouds = true, appearance: Appearance = defaultAppearance, wallSurface?: WallSurfaceAt) {
     this.bodyId = appearance.body
     this.pilot = model(appearance.body === 'b' ? 'pilot-b' : 'pilot', true)
     this.mixer = new AnimationMixer(this.pilot)
     this.footPlant = new FootPlant(this.pilot, [['thigh_l', 'calf_l', 'foot_l'], ['thigh_r', 'calf_r', 'foot_r']])
     this.wallReach = new WallReach(this.pilot, [['upperarm_l', 'lowerarm_l', 'hand_l'], ['upperarm_r', 'lowerarm_r', 'hand_r']],
-      [['thigh_l', 'calf_l', 'foot_l'], ['thigh_r', 'calf_r', 'foot_r']])
+      [['thigh_l', 'calf_l', 'foot_l'], ['thigh_r', 'calf_r', 'foot_r']], wallSurface)
     this.jetMaterial.onBeforeCompile = shader => {
       shader.uniforms.jetTime = this.jetClock
       shader.vertexShader = 'varying float vJetDistance;\n' + shader.vertexShader.replace('#include <begin_vertex>',
@@ -509,6 +510,7 @@ export class Runner {
     this.ragdoll?.dispose()
     this.ragdoll = undefined
     this.footPlant.restore()
+    this.wallReach.reset()
     this.outfit.unpose()
     if (this.posed) {
       this.head.quaternion.copy(this.headPose)
@@ -517,6 +519,7 @@ export class Runner {
     this.mixer.stopAllAction()
     this.motion = this.gesture = undefined
     this.grounded = undefined
+    this.kicked = false
     this.gestureFor = this.blendFor = this.trailFor = this.recoil = this.yawOffset = this.hipYaw = this.slideIntro = 0
     this.contactHold.clear()
     this.contactAnchor.clear()
@@ -694,10 +697,6 @@ export class Runner {
       // A wall jump replays the jump start once. Clients without physics read the cue from the snapshot.
       const pushingOff = Boolean(wallKick) && !this.kicked
       this.kicked = Boolean(wallKick)
-      // Tilt away from a wall while airborne beside it, so the planted foot and hand carry the pose.
-      const wallNormal = !grounded && !plunging ? wall?.normal : undefined
-      if (wallNormal) this.wallLocal.set(-wallNormal.x, 0, -wallNormal.z).applyAxisAngle(up, -yaw)
-      const wallLean = wallNormal ? 1 : 0
       const carried = pose.carried || pose.thrown
       const motion: Motion = contactMotion ?? (plunging ? 'plunge' : carried ? 'tuck'
         : titan?.phase === 'pounce' ? velocity.y > 0 ? 'jump' : 'tuck'
@@ -709,22 +708,37 @@ export class Runner {
               : landed || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
               : pushingOff ? 'jump' : crouching || dashing || boosting && speed > 23 ? 'tuck' : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air')
       const sword = swordPose(motion)
+      const braceInAir = alive && !grounded && !carried && !dashing && (motion === 'air' || motion === 'jump')
+        && (!titan?.phase || titan.phase === 'recovery')
+      const braceWall = braceInAir && !wallKick ? wall : undefined
+      let wallLean = 0
+      if (braceWall) {
+        this.wallWorld.set(-braceWall.normal.x, 0, -braceWall.normal.z)
+        const radius = titan ? titanMovement.radius : pilotMovement.radius
+        this.wallDistance = radius + braceWall.gap
+        this.wallLocal.copy(this.wallWorld).applyAxisAngle(up, -yaw)
+        wallLean = (1 - MathUtils.smoothstep(braceWall.gap / this.rigScale, 0.12, 0.35))
+          * MathUtils.smoothstep(this.wallWorld.dot(this.facing), -0.55, -0.1)
+      }
       if (plunging && this.motion !== 'plunge') this.trailFor = 0.22
       const targetRate = MathUtils.clamp(speed / (4.9 * this.rigScale), 0.42, 1.65) * (reverse ? -1 : 1)
       this.strideRate = MathUtils.damp(this.strideRate, targetRate, 15, poseElapsed)
-      this.play(motion, Boolean(contactMotion))
+      this.play(motion, Boolean(contactMotion) || pushingOff && motion === 'jump' && this.motion === 'jump')
       this.grounded = grounded
       this.yawOffset = MathUtils.damp(this.yawOffset, motion === 'run' ? travelTurn : 0, 12, poseElapsed)
       this.hipYaw = MathUtils.damp(this.hipYaw, motion === 'run' ? -travelTurn * 0.55 : 0, 12, poseElapsed)
       this.body.rotation.y = yaw + this.yawOffset
       const localThrustZ = -thrust.x * Math.sin(yaw) - thrust.z * Math.cos(yaw)
       const airPitch = !grounded ? MathUtils.clamp(-velocity.y * 0.014 - localThrustZ * 0.14, -0.24, 0.27) : 0
+      const airLean = MathUtils.lerp(airPitch + MathUtils.clamp(this.localVelocity.z * 0.006, -0.055, 0.055),
+        -this.wallLocal.z * 0.035, wallLean)
+      const strafeLean = MathUtils.clamp(-this.localVelocity.x * (boosting ? 0.035 : 0.013), boosting ? -0.42 : -0.20,
+        boosting ? 0.42 : 0.20)
       this.lean.rotation.x = MathUtils.damp(this.lean.rotation.x, alive
-        ? titan?.phase === 'aim' ? -0.24 : titan?.phase === 'roar' ? 0.22 : plunging ? -0.31 : !grounded ? airPitch + MathUtils.clamp(this.localVelocity.z * 0.006, -0.055, 0.055) - this.wallLocal.z * 0.16 * wallLean
+        ? titan?.phase === 'aim' ? -0.24 : titan?.phase === 'roar' ? 0.22 : plunging ? -0.31 : !grounded ? airLean
           : MathUtils.clamp(this.localVelocity.z * 0.014, -0.13, 0.13) : 0, 9, poseElapsed)
       this.lean.rotation.z = MathUtils.damp(this.lean.rotation.z,
-        alive ? MathUtils.clamp(-this.localVelocity.x * (boosting ? 0.035 : 0.013), boosting ? -0.42 : -0.20,
-          boosting ? 0.42 : 0.20) + this.wallLocal.x * 0.2 * wallLean : 0, 10, poseElapsed)
+        alive ? MathUtils.lerp(strafeLean, this.wallLocal.x * 0.035, wallLean) : 0, 10, poseElapsed)
 
       // Procedural aim is applied after mixer sampling and removed before it samples again.
       const aimPitch = alive && !plunging && !sword ? Math.asin(direction.y) : 0
@@ -773,14 +787,9 @@ export class Runner {
         this.footPlant.apply(groundAt, position.y, 0.32 * this.rigScale, (this.compression + crouchOffset) * this.rigScale,
           1 - MathUtils.smoothstep(speed, 0.9, 2.5), this.rigScale)
       }
-      // Airborne beside a wall, the nearest hand goes to its face.
-      const clinging = alive && !grounded && !plunging && !sword && !wallKick && wall
-      if (clinging) {
-        // Keep the last wall while the reach fades out so the hand leaves along the wall instead of dropping to the feet.
-        this.wallWorld.set(-wall.normal.x, 0, -wall.normal.z)
-        this.wallDistance = (pilotMovement.radius + wall.gap) * this.rigScale
-      }
-      this.wallReach.apply(poseElapsed, Boolean(clinging), this.body.position, this.wallWorld, this.wallDistance, height, this.facing)
+      if (braceInAir) this.wallReach.apply(poseElapsed, Boolean(braceWall), this.body.position,
+        this.wallWorld, this.wallDistance, this.rigScale, this.facing)
+      else this.wallReach.reset()
       this.blade.visible = giant || Boolean(sword) || motion === 'plunge'
       if (heavyCharge || titan && (titan.roar > 0 || titan.roarWindup || titan.energy >= 100)) {
         this.bladeCharge.update(this.time, heavyCharge ? Math.min(1.6, chargeProgress + (committed ? 0.25 : 0) + this.commitFlash * 4)

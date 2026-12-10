@@ -9,8 +9,10 @@ import { seconds } from '../../packages/shared/combat/rules'
 import type { Vec3 } from '../../packages/shared/movement/math'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
 import { titanSmash } from '../../packages/content/mechs/titan'
+import { stageSurface } from '../../packages/shared/physics/stage'
 import { Runner } from './rendering'
 import type { RagdollWorld } from './character/ragdoll-world'
+import type { WallSurfaceAt } from './character/wall-reach'
 import type { Appearance } from '../../packages/content/cosmetics/appearance'
 
 interface LocalPose {
@@ -27,13 +29,15 @@ export class PilotView {
   private revision?: number
   private role?: PilotViewState['role']
   private appearance?: Appearance
+  private readonly wallSurface: WallSurfaceAt = (origin, direction, distance) =>
+    stageSurface(this.ragdollWorld.world, origin, direction, distance)
   /** The Tether line, from the pilot's chest to whatever it hooked. */
   private readonly line = new Line(new BufferGeometry().setAttribute('position', new Float32BufferAttribute(new Float32Array(6), 3)),
     new LineBasicMaterial({ color: pilotRigs.tether.color }))
 
   constructor(private readonly scene: Scene, private readonly ragdollWorld: RagdollWorld, appearance?: Appearance) {
     this.appearance = appearance
-    this.runner = new Runner(scene, ragdollWorld, true, true, appearance)
+    this.runner = new Runner(scene, ragdollWorld, true, true, appearance, this.wallSurface)
     this.line.visible = false
     this.line.frustumCulled = false
     scene.add(this.line)
@@ -45,7 +49,7 @@ export class PilotView {
     this.appearance = appearance
     if (this.runner.setAppearance(appearance)) return
     this.runner.dispose()
-    this.runner = new Runner(this.scene, this.ragdollWorld, true, true, appearance)
+    this.runner = new Runner(this.scene, this.ragdollWorld, true, true, appearance, this.wallSurface)
     this.revision = undefined
   }
 

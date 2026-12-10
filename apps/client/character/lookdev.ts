@@ -150,7 +150,8 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
       wallMesh.visible = Boolean(animation.wall)
       pose.wall = pose.wallKick = undefined
       if (animation.wall) {
-        const [x, z] = animation.wall
+        const length = Math.hypot(...animation.wall)
+        const [x, z] = animation.wall.map(value => value / length)
         const normal = vec(-x, 0, -z)
         if (animation.kick) pose.wallKick = normal
         else pose.wall = { normal, gap }
