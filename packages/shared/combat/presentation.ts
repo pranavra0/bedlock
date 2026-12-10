@@ -87,6 +87,8 @@ export interface DroneView {
   position: Vec3
   facing: Vec3
   health: number
+  /** Forward speed for the guided form's flight animation and wake. */
+  speed?: number
 }
 
 function wallView({ movement: m }: Pilot): Pick<PilotViewState, 'wall' | 'wallKick'> {
@@ -165,7 +167,8 @@ function droneView(arena: Pilot): DroneView | undefined {
   const state = droneOf(arena)
   if (!state || arena.role !== 'pilot') return
   return { phase: state.phase, ...(state.ability && { ability: state.ability }), position: state.pose.position,
-    facing: state.facing, health: state.vitals.value }
+    facing: state.facing, health: state.vitals.value,
+    ...(state.phase === 'deployed' && state.ability === 'goose' && { speed: length(state.motion.velocity) }) }
 }
 
 export function pilotView(arena: Pilot): PilotViewState {

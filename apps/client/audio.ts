@@ -79,10 +79,10 @@ const abilityCasts: Record<Ability, Shot> = {
   meteor: { cue: 'meteor', volume: 0.36 },
   dodgeball: { cue: 'swing-heavy', volume: 0.32 },
 }
-/** Impacts the explosion presets don't already voice (the Meteor's and the Goose's blasts come from `explosion`). */
+/** Ability-specific layers that play alongside any explosion preset. */
 const abilityImpacts: Partial<Record<Ability, Shot>> = {
   wheel: { cue: 'wheel-ram', volume: 0.55 },
-  goose: { cue: 'goose-squawk', volume: 0.5 },
+  goose: { cue: 'goose-squawk', volume: 0.78 },
   dodgeball: { cue: 'boing-big', volume: 0.45 },
   twister: { cue: 'blast-small', volume: 0.3 },
   boombox: { cue: 'blast-small', volume: 0.3 },
@@ -158,7 +158,7 @@ function explosionSample(context: AudioContext) {
 
 /** The recorded blast for an explosion preset. The bullet puff and the orbital blasts keep their synth. */
 function explosionCue(kind: ExplosionKind, priority: number): Cue | undefined {
-  if (kind === 'ballistic' || kind === 'orbital' || kind === 'orbitalRing') return
+  if (kind === 'ballistic' || kind === 'orbital' || kind === 'orbitalRing' || kind === 'goose') return
   if (kind === 'meteor') return 'meteor-blast'
   if (kind === 'collapse' || kind === 'collapseGround' || kind === 'baffle') return 'crumble'
   return priority >= 3 ? 'blast' : 'blast-small'
@@ -425,7 +425,9 @@ export class GameAudio {
     }
     if (cue === 'impact') {
       const impact = abilityImpacts[ability]
-      if (impact) this.play(impact.cue, point, listener, facing, impact.volume, 1, { range: 110, falloff: 0.08, jitter: 0.05 })
+      if (impact) this.play(impact.cue, point, listener, facing, impact.volume, 1, {
+        range: 110, falloff: 0.08, jitter: 0.05, bus: ability === 'goose' ? this.front : this.mix,
+      })
       return
     }
     const cast = abilityCasts[ability]

@@ -90,11 +90,13 @@ export interface RollTuning {
 
 /** Wild Goose: the gunbot flies forward-only toward the crosshair and explodes on what it touches. */
 export interface GuidedTuning {
-  launchSpeed: number
+  cruiseSpeed: number
   topSpeed: number
   acceleration: number
-  /** Turn rate toward the camera aim, rad/s. */
+  deceleration: number
+  /** Turn rates toward the camera aim at cruise and top speed, in rad/s. */
   turnRate: number
+  boostTurnRate: number
   duration: number
   /** Explodes when a hostile body comes this close. */
   trigger: number
@@ -139,10 +141,11 @@ export const pilotAbilities = {
     roll: { topSpeed: 31, acceleration: 26, turnRate: 2.1, airTurnRate: 0.7, downhill: 0.9, overspeedDrag: 5, brake: 30,
       bounce: 0.8, minimumBounce: 7 },
     ram: { minimumSpeed: 11, damage: 14, damagePerSpeed: 0.9, impulse: 24, lift: 0.5, keep: 0.75, rehit: 0.6, radius: 1.35 } },
-  goose: { name: 'Wild Goose', symbol: '➶', description: 'Leave your body and fly the gunbot. It only goes forward: steer with the camera and honk into someone. E pops it early', color: 0xf3f0e4,
+  goose: { name: 'Wild Goose', symbol: '➶', description: 'Fly a runaway goose that cruises on its own. Steer with the mouse, hold W to boost, and press E to detonate early', color: 0xff87b2,
     charges: 1,
-    kind: 'guided', launchSpeed: 20, topSpeed: 38, acceleration: 16, turnRate: 2.3, duration: 6, trigger: 1.9,
-    blast: { damage: 55, radius: 7.5, impulse: 26, terrainStress: 30, cue: 'launcher', delivery: 'ability', damageFloor: 0.35, lift: 0.4 } },
+    kind: 'guided', cruiseSpeed: 15, topSpeed: 40, acceleration: 48, deceleration: 56, turnRate: 6.6, boostTurnRate: 4.2,
+    duration: 8, trigger: 1.9,
+    blast: { damage: 55, radius: 7.5, impulse: 26, terrainStress: 30, cue: 'goose', delivery: 'ability', damageFloor: 0.35, lift: 0.4 } },
   boombox: { name: 'Boombox', symbol: '♫', description: 'Three blasts from the gunbot speaker, each louder than the last. Blows everyone in front away and shakes patches loose', color: 0xff6fd0,
     charges: 3,
     kind: 'shout', range: 10, halfAngle: 0.8, damage: 8, impulse: 24, edge: 0.45, lift: 0.35, crescendo: 0.3, scatter: 16, duration: 0.55 },

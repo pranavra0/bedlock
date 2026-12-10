@@ -8,7 +8,8 @@ import { operatorMotor } from './components'
 import { disposeCombatWorld, createCombatWorld, spawnPilot, stepCombat, stepPilot } from './world'
 import { impulseMovement, resetMovement } from '../movement/motor'
 import { meteorPlan } from './meteor'
-import { droneOf } from './drone'
+import { dockedMuzzle, droneOf } from './drone'
+import { addPropHurtbox, sphereShape } from './hitboxes'
 import { aimPose } from './aim'
 import { decodeInput, encodeInput } from '../match/protocol'
 import { canShoot } from './weapons'
@@ -22,12 +23,12 @@ import { afterEach, beforeAll, expect, it } from 'vitest'
 import { pilotAbilities, type Ability } from '../../content/abilities/pilot'
 import { dot, flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { stageSurface, type StageBox } from '../physics/stage'
-import { ticks } from './rules'
+import { createVitals, ticks } from './rules'
 import { TICK } from '../movement/tuning'
 import { swordMomentum, swordTuning } from '../../content/weapons/pilot'
 import { parryTuning, pilotDash } from '../../content/combat/pilot'
 import { dashState } from './recovery'
-import { impulseBody, queueImpulse } from './spatial'
+import { addBody, impulseBody, queueImpulse } from './spatial'
 
 const arenas: Pilot[] = []
 const floor: StageBox = { center: vec(0, -0.5), size: vec(150, 1, 150), tone: 'floor' }
@@ -709,6 +710,57 @@ it('flies a Wild Goose toward the crosshair while the body stands idle, explodes
   expect(enemy.vitals.value).toBeLessThan(100)
   expect(length(flat(minus(pilot.movement.position, body)))).toBeLessThan(0.1)
   expect(events()).toContainEqual(expect.objectContaining({ type: 'ability', ability: 'goose', cue: 'impact' }))
+})
+
+it('cruises, boosts with held forward through the wire input, and turns back when forward is released', () => {
+  const { make, step, deploy, events } = stage()
+  const pilot = make('pilot', vec())
+  const drone = deploy(pilot, 'goose')
+  const { cruiseSpeed, topSpeed } = pilotAbilities.goose
+  step({}, 30)
+  expect(length(drone.motion.velocity)).toBeCloseTo(cruiseSpeed)
+  const command = { ...idle, combat: { ...idle.combat, forwardHeld: true } }
+  const held = decodeInput(encodeInput(1, 0, command, true, 0), true)
+  expect(held.combat.forwardHeld).toBe(true)
+  expect(decodeInput(encodeInput(1, 0, command, false, 0), true).combat.forwardHeld).toBe(false)
+  step({ pilot: held }, 36)
+  expect(length(drone.motion.velocity)).toBeCloseTo(topSpeed)
+  const snapshot = snapshotPilot(pilot)
+  const tick = pilot.world.tick
+  const reverse = { pilot: { aim: { yaw: Math.PI } } }
+  step(reverse, 46)
+  expect(length(drone.motion.velocity)).toBeCloseTo(cruiseSpeed)
+  expect(drone.facing.z).toBeCloseTo(1)
+  const end = snapshotPilot(pilot).drone
+  restorePilot(pilot, snapshot)
+  pilot.world.tick = tick
+  step(reverse, 46)
+  expect(snapshotPilot(pilot).drone).toEqual(end)
+  step({ pilot: { combat: { deployPressed: true } } })
+  expect(drone.phase).toBe('recalling')
+  expect(events().filter(event => event.type === 'area' && event.blast === 'goose')).toHaveLength(1)
+})
+
+it('triggers the Goose on a prop hurtbox only once it can reach the target through cover', () => {
+  const partition: StageBox = { center: vec(0, 2, -2.5), size: vec(.2, 4, 5), tone: 'wall' }
+  const { make, step, deploy, events } = stage([floor, partition])
+  const pilot = make('pilot', vec())
+  const world = pilot.world
+  const id = world.entities.create('test prop')
+  const muzzle = dockedMuzzle(pilot)
+  const pose = { position: vec(-.58, muzzle.y, -2.4) }
+  addBody(world, id, pose, { velocity: vec() }, { mass: 1 })
+  const vitals = createVitals(100)
+  addPropHurtbox(world, id, [{ center: vec(), shape: sphereShape(.25) }], vitals)
+  const drone = deploy(pilot, 'goose')
+  step({}, 8)
+  expect(drone.phase).toBe('deployed')
+  expect(vitals.value).toBe(100)
+  pose.position = plus(drone.pose.position, vec(0, 0, -1.1))
+  step()
+  expect(drone.phase).toBe('recalling')
+  expect(vitals.value).toBeLessThan(100)
+  expect(events().filter(event => event.type === 'area' && event.blast === 'goose')).toHaveLength(1)
 })
 
 it('blasts a cone with the Boombox, louder each charge, and refills the set in practice', () => {

@@ -14,7 +14,7 @@ import { distanceToTerrain, hasClearPath, stageSurface } from '../../packages/sh
 import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { AbilityBatch, abilityInk, effectPlane, makeAbilityMaterial, type AbilityInk } from './ability-material'
 import { GunbotForms } from './gunbot-forms'
-import type { Quality } from './environment/palette'
+import { palette, type Quality } from './environment/palette'
 
 const up = vec(0, 1)
 const down = vec(0, -1)
@@ -88,6 +88,7 @@ export class AbilityView {
   clear() {
     this.ends.length = 0
     this.pulses.show(0)
+    this.forms.clear()
     this.finishFrame()
   }
 
@@ -106,10 +107,29 @@ export class AbilityView {
 
   /** A halo in the ability's color marks a gunbot that is out, so what it is doing reads at a glance. */
   private drawDrone(drone: NonNullable<PilotViewState['drone']>) {
+    if (drone.phase === 'deployed' && drone.ability === 'goose') {
+      this.drawGooseDraft(drone)
+      return
+    }
     const tint = drone.phase === 'rebooting' || !drone.ability ? color.ink : pilotAbilities[drone.ability].color
     const pulse = drone.phase === 'deployed' ? .62 + Math.sin(this.clock * 5) * .08 : .5
     this.add({ shape: abilityInk.orbit, point: drone.position, axis: up, width: pulse, height: pulse, color: tint,
       opacity: drone.phase === 'rebooting' ? .45 : .85 }, true)
+  }
+
+  private drawGooseDraft({ position, facing, speed }: NonNullable<PilotViewState['drone']>) {
+    const { cruiseSpeed, topSpeed } = pilotAbilities.goose
+    const boost = MathUtils.clamp(((speed ?? cruiseSpeed) - cruiseSpeed) / (topSpeed - cruiseSpeed), 0, 1)
+    if (boost <= .05) return
+    const right = unit(vec(facing.z, 0, -facing.x))
+    for (const side of [-1, 1]) for (let i = 0; i < 3; i++) {
+      const age = (this.clock * 4.2 + i / 3 + side * .12) % 1
+      this.point.copy(position).addScaledVector(facing, 1.2 - age * 5).addScaledVector(right, side * (1.6 + age * 1.75))
+      this.point.y += i * .25 - .23
+      this.add({ shape: abilityInk.ribbon, point: this.point, axis: facing, width: .13, height: 1.1 + boost * 1.3,
+        color: i === 2 ? palette.gooseGold : palette.gooseCream, opacity: Math.sin(age * Math.PI) * boost,
+        phase: i, plane: effectPlane.ribbon })
+    }
   }
 
   private drawProjectile(projectile: Omit<AbilityProjectile, 'struck'>, tick: number) {
@@ -290,8 +310,10 @@ export class AbilityView {
         }
         break
       case 'goose':
-        if (cue === 'cast') this.flash(point, 0xffffff, .9)
-        else if (cue === 'impact') this.feathers(point, event.radius ?? 6)
+        if (cue === 'cast') {
+          this.flash(point, palette.gooseCream, 1.65)
+          this.streak(point, direction, palette.goosePink, 3.1, .32)
+        }
         break
       case 'boombox':
         if (cue === 'cast' && to) this.shout(point, direction, length(minus(to, point)), tint)
@@ -318,21 +340,6 @@ export class AbilityView {
         phase: i * 1.7 })
     }
     this.pulse({ shape: abilityInk.pressure, point, axis, width: .9, height: .9, color: tint, opacity: .9, life: .3, growth: 2.6 })
-  }
-
-  /** Wild Goose: the blast throws paper feathers. */
-  private feathers(point: Vec3, radius: number) {
-    this.flash(point, 0xffffff, 2.2)
-    this.light(point, 0xffe1a8, .6, radius * 1.6)
-    const count = this.tier === 'low' ? 8 : 16
-    for (let i = 0; i < count; i++) {
-      const angle = i * 2.399
-      const rise = ((i * .37) % 1) * 1.4 - .3
-      const heading = unit(vec(Math.cos(angle), rise, Math.sin(angle)))
-      this.pulse({ shape: abilityInk.mark, point, axis: heading, width: .3, height: .55, color: i % 3 ? 0xfaf7ee : 0xff9a2e,
-        opacity: .95, life: .9 + (i % 4) * .12, growth: 1, drift: scale(heading, radius * (.6 + (i % 5) * .12)), phase: i,
-        plane: effectPlane.ribbon })
-    }
   }
 
   private streak(point: Vec3, axis: Vec3, tint: number, reach: number, life: number) {

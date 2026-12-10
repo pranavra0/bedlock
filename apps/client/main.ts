@@ -27,7 +27,7 @@ import { fieldWeapons, isWeapon, pilotWeapons } from '../../packages/content/wea
 import { abilityIds, isAbility, pilotAbilities } from '../../packages/content/abilities/pilot'
 import { isRig, pilotRigs, rigIds } from '../../packages/content/rigs/pilot'
 import { directionOf, facingOf } from '../../packages/shared/combat/aim'
-import { droneOf, pilotingDrone } from '../../packages/shared/combat/drone'
+import { droneOf } from '../../packages/shared/combat/drone'
 import { activeWeapon } from '../../packages/shared/combat/weapons'
 import { botDifficulties, type FfaState, type Loot, type ProgressEvent, type SoloOptions } from '../../packages/shared/match/ffa'
 import { patchSummary, pilotPatches } from '../../packages/content/patches/pilot'
@@ -179,7 +179,7 @@ async function start() {
   }
   useCallsigns(id => id === arena.id ? appearance.callsign || undefined : connection?.callsignOf(id))
   const explosions = new ExplosionView(scene, stage.tier, ({ kind, point, seed }) => {
-    audio.explosion(kind, point, spectating?.position ?? arena.movement.position,
+    audio.explosion(kind, point, spectating?.position ?? (kind === 'goose' ? camera.view.position : arena.movement.position),
       spectating ? facingOf(spectating.aim.yaw) : input.facing(), seed)
   })
   // A batted rocket flashes in the batter's cool color where its wake kinks.
@@ -450,7 +450,7 @@ async function start() {
         && stageSurface(arena.world.terrain, plus(cue.point, scale(reverse, 0.42)), direction, 0.57, false)
       cue = { ...cue, normal: hit && dot(hit.normal, direction) < -0.1 ? hit.normal : reverse }
     }
-    explosions.emit(cue, spectating?.position ?? arena.movement.position, key)
+    explosions.emit(cue, spectating?.position ?? (cue.kind === 'goose' ? camera.view.position : arena.movement.position), key)
   }
 
   function sameLife(id: string, expected?: number) {
@@ -465,7 +465,10 @@ async function start() {
       const cue = combatExplosion(event)
       if (cue) presentExplosion(cue, `${tick}/${owner}`)
     }
-    if (event.type === 'ability') abilityView.event(arena, event)
+    if (event.type === 'ability') {
+      if (own && event.ability === 'goose' && event.cue === 'impact' && sameLife(owner, revision)) camera.gooseImpact(event.point)
+      abilityView.event(arena, event)
+    }
     if (own && sourceIsSelf && 'source' in event) event = { ...event, source: 'player' }
     if (own && (event.type === 'death' || event.type === 'respawn')) updateCastContext()
     if (own && event.type === 'respawn') {
@@ -553,7 +556,7 @@ async function start() {
       anime.event(event, { involved, listener: spectating?.position ?? arena.movement.position, reduced: reducedMotion.matches })
     }
     if (own) hud.event(event, input.facing(), now, reducedMotion.matches)
-    audio.event(event, spectating?.position ?? arena.movement.position,
+    audio.event(event, spectating?.position ?? (event.type === 'ability' && event.ability === 'goose' ? camera.view.position : arena.movement.position),
       spectating ? facingOf(spectating.aim.yaw) : input.facing(), phase, owner)
     if (own && phase !== 'predicted' && event.type === 'hit') audio.queueConfirmation(event)
     return true
@@ -582,6 +585,7 @@ async function start() {
     rangeWorld.events.length = 0
     ownView.resetPose()
     camera.clearImpact()
+    camera.clearChase()
     effects.setArena(next, next === range)
     abilityView.clear()
     explosions.clear()
@@ -692,6 +696,7 @@ async function start() {
       input.pitch = arena.look.aim.pitch
       ownView.resetPose()
       camera.clearImpact()
+      camera.clearChase()
       abilityView.clear()
       explosions.clear()
       anime.clear()
@@ -849,6 +854,7 @@ async function start() {
     previous.copy(current)
     clock.reset()
     skipElapsed = true
+    camera.clearChase()
     abilityView.clear()
     explosions.clear()
     anime.clear()
@@ -1091,14 +1097,20 @@ async function start() {
     followed = target?.id
     spectating = target && (remote.find(player => player.id === target.id && player.health > 0) ?? target)
     const weapon = activeWeapon(arena)
-    const glance = !spectating && !reducedMotion.matches && arena.role === 'pilot'
+    const drone = droneOf(arena)
+    const canChase = !spectating && !review && !shot?.eye && !isDead(arena.vitals)
+    const flying = canChase && drone?.phase === 'deployed' && drone.ability === 'goose'
+    if (!canChase) camera.clearChase()
+    const aftermath = canChase && !flying && camera.gooseAftermath(arena, elapsed,
+      drone?.phase === 'recalling' && drone.ability === 'goose', reducedMotion.matches)
+    const glance = !spectating && !flying && !aftermath && !reducedMotion.matches && arena.role === 'pilot'
       ? lookBack.update(rendered, arena.movement.velocity, remote, elapsed) : undefined
-    const aim = camera.update(rendered, arena, input, elapsed, weapon, glance)
-
+    const aim = flying || aftermath ? directionOf(input.yaw, input.pitch) : camera.update(rendered, arena, input, elapsed, weapon, glance)
     if (spectating) camera.spectate(spectating, arena, elapsed)
-    else if (pilotingDrone(arena) && !isDead(arena.vitals)) {
-      const goose = droneOf(arena)!
-      camera.chase(goose.pose.position, directionOf(arena.look.aim.yaw, arena.look.aim.pitch), arena, elapsed)
+    else if (flying) {
+      const { cruiseSpeed, topSpeed } = pilotAbilities.goose
+      const boost = clamp((length(drone.motion.velocity) - cruiseSpeed) / (topSpeed - cruiseSpeed), 0, 1)
+      camera.chase(drone.pose.position, aim, arena, elapsed, boost, reducedMotion.matches)
     }
     if (shot?.eye && shot.focus) {
       camera.view.position.copy(shot.eye)
@@ -1118,8 +1130,8 @@ async function start() {
     const alive = local.health > 0
     const viewTick = connection?.presentationTick ?? arena.world.tick
     ownView.update({ ...local, patches: arena.patches }, arena.world.tick, viewElapsed, groundAt, {
-      yaw: input.yaw, direction: aim, aiming: input.aiming, grounded: review?.grounded,
-      sights: spectating || review || shot?.eye ? undefined : { camera: camera.view, ads: arena.look.aimRig.ads },
+      yaw: input.yaw, direction: aim, aiming: input.aiming && !flying && !aftermath, grounded: review?.grounded,
+      sights: spectating || review || shot?.eye || flying || aftermath ? undefined : { camera: camera.view, ads: arena.look.aimRig.ads },
     })
     const ragdollPosition = ownView.ragdollPosition
     if (ragdollPosition && !spectating && !review && !shot?.eye) camera.spectate(local, arena, elapsed, ragdollPosition)
@@ -1183,7 +1195,7 @@ async function start() {
     if (debugVisible) text(element('debug-match'), `Seed ${options?.seed} · ${options?.difficulty} · ${connection?.speed}×`)
 
     const gameplay = !review && (live || selecting || boss || practice) && alive && engaged && !spectating && !shot?.eye
-    hud.visible(Boolean(gameplay), arena.role === 'mech')
+    hud.visible(Boolean(gameplay), arena.role === 'mech', flying, aftermath)
     updateCastContext()
     element('game').dataset.spectating = String(Boolean(spectating))
     element('pilot-round').hidden = !(live || state?.status === 'transition') || (!engaged && !dead) || Boolean(shot?.eye)

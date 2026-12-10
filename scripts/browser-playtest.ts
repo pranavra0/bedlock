@@ -225,7 +225,7 @@ try {
   await waitText(page, '#pilot-time', '0:3')
   await page.keyboard.down('Tab')
   try {
-    await page.getByRole('columnheader', { name: 'Chips' }).waitFor()
+    await page.getByRole('columnheader', { name: 'Patches' }).waitFor()
     assert.equal(await page.locator('#match-score tbody th').filter({ hasText: '· Bot' }).count(), 7)
   } finally { await page.keyboard.up('Tab') }
   await page.keyboard.press('F2')
@@ -296,7 +296,7 @@ try {
   await unlocked(page)
   await page.locator('#open-developer').click()
   await page.locator('#practice-weapon').selectOption('shotgun')
-  await page.locator('#practice-ability').selectOption('gravity')
+  await page.locator('#practice-ability').selectOption('twister')
   await page.locator('#reset-range').click()
   await page.locator('#menu-back').click()
   await page.locator('#play').click()
@@ -315,7 +315,7 @@ try {
   await unlocked(page)
   await page.locator('#open-developer').click()
 
-  // Give the sword drill its own stationary target. The previous shockwave can move it.
+  // Give the sword drill its own stationary target. The Twister can move it.
   await page.locator('#reset-range').click()
   await page.locator('#menu-back').click()
   await page.locator('#play').click()

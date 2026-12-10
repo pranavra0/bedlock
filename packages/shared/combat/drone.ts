@@ -13,7 +13,7 @@ import { contactSphere, health, hurtbox, lifetime, motionController, ownership, 
   type Transform } from './components'
 import { abilityCue, emitCombat } from './events'
 import { droneMuzzle } from './pilot'
-import { createVitals, isDead, resetVitals, ticks, type Vitals } from './rules'
+import { clamp, createVitals, isDead, resetVitals, ticks, type Vitals } from './rules'
 import { addBody, bladeBat, radialForce, redirectContact, redirectedVelocity, spatialImpulse, spawnForceField, sumImpulses, takeForce,
   swordResponse, useRedirect } from './spatial'
 import { launchFlight } from './projectiles'
@@ -23,7 +23,7 @@ import { flight } from './flight-components'
 import { activationBlocked, performingAbility, planPilotAbility } from './casting'
 import { applyDamage } from './damage'
 import { detonate } from './impacts'
-import type { CombatWorld } from './world'
+import type { CombatTurn, CombatWorld } from './world'
 import { operatorMotor } from './components'
 
 /**
@@ -196,9 +196,9 @@ export function commandDrone(entity: Pilot, pressed: boolean | undefined) {
   if (!pressed || !state || entity.role !== 'pilot' || isDead(entity.vitals)) return
   const { tick } = entity.world
   if (state.phase === 'deployed') {
-    const kind = deployedKind(state)
-    if (kind === 'guided') pop(entity, state)
-    else if (kind !== 'shout') recall(entity, state)
+    const definition = state.ability && pilotAbilities[state.ability]
+    if (definition?.kind === 'guided') pop(entity, state, definition)
+    else if (definition?.kind !== 'shout') recall(entity, state)
     return
   }
   const abilities = entity.abilities
@@ -231,7 +231,7 @@ export function commandDrone(entity: Pilot, pressed: boolean | undefined) {
       abilityCue(entity, ability, 'cast', from, { to: plus(from, scale(aim, definition.speed * definition.out * 0.5)), radius: definition.radius })
       break
     case 'guided':
-      state.motion.velocity = scale(aim, definition.launchSpeed)
+      state.motion.velocity = scale(aim, definition.cruiseSpeed)
       abilityCue(entity, ability, 'cast', from, { to: plus(from, aim) })
       break
     case 'roll':
@@ -270,15 +270,16 @@ function installForm(entity: Pilot, state: DroneState, ability: Ability) {
 }
 
 /** Moves every drone, runs deployed forms, docks returning drones and retires destroyed ones. */
-export function advanceDrones(world: CombatWorld) {
+export function advanceDrones(world: CombatWorld, turns: readonly CombatTurn[]) {
   for (const [owner, state] of world.entities.query(droneControl)) {
     const pilot = world.entities.get(owner, operatorMotor)
     if (!pilot) continue
-    advanceDrone(pilot, state)
+    const turn = deployedKind(state) === 'guided' ? turns.find(({ pilot }) => pilot.id === owner) : undefined
+    advanceDrone(pilot, state, turn?.input.active !== false && turn?.input.combat.forwardHeld === true)
   }
 }
 
-function advanceDrone(entity: Pilot, state: DroneState) {
+function advanceDrone(entity: Pilot, state: DroneState, forwardHeld: boolean) {
   const { world } = entity
   const { tick } = world
   if (isDead(entity.vitals) || entity.role !== 'pilot') {
@@ -302,7 +303,7 @@ function advanceDrone(entity: Pilot, state: DroneState) {
     return
   }
   if (state.phase === 'recalling') returnHome(entity, state)
-  else perform(entity, state)
+  else perform(entity, state, forwardHeld)
 }
 
 function returnHome(entity: Pilot, state: DroneState) {
@@ -322,7 +323,7 @@ function returnHome(entity: Pilot, state: DroneState) {
 }
 
 /** Runs the deployed gunbot's form for one tick. */
-function perform(entity: Pilot, state: DroneState) {
+function perform(entity: Pilot, state: DroneState, forwardHeld: boolean) {
   const { world } = entity
   const { tick } = world
   const pull = takeForce(world, droneId(entity.id))
@@ -355,11 +356,11 @@ function perform(entity: Pilot, state: DroneState) {
       if (twist(entity, state, definition)) return
       break
     case 'guided':
-      if (fly(entity, state, definition)) return
+      if (fly(entity, state, definition, forwardHeld)) return
       break
   }
   if (tick < state.recallAt) return
-  if (definition.kind === 'guided') pop(entity, state)
+  if (definition.kind === 'guided') pop(entity, state, definition)
   else recall(entity, state)
 }
 
@@ -482,24 +483,28 @@ function grind(entity: Pilot, state: DroneState, tuning: VortexTuning) {
 }
 
 /**
- * Wild Goose: forward only, turning toward the camera aim at `turnRate` and speeding up to `topSpeed`. A knock (a
- * blade, a blast) turns it. It explodes on terrain, near a hostile body, or when its time runs out. Returns true
- * once it has gone off.
+ * Guided flight cruises forwards and accelerates while forward is held. The turn tightens at cruise speed.
+ * A knock can change the heading. Terrain, a visible hostile and timeout can all end the flight.
  */
-function fly(entity: Pilot, state: DroneState, tuning: GuidedTuning) {
+function fly(entity: Pilot, state: DroneState, tuning: GuidedTuning, forwardHeld: boolean) {
   const { world } = entity
   const aim = directionOf(entity.look.aim.yaw, entity.look.aim.pitch)
   const speed = length(state.motion.velocity)
   const heading = speed > cut ? scale(state.motion.velocity, 1 / speed) : aim
-  const turned = turnToward(heading, aim, tuning.turnRate * TICK)
-  const next = Math.min(tuning.topSpeed, Math.max(speed, tuning.launchSpeed) + tuning.acceleration * TICK)
+  const speedFraction = clamp((speed - tuning.cruiseSpeed) / (tuning.topSpeed - tuning.cruiseSpeed), 0, 1)
+  const turnRate = tuning.turnRate + (tuning.boostTurnRate - tuning.turnRate) * speedFraction
+  // At exactly opposite aim, choose a horizontal turn so the heading can leave the antipode.
+  const target = dot(heading, aim) < -0.99999 ? unit(vec(-heading.z, 0, heading.x)) : aim
+  const turned = turnToward(heading, target, turnRate * TICK)
+  const targetSpeed = forwardHeld ? tuning.topSpeed : tuning.cruiseSpeed
+  const next = speed + clamp(targetSpeed - speed, -tuning.deceleration * TICK, tuning.acceleration * TICK)
   state.motion.velocity = scale(turned, next)
   state.facing = turned
-  const touched = glide(entity, state)
+  const normal = glide(entity, state)
   const { position } = state.pose
   const outside = position.y < fallDeathY || world.map && !world.map.contains(position)
-  if (touched || outside || nearHostile(entity, position, tuning.trigger)) {
-    pop(entity, state)
+  if (normal || outside || nearHostile(entity, position, tuning.trigger)) {
+    pop(entity, state, tuning, normal)
     return true
   }
   return false
@@ -508,18 +513,18 @@ function fly(entity: Pilot, state: DroneState, tuning: GuidedTuning) {
 function nearHostile(entity: Pilot, point: Vec3, reach: number) {
   for (const target of combatTargets(entity)) {
     if (isDead(target.vitals) || target.id === droneId(entity.id) || !canAffect(entity, target)) continue
-    if (length(minus(areaTargetPoint(target, point), point)) <= reach) return true
+    const contact = areaTargetPoint(target, point)
+    if (length(minus(contact, point)) <= reach && hasClearPath(entity.world.terrain, point, contact)) return true
   }
   return false
 }
 
 /** The Wild Goose goes off where it is. The gunbot, singed, flies home from the blast. */
-function pop(entity: Pilot, state: DroneState) {
+function pop(entity: Pilot, state: DroneState, tuning: GuidedTuning, normal?: Vec3) {
   const { world } = entity
-  const tuning = pilotAbilities[state.ability as 'goose']
   const point = { ...state.pose.position }
-  abilityCue(entity, state.ability!, 'impact', point, { radius: tuning.blast.radius })
-  if (!world.prediction) detonate(world, entity.id, { kind: 'actor', source: entity.id }, point, tuning.blast)
+  abilityCue(entity, state.ability!, 'impact', point, { radius: tuning.blast.radius, to: plus(point, state.facing) })
+  if (!world.prediction) detonate(world, entity.id, { kind: 'actor', source: entity.id }, point, tuning.blast, undefined, normal)
   state.motion.velocity = vec()
   recall(entity, state)
 }

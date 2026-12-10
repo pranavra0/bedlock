@@ -20,7 +20,7 @@ import { Vector3 } from 'three'
 import { captureEntityPresentation, interpolateEntities } from './entity-presentation'
 import { isMapId, type ArenaMap, type MapId } from '../../packages/content/maps'
 import { FFA_ROOM, type SoloOptions, type RoundStatus } from '../../packages/shared/match/ffa'
-import { length, minus, plus, scale, vec } from '../../packages/shared/movement/math'
+import { length, minus, plus, scale, unit, vec } from '../../packages/shared/movement/math'
 import { TICK } from '../../packages/shared/movement/tuning'
 import {
   decodeInput,
@@ -265,8 +265,14 @@ export class MatchConnection {
       const turn = b.aim.yaw - a.aim.yaw
       const yaw = a.aim.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * fraction
       const pitch = a.aim.pitch + (b.aim.pitch - a.aim.pitch) * fraction
+      const from = a.drone, to = b.drone
+      const drone = from?.speed !== undefined && to?.speed !== undefined ? { ...from,
+        position: plus(from.position, scale(minus(to.position, from.position), fraction)),
+        facing: unit(plus(from.facing, scale(minus(to.facing, from.facing), fraction))),
+        speed: from.speed + (to.speed - from.speed) * fraction,
+      } : from
       return {
-        ...a, ...spatial,
+        ...a, ...spatial, drone,
         position: a.warps === b.warps ? plus(a.position, scale(minus(b.position, a.position), fraction)) : a.position,
         velocity: plus(a.velocity, scale(minus(b.velocity, a.velocity), fraction)),
         aim: { ...a.aim, yaw, pitch },

@@ -45,6 +45,11 @@ export const palette = {
   wakeDeep: 0x5f6d8e,
   /** A batted rocket's new wake and flash. */
   deflected: 0x86e6ff,
+  gooseCream: 0xfff5da,
+  gooseBlush: 0xffaac3,
+  goosePink: 0xff4b8e,
+  gooseGold: 0xffb548,
+  gooseInk: 0x452449,
 } as const
 
 const azimuth = -40

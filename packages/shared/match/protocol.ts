@@ -36,9 +36,9 @@ const button = {
   parryPressed: 1 << 11,
   deployPressed: 1 << 12, reload: 1 << 13, cycleWeapon: 1 << 14, dropWeapon: 1 << 15, crouch: 1 << 16,
   fireHeld: 1 << 19, pounceHeld: 1 << 20, roarPressed: 1 << 22,
-  boostPressed: 1 << 24, dashPressed: 1 << 25,
+  boostPressed: 1 << 24, dashPressed: 1 << 25, forwardHeld: 1 << 26,
 }
-const maxButtons = (1 << 26) - 1
+const maxButtons = (1 << 27) - 1
 
 export function encodeInput(sequence: number, viewTick: number, input: ArenaInput, active: boolean, revision: number): InputCommand {
   const { movement, combat, aim } = input
@@ -47,7 +47,7 @@ export function encodeInput(sequence: number, viewTick: number, input: ArenaInpu
     buttons = button.active
     const flags = { ...movement, ...combat, ads: aim.ads }
     for (const key of ['jump', 'jumpHeld', 'ads', 'fire', 'melee', 'meleePressed',
-      'boost', 'boostPressed', 'crouch', 'deployPressed', 'parryPressed', 'dashPressed', 'reload', 'cycleWeapon', 'dropWeapon', 'fireHeld', 'pounceHeld', 'roarPressed', 'strikePressed'] as const) {
+      'boost', 'boostPressed', 'crouch', 'deployPressed', 'parryPressed', 'dashPressed', 'reload', 'cycleWeapon', 'dropWeapon', 'fireHeld', 'pounceHeld', 'roarPressed', 'strikePressed', 'forwardHeld'] as const) {
       if (flags[key]) buttons |= button[key]
     }
   }
@@ -90,6 +90,7 @@ export function decodeInput(command: InputCommand, hold = false): ArenaInput & {
       meleePressed: edge(button.meleePressed),
       parryPressed: edge(button.parryPressed), dashPressed: edge(button.dashPressed), deployPressed: edge(button.deployPressed),
       strikePressed: edge(button.strikePressed),
+      forwardHeld: pressed(button.forwardHeld),
       reload: edge(button.reload), cycleWeapon: edge(button.cycleWeapon), dropWeapon: edge(button.dropWeapon),
       selectSlot: active && !hold ? command.selectSlot : undefined,
     },

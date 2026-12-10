@@ -18,7 +18,7 @@ import type { Armor } from '../combat/armor'
 import { droneOf, pilotingDrone } from '../combat/drone'
 import { rigTuning } from '../combat/rig'
 import type { BotDifficulty, BotMeleeStyle, BotReport, Loot, SupplyState } from './ffa'
-import { flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
+import { dot, flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { TICK } from '../movement/tuning'
 import { seededRandom } from './random'
 import { findRoute, holedRoutes, type RouteStep } from './navigation'
@@ -212,15 +212,16 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     : enemy ? leadAim(bot, arena, enemy) : canFight ? torso(target.point, target.height) : prismAim)
   const camera = aimAt ? aimPose(arena.look.aimRig, m, at, arena.look.aim, arena.look.recoil).origin : origin
   // Flying a Wild Goose, the bot steers it from where the gunbot is.
-  const goose = enemy && pilotingDrone(arena) ? droneOf(arena)?.pose.position : undefined
-  const look = goose ? unit(minus(torso(enemy!.movement.position, enemy!.movement.height), goose))
+  const guided = enemy && pilotingDrone(arena) ? droneOf(arena) : undefined
+  const flightTarget = guided && enemy ? minus(torso(enemy.movement.position, enemy.movement.height), guided.pose.position) : undefined
+  const look = flightTarget ? unit(flightTarget)
     : aimAt ? unit(minus(aimAt, camera)) : wish
   const drift = canFight ? bot.skill.drift * (Math.sin(tick * 0.031 + bot.seat * 1.7) + 0.6 * Math.sin(tick * 0.077 + bot.seat * 4.1)) / 1.6 : 0
   // A freshly (re)acquired target is aimed at loosely until the bot settles on it.
   const settle = canFight ? 1 + 2.5 * Math.max(0, 1 - (tick - target.first) / Math.max(1, bot.skill.reaction * 1.5)) : 1
   const desiredYaw = length(flat(look)) > 0
     ? Math.atan2(-look.x, -look.z) + (canFight ? bot.aimError * settle + drift : 0) : arena.look.aim.yaw
-  const desiredPitch = highPursuit && !deploy && !strikeAim && !prismAim ? Math.max(0.35, Math.asin(look.y)) : aimAt
+  const desiredPitch = flightTarget ? Math.asin(look.y) : highPursuit && !deploy && !strikeAim && !prismAim ? Math.max(0.35, Math.asin(look.y)) : aimAt
     ? Math.asin(look.y) + bot.pitchError * settle + drift * 0.5 - arena.look.recoil : pathBoost && step.move === 'launch' ? 0.3 : 0
   const { yaw, pitch } = trackAim(bot, arena, desiredYaw, desiredPitch, Boolean(deploy))
   const warning = warnedSpan(arena.world, at)
@@ -266,7 +267,8 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     movement: { wish, facing: facingOf(yaw), boost: boosting, boostPressed, jump: false, jumpHeld: rebound, crouch: false },
     aim: { yaw, pitch, ads: Boolean(shootSupply || canFight && distance > 14 && bot.style !== 'duelist'), shoulder: 1 },
     combat: { fire: fire && !parry, melee: heavy, meleePressed: melee, parryPressed: parry, dashPressed: evade || Boolean(reflex?.dash) || skate,
-      deployPressed: Boolean(deploy), strikePressed, ...(selectSlot !== undefined && { selectSlot }) },
+      deployPressed: Boolean(deploy), forwardHeld: Boolean(guided && flightTarget && length(flightTarget) > 14 && dot(look, guided.facing) > .94),
+      strikePressed, ...(selectSlot !== undefined && { selectSlot }) },
   }
 }
 

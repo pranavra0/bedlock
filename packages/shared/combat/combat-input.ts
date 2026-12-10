@@ -18,6 +18,8 @@ export interface CombatInput {
   dashPressed?: boolean
   /** E sends the gunbot to perform the equipped ability, or recalls it. */
   deployPressed?: boolean
+  /** Hold forward to accelerate a guided form. */
+  forwardHeld?: boolean
   reload?: boolean
   /** Selects a weapon slot directly. */
   selectSlot?: number

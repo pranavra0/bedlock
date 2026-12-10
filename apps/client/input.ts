@@ -160,6 +160,7 @@ export class Input {
       melee: this.keys.has(meleeCode),
       meleePressed: this.edges.has(meleeCode),
       deployPressed: this.edges.has(deployCode),
+      forwardHeld: this.keys.has('KeyW'),
       strikePressed: this.edges.has(strikeCode),
       parryPressed: this.edges.has(this.parryCode),
       dashPressed: this.dashPressed || Boolean(this.dashCode && this.edges.has(this.dashCode)),

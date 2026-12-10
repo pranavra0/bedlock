@@ -1,6 +1,6 @@
 import {
-  BufferGeometry, Color, DoubleSide, Float32BufferAttribute, IcosahedronGeometry, InstancedBufferAttribute,
-  InstancedBufferGeometry, Mesh, ShaderMaterial, Vector3,
+  BufferGeometry, Color, DoubleSide, ExtrudeGeometry, Float32BufferAttribute, FrontSide, IcosahedronGeometry, InstancedBufferAttribute,
+  InstancedBufferGeometry, Mesh, ShaderMaterial, Shape, Vector3,
 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { palette, style } from './environment/palette'
@@ -55,6 +55,28 @@ export function shardGeometry() {
   return shard
 }
 
+export function featherGeometry() {
+  const vane = new Shape()
+  vane.moveTo(-0.12, -0.92)
+  vane.quadraticCurveTo(0.41, -.48, 0.35, -.04)
+  vane.lineTo(.15, -.13)
+  vane.lineTo(.34, .09)
+  vane.quadraticCurveTo(.34, .62, -.16, 1)
+  vane.quadraticCurveTo(-.66, .58, -.44, .04)
+  vane.quadraticCurveTo(-.32, -.4, -.19, -.57)
+  vane.lineTo(-.19, -.95)
+  const geometry = new ExtrudeGeometry(vane, { depth: .05, bevelEnabled: false, curveSegments: 6 })
+  const positions = geometry.getAttribute('position')
+  for (let i = 0; i < positions.count; i++) {
+    const x = positions.getX(i), y = positions.getY(i)
+    positions.setZ(i, positions.getZ(i) + x * (.2 + y * .42) + y * y * .25)
+  }
+  geometry.computeVertexNormals()
+  return geometry
+}
+
+export const pressureGeometry = () => new IcosahedronGeometry(1, 3)
+
 export function waveGeometry(segments: number) {
   const geometry = new BufferGeometry()
   const positions: number[] = [], uv: number[] = [], indices: number[] = []
@@ -92,15 +114,16 @@ const fireColors = /* glsl */ `
   }
 `
 
-export function explosionMaterial(kind: 'smoke' | 'fire' | 'debris' | 'spark' | 'wave') {
+export function explosionMaterial(kind: 'smoke' | 'fire' | 'debris' | 'spark' | 'wave' | 'pressure' | 'feather') {
+  const transparent = kind === 'wave' || kind === 'pressure'
   return new ShaderMaterial({
     name: 'Explosion ' + kind, defines: { [kind.toUpperCase()]: 1 },
     uniforms: { ...colors, key: { value: new Vector3(...style.sun.direction).normalize() } },
-    toneMapped: false, transparent: kind === 'wave', depthWrite: kind !== 'wave', side: kind === 'wave' ? DoubleSide : undefined,
-    forceSinglePass: kind === 'wave',
+    toneMapped: false, transparent, depthWrite: !transparent, side: transparent ? DoubleSide : FrontSide,
+    forceSinglePass: transparent,
     vertexShader: /* glsl */ `
-      attribute vec4 effect;
-      varying vec4 vEffect;
+      attribute vec4 effect, effectTint;
+      varying vec4 vEffect, vTint;
       varying vec3 vWorld, vNormal, vShape;
       varying vec2 vUv;
       void main() {
@@ -113,6 +136,7 @@ export function explosionMaterial(kind: 'smoke' | 'fire' | 'debris' | 'spark' | 
         #endif
         vShape = position;
         vEffect = effect;
+        vTint = effectTint;
         vUv = uv;
         gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.);
       }
@@ -121,7 +145,7 @@ export function explosionMaterial(kind: 'smoke' | 'fire' | 'debris' | 'spark' | 
       ${fog}
       ${fireColors}
       uniform vec3 charcoal, slate, ash, key;
-      varying vec4 vEffect;
+      varying vec4 vEffect, vTint;
       varying vec3 vWorld, vNormal, vShape;
       varying vec2 vUv;
 
@@ -131,7 +155,14 @@ export function explosionMaterial(kind: 'smoke' | 'fire' | 'debris' | 'spark' | 
         float dust = vEffect.z;
         float seed = vEffect.w;
         vec3 paint;
-        #ifdef WAVE
+        #if defined(PRESSURE)
+          vec3 eye = normalize(cameraPosition - vWorld);
+          float facing = abs(dot(normalize(vNormal), eye));
+          float rim = pow(1. - facing, 4.5);
+          float ripples = sin(vShape.y * 28. + vShape.x * 9. + heat * 15.) * .5 + .5;
+          coverage *= rim * mix(.66, 1., ripples);
+          paint = mix(vTint.rgb, whiteHot, rim * .93);
+        #elif defined(WAVE)
           float angle = vUv.x * 6.2831853;
           float curl = sin(angle * 7. + seed) * .5 + sin(angle * 13. - seed) * .32;
           float crest = smoothstep(.17, .75, vUv.y) * (1. - smoothstep(.91, 1., vUv.y));
@@ -159,14 +190,27 @@ export function explosionMaterial(kind: 'smoke' | 'fire' | 'debris' | 'spark' | 
           #elif defined(FIRE)
             float flame = .39 + heat * .33 - vShape.y * .17 + folds * .42 + band * .15;
             paint = fireBands(flame);
+            float hotCore = smoothstep(.66, .92, flame);
+            paint = mix(paint, mix(vTint.rgb * .95, vec3(1., .97, .83), hotCore), vTint.a * (.48 + hotCore * .52));
           #elif defined(DEBRIS)
             paint = mix(charcoal, slate, .14 + band * .86);
             paint = mix(paint, ash * (.34 + band * .55), .17 + dust * .66);
             paint = mix(paint, fireBands(.2 + band * .62), heat * step(.19, folds));
+          #elif defined(FEATHER)
+            float quill = 1. - smoothstep(.013, .052, abs(vShape.x + .13 * vShape.y * vShape.y));
+            float fibers = smoothstep(.25, .85, sin(vShape.y * 42. - abs(vShape.x) * 11.));
+            paint = vTint.rgb * (.46 + .53 * band + .1 * fibers) + vec3(.32, .23, .17) * (quill + heat * .6);
           #else
             paint = fireBands(.27 + heat * .52 + band * .18);
           #endif
           coverage = 1.;
+        #endif
+        #if defined(SMOKE)
+          vec3 blush = mix(vec3(.17, .095, .16), mix(vTint.rgb, vec3(.78, .47, .61), .48), band * .67 + cut * .2);
+          paint = mix(paint, mix(blush, paint, heat * .56), vTint.a);
+        #elif !defined(PRESSURE) && !defined(FEATHER) && !defined(FIRE)
+          float value = max(paint.r, max(paint.g, paint.b));
+          paint = mix(paint, mix(vTint.rgb * .09, vTint.rgb * 1.12 + vec3(.18), value), vTint.a);
         #endif
         gl_FragColor = vec4(haze(paint, vWorld), coverage);
         #include <colorspace_fragment>

@@ -1,6 +1,6 @@
 import {
-  AnimationMixer, BoxGeometry, BufferAttribute, type BufferGeometry, Color, CylinderGeometry, DoubleSide, Group, LatheGeometry,
-  Matrix4, Mesh, MeshBasicMaterial, type Object3D, Quaternion, ShaderMaterial, SphereGeometry, TorusGeometry, UniformsLib,
+  type AnimationAction, AnimationMixer, BoxGeometry, BufferAttribute, type BufferGeometry, Color, CylinderGeometry, DoubleSide, Group, LatheGeometry,
+  MathUtils, Matrix4, Mesh, MeshBasicMaterial, Quaternion, ShaderMaterial, SphereGeometry, TorusGeometry, UniformsLib,
   UniformsUtils, Vector2, Vector3, type Scene,
 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
@@ -8,12 +8,13 @@ import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import type { GravityField } from '../../packages/shared/combat/abilities'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import { explosionLightingGLSL, explosionLightUniforms } from './explosion-lighting'
-import { style, type Quality } from './environment/palette'
+import { palette, style, type Quality } from './environment/palette'
+import { GooseWake } from './goose-wake'
 import { animationClips, model } from './assets/models'
 
 /**
  * The gunbot's ability forms as toy props: Twister's striped funnel, the Big Wheel's glossy balloon tire around a
- * rolling pilot, the Wild Goose's flapping flamingo with googly eyes (the gunbot rides on its back), and the Boombox
+ * rolling pilot, the Wild Goose's frantic flamingo, and the Boombox
  * speaker cone. Cel shaded like the Dodgeball, with a plastic highlight on glossy parts, so they sit with the cast.
  */
 const up = new Vector3(0, 1, 0)
@@ -121,41 +122,70 @@ function wheelGeometry() {
   return mergeGeometries(parts)!
 }
 
-/** The flamingo's size in model units to metres: a 2.6 m bird. Its beak points +Z. */
-const flamingoScale = 0.0148
-const flamingoMaterial = { eye: new MeshBasicMaterial({ color: 0xffffff }), ink: new MeshBasicMaterial({ color: 0x120c16 }) }
-interface Bird { root: Group; mixer: AnimationMixer; pupils: Object3D[] }
+const eyeWhite = new MeshBasicMaterial({ color: 0xffffff })
+const eyeAmber = new MeshBasicMaterial({ color: palette.gooseGold })
+const eyeInk = new MeshBasicMaterial({ color: palette.gooseInk })
+const eyeball = new SphereGeometry(5.9, 16, 12)
+const iris = new SphereGeometry(3.2, 12, 8)
+const pupilShape = new SphereGeometry(2.25, 10, 8)
+const eyeGlint = new SphereGeometry(.72, 8, 6)
+const browShape = new BoxGeometry(9.4, 2.2, 2.7)
+// These vertices are the outer primaries on the flamingo's two morph-animated wings.
+const leftGooseTip = 144
+const rightGooseTip = 279
 
-/** The Wild Goose: a flapping flamingo with googly eyes and angry brows, built in model units from its head. */
+interface Bird {
+  root: Group
+  plumage: Mesh
+  mixer: AnimationMixer
+  flap: AnimationAction
+  eyes: { pupil: Group; rear: Group; brow: Mesh }[]
+  wake: GooseWake
+  owner?: string
+  bank: number
+  heading: Vector3
+}
+
 function flamingo(): Bird {
   const root = new Group()
   const body = model('flamingo')
-  body.scale.setScalar(flamingoScale)
-  let mesh: Object3D = body
-  body.traverse(node => { if ((node as Mesh).isMesh) mesh = node })
-  const eyeball = new SphereGeometry(5.2, 14, 10)
-  const pupil = new SphereGeometry(2.5, 10, 8)
-  const brow = new BoxGeometry(8, 1.8, 2.4)
-  const pupils: Object3D[] = []
-  for (const side of [-1, 1]) {
-    const eye = new Mesh(eyeball, flamingoMaterial.eye)
-    eye.position.set(side * 5.2, 10, 82)
-    const dot = new Mesh(pupil, flamingoMaterial.ink)
-    dot.position.set(side * 1.5, 0, 3.6)
-    eye.add(dot)
-    pupils.push(dot)
-    const furrow = new Mesh(brow, flamingoMaterial.ink)
-    furrow.position.set(side * 5.5, 16.5, 83)
-    // Inner ends down: furious.
-    furrow.rotation.z = -side * 0.42
-    body.add(eye, furrow)
+  body.scale.setScalar(.017)
+  const plumage = body.getObjectByProperty('isMesh', true)! as Mesh
+  plumage.geometry = plumage.geometry.clone()
+  const positions = plumage.geometry.getAttribute('position')
+  const colors = plumage.geometry.getAttribute('color')
+  const bloom = new Color(palette.gooseBlush), tip = new Color(palette.goosePink), paint = new Color()
+  for (let i = 0; i < colors.count; i++) {
+    if (colors.getY(i) < .12 || colors.getY(i) > .25) continue
+    const span = Math.abs(positions.getX(i))
+    const wing = MathUtils.smoothstep(span, 12, 27)
+    const flank = MathUtils.smoothstep(positions.getZ(i), -55, 10) * (1 - wing)
+    paint.setRGB(colors.getX(i), colors.getY(i), colors.getZ(i)).lerp(bloom, flank * .32).lerp(tip, wing * .78)
+    colors.setXYZ(i, paint.r, paint.g, paint.b)
   }
+  const eyes = [-1, 1].map(side => {
+    const eye = new Mesh(eyeball, eyeWhite)
+    eye.position.set(side * 5.8, 10.3, 82)
+    const pupil = new Group()
+    const dot = new Mesh(pupilShape, eyeInk)
+    dot.position.z = 1.4
+    const glint = new Mesh(eyeGlint, eyeWhite)
+    glint.position.set(-.65, .7, 3.34)
+    pupil.add(new Mesh(iris, eyeAmber), dot, glint)
+    // The rear-facing pupil lets the pilot see the bird glancing back from the chase view.
+    const rear = pupil.clone()
+    rear.rotation.y = Math.PI
+    eye.add(pupil, rear)
+    const brow = new Mesh(browShape, eyeInk)
+    brow.position.set(side * 5.6, 17.2, 82.8)
+    body.add(eye, brow)
+    return { pupil, rear, brow }
+  })
   root.add(body)
-  const mixer = new AnimationMixer(mesh)
-  const flap = mixer.clipAction(animationClips('flamingo')[0])
-  flap.timeScale = 1.8
-  flap.play()
-  return { root, mixer, pupils }
+  root.traverse(node => { node.frustumCulled = false })
+  const mixer = new AnimationMixer(plumage)
+  const flap = mixer.clipAction(animationClips('flamingo')[0]).play()
+  return { root, plumage, mixer, flap, eyes, wake: new GooseWake(), bank: 0, heading: new Vector3() }
 }
 
 /** The Boombox: a pink speaker cone the gunbot opens toward the aim. Forward is +Z. */
@@ -224,6 +254,9 @@ export class GunbotForms {
   private readonly toon = toonMaterial()
   private readonly wheels: Mesh[] = []
   private readonly geese: Bird[] = []
+  private readonly leftTip = new Vector3()
+  private readonly rightTip = new Vector3()
+  private readonly wakeAcross = new Vector3()
   private readonly speakers: Mesh[] = []
   private readonly funnels: { outer: Mesh; inner: Mesh }[] = []
   private readonly wheelShape = wheelGeometry()
@@ -255,11 +288,17 @@ export class GunbotForms {
     this.wheelCount = this.gooseCount = this.speakerCount = this.funnelCount = 0
   }
 
+  clear() {
+    this.begin(0)
+    for (const goose of this.geese) goose.wake.clear()
+    this.finish()
+  }
+
   actor(actor: PilotViewState) {
     const drone = actor.drone
     if (drone?.phase === 'deployed' && actor.health > 0) {
       if (drone.ability === 'wheel') this.drawWheel(actor)
-      else if (drone.ability === 'goose') this.drawGoose(drone.position, drone.facing)
+      else if (drone.ability === 'goose') this.drawGoose(actor.id, drone)
       else if (drone.ability === 'boombox') this.drawSpeaker(drone.position, actor)
     }
     for (const field of actor.fields) if (field.cue === 'twister') this.drawFunnel(field)
@@ -269,7 +308,11 @@ export class GunbotForms {
     const hide = (meshes: { visible: boolean }[], from: number) => { for (let i = from; i < meshes.length; i++) meshes[i].visible = false }
     hide(this.wheels, this.wheelCount)
     hide(this.speakers, this.speakerCount)
-    for (let i = this.gooseCount; i < this.geese.length; i++) this.geese[i].root.visible = false
+    for (let i = this.gooseCount; i < this.geese.length; i++) {
+      this.geese[i].root.visible = false
+      this.geese[i].owner = undefined
+      this.geese[i].wake.fade(this.clock)
+    }
     for (let i = this.funnelCount; i < this.funnels.length; i++) this.funnels[i].outer.visible = this.funnels[i].inner.visible = false
     for (const id of this.spins.keys()) if (!this.wheels.some(wheel => wheel.visible && wheel.userData.id === id)) this.spins.delete(id)
   }
@@ -315,28 +358,52 @@ export class GunbotForms {
     mesh.scale.set(1 + squash, 1 - squash, 1)
   }
 
-  private drawGoose(position: { x: number; y: number; z: number }, facing: { x: number; y: number; z: number }) {
+  private drawGoose(owner: string, { position, facing, speed }: NonNullable<PilotViewState['drone']>) {
     let goose = this.geese[this.gooseCount]
     if (!goose) {
       goose = flamingo()
-      goose.root.traverse(node => { node.frustumCulled = false })
       this.geese.push(goose)
-      this.scene.add(goose.root)
+      this.scene.add(goose.root, goose.wake.mesh)
     }
     this.gooseCount++
-    const { root, mixer, pupils } = goose
-    root.visible = true
-    // The gunbot rides on its back.
-    root.position.set(position.x, position.y - 0.34, position.z)
-    root.lookAt(this.target.set(position.x + facing.x, position.y - 0.34 + facing.y, position.z + facing.z))
-    root.rotateZ(Math.sin(this.clock * 7) * 0.16)
-    root.rotateX(Math.sin(this.clock * 11) * 0.05)
+    const { root, plumage, mixer, flap, eyes, wake, heading } = goose
+    const { cruiseSpeed, topSpeed } = pilotAbilities.goose
+    const boost = MathUtils.clamp(((speed ?? cruiseSpeed) - cruiseSpeed) / (topSpeed - cruiseSpeed), 0, 1)
+    const reset = goose.owner !== owner || root.position.distanceToSquared(position) > 36
+    const smoothing = 1 - Math.exp(-this.elapsed * 30)
+    if (reset) {
+      goose.owner = owner
+      goose.bank = 0
+      flap.reset().play()
+      root.position.copy(position)
+      wake.clear()
+    } else {
+      root.position.lerp(position, smoothing)
+    }
+    this.forward.copy(facing).normalize()
+    this.right.crossVectors(up, this.forward).normalize()
+    const turn = reset ? 0 : -heading.dot(this.right) / Math.max(this.elapsed, .01)
+    goose.bank = MathUtils.damp(goose.bank, MathUtils.clamp(-turn * .28, -.75, .75), 10, this.elapsed)
+    heading.copy(this.forward)
+    flap.timeScale = 1.95 + boost * 2.9
     mixer.update(this.elapsed)
-    // Googly eyes rattle in their sockets.
-    pupils.forEach((dot, i) => {
-      dot.position.x = (i ? 1 : -1) * 1.5 + Math.sin(this.clock * 17 + i * 2.1) * 1.6
-      dot.position.y = Math.cos(this.clock * 13 + i * 1.3) * 1.6
-    })
+    root.visible = true
+    root.lookAt(this.target.copy(root.position).add(this.forward))
+    root.rotateZ(goose.bank + Math.sin(this.clock * 12) * (.11 + boost * .08))
+    root.rotateX(Math.sin(this.clock * 17) * (.04 + boost * .05))
+    for (const [i, { pupil, rear, brow }] of eyes.entries()) {
+      const side = i ? 1 : -1
+      const jitter = 1.6 + boost * 1.2
+      pupil.position.set(side * 1.6 + Math.sin(this.clock * 25 + i * 2.1) * jitter + goose.bank * 2.5,
+        Math.cos(this.clock * 18 + i * 1.3) * jitter, 4)
+      rear.position.set(pupil.position.x + side * .85, pupil.position.y, -4.1)
+      brow.rotation.z = -side * (.39 + boost * .25) + Math.sin(this.clock * 15 + i) * .12
+    }
+    plumage.updateWorldMatrix(true, false)
+    const left = plumage.getVertexPosition(leftGooseTip, this.leftTip).applyMatrix4(plumage.matrixWorld)
+    const right = plumage.getVertexPosition(rightGooseTip, this.rightTip).applyMatrix4(plumage.matrixWorld)
+    this.wakeAcross.subVectors(right, left).normalize().addScaledVector(up, .65).normalize()
+    wake.update(left, right, this.wakeAcross, boost, this.clock)
   }
 
   private drawSpeaker(position: { x: number; y: number; z: number }, actor: PilotViewState) {

@@ -67,6 +67,9 @@ export class Hud {
   private readonly frameCounter = element('frame-counter')
   private readonly scope = element('sniper-scope')
   private readonly aimHud = element('aim-hud')
+  private readonly gooseHud = element('goose-hud')
+  private readonly gooseTime = element('goose-time')
+  private readonly gooseBoost = element('goose-boost')
   private readonly cues = element('combat-cues')
   private readonly warning = element('pilot-warning')
   private readonly fuel = element('fuel')
@@ -100,23 +103,27 @@ export class Hud {
   private mech = false
   private streak = 0
   private active = false
+  private flying = false
   private frameSampleAt = 0
   private frameCount = 0
 
   constructor(private arena: Pilot) {}
 
-  visible(active: boolean, mech = false) {
+  visible(active: boolean, mech = false, flying = false, aftermath = false) {
     this.active = active
     this.mech = mech
-    this.reticle.hidden = !active
+    this.flying = flying
+    this.reticle.hidden = !active || aftermath
     this.reticle.classList.toggle('titan', mech)
+    this.reticle.classList.toggle('goose', flying)
     this.scope.hidden = !active
-    this.aimHud.hidden = !active
+    this.aimHud.hidden = !active || flying || aftermath
     this.cues.hidden = !active
-    this.fuel.hidden = !active
+    this.fuel.hidden = !active || flying || aftermath
     this.playerHud.hidden = !active
-    this.abilityHud.hidden = !active || mech
-    element('pilot-combat-hud').hidden = mech
+    this.abilityHud.hidden = !active || mech || flying || aftermath
+    this.gooseHud.hidden = !active || !flying
+    element('pilot-combat-hud').hidden = mech || flying
     element('titan-combat-hud').hidden = !mech
   }
 
@@ -279,8 +286,9 @@ export class Hud {
   }
 
   animate(now: number, fov: number, height: number, ads: boolean, weapon: string) {
+    ads = ads && !this.flying && !this.reticle.hidden
     const offset = weaponSpread(this.arena) * height * 0.5 / Math.tan(fov * Math.PI / 360)
-    this.reticle.style.setProperty('--spread', Math.max(4, offset).toFixed(1) + 'px')
+    this.reticle.style.setProperty('--spread', this.flying ? '8px' : Math.max(4, offset).toFixed(1) + 'px')
     this.reticle.classList.toggle('ads', ads && !this.mech)
     const scope = this.active && !this.mech && ads && weapon === 'sniper'
     const irons = this.active && !this.mech && ads && !scope
@@ -303,6 +311,12 @@ export class Hud {
     const slot = arsenal.slots[arsenal.selected]
     const weapon = pilotWeapons[activeWeapon(a)]
     const drone = droneOf(a)
+    if (drone?.phase === 'deployed' && drone.ability === 'goose') {
+      const remaining = Math.max(0, seconds(drone.recallAt - a.world.tick))
+      text(this.gooseTime, remaining.toFixed(1) + 's')
+      this.gooseTime.classList.toggle('low', remaining < 1.5)
+      this.gooseBoost.classList.toggle('boosting', length(drone.motion.velocity) > pilotAbilities.goose.cruiseSpeed + 2)
+    }
     const docked = drone?.phase === 'docked'
     const reloading = reloadRemaining(a)
     const reboot = drone?.phase === 'rebooting' ? Math.max(0, seconds(drone.rebootAt - a.world.tick)) : 0
@@ -357,7 +371,7 @@ export class Hud {
     const performing = drone?.phase === 'deployed' ? drone.ability : undefined
     text(element('drone-action'), !ability ? 'No ability' : docked ? 'Deploy'
       : drone?.phase === 'rebooting' ? 'Rebooting' : drone?.phase === 'recalling' ? 'Returning'
-        : performing === 'goose' ? 'Pop' : performing === 'wheel' ? 'Bail out' : performing === 'boombox' ? 'Blasting' : 'Recall')
+        : performing === 'goose' ? 'Detonate' : performing === 'wheel' ? 'Bail out' : performing === 'boombox' ? 'Blasting' : 'Recall')
     const rig = a.rig.id && pilotRigs[a.rig.id]
     const rigCard = element('rig-card')
     rigCard.hidden = !rig

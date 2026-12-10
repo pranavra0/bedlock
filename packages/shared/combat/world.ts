@@ -199,7 +199,7 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
   for (const { pilot } of ready) resolveActionImpacts(pilot)
   for (const { pilot, input } of ready) resolvePilot(pilot, input.combat)
   for (const { pilot, input } of ready) resolveBarrage(pilot, input.combat)
-  advanceDrones(world)
+  advanceDrones(world, ready)
   advanceStrikes(world)
 
   // Spawns from actions above participate in flight this tick. Fields start at the next sample.

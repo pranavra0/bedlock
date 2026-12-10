@@ -193,6 +193,25 @@ kbd {
 #pilot-weapon { font-size: .7rem; letter-spacing: .1em; text-transform: uppercase; opacity: .7; }
 #weapon-state { margin-top: .15rem; font-size: .75rem; color: var(--hud-warning); }
 #weapon-state:empty { display: none; }
+#goose-hud {
+  position: absolute;
+  bottom: var(--edge);
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  gap: .3rem .9rem;
+  width: max-content;
+  max-width: calc(100% - 2 * var(--edge));
+  font-size: .75rem;
+}
+#goose-hud .hud-label { color: #ffd5e5; }
+#goose-time { padding-left: .3rem; color: var(--paper); font-variant-numeric: tabular-nums; }
+#goose-time.low { color: var(--hud-warning); }
+#goose-hud kbd { display: inline-block; width: 1.2rem; margin-right: .2rem; text-align: center; border: 1px solid var(--line); }
+#goose-boost.boosting kbd { color: #251428; background: #ffb3cf; }
 
 #combat-cues {
   position: absolute;
@@ -305,6 +324,7 @@ kbd {
 .reticle.blocked::after { content: ''; position: absolute; left: -7px; top: 9px; width: 14px; height: 2px;
   background: #ff9a6a; box-shadow: 0 0 2px #191d1e; transform: rotate(-35deg); }
 .reticle.titan > b { background: #ffca87; }
+.reticle.goose > i { background: #ffc1db; }
 .reticle > i:nth-child(1) { width: 1px; height: 5px; left: -.5px; bottom: var(--spread); }
 .reticle > i:nth-child(2) { width: 1px; height: 5px; left: -.5px; top: var(--spread); }
 .reticle > i:nth-child(3) { height: 1px; width: 5px; top: -.5px; right: var(--spread); }
