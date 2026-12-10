@@ -375,6 +375,7 @@ export class GameAudio {
         this.playTones(titanTones[event.phase === 'hold' ? 'grab' : event.phase], point, listener, facing, 0.45, 80, 0.01)
         break
       case 'dash': this.dash(point, listener, facing); break
+      case 'tether': if (event.phase !== 'release') this.dash(point, listener, facing); break
       case 'launch': this.dash(point, listener, facing); break
       case 'hit':
         if (event.melee) this.contactSound(event.heavy || event.titan ? 'heavy' : 'light', owner, point, listener, facing, event.titan ? 0.78 : 1)

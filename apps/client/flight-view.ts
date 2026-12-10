@@ -23,6 +23,7 @@ import {
 } from 'three'
 import { pilotWeapons } from '../../packages/content/weapons/pilot'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
+import { pilotRigs } from '../../packages/content/rigs/pilot'
 import type { ProjectileFlight } from '../../packages/shared/combat/projectiles'
 import type { Vec3 } from '../../packages/shared/movement/math'
 import type { BotReport, Loot, SupplyDelivery, SupplyState } from '../../packages/shared/match/ffa'
@@ -67,6 +68,15 @@ const colors: Record<Loot['kind'], MeshBasicMaterial> = {
   armor: new MeshBasicMaterial({ color: 0xb9c4cc }),
   ammo: new MeshBasicMaterial({ color: 0xe8c86a }),
   credits: new MeshBasicMaterial({ color: 0xf2b84b }),
+  rig: new MeshBasicMaterial({ color: 0xc78cff }),
+}
+const rigShape = new OctahedronGeometry(0.36)
+const rigMaterials = new Map<string, MeshBasicMaterial>()
+const rigMaterial = (pickup: Loot) => {
+  if (pickup.kind !== 'rig') return undefined
+  let material = rigMaterials.get(pickup.rig)
+  if (!material) rigMaterials.set(pickup.rig, material = new MeshBasicMaterial({ color: pilotRigs[pickup.rig].color }))
+  return material
 }
 const cutouts = new Map<string, MeshBasicMaterial>()
 const cutout = (key: string, make: () => MeshBasicMaterial) => {
@@ -96,6 +106,10 @@ function lootTag(pickup: Loot) {
   if (pickup.kind === 'ability') {
     const { name, color, symbol } = pilotAbilities[pickup.ability]
     return pickupTag(name, color, symbol)
+  }
+  if (pickup.kind === 'rig') {
+    const { name, color, symbol } = pilotRigs[pickup.rig]
+    return pickupTag(name + ' rig', color, symbol)
   }
   return undefined
 }
@@ -207,7 +221,8 @@ export class FlightView {
         const material = labelMaterial?.jewel ?? colors[pickup.kind]
         const base = new Mesh(ring, material)
         const flat = lootCutout(pickup)
-        const display = new Mesh(flat ? cutoutPlane : pickup.kind === 'chip' ? chip : supplyShape, flat?.material ?? material)
+        const rig = rigMaterial(pickup)
+        const display = new Mesh(flat ? cutoutPlane : rig ? rigShape : pickup.kind === 'chip' ? chip : supplyShape, flat?.material ?? rig ?? material)
         if (flat) display.scale.set(flat.width, flat.height, 1)
         const pivot = new Group()
         pivot.add(display)

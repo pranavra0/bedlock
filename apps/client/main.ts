@@ -24,6 +24,7 @@ import { Quaternion, Vector3 } from 'three'
 import { arenaMaps, defaultMapId, isMapId } from '../../packages/content/maps'
 import { fieldWeapons, isWeapon, pilotWeapons } from '../../packages/content/weapons/pilot'
 import { abilityIds, isAbility, pilotAbilities } from '../../packages/content/abilities/pilot'
+import { isRig, pilotRigs, rigIds } from '../../packages/content/rigs/pilot'
 import { facingOf } from '../../packages/shared/combat/aim'
 import { activeWeapon } from '../../packages/shared/combat/weapons'
 import { botDifficulties, type FfaState, type ProgressEvent, type SoloOptions } from '../../packages/shared/match/ffa'
@@ -200,18 +201,22 @@ async function start() {
   const practiceSide = element<HTMLSelectElement>('practice-side')
   const practiceWeapon = element<HTMLSelectElement>('practice-weapon')
   const practiceAbility = element<HTMLSelectElement>('practice-ability')
+  const practiceRig = element<HTMLSelectElement>('practice-rig')
+  practiceRig.replaceChildren(new Option('Standard', ''), ...rigIds.map(id => new Option(pilotRigs[id].name, id)))
   practiceWeapon.replaceChildren(new Option('Pistol only', ''), ...fieldWeapons.map(id => new Option(pilotWeapons[id].name, id)))
   practiceAbility.replaceChildren(new Option('None', ''), ...abilityIds.map(id => new Option(pilotAbilities[id].name, id)))
   const practiceChoice = (): PracticeLoadout => ({
     weapon: isWeapon(practiceWeapon.value) ? practiceWeapon.value : undefined,
     ability: isAbility(practiceAbility.value) ? practiceAbility.value : undefined,
+    rig: isRig(practiceRig.value) ? practiceRig.value : undefined,
   })
   function applyPracticeLoadout() { setPracticeLoadout(range, practiceChoice()) }
-  practiceWeapon.onchange = practiceAbility.onchange = () => { applyPracticeLoadout(); if (practice) hud.update() }
+  practiceWeapon.onchange = practiceAbility.onchange = practiceRig.onchange = () => { applyPracticeLoadout(); if (practice) hud.update() }
   function syncPracticeLoadout() {
-    const { weapon, ability } = practiceLoadout(range)
+    const { weapon, ability, rig } = practiceLoadout(range)
     practiceWeapon.value = weapon ?? ''
     practiceAbility.value = ability ?? ''
+    practiceRig.value = rig ?? ''
   }
   const restart = element<HTMLButtonElement>('restart-solo')
   const seed = element<HTMLInputElement>('solo-seed')
@@ -648,6 +653,7 @@ async function start() {
       case 'ammo': return 'Ammo collected'
       case 'weapon': return pilotWeapons[event.weapon].name + ' acquired'
       case 'ability': return pilotAbilities[event.ability].name + ' equipped'
+      case 'rig': return pilotRigs[event.rig].name + ' rig · ' + pilotRigs[event.rig].description
     }
   }
 

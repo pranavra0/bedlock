@@ -9,7 +9,7 @@ import type { Pilot } from './combatant'
 import type { CastRejection, LandingPreview } from './abilities'
 import { plus, scale, unit, vec, minus, flat, dot, reject, length } from '../movement/math'
 import { pilotAbilities, type AbilityOfKind } from '../../content/abilities/pilot'
-import { pilotDash } from '../../content/combat/pilot'
+import { dashTuning } from './rig'
 import { chestPoint, directionOf, facingOf } from './aim'
 import { combatTargets, areaTargetPoint, canAffect } from './hitboxes'
 import { applyDamage } from './damage'
@@ -38,7 +38,7 @@ export function activationBlocked(entity: Pilot, pilotAction: boolean): CastReje
   if (attacksBlocked(entity)) return 'Attack recovery'
   if (m.rocket.plunge > 0 || m.rocket.recovery > 0 || dashOf(entity)) return 'Action in progress'
   // The pilot dash resolves in pre-motion, ahead of ability activation.
-  if (pilotAction && dashState(entity)?.readyAt === tick + pilotDash.rearmTicks) return 'Action in progress'
+  if (pilotAction && dashState(entity)?.readyAt === tick + dashTuning(entity).rearmTicks) return 'Action in progress'
   if (pilotAction && (showingHeavyWindup(entity) || entity.swordControl.swordSwing?.heavy)) return 'Action in progress'
   return undefined
 }

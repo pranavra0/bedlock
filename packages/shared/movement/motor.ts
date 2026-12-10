@@ -96,9 +96,19 @@ export function disposeMotor(motor: MovementMotor) {
   motor.physics.world.removeCollider(motor.physics.collider, true)
 }
 
+/**
+ * Switches the motor's tuning. A profile with the same body (a pilot changing rigs) keeps the motor's state;
+ * a different body (the Titan) rebuilds the collider and resets movement.
+ */
 export function setMovementProfile(motor: MovementMotor, tuning: typeof pilotMovement) {
   if (motor.tuning === tuning) return
+  const previous = motor.tuning
   motor.tuning = tuning
+  if (previous.radius === tuning.radius && previous.standingHeight === tuning.standingHeight
+    && previous.crouchingHeight === tuning.crouchingHeight && previous.maxSlope === tuning.maxSlope) {
+    motor.rocket.fuel = Math.min(motor.rocket.fuel, tuning.rocket.capacity)
+    return
+  }
   motor.physics.walkableNormal = Math.cos(tuning.maxSlope)
   motor.physics.standing = new RAPIER.Capsule(tuning.standingHeight / 2 - tuning.radius, tuning.radius)
   motor.physics.crouching = new RAPIER.Capsule(tuning.crouchingHeight / 2 - tuning.radius, tuning.radius)

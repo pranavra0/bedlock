@@ -102,6 +102,18 @@ Dash content is in `packages/content/combat/pilot.ts`: a 19 units/s burst for 16
 
 Flight (`pilotMovement.rocket`) is continuous thrust that turns sharply at low speed and slowly near top speed (`airTurnRate`, `fastTurnRate`, `fastLateral`). Thrust against the current velocity brakes harder (`brake`). Holding the jet with no direction hovers: it climbs gently with pitch and bleeds horizontal speed. Fuel waits `refuelDelay` before refilling, faster on the ground. The Titan overrides these for its heavier feel.
 
+## Rigs
+
+A rig is a flight capability installed on the pilot (docs/city-trial-spec.md, C2). Content is `packages/content/rigs/pilot.ts`; the state is `Pilot.rig` (`packages/shared/combat/rig.ts`), carried by `ArenaState.rig` for prediction and by `PilotViewState.rig` and `tether` for remote views. No rig is the standard flight. A rig adds no buttons.
+
+- **Tuning.** `rigMovement(rig, base)` merges the rig's `rocket` overrides into the motor profile and returns the same object every call. `applyRoleProfile` installs it, and `setMovementProfile` keeps the motor's state when only tuning changes (same body). `dashTuning` merges the rig's `dash` overrides into `pilotDash`. The motor reads three new flight fields: `hover` (off: boost with no direction pushes along the facing), `hoverBias` (climb at level pitch) and `hoverFuel` (hover fuel share).
+- **Kite.** No hover and weaker jets. Off the jets at `glide.minimumSpeed` or more, the motor glides (`glideInAir`): WASD turns the velocity without bleeding it, gravity is light and falling speed turns into forward speed. Pitching below `divePitch` dives at full gravity. Glide is off while a hang or heavy charge sets gravity.
+- **Anchor.** Hover holds altitude at level pitch, stops dead and sips fuel. Short, cheap, quick dashes, a hard brake and a low top speed (which also caps how far a launch throws it).
+- **Comet.** The dash is a burst from `burst.minimumSpeed` to `maximumSpeed` by `burstCharge`, which refills over `burst.charge` seconds. Wide turns and a high top speed.
+- **Tether.** The dash fires a line (`fireTether`). Any living body (`body` + `health`, not the pilot's own gunbot) within `cone` of the aim and in range is hooked ahead of terrain and yanked toward the pilot; otherwise the line hooks the terrain under the crosshair, and with nothing in range the press dashes. While the line is out the motor's rope (`reelIn`) holds the closing speed at `reel` or more and leaves the rest of the velocity free, so the pilot swings. A dash press lets go with `slingshot`, as does reaching a hooked body. A timeout, a launch, or the target dying or leaving sight drops it plainly. Events: `tether` with `hook`, `release` or `slingshot`.
+
+In a match, one of each rig stands at the map's supply sites when the round starts (`placeStartingRigs`), and each capsule rolls `supplyRigChance` for one. Rig pickups last `rigLifetime`. Collecting a rig drops the carried one (held from its owner like a weapon swap), and death drops it. Bots value a rig only while they have none. Practice has a rig picker.
+
 ## Impulses, launch and recovery
 
 Instantaneous impulses carry a vector, a physical strength flag and either an actor source or an environmental cause. Each flush delivers contributions in submission order and visits bodies in entity ID order. Free bodies add the summed vector divided by mass. Continuous forces, redirects, damage and structural stress each use their separate paths.
@@ -189,6 +201,7 @@ For a new mechanic, add the smallest component that describes its data, install 
 - `abilities.test.ts` covers each ability, the blade, dash and recovery.
 - `pilot.test.ts` covers magazines, reloads, slots, slide fire and the gunbot fire lock.
 - `movement/terrain.test.ts` and `movement/sweep.test.ts` cover walking, sliding and riding on heightfields and sweeps.
+- `rig.test.ts` hooks an unfamiliar body with the Tether and replays the line from a snapshot.
 - `apps/server/ffa.test.ts` covers supplies, chips, armor, equipment, the weapon and ability swap rules, credits, the store, selection and the Titan showdown.
 
 `apps/server/parity.test.ts` hashes the shared tick state and ordered events in the practice yard and through a seeded FFA into Titan selection. The FFA trace runs on Sluice.
@@ -211,6 +224,10 @@ Before recording, two consecutive runs produced identical checkpoints. An event 
 - Melee, telegraphs from the training target, and the range reset.
 
 The match checkpoints were recorded again after two loot fixes: equipment reserve is converted to rounds, and own drops are held until the pilot steps away. Environment damage also became unarmored in the same pass.
+
+### Rig trace comparison
+
+The C2 rig pass changed every checkpoint in both traces. With rigs disabled (`startingRigs: false`, `supplyRigChance: 0`) and the new `rig` key left out of the hash, both traces matched the previous checkpoints exactly. Practice changes only by that key. The match changes because starting rigs are placed and collected by bots, and each capsule rolls for a rig. Two consecutive runs produced identical checkpoints before recording.
 
 ### Air duel trace comparison
 

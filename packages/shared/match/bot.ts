@@ -465,6 +465,8 @@ function lootValue(arena: Pilot, loot: Loot, { canCollectChips, armor }: BotSens
   switch (loot.kind) {
     case 'weapon': return arena.weaponControl.arsenal.slots.length < 2 ? 55 : 14
     case 'ability': return arena.abilities.equipped ? 10 : 50
+    // Any rig beats none; a bot doesn't trade one it already flies.
+    case 'rig': return arena.rig.id ? 0 : 48
     case 'chip': return canCollectChips ? 57 : 0
     case 'health': return arena.vitals.value < arena.vitals.max ? 30 + 40 * (1 - arena.vitals.value / arena.vitals.max) : 0
     case 'armor': return armor && armor.value < armor.max ? 34 : 0

@@ -14,6 +14,7 @@ import { exposed, hanging, knockedDown } from './air-melee'
 import { activeWeapon, chargingMelee } from './weapons'
 import { droneOf, type DronePhase } from './drone'
 import type { Ability } from '../../content/abilities/pilot'
+import type { Rig } from '../../content/rigs/pilot'
 import { ownedSpatial, radialForce, redirectSurface } from './spatial'
 import { projectileGroups, type AbilityProjectile, type ProjectileFlight } from './projectiles'
 
@@ -54,6 +55,9 @@ export interface PilotViewState {
   landing?: LandingPreview
   warps?: number
   standingHeight?: number
+  /** The flight rig, for its silhouette, and the Tether line's far end while one is out. */
+  rig?: Rig
+  tether?: Vec3
   /** Held at a Titan's hands, or flying after a throw. */
   carried?: boolean
   thrown?: boolean
@@ -140,6 +144,8 @@ export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'a
     ...(arena.movement.sliding && { sliding: true }),
     ...wallView(arena),
     aim: arena.look.aim, meleeWindup, ...(lunge && { lunge }),
+    ...(arena.role === 'pilot' && arena.rig.id && { rig: arena.rig.id }),
+    ...(arena.rig.tether && { tether: arena.rig.tether.anchor }),
     boost: arena.movement.rocket.direction, plunging: arena.movement.rocket.plunge > 0,
     health: arena.vitals.value, maxHealth: arena.vitals.max, revision: arena.life.revision,
     weapon: activeWeapon(arena), role: arena.role,

@@ -1,5 +1,6 @@
 import type { Ability } from '../../content/abilities/pilot'
 import type { PilotWeapon } from '../../content/weapons/pilot'
+import type { Rig } from '../../content/rigs/pilot'
 import type { Vec3 } from '../movement/math'
 
 export const FFA_ROOM = 'bedlock_ffa'
@@ -31,6 +32,7 @@ export interface BotReport {
 export type LootContents =
   | { kind: 'weapon'; weapon: PilotWeapon; ammo: number; reserve: number }
   | { kind: 'ability'; ability: Ability }
+  | { kind: 'rig'; rig: Rig }
   | { kind: 'chip' | 'health' | 'armor' | 'ammo' | 'credits'; amount: number }
 export type Loot = { id: number; position: Vec3 } & LootContents
 

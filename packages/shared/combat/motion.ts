@@ -14,7 +14,8 @@ import { prepareParry, prepareSword, resolvePilotCombat, swordLunge } from './we
 import { scale, unit, flat, length, plus, vec, type Vec3, minus, dot, reject } from '../movement/math'
 import { cut } from '../physics/stage'
 import { launchSteering, recovering } from './reaction'
-import { launchTuning, pilotDash, pilotLaunch } from '../../content/combat/pilot'
+import { launchTuning, pilotLaunch } from '../../content/combat/pilot'
+import { dashSpeed, dashTuning, fireTether, releaseTether, rigTuning, tetherRope } from './rig'
 import { swordTuning } from '../../content/weapons/pilot'
 import { actionPolicy, heavyPhase } from './action-policy'
 import { dashState, type DashControl } from './recovery'
@@ -109,9 +110,12 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const downed = sword && knockedDown(entity)
   const step = downed ? { ...movement, wish: vec(), jump: false, jumpHeld: false, crouch: false, boost: false } : movement
   const gravityScale = sword ? Math.min(hangMotion(entity), chargeMotion(entity)) : 1
+  const rig = entity.role === 'pilot' ? rigTuning(entity) : undefined
+  const rope = downed ? undefined : tetherRope(entity)
   const fallSpeed = stepMovement(m, step, lunge, steering * (policy?.thrust ?? 1), steering, impulse,
     { acceleration: activeModifiers(entity)?.acceleration, lateral: policy?.lateral, boostBlocked: policy?.jetsCut,
-      gravityScale, turnScale: sword ? airTurnScale(entity) : undefined, ...requests })
+      gravityScale, turnScale: sword ? airTurnScale(entity) : undefined, glide: gravityScale === 1 ? rig?.glide : undefined,
+      rope, ...requests })
   if (sword) settleAirReactions(entity)
   if (grounded && !m.grounded && m.mode === 'Jump' && entity.role === 'mech') {
     emitCombat(entity, { type: 'action', action: 'leap', phase: 'active', point: m.position, actionId: combat.actionSequence || world.tick })
@@ -174,11 +178,18 @@ function prepareDash(entity: Pilot, dash: DashControl, movement: MovementInput, 
   if (!Number.isFinite(magnitude) || magnitude <= cut) return
   // Redirecting out of a launch costs more fuel than an ordinary dash. Getting up from a knockdown costs the usual.
   const gettingUp = canGetUp(entity)
-  const cost = pilotDash.fuelFraction * (recovering(entity) && !gettingUp ? pilotLaunch.dashFuelScale : 1)
+  const tuning = dashTuning(entity)
+  // Tether: a press while the line is out lets go with a slingshot. It costs no fuel.
+  if (entity.rig.tether) {
+    releaseTether(entity, true)
+    dash.readyAt = tick + tuning.rearmTicks
+    return
+  }
+  const cost = tuning.fuelFraction * (recovering(entity) && !gettingUp ? pilotLaunch.dashFuelScale : 1)
   if (!spendFuel(m, entity.baseline.movement.rocket.capacity * cost)) return
   dashOutOfReactions(entity)
 
-  dash.readyAt = tick + pilotDash.rearmTicks
+  dash.readyAt = tick + tuning.rearmTicks
   const sword = entity.world.entities.get(entity.id, swordControl)
   // A dash during lunge travel cancels the lunge without the whiff lock.
   const swing = sword?.swordSwing
@@ -189,9 +200,11 @@ function prepareDash(entity: Pilot, dash: DashControl, movement: MovementInput, 
     sword.meleeAt = Math.max(sword.meleeAt, tick + ticks(swordTuning.feintLock))
     emitCombat(entity, { type: 'telegraph', from: chestPoint(m), source: entity.id, attack: 'feint' })
   }
+  // Tether: the press fires the line instead, when it finds something to hook. Getting up from a knockdown always dashes.
+  if (!gettingUp && entity.role === 'pilot' && fireTether(entity)) return
   emitCombat(entity, { type: 'dash', point: chestPoint(m), direction, actionId: sequence })
-  const speed = Math.max(pilotDash.burstSpeed, spendStored(entity))
-  return { direction, speed, opposingRetention: pilotDash.opposingRetention }
+  const speed = Math.max(dashSpeed(entity), spendStored(entity))
+  return { direction, speed, opposingRetention: tuning.opposingRetention }
 }
 
 export function resolvePilot(entity: Pilot, combat: CombatInput) {

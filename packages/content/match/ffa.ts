@@ -23,6 +23,11 @@ export const ffaRules = {
   supplyArmorChance: 0.35, supplyAmmoChance: 0.5,
   supplyCreditsMin: 25, supplyCreditsMax: 50,
   /**
+   * Rigs. One of each stands at the map's supply sites when the round starts, and each capsule may carry one.
+   * A pilot carries one rig: collecting another drops the old one, and death drops it. Rigs lie around longer than other loot.
+   */
+  startingRigs: true, supplyRigChance: 0.3, rigLifetime: 75,
+  /**
    * The showdown is a survival round: the Titan wins by outlasting `bossDuration`, the pilots by killing it.
    * Pilots respawn after `bossRespawn` without the gear they died with, and supply drops keep falling.
    * Titan health is `bossHealthPerPilot` per opposing pilot, at least `bossHealthFloor`: endless respawns

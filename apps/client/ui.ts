@@ -12,6 +12,8 @@ import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import { fieldWeapons, pilotWeapons, weaponSlots } from '../../packages/content/weapons/pilot'
 import { abilityIds, pilotAbilities } from '../../packages/content/abilities/pilot'
+import { pilotRigs } from '../../packages/content/rigs/pilot'
+import { burstCharge } from '../../packages/shared/combat/rig'
 import type { BotReport, FfaState, Loot, Rank } from '../../packages/shared/match/ffa'
 import type { DeathStoreState } from './connection'
 import { dot, flat, length, minus, plus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
@@ -330,6 +332,17 @@ export class Hud {
     text(element('drone-ability'), ability ? ability.name : 'No ability')
     text(element('drone-action'), !ability ? 'No ability' : docked ? 'Deploy'
       : drone?.phase === 'rebooting' ? 'Rebooting' : drone?.phase === 'recalling' ? 'Returning' : 'Recall')
+    const rig = a.rig.id && pilotRigs[a.rig.id]
+    const rigCard = element('rig-card')
+    rigCard.hidden = !rig
+    if (rig) {
+      rigCard.style.setProperty('--ability-color', '#' + rig.color.toString(16).padStart(6, '0'))
+      text(element('rig-name'), rig.symbol + ' ' + rig.name)
+      const charge = rig.burst ? burstCharge(a) : undefined
+      const state = element('rig-state')
+      state.hidden = charge === undefined && !a.rig.tether
+      text(state, a.rig.tether ? 'Line out · dash to slingshot' : charge === undefined ? '' : charge >= 1 ? 'Burst ready' : 'Burst ' + Math.round(charge * 100) + '%')
+    }
 
     if (element('telemetry').hidden) return
     const { x, y, z } = m.velocity

@@ -7,6 +7,8 @@ import { canParry, deflectMelee } from './weapons'
 import { swordTuning, swordVolume } from '../../content/weapons/pilot'
 import type { PilotWeapon } from '../../content/weapons/pilot'
 import type { Ability } from '../../content/abilities/pilot'
+import type { Rig } from '../../content/rigs/pilot'
+import { equipRig } from './rig'
 import { resetDrone } from './drone'
 import { freshCastStats } from './abilities'
 import { addWeapon, freshArsenal, freshSlot } from './pilot'
@@ -22,19 +24,20 @@ import { prismRules } from '../../content/match/prism'
 import type { CombatWorld } from './world'
 import { cancelStrike, dummyBehavior, dummyStrikeOrigin, resetDummy, slideDummy, type Dummy } from './practice-targets'
 
-/** Practice equipment: the pistol plus one chosen weapon, and the chosen ability, all full. */
-export interface PracticeLoadout { weapon?: PilotWeapon; ability?: Ability }
+/** Practice equipment: the pistol plus one chosen weapon, the chosen ability, all full, and the chosen rig. */
+export interface PracticeLoadout { weapon?: PilotWeapon; ability?: Ability; rig?: Rig }
 
 export function setPracticeLoadout(entity: Pilot, loadout: PracticeLoadout) {
   resetDrone(entity)
   const arsenal = entity.weaponControl.arsenal = freshArsenal()
   if (loadout.weapon) addWeapon(arsenal, freshSlot(loadout.weapon))
   entity.abilities.equipped = loadout.ability
+  if (loadout.rig !== entity.rig.id) equipRig(entity, loadout.rig)
   entity.weaponControl.fireBufferedUntil = 0
 }
 
 export function practiceLoadout(entity: Pilot): PracticeLoadout {
-  return { weapon: entity.weaponControl.arsenal.slots[1]?.weapon, ability: entity.abilities.equipped }
+  return { weapon: entity.weaponControl.arsenal.slots[1]?.weapon, ability: entity.abilities.equipped, rig: entity.rig.id }
 }
 
 export function refillPracticeVitals(entity: Pilot) {

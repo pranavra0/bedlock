@@ -17,6 +17,8 @@ import { type AbilityState, freshAbilities } from './abilities'
 import { installTitanActions, restoreActions } from './operator-actions'
 import { cancelStrike } from './practice-targets'
 import { resetDrone } from './drone'
+import { freshRig, type RigState } from './rig'
+import { rigMovement } from '../../content/rigs/pilot'
 
 export interface PilotOptions {
   id?: string
@@ -109,6 +111,8 @@ export interface Pilot {
   readonly swordControl: SwordControl
   readonly defense: Defense
   readonly abilities: AbilityState
+  /** The flight rig and its mechanic's state. See `rig.ts`. */
+  readonly rig: RigState
   role: 'pilot' | 'mech'
 }
 
@@ -125,6 +129,7 @@ export function createPilot(world: CombatWorld, position: Vec3, options: PilotOp
     vitals: createVitals(baseline.health), baseline,
     weaponSeed: seed, role: 'pilot',
     abilities: freshAbilities(),
+    rig: freshRig(),
     look: { aim: { yaw, pitch, ads: false, shoulder: 1 }, aimRig: createAimRig(), recoil: 0, stride: 0 },
     life: { kills: 0, deaths: 0, revision: 0, spawnProtectedUntil: 0, impactAt: 0 },
     weaponControl: { fireAt: 0, fireBufferedUntil: 0, shots: 0, projectileSequence: 0, arsenal: freshArsenal() },
@@ -147,6 +152,7 @@ export function clearAbilityEffects(entity: Pilot) {
   cancelPlunge(entity.movement)
   if (dashState(entity)) entity.world.entities.set(entity.id, dashControl, { readyAt: 0 })
   Object.assign(entity.defense, freshDefense())
+  delete entity.rig.tether
 }
 
 export function resetForPhase(entity: Pilot) {
@@ -186,13 +192,13 @@ export function setRole(entity: Pilot, role: 'pilot' | 'mech') {
   applyRoleProfile(entity)
 }
 
-/** Restores the role's movement profile and, for pilots, the baseline health ceiling. */
+/** Restores the role's movement profile (a pilot's follows its rig) and, for pilots, the baseline health ceiling. */
 export function applyRoleProfile(entity: Pilot) {
   if (entity.role === 'mech') {
     setMovementProfile(entity.movement, mechMovement)
     return
   }
-  setMovementProfile(entity.movement, entity.baseline.movement)
+  setMovementProfile(entity.movement, rigMovement(entity.rig.id, entity.baseline.movement))
   entity.vitals.max = entity.baseline.health
   entity.vitals.value = Math.min(entity.vitals.max, entity.vitals.value)
 }

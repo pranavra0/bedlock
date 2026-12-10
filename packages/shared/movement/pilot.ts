@@ -59,6 +59,12 @@ export const pilotMovement = {
     /** Boost with no direction held hovers: climb speed per radian of pitch and horizontal drag. */
     hoverClimb: 13,
     hoverDrag: 16,
+    /** Hover is on: boost with no direction held. Off, the jets push along the facing instead. */
+    hover: true,
+    /** Hover climb at level pitch, in units of `hoverClimb`. */
+    hoverBias: 0.2,
+    /** Fuel use while hovering, as a share of `consumption`. */
+    hoverFuel: 1,
     softSpeed: 28,
     maxSpeed: 48,
     aimedFlight: true,

@@ -9,6 +9,8 @@ import { droneOf } from '../combat/drone'
 import { barrage } from '../combat/orbital'
 import { fieldWeapons, pilotWeapons, weaponSlots } from '../../content/weapons/pilot'
 import { abilityIds } from '../../content/abilities/pilot'
+import { rigIds } from '../../content/rigs/pilot'
+import { equipRig } from '../combat/rig'
 import { type LootContents, supplyFlight } from './ffa'
 import type { ShopItem } from './protocol'
 import { groundPosition, canPlace, hasClearPath, sweepStage } from '../physics/stage'
@@ -72,6 +74,9 @@ export function died(match: Match, id: string, damage: Damage) {
   const ability = victim.abilities.equipped
   if (ability) scatter(match, victim, at, { kind: 'ability', ability })
   victim.abilities.equipped = undefined
+  const rig = victim.rig.id
+  if (rig) scatter(match, victim, at, { kind: 'rig', rig })
+  equipRig(victim, undefined)
   victim.armor.value = 0
   if (match.status !== 'live') return
   const state = victim.progress
@@ -99,7 +104,19 @@ function spawnPickup(match: Match, position: Vec3, contents: LootContents, heldF
   const pickup = match.entities.set(entity, pickupComponent, { id, position, ...contents,
     ...(heldFrom && { heldFrom, heldUntil: match.tick + ticks(match.rules.dropLockout) }) })
   match.entities.set(entity, transform, pickup)
-  match.entities.set(entity, lifetime, { until: match.tick + ticks(match.rules.lootLifetime) })
+  match.entities.set(entity, lifetime, { until: match.tick + ticks(contents.kind === 'rig' ? match.rules.rigLifetime : match.rules.lootLifetime) })
+}
+
+/** One of each rig at the map's supply sites, spread around the list, when the round starts. */
+export function placeStartingRigs(match: Match) {
+  const arena = operators(match)[0]
+  const { supplies } = match.map
+  if (!match.rules.startingRigs || !arena || !supplies.length) return
+  rigIds.forEach((rig, index) => {
+    const site = supplies[Math.floor(index * supplies.length / rigIds.length)]
+    const position = groundPosition(arena.world.terrain, site, 1)
+    if (position) spawnPickup(match, position, { kind: 'rig', rig })
+  })
 }
 
 export function scatter(match: Match, arena: Operator, at: Vec3, contents: LootContents, options: { reach?: number; heldFrom?: string } = {}) {
@@ -179,6 +196,13 @@ function grant(match: Match, arena: Operator, pickup: FieldLoot) {
       const previous = arena.abilities.equipped
       arena.abilities.equipped = pickup.ability
       if (previous) spawnPickup(match, pickup.position, { kind: 'ability', ability: previous }, arena.id)
+      return true
+    }
+    case 'rig': {
+      if (arena.rig.id === pickup.rig) return false
+      const previous = arena.rig.id
+      equipRig(arena, pickup.rig)
+      if (previous) spawnPickup(match, pickup.position, { kind: 'rig', rig: previous }, arena.id)
       return true
     }
     case 'chip':
@@ -314,6 +338,7 @@ export function supplyContents(match: Match): LootContents[] {
   const chips = between(rules.supplyChipsMin, rules.supplyChipsMax)
   for (let index = 0; index < chips; index++) contents.push({ kind: 'chip', amount: 1 })
   if (match.random() < rules.supplyEquipmentChance) contents.push(drawEquipment(match))
+  if (rules.supplyRigChance > 0 && match.random() < rules.supplyRigChance) contents.push({ kind: 'rig', rig: pick(match, rigIds) })
   if (match.random() < rules.supplyHealChance) contents.push({ kind: 'health', amount: rules.supplyHeal })
   if (match.random() < rules.supplyArmorChance) contents.push({ kind: 'armor', amount: rules.armor.pickup })
   if (match.random() < rules.supplyAmmoChance) contents.push({ kind: 'ammo', amount: 1 })

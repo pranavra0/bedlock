@@ -17,6 +17,8 @@ import { boostWake, SmokeWake } from './rocket-wake-view'
 import { animationClips, model, modelScene, weaponLength, weaponModel } from './assets/models'
 import { ContactAnchor, ContactHold, impactFeedback, type ContactPose } from './impact-feedback'
 import { Outfit } from './character/outfit/outfit'
+import { RigSilhouette } from './rig-view'
+import type { Rig } from '../../packages/content/rigs/pilot'
 import { defaultAppearance, type Appearance } from '../../packages/content/cosmetics/appearance'
 
 const names = {
@@ -217,6 +219,8 @@ export class Runner {
   private readonly body = new PilotBody()
   private rigScale = 1
   private readonly lean = new Group()
+  private readonly rigMount = new Group()
+  private readonly rig = new RigSilhouette(this.rigMount)
   private readonly pilot: Object3D
   private readonly mixer: AnimationMixer
   private readonly outfit: Outfit
@@ -336,6 +340,9 @@ export class Runner {
     this.feet = ['foot_l', 'foot_r'].map(name => this.pilot.getObjectByName(name)!)
     this.body.add(this.lean)
     this.lean.add(this.pilot)
+    // Behind the shoulder blades: the pilot faces -z in body space.
+    this.rigMount.position.set(0, 1.2, 0.2)
+    this.lean.add(this.rigMount)
     const katana = model('katana')
     const bounds = new Box3().setFromObject(katana, true)
     const bladeScale = 1.08 / (bounds.max.y - bounds.min.y)
@@ -923,6 +930,9 @@ export class Runner {
     else if (motion === 'slideStart') action.setEffectiveTimeScale(duration / slideIntroSeconds)
     else if (motion === 'jump' || motion === 'land') action.setEffectiveTimeScale(duration / 0.22)
   }
+
+  /** Shows the rig on the pilot's back, or none. */
+  setRig(rig: Rig | undefined) { this.rig.set(rig) }
 
   visible(value: boolean) {
     this.body.visible = value

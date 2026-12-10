@@ -4,7 +4,7 @@ import { isDead, ticks } from '../combat/rules'
 import { removePilot } from '../combat/world'
 import { type Match, joinMatch } from './world'
 import { beginBoss, deployMech, resolveBossResult, driveBossBots } from './boss'
-import { advanceSupplies, supplyStates, collectLoot, distance, streakPayout } from './loot'
+import { advanceSupplies, supplyStates, collectLoot, distance, placeStartingRigs, streakPayout } from './loot'
 import { botCommand } from './bot'
 import { queueInput } from './commands'
 import { encodeInput } from './protocol'
@@ -146,6 +146,7 @@ export function beginRound(match: Match, tick = match.tick) {
   match.status = 'live'
   match.endAt = tick + ticks(match.rules.duration)
   match.supplyAt = tick + ticks(match.rules.supplyInterval)
+  placeStartingRigs(match)
 }
 
 /** The seat farthest from danger. In the showdown the Titan is the only danger. */
