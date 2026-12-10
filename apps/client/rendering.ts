@@ -221,7 +221,7 @@ class BoostCloudTrail {
 }
 
 /** Where a deployed or rebooting drone is, from the simulation. */
-export interface DroneAway { position: Vec3; facing: Vec3; phase: string }
+export interface DroneAway { position: Vec3; facing: Vec3; phase: string; ability?: string }
 
 export class Runner {
   private readonly body = new PilotBody()
@@ -857,8 +857,10 @@ export class Runner {
     if (away) {
       // The simulated drone is out: follow its position and leave the gun behind.
       this.tool.visible = false
-      this.droneModel.visible = true
-      this.droneModel.scale.setScalar(0.37)
+      // Inside a Big Wheel the gunbot is the wheel; as a Wild Goose it is a little bigger.
+      const performing = away.phase === 'deployed' ? away.ability : undefined
+      this.droneModel.visible = performing !== 'wheel'
+      this.droneModel.scale.setScalar(performing === 'goose' ? 0.5 : performing === 'boombox' ? 0.45 : 0.37)
       this.barrel.set(away.position.x, away.position.y, away.position.z)
       if (!this.dronePlaced || this.drone.position.distanceToSquared(this.barrel) > 64) this.drone.position.copy(this.barrel)
       else this.drone.position.lerp(this.barrel, 1 - Math.exp(-elapsed * 30))

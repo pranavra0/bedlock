@@ -15,7 +15,7 @@ import { pilotWeapons, swordTuning, swordVolume } from '../../content/weapons/pi
 import { pilotAbilities } from '../../content/abilities/pilot'
 import { unlimitedReserve } from '../combat/pilot'
 import type { Armor } from '../combat/armor'
-import { droneOf } from '../combat/drone'
+import { droneOf, pilotingDrone } from '../combat/drone'
 import { rigTuning } from '../combat/rig'
 import type { BotDifficulty, BotMeleeStyle, BotReport, Loot, SupplyState } from './ffa'
 import { flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
@@ -211,7 +211,10 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   const aimAt = deploy?.point ?? strikeAim ?? (shootSupply ? capsuleCenter : prismAim && (!enemy || distance > 14) ? prismAim
     : enemy ? leadAim(bot, arena, enemy) : canFight ? torso(target.point, target.height) : prismAim)
   const camera = aimAt ? aimPose(arena.look.aimRig, m, at, arena.look.aim, arena.look.recoil).origin : origin
-  const look = aimAt ? unit(minus(aimAt, camera)) : wish
+  // Flying a Wild Goose, the bot steers it from where the gunbot is.
+  const goose = enemy && pilotingDrone(arena) ? droneOf(arena)?.pose.position : undefined
+  const look = goose ? unit(minus(torso(enemy!.movement.position, enemy!.movement.height), goose))
+    : aimAt ? unit(minus(aimAt, camera)) : wish
   const drift = canFight ? bot.skill.drift * (Math.sin(tick * 0.031 + bot.seat * 1.7) + 0.6 * Math.sin(tick * 0.077 + bot.seat * 4.1)) / 1.6 : 0
   // A freshly (re)acquired target is aimed at loosely until the bot settles on it.
   const settle = canFight ? 1 + 2.5 * Math.max(0, 1 - (tick - target.first) / Math.max(1, bot.skill.reaction * 1.5)) : 1
@@ -372,16 +375,15 @@ function chooseDeploy(bot: BotBrain, arena: Pilot, tick: number, enemy?: Pilot):
   if (!drone || !ability || drone.phase !== 'docked' || m.rocket.plunge > 0 || tick - bot.deployedAt < 180) return
   const kind = pilotAbilities[ability].kind
   const center = torso(m.position, m.height)
-  if (kind === 'pad' && !m.grounded && m.velocity.y < -3 && m.rocket.fuel < bot.skill.fuel) {
-    const ground = groundPosition(arena.world.terrain, m.position, 9)
-    return ground ? deployed(ground) : undefined
-  }
   if (!enemy) return
   const target = torso(enemy.movement.position, enemy.movement.height)
   const distance = range(center, target)
-  if (kind === 'field' && distance > 5 && distance < 21) return deployed(plus(target, vec(0, 1.5)))
+  const level = Math.abs(target.y - center.y)
+  if (kind === 'vortex' && distance > 5 && distance < 15) return deployed(target)
   if (kind === 'projectile' && distance > 6 && distance < 25) return deployed(target)
-  if (kind === 'dash' && distance > 7 && distance < 13) return deployed(target)
+  if (kind === 'guided' && distance > 14 && distance < 50) return deployed(target)
+  if (kind === 'shout' && distance < 8) return deployed(target)
+  if (kind === 'roll' && m.grounded && level < 3 && distance > 8 && distance < 30) return deployed(target)
   if (kind === 'plunge' && !m.grounded && center.y > target.y + 4 && length(flat(minus(target, center))) < 10) return deployed(target)
 
   function deployed(point: Vec3) {

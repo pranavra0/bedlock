@@ -508,21 +508,22 @@ export function buildShell(anatomy: Anatomy, recipe: ShellRecipe, paint: Garment
   const positions = new Float32Array(order.length * 3)
   const joints = new Uint16Array(order.length * 4)
   const weights = new Float32Array(order.length * 4)
-  const garment = new Float32Array(order.length * 2)
+  const garment = new Float32Array(order.length * 3)
   order.forEach((vertex, at) => {
     point.fromArray(cloth, at * 3).applyMatrix4(inverseBind).toArray(positions, at * 3)
     for (let influence = 0; influence < 4; influence++) {
       joints[at * 4 + influence] = skinIndex.getComponent(vertex, influence)
       weights[at * 4 + influence] = skinWeight.getComponent(vertex, influence)
     }
-    garment[at * 2] = coverage[vertex]
-    garment[at * 2 + 1] = cloth[at * 3 + 1]
+    garment[at * 3] = coverage[vertex]
+    garment[at * 3 + 1] = cloth[at * 3 + 1]
+    garment[at * 3 + 2] = coverage[vertex]
   })
   const geometry = new BufferGeometry()
   geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
   geometry.setAttribute('skinIndex', new Uint16BufferAttribute(joints, 4))
   geometry.setAttribute('skinWeight', new Float32BufferAttribute(weights, 4))
-  geometry.setAttribute('garment', new Float32BufferAttribute(garment, 2))
+  geometry.setAttribute('garment', new Float32BufferAttribute(garment, 3))
   geometry.setIndex(indices)
   weldedNormals(geometry, welded)
   if (shape && torsoEase > 0.45) {
@@ -654,7 +655,9 @@ export function buildSkirt(anatomy: Anatomy, recipe: SkirtRecipe, paint: Garment
       positions.push(center.x + x * radius, y, center.z + z * radius)
       const hem = (1 - along) * recipe.length
       const vent = Math.max((0.35 - along) * recipe.length, (Math.abs(theta - Math.PI) - split) * radius)
-      garment.push(split ? Math.min(hem, vent) : hem, y)
+      const edge = split ? Math.min(hem, vent) : hem
+      const panel = open ? Math.min(theta - open, Math.PI * 2 - open - theta) * radius : Infinity
+      garment.push(edge, y, Math.min(edge, top - y, panel))
       return radius
     }))
   }
@@ -669,7 +672,7 @@ export function buildSkirt(anatomy: Anatomy, recipe: SkirtRecipe, paint: Garment
   const geometry = new BufferGeometry()
   const position = new Float32BufferAttribute(positions, 3)
   geometry.setAttribute('position', position)
-  geometry.setAttribute('garment', new Float32BufferAttribute(garment, 2))
+  geometry.setAttribute('garment', new Float32BufferAttribute(garment, 3))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
   const frame = anatomy.frame('pelvis', new Vector3())

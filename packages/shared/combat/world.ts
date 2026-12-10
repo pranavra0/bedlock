@@ -23,6 +23,7 @@ import { compareEntities, Entities } from '../ecs/world'
 import { contactGeometry, dashControl, defense, destroyOwned, health, hurtbox, life, loadout, look, motionController, operatorMotor, swordControl, weaponControl } from './components'
 import { clearEffects } from './effects'
 import { advanceDrones, installDrone, removeDrone } from './drone'
+import { collectRams, resolveRams } from './wheel'
 import { accumulateFields, addBody, advanceFreeBodies, expireSpatial, resolveSpatialImpulses } from './spatial'
 import { advanceHover, advanceStrikes, openPendingHoles, resolveBarrage } from './orbital'
 import type { TerrainHole } from '../physics/holes'
@@ -186,6 +187,7 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
   })
   const pounces = starts && ready.some(({ pilot }) => world.entities.get(pilot.id, aimedPounce)) ? ready.map(({ pilot }) => collectPounce(pilot, starts.get(pilot.id) ?? pilot.movement.position, starts)) : undefined
   const throws = collectThrown(world)
+  const rams = collectRams(world, ready.map(({ pilot }) => pilot), starts)
   for (const contact of melee) {
     if (!contact) continue
     if ('profile' in contact) resolveSweepingStrike(contact)
@@ -193,6 +195,7 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
   }
   for (const contact of pounces ?? []) if (contact) resolvePounce(contact)
   resolveThrown(world, throws)
+  resolveRams(world, rams)
   for (const { pilot } of ready) resolveActionImpacts(pilot)
   for (const { pilot, input } of ready) resolvePilot(pilot, input.combat)
   for (const { pilot, input } of ready) resolveBarrage(pilot, input.combat)

@@ -176,7 +176,7 @@ export function pilotView(arena: Pilot): PilotViewState {
     ...pilotPoseView(arena), rockets: launcher, abilities: ability,
     pads: pad.map(([, surface, , pose, life]) => ({ source: arena.id, point: pose.position, until: life.until,
       radius: surface.radius, cue: surface.cue, normal: surface.normal, direction: surface.direction })),
-    fields: field.map(([, force, , pose, life]) => ({ point: pose.position, until: life.until, radius: force.radius, cue: force.cue ?? 'gravity' })),
+    fields: field.map(([, force, , pose, life]) => ({ point: pose.position, until: life.until, radius: force.radius, cue: force.cue ?? 'twister' })),
   }
 }
 
@@ -200,7 +200,7 @@ export function spatialView(id: string, rows: readonly EntitySnapshot[]) {
     }
     const until = row.lifetime?.until
     if (until === undefined) continue
-    if (row.radialForce) fields.push({ point, until, cue: row.radialForce.cue ?? 'gravity', radius: row.radialForce.radius })
+    if (row.radialForce) fields.push({ point, until, cue: row.radialForce.cue ?? 'twister', radius: row.radialForce.radius })
     if (row.redirectSurface) pads.push({ point, source: id, until, ...row.redirectSurface })
   }
   return { rockets, abilities, fields, pads }

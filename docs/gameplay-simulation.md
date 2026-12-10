@@ -48,19 +48,24 @@ The launcher rocket flies at 52 u/s. Its blast (radius 8.5) scales impulse up fo
 
 Every pilot owns one gunbot, created in `spawnPilot` by `installDrone` (`packages/shared/combat/drone.ts`). The pilot holds its `droneControl` state, and a separate registry entity (`droneId(pilot)`) carries the transform, body, vitals and sword response. Tuning lives in `packages/content/drone/gunbot.ts`.
 
-Docked on the shoulder, the gunbot fires the selected weapon. E (`deployPressed`) sends it to perform the equipped ability (`abilities.equipped`), and a second press recalls it early. With no ability equipped the press is refused and recorded as a rejection. The phases are `docked`, `deploying`, `deployed`, `recalling` and `rebooting`. The pilot can't fire or reload in any phase but `docked`. A deployed gunbot has 45 health and mass 0.6. Blades, blasts and fields push it, and it takes pads other than its own. At zero health it reboots on the dock for 6 s. The equipped ability survives the reboot. Death resets the gunbot.
+Docked on the shoulder, the gunbot fires the selected weapon. E (`deployPressed`) sends it to perform the equipped ability (`abilities.equipped`). Every ability becomes its form on the press, with no travel phase. A second press recalls it early, pops a Wild Goose, and is ignored during a Boombox blast. With no ability equipped the press is refused and recorded as a rejection. The phases are `docked`, `deployed`, `recalling` and `rebooting`. The pilot can't fire or reload in any phase but `docked`. A deployed gunbot has 45 health and mass 0.6. Blades, blasts and fields push it, unless it is part of a form (inside a ball, rolling as a wheel, or blasting). At zero health it reboots on the dock for 6 s. The equipped ability survives the reboot. Death resets the gunbot.
 
-The five abilities live in `packages/content/abilities/pilot.ts`. Each is selected by its `kind`, so a new ID with an existing kind needs no new code:
+Abilities are copy abilities with charges (docs/city-trial-spec.md §5). `abilities.charges` counts the casts left. A cast spends one when it starts, and the last cast unequips the ability while the gunbot is still out performing it. `equipAbility` sets the ability and its charges together. Practice sets `endless`, which refills a spent charge.
 
-| Ability | Kind | What the gunbot does |
-| --- | --- | --- |
-| Dodgeball | `projectile` | Rides a bouncing ball placed by a clearance search. The ball launches enemies on contact. |
-| Courtesy Launch | `pad` | Flies to the aim point and flattens into a redirect surface. |
-| Skyhook | `field` | Flies to the aim point and holds a radial force. |
-| Wrong Way | `dash` | Stays where it was cast while the pilot takes the rift dash. It heads home `linger` after the move ends. |
-| Meteor | `plunge` | Stays where it was cast while the pilot dives to the camera's aim point and lands a slam and forward wave. |
+The six abilities live in `packages/content/abilities/pilot.ts`. Each is selected by its `kind`, so a new ID with an existing kind needs no new code:
 
-Placed forms are server-side spatial entities keyed `'drone'` and replicate through the entity stream. Snapshots carry `ArenaState.drone`, so prediction replays deploy, travel, recall and dock.
+| Ability | Kind | Charges | What the gunbot does |
+| --- | --- | --- | --- |
+| Dodgeball | `projectile` | 2 | Rides a bouncing ball placed by a clearance search. The ball launches enemies on contact. |
+| Meteor | `plunge` | 3 | Stays where it was cast while the pilot dives to the camera's aim point and lands a slam and forward wave. |
+| Twister | `vortex` | 2 | Thrown like a boomerang. It decelerates over `out`, then homes back to the chest. It carries a `radialForce` with a `vortex`, a funnel that swirls, lifts and carries anything with a body (pilots, gunbots, props) along its own velocity. Its thrower and the thrower's gunbot are spared. It grinds damage every `rehit` and bats loose loot. |
+| Big Wheel | `roll` | 1 | The pilot rides the gunbot as a wheel for `duration`. `stepMovement` gets the `roll` option: forward-only steering, slope gravity, S brakes, no crouch or boost, and walls bounce while ramps don't. `wheel.ts` sweeps the wheel's travel against bodies and rams them, with damage growing with speed. E bails out. |
+| Wild Goose | `guided` | 1 | The pilot's body stands idle while the camera flies the gunbot forward-only: it turns toward the aim and speeds up. It pops into a `blast` on terrain, near a hostile, out of bounds, on timeout or on E. |
+| Boombox | `shout` | 3 | A cone `spatialImpulse` in front of the pilot that damages and launches. Each spent charge in the set is louder by `crescendo`. |
+
+Placed forms (ball, vortex) are server-side spatial entities keyed `'drone'` and replicate through the entity stream. Snapshots carry `ArenaState.drone`, so prediction replays the throw, roll, flight and recall. Rams, Twister grinding, Goose blasts and Boombox damage are server-only.
+
+Abilities enter a round in two ways. `placeStartingAbilities` stands `startingAbilities` different abilities at supply sites when the round starts. After that, capsules roll for them (`supplyEquipmentChance`, `supplyAbilityShare`). A drop carries its remaining charges. Picking up the ability you carry tops up its charges. Picking up a different one swaps it in only while the gunbot is docked, and the old one drops with its charges.
 
 ## Blade
 
@@ -153,9 +158,9 @@ Spilled patches are drawn at random weighted by the positive counts (down-patche
 
 A match moves through `lobby`, `countdown`, `live`, `transition`, `boss` and `finished`. `packages/content/match/ffa.ts` holds `ffaRules`.
 
-- **Live.** Pilots fight over loot until the clock runs out or fewer than two remain. Supply capsules arrive on a ship, descend, and break into `supplyPatchesMin`–`Max` patches of random kinds (each a down-patch at `supplyDownChance`) and rolled drops: equipment (a field weapon with a full load, or an ability), health, armor and ammo. Weapons and abilities only enter the field from supply capsules (and from pilots who drop or die carrying them).
-- **Collection.** `collectLoot` gives loot to the first eligible pilot inside `pickupRadius` with a clear path. A new weapon needs a free slot, and a carried weapon takes the rounds into its reserve. To swap at capacity, drop the selected weapon while standing on the new one. An ability is collected only by a docked gunbot and replaces the equipped one, which drops. A pilot's own drop stays out of its reach for `dropLockout` and then until it steps away, so a swap never trades back on its own. A patch is collected only below its kind's cap for the pilot's rig, a down-patch only above `-downFloor`, and health and armor stop at full.
-- **Death.** A pilot drops its field weapons that still hold rounds, its ability and its rig, then respawns with the pistol alone. It loses its plating, spills half its patches and sheds its down-patches. Reaching `bountyThreshold` kills in a streak announces a bounty, and a bounty pilot's death spills more. There is no store and no credits.
+- **Live.** Pilots fight over loot until the clock runs out or fewer than two remain. Supply capsules arrive on a ship, descend, and break into `supplyPatchesMin`–`Max` patches of random kinds (each a down-patch at `supplyDownChance`) and rolled drops: equipment (a field weapon with a full load, or an ability), health, armor and ammo. Weapons only enter the field from supply capsules (and from pilots who drop or die carrying them). Abilities also stand at supply sites from the start of the round (`startingAbilities`).
+- **Collection.** `collectLoot` gives loot to the first eligible pilot inside `pickupRadius` with a clear path. A new weapon needs a free slot, and a carried weapon takes the rounds into its reserve. To swap at capacity, drop the selected weapon while standing on the new one. An ability the pilot already carries tops up its charges. A different ability is collected only by a docked gunbot and replaces the equipped one, which drops with its remaining charges. A pilot's own drop stays out of its reach for `dropLockout` and then until it steps away, so a swap never trades back on its own. A patch is collected only below its kind's cap for the pilot's rig, a down-patch only above `-downFloor`, and health and armor stop at full.
+- **Death.** A pilot drops its field weapons that still hold rounds, its ability (with its remaining charges) and its rig, then respawns with the pistol alone. It loses its plating, spills half its patches and sheds its down-patches. Reaching `bountyThreshold` kills in a streak announces a bounty, and a bounty pilot's death spills more. There is no store and no credits.
 - **Selection.** `ranking` orders pilots by patches carried (down-patches count against), then kills, fewer deaths and the seeded seat order. When the clock runs out, `select` picks the top-ranked pilot and `transformCandidate` grows it into the Titan where it stands, using the `titanClearance` search when there is no room. The Titan is rooted and protected through `transition`. Pilots keep playing, but damage between pilots stops. A candidate who leaves during the transition is replaced by the next in the ranking.
 - **Showdown.** `beginBoss` tops up every living pilot (ammo, health, fuel), pushes anyone overlapping the Titan out with a harmless shockwave and starts the `bossDuration` clock. Supply drops and loot continue. Pilots respawn after `bossRespawn` seconds with the pistol, away from the Titan, and keep their patches. The Titan does not respawn. Pilots win by destroying it, and the Titan wins when the clock runs out. Titan health is `bossHealthPerPilot` per pilot, with a floor of `bossHealthFloor`. The result records `{ winner, mech, mechKills, damage }`. A rematch resets the score.
 
@@ -199,11 +204,11 @@ On receipt, the client restores terrain, the local character and the physical en
 
 ## Author an ability or physical entity
 
-Start with Skyhook and Dodgeball in `packages/content/abilities/pilot.ts`. A new entry with `kind: 'field'` uses the same placement, lifetime and force system. A bouncing ball can use this definition in the same catalog:
+Start with Twister and Dodgeball in `packages/content/abilities/pilot.ts`. A new entry with `kind: 'vortex'` uses the same throw, funnel and force system: a slow, wide, harmless funnel is a crowd mover, a fast, tight one is a sweeper. A bouncing ball can use this definition in the same catalog:
 
 ```ts
 springOrb: {
-  name: 'Spring Orb', symbol: '●', description: 'The gunbot rides a small bouncing orb', color: 0xffaa66,
+  name: 'Spring Orb', symbol: '●', description: 'The gunbot rides a small bouncing orb', color: 0xffaa66, charges: 2,
   kind: 'projectile', placement: 'clearance', radius: 0.5, speed: 20, gravity: 18, duration: 5,
   bounce: { restitution: 0.8, minimumLift: 3 },
 }
@@ -218,7 +223,7 @@ For a new mechanic, add the smallest component that describes its data, install 
 ## Testing behavior
 
 - `composition.test.ts` and `drone.test.ts` show test-only bodies, test-only abilities built from existing kinds, cross-owner interactions and snapshot replay.
-- `abilities.test.ts` covers each ability, the blade, dash and recovery.
+- `abilities.test.ts` covers each ability (including charges and the Boombox crescendo), the blade, dash and recovery.
 - `pilot.test.ts` covers magazines, reloads, slots, slide fire and the gunbot fire lock.
 - `movement/terrain.test.ts` and `movement/sweep.test.ts` cover walking, sliding and riding on heightfields and sweeps.
 - `rig.test.ts` hooks an unfamiliar body with the Tether and replays the line from a snapshot.
@@ -236,7 +241,7 @@ The Titan rework changed only the last two FFA checkpoints. A tick-by-tick dump 
 
 ### Sidearms trace comparison
 
-The sidearms pass changed every checkpoint on purpose: modules, charge, plating, the Lift, grapple and rebound are gone, and weapons have magazines. The practice script now equips the SMG and Skyhook, and resets to the launcher and Courtesy Launch at tick 301. The match runs a 10 s FFA, then expects the `transition` status and a candidate at tick 720.
+The sidearms pass changed every checkpoint on purpose: modules, charge, plating, the Lift, grapple and rebound are gone, and weapons have magazines. The practice script then equipped the SMG and Skyhook, and reset to the launcher and Courtesy Launch at tick 301 (both abilities were cut in the copy ability pass; see below). The match runs a 10 s FFA, then expects the `transition` status and a candidate at tick 720.
 
 Before recording, two consecutive runs produced identical checkpoints. An event probe of the practice script confirmed what the trace exercises:
 
@@ -267,3 +272,11 @@ The C1 pass (docs/city-trial-spec.md) changed the last three practice checkpoint
 
 The air melee pass left the practice trace unchanged and changed the last four FFA checkpoints. An event probe matched the previous build through tick 303. At tick 304 a bot's parry catches nothing and telegraphs `open`. At 337 another bot's light on it launches as a punish and hangs the punisher, and the launched bot techs after its glint. Two consecutive runs produced identical checkpoints before recording.
 
+### Copy ability trace comparison
+
+The copy ability pass (Twister, Big Wheel, Wild Goose, Boombox, charges; Skyhook, Courtesy Launch and Wrong Way cut) changed every checkpoint in both traces. The practice script now equips the SMG and Twister, and resets to the launcher and Big Wheel at tick 301. Before recording, both traces were compared tick by tick with a detached worktree of the previous commit:
+
+- Practice, with both builds scripted to Dodgeball and then Meteor (the abilities both builds share): ticks 1–480 matched exactly, including event order, apart from the new `charges` and `endless` keys and the gunbot's `castAt` replacing `destination` and `normal`.
+- Match, with the old supply rates (`supplyEquipmentChance: 0.75`, `supplyAbilityShare: 0.4`), `startingAbilities: 0`, and only the ability `charges` and `endless` keys left out of the hash: all six checkpoints matched. The new hashes come from the starting abilities (which draw from the round's random stream) and the new supply rates.
+
+Two consecutive runs produced identical checkpoints before recording.

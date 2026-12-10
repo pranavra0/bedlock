@@ -4,7 +4,7 @@ import { emitCombat } from './events'
 import type { CombatInput } from './combat-input'
 import { activeModifiers, aimedPounce, damageEnergy, grip, held, sweepingStrike, thrown } from './operator-actions'
 import { attacksBlocked } from './weapons'
-import { dashMotion, dashOf, landingImpact } from './effects'
+import { landingImpact } from './effects'
 import { recovering } from './reaction'
 import { dashState } from './recovery'
 import { resetDrone } from './drone'
@@ -39,7 +39,7 @@ export function prepareActions(entity: Pilot, input: CombatInput, active: boolea
   if (hold && entities.get(hold.target, held)?.holder !== id) entities.remove(id, grip)
   else if (hold && tick >= hold.until) throwHeld(entity, facingOf(entity.look.aim.yaw), hold.profile.autoThrowSpeed, input.actionSequence || tick)
 
-  if (!active || dashOf(entity) || attacksBlocked(entity) || recovering(entity)) {
+  if (!active || attacksBlocked(entity) || recovering(entity)) {
     if (!active && pounce) pounce.holdSince = undefined
     return
   }
@@ -201,7 +201,6 @@ export function grab(entity: Pilot, target: Entity, point: Vec3, actionId: numbe
 function silence(victim: Pilot) {
   clearBufferedInput(victim)
   interruptSword(victim)
-  victim.world.entities.remove(victim.id, dashMotion)
   const dash = dashState(victim)
   if (dash) delete dash.commitment
   cancelPlunge(victim.movement)

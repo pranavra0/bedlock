@@ -11,7 +11,7 @@ import { TICK } from '../movement/tuning'
 import { type StageBox } from '../physics/stage'
 import { contactSphere, health, lifetime, motion, ownership, transform } from './components'
 import { createCombatWorld, disposeCombatWorld, removePilot, spawnPilot, stepCombat, stepPilot, type CombatWorld } from './world'
-import { addBody, bladeBat, impulseBody, queueImpulse, resolveSpatialImpulses, spawnForceField, swordResponse } from './spatial'
+import { addBody, bladeBat, impulseBody, queueImpulse, resolveSpatialImpulses, spawnForceField, swordResponse, spawnRedirectSurface } from './spatial'
 import { flight } from './flight-components'
 import { launchFlight, spawnFlight } from './projectiles'
 import { restoreCombatEntities, snapshotCombatEntities } from './entity-snapshot'
@@ -19,8 +19,6 @@ import { restorePilot, snapshotPilot } from './combat-snapshot'
 import type { ArenaInput } from './combat-input'
 import { setPracticeLoadout } from './practice'
 import { droneOf } from './drone'
-import type { Ability } from '../../content/abilities/pilot'
-import { pilotView } from './presentation'
 import { createVitals, isDead, ticks } from './rules'
 import { addPropHurtbox, sphereShape } from './hitboxes'
 import { freshRecovery, dashState, healthImpulseMultiplier } from './recovery'
@@ -28,6 +26,10 @@ import { applyDamage } from './damage'
 import { detonate } from './impacts'
 import { resetForPhase, respawn, setRole } from './combatant'
 import { chestPoint } from './aim'
+
+/** A pull field and a launch pad built straight from the spatial mechanics, no ability needed. */
+const skyhook = { radius: 10, strength: 64 }
+const launchPad = { normal: vec(0, 1, 0), direction: unit(vec(0, 1, 0.3)), radius: 1.3, speed: 19, reuse: 48 }
 
 const floor: StageBox = { center: vec(0, -0.5, 0), size: vec(120, 1, 120), tone: 'floor' }
 const forward = vec(0, 0, -1)
@@ -51,16 +53,6 @@ function testBody(world: CombatWorld, id: string, position: Vec3, mass = 1) {
   world.entities.create(id)
   addBody(world, id, { position }, { velocity: vec() }, { mass })
   return world.entities.get(id, motion)!
-}
-
-/** Equips an ability, sends the gunbot out to perform it and waits for its deployed form. */
-function deploy(pilot: ReturnType<typeof spawnPilot>, ability: Ability, pitch = 0) {
-  setPracticeLoadout(pilot, { ability })
-  const aim = { ...idle.aim, pitch }
-  stepPilot(pilot, { ...idle, aim, combat: { ...idle.combat, deployPressed: true } })
-  for (let tick = 0; tick < 90 && droneOf(pilot)!.phase !== 'deployed'; tick++) stepPilot(pilot, { ...idle, aim })
-  expect(droneOf(pilot)!.phase).toBe('deployed')
-  return droneOf(pilot)!
 }
 
 it.each([false, true])('uses one sword sample across prop and pilot contacts (heavy: %s)', heavy => {
@@ -183,7 +175,7 @@ it('adds cross-owner fields against one pose, scales by mass, and restores and e
   const heavy = testBody(world, 'heavy', vec(0, 4), 2)
   const rocket = spawnFlight(world, 'rocket', vec(0, 4), forward, launcherFlight, { kind: 'launcher' })
   const ball = spawnFlight(world, 'ball', vec(0, 12), forward, pilotAbilities.dodgeball, { kind: 'ability', ability: 'dodgeball' })
-  const { strength, radius } = pilotAbilities.gravity
+  const { strength, radius } = skyhook
   const pull = { strength, radius }
   spawnForceField(world, 'b', vec(3, 4, -4), 5, pull)
   spawnForceField(world, 'a', vec(-3, 4, -4), 5, pull)
@@ -374,7 +366,7 @@ it('keeps continuous fields independent of health and respects spawn protection'
     const source = spawnPilot(world, vec(0, 3, -4), { id: 'source' })
     target.vitals.value = health
     target.life.spawnProtectedUntil = 3
-    spawnForceField(world, source.id, chestPoint(source.movement), 60, pilotAbilities.gravity)
+    spawnForceField(world, source.id, chestPoint(source.movement), 60, skyhook)
     stepPilot(target, idle)
     expect(target.movement.velocity.z).toBe(0)
     for (let tick = 0; tick < 3; tick++) stepPilot(target, idle)
@@ -423,11 +415,11 @@ it('removes flights and props with their lifecycle owner, not with the pilot hol
   expect(world.entities.has('owned-prop')).toBe(false)
 })
 
-it('redirects a falling Dodgeball and a prop with no health with Courtesy Launch', () => {
+it('redirects a falling Dodgeball and a prop with no health off a redirect surface', () => {
   const world = arena()
   const padder = spawnPilot(world, vec(0, 0.018))
-  deploy(padder, 'bouncePad', -1.1)
-  const pad = pilotView(padder).pads[0]
+  const pad = { point: vec(0, 0.05, -3) }
+  spawnRedirectSurface(world, padder.id, pad.point, 600, launchPad)
   const ball = spawnFlight(world, 'ball', { ...pad.point, y: 6.2 }, vec(0, -1),
     pilotAbilities.dodgeball, { kind: 'ability', ability: 'dodgeball' })
   for (let tick = 0; tick < 3; tick++) stepCombat(world, [])
@@ -436,8 +428,8 @@ it('redirects a falling Dodgeball and a prop with no health with Courtesy Launch
 
   const quiet = arena()
   const host = spawnPilot(quiet, vec(0, 0.018))
-  deploy(host, 'bouncePad', -1.1)
-  const free = pilotView(host).pads[0]
+  const free = { point: vec(0, 0.05, -3) }
+  spawnRedirectSurface(quiet, host.id, free.point, 600, launchPad)
   const prop = testBody(quiet, 'prop', { ...free.point, y: free.point.y + 1.2 })
   quiet.entities.set('prop', contactSphere, { radius: 0.4 })
   prop.velocity = vec(0, -6)
@@ -468,7 +460,7 @@ it('replays a remote field against the local motor, while a remote rocket cannot
   const local = spawnPilot(server, vec(0, 0.018), { id: 'local' })
   const predicted = spawnPilot(client, vec(0, 0.018), { id: 'local' })
   const remote = spawnPilot(server, vec(20, 0.018), { id: 'remote' })
-  spawnForceField(server, remote.id, vec(0, 2, -4), 60, pilotAbilities.gravity)
+  spawnForceField(server, remote.id, vec(0, 2, -4), 60, skyhook)
   const before = JSON.parse(JSON.stringify(snapshotPilot(local)))
   const physical = JSON.parse(JSON.stringify(snapshotCombatEntities(server)))
   for (let replay = 0; replay < 2; replay++) {

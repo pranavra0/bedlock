@@ -15,9 +15,9 @@ import { ChainRibbon, ChainTube, SpringChain } from './springs'
 
 export interface PropBuild { root: Group; chains: { chain: SpringChain; mesh: ChainTube | ChainRibbon }[]; spinners: Object3D[] }
 
-const piece = (geometry: BufferGeometry, color: number | Color, finish: 'suit' | 'gear' | 'hair' = 'suit', ink = true) => {
+const piece = (geometry: BufferGeometry, color: number | Color, finish: 'suit' | 'gear' | 'hair' | 'cloth' = 'suit', ink = true) => {
   const mesh = new Mesh(geometry, cel(color, finish))
-  return ink ? inked(mesh) : mesh
+  return ink ? inked(mesh, false, finish === 'cloth') : mesh
 }
 
 function at<T extends Object3D>(object: T, position: Vector3, rotation: [number, number, number] = [0, 0, 0], scale: [number, number, number] = [1, 1, 1]) {
@@ -79,11 +79,11 @@ const extrude = (shape: Shape, depth: number) =>
 function bow(size: number, color: number, knot = color) {
   const group = new Group()
   for (const side of [-1, 1]) {
-    const loop = piece(new SphereGeometry(size, 12, 8), color)
+    const loop = piece(new SphereGeometry(size, 12, 8), color, 'cloth')
     at(loop, new Vector3(side * size * 0.95, 0, 0), [0, 0, side * -0.35], [1.05, 0.7, 0.38])
     group.add(loop)
   }
-  group.add(at(piece(new SphereGeometry(size * 0.36, 10, 8), knot), new Vector3(), [0, 0, 0], [1, 1, 0.7]))
+  group.add(at(piece(new SphereGeometry(size * 0.36, 10, 8), knot, 'cloth'), new Vector3(), [0, 0, 0], [1, 1, 0.7]))
   return group
 }
 
@@ -103,8 +103,8 @@ function crownEar(width: number, height: number, outer: number, inner: number) {
   shape.quadraticCurveTo(width * 0.38, height * 0.5, width * 0.5, 0)
   shape.quadraticCurveTo(0, -height * 0.14, -width * 0.5, 0)
   const root = new Group()
-  root.add(at(piece(extrude(shape, 0.015), outer), new Vector3(0, height * 0.45, 0)))
-  root.add(at(piece(extrude(shape, 0.003), inner, 'suit', false), new Vector3(width * -0.018, height * 0.47, 0.011),
+  root.add(at(piece(extrude(shape, 0.015), outer, 'cloth'), new Vector3(0, height * 0.45, 0)))
+  root.add(at(piece(extrude(shape, 0.003), inner, 'cloth', false), new Vector3(width * -0.018, height * 0.47, 0.011),
     [0, 0, 0], [0.67, 0.72, 1]))
   return root
 }
@@ -119,10 +119,10 @@ function ribbonBow(size: number, color: number, knot = color) {
   loop.quadraticCurveTo(0.78, -0.36, 0.47, -0.57)
   loop.quadraticCurveTo(-0.03, -0.40, -0.56, 0)
   for (const side of [-1, 1]) {
-    root.add(at(piece(extrude(loop, 0.14), color), new Vector3(side * size * 0.5, 0, 0), [0, side * -0.24, 0],
+    root.add(at(piece(extrude(loop, 0.14), color, 'cloth'), new Vector3(side * size * 0.5, 0, 0), [0, side * -0.24, 0],
       [side * size, size, size]))
   }
-  root.add(at(piece(new SphereGeometry(size * 0.19, 12, 8), knot, 'suit', false), new Vector3(0, 0, size * 0.08),
+  root.add(at(piece(new SphereGeometry(size * 0.19, 12, 8), knot, 'cloth', false), new Vector3(0, 0, size * 0.08),
     [0, 0, 0], [0.83, 1.15, 0.66]))
   return root
 }
@@ -158,9 +158,9 @@ export function buildHeadwear(frame: Object3D, head: HeadShape, hair: HairCrown,
       for (const side of [-1, 1]) {
         const e = new Group()
         const length = radius.y * (side > 0 ? 1.38 : 1.72)
-        e.add(at(piece(new SphereGeometry(1, 20, 14), primary), new Vector3(0, length * 0.42, 0),
+        e.add(at(piece(new SphereGeometry(1, 20, 14), primary, 'cloth'), new Vector3(0, length * 0.42, 0),
           [0, 0, 0], [0.026, length * 0.58, 0.014]))
-        e.add(at(piece(new SphereGeometry(1, 16, 12), second, 'suit', false), new Vector3(0, length * 0.48, 0.011),
+        e.add(at(piece(new SphereGeometry(1, 16, 12), second, 'cloth', false), new Vector3(0, length * 0.48, 0.011),
           [0, 0, 0], [0.017, length * 0.42, 0.0045]))
         root.add(at(e, headwearMount(head, hair, side * radius.x * 0.34, 0.005), [0.07, side * -0.19, side * -0.32]))
       }
@@ -189,8 +189,8 @@ export function buildHeadwear(frame: Object3D, head: HeadShape, hair: HairCrown,
         new Vector2(0.96, 0), new Vector2(1.016, 0), new Vector2(1.035, 0.12), new Vector2(1.035, 0.91),
         new Vector2(1.018, 1), new Vector2(0.96, 1),
       ], 36)
-      root.add(at(piece(panels, primary), new Vector3(0, bandY, centerZ), [0, 0, 0], [width, height, depth]))
-      root.add(at(piece(band, second, 'suit', false), new Vector3(0, bandY - 0.005, centerZ),
+      root.add(at(piece(panels, primary, 'cloth'), new Vector3(0, bandY, centerZ), [0, 0, 0], [width, height, depth]))
+      root.add(at(piece(band, second, 'cloth', false), new Vector3(0, bandY - 0.005, centerZ),
         [0, 0, 0], [width, knit ? 0.026 : 0.013, depth]))
       if (!knit) {
         const peak = new Shape()
@@ -199,8 +199,8 @@ export function buildHeadwear(frame: Object3D, head: HeadShape, hair: HairCrown,
         peak.bezierCurveTo(width * 0.79, depth * 1.17, width * 0.56, depth * 1.57, 0, depth * 1.61)
         peak.bezierCurveTo(-width * 0.56, depth * 1.57, -width * 0.79, depth * 1.17, -width * 0.75, depth * 0.50)
         const bill = new ExtrudeGeometry(peak, { depth: 0.004, bevelThickness: 0.002, bevelSize: 0.002, bevelSegments: 2 })
-        root.add(at(piece(bill, second), new Vector3(0, bandY + 0.005, centerZ), [-Math.PI / 2 + 0.13, 0, 0]))
-        root.add(at(piece(new SphereGeometry(0.009, 12, 8), second, 'suit', false),
+        root.add(at(piece(bill, second, 'cloth'), new Vector3(0, bandY + 0.005, centerZ), [-Math.PI / 2 + 0.13, 0, 0]))
+        root.add(at(piece(new SphereGeometry(0.009, 12, 8), second, 'cloth', false),
           new Vector3(0, bandY + height, centerZ), [0, 0, 0], [1, 0.46, 1]))
       }
       break
@@ -244,7 +244,7 @@ export function buildHeadwear(frame: Object3D, head: HeadShape, hair: HairCrown,
       ribbon.setAttribute('position', new Float32BufferAttribute(positions, 3))
       ribbon.setIndex(indices)
       ribbon.computeVertexNormals()
-      root.add(new Mesh(ribbon, cel(primary, 'suit', { side: DoubleSide })))
+      root.add(new Mesh(ribbon, cel(primary, 'cloth', { side: DoubleSide })))
       root.add(at(ribbonBow(radius.x * 0.36, primary, second), points[6].clone().add(new Vector3(-0.004, 0.005, 0.01)),
         [-0.10, -0.30, 0.39]))
       break
@@ -381,11 +381,11 @@ export function buildFaceGear(frame: Object3D, head: HeadShape, id: string, colo
       geometry.setAttribute('position', new Float32BufferAttribute(points, 3))
       geometry.setIndex(indices)
       geometry.computeVertexNormals()
-      root.add(new Mesh(geometry, cel(primary, 'suit', { side: DoubleSide })))
+      root.add(new Mesh(geometry, cel(primary, 'cloth', { side: DoubleSide })))
       for (const side of [-1, 1]) {
         const points = [new Vector3(side * radius.x * 0.83, eyeY - 0.037, radius.z * 0.36),
           new Vector3(side * radius.x * 0.96, eyeY - 0.016, radius.z * 0.05)]
-        root.add(piece(sweep(points, [0.003, 0.0026]), second, 'suit', false))
+        root.add(piece(sweep(points, [0.003, 0.0026]), second, 'cloth', false))
       }
       break
     }
@@ -425,11 +425,11 @@ export function buildBackItem(frame: Object3D, id: string, colors: number[], wid
   const chains: PropBuild['chains'] = []
   switch (id) {
     case 'scarf': {
-      root.add(at(piece(new TorusGeometry(1, 0.32, 8, 24), primary), new Vector3(0, 0.1, 0.01), [Math.PI / 2 - 0.12, 0, 0], [width * 0.33, depth * 0.62, 0.11]))
+      root.add(at(piece(new TorusGeometry(1, 0.32, 8, 24), primary, 'cloth'), new Vector3(0, 0.1, 0.01), [Math.PI / 2 - 0.12, 0, 0], [width * 0.33, depth * 0.62, 0.11]))
       for (const side of [-1, 1]) {
         const rest = [0, 1, 2, 3, 4, 5, 6].map(step => new Vector3(side * 0.04 + side * step * 0.015, 0.08 - step * 0.07, -depth * 0.55 - step * 0.05))
         const chain = new SpringChain(frame, { rest, stiffness: [0.12, 0.02], damping: 0.88, weight: 0.45 })
-        const mesh = new ChainRibbon(chain, rest.map((_, index) => 0.075 - index * 0.004), new Vector3(1, 0, 0), frame, cel(primary, 'suit', { side: DoubleSide }))
+        const mesh = new ChainRibbon(chain, rest.map((_, index) => 0.075 - index * 0.004), new Vector3(1, 0, 0), frame, cel(primary, 'cloth', { side: DoubleSide }))
         chains.push({ chain, mesh })
       }
       break
@@ -441,7 +441,7 @@ export function buildBackItem(frame: Object3D, id: string, colors: number[], wid
       for (const side of [-1, 1]) {
         const rest = [0, 1, 2, 3, 4, 5].map(step => new Vector3(side * (0.03 + step * 0.02), -0.33 - step * 0.075, -depth * 0.66 - step * 0.02))
         const chain = new SpringChain(frame, { rest, stiffness: [0.14, 0.03], damping: 0.88, weight: 0.4 })
-        const mesh = new ChainRibbon(chain, rest.map(() => 0.06), new Vector3(1, 0, 0), frame, cel(primary, 'suit', { side: DoubleSide }))
+        const mesh = new ChainRibbon(chain, rest.map(() => 0.06), new Vector3(1, 0, 0), frame, cel(primary, 'cloth', { side: DoubleSide }))
         chains.push({ chain, mesh })
       }
       break
@@ -461,7 +461,7 @@ export function buildBackItem(frame: Object3D, id: string, colors: number[], wid
       const rest = [0, 1, 2, 3, 4, 5, 6, 7].map(step => new Vector3(0, 0.1 - step * 0.1, -depth * 0.62 - step * 0.02))
       const chain = new SpringChain(frame, { rest, stiffness: [0.2, 0.025], damping: 0.9, weight: 0.5 })
       const mesh = new ChainRibbon(chain, rest.map((_, index) => width * (0.82 + index * 0.06)), new Vector3(1, 0, 0), frame,
-        cel(primary, 'suit', { side: DoubleSide }))
+        cel(primary, 'cloth', { side: DoubleSide }))
       chains.push({ chain, mesh })
       root.add(at(piece(new SphereGeometry(0.02, 10, 8), second, 'gear'), new Vector3(-width * 0.32, 0.12, depth * 0.3)))
       root.add(at(piece(new SphereGeometry(0.02, 10, 8), second, 'gear'), new Vector3(width * 0.32, 0.12, depth * 0.3)))
@@ -482,6 +482,7 @@ export function buildGarmentExtras(frame: Object3D, id: string, colors: number[]
     case 'hoodie': {
       const geometry = new BufferGeometry()
       const positions: number[] = []
+      const contact: number[] = []
       const indices: number[] = []
       const steps = 32
       for (let step = 0; step <= steps; step++) {
@@ -494,15 +495,17 @@ export function buildGarmentExtras(frame: Object3D, id: string, colors: number[]
         positions.push(x * 0.84, y - 0.009, z + back * 0.010,
           x, y, z - back * 0.012, x * 1.06, y - 0.015 - back * 0.018, z - back * 0.031,
           x * 0.94, y - 0.030 - back * 0.047, z - back * 0.022)
+        for (const shade of [0.58, 1, 1, 0.72]) contact.push(shade, shade, shade)
         if (step > 0) {
           const at = (step - 1) * 4
           for (let row = at; row < at + 3; row++) indices.push(row, row + 4, row + 1, row + 1, row + 4, row + 5)
         }
       }
       geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+      geometry.setAttribute('color', new Float32BufferAttribute(contact, 3))
       geometry.setIndex(indices)
       geometry.computeVertexNormals()
-      root.add(new Mesh(geometry, cel(primary, 'cloth', { side: DoubleSide })))
+      root.add(new Mesh(geometry, cel(primary, 'cloth', { side: DoubleSide, vertexColors: true })))
       for (const side of [-1, 1]) {
         const rest = [[0.049, 0.091, 0.29], [0.043, 0.063, 0.43], [0.040, 0.033, 0.60],
           [0.041, -0.006, 0.67], [0.046, -0.041, 0.69]].map(([x, y, z]) => new Vector3(side * x, y, depth * z))
@@ -514,14 +517,14 @@ export function buildGarmentExtras(frame: Object3D, id: string, colors: number[]
     }
     case 'sailor': {
       const collar = new BoxGeometry(width * 0.62, 0.17, 0.01)
-      root.add(at(piece(collar, second), new Vector3(0, 0.04, -depth * 0.56), [0.18, 0, 0]))
+      root.add(at(piece(collar, second, 'cloth'), new Vector3(0, 0.04, -depth * 0.56), [0.18, 0, 0]))
       const b = bow(0.035, accent)
       root.add(at(b, new Vector3(0, -0.04, depth * 0.6)))
       break
     }
     case 'bomber':
       // A narrow rib-knit collar standing around the neck.
-      root.add(at(piece(new TorusGeometry(1, 0.2, 8, 24), second), new Vector3(0, 0.135, -0.01), [Math.PI / 2 - 0.18, 0, 0], [width * 0.24, depth * 0.48, 0.07]))
+      root.add(at(piece(new TorusGeometry(1, 0.2, 8, 24), second, 'cloth'), new Vector3(0, 0.135, -0.01), [Math.PI / 2 - 0.18, 0, 0], [width * 0.24, depth * 0.48, 0.07]))
       break
   }
   frame.add(root)
@@ -535,7 +538,7 @@ export function buildLimbExtras(frames: { thigh: { frame: Object3D; side: number
   const root = new Group()
   if (id === 'cargo') {
     for (const { frame, side } of frames.thigh) {
-      frame.add(at(piece(new BoxGeometry(0.03, 0.11, 0.085), primary), new Vector3(side * 0.085, -0.2, 0.0), [0, 0, side * 0.05]))
+      frame.add(at(piece(new BoxGeometry(0.03, 0.11, 0.085), primary, 'cloth'), new Vector3(side * 0.085, -0.2, 0.0), [0, 0, side * 0.05]))
     }
   }
   if (id === 'jet-boots') {

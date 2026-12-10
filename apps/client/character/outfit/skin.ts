@@ -4,7 +4,8 @@ import { CelMaterial } from '../../environment/materials'
 /**
  * The base atlas uses alpha to label cloth. Filter the label into edge coverage
  * once per body so dyed edges can use texture filtering and mipmaps, just like
- * the skin shading. The red channel holds the skin shading, green holds coverage.
+ * the skin shading. Red holds skin shading, green holds coverage, and blue
+ * holds the falloff for a soft contact shadow at the cloth edge.
  */
 function bodyPaintMap(source: Texture) {
   const image = source.image as CanvasImageSource & { width: number; height: number }
@@ -55,7 +56,7 @@ function bodyPaintMap(source: Texture) {
       const shade = cloth[pixel] ? 1 : Math.min(1.27, Math.max(0.80, luminance[pixel] / skinMean))
       data[pixel * 4] = Math.round(128 * shade)
       data[pixel * 4 + 1] = Math.round(255 * weight)
-      data[pixel * 4 + 2] = 0
+      data[pixel * 4 + 2] = Math.round(255 * (1 - sampled))
       data[pixel * 4 + 3] = 255
     }
   }
@@ -86,15 +87,24 @@ export class PilotSkinMaterial extends CelMaterial {
     super.onBeforeCompile(shader)
     shader.uniforms.uSkin = this.skin
     shader.uniforms.uSwimsuit = this.swimsuit
-    shader.fragmentShader = 'uniform vec3 uSkin, uSwimsuit;\n' + shader.fragmentShader.replace('#include <map_fragment>', /* glsl */ `
+    shader.fragmentShader = 'uniform vec3 uSkin, uSwimsuit;\n' + shader.fragmentShader
+      .replace('#include <map_fragment>', '')
+      .replace('#include <color_fragment>', /* glsl */ `
+      #include <color_fragment>
+      vec3 skinPaint = diffuseColor.rgb * uSkin;
+      vec3 clothPaint = diffuseColor.rgb * uSwimsuit;
+      float clothCoverage = 0.0;
       #ifdef USE_MAP
-        vec2 paint = texture2D(map, vMapUv).rg;
-        vec3 skinPaint = uSkin * mix(1.0, paint.x * 255.0 / 128.0, 0.58);
-        diffuseColor.rgb *= mix(skinPaint, uSwimsuit, paint.y);
-      #else
-        diffuseColor.rgb *= uSkin;
+        vec3 paint = texture2D(map, vMapUv).rgb;
+        skinPaint *= mix(1.0, paint.x * 255.0 / 128.0, 0.58);
+        clothPaint *= 1.0 - 0.38 * smoothstep(0.06, 0.40, paint.z);
+        clothCoverage = paint.y;
       #endif
+      diffuseColor.rgb = mix(skinPaint, clothPaint, clothCoverage);
     `)
+      .replace('shadeActor(diffuseColor.rgb, worldNormal, -ray)', /* glsl */ `
+        mix(shadeActor(skinPaint, worldNormal, -ray), shadeCloth(clothPaint, worldNormal, -ray), clothCoverage)
+      `)
   }
 
   override customProgramCacheKey() { return 'pilot-skin' }

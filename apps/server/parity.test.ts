@@ -54,18 +54,18 @@ it('matches the practice range trace', () => {
   const arena = spawnPilot(world, pilotRangeSpawn)
   const run = trace()
   try {
-    setPracticeLoadout(arena, { weapon: 'smg', ability: 'gravity' })
+    setPracticeLoadout(arena, { weapon: 'smg', ability: 'twister' })
     for (let tick = 1; tick <= 480; tick++) {
-      if (tick === 301) resetRange(arena, { weapon: 'launcher', ability: 'bouncePad' })
+      if (tick === 301) resetRange(arena, { weapon: 'launcher', ability: 'wheel' })
       stepPilot(arena, command(tick, arena))
       run.record(tick, [snapshotPilot(arena), [...arena.world.entities.values(practiceMotor)].map(target => [target.position, target.velocity, target.vitals]), world.events.splice(0).map(({ event }) => event), snapshotCombatEntities(world)])
     }
   } finally { disposeCombatWorld(arena.world) }
   expect(run.checkpoints).toEqual([
-    'e42185e8198c29142f6aeca762a12479bd478a7659bf37612aa39261de03440f',
-    'd9765604b2dc321468f8e784d6c10e693cc5f2099bae2addd63f4c283b82b4ca',
-    'bf5acfe486a37430ef68c8cdc12544d040164bff610ee78bbb4183488196320e',
-    '3fc6c0d7f36b82416824df4771b7ca233ea6534ef35cb0bf9592fe637a932f3c',
+    '66753d6680708f49eecabe86694a138a9642cbfa44cdbd7727b35688497babe3',
+    '0de126726faced60fb0d7bdd306745aafe530b97f9aefb3c83e7a15174212818',
+    '8c6d860f640ba25a482d4bde7298632195602b715e678b40761551ac3a6d33c0',
+    '863902d445d171980958cd605e2f59cb9f190d8905d22bfcac1699e6bcbae01a',
   ])
 }, 15_000)
 
@@ -88,11 +88,11 @@ it('matches the seeded match trace from the FFA into Titan selection', () => {
     expect(frame.ffa.candidate).toBeTruthy()
   } finally { disposeMatch(match) }
   expect(run.checkpoints).toEqual([
-    '8e45ecfd66c4b28ce8324a03ca61a94103775f657d40e58dec41982c297799e6',
-    '1f42b1cb8f4b12a82727f6a81b2d8a85a1253c64ccd72293260d066109d30b37',
-    '5160b778537e9be401e6cd78406413280f41d6e6934752ab7692be4645c289ed',
-    'ee7dcc1e04325927414b23a1d890c338e79c5c25f00d4178bacf89c20009d39e',
-    'f615af7b229860b92234b32244fd0c83e57f955623ad95711173af9a63c4d7f1',
-    '9123ee2d1cee9e0c05007c975c8f53c07b8de25ae471d46f6e0ede42b40476e4',
+    'b789af56dee1294e2c8311705daa7e04c044ebc0011e27ca97765cd9889db397',
+    '97354d6236e547498c9812233ba41a0713523ac6a11f611bbbbb42cd947eceeb',
+    '6702f19580962e22bcb73d184e754e70f32e33c01f48d592f7c6600260ac869a',
+    '22400e655910b6fff79683c0a45a88842f9d45bee58393f673b6169b8124bf23',
+    'b752c618cbdf1afdd1ad30ae402b48a8e75cf1c68ab03ee8216aabe07dae849e',
+    '0e87936c421e1f0a2c402f566fd41286c97d03a65e9425a156265cddd493dcc3',
   ])
 }, 15_000)

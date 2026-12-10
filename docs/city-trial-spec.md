@@ -73,7 +73,20 @@ The first pass made patches City Trial's stats with Bedlock numbers: linear bump
 Order: 1 and 2 together, then 3, then 4, then 5.
 
 ## 5. Abilities
-The store and credits go. Abilities come from drops and the map as **charges or a timer**. The current five stay as the starting pool. New ones should change the map or the fight: cutting holes, raising buildings, Orbital Barrage, Prism. The Capsule (it drifts down, the last pilot to bat it owns it, and it pays out on landing) is one source of these abilities.
+The store and credits go. Abilities come from drops and the map as **charges or a timer**. The current five stay as the starting pool. New ones should be inspired by Kirby Air Ride abilities! https://wikirby.com/wiki/Category:Copy_Abilities_in_Kirby_Air_Ride - they should be bedlockified though! they should make sense given the tradeoffs of bedlock (u sacrifice gunbot temporarily to use it) 
+
+**Implemented (C4, first cut).** Every ability is a copy ability with charges; there is no timer. A cast spends a charge up front, and the last one unequips the ability while the gunbot is still out. The pool is six. Skyhook, Courtesy Launch and Wrong Way were cut: they were the least chaotic and read as utilities, not copies.
+
+| Ability | Charges | Kirby root | The gunbot sacrifice |
+| --- | --- | --- | --- |
+| Dodgeball | 2 | Bomb, rolled big | The gunbot rides inside the ball. |
+| Meteor | 3 | Needle/stone drop | The gunbot holds the cast point while you dive. |
+| **Twister** | 2 | Tornado | You throw the gunbot like a boomerang and it becomes a funnel that sweeps up pilots, gunbots and loot (any body), grinds them and flies back. |
+| **Big Wheel** | 1 | Wheel | You ride the gunbot as a wheel for 7 s: fast, forward-only, slope-hungry, bounces off walls, and rams anything in front of it harder the faster you go. No blade, no gun. E bails out. |
+| **Wild Goose** | 1 | Bomb/needle, and a Grey Talon-style hand-off | Control passes to the gunbot. Your body stands defenceless while you fly it forward-only with the camera. It explodes on contact or terrain, or on E. |
+| **Boombox** | 3 | Sleep and Sound | A short cone blast that launches. Each charge in a set is louder than the last, so the third is the big one. |
+
+Sources: the round starts with three different abilities standing at supply sites, and capsules roll them more often than before (equipment 0.8, of which 0.55 abilities). A drop keeps its charges. Grabbing the ability you already carry tops it up; grabbing a different one swaps only while the gunbot is docked. Open: dedicated POI spawners rather than supply sites, respawning map abilities, and whether some abilities should be timers rather than charges.
 
 ## 6. Match flow
 1. **Scramble (about 6 min).** Roam, collect rigs, patches and abilities, and fight to steal them.
@@ -91,7 +104,7 @@ Bigger and more vertical than the current arenas. Dunes becomes the outskirts. A
 - **C2.** Rigs: Anchor and Kite first, then Comet and Tether.
 - **C3.** Patches replace chips. Getting hit spills patches. Remove the store and credits.
 - **C3b.** Batted patches and the leak, then rig-shaped movement patches, Drone, and readable builds (section 4b). Then ground play: Keel and Stride (3b).
-- **C4.** Abilities become pickups with charges, with the Capsule as their source.
+- **C4.** Abilities become pickups with charges, with the Capsule as their source. *First cut done: Twister, Big Wheel, Wild Goose and Boombox (section 5); awaiting playtest.*
 - **C5.** An event scheduler. Dropships move onto it, then two new events.
 - **C6.** The map core and a 6-minute scramble.
 

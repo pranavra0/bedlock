@@ -16,6 +16,7 @@ export class FollowCamera {
   fov = 70
   private readonly lookAt = new Vector3()
   private readonly cameraForward = new Vector3()
+  private readonly chaseAnchor = new Vector3(1e6, 0, 0)
   private readonly contactHold = new ContactHold()
   private readonly contactAnchor = new ContactAnchor()
   private baseFov = this.fov
@@ -58,6 +59,23 @@ export class FollowCamera {
     if (strength * duration < this.shakeStrength * this.shakeFor) return
     this.shakeStrength = strength
     this.shakeFor = this.shakeDuration = duration
+  }
+
+  /**
+   * Wild Goose: the view rides behind the gunbot, looking down the aim, so the crosshair is where it is steering.
+   * The pilot's own body is left wherever it was.
+   */
+  chase(point: Vec3, aim: Vec3, arena: Pilot, elapsed: number) {
+    // The simulation moves the gunbot in ticks; smooth it to the frame.
+    const target = this.cameraForward.set(point.x, point.y + 0.55, point.z)
+    if (this.chaseAnchor.distanceTo(target) > 6) this.chaseAnchor.copy(target)
+    else this.chaseAnchor.lerp(target, 1 - Math.exp(-elapsed * 30))
+    const anchor = { x: this.chaseAnchor.x, y: this.chaseAnchor.y, z: this.chaseAnchor.z }
+    const back = unit(vec(-aim.x, -aim.y + 0.25, -aim.z))
+    const available = cameraDistance(arena.movement, anchor, back, 3.6)
+    this.view.position.copy(plus(anchor, scale(back, available)))
+    this.view.lookAt(this.lookAt.set(anchor.x + aim.x * 14, anchor.y + aim.y * 14, anchor.z + aim.z * 14))
+    this.fovToward(this.fov + 12, elapsed)
   }
 
   spectate(operator: Pick<OperatorState, 'position' | 'height' | 'aim' | 'role'>, arena: Pilot, elapsed: number, ragdoll?: Vec3) {

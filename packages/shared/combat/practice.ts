@@ -23,6 +23,7 @@ import { destroyOwned, operatorMotor, practiceMotor, transform } from './compone
 import { barrage, cutHoles, grantPower, groundUnder, orbitalStrike, prize, spawnPrism } from './orbital'
 import { prismRules } from '../../content/match/prism'
 import type { CombatWorld } from './world'
+import { equipAbility } from './abilities'
 import { cancelStrike, dummyBehavior, dummyStrikeOrigin, resetDummy, slideDummy, type Dummy } from './practice-targets'
 
 /** Practice equipment: the pistol plus one chosen weapon, the chosen ability, all full, and the chosen rig. */
@@ -32,7 +33,9 @@ export function setPracticeLoadout(entity: Pilot, loadout: PracticeLoadout) {
   resetDrone(entity)
   const arsenal = entity.weaponControl.arsenal = freshArsenal()
   if (loadout.weapon) addWeapon(arsenal, freshSlot(loadout.weapon))
-  entity.abilities.equipped = loadout.ability
+  // Practice charges never run out: the last one refills the set.
+  equipAbility(entity.abilities, loadout.ability)
+  entity.abilities.endless = true
   if (loadout.rig !== entity.rig.id) equipRig(entity, loadout.rig)
   entity.weaponControl.fireBufferedUntil = 0
 }

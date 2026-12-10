@@ -171,7 +171,8 @@ export class Hud {
     } else if (nearby.kind === 'ability') {
       const ability = pilotAbilities[nearby.ability]
       const docked = droneOf(arena)?.phase === 'docked'
-      text(this.pickup, ability.name + (docked ? '' : ' · recall gunbot'))
+      const same = arena.abilities.equipped === nearby.ability
+      text(this.pickup, ability.name + ' ' + '•'.repeat(nearby.charges) + (same ? ' +charges' : docked ? '' : ' · recall gunbot'))
     }
   }
 
@@ -345,14 +346,18 @@ export class Hud {
       text(name, pilotWeapons[held.weapon].name)
       text(key, String(index + 1))
     }
-    const equipped = a.abilities.equipped
+    // The last charge unequips the ability, but the card stays while the gunbot is still out performing it.
+    const equipped = a.abilities.equipped ?? (drone?.phase === 'deployed' ? drone.ability : undefined)
     const ability = equipped && pilotAbilities[equipped]
     this.droneCard.hidden = !ability
     this.droneCard.classList.toggle('away', Boolean(drone && !docked))
     this.droneCard.style.setProperty('--ability-color', ability ? '#' + ability.color.toString(16).padStart(6, '0') : '')
-    text(element('drone-ability'), ability ? ability.name : 'No ability')
+    // Charges read as pips after the name.
+    text(element('drone-ability'), ability ? ability.name + ' ' + '•'.repeat(a.abilities.charges) : 'No ability')
+    const performing = drone?.phase === 'deployed' ? drone.ability : undefined
     text(element('drone-action'), !ability ? 'No ability' : docked ? 'Deploy'
-      : drone?.phase === 'rebooting' ? 'Rebooting' : drone?.phase === 'recalling' ? 'Returning' : 'Recall')
+      : drone?.phase === 'rebooting' ? 'Rebooting' : drone?.phase === 'recalling' ? 'Returning'
+        : performing === 'goose' ? 'Pop' : performing === 'wheel' ? 'Bail out' : performing === 'boombox' ? 'Blasting' : 'Recall')
     const rig = a.rig.id && pilotRigs[a.rig.id]
     const rigCard = element('rig-card')
     rigCard.hidden = !rig

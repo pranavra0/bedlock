@@ -26,7 +26,8 @@ import { arenaMaps, defaultMapId, isMapId } from '../../packages/content/maps'
 import { fieldWeapons, isWeapon, pilotWeapons } from '../../packages/content/weapons/pilot'
 import { abilityIds, isAbility, pilotAbilities } from '../../packages/content/abilities/pilot'
 import { isRig, pilotRigs, rigIds } from '../../packages/content/rigs/pilot'
-import { facingOf } from '../../packages/shared/combat/aim'
+import { directionOf, facingOf } from '../../packages/shared/combat/aim'
+import { droneOf, pilotingDrone } from '../../packages/shared/combat/drone'
 import { activeWeapon } from '../../packages/shared/combat/weapons'
 import { botDifficulties, type FfaState, type Loot, type ProgressEvent, type SoloOptions } from '../../packages/shared/match/ffa'
 import { patchSummary, pilotPatches } from '../../packages/content/patches/pilot'
@@ -1084,6 +1085,10 @@ async function start() {
     const aim = camera.update(rendered, arena, input, elapsed, weapon, glance)
 
     if (spectating) camera.spectate(spectating, arena, elapsed)
+    else if (pilotingDrone(arena) && !isDead(arena.vitals)) {
+      const goose = droneOf(arena)!
+      camera.chase(goose.pose.position, directionOf(arena.look.aim.yaw, arena.look.aim.pitch), arena, elapsed)
+    }
     if (shot?.eye && shot.focus) {
       camera.view.position.copy(shot.eye)
       camera.view.lookAt(shot.focus.x, shot.focus.y, shot.focus.z)

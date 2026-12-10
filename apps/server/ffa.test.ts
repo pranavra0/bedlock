@@ -708,7 +708,7 @@ it('respawns a pilot killed by the Titan without its gear, away from the Titan, 
   const session = titan({ bossRespawn: 0.2, supplyInterval: 1000 }, ['a', 'b', 'c'])
   const b = session.arena('b')
   setPatchCounts(b, { turn: 4 })
-  setPracticeLoadout(b, { weapon: 'shotgun', ability: 'gravity' })
+  setPracticeLoadout(b, { weapon: 'shotgun', ability: 'twister' })
   b.armor.value = 20
   b.life.spawnProtectedUntil = 0
   applyDamage(session, { source: 'a', target: 'b', amount: 999, delivery: 'melee' })

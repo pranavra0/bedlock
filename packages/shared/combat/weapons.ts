@@ -1,7 +1,6 @@
 import { fireRateScale, impactScale, magazineSize, reachScale } from './patches'
 import { emitCombat } from './events'
 import { sweepingStrike } from './operator-actions'
-import { dashOf } from './effects'
 import { stressTerrain } from './fracture'
 import { cut, hasClearPath, distanceToTerrain } from '../physics/stage'
 import { chestPoint, aimPose, directionOf } from './aim'
@@ -73,7 +72,7 @@ export function prepareParry(entity: Pilot) {
   const now = entity.world.tick
   // A heavy that shows its preparation can only be cancelled by a dash feint, never by a free parry.
   if (now < Math.max(entity.defense.guard.readyAt, entity.defense.attackLockUntil) || knockedDown(entity) || showingHeavyWindup(entity)
-    || entity.swordControl.swordSwing || dashOf(entity)
+    || entity.swordControl.swordSwing
     || entity.movement.rocket.plunge > 0) return
   entity.swordControl.meleeSince = entity.swordControl.meleeBufferedUntil = entity.weaponControl.fireBufferedUntil = 0
   const until = now + ticks(parryTuning.active)
@@ -127,7 +126,7 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
   }
   if (!input.melee) entity.swordControl.meleeConsumed = false
   if (input.meleePressed) entity.swordControl.meleeBufferedUntil = entity.world.tick + ticks(swordTuning.buffer)
-  if (attacksBlocked(entity) || dashOf(entity) || entity.world.tick < entity.swordControl.meleeAt || m.rocket.plunge > 0 || m.rocket.recovery > 0) return
+  if (attacksBlocked(entity) || entity.world.tick < entity.swordControl.meleeAt || m.rocket.plunge > 0 || m.rocket.recovery > 0) return
   if (!entity.swordControl.meleeSince) {
     if (entity.swordControl.meleeBufferedUntil < entity.world.tick && !(input.melee && !entity.swordControl.meleeConsumed)) return
     entity.swordControl.meleeBufferedUntil = 0

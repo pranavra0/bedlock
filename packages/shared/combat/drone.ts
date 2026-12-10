@@ -1,31 +1,36 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { component, type Entity } from '../ecs/world'
-import { flat, length, minus, plus, reject, scale, unit, vec, type Vec3 } from '../movement/math'
-import { TICK } from '../movement/tuning'
-import { canPlace, cut, hasClearPath, stageSurface, sweepStage } from '../physics/stage'
+import { dot, flat, length, minus, plus, reject, scale, unit, vec, type Vec3 } from '../movement/math'
+import { TICK, fallDeathY } from '../movement/tuning'
+import { turnToward } from '../movement/locomotion'
+import { canPlace, cut, hasClearPath, sweepStage } from '../physics/stage'
 import { droneTuning } from '../../content/drone/gunbot'
-import { pilotAbilities, type Ability } from '../../content/abilities/pilot'
-import { aimPose, facingOf } from './aim'
+import { abilityKind, fullCharges, pilotAbilities, type Ability, type GuidedTuning, type ShoutTuning,
+  type VortexTuning } from '../../content/abilities/pilot'
+import { chestPoint, directionOf, facingOf } from './aim'
 import type { Pilot } from './combatant'
-import { contactSphere, health, hurtbox, lifetime, motionController, ownership, transform, type Motion, type Transform } from './components'
+import { contactSphere, health, hurtbox, lifetime, motionController, ownership, transform, type Motion,
+  type Transform } from './components'
 import { abilityCue, emitCombat } from './events'
 import { droneMuzzle } from './pilot'
 import { createVitals, isDead, resetVitals, ticks, type Vitals } from './rules'
-import { addBody, redirectContact, redirectedVelocity, spawnForceField, spawnRedirectSurface, sumImpulses, takeForce,
+import { addBody, bladeBat, radialForce, redirectContact, redirectedVelocity, spatialImpulse, spawnForceField, sumImpulses, takeForce,
   swordResponse, useRedirect } from './spatial'
 import { launchFlight } from './projectiles'
-import type { PropTarget } from './hitboxes'
-import type { ProjectileAbility } from './abilities'
+import { areaTargetPoint, canAffect, combatTargets, type PropTarget } from './hitboxes'
+import { equipAbility, type ProjectileAbility } from './abilities'
 import { flight } from './flight-components'
-import { activationBlocked, actsOnPilot, performingAbility, planPilotAbility } from './casting'
+import { activationBlocked, performingAbility, planPilotAbility } from './casting'
+import { applyDamage } from './damage'
+import { detonate } from './impacts'
 import type { CombatWorld } from './world'
 import { operatorMotor } from './components'
 
 /**
- * `docked` rides the shoulder and fires the selected weapon. `deploying` flies to the aim point, `deployed` performs
- * the ability, `recalling` flies home and `rebooting` waits after destruction. The pilot can only fire while docked.
+ * `docked` rides the shoulder and fires the selected weapon. `deployed` performs the ability, `recalling` flies
+ * home and `rebooting` waits after destruction. The pilot can only fire while docked.
  */
-export type DronePhase = 'docked' | 'deploying' | 'deployed' | 'recalling' | 'rebooting'
+export type DronePhase = 'docked' | 'deployed' | 'recalling' | 'rebooting'
 
 export interface DroneState {
   phase: DronePhase
@@ -34,16 +39,17 @@ export interface DroneState {
   pose: Transform
   motion: Motion
   vitals: Vitals
-  /** The deploy direction. Pads tilt along it. */
+  /** The cast direction, and for a thrown or flown gunbot its heading. */
   facing: Vec3
-  destination?: Vec3
-  /** The terrain normal at the deploy point, when it stopped on a surface. */
-  normal?: Vec3
   rebootAt: number
-  /** The tick the gunbot heads home on its own. */
+  /** The tick the gunbot heads home on its own (a Wild Goose explodes instead). */
   recallAt: number
+  /** The tick it left the shoulder. */
+  castAt?: number
   /** The deployed form's spatial entity or flight. */
   form?: Entity
+  /** Big Wheel: each rammed entity and the tick it can be rammed again. */
+  struck?: Record<Entity, number>
 }
 
 /** The drone state lives on its pilot. The drone entity shares its pose, motion and vitals. */
@@ -64,19 +70,39 @@ export function freshDrone(position: Vec3): DroneState {
 
 export const droneOf = ({ world, id }: Pick<Pilot, 'world' | 'id'>) => world.entities.get(id, droneControl)
 
-/** Away from the shoulder and physical: it can be shot, batted and pulled. */
+/** Away from the shoulder. */
 export function droneActive(state: DroneState) {
-  return state.phase === 'deploying' || state.phase === 'deployed' || state.phase === 'recalling'
+  return state.phase === 'deployed' || state.phase === 'recalling'
+}
+
+/** The kind of the ability the deployed gunbot is performing, if it is performing one. */
+export function deployedKind(state: DroneState | undefined) {
+  return state?.phase === 'deployed' && state.ability ? abilityKind(state.ability) : undefined
+}
+
+/** The deployed gunbot is part of something else (its ball, the pilot's wheel, the speaker on the shoulder). */
+function partOfForm(state: DroneState) {
+  const kind = deployedKind(state)
+  return kind === 'projectile' && state.form !== undefined || kind === 'roll' || kind === 'shout'
+}
+
+/** Physical: it can be shot, batted and pulled. */
+const physical = (state: DroneState) => droneActive(state) && !partOfForm(state)
+
+/** Big Wheel's tuning while the pilot is rolling. */
+export function rollingWith(entity: Pilot) {
+  const state = droneOf(entity)
+  return deployedKind(state) === 'roll' ? pilotAbilities[state!.ability as 'wheel'] : undefined
+}
+
+/** True while the pilot has let go of its body to fly a Wild Goose. */
+export function pilotingDrone(entity: Pilot) {
+  return deployedKind(droneOf(entity)) === 'guided'
 }
 
 export function dockedMuzzle(entity: Pilot) {
   const m = entity.movement
   return droneMuzzle(m.position, m.height, facingOf(entity.look.aim.yaw))
-}
-
-function ridingBall(state: DroneState) {
-  return state.phase === 'deployed' && state.form !== undefined && state.ability !== undefined
-    && pilotAbilities[state.ability].kind === 'projectile'
 }
 
 /** Installs the drone component on a pilot and its physical drone entity. */
@@ -89,7 +115,7 @@ export function installDrone(world: CombatWorld, pilot: Pilot) {
   addBody(world, id, state.pose, state.motion, {
     mass: droneTuning.mass,
     // Inside its own Dodgeball the drone is the ball, so contacts meet the ball rather than the drone.
-    available: () => droneActive(state) && !ridingBall(state),
+    available: () => physical(state),
     impulse: contributions => {
       state.motion.velocity = plus(state.motion.velocity, scale(sumImpulses(contributions), 1 / droneTuning.mass))
     },
@@ -100,8 +126,8 @@ export function installDrone(world: CombatWorld, pilot: Pilot) {
   world.entities.set(id, health, state.vitals)
   const target: PropTarget = { kind: 'prop', id, world, vitals: state.vitals }
   world.entities.set(id, hurtbox, { target, owner: pilot.id, scoresKill: false,
-    protectedUntil: () => droneActive(state) ? 0 : Infinity,
-    parts: () => droneActive(state) ? [{ shape: droneShape, center: vec() }] : [] })
+    protectedUntil: () => physical(state) ? 0 : Infinity,
+    parts: () => physical(state) ? [{ shape: droneShape, center: vec() }] : [] })
   return state
 }
 
@@ -122,7 +148,7 @@ export function resetDrone(entity: Pilot) {
   const state = droneOf(entity)
   if (!state) return
   clearForm(entity.world, state)
-  Object.assign(state, { phase: 'docked', ability: undefined, destination: undefined, normal: undefined, rebootAt: 0, recallAt: 0 })
+  Object.assign(state, { phase: 'docked', ability: undefined, rebootAt: 0, recallAt: 0, castAt: undefined, struck: undefined })
   resetVitals(state.vitals)
   state.motion.velocity = vec()
   state.pose.position = dockedMuzzle(entity)
@@ -152,13 +178,27 @@ export function ballPlacement(entity: Pilot, aim: Vec3) {
   return undefined
 }
 
-/** E sends the docked gunbot to perform the equipped ability. E again recalls it early. */
+/** Spends a charge. The last one unequips the ability, unless the loadout is endless (practice). */
+function spendCharge(entity: Pilot) {
+  const abilities = entity.abilities
+  abilities.charges--
+  if (abilities.charges > 0) return
+  if (abilities.endless && abilities.equipped) abilities.charges = fullCharges(abilities.equipped)
+  else equipAbility(abilities, undefined)
+}
+
+/**
+ * E spends a charge and sends the docked gunbot to perform the equipped ability. E again recalls it early, bails
+ * out of a Big Wheel, or pops a Wild Goose where it is.
+ */
 export function commandDrone(entity: Pilot, pressed: boolean | undefined) {
   const state = droneOf(entity)
   if (!pressed || !state || entity.role !== 'pilot' || isDead(entity.vitals)) return
   const { tick } = entity.world
-  if (state.phase === 'deploying' || state.phase === 'deployed') {
-    recall(entity, state)
+  if (state.phase === 'deployed') {
+    const kind = deployedKind(state)
+    if (kind === 'guided') pop(entity, state)
+    else if (kind !== 'shout') recall(entity, state)
     return
   }
   const abilities = entity.abilities
@@ -171,82 +211,61 @@ export function commandDrone(entity: Pilot, pressed: boolean | undefined) {
   if (!ability) return reject('No ability')
   abilities.stats.attempts++
   const from = dockedMuzzle(entity)
-  const m = entity.movement
-  const { origin, direction } = aimPose(entity.look.aimRig, m, m.position, entity.look.aim, 0)
-  if (actsOnPilot(ability)) {
-    const plan = planPilotAbility(entity, ability)
-    if (plan.reason) return reject(plan.reason)
-    plan.apply()
-    Object.assign(state, { ability, phase: 'deployed', facing: direction, destination: undefined, normal: undefined,
-      recallAt: tick + ticks(droneTuning.linger) })
-    state.pose.position = from
-    state.motion.velocity = vec()
-  } else {
-    const blocked = activationBlocked(entity, false)
-      ?? (pilotAbilities[ability].kind === 'projectile' && !ballPlacement(entity, direction) ? 'Blocked by cover' : undefined)
-    if (blocked) return reject(blocked)
-    const reach = droneTuning.range + length(minus(origin, from))
-    const hit = stageSurface(entity.world.terrain, origin, direction, reach)
-    let destination = plus(origin, scale(direction, hit?.timeOfImpact ?? reach))
-    if (hit) destination = plus(destination, scale(hit.normal, droneTuning.radius * 1.3))
-    const offset = minus(destination, from)
-    if (length(offset) > droneTuning.range) destination = plus(from, scale(unit(offset), droneTuning.range))
-    Object.assign(state, { ability, phase: 'deploying', destination, normal: hit?.normal, facing: direction })
-    state.pose.position = from
-    state.motion.velocity = scale(unit(minus(destination, from)), droneTuning.travelSpeed)
+  const aim = directionOf(entity.look.aim.yaw, entity.look.aim.pitch)
+  const definition = pilotAbilities[ability]
+  const plan = definition.kind === 'plunge' ? planPilotAbility(entity, 'meteor') : undefined
+  const blocked = plan?.reason ?? activationBlocked(entity, definition.kind === 'roll')
+    ?? (definition.kind === 'projectile' && !ballPlacement(entity, aim) ? 'Blocked by cover' : undefined)
+  if (blocked) return reject(blocked)
+  // A set of shouts grows louder: the charge spent is the shout's place in the set.
+  const loudness = 1 + (fullCharges(ability) - abilities.charges) * (definition.kind === 'shout' ? definition.crescendo : 0)
+  spendCharge(entity)
+  Object.assign(state, { ability, phase: 'deployed', facing: aim, castAt: tick, struck: undefined,
+    recallAt: tick + ticks('duration' in definition ? definition.duration ?? 0 : droneTuning.linger) })
+  state.pose.position = from
+  state.motion.velocity = vec()
+  switch (definition.kind) {
+    case 'plunge': plan!.apply(); break
+    case 'vortex':
+      state.motion.velocity = scale(aim, definition.speed)
+      abilityCue(entity, ability, 'cast', from, { to: plus(from, scale(aim, definition.speed * definition.out * 0.5)), radius: definition.radius })
+      break
+    case 'guided':
+      state.motion.velocity = scale(aim, definition.launchSpeed)
+      abilityCue(entity, ability, 'cast', from, { to: plus(from, aim) })
+      break
+    case 'roll':
+      state.pose.position = chestPoint(entity.movement)
+      abilityCue(entity, ability, 'cast', state.pose.position, { duration: definition.duration })
+      break
+    case 'shout': shout(entity, ability, definition, loudness, aim); break
+    default:
   }
   abilities.rejection = undefined
   abilities.stats.casts[ability] = (abilities.stats.casts[ability] ?? 0) + 1
   emitCombat(entity, { type: 'drone', phase: 'deploy', source: entity.id, point: from, ability })
-  if (pilotAbilities[ability].kind === 'projectile') arrive(entity, state)
+  installForm(entity, state, ability)
 }
 
 function recall(entity: Pilot, state: DroneState) {
   clearForm(entity.world, state)
   state.phase = 'recalling'
-  state.destination = undefined
   emitCombat(entity, { type: 'drone', phase: 'recall', source: entity.id, point: state.pose.position, ability: state.ability })
-}
-
-function arrive(entity: Pilot, state: DroneState) {
-  state.phase = 'deployed'
-  state.motion.velocity = vec()
-  const ability = state.ability!
-  const definition = pilotAbilities[ability]
-  state.recallAt = entity.world.tick + ticks('duration' in definition ? definition.duration ?? 0 : 0)
-  installForm(entity, state, ability)
 }
 
 function installForm(entity: Pilot, state: DroneState, ability: Ability) {
   const { world } = entity
   if (world.prediction) return
   const definition = pilotAbilities[ability]
-  const point = state.pose.position
-  const until = world.tick + formTail
-  const key = 'drone'
-  const flatFacing = length(flat(state.facing)) > cut ? unit(flat(state.facing)) : facingOf(entity.look.aim.yaw)
-  switch (definition.kind) {
-    case 'field':
-      state.form = spawnForceField(world, entity.id, point, until, { radius: definition.radius, strength: definition.strength, cue: ability }, key)
-      abilityCue(entity, ability, 'cast', point, { radius: definition.radius })
-      break
-    case 'pad': {
-      const normal = state.normal && state.normal.y > -0.2 ? state.normal : vec(0, 1, 0)
-      const tangent = reject(flatFacing, normal)
-      const exit = unit(plus(plus(normal, scale(length(tangent) > cut ? unit(tangent) : vec(), 0.48)), vec(0, 0.58)))
-      state.form = spawnRedirectSurface(world, entity.id, point, until, { direction: exit, normal, radius: definition.radius,
-        speed: definition.speed, reuse: ticks(definition.reuse), cue: ability }, key)
-      abilityCue(entity, ability, 'cast', point, { radius: definition.radius })
-      break
-    }
-    case 'projectile': {
-      const placed = ballPlacement(entity, state.facing)
-      if (!placed) break
-      state.form = launchFlight(entity, placed.point, placed.direction, definition, { kind: 'ability', ability: ability as ProjectileAbility })
-      abilityCue(entity, ability, 'cast', placed.point)
-      break
-    }
-    default:
+  if (definition.kind === 'vortex') {
+    const { radius, below, above, swirl, lift, ring, grip } = definition
+    state.form = spawnForceField(world, entity.id, state.pose.position, world.tick + formTail, { radius, strength: 0, cue: ability,
+      vortex: { below, above, swirl, lift, ring, grip, velocity: state.motion.velocity } }, 'drone')
+  } else if (definition.kind === 'projectile') {
+    const placed = ballPlacement(entity, state.facing)
+    if (!placed) return
+    state.form = launchFlight(entity, placed.point, placed.direction, definition, { kind: 'ability', ability: ability as ProjectileAbility })
+    abilityCue(entity, ability, 'cast', placed.point)
   }
 }
 
@@ -267,7 +286,7 @@ function advanceDrone(entity: Pilot, state: DroneState) {
     state.pose.position = dockedMuzzle(entity)
     return
   }
-  if (droneActive(state) && isDead(state.vitals)) {
+  if (physical(state) && isDead(state.vitals)) {
     destroyDrone(entity, state)
     return
   }
@@ -282,31 +301,8 @@ function advanceDrone(entity: Pilot, state: DroneState) {
     takeForce(world, droneId(entity.id))
     return
   }
-  if (state.phase === 'deploying') travel(entity, state)
-  else if (state.phase === 'recalling') returnHome(entity, state)
-  else hover(entity, state)
-}
-
-function travel(entity: Pilot, state: DroneState) {
-  const { world } = entity
-  const destination = state.destination ?? state.pose.position
-  const offset = minus(destination, state.pose.position)
-  const distance = length(offset)
-  const step = droneTuning.travelSpeed * TICK
-  takeForce(world, droneId(entity.id))
-  if (distance <= step) {
-    state.pose.position = destination
-    arrive(entity, state)
-    return
-  }
-  const direction = unit(offset)
-  const hit = sweepStage(world.terrain, state.pose.position, direction, droneShape, step)
-  state.pose.position = plus(state.pose.position, scale(direction, hit ? Math.max(0, hit.time_of_impact - 0.02) : step))
-  state.motion.velocity = scale(direction, droneTuning.travelSpeed)
-  if (hit) {
-    state.normal = hit.normal1
-    arrive(entity, state)
-  }
+  if (state.phase === 'recalling') returnHome(entity, state)
+  else perform(entity, state)
 }
 
 function returnHome(entity: Pilot, state: DroneState) {
@@ -325,32 +321,46 @@ function returnHome(entity: Pilot, state: DroneState) {
   state.pose.position = plus(plus(state.pose.position, scale(unit(offset), step)), scale(state.motion.velocity, TICK))
 }
 
-function hover(entity: Pilot, state: DroneState) {
+/** Runs the deployed gunbot's form for one tick. */
+function perform(entity: Pilot, state: DroneState) {
   const { world } = entity
   const { tick } = world
   const pull = takeForce(world, droneId(entity.id))
   if (pull) state.motion.velocity = plus(state.motion.velocity, pull)
-  const ability = state.ability
-  // Wrong Way and Meteor hold the gunbot at the cast point until the pilot's move ends.
-  if (ability && actsOnPilot(ability) && performingAbility(entity)) state.recallAt = tick + ticks(droneTuning.linger)
-  if (ridingBall(state)) {
-    const pose = world.entities.get(state.form!, transform)
-    if (pose && world.entities.get(state.form!, flight)) state.pose.position = { ...pose.position }
-    else if (!world.prediction) state.form = undefined
-  } else {
-    drift(entity, state)
-    if (!world.prediction) {
-      const form = state.form === undefined ? undefined : world.entities.get(state.form, transform)
-      if (form) {
-        form.position = { ...state.pose.position }
-        const life = world.entities.get(state.form!, lifetime)
-        if (life) life.until = tick + formTail
-      } else state.form = undefined
+  const ability = state.ability!
+  const definition = pilotAbilities[ability]
+  switch (definition.kind) {
+    case 'projectile': {
+      const pose = state.form === undefined ? undefined : world.entities.get(state.form, transform)
+      if (pose && world.entities.get(state.form!, flight)) state.pose.position = { ...pose.position }
+      // A popped ball sends the gunbot home early on the server. Prediction follows the snapshot.
+      else if (!world.prediction) return recall(entity, state)
+      else drift(entity, state)
+      break
     }
+    case 'plunge':
+      // Meteor holds the gunbot at the cast point until the pilot's dive ends.
+      if (performingAbility(entity)) state.recallAt = tick + ticks(droneTuning.linger)
+      drift(entity, state)
+      break
+    case 'roll':
+      state.pose.position = chestPoint(entity.movement)
+      state.motion.velocity = { ...entity.movement.velocity }
+      break
+    case 'shout':
+      state.pose.position = dockedMuzzle(entity)
+      state.motion.velocity = vec()
+      break
+    case 'vortex':
+      if (twist(entity, state, definition)) return
+      break
+    case 'guided':
+      if (fly(entity, state, definition)) return
+      break
   }
-  // A popped ball sends the gunbot home early on the server. Prediction follows the snapshot.
-  const lost = !world.prediction && ability && !actsOnPilot(ability) && state.form === undefined
-  if (tick >= state.recallAt || lost) recall(entity, state)
+  if (tick < state.recallAt) return
+  if (definition.kind === 'guided') pop(entity, state)
+  else recall(entity, state)
 }
 
 function drift(entity: Pilot, state: DroneState) {
@@ -363,26 +373,204 @@ function drift(entity: Pilot, state: DroneState) {
   const hit = sweepStage(world.terrain, state.pose.position, direction, droneShape, travel)
   const reach = hit ? Math.max(0, hit.time_of_impact - 0.02) : travel
   const end = plus(state.pose.position, scale(direction, reach))
-  // A batted drone takes pads like any other body, except the pad it is holding.
+  // A batted drone takes pads like any other body.
   const id = droneId(entity.id)
   const pad = redirectContact(world, id, state.pose.position, end, droneTuning.radius)
-  if (pad && pad.id !== state.form) {
+  if (pad) {
     state.pose.position = plus(state.pose.position, scale(minus(end, state.pose.position), pad.time))
     state.motion.velocity = redirectedVelocity(state.motion.velocity, pad.surface, droneTuning.mass)
     useRedirect(world, id, pad)
-    abilityCue(entity, pad.surface.cue, 'bounce', state.pose.position, { to: plus(state.pose.position, scale(pad.surface.direction, 1.8)) })
+    if (pad.surface.cue) abilityCue(entity, pad.surface.cue, 'bounce', state.pose.position, { to: plus(state.pose.position, scale(pad.surface.direction, 1.8)) })
   } else {
     state.pose.position = end
     if (hit) state.motion.velocity = reject(state.motion.velocity, hit.normal1)
   }
 }
 
+/**
+ * Moves the gunbot along `velocity` for a tick, sliding along terrain. Returns the terrain normal it touched.
+ * A body that leaves the map stops at its edge.
+ */
+function glide(entity: Pilot, state: DroneState) {
+  const { world } = entity
+  const speed = length(state.motion.velocity)
+  if (speed <= cut) return undefined
+  const direction = scale(state.motion.velocity, 1 / speed)
+  const travel = speed * TICK
+  const hit = sweepStage(world.terrain, state.pose.position, direction, droneShape, travel)
+  state.pose.position = plus(state.pose.position, scale(direction, hit ? Math.max(0, hit.time_of_impact - 0.02) : travel))
+  if (!hit) return undefined
+  state.motion.velocity = reject(state.motion.velocity, hit.normal1)
+  return hit.normal1
+}
+
+/**
+ * Twister: out along the throw, slowing to a stop over `out`, then home to the pilot, turning at `homing`. The
+ * funnel (a vortex field, `form`) travels with it, and it carries loose patches it passes. Returns true once it docks.
+ */
+function twist(entity: Pilot, state: DroneState, tuning: VortexTuning) {
+  const { world } = entity
+  const { tick } = world
+  const age = (tick - (state.castAt ?? tick)) * TICK
+  const velocity = state.motion.velocity
+  const speed = length(velocity)
+  const heading = speed > cut ? scale(velocity, 1 / speed) : state.facing
+  const home = chestPoint(entity.movement)
+  if (age < tuning.out) {
+    state.motion.velocity = scale(heading, Math.max(tuning.speed * (1 - age / tuning.out), Math.min(speed, 2)))
+  } else {
+    const offset = minus(home, state.pose.position)
+    const distance = length(offset)
+    if (distance <= Math.max(droneTuning.dockDistance * 1.5, tuning.returnSpeed * TICK)) {
+      dock(entity, state)
+      return true
+    }
+    const toward = scale(offset, 1 / distance)
+    const turned = speed > 1 ? turnToward(heading, toward, tuning.homing * TICK) : toward
+    state.motion.velocity = scale(turned, Math.min(tuning.returnSpeed, Math.max(speed, 3) + tuning.returnSpeed * 2.2 * TICK))
+  }
+  state.facing = unit(state.motion.velocity)
+  glide(entity, state)
+  if (world.prediction) return false
+  const form = state.form === undefined ? undefined : world.entities.get(state.form, transform)
+  if (!form) {
+    recall(entity, state)
+    return true
+  }
+  form.position = { ...state.pose.position }
+  const life = world.entities.get(state.form!, lifetime)
+  if (life) life.until = tick + formTail
+  const vortex = world.entities.get(state.form!, radialForce)?.vortex
+  if (vortex) vortex.velocity = { ...state.motion.velocity }
+  carryLoot(entity, state, tuning)
+  if (tuning.damage > 0 && (tick - (state.castAt ?? tick)) % Math.max(1, ticks(tuning.rehit)) === 0) grind(entity, state, tuning)
+  return false
+}
+
+/** Inside the funnel: the offset from its axis, or nothing outside it. */
+function inFunnel(tuning: Pick<VortexTuning, 'radius' | 'below' | 'above'>, center: Vec3, point: Vec3) {
+  const offset = minus(point, center)
+  if (offset.y < -tuning.below || offset.y > tuning.above || length(flat(offset)) >= tuning.radius) return undefined
+  return offset
+}
+
+/** Loose patches in the funnel swirl up its middle and ride it home; only the thrower can catch them on the way. */
+function carryLoot(entity: Pilot, state: DroneState, tuning: VortexTuning) {
+  const { world } = entity
+  const center = state.pose.position
+  for (const [, bat, pose] of world.entities.query(bladeBat, transform)) {
+    const offset = inFunnel(tuning, center, pose.position)
+    if (!offset) continue
+    const across = flat(offset)
+    const r = length(across)
+    const outward = r > cut ? scale(across, 1 / r) : vec(1, 0, 0)
+    const tangent = vec(-outward.z, 0, outward.x)
+    const climb = Math.max(-1, Math.min(1, (tuning.above * 0.5 - offset.y) / 1.5)) * tuning.lift
+    bat.batted(entity.id, plus(plus(state.motion.velocity, scale(tangent, tuning.swirl * 0.5)),
+      plus(scale(outward, -r * 4), vec(0, climb))))
+  }
+}
+
+/** Everything caught in the funnel takes a little damage on the beat. */
+function grind(entity: Pilot, state: DroneState, tuning: VortexTuning) {
+  for (const target of combatTargets(entity)) {
+    if (isDead(target.vitals) || target.id === droneId(entity.id) || !canAffect(entity, target)) continue
+    const point = areaTargetPoint(target, state.pose.position)
+    if (!inFunnel(tuning, state.pose.position, point)) continue
+    applyDamage(entity.world, { source: entity.id, target: target.id, point, amount: tuning.damage, delivery: 'ability' })
+  }
+}
+
+/**
+ * Wild Goose: forward only, turning toward the camera aim at `turnRate` and speeding up to `topSpeed`. A knock (a
+ * blade, a blast) turns it. It explodes on terrain, near a hostile body, or when its time runs out. Returns true
+ * once it has gone off.
+ */
+function fly(entity: Pilot, state: DroneState, tuning: GuidedTuning) {
+  const { world } = entity
+  const aim = directionOf(entity.look.aim.yaw, entity.look.aim.pitch)
+  const speed = length(state.motion.velocity)
+  const heading = speed > cut ? scale(state.motion.velocity, 1 / speed) : aim
+  const turned = turnToward(heading, aim, tuning.turnRate * TICK)
+  const next = Math.min(tuning.topSpeed, Math.max(speed, tuning.launchSpeed) + tuning.acceleration * TICK)
+  state.motion.velocity = scale(turned, next)
+  state.facing = turned
+  const touched = glide(entity, state)
+  const { position } = state.pose
+  const outside = position.y < fallDeathY || world.map && !world.map.contains(position)
+  if (touched || outside || nearHostile(entity, position, tuning.trigger)) {
+    pop(entity, state)
+    return true
+  }
+  return false
+}
+
+function nearHostile(entity: Pilot, point: Vec3, reach: number) {
+  for (const target of combatTargets(entity)) {
+    if (isDead(target.vitals) || target.id === droneId(entity.id) || !canAffect(entity, target)) continue
+    if (length(minus(areaTargetPoint(target, point), point)) <= reach) return true
+  }
+  return false
+}
+
+/** The Wild Goose goes off where it is. The gunbot, singed, flies home from the blast. */
+function pop(entity: Pilot, state: DroneState) {
+  const { world } = entity
+  const tuning = pilotAbilities[state.ability as 'goose']
+  const point = { ...state.pose.position }
+  abilityCue(entity, state.ability!, 'impact', point, { radius: tuning.blast.radius })
+  if (!world.prediction) detonate(world, entity.id, { kind: 'actor', source: entity.id }, point, tuning.blast)
+  state.motion.velocity = vec()
+  recall(entity, state)
+}
+
+/**
+ * Boombox: a cone of noise along the aim. Bodies in it are launched away, pilots in it are hurt and shaken loose of
+ * patches (the match's launch spill), and loose patches are blown off. `loudness` scales range and push.
+ */
+function shout(entity: Pilot, ability: Ability, tuning: ShoutTuning, loudness: number, aim: Vec3) {
+  const { world } = entity
+  const origin = chestPoint(entity.movement)
+  const range = tuning.range * loudness
+  abilityCue(entity, ability, 'cast', origin, { to: plus(origin, scale(aim, range)), radius: range, duration: loudness })
+  if (world.prediction) return
+  const within = (point: Vec3) => {
+    const offset = minus(point, origin)
+    const distance = length(offset)
+    if (distance > range || distance > cut && Math.acos(Math.max(-1, Math.min(1, dot(offset, aim) / distance))) > tuning.halfAngle) return undefined
+    return { offset, distance }
+  }
+  const push = (distance: number) => tuning.impulse * loudness * (1 - (1 - tuning.edge) * distance / range)
+  const along = (offset: Vec3) => unit(plus(unit(plus(scale(aim, 2), unit(offset))), vec(0, tuning.lift)))
+  const own = droneId(entity.id)
+  spatialImpulse(world, entity.id, origin, (point, _offset, id) => {
+    const contact = id === own ? undefined : within(point)
+    return contact && scale(along(contact.offset), push(contact.distance))
+  })
+  for (const target of combatTargets(entity)) {
+    if (isDead(target.vitals) || target.id === own || !canAffect(entity, target)) continue
+    const point = areaTargetPoint(target, origin)
+    const contact = within(point)
+    if (!contact || !hasClearPath(world.terrain, origin, point)) continue
+    applyDamage(world, { source: entity.id, target: target.id, point, direction: along(contact.offset),
+      amount: tuning.damage * loudness, delivery: 'ability' })
+    if (world.entities.get(target.id, operatorMotor)) world.policy.knocked?.(entity.id, target.id, 'launch', along(contact.offset))
+  }
+  for (const [, bat, pose] of world.entities.query(bladeBat, transform)) {
+    const contact = within(pose.position)
+    if (contact && hasClearPath(world.terrain, origin, pose.position)) {
+      bat.batted(entity.id, scale(along(contact.offset), tuning.scatter * loudness))
+    }
+  }
+}
+
 function dock(entity: Pilot, state: DroneState) {
+  clearForm(entity.world, state)
   state.phase = 'docked'
   state.motion.velocity = vec()
   state.pose.position = dockedMuzzle(entity)
   emitCombat(entity, { type: 'drone', phase: 'dock', source: entity.id, point: state.pose.position, ability: state.ability })
-  state.ability = undefined
+  state.ability = state.castAt = state.struck = undefined
 }
 
 function destroyDrone(entity: Pilot, state: DroneState) {
@@ -390,7 +578,7 @@ function destroyDrone(entity: Pilot, state: DroneState) {
   const at = { ...state.pose.position }
   const ability = state.ability
   clearForm(world, state)
-  Object.assign(state, { phase: 'rebooting', ability: undefined, destination: undefined, normal: undefined,
+  Object.assign(state, { phase: 'rebooting', ability: undefined, castAt: undefined, struck: undefined,
     rebootAt: world.tick + ticks(droneTuning.reboot) })
   state.motion.velocity = vec()
   emitCombat(entity, { type: 'drone', phase: 'destroyed', source: entity.id, point: at, ability })
@@ -406,6 +594,7 @@ export function restoreDrone(entity: Pilot, snapshot: DroneState | undefined) {
   if (!state) return
   const copy = structuredClone(snapshot ?? freshDrone(dockedMuzzle(entity)))
   const { pose, motion, vitals } = state
+  for (const key of ['ability', 'castAt', 'form', 'struck'] as const) delete state[key]
   Object.assign(state, copy, { pose, motion, vitals })
   state.pose.position = copy.pose.position
   state.motion.velocity = copy.motion.velocity

@@ -18,7 +18,9 @@ export const ffaRules = {
   /** Each capsule patch may be a red down-patch instead. */
   supplyDownChance: 0.2,
   /** Each capsule also rolls one piece of equipment (weapon or ability) and its survivability drops. */
-  supplyEquipmentChance: 0.75, supplyAbilityShare: 0.4,
+  supplyEquipmentChance: 0.8, supplyAbilityShare: 0.55,
+  /** Abilities standing at supply sites when the round starts (docs/city-trial-spec.md §5). */
+  startingAbilities: 3,
   supplyHealChance: 0.4, supplyHeal: 40,
   supplyArmorChance: 0.35, supplyAmmoChance: 0.5,
   /**

@@ -6,7 +6,7 @@ import { vec } from '../../packages/shared/movement/math'
 const apron = [vec(-5.8, 0.018, 21), vec(-3.5, 0.018, 22.5), vec(-1.7, 0.018, 24),
   vec(0.9, 0.018, 22.4), vec(2.9, 0.018, 23.6), vec(5.1, 0.018, 22.5), vec(7.1, 0.018, 21)]
 const base: CaptureSetup = { seed: 147, bots: 0, spawn: sluiceRangeSpawn, yaw: 0,
-  loadout: { ability: 'gravity' } }
+  loadout: { ability: 'twister' } }
 const battle = { ...base, bots: sluiceSeats.length - 1, spawn: vec(0, 0.018, 29), seats: apron }
 const fixtureAt = 36
 const castFrames = new Set([8, 25])

@@ -10,7 +10,8 @@ import { addAmmo, addWeapon, freshArsenal, unlimitedReserve, freshSlot, type Wea
 import { droneOf } from '../combat/drone'
 import { barrage } from '../combat/orbital'
 import { fieldWeapons, pilotWeapons, weaponSlots } from '../../content/weapons/pilot'
-import { abilityIds } from '../../content/abilities/pilot'
+import { abilityIds, fullCharges, type Ability } from '../../content/abilities/pilot'
+import { equipAbility } from '../combat/abilities'
 import { rigIds } from '../../content/rigs/pilot'
 import { equipRig } from '../combat/rig'
 import { patchCap, patchIds, patchSpill, spillable, type Patch } from '../../content/patches/pilot'
@@ -205,8 +206,8 @@ export function died(match: Match, id: string, damage: Damage) {
   }
   victim.weaponControl.arsenal = freshArsenal()
   const ability = victim.abilities.equipped
-  if (ability) scatter(match, victim, at, { kind: 'ability', ability })
-  victim.abilities.equipped = undefined
+  if (ability && victim.abilities.charges > 0) scatter(match, victim, at, { kind: 'ability', ability, charges: victim.abilities.charges })
+  equipAbility(victim.abilities, undefined)
   const rig = victim.rig.id
   if (rig) scatter(match, victim, at, { kind: 'rig', rig })
   equipRig(victim, undefined)
@@ -258,6 +259,26 @@ function batPatch(match: Match, entity: string, pickup: FieldLoot) {
     } })
 }
 
+const freshAbility = (ability: Ability): LootContents => ({ kind: 'ability', ability, charges: fullCharges(ability) })
+
+/**
+ * Abilities also stand at points of interest: when the round starts, `startingAbilities` different abilities wait at
+ * supply sites between the rigs' (docs/city-trial-spec.md §5; where they live is still open).
+ */
+export function placeStartingAbilities(match: Match) {
+  const arena = operators(match)[0]
+  const { supplies } = match.map
+  const count = Math.min(match.rules.startingAbilities, abilityIds.length)
+  if (!arena || !supplies.length || count <= 0) return
+  const pool = [...abilityIds]
+  for (let index = 0; index < count; index++) {
+    const ability = pool.splice(Math.floor(match.random() * pool.length), 1)[0]
+    const site = supplies[Math.floor((index + 0.5) * supplies.length / count) % supplies.length]
+    const position = groundPosition(arena.world.terrain, site, 1)
+    if (position) spawnPickup(match, plus(position, vec(1.6, 0, 1.6)), freshAbility(ability))
+  }
+}
+
 /** One of each rig at the map's supply sites, spread around the list, when the round starts. */
 export function placeStartingRigs(match: Match) {
   const arena = operators(match)[0]
@@ -293,7 +314,7 @@ const pick = <T>(match: Match, items: readonly T[]) => items[Math.floor(match.ra
 
 /** A field weapon with a full load, or an ability. */
 function drawEquipment(match: Match): LootContents {
-  if (match.random() < match.rules.supplyAbilityShare) return { kind: 'ability', ability: pick(match, abilityIds) }
+  if (match.random() < match.rules.supplyAbilityShare) return freshAbility(pick(match, abilityIds))
   const weapon = pick(match, fieldWeapons)
   const stats = pilotWeapons[weapon]
   return { kind: 'weapon', weapon, ammo: stats.magazine, reserve: stats.reserve * stats.magazine }
@@ -345,10 +366,18 @@ function grant(match: Match, arena: Operator, pickup: FieldLoot) {
       addWeapon(arsenal, freshSlot(pickup.weapon, pickup.ammo, pickup.reserve))
       return true
     case 'ability': {
-      if (droneOf(arena)?.phase !== 'docked' || arena.abilities.equipped === pickup.ability) return false
-      const previous = arena.abilities.equipped
-      arena.abilities.equipped = pickup.ability
-      if (previous) spawnPickup(match, pickup.position, { kind: 'ability', ability: previous }, arena.id)
+      // The same ability tops its charges up; another one swaps in while the gunbot is home, dropping the old one.
+      const { abilities } = arena
+      if (abilities.equipped === pickup.ability) {
+        if (abilities.charges >= fullCharges(pickup.ability)) return false
+        abilities.charges = Math.min(fullCharges(pickup.ability), abilities.charges + pickup.charges)
+        return true
+      }
+      if (droneOf(arena)?.phase !== 'docked') return false
+      const previous = abilities.equipped
+      const left = abilities.charges
+      equipAbility(abilities, pickup.ability, pickup.charges)
+      if (previous && left > 0) spawnPickup(match, pickup.position, { kind: 'ability', ability: previous, charges: left }, arena.id)
       return true
     }
     case 'rig': {

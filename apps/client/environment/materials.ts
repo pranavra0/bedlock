@@ -338,7 +338,7 @@ export class CelMaterial extends MeshToonMaterial {
         vec3 worldNormal = normalize(toWorld * normal);
         vec3 blast = explosionLight(world, worldNormal, diffuseColor.rgb);
         ${actor ? /* glsl */ `
-          vec3 outgoingLight = mix(shadeActor(diffuseColor.rgb, worldNormal, -ray) + totalEmissiveRadiance + blast,
+          vec3 outgoingLight = mix(${this.finish === 'cloth' ? 'shadeCloth' : 'shadeActor'}(diffuseColor.rgb, worldNormal, -ray) + totalEmissiveRadiance + blast,
             horizonColor(ray), 0.16 * veil(cameraPosition, world, distanceToEye));
           outgoingLight = mix(outgoingLight, vec3(1.0), uDamageFlash);
         ` : /* glsl */ `
@@ -349,6 +349,7 @@ export class CelMaterial extends MeshToonMaterial {
   }
 
   override customProgramCacheKey(): string {
+    if (this.finish === 'cloth') return 'cel-cloth'
     return typeof this.finish !== 'number' ? 'cel-actor' : 'cel-world'
   }
 

@@ -287,7 +287,7 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
     useRedirect(world, id, redirect)
       motionState.velocity = redirectedVelocity(motionState.velocity, surface, entities.get(id, body)?.mass ?? 1)
     state.direction = unit(motionState.velocity)
-    if (actor && !remote) abilityCue(actor, surface.cue, 'bounce', redirect.point,
+    if (actor && !remote && surface.cue) abilityCue(actor, surface.cue, 'bounce', redirect.point,
       { to: plus(redirect.point, scale(surface.direction, 1.8)) })
     return true
   }

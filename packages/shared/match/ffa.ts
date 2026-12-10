@@ -27,7 +27,8 @@ export interface BotReport {
 /** A dropped weapon keeps the rounds it had. */
 export type LootContents =
   | { kind: 'weapon'; weapon: PilotWeapon; ammo: number; reserve: number }
-  | { kind: 'ability'; ability: Ability }
+  /** An ability with the uses it has left. */
+  | { kind: 'ability'; ability: Ability; charges: number }
   | { kind: 'rig'; rig: Rig }
   /** A red `down` patch takes one away. */
   | { kind: 'patch'; patch: Patch; down?: true }

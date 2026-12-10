@@ -301,7 +301,7 @@ try {
   await page.locator('#menu-back').click()
   await page.locator('#play').click()
   await locked(page)
-  await waitText(page, '#drone-ability', pilotAbilities.gravity.name)
+  await waitText(page, '#drone-ability', pilotAbilities.twister.name)
   await waitText(page, '#pilot-weapon', pilotWeapons.shotgun.name)
   await page.keyboard.press('e')
   await waitText(page, '#drone-action', 'Recall')

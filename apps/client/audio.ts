@@ -117,17 +117,23 @@ const titanTones: Record<string, readonly Tone[]> = {
 
 /** Casts are air and weight, not beeps: a shaped noise gesture over a low body. */
 const abilityVoices: Record<Ability, { sweep: Sweep; tones: readonly Tone[] }> = {
-  gravity: {
-    sweep: { from: 2400, to: 180, length: 0.65, q: 0.7, volume: 0.34, attack: 0.28, kind: 'lowpass' },
-    tones: [['sine', 70, 44, 0.75], ['triangle', 140, 88, 0.55]],
+  twister: {
+    sweep: { from: 600, to: 2600, length: 0.7, q: 2.2, volume: 0.34, attack: 0.1, kind: 'bandpass' },
+    tones: [['triangle', 220, 440, 0.5, 0, 9], ['sine', 110, 160, 0.6]],
   },
-  rift: {
-    sweep: { from: 300, to: 3200, length: 0.3, q: 1.2, volume: 0.32, attack: 0.02 },
-    tones: [['sine', 110, 220, 0.26], ['triangle', 165, 110, 0.3, 0.12]],
+  wheel: {
+    sweep: { from: 200, to: 900, length: 0.4, q: 1.4, volume: 0.3, attack: 0.02 },
+    tones: [['sawtooth', 70, 180, 0.45, 0, 16], ['square', 140, 260, 0.3, 0.12]],
   },
-  bouncePad: {
-    sweep: { from: 250, to: 1400, length: 0.18, q: 1, volume: 0.28, attack: 0.005 },
-    tones: [['sine', 70, 150, 0.22]],
+  goose: {
+    sweep: { from: 900, to: 1800, length: 0.18, q: 3, volume: 0.22, attack: 0.005, kind: 'bandpass' },
+    // A honk, twice.
+    tones: [['square', 392, 349, 0.16, 0, 6], ['sawtooth', 196, 175, 0.16], ['square', 392, 330, 0.22, 0.2, 6], ['sawtooth', 196, 165, 0.22, 0.2]],
+  },
+  boombox: {
+    sweep: { from: 3000, to: 300, length: 0.4, q: 0.8, volume: 0.38, attack: 0.004, kind: 'lowpass' },
+    // A brassy blare: a major chord with a little growl.
+    tones: [['square', 262, 247, 0.4, 0, 8], ['square', 330, 311, 0.4, 0, 8], ['sawtooth', 392, 370, 0.4, 0, 8], ['sine', 131, 110, 0.45]],
   },
   meteor: {
     sweep: { from: 4000, to: 260, length: 0.8, q: 0.6, volume: 0.36, attack: 0.14, kind: 'lowpass' },
@@ -430,10 +436,11 @@ export class GameAudio {
       return
     }
     if (cue === 'impact') {
-      const placement = this.place(point, listener, facing, ability === 'meteor' ? 120 : 60, 0.1)
+      const heavy = ability === 'meteor' || ability === 'goose'
+      const placement = this.place(point, listener, facing, heavy ? 120 : 60, 0.1)
       if (!placement) return
-      this.layer('thump', placement, ability === 'meteor' ? 0.55 : 0.2, ability === 'meteor' ? 0.6 : 0.9)
-      if (ability === 'meteor') this.layer('report', placement, 0.35, 0.8)
+      this.layer('thump', placement, heavy ? 0.55 : 0.35, heavy ? 0.6 : 0.8)
+      if (heavy) this.layer('report', placement, 0.35, 0.8)
       return
     }
     const voice = abilityVoices[ability]

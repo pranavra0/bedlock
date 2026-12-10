@@ -11,7 +11,7 @@ it('holds detached render state in row order and steps across deflection discont
     { id: 'field', ownership: owner, transform: { position: vec(1) }, lifetime: { until: 100 },
       radialForce: { radius: 5, strength: 2 } },
     { id: 'pad', ownership: owner, transform: { position: vec(2) }, lifetime: { until: 100 },
-      redirectSurface: { direction: vec(0, 1), normal: vec(0, 1), radius: 2, speed: 5, reuse: 2, cue: 'bouncePad' } },
+      redirectSurface: { direction: vec(0, 1), normal: vec(0, 1), radius: 2, speed: 5, reuse: 2 } },
     ...['reflected', 'moving'].map((id): EntitySnapshot => ({
       id, ownership: owner, transform: { position: vec(0, 2) }, motion: { velocity: vec(10) },
       flight: { style: { kind: 'launcher' }, distance: 0, direction: vec(1) },

@@ -116,7 +116,7 @@ function lootTag(pickup: Loot) {
   if (pickup.kind === 'weapon') return pickupTag(pilotWeapons[pickup.weapon].name, 0x231d3d, '')
   if (pickup.kind === 'ability') {
     const { name, color, symbol } = pilotAbilities[pickup.ability]
-    return pickupTag(name, color, symbol)
+    return pickupTag(name + ' ' + '•'.repeat(pickup.charges), color, symbol)
   }
   if (pickup.kind === 'rig') {
     const { name, color, symbol } = pilotRigs[pickup.rig]

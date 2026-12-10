@@ -104,7 +104,7 @@ it('gives every rig Stride on the ground, capped by the rig, and restores it fro
 it('fires faster and loads bigger magazines with Drone patches', () => {
   const shots = (drone: number) => {
     const { world, pilot } = grounded()
-    setPracticeLoadout(pilot, { weapon: 'smg', ability: 'gravity' })
+    setPracticeLoadout(pilot, { weapon: 'smg', ability: 'twister' })
     setPatchCounts(pilot, { drone })
     applyRoleProfile(pilot)
     const slot = pilot.weaponControl.arsenal.slots[pilot.weaponControl.arsenal.selected]

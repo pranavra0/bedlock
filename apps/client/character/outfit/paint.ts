@@ -25,9 +25,9 @@ export interface GarmentPaint {
 
 /**
  * A garment shell's material. The `garment` attribute carries the signed
- * distance to the garment's edge (x) and the bind-space height (y): the shader
- * discards outside the edge, paints a trim band along it, stripes by height and
- * paints soles below a line.
+ * distance to the garment's edge (x), the bind-space height (y), and the
+ * distance to a fabric join (z). A join can get a contact shadow without
+ * changing the cut or the dyed trim.
  */
 export class GarmentMaterial extends CelMaterial {
   readonly trim = { value: new Color() }
@@ -52,13 +52,14 @@ export class GarmentMaterial extends CelMaterial {
     shader.uniforms.uTrim = this.trim
     shader.uniforms.uStripe = this.stripe
     shader.uniforms.uBands = this.bands
-    shader.vertexShader = 'attribute vec2 garment;\nvarying vec2 vGarment;\n' + shader.vertexShader
+    shader.vertexShader = 'attribute vec3 garment;\nvarying vec3 vGarment;\n' + shader.vertexShader
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGarment = garment;')
-    shader.fragmentShader = 'uniform vec3 uTrim, uStripe;\nuniform vec4 uBands;\nvarying vec2 vGarment;\n' + shader.fragmentShader
+    shader.fragmentShader = 'uniform vec3 uTrim, uStripe;\nuniform vec4 uBands;\nvarying vec3 vGarment;\n' + shader.fragmentShader
       .replace('#include <color_fragment>', /* glsl */ `
         #include <color_fragment>
         float edgeAA = max(0.0001, fwidth(vGarment.x) * 0.6);
         float heightAA = max(0.0001, fwidth(vGarment.y) * 0.6);
+        float joinAA = max(0.0001, fwidth(vGarment.z) * 0.6);
         if (vGarment.x < 0.0) discard;
         if (uBands.y > 0.0) {
           float stripeDist = abs(fract(vGarment.y * uBands.y) - 0.5);
@@ -69,6 +70,10 @@ export class GarmentMaterial extends CelMaterial {
         float trim = uBands.x > 0.0 ? 1.0 - smoothstep(uBands.x - edgeAA, uBands.x + edgeAA, vGarment.x) : 0.0;
         float tread = 1.0 - smoothstep(uBands.w - heightAA, uBands.w + heightAA, vGarment.y);
         diffuseColor.rgb = mix(diffuseColor.rgb, uTrim, max(trim, tread));
+        float join = 1.0 - smoothstep(0.002 - joinAA, 0.014 + joinAA, vGarment.z);
+        float soleJoin = 1.0 - smoothstep(0.001 - heightAA, 0.008 + heightAA, abs(vGarment.y - uBands.w));
+        float contact = max(0.46 * max(join, soleJoin), gl_FrontFacing ? 0.0 : 0.30);
+        diffuseColor.rgb *= 1.0 - contact;
       `)
   }
 
@@ -85,9 +90,9 @@ export class GarmentMaterial extends CelMaterial {
 }
 
 /** Adds the pilot's ink line to a generated mesh, skinned or rigid. */
-export function inked<T extends Mesh>(mesh: T, clip = false) {
+export function inked<T extends Mesh>(mesh: T, clip = false, cloth = clip) {
   const fill = (mesh.material as CelMaterial).color
-  const { material, range } = outfitOutline(fill, clip)
+  const { material, range } = outfitOutline(fill, clip, cloth)
   const outline = (mesh as unknown as SkinnedMesh).isSkinnedMesh
     ? new SkinnedMesh(mesh.geometry, material)
     : new Mesh(mesh.geometry, material)

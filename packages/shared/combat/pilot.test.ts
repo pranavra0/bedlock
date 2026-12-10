@@ -187,12 +187,12 @@ it('keeps fire cadence during a grounded slide without spending rounds', () => {
 
 it('cannot shoot or reload while the gunbot is away, and shoots again once it docks', () => {
   const { arena, events, step } = pilot(vec(40, 0, -8))
-  setPracticeLoadout(arena, { ability: 'gravity' })
+  setPracticeLoadout(arena, { ability: 'twister' })
   const drone = droneOf(arena)!
   step({ deployPressed: true })
-  expect(drone.phase).toBe('deploying')
+  expect(drone.phase).toBe('deployed')
   expect(canShoot(arena)).toBe(false)
-  step({ fire: true }, 60)
+  step({ fire: true }, 30)
   expect(drone.phase).toBe('deployed')
   expect(events().filter(event => event.type === 'shot')).toHaveLength(0)
   activeSlot(arena.weaponControl.arsenal)!.ammo = 3
@@ -210,7 +210,7 @@ it('cannot shoot or reload while the gunbot is away, and shoots again once it do
 
 it('replays a deploy and recall identically from a snapshot', () => {
   const { arena, step } = pilot(vec(40, 0, -8))
-  setPracticeLoadout(arena, { ability: 'gravity' })
+  setPracticeLoadout(arena, { ability: 'wheel' })
   step({ deployPressed: true })
   step({}, 5)
   const before = JSON.parse(JSON.stringify(snapshotPilot(arena)))
