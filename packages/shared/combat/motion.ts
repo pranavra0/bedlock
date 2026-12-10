@@ -32,6 +32,7 @@ import { strikeLunge } from './sweeping-strike'
 import { airTurnScale, chargeMotion, holdHoverSpeed, spendStored } from './air-duel'
 import { impulseBody, redirectContact, redirectedVelocity, takeForce, useRedirect } from './spatial'
 import { pilotingDrone, rollingWith } from './drone'
+import { catchRail, settleTraversal, stepRail, touchGadgets, type TraversalCue } from '../movement/traversal'
 
 export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean }) {
   const { world, id } = entity
@@ -107,10 +108,31 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const rig = entity.role === 'pilot' ? rigTuning(entity) : undefined
   const rope = downed ? undefined : tetherRope(entity)
   if (sword) holdHoverSpeed(entity, rig?.hoverHold, step)
-  const fallSpeed = stepMovement(m, step, lunge, steering * (policy?.thrust ?? 1), steering, impulse,
+  // Map infrastructure: a rail replaces the motor step while it's ridden. A dash, hit, line, wheel or plunge lets go.
+  const network = world.map?.traversal
+  const cues: TraversalCue[] = []
+  const rail = network ? stepRail(m, network, step, {
+    release: Boolean(impulse || requests?.burst || rope || wheel || downed || m.rocket.plunge > 0 || m.mantle),
+    jetsBlocked: policy?.jetsCut }, cues) : 'off'
+  const fallSpeed = rail === 'riding' ? undefined : stepMovement(m, rail === 'hopped' ? { ...step, jump: false } : step, lunge,
+    steering * (policy?.thrust ?? 1), steering, impulse,
     { acceleration: activeModifiers(entity)?.acceleration, lateral: policy?.lateral, boostBlocked: policy?.jetsCut,
-      gravityScale, turnScale: sword ? airTurnScale(entity) : undefined, glide: gravityScale === 1 ? rig?.glide : undefined,
+      gravityScale, turnScale: sword ? airTurnScale(entity) : undefined,
+      glide: gravityScale === 1 && m.traversal.carry <= 0 ? rig?.glide : undefined,
       rope, skate: rig?.skate, roll: wheel?.roll, ...requests })
+  if (network) {
+    if (rail === 'off' && !rope && !wheel) catchRail(m, network, cues)
+    touchGadgets(m, network, before, cues)
+    for (const { kind, point } of cues) {
+      if (kind === 'launch' || kind === 'cannon') {
+        cancelPlunge(m)
+        cancelActionMotion(entity)
+        m.rocket.recovery = 0
+      }
+      emitCombat(entity, { type: 'traverse', kind, point })
+    }
+  }
+  settleTraversal(m)
   if (sword) settleAirReactions(entity)
   if (grounded && !m.grounded && m.mode === 'Jump' && entity.role === 'mech') {
     emitCombat(entity, { type: 'action', action: 'leap', phase: 'active', point: m.position, actionId: combat.actionSequence || world.tick })

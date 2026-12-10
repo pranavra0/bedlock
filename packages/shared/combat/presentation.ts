@@ -143,7 +143,8 @@ export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'a
     ...(arena.role === 'mech' && { standingHeight: arena.movement.tuning.standingHeight, titan }),
     id: arena.id, position: arena.movement.position, velocity: arena.movement.velocity,
     height: arena.movement.height, grounded: arena.movement.grounded,
-    ...(arena.movement.sliding && { sliding: true }),
+    // A rail rider takes the slide pose.
+    ...((arena.movement.sliding || arena.movement.traversal.ride) && { sliding: true }),
     ...wallView(arena),
     aim: arena.look.aim, meleeWindup, ...(lunge && { lunge }),
     ...(arena.role === 'pilot' && arena.rig.id && { rig: arena.rig.id }),

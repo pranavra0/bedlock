@@ -173,14 +173,16 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     if (externalImpulse) impulseMovement(motor, externalImpulse)
     if (!motor.grounded) motor.velocity = plus(motor.velocity, vec(0, -motor.tuning.gravity * gravityScale * TICK))
     if (options?.rope) reelIn(motor, options.rope)
-    capSpeed(motor, tuning.maxSpeed)
+    // Rails, rings and cannons may leave the pilot faster than its jets go; that excess drains over time.
+    const topSpeed = Math.max(tuning.maxSpeed, motor.traversal.overspeed)
+    capSpeed(motor, topSpeed)
     const travel = scale(motor.velocity, TICK)
     const downSpeed = -motor.velocity.y
     const moving = motor.velocity
     slideAgainstTerrain(motor, lunge ? plus(travel, lunge) : travel, motor.grounded, motor.grounded || motor.velocity.y <= 0)
     if (roll) bounceOffWalls(motor, moving, roll)
     if (motor.grounded) landingSpeed = downSpeed
-    capSpeed(motor, tuning.maxSpeed)
+    capSpeed(motor, topSpeed)
   }
   motor.sliding = canSlide && !rocket.boosting && shouldSlide(motor)
   if (!motor.grounded && motor.coyoteTime > 0 && motor.velocity.y > 0 && rocket.boosting) motor.airMode = 'Launch'
@@ -385,7 +387,7 @@ function accelerateInAir(motor: MovementMotor, wish: Vec3, acceleration = 1) {
   const horizontal = flat(motor.velocity)
   const added = Math.min(t.airAcceleration * acceleration * TICK, Math.max(0, t.airSpeed - dot(horizontal, wish)))
   const next = plus(horizontal, scale(wish, added))
-  const limit = Math.max(t.airSpeed, Math.min(t.airMomentumLimit, length(horizontal)))
+  const limit = Math.max(t.airSpeed, Math.min(Math.max(t.airMomentumLimit, motor.traversal.overspeed), length(horizontal)))
   const speed = length(next)
   motor.velocity = { ...scale(next, speed > limit ? limit / speed : 1), y: motor.velocity.y }
 }

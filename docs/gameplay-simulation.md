@@ -120,6 +120,15 @@ A rig is a flight capability installed on the pilot (docs/city-trial-spec.md, C2
 
 In a match, one of each rig stands at the map's supply sites when the round starts (`placeStartingRigs`), and each capsule rolls `supplyRigChance` for one. Rig pickups last `rigLifetime`. Collecting a rig drops the carried one (held from its owner like a weapon swap), and death drops it. Bots value a rig only while they have none. Practice has a rig picker, and each map's `practice.rigs` stands every rig where it has something to fly at (`placeRigStands`). A stand never runs out: a pilot within `rigStandRadius` of one for another rig takes it (`touchRigStands`).
 
+## Traversal infrastructure
+
+An `ArenaMap` may carry a `traversal` network (`packages/content/traversal/network.ts`): grind rails, boost pads, launch pads, boost rings, cannons and air streams (updrafts and wind tunnels). It is plain map data, like the solids, so the server, prediction and bots all read the same thing. Rails are dense polylines from `railPath` (Catmull-Rom, arithmetic only), with distances and bounds precomputed by `railLine`. The motor's state for all of it is `MovementState.traversal` (`packages/shared/movement/traversal.ts`), so snapshots and replay carry it.
+
+- **Rails are a motor state.** `movePilot` calls `stepRail` before the motor. While a pilot rides, it replaces `stepMovement`: slope adds or takes speed, the rail pulls toward its kind's `cruise`, jets push toward `top` at the jets' fuel rate, and S brakes and turns the rider around at a standstill. The rider counts as grounded (grounded heavies and dashes, ground refuelling, no air reactions) and takes the slide pose. Jump hops off with the rail's speed plus a hop and sideways WASD. A dash, a field or impulse, a Tether line, a Big Wheel, a plunge or a knockdown lets go. Any velocity change between ticks larger than `traversalRules.rail.knock` also knocks the rider off. An open rail's end throws the rider on at rail speed. After the motor step, `catchRail` catches the nearest rail within `catchRadius` of the feet when the feet are at or above it and not climbing away. The rail just left can't catch for `recatch`.
+- **Gadgets** fire in `touchGadgets` after movement. Pads and cannons fire once per visit (`inside` remembers last tick's). A boost pad raises the speed along its direction to at least `speed`. A launch pad sets the velocity. A cannon sets a ballistic velocity that lands on its target after `flight` seconds (`cannonVelocity`, with the motor's gravity). A ring fires on a swept crossing of its plane along its axis, raising the speed along the axis and damping the rest. A stream eases the velocity along its axis toward `speed`. A ring or boost pad met on a rail speeds the ride, and a launch or cannon takes the rider off it.
+- **Overspeed.** Infrastructure can push a pilot past its jets' `maxSpeed`. `traversal.overspeed` raises the motor's speed cap and the air steering's momentum limit to the speed the pilot was given, then drains by `overspeed.decay` per second and never exceeds the current speed. `carry` holds a Kite glide off until a launch's apex or a cannon's landing, so throws land where they're aimed.
+- Every catch, hop, leave and firing emits a `traverse` event for audio.
+
 ## Impulses, launch and recovery
 
 Instantaneous impulses carry a vector, a physical strength flag and either an actor source or an environmental cause. Each flush delivers contributions in submission order and visits bodies in entity ID order. Free bodies add the summed vector divided by mass. Continuous forces, redirects, damage and structural stress each use their separate paths.
@@ -184,7 +193,7 @@ Bots (`packages/shared/match/bot.ts`) value loot by kind, pick a slot by range a
 
 An `ArenaMap` in `packages/content/maps/` bundles everything a match reads about its arena: the stage solids and their template, bounds and `contains`, seats, mech and assault spawns, supply sites, the bot patrol, practice starts and targets, optional failures and salvage, and `routes(world)`. `createCombatWorld(map)` keeps it as `world.map`, and match, bot, loot, fracture and salvage code read it there. `routes` must return the same array while the topology holds, because bots replan when its identity changes. Sluice chooses among route variants by fracture and salvage state. Dunes has one graph.
 
-`arenaMaps` lists the maps and `defaultMapId` names the default, which is Dunes. A room takes `{ map }` as a create option and the matchmaker filters on it. The server tells each client its map before the first snapshot, and a client on the wrong map reloads onto the right one. Locally, `?map=sluice` picks Sluice. `createMatch` defaults to Sluice, so the parity trace and the fracture tests keep their arena.
+`arenaMaps` lists the maps and `defaultMapId` names the default, which is Dunes. The Movement Lab (`lab.ts`, `?map=lab`) is a 640-unit test ground for traversal infrastructure, with timed courses drawn by the client's `LabTimer`. A room takes `{ map }` as a create option and the matchmaker filters on it. The server tells each client its map before the first snapshot, and a client on the wrong map reloads onto the right one. Locally, `?map=sluice` picks Sluice. `createMatch` defaults to Sluice, so the parity trace and the fracture tests keep their arena.
 
 Three solids join boxes, hulls and roads:
 
@@ -226,6 +235,7 @@ For a new mechanic, add the smallest component that describes its data, install 
 - `abilities.test.ts` covers each ability (including charges and the Boombox crescendo), the blade, dash and recovery.
 - `pilot.test.ts` covers magazines, reloads, slots, slide fire and the gunbot fire lock.
 - `movement/terrain.test.ts` and `movement/sweep.test.ts` cover walking, sliding and riding on heightfields and sweeps.
+- `movement/traversal.test.ts` catches, rides, replays and hops off the lab's express loop, and steps on a launch pad.
 - `rig.test.ts` hooks an unfamiliar body with the Tether and replays the line from a snapshot.
 - `ground.test.ts` checks the Keel skate against a standard run, the cheaper ground dash, Lift, Thrust and Turn read through the skate, Stride capped by the rig and restored from a snapshot, and Drone's fire rate and magazine.
 - `patches.test.ts` checks that Edge lands a heavy that misses without it, that a heavy reports its launch and that Weight changes how hard it hits and how far it throws, that Lift follows the rig's mechanic and its cap, and that the patched profile survives a snapshot restore over a rig.
@@ -234,6 +244,10 @@ For a new mechanic, add the smallest component that describes its data, install 
 `apps/server/parity.test.ts` hashes the shared tick state and ordered events in the practice yard and through a seeded FFA into Titan selection. The FFA trace runs on Sluice.
 
 `packages/content/maps/` tests cover each map's seats, Dunes' recipe reproducibility, slopes, pads and Titan clearance, and the navigation graph. `terrain-navigation.test.ts` also runs a seeded bot match on Dunes.
+
+### Traversal trace comparison
+
+The traversal pass changed every checkpoint in both traces only by the new `traversal` key in the movement state. With that key left out of the hash, both traces matched the previous checkpoints exactly. Neither the yard nor Sluice has a network, so nothing else moves.
 
 ### Titan rework trace comparison
 

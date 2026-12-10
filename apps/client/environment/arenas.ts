@@ -1,6 +1,7 @@
 import type { Scene } from 'three'
 import type { MapId } from '../../../packages/content/maps'
 import { dunesStage } from './dunes'
+import { labStage } from './lab'
 import { addSluiceModules, sluiceStage } from './sluice'
 import type { StageBuild } from './stage'
 
@@ -16,4 +17,5 @@ export interface ArenaScene {
 export const arenaScenes: Record<MapId, ArenaScene> = {
   sluice: { stage: sluiceStage, modules: addSluiceModules },
   dunes: { stage: dunesStage, shadowSpan: 300 },
+  lab: { stage: labStage, shadowSpan: 660 },
 }

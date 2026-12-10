@@ -7,8 +7,9 @@ import type { StageSolid } from '../../shared/physics/stage'
 import type { Breakable } from './failures'
 import type { NavigationNode } from './navigation'
 import type { SalvageSite } from './salvage'
+import type { TraversalNetwork } from '../traversal/network'
 
-export const mapIds = ['sluice', 'dunes'] as const
+export const mapIds = ['sluice', 'dunes', 'lab'] as const
 export type MapId = typeof mapIds[number]
 
 export interface Seat { spawn: Vec3; yaw: number }
@@ -39,6 +40,8 @@ export interface ArenaMap {
   salvage?: SalvageSite
   /** The navigation graph for the current terrain. Return the same array while the topology holds. */
   routes(world: CombatWorld): readonly NavigationNode[]
+  /** Rails, pads, rings, cannons and air streams. See `packages/content/traversal/network.ts`. */
+  traversal?: TraversalNetwork
   /** Bots may take straight shortcuts up and down slopes that keep floor support. */
   slopedShortcuts?: boolean
   /** `rigs`: practice rig stands, each placed where its rig has something to fly at. A point above its ground. */

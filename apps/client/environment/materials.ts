@@ -74,6 +74,11 @@ const surfaces = {
   cascade: { color: 0xcdddcf, kind: 8 },
   ridge: { color: 0x778e99, kind: 5 },
   leaf: { color: 0xffffff, rim: 0.22, kind: 9 },
+  // Traversal infrastructure shares white, red and gold, so it never takes a pickup's or ability's hue.
+  railRed: { color: 0xd8443c, rim: 0.2, kind: 4 },
+  railWhite: { color: 0xf2efe6, kind: 0 },
+  railGold: { color: 0xe8b84a, rim: 0.2, kind: 4 },
+  railYellow: { color: 0xf2cf3a, rim: 0.2, kind: 4 },
 } satisfies Record<string, { color: number; kind: number; rim?: number }>
 
 export type Finish = keyof typeof surfaces

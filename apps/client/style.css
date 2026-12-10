@@ -93,7 +93,17 @@ kbd {
 .speed dd { color: var(--accent); font-size: 1.125rem; }
 .speed small { color: var(--muted); }
 
-#game:has(.launch:not([hidden])) :is(.combat-hud, #combat-cues, .telemetry, .scoreboard) {
+/* The movement lab's speed and course clock, top center. */
+.lab-readout {
+  position: absolute; z-index: 2; top: 1rem; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: baseline; gap: 1rem; padding: .45rem .9rem; font: .8125rem var(--ui); color: var(--paper);
+  pointer-events: none;
+}
+.lab-readout .speed { color: var(--accent); font-size: 1.125rem; }
+.lab-readout small, .lab-readout span { color: var(--muted); }
+.lab-readout b, .lab-readout #lab-course { color: var(--paper); font-weight: 600; }
+
+#game:has(.launch:not([hidden])) :is(.combat-hud, #combat-cues, .telemetry, .scoreboard, .lab-readout) {
   display: none;
 }
 .combat-hud {

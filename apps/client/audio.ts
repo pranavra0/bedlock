@@ -378,6 +378,7 @@ export class GameAudio {
       case 'dash': this.dash(point, listener, facing); break
       case 'tether': if (event.phase !== 'release') this.dash(point, listener, facing); break
       case 'launch': this.dash(point, listener, facing); break
+      case 'traverse': this.traverse(event.kind, point, listener, facing); break
       case 'hit':
         if (event.melee) {
           const heavy = event.heavy || event.titan
@@ -530,6 +531,21 @@ export class GameAudio {
       filter.disconnect()
       gain.disconnect()
       release()
+    }
+  }
+
+  /** Map infrastructure: a metal ting on a rail catch, a bright SHUN through boosters and rings, a boing off pads. */
+  private traverse(kind: Extract<CombatEvent, { type: 'traverse' }>['kind'], point: Vec3, listener: Vec3, facing: Vec3) {
+    switch (kind) {
+      case 'rail':
+        this.play('land', point, listener, facing, 0.22, 1.3, { range: 40, jitter: 0.05 })
+        this.playTones([['triangle', 1760, 1660, 0.12], ['sine', 2640, 2500, 0.08, 0.01]], point, listener, facing, 0.12, 50, 0.004)
+        break
+      case 'hop': this.play('dash', point, listener, facing, 0.2, 0.85, { range: 50, jitter: 0.05 }); break
+      case 'boost': case 'ring': this.play('dash', point, listener, facing, 0.32, 1.25, { range: 60, jitter: 0.04 }); break
+      case 'launch': this.play('boing', point, listener, facing, 0.4, 1, { range: 70, jitter: 0.04 }); break
+      case 'cannon': this.play('boing-big', point, listener, facing, 0.5, 0.9, { range: 120 }); break
+      case 'leave': case 'stream': break
     }
   }
 
