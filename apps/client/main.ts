@@ -62,6 +62,7 @@ import { RagdollWorld } from './character/ragdoll-world'
 import { OpponentViews } from './opponent-view'
 import { MatchConnection, type EventPhase, type PresentedMatch } from './connection'
 import { contactFor, impactFeedback, type ContactPose } from './impact-feedback'
+import { AnimeImpact } from './anime-impact'
 import { botTable, element, Hud, showDeathStatus, text, updateTitanHud } from './ui'
 import { persistControls } from './developer-ui'
 import { Menu } from './menu'
@@ -186,6 +187,7 @@ async function start() {
   const abilityView = new AbilityView(scene, dodgeball.mesh, stage.tier,
     (point, tint, energy, radius) => explosions.flash(point, tint, energy, radius))
   const sparkles = new Sparkles(scene, 10000)
+  const anime = new AnimeImpact(scene, canvas)
   const orbital = new OrbitalView(scene, sparkles, map, () => arena.world.terrain, {
     descent: (point, impactIn) => audio.orbitalDrop(point, spectating?.position ?? arena.movement.position, impactIn),
     boom: (point, first) => audio.orbitalBlast(point, spectating?.position ?? arena.movement.position, first),
@@ -506,7 +508,7 @@ async function start() {
     }
     if (event.type === 'parry') {
       // A parry the local pilot is part of kicks the camera on top of the hit freeze.
-      if (feel && (event.source === arena.id || event.attacker === arena.id)) camera.shake(0.55, 0.32)
+      if (feel && (event.source === arena.id || event.attacker === arena.id)) camera.shake(0.95, 0.42)
       if (sameLife(event.attacker, event.attackerRevision)) {
         if (event.attacker === arena.id) ownView.parried()
         else opponents.parried(event.attacker)
@@ -544,6 +546,12 @@ async function start() {
         : phase === 'remote' ? opponents.shotOrigin(event.source, new Vector3()) : undefined
       : undefined
     effects.event(event, phase, shotOrigin)
+    if (phase !== 'predicted') {
+      const involved = own && sourceIsSelf || 'target' in event && event.target === arena.id
+        || event.type === 'parry' && event.attacker === arena.id
+      if (involved && feel && event.type === 'hit' && event.melee && (event.heavy || event.titan)) camera.shake(0.6, 0.26)
+      anime.event(event, { involved, listener: spectating?.position ?? arena.movement.position, reduced: reducedMotion.matches })
+    }
     if (own) hud.event(event, input.facing(), now, reducedMotion.matches)
     audio.event(event, spectating?.position ?? arena.movement.position,
       spectating ? facingOf(spectating.aim.yaw) : input.facing(), phase, owner)
@@ -577,6 +585,7 @@ async function start() {
     effects.setArena(next, next === range)
     abilityView.clear()
     explosions.clear()
+    anime.clear()
     orbital.clear()
     field.clearWake()
     audio.stopJet()
@@ -685,6 +694,7 @@ async function start() {
       camera.clearImpact()
       abilityView.clear()
       explosions.clear()
+      anime.clear()
       orbital.clear()
     field.clearWake()
     audio.stopJet()
@@ -841,6 +851,7 @@ async function start() {
     skipElapsed = true
     abilityView.clear()
     explosions.clear()
+    anime.clear()
     orbital.clear()
     field.clearWake()
     audio.stopJet()
@@ -1146,6 +1157,7 @@ async function start() {
       preview: aiming ? strikeTarget(arena) : undefined }, elapsed, camera.view)
     sparkles.resize(canvas.clientHeight, camera.view.fov)
     sparkles.update(elapsed)
+    anime.update(elapsed, camera.view, [{ ...local, id: arena.id, position: rendered }, ...remote])
     hud.barrage((connection || ranged) && alive ? charges : 0)
     const fieldState = connection?.ffa
     field.deliveries(fieldState?.deliveries ?? [], now,

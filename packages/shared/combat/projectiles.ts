@@ -1,5 +1,5 @@
 import { abilityCue, emitCombat } from './events'
-import { guarding } from './reaction'
+import { catchingShots } from './reaction'
 import { chestPoint } from './aim'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import { swordDeflection } from '../../content/combat/pilot'
@@ -216,9 +216,9 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
   const redirectTime = redirect ? redirect.time * travel : Infinity
   const interactionLimit = Math.min(stop, redirectTime)
 
-  // A parry window returns any shot the blade could bat: it flies back at whoever gets the credit.
+  // The opening of a parry window returns any shot the blade could bat: it flies back at whoever gets the credit.
   const returned = (target: CombatTarget, time: number) => {
-    if (world.prediction || target.kind !== 'pilot' || target.role !== 'pilot' || !guarding(target)
+    if (world.prediction || target.kind !== 'pilot' || target.role !== 'pilot' || !catchingShots(target)
       || !entities.get(id, swordResponse)) return false
     const point = plus(position, scale(direction, time))
     const back = actor ? unit(minus(chestPoint(actor.movement), point)) : scale(direction, -1)

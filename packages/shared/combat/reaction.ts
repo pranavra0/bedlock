@@ -10,12 +10,17 @@ import { pendingLanding, landingImpact } from './effects'
 import { emitCombat } from './events'
 import { beginRecovery, dashState, healthImpulseMultiplier } from './recovery'
 import { activeModifiers, cancelActionMotion, sweepingStrike } from './operator-actions'
-import { isDead } from './rules'
+import { isDead, ticks } from './rules'
 import { endHang } from './air-melee'
 import { sumImpulses } from './spatial'
 import { launchCapScale } from './patches'
 
 export function guarding(entity: Pilot) { return !isDead(entity.vitals) && entity.world.tick < entity.defense.guard.until }
+
+/** Shots are only caught in the opening of the parry window. */
+export function catchingShots(entity: Pilot) {
+  return guarding(entity) && entity.world.tick < entity.defense.guard.until - ticks(parryTuning.active) + ticks(parryTuning.bullets)
+}
 
 export function recovering(entity: Pilot) { return entity.world.tick < entity.defense.recovery.until }
 

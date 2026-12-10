@@ -13,8 +13,8 @@ import { batchPaintedPanels } from './paint-batches'
 const loader = new GLTFLoader()
 const models = new Map<string, GLTF>()
 const filenames = ['pilot', 'pilot-b', 'hair', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'capsule', 'health',
-  'support', 'supply-dropship', 'rigs']
-const combatModels = new Set(['pilot', 'pilot-b', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'rigs'])
+  'support', 'supply-dropship', 'rigs', 'flamingo']
+const combatModels = new Set(['pilot', 'pilot-b', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'rigs', 'flamingo'])
 const sceneryRim = new Map([['support', 0.18], ['supply-dropship', 0.63]])
 
 const outlineMaterials = new Map<CelMaterial, ActorOutline>()
@@ -66,7 +66,7 @@ export async function loadModels(names: readonly string[] = filenames) {
   }))
 }
 
-export const animationClips = (name: 'pilot' | 'drone') => models.get(name)!.animations
+export const animationClips = (name: 'pilot' | 'drone' | 'flamingo') => models.get(name)!.animations
 
 /** A loaded model's own scene, shared: read from it, never add it to the world. */
 export const modelScene = (name: string) => models.get(name)!.scene

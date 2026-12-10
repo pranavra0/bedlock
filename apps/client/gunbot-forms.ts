@@ -1,7 +1,7 @@
 import {
-  BoxGeometry, BufferAttribute, type BufferGeometry, Color, ConeGeometry, CylinderGeometry, DoubleSide, LatheGeometry,
-  Matrix4, Mesh, Quaternion, Shape, ShapeGeometry, ShaderMaterial, SphereGeometry, TorusGeometry, UniformsLib, UniformsUtils,
-  Vector2, Vector3, type Scene,
+  AnimationMixer, BoxGeometry, BufferAttribute, type BufferGeometry, Color, CylinderGeometry, DoubleSide, Group, LatheGeometry,
+  Matrix4, Mesh, MeshBasicMaterial, type Object3D, Quaternion, ShaderMaterial, SphereGeometry, TorusGeometry, UniformsLib,
+  UniformsUtils, Vector2, Vector3, type Scene,
 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
@@ -9,11 +9,12 @@ import type { GravityField } from '../../packages/shared/combat/abilities'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import { explosionLightingGLSL, explosionLightUniforms } from './explosion-lighting'
 import { style, type Quality } from './environment/palette'
+import { animationClips, model } from './assets/models'
 
 /**
- * The gunbot's ability forms as toy props: Twister's striped funnel, the Big Wheel tire around a rolling pilot,
- * the Wild Goose's paper wings and beak, and the Boombox speaker cone. Built from primitives and cel shaded like
- * the Dodgeball, so they sit with the rest of the cast.
+ * The gunbot's ability forms as toy props: Twister's striped funnel, the Big Wheel's glossy balloon tire around a
+ * rolling pilot, the Wild Goose's flapping flamingo with googly eyes (the gunbot rides on its back), and the Boombox
+ * speaker cone. Cel shaded like the Dodgeball, with a plastic highlight on glossy parts, so they sit with the cast.
  */
 const up = new Vector3(0, 1, 0)
 const wheelRadius = 1.15
@@ -26,10 +27,13 @@ function toonMaterial() {
     vertexColors: true,
     uniforms: { ...UniformsUtils.clone(UniformsLib.fog), ...explosionLightUniforms, sun: { value: new Vector3(...style.sun.direction) } },
     vertexShader: /* glsl */ `
+      attribute float gloss;
       varying vec3 paint, worldNormal, worldPoint;
+      varying float shine;
       #include <fog_pars_vertex>
       void main() {
         paint = color;
+        shine = gloss;
         worldNormal = mat3(modelMatrix) * normal;
         worldPoint = (modelMatrix * vec4(position, 1.0)).xyz;
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
@@ -40,6 +44,7 @@ function toonMaterial() {
     fragmentShader: /* glsl */ `
       uniform vec3 sun;
       varying vec3 paint, worldNormal, worldPoint;
+      varying float shine;
       #include <fog_pars_fragment>
       ${explosionLightingGLSL}
       void main() {
@@ -52,6 +57,10 @@ function toonMaterial() {
         float facing = dot(normal, normalize(cameraPosition - worldPoint));
         float rim = 1.0 - smoothstep(0.14, 0.24, facing);
         vec3 body = mix(mix(shadow, light, lit), vec3(0.95, 0.97, 1.0), rim * 0.22);
+        // Toy plastic: a hard-edged white highlight on glossy parts.
+        vec3 halfway = normalize(sun + normalize(cameraPosition - worldPoint));
+        float specular = pow(max(dot(normal, halfway), 0.0), 48.0);
+        body = mix(body, vec3(1.0), smoothstep(0.45, 0.52, specular) * shine * 0.9);
         // A dark ink line where the surface turns away from the camera.
         body = mix(body, vec3(0.08, 0.06, 0.1), 1.0 - smoothstep(0.05, 0.11, facing));
         gl_FragColor = vec4(body + explosionLight(worldPoint, normal, paint), 1.0);
@@ -62,42 +71,91 @@ function toonMaterial() {
   })
 }
 
-/** A geometry with every vertex painted one color. */
-function painted(geometry: BufferGeometry, hex: number) {
+/** A geometry with every vertex painted one color, glossy (1) or matte (0). */
+function painted(geometry: BufferGeometry, hex: number, gloss = 0) {
   const color = new Color(hex)
-  const count = geometry.getAttribute('position').count
+  const flat = geometry.index ? geometry.toNonIndexed() : geometry
+  const count = flat.getAttribute('position').count
   const colors = new Float32Array(count * 3)
   for (let i = 0; i < count; i++) colors.set([color.r, color.g, color.b], i * 3)
-  geometry.setAttribute('color', new BufferAttribute(colors, 3))
-  return geometry.index ? geometry.toNonIndexed() : geometry
+  flat.setAttribute('color', new BufferAttribute(colors, 3))
+  flat.setAttribute('gloss', new BufferAttribute(new Float32Array(count).fill(gloss), 1))
+  flat.deleteAttribute('uv')
+  return flat
 }
 
-/** A chunky toy tire around the pilot: dark rubber with blocky treads, two yellow rims, cream spokes and a hub. */
+/**
+ * A giant toy balloon tire around the pilot: a fat rounded rubber profile with chunky chevron treads, a glossy candy
+ * rim band, white sidewall stripes and gold bolts. The middle stays open so the pilot runs inside it. The axle is Z.
+ */
 function wheelGeometry() {
   const tint = pilotAbilities.wheel.color
-  const parts: BufferGeometry[] = [painted(new TorusGeometry(wheelRadius, 0.3, 10, 40), 0x2c2733)]
-  for (let i = 0; i < 18; i++) {
-    const angle = i / 18 * Math.PI * 2
-    parts.push(painted(new BoxGeometry(0.2, 0.3, 0.78).rotateZ(angle)
-      .translate(Math.cos(angle) * (wheelRadius + 0.27), Math.sin(angle) * (wheelRadius + 0.27), 0), 0x3d3646))
+  const center = wheelRadius - 0.3, radial = 0.3, axial = 0.44
+  // A superellipse cross-section: flat across the tread, round at the shoulders.
+  const profile: Vector2[] = []
+  for (let i = 0; i <= 32; i++) {
+    const t = -Math.PI / 2 + i / 32 * Math.PI * 2
+    const c = Math.cos(t), s = Math.sin(t)
+    profile.push(new Vector2(center + radial * Math.sign(c) * Math.abs(c) ** 0.45, axial * Math.sign(s) * Math.abs(s) ** 0.45))
   }
-  for (const side of [-1, 1]) parts.push(painted(new TorusGeometry(wheelRadius - 0.3, 0.075, 8, 36).translate(0, 0, side * 0.2), tint))
-  for (let i = 0; i < 3; i++) parts.push(painted(new BoxGeometry((wheelRadius - 0.3) * 2, 0.11, 0.11).rotateZ(i * Math.PI / 3), 0xfff1d2))
-  parts.push(painted(new CylinderGeometry(0.24, 0.24, 0.7, 18).rotateX(Math.PI / 2), tint))
-  parts.push(painted(new CylinderGeometry(0.15, 0.15, 0.74, 14).rotateX(Math.PI / 2), 0xff5a4a))
+  const parts: BufferGeometry[] = [painted(new LatheGeometry(profile, 56).rotateX(Math.PI / 2), 0x2a2531, 0.35)]
+  for (let i = 0; i < 22; i++) {
+    const angle = i / 22 * Math.PI * 2
+    const at = center + radial + 0.04
+    for (const side of [-1, 1]) {
+      parts.push(painted(new BoxGeometry(0.13, 0.14, 0.4).rotateY(side * 0.55).translate(0.06, 0, side * 0.17)
+        .rotateZ(angle).translate(Math.cos(angle) * at, Math.sin(angle) * at, 0), 0x3b3445, 0.2))
+    }
+  }
+  const rim = center - radial + 0.02
+  parts.push(painted(new CylinderGeometry(rim + 0.06, rim + 0.06, axial * 1.5, 48, 1, true).rotateX(Math.PI / 2), tint, 1))
+  for (const side of [-1, 1]) {
+    parts.push(painted(new TorusGeometry(rim + 0.06, 0.07, 10, 48).translate(0, 0, side * axial * 0.75), tint, 1))
+    parts.push(painted(new TorusGeometry(center + 0.05, 0.035, 6, 56).translate(0, 0, side * (axial - 0.02)), 0xfff6e6, 0.6))
+    for (let i = 0; i < 8; i++) {
+      const angle = (i + 0.5) / 8 * Math.PI * 2
+      parts.push(painted(new SphereGeometry(0.07, 8, 6).scale(1, 1, 0.6)
+        .translate(Math.cos(angle) * (rim + 0.06), Math.sin(angle) * (rim + 0.06), side * (axial * 0.75 + 0.04)), 0xffd34a, 1))
+    }
+  }
   return mergeGeometries(parts)!
 }
 
-/** Paper wings, an orange beak and a tuft for the gunbot as a Wild Goose. Forward is +Z. */
-function gooseGeometry() {
-  const wing = new Shape([new Vector2(0, -0.12), new Vector2(0.55, -0.02), new Vector2(1.05, 0.12), new Vector2(0.8, 0.26),
-    new Vector2(0.42, 0.3), new Vector2(0, 0.22)])
-  const left = painted(new ShapeGeometry(wing).rotateX(-Math.PI / 2).translate(0.16, 0, 0), 0xfaf7ee)
-  const right = painted(new ShapeGeometry(wing).rotateX(-Math.PI / 2).scale(-1, 1, 1).translate(-0.16, 0, 0), 0xfaf7ee)
-  const tip = (side: number) => painted(new ConeGeometry(0.09, 0.32, 6).rotateZ(-side * Math.PI / 2).translate(side * 1.12, 0, -0.1), 0x2b2a30)
-  const beak = painted(new ConeGeometry(0.11, 0.36, 10).rotateX(Math.PI / 2).translate(0, -0.02, 0.48), 0xff9a2e)
-  const tuft = painted(new SphereGeometry(0.1, 8, 6).scale(1, 1.6, 0.6).translate(0, 0.32, 0.05), 0xfaf7ee)
-  return { left, right, rest: mergeGeometries([tip(1), tip(-1), beak, tuft])! }
+/** The flamingo's size in model units to metres: a 2.6 m bird. Its beak points +Z. */
+const flamingoScale = 0.0148
+const flamingoMaterial = { eye: new MeshBasicMaterial({ color: 0xffffff }), ink: new MeshBasicMaterial({ color: 0x120c16 }) }
+interface Bird { root: Group; mixer: AnimationMixer; pupils: Object3D[] }
+
+/** The Wild Goose: a flapping flamingo with googly eyes and angry brows, built in model units from its head. */
+function flamingo(): Bird {
+  const root = new Group()
+  const body = model('flamingo')
+  body.scale.setScalar(flamingoScale)
+  let mesh: Object3D = body
+  body.traverse(node => { if ((node as Mesh).isMesh) mesh = node })
+  const eyeball = new SphereGeometry(5.2, 14, 10)
+  const pupil = new SphereGeometry(2.5, 10, 8)
+  const brow = new BoxGeometry(8, 1.8, 2.4)
+  const pupils: Object3D[] = []
+  for (const side of [-1, 1]) {
+    const eye = new Mesh(eyeball, flamingoMaterial.eye)
+    eye.position.set(side * 5.2, 10, 82)
+    const dot = new Mesh(pupil, flamingoMaterial.ink)
+    dot.position.set(side * 1.5, 0, 3.6)
+    eye.add(dot)
+    pupils.push(dot)
+    const furrow = new Mesh(brow, flamingoMaterial.ink)
+    furrow.position.set(side * 5.5, 16.5, 83)
+    // Inner ends down: furious.
+    furrow.rotation.z = -side * 0.42
+    body.add(eye, furrow)
+  }
+  root.add(body)
+  const mixer = new AnimationMixer(mesh)
+  const flap = mixer.clipAction(animationClips('flamingo')[0])
+  flap.timeScale = 1.8
+  flap.play()
+  return { root, mixer, pupils }
 }
 
 /** The Boombox: a pink speaker cone the gunbot opens toward the aim. Forward is +Z. */
@@ -160,20 +218,20 @@ function funnelGeometry(radius: number, below: number, above: number) {
   return new LatheGeometry(points, 28)
 }
 
-interface Spin { angle: number; x: number; z: number }
+interface Spin { angle: number; x: number; z: number; heading: number; lean: number; squash: number; grounded: boolean }
 
 export class GunbotForms {
   private readonly toon = toonMaterial()
   private readonly wheels: Mesh[] = []
-  private readonly geese: { body: Mesh; left: Mesh; right: Mesh }[] = []
+  private readonly geese: Bird[] = []
   private readonly speakers: Mesh[] = []
   private readonly funnels: { outer: Mesh; inner: Mesh }[] = []
   private readonly wheelShape = wheelGeometry()
-  private readonly gooseShape = gooseGeometry()
   private readonly speakerShape = speakerGeometry()
   private readonly funnelShape
   private readonly innerShape
   private readonly spins = new Map<string, Spin>()
+  private elapsed = 0
   private readonly basis = new Matrix4()
   private readonly turn = new Quaternion()
   private readonly forward = new Vector3()
@@ -193,6 +251,7 @@ export class GunbotForms {
 
   begin(elapsed: number) {
     this.clock += elapsed
+    this.elapsed = elapsed
     this.wheelCount = this.gooseCount = this.speakerCount = this.funnelCount = 0
   }
 
@@ -210,7 +269,7 @@ export class GunbotForms {
     const hide = (meshes: { visible: boolean }[], from: number) => { for (let i = from; i < meshes.length; i++) meshes[i].visible = false }
     hide(this.wheels, this.wheelCount)
     hide(this.speakers, this.speakerCount)
-    for (let i = this.gooseCount; i < this.geese.length; i++) this.geese[i].body.visible = false
+    for (let i = this.gooseCount; i < this.geese.length; i++) this.geese[i].root.visible = false
     for (let i = this.funnelCount; i < this.funnels.length; i++) this.funnels[i].outer.visible = this.funnels[i].inner.visible = false
     for (const id of this.spins.keys()) if (!this.wheels.some(wheel => wheel.visible && wheel.userData.id === id)) this.spins.delete(id)
   }
@@ -232,37 +291,52 @@ export class GunbotForms {
     else this.forward.set(-Math.sin(aim.yaw), 0, -Math.cos(aim.yaw))
     this.right.crossVectors(this.forward, up).normalize()
     // Roll by the ground covered: a wheel of this radius turns one radian per radius travelled.
-    const spin = this.spins.get(actor.id) ?? { angle: 0, x: position.x, z: position.z }
+    const heading = Math.atan2(this.forward.x, this.forward.z)
+    const spin = this.spins.get(actor.id)
+      ?? { angle: 0, x: position.x, z: position.z, heading, lean: 0, squash: 0, grounded: actor.grounded }
     spin.angle -= Math.hypot(position.x - spin.x, position.z - spin.z) / wheelRadius
     spin.x = position.x
     spin.z = position.z
+    // Lean into turns like a toy on its rubber, and squash flat on landings, then spring back.
+    let turn = heading - spin.heading
+    turn = Math.atan2(Math.sin(turn), Math.cos(turn))
+    const rate = this.elapsed > 0 ? turn / this.elapsed : 0
+    spin.lean += (Math.max(-0.4, Math.min(0.4, -rate * 0.09)) - spin.lean) * Math.min(1, this.elapsed * 10)
+    spin.heading = heading
+    if (actor.grounded && !spin.grounded) spin.squash = 1
+    spin.grounded = actor.grounded
+    spin.squash *= Math.exp(-this.elapsed * 9)
     this.spins.set(actor.id, spin)
-    mesh.position.set(position.x, position.y + wheelRadius + 0.12, position.z)
+    const squash = spin.squash * Math.cos(this.clock * 40) * 0.28 + (actor.grounded ? 0 : -0.04)
+    mesh.position.set(position.x, position.y + wheelRadius * (1 - squash * 0.5) + 0.12, position.z)
     mesh.quaternion.setFromRotationMatrix(this.basis.makeBasis(this.forward, up, this.right))
+      .multiply(this.turn.setFromAxisAngle(new Vector3(1, 0, 0), spin.lean))
       .multiply(this.turn.setFromAxisAngle(new Vector3(0, 0, 1), spin.angle))
-    // Squash a little on landings and lean into turns, like a toy.
-    const bounce = actor.grounded ? 1 : 1.04
-    mesh.scale.set(bounce, 1 / bounce, 1)
+    mesh.scale.set(1 + squash, 1 - squash, 1)
   }
 
   private drawGoose(position: { x: number; y: number; z: number }, facing: { x: number; y: number; z: number }) {
     let goose = this.geese[this.gooseCount]
     if (!goose) {
-      const { left, right, rest } = this.gooseShape
-      goose = { body: new Mesh(rest, this.toon), left: new Mesh(left, this.toon), right: new Mesh(right, this.toon) }
-      goose.body.add(goose.left, goose.right)
-      goose.body.frustumCulled = goose.left.frustumCulled = goose.right.frustumCulled = false
+      goose = flamingo()
+      goose.root.traverse(node => { node.frustumCulled = false })
       this.geese.push(goose)
-      this.scene.add(goose.body)
+      this.scene.add(goose.root)
     }
     this.gooseCount++
-    goose.body.visible = true
-    goose.body.position.set(position.x, position.y, position.z)
-    goose.body.lookAt(this.target.set(position.x + facing.x, position.y + facing.y, position.z + facing.z))
-    goose.body.scale.setScalar(1.35)
-    const flap = Math.sin(this.clock * 15) * 0.55
-    goose.left.rotation.z = flap
-    goose.right.rotation.z = -flap
+    const { root, mixer, pupils } = goose
+    root.visible = true
+    // The gunbot rides on its back.
+    root.position.set(position.x, position.y - 0.34, position.z)
+    root.lookAt(this.target.set(position.x + facing.x, position.y - 0.34 + facing.y, position.z + facing.z))
+    root.rotateZ(Math.sin(this.clock * 7) * 0.16)
+    root.rotateX(Math.sin(this.clock * 11) * 0.05)
+    mixer.update(this.elapsed)
+    // Googly eyes rattle in their sockets.
+    pupils.forEach((dot, i) => {
+      dot.position.x = (i ? 1 : -1) * 1.5 + Math.sin(this.clock * 17 + i * 2.1) * 1.6
+      dot.position.y = Math.cos(this.clock * 13 + i * 1.3) * 1.6
+    })
   }
 
   private drawSpeaker(position: { x: number; y: number; z: number }, actor: PilotViewState) {
