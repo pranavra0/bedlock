@@ -486,7 +486,8 @@ try {
   const percentile = (value: number[], p: number) => value.sort((a, b) => a - b)[Math.round((value.length - 1) * p)]
   const peak = Math.max(...frames.map(frame => frame.calls))
   assert.ok(frames.length >= 8, 'Expected a sample of rendered frames')
-  assert.ok(peak > 25 && peak < 200, 'Unexpected draw-call count: ' + peak)
+  // Eight dressed pilots cost about 20 draws each (layered garments, props, hair, gear) plus the scene and effects.
+  assert.ok(peak > 25 && peak < 330, 'Unexpected draw-call count: ' + peak)
   console.log(`Eight-pilot profile (${size.width}×${size.height} ${quality}, ${frames.length} frames). WebGL draws p50 ${percentile(frames.map(f => f.calls), 0.5)}, peak ${peak}. Frame time p50 ${percentile(frames.map(f => f.ms), 0.5).toFixed(1)} ms, p95 ${percentile(frames.map(f => f.ms), 0.95).toFixed(1)} ms.`)
   clearInterval(drive)
   drive = undefined
