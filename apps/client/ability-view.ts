@@ -66,12 +66,14 @@ export class AbilityView {
     return renderer.compileAsync(this.panels.mesh, camera, this.scene)
   }
 
-  update(arena: Pilot, local: PilotViewState, peers: readonly PilotViewState[], elapsed: number, viewTick: number) {
+  update(arena: Pilot, local: PilotViewState, peers: readonly PilotViewState[], elapsed: number, viewTick: number,
+    fieldProjectiles: readonly AbilityProjectile[] = []) {
     this.clock += elapsed
     this.panels.mesh.material.uniforms.clock.value = this.clock
     this.forms.begin(elapsed)
     this.drawActor(arena, local, arena.world.tick)
     for (const actor of peers) this.drawActor(arena, actor, viewTick)
+    for (const projectile of fieldProjectiles) this.drawProjectile(projectile, viewTick)
     this.forms.finish()
     this.finishFrame()
     for (let i = this.ends.length - 1; i >= 0; i--) {

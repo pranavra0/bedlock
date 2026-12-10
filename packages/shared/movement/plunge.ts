@@ -1,6 +1,7 @@
 import { flat, length, minus, plus, scale, vec, type Vec3 } from './math'
 import { slideAgainstTerrain, syncCollider, type MovementMotor } from './motor'
-import { fallDeathY, TICK } from './tuning'
+import { TICK } from './tuning'
+import { fallDeathOf } from '../physics/stage'
 
 export function startPlunge(motor: MovementMotor, target: Vec3, facing: Vec3) {
   const { rocket } = motor
@@ -52,7 +53,7 @@ export function plungeLanding(motor: MovementMotor, target = motor.rocket.plunge
   try {
     for (let time = motor.tuning.rocket.plungePreviewSeconds; time > 1e-6; time -= TICK) {
       advancePlunge(probe)
-      if (probe.position.y < fallDeathY) return
+      if (probe.position.y < fallDeathOf(motor.physics.world)) return
       if (probe.grounded) return probe.position
     }
   } finally {

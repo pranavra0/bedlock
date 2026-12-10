@@ -1,4 +1,5 @@
 import { salvageDeck } from '../../../packages/content/maps/salvage'
+import { regions, type RegionId } from '../../../packages/content/maps/paradiso/plan'
 import type { SalvagePose } from '../../../packages/shared/combat/salvage'
 import {
   Color, DoubleSide, FrontSide, Matrix4, MeshToonMaterial, ShaderMaterial, Vector3, Vector4, type DepthTexture, type MeshToonMaterialParameters,
@@ -48,7 +49,23 @@ export const holeGLSL = /* glsl */ `
   bool burnedAway(vec3 world) { return burnedAwayBesides(world, vec2(1e9)); }
 `
 
+/** One of a Paradiso region's broad plane colors from the world plan, in the plain painted finish. */
+const regionPlane = (id: RegionId, index: number) => ({ color: regions.find(region => region.id === id)!.palette.planes[index], kind: 11 })
+
 const surfaces = {
+  sunburst0: regionPlane('sunburst', 0), sunburst1: regionPlane('sunburst', 1), sunburst2: regionPlane('sunburst', 2),
+  peak0: regionPlane('peak', 0), peak1: regionPlane('peak', 1), peak2: regionPlane('peak', 3),
+  highlands0: regionPlane('highlands', 0), highlands1: regionPlane('highlands', 3), highlands2: regionPlane('highlands', 1),
+  bloom0: regionPlane('bloom', 3), bloom1: regionPlane('bloom', 2), bloom2: regionPlane('bloom', 1),
+  ruins0: regionPlane('ruins', 0), ruins1: regionPlane('ruins', 1), ruins2: regionPlane('ruins', 3),
+  sandstone: { color: 0xc38156, kind: 13 },
+  sandstoneBand: { color: 0xeaad77, kind: 13 },
+  sandstoneDark: { color: 0xae6d4c, kind: 13 },
+  cloudport0: regionPlane('cloudport', 0), cloudport1: regionPlane('cloudport', 1), cloudport2: regionPlane('cloudport', 2),
+  underground0: regionPlane('underground', 1), underground1: regionPlane('underground', 2), underground2: regionPlane('underground', 0),
+  tunnelBlue: { color: 0x70b7de, kind: 15 },
+  tunnelAmber: { color: 0xf2bb72, kind: 15 },
+  garden0: regionPlane('garden', 0), garden1: regionPlane('garden', 1), garden2: regionPlane('garden', 2),
   pavement: { color: palette.pavement, kind: 1 },
   asphalt: { color: palette.asphalt, kind: 10 },
   roadConcrete: { color: palette.roadConcrete, kind: 3 },
@@ -728,7 +745,7 @@ const fragmentShader = /* glsl */ `
       paint += vec3(.14, .19, .16) * strokes * (1.0 - smoothstep(42.0, 139.0, distanceToEye));
       gl_FragColor = vec4(aerial(paint, vWorld, -eye, distanceToEye), 1.0);
     #else
-      vec3 lit = (kind >= 12 && kind <= 14 ? celGround(paint, vWorld, normal) : cel(paint, vWorld, normal, eye, rimScale))
+      vec3 lit = kind == 15 ? paint : (kind >= 12 && kind <= 14 ? celGround(paint, vWorld, normal) : cel(paint, vWorld, normal, eye, rimScale))
         + explosionLight(vWorld, normal, paint);
       gl_FragColor = vec4(aerial(lit, vWorld, -eye, distanceToEye), 1.0);
     #endif

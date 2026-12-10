@@ -9,7 +9,14 @@ import type { NavigationNode } from './navigation'
 import type { SalvageSite } from './salvage'
 import type { TraversalNetwork } from '../traversal/network'
 
-export const mapIds = ['sluice', 'dunes', 'lab'] as const
+export interface FieldEventSite {
+  name: string
+  position: Vec3
+  patches: readonly Vec3[]
+  dodgeball?: { direction: Vec3 }
+}
+
+export const mapIds = ['sluice', 'dunes', 'lab', 'paradiso'] as const
 export type MapId = typeof mapIds[number]
 
 export interface Seat { spawn: Vec3; yaw: number }
@@ -34,6 +41,11 @@ export interface ArenaMap {
   mechSpawn: Vec3
   assaultSpawns: readonly Vec3[]
   supplies: readonly Vec3[]
+  /** Ground pickups can use sheltered sites the dropships can't reach. */
+  abilitySites?: readonly Vec3[]
+  patchSites?: readonly Vec3[]
+  /** Each beat chooses one site from the round seed. Times are fractions of the scramble. */
+  fieldEvents?: readonly { at: number; sites: readonly FieldEventSite[] }[]
   patrol: readonly Vec3[]
   /** Array index is the wire ID. Empty when the map has nothing breakable. */
   failures: readonly Breakable[]
@@ -45,7 +57,10 @@ export interface ArenaMap {
   /** Bots may take straight shortcuts up and down slopes that keep floor support. */
   slopedShortcuts?: boolean
   /** `rigs`: practice rig stands, each placed where its rig has something to fly at. A point above its ground. */
-  practice: { spawn: Vec3; starts: PracticeStarts; targets: readonly TargetDefinition[]; rigs: readonly RigStand[] }
+  practice: {
+    spawn: Vec3; starts: PracticeStarts; targets: readonly TargetDefinition[]; rigs: readonly RigStand[]
+    excursions?: Readonly<Record<string, Seat>>
+  }
 }
 
 /** A practice rig stand. It never runs out: flying into it installs the rig. */

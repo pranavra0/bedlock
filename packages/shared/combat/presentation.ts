@@ -185,7 +185,7 @@ export function pilotView(arena: Pilot): PilotViewState {
 }
 
 /** Project the shared entity stream into the actor-based renderer. */
-export function spatialView(id: string, rows: readonly EntitySnapshot[]) {
+export function spatialView(id: string | undefined, rows: readonly EntitySnapshot[]) {
   const rockets: ProjectileFlight[] = []
   const abilities: AbilityProjectile[] = []
   const fields: GravityField[] = []
@@ -196,7 +196,7 @@ export function spatialView(id: string, rows: readonly EntitySnapshot[]) {
     if (row.flight) {
       const { style, ...state } = row.flight
       const view: ProjectileFlight = {
-        ...state, id: row.id, position: point, owner: row.ownership.credit, velocity: row.motion?.velocity,
+        ...state, id: row.id, position: point, owner: row.ownership?.credit, velocity: row.motion?.velocity,
         until: row.lifetime?.until,
       }
       if (style.kind === 'ability') abilities.push({ ...view, ability: style.ability })
@@ -205,7 +205,7 @@ export function spatialView(id: string, rows: readonly EntitySnapshot[]) {
     const until = row.lifetime?.until
     if (until === undefined) continue
     if (row.radialForce) fields.push({ point, until, cue: row.radialForce.cue ?? 'twister', radius: row.radialForce.radius })
-    if (row.redirectSurface) pads.push({ point, source: id, until, ...row.redirectSurface })
+    if (row.redirectSurface && id !== undefined) pads.push({ point, source: id, until, ...row.redirectSurface })
   }
   return { rockets, abilities, fields, pads }
 }

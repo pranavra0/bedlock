@@ -1,4 +1,4 @@
-import { AdditiveBlending, CylinderGeometry, DoubleSide, Mesh, Quaternion, ShaderMaterial, Vector3, type Group } from 'three'
+import { AdditiveBlending, BoxGeometry, CylinderGeometry, DoubleSide, Group, Mesh, Quaternion, ShaderMaterial, Vector3 } from 'three'
 import { cannonVelocity, type Gadget, type RailKind, type RailLine, type TraversalNetwork } from '../../../packages/content/traversal/network'
 import type { Vec3 } from '../../../packages/shared/movement/math'
 import { pilotMovement } from '../../../packages/shared/movement/pilot'
@@ -8,8 +8,9 @@ import type { EnvironmentMaterials, Finish } from './materials'
 /**
  * Draws a map's traversal network in the shared visual language of docs/paradiso.md: round rails on sleepers
  * (express red, urban and subway steel, sky white with gold, stunt yellow), chevron boost plates, launch plates with
- * a ring tilted along the throw, free hoops, a cannon barrel with its arc dotted across the sky, and updrafts as
- * columns of rising streaks. Static parts go in the kit; streams are animated meshes added after the bake.
+ * a ring tilted along the throw, turbines (boost rings with a nacelle and a spinning fan), a cannon barrel with its arc
+ * dotted across the sky, and updrafts as columns of rising streaks. Static parts go in the kit; streams and turbine
+ * fans are animated meshes added after the bake.
  */
 const railLook: Record<RailKind, { tube: Finish; sleeper: Finish }> = {
   express: { tube: 'railRed', sleeper: 'railWhite' },
@@ -74,6 +75,19 @@ function disc(kit: EnvironmentKit, finish: Finish, center: Vec3, radius: number,
   kit.hull(finish, { vertices, faces })
 }
 
+/** An open cone shell from `from` (radius `r0`) to `to` (radius `r1`), faced both ways so it reads from inside too. */
+function shell(kit: EnvironmentKit, finish: Finish, from: Vector3, to: Vector3, r0: number, r1: number, segments = 24) {
+  const axis = to.clone().sub(from).normalize()
+  const vertices = [...ringPoints(from, axis, r0, segments), ...ringPoints(to, axis, r1, segments)]
+  const faces: number[] = []
+  for (let k = 0; k < segments; k++) {
+    const next = (k + 1) % segments
+    faces.push(k, segments + k, next, next, segments + k, segments + next)
+    faces.push(k, next, segments + k, next, segments + next, segments + k)
+  }
+  kit.hull(finish, { vertices, faces })
+}
+
 function torus(kit: EnvironmentKit, finish: Finish, center: Vector3, axis: Vector3, radius: number, thickness: number) {
   tube(kit, finish, ringPoints(center, axis.clone().normalize(), radius, 28), thickness, true, 6)
 }
@@ -126,10 +140,20 @@ function addGadget(kit: EnvironmentKit, gadget: Gadget) {
       torus(kit, 'railGold', v3(gadget.position).addScaledVector(up, 1.1), throw_, gadget.radius * 0.8, 0.14)
       break
     }
-    case 'ring':
-      torus(kit, 'railGold', v3(gadget.position), v3(gadget.axis), gadget.radius, 0.26)
-      torus(kit, 'railWhite', v3(gadget.position), v3(gadget.axis), gadget.radius - 0.42, 0.1)
+    case 'ring': {
+      // A turbine: a gold intake lip in front, a white cowl, and a red exhaust narrowing behind, so the way it throws
+      // reads from any side. Its fan spins in `addTraversalStreams`.
+      const axis = v3(gadget.axis).normalize(), center = v3(gadget.position), r = gadget.radius
+      const intake = center.clone().addScaledVector(axis, -1.4), exhaust = center.clone().addScaledVector(axis, 1.2)
+      torus(kit, 'railGold', intake, axis, r + 0.1, 0.32)
+      shell(kit, 'railWhite', intake, exhaust, r + 0.2, r)
+      shell(kit, 'railRed', exhaust, exhaust.clone().addScaledVector(axis, 1.6), r, r * 0.78)
+      torus(kit, 'railRed', exhaust.clone().addScaledVector(axis, 1.6), axis, r * 0.78, 0.16)
+      // A pylon down from the cowl: turbines are mounted, never floated.
+      const foot = center.clone().addScaledVector(up, -(r + 0.2))
+      kit.frame(foot.x, foot.y - 0.9, foot.z).part('steel', [0, 0, 0], [0.5, 1.8, 0.9])
       break
+    }
     case 'cannon': {
       disc(kit, 'railWhite', gadget.position, gadget.radius)
       const velocity = cannonVelocity(gadget, pilotMovement.gravity)
@@ -137,10 +161,11 @@ function addGadget(kit: EnvironmentKit, gadget: Gadget) {
       const muzzle = v3(gadget.position).addScaledVector(up, 0.2)
       tube(kit, 'railRed', [muzzle, muzzle.clone().addScaledVector(aim, 4.5)], gadget.radius * 0.75, false, 12)
       torus(kit, 'railGold', muzzle.clone().addScaledVector(aim, 4.5), aim, gadget.radius * 0.8, 0.2)
-      // The flight, dotted across the sky every fifth of a second.
+      // The flight, dotted across the sky every fifth of a second: bold near the barrel, fading toward the landing.
       for (let t = 0.5; t < gadget.flight; t += 0.2) {
         const point = v3(gadget.position).addScaledVector(v3(velocity), t).addScaledVector(up, -pilotMovement.gravity * t * t / 2)
-        kit.frame(point.x, point.y, point.z).part('railWhite', [0, 0, 0], [0.45, 0.45, 0.45])
+        const size = 0.7 - 0.5 * t / gadget.flight
+        kit.frame(point.x, point.y, point.z).part('railWhite', [0, 0, 0], [size, size, size])
       }
       break
     }
@@ -180,9 +205,33 @@ const streamShader = {
     }`,
 }
 
-/** Updrafts and wind tunnels: open cylinders of rising streaks, moving at the stream's speed. */
+/** A turbine's fan: blades round the rim, leaving the middle open, spinning faster for a faster throw. */
+function addFan(root: Group, materials: EnvironmentMaterials, gadget: Extract<Gadget, { kind: 'ring' }>) {
+  const mount = new Group()
+  mount.position.copy(v3(gadget.position))
+  mount.quaternion.setFromUnitVectors(forward, v3(gadget.axis).normalize())
+  const fan = new Group()
+  const length = gadget.radius * 0.42
+  const blade = new BoxGeometry(0.34, length, 0.08)
+  const material = materials.get('railWhite')
+  for (let k = 0; k < 8; k++) {
+    const mesh = new Mesh(blade, material)
+    const angle = k / 8 * Math.PI * 2
+    mesh.position.set(Math.cos(angle) * (gadget.radius - length / 2 - 0.15), Math.sin(angle) * (gadget.radius - length / 2 - 0.15), -0.6)
+    mesh.rotation.set(0, 0.5, angle - Math.PI / 2)
+    fan.add(mesh)
+  }
+  const spin = gadget.speed * 0.12
+  fan.children[0].onBeforeRender = () => { fan.rotation.z = performance.now() / 1000 * spin % (Math.PI * 2) }
+  mount.add(fan)
+  mount.name = 'Turbine fan ' + gadget.id
+  root.add(mount)
+}
+
+/** Updrafts and wind tunnels: open cylinders of rising streaks, moving at the stream's speed. Turbine fans too. */
 export function addTraversalStreams(root: Group, materials: EnvironmentMaterials, network: TraversalNetwork) {
   for (const gadget of network.gadgets) {
+    if (gadget.kind === 'ring') addFan(root, materials, gadget)
     if (gadget.kind !== 'stream') continue
     const from = v3(gadget.from), to = v3(gadget.to)
     const span = from.distanceTo(to)

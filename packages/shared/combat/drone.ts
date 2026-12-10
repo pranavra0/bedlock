@@ -1,9 +1,9 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { component, type Entity } from '../ecs/world'
 import { dot, flat, length, minus, plus, reject, scale, unit, vec, type Vec3 } from '../movement/math'
-import { TICK, fallDeathY } from '../movement/tuning'
+import { TICK } from '../movement/tuning'
 import { turnToward } from '../movement/locomotion'
-import { canPlace, cut, hasClearPath, sweepStage } from '../physics/stage'
+import { canPlace, cut, fallDeathOf, hasClearPath, sweepStage } from '../physics/stage'
 import { droneTuning } from '../../content/drone/gunbot'
 import { abilityKind, fullCharges, pilotAbilities, type Ability, type GuidedTuning, type ShoutTuning,
   type VortexTuning } from '../../content/abilities/pilot'
@@ -502,7 +502,7 @@ function fly(entity: Pilot, state: DroneState, tuning: GuidedTuning, forwardHeld
   state.facing = turned
   const normal = glide(entity, state)
   const { position } = state.pose
-  const outside = position.y < fallDeathY || world.map && !world.map.contains(position)
+  const outside = position.y < fallDeathOf(world.terrain) || world.map && !world.map.contains(position)
   if (normal || outside || nearHostile(entity, position, tuning.trigger)) {
     pop(entity, state, tuning, normal)
     return true

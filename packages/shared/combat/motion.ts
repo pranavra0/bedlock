@@ -9,10 +9,10 @@ import { chestPoint, directionOf, stepAim, validateAim, facingOf } from './aim'
 import { isDead, ticks, combatTuning as t } from './rules'
 import { type Pilot, interruptSword, respawn } from './combatant'
 import type { ArenaInput, CombatInput } from './combat-input'
-import { fallDeathY, TICK } from '../movement/tuning'
+import { TICK } from '../movement/tuning'
 import { prepareParry, prepareSword, resolvePilotCombat, swordLunge } from './weapons'
 import { scale, unit, flat, length, plus, vec, type Vec3, minus, dot, reject } from '../movement/math'
-import { cut } from '../physics/stage'
+import { cut, fallDeathOf } from '../physics/stage'
 import { launchSteering, recovering } from './reaction'
 import { launchTuning, pilotLaunch } from '../../content/combat/pilot'
 import { dashSpeed, dashTuning, fireTether, releaseTether, rigTuning, tetherRope } from './rig'
@@ -51,7 +51,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const flung = world.entities.get(id, thrown)
   if (flung) {
     if (stepThrownMotor(m, flung.profile.restitution, flung.profile.stopSpeed)) world.entities.remove(id, thrown)
-    if (m.position.y < fallDeathY && !world.prediction) applyDamage(world, { source: flung.thrower, target: id, amount: entity.vitals.max,
+    if (m.position.y < fallDeathOf(m.physics.world) && !world.prediction) applyDamage(world, { source: flung.thrower, target: id, amount: entity.vitals.max,
       delivery: 'environment', unarmored: true })
     return false
   }
@@ -137,7 +137,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   if (grounded && !m.grounded && m.mode === 'Jump' && entity.role === 'mech') {
     emitCombat(entity, { type: 'action', action: 'leap', phase: 'active', point: m.position, actionId: combat.actionSequence || world.tick })
   }
-  if (m.position.y < fallDeathY) {
+  if (m.position.y < fallDeathOf(m.physics.world)) {
     if (!world.prediction || entity.role === 'pilot') applyDamage(world, { source: 'fall', target: id, amount: entity.vitals.max,
       delivery: 'environment', unarmored: true })
     return false

@@ -238,6 +238,7 @@ function spawnPickup(match: Match, position: Vec3, contents: LootContents, heldF
   match.entities.set(entity, transform, pickup)
   match.entities.set(entity, lifetime, { until: match.tick + ticks(contents.kind === 'rig' ? match.rules.rigLifetime : match.rules.lootLifetime) })
   if (contents.kind === 'patch') batPatch(match, entity, pickup)
+  return entity
 }
 
 /**
@@ -263,19 +264,29 @@ const freshAbility = (ability: Ability): LootContents => ({ kind: 'ability', abi
 
 /**
  * Abilities also stand at points of interest: when the round starts, `startingAbilities` different abilities wait at
- * supply sites between the rigs' (docs/city-trial-spec.md §5; where they live is still open).
+ * authored ability sites or, by default, the supply sites between the rigs.
  */
 export function placeStartingAbilities(match: Match) {
   const arena = operators(match)[0]
-  const { supplies } = match.map
+  const sites = match.map.abilitySites ?? match.map.supplies
   const count = Math.min(match.rules.startingAbilities, abilityIds.length)
-  if (!arena || !supplies.length || count <= 0) return
+  if (!arena || !sites.length || count <= 0) return
   const pool = [...abilityIds]
+  const offset = match.map.abilitySites ? Math.floor(match.random() * sites.length) : 0
   for (let index = 0; index < count; index++) {
     const ability = pool.splice(Math.floor(match.random() * pool.length), 1)[0]
-    const site = supplies[Math.floor((index + 0.5) * supplies.length / count) % supplies.length]
+    const site = sites[(offset + Math.floor((index + 0.5) * sites.length / count)) % sites.length]
     const position = groundPosition(arena.world.terrain, site, 1)
     if (position) spawnPickup(match, plus(position, vec(1.6, 0, 1.6)), freshAbility(ability))
+  }
+}
+
+export function placeFieldPatches(match: Match, sites: readonly Vec3[], until: number) {
+  for (const site of sites) {
+    const position = groundPosition(match.terrain, site, 3)
+    if (!position) continue
+    const id = spawnPickup(match, position, { kind: 'patch', patch: pick(match, patchIds) })
+    match.entities.set(id, lifetime, { until })
   }
 }
 

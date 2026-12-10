@@ -250,11 +250,22 @@ export class MatchConnection {
     }
   }
 
-  remoteOperators(): (OperatorState & PilotViewState)[] {
+  private presentationFrames() {
     const next = this.frames.findIndex(frame => frame.tick > this.viewTick)
     const left = next === -1 ? this.frames.at(-1) : this.frames[next - 1]
     const right = this.frames[next]
     const fraction = left && right ? (this.viewTick - left.tick) / (right.tick - left.tick) : 0
+    return { left, right, fraction }
+  }
+
+  fieldProjectiles() {
+    const { left, right, fraction } = this.presentationFrames()
+    const rows = interpolateEntities(left?.entities.fieldFlights ?? [], right?.entities.byId, fraction)
+    return spatialView(undefined, rows).abilities
+  }
+
+  remoteOperators(): (OperatorState & PilotViewState)[] {
+    const { left, right, fraction } = this.presentationFrames()
     return this.operators.filter(live => live.id !== this.id).map(live => {
       const a = left?.operators.find(operator => operator.id === live.id)
       const b = right?.operators.find(operator => operator.id === live.id)

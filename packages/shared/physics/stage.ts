@@ -2,6 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { vec, plus, minus, length, unit, type Vec3 } from '../movement/math'
 import { roadMesh, sweepMesh } from './road'
 import { castStageShape, markHeightfieldWorld, stageRays, terrainQueries, upright } from './stage-queries'
+import { fallDeathY } from '../movement/tuning'
 export { terrainQueries, upright } from './stage-queries'
 
 // Pilots use Rapier for terrain queries. Combat hitboxes are swept separately.
@@ -70,12 +71,20 @@ export function createStage(solids: StageSource): RAPIER.World {
   return world
 }
 
+const fallDeaths = new WeakMap<RAPIER.World, number>()
+
+/** The height below which anything on this stage is lost. Maps with a deep underside set their own. */
+export function fallDeathOf(world: RAPIER.World) {
+  return fallDeaths.get(world) ?? fallDeathY
+}
+
 /** Reuse the initialized broad phase and terrain shapes for an authored map. */
-export function stageTemplate(solids: readonly StageSolid[]): () => RAPIER.World {
+export function stageTemplate(solids: readonly StageSolid[], { fallDeath }: { fallDeath?: number } = {}): () => RAPIER.World {
   let template: { bytes: Uint8Array; handles: [StageSolid, number][] } | undefined
   return () => {
     if (!template) {
       const world = createStage(solids)
+      if (fallDeath !== undefined) fallDeaths.set(world, fallDeath)
       template = {
         bytes: world.takeSnapshot(),
         handles: Array.from(stageColliders.get(world)!, ([solid, collider]) => [solid, collider.handle]),
@@ -86,6 +95,7 @@ export function stageTemplate(solids: readonly StageSolid[]): () => RAPIER.World
     // Each restored world owns its colliders, including later fractures and salvage.
     const world = RAPIER.World.restoreSnapshot(template.bytes)
     if (solids.some(solid => 'heights' in solid)) markHeightfieldWorld(world)
+    if (fallDeath !== undefined) fallDeaths.set(world, fallDeath)
     stageColliders.set(world, new Map(template.handles.map(([solid, handle]) => [solid, world.getCollider(handle)])))
     return world
   }

@@ -4,7 +4,7 @@ import { isDead, ticks } from '../combat/rules'
 import { removePilot } from '../combat/world'
 import { type Match, joinMatch } from './world'
 import { beginBoss, deployMech, resolveBossResult, driveBossBots } from './boss'
-import { advanceSupplies, supplyStates, collectLoot, distance, flyLoot, placeStartingAbilities, placeStartingRigs, hasBounty } from './loot'
+import { advanceSupplies, supplyStates, collectLoot, distance, flyLoot, placeFieldPatches, placeStartingAbilities, placeStartingRigs, hasBounty } from './loot'
 import { patchTotal } from '../../content/patches/pilot'
 import { botCommand } from './bot'
 import { queueInput } from './commands'
@@ -19,6 +19,7 @@ import { hasClearPath } from '../physics/stage'
 import { inHole } from '../physics/holes'
 import { cutHoles } from '../combat/orbital'
 import { prismState, resetPrism } from './prism'
+import { advanceFieldEvents } from './field-events'
 
 export function setReady(match: Match, id: string, ready: boolean) {
   if (match.solo || !getOperator(match, id) || match.status !== 'lobby' && match.status !== 'finished') return
@@ -36,6 +37,7 @@ export function prepareRoundTick(match: Match, tick: number) {
   if (match.status === 'boss' && tick >= match.endAt) resolveBossResult(match, tick)
   if (!canPlay(match)) return
   advanceSupplies(match, tick)
+  advanceFieldEvents(match, tick)
   if (showdown(match)) {
     driveBossBots(match, tick)
     return
@@ -150,6 +152,7 @@ export function beginRound(match: Match, tick = match.tick) {
   match.supplyAt = tick + ticks(match.rules.supplyInterval)
   placeStartingRigs(match)
   placeStartingAbilities(match)
+  if (match.map.patchSites) placeFieldPatches(match, match.map.patchSites, match.endAt)
 }
 
 /** The seat farthest from danger. In the showdown the Titan is the only danger. */

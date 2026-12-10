@@ -110,3 +110,4 @@ export type ProgressEvent =
   | { type: 'selection' }
   | { type: 'prismArrival'; position: Vec3 }
   | { type: 'prismBreak'; position: Vec3; owner: string }
+  | { type: 'fieldEvent'; position: Vec3; name: string; warning: boolean }

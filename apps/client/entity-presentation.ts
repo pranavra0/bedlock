@@ -7,6 +7,7 @@ export type PresentedEntity = Pick<EntitySnapshot, 'id' | 'transform' | 'motion'
 export function captureEntityPresentation(rows: readonly EntitySnapshot[]) {
   const byId = new Map<string, PresentedEntity>()
   const byOwner = new Map<string, PresentedEntity[]>()
+  const fieldFlights: PresentedEntity[] = []
 
   // Detach the rendered fields before the client gives the mutable rows to prediction.
   for (const row of rows) {
@@ -31,9 +32,9 @@ export function captureEntityPresentation(rows: readonly EntitySnapshot[]) {
       const owned = byOwner.get(ownership.origin)
       if (owned) owned.push(item)
       else byOwner.set(ownership.origin, [item])
-    }
+    } else if (flight) fieldFlights.push(item)
   }
-  return { byId, byOwner }
+  return { byId, byOwner, fieldFlights }
 }
 
 export function interpolateEntities(rows: readonly PresentedEntity[], next: ReadonlyMap<string, PresentedEntity> | undefined, fraction: number) {

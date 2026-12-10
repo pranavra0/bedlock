@@ -93,11 +93,12 @@ async function start() {
   const captureEvents: CombatEvent[] = []
   let captureNow = 0
   const review = import.meta.env.DEV ? reviewView(search.get('lookdev')) : undefined
-  const graybox = import.meta.env.DEV && search.has('graybox')
   const [, , dodgeball] = await Promise.all([RAPIER.init(), loadModels(), loadDodgeball()])
   // One map per page load: a room on another map reloads the page on that map.
   const requestedMap = search.get('map')
   const map = arenaMaps[isMapId(requestedMap) ? requestedMap : defaultMapId]
+  const graybox = (map.id === 'paradiso' || import.meta.env.DEV) && search.has('graybox')
+  const practiceMap = map.id === 'paradiso' && search.get('traversal') === 'off' ? { ...map, traversal: undefined } : map
   const arenaScene = arenaScenes[map.id]
   const stage = makeStage(canvas, arenaScene.stage(!graybox), [0, 0, 0], undefined, arenaScene.shadowSpan)
   const ragdollWorld = new RagdollWorld(map.createStage, map.failures)
@@ -109,7 +110,7 @@ async function start() {
   const salvage = map.salvage && new SalvageView(scene, stage.materials, graybox)
   let salvagePhase: 'lifting' | 'docked' | undefined
   const fractures = map.failures.length ? new FailureView(scene, stage.materials, stage.tier, graybox, map.failures) : undefined
-  const rangeWorld = createCombatWorld(map, { targets: map.practice.targets, breakable: 'owned', policy: { ...practicePolicy,
+  const rangeWorld = createCombatWorld(practiceMap, { targets: map.practice.targets, breakable: 'owned', policy: { ...practicePolicy,
     respawn: id => id === range.id ? { spawn: solidGround(rangeWorld, range.spawn.position), yaw: range.spawn.yaw } : undefined,
     killed(target, damage) {
       const broke = claimPracticePrize(rangeWorld, target.id, damage.source)
@@ -151,6 +152,10 @@ async function start() {
   const field = new FlightView(scene, stage.tier)
   const audio = new GameAudio()
   const camera = new FollowCamera()
+  if (arenaScene.farPlane) {
+    camera.view.far = arenaScene.farPlane
+    camera.view.updateProjectionMatrix()
+  }
   const lookBack = new LookBack()
   const menuCamera = createMenuCamera()
   const menuStage = new MenuStage(scene, ragdollWorld, menuCamera, appearance, canvas)
@@ -222,6 +227,15 @@ async function start() {
     const next = new URL(location.href)
     if (map.id === 'lab') next.searchParams.delete('map')
     else next.searchParams.set('map', 'lab')
+    location.href = next.href
+  }
+  // Paradiso's blockout, the same way: its own map, reached from the home menu.
+  const openIsland = element<HTMLButtonElement>('open-island')
+  text(openIsland, map.id === 'paradiso' ? 'Leave Paradiso' : 'Paradiso')
+  openIsland.onclick = () => {
+    const next = new URL(location.href)
+    if (map.id === 'paradiso') next.searchParams.delete('map')
+    else next.searchParams.set('map', 'paradiso')
     location.href = next.href
   }
   const practiceSide = element<HTMLSelectElement>('practice-side')
@@ -614,7 +628,7 @@ async function start() {
     element('round-lobby').hidden = ready.hidden = !online
     element('invite-field').hidden = true
     invite.textContent = 'Invite'
-    join.hidden = practiceButton.hidden = openLab.hidden = Boolean(connection) || practice
+    join.hidden = practiceButton.hidden = openLab.hidden = openIsland.hidden = Boolean(connection) || practice
     practiceBattle.disabled = online || joiningRoom
     element('experimental-settings').hidden = online
     element('practice-settings').hidden = !practice
@@ -627,7 +641,7 @@ async function start() {
     netStatus.hidden = !online
     text(playLabel, connection || practice ? 'Resume' : 'Solo')
     play.hidden = online
-    play.disabled = join.disabled = practiceButton.disabled = openLab.disabled = false
+    play.disabled = join.disabled = practiceButton.disabled = openLab.disabled = openIsland.disabled = false
   }
 
   function syncLobby(state: FfaState, players: OperatorState[]) {
@@ -674,6 +688,7 @@ async function start() {
   /** Tells the local pilot what it collected or spilled, and when a bounty goes up. */
   function progressNotice(event: ProgressEvent) {
     if (event.type === 'bounty') return 'Bounty posted'
+    if (event.type === 'fieldEvent') return event.name + (event.warning ? ' in 5 seconds' : ' is live')
     if (event.type === 'spill') return pilotPatches[event.patch].name + ' patch knocked out'
     if (event.type === 'steal') return 'Stole ' + pilotPatches[event.patch].name + ' · ' + patchSummary(event.patch)
     if (event.type === 'prismBreak') return event.owner === arena.id ? 'Orbital Barrage · T to strike'
@@ -880,10 +895,14 @@ async function start() {
   }
   reset.onclick = resetRange
   const practiceDrill = element<HTMLSelectElement>('practice-drill')
+  const excursions = map.practice.excursions ?? {}
+  for (const label of Object.keys(excursions)) practiceDrill.add(new Option(label, label))
   practiceDrill.onchange = () => {
     const { starts } = map.practice
-    if (!Object.hasOwn(starts, practiceDrill.value)) return
-    const { spawn, yaw } = starts[practiceDrill.value as keyof typeof starts]
+    const drill = practiceDrill.value
+    const seat = excursions[drill] ?? starts[drill as keyof typeof starts]
+    if (!seat) return
+    const { spawn, yaw } = seat
     range.spawn.position = spawn
     range.spawn.yaw = yaw
     if (practice) resetRange()
@@ -1165,7 +1184,7 @@ async function start() {
     opponents.update(remote, viewTick, camera.view.quaternion, viewElapsed, groundAt)
     wakes.update([local, ...remote], arena.id, camera.view.position)
     pounceArcs.update(review || shot?.eye ? [] : [local, ...remote], arena.id)
-    abilityView.update(arena, local, remote, elapsed, viewTick)
+    abilityView.update(arena, local, remote, elapsed, viewTick, connection?.fieldProjectiles())
     effects.update(elapsed, camera.view.quaternion, blend)
     explosions.update(elapsed, camera.view)
     const ranged = practice && !connection

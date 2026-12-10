@@ -1,5 +1,7 @@
 # Bedlock — World and Map Design Specification
 
+The [as-built world plan](paradiso.md#the-island-as-built) shows the expanded rim, offshore islands, and underground loops. The [ravine rework](paradiso-ravine.md) records the preceding city blockout.
+
 ## 1. Vision
 
 Bedlock's map is a movement playground, an exploration sandbox and a combat arena, in that order. Traversing the world should be inherently enjoyable, even in the absence of opponents. Players should discover interesting routes, experiment with movement, assemble builds and become involved in spontaneous encounters as they explore.
@@ -24,7 +26,7 @@ The island should feel whimsical, energetic and inviting.
 
 The existing 225-unit Dunes footprint is not a design constraint. Bedlock's movement chains, heavy attacks, dashes, sliding, edge boosting and increasingly powerful builds warrant a substantially larger environment.
 
-Begin experimenting with a footprint of approximately 600 × 600 units, with room to expand toward 800 × 800 or beyond if traversal supports it. These dimensions are starting hypotheses, not limits. Measure effective traversal speeds using skilled movement chains and developed builds rather than nominal jet speeds.
+The first ravine blockout was about 320 units across. The current mainland is about 357 × 382 and the offshore islands bring the playable footprint to about 480 × 430. Further scale changes should follow travel times and encounter frequency with skilled movement chains and developed builds.
 
 The world should extend significantly in both vertical directions. Underground areas may reach 30–50 units below the main surface, while towers, suspended infrastructure and floating islands may reach 150 units or higher above it.
 
@@ -34,61 +36,41 @@ The map should initially support three to eight pilots. Smaller matches should r
 
 ## 4. Regions
 
-The island consists of seven interconnected regions. Each has a recognizable silhouette, color identity and traversal character, while sharing the broader architectural and artistic language of the world. Boundaries between regions should feel organic.
+Five surface regions surround Sunburst City, with the Garden above, three smaller islands beyond the rim, and a network below. Velocity Park's traversal ideas are distributed across the island. The Sunset Ruins hold the canyon and the Colosseum. Surface rim roads and underground loops let pilots cross districts without passing through the plaza.
 
 ### Sunburst City
 
-A colorful, vertically layered urban district with sloping streets, plazas, rooftop gardens, elevated transit lines and oversized commercial signage. Buildings should have exaggerated silhouettes, painted facades and accessible rooftops.
+A colorful city on terraces at the island's center, rising from the Ring Road to the Spire's crown. Its streets are rolling roads, and about a dozen big buildings each have a way up and a way down: the Meridian Spire (a needle with three open frames and an updraft core), the Exchange (a hollow tower with an atrium and launch pads on every floor), the Helix (a tower wrapped in a spiral road), the Gate (a building straddling the Ring Road) and a pair of slabs that make a wall-kick chimney.
 
-The city supports aerial duels, wall kicks, rooftop pursuits and sudden transitions between ground and airborne combat. Streets should favor continuous movement rather than conventional corridor-based combat. Covered passages and lower streets connect directly to the underground network.
+The city is the complicated zone: short sightlines, medium loot and the shotgun, blade and parry fights. The plaza sits over the Concourse, and the Ring Line, a broken halo of rail, circles the Spire between the roofs and the Garden.
 
-### Velocity Park
+### Launch Peak
 
-An enormous experimental transportation and recreation complex built around speed. Sweeping grind rails, roller-coaster-like structures, banked curves, halfpipes, launch ramps and elevated tracks dominate the landscape.
+A steep mountain at the north edge, hollowed into a rocket silo. Pilots fly in through the hangar mouth on its south face, and the exhaust updraft blasts them out of the summit, where the plume bends toward the Garden. A road cut into the face winds down from the summit, and a coaster runs down the southwest shoulder to the city. North to south is the island's long downhill: slide or roll from the Peak through the city to the Colosseum.
 
-The park should provide opportunities to build extreme momentum and discover increasingly expressive movement chains. Its infrastructure extends outward into other regions, making it part of the island's transportation network rather than an isolated stunt arena.
+### The Highlands
+
+A plateau at the northwest with sheer cliffs for wall-kicks. A waterfall pours off its south edge beside the head of the Flume, a one-way water slide down to Bloom Valley. Valley Lane climbs down its east face.
 
 ### Bloom Valley
 
-A lush landscape of rolling hills, flower fields, windmills, shallow waterways and scattered architectural structures. This region preserves and develops the natural movement qualities of Dunes.
+Dunes' rolling ground at the southwest: windmill hill, flower fields and Mirror Lake, where the Flume comes out. It is the open zone: rich loot, long sightlines for snipers and Kites, and crests that break those sightlines every 20 units or so. The Grotto, a crystal chamber, lies under a meadow shelf.
 
-Downhill sliding, terrain-assisted launches, low-altitude flight and open pursuits define the area. Painted meadows, drifting petals and sweeping cloud shadows establish a relaxed contrast to the city's density. The terrain should remain enjoyable to traverse at both low and extreme speeds.
+### Sunset Ruins
+
+A sandstone basin at the southeast. Six banded spires rise over the curved gorge, with ledges at several heights and a route along the floor. Sunset Arch frames the approach to the Colosseum, a sunken bowl with banked walls where the Dodgeball Run arrives.
 
 ### Cloudport
 
-A sprawling aviation and freight facility with enormous hangars, cranes, landing platforms, suspended walkways and launch towers. Aircraft and dropships move through the surrounding skies.
+Piers, hangars, gantry cranes and a mushroom control tower at the east edge. The runway and the crane pier reach out over the void, where a hit or a Boombox sends a pilot over the side. The Deep Line's terminus is below the apron, with a window onto the island's underside.
 
-Cloudport provides a natural home for supply drops, airborne treasure events and experimental propulsion infrastructure. Large open structures accommodate fast aerial engagements and Titan combat, while smaller maintenance routes connect to underground facilities.
+### The Underground
 
-### The Underworld
+The Deep Line links the Grotto, the Concourse, and Cloudport station. A northern loop passes through the Pumpworks, Switchyard, and Machine Hall, and can surface in the north ravine. The Cistern and Sunset Vault form a southern loop with a gorge exit. The underground has its own opening pickups and a chance of hosting the late cache.
 
-An interconnected subterranean environment containing abandoned subway stations, maintenance tunnels, caverns, scientific facilities and enormous machinery.
+### The Garden
 
-The underground should be a substantial part of the map, not a handful of narrow tunnels. Large chambers, vertical shafts, buried rail networks and sweeping passageways should allow high-speed movement and aerial combat below the surface.
-
-Multiple entrances and exits connect distant regions. Some passages should open onto the island's exposed underside, offering dramatic views of the sky below. Underground exploration rewards players with sheltered equipment, hidden caches and unconventional shortcuts.
-
-Artificial lighting, illuminated machinery, colored minerals and natural light entering through openings create a distinctive atmosphere without making navigation difficult.
-
-### Celestial Gardens
-
-A collection of suspended gardens, floating islands, observation platforms and architectural structures high above the main island.
-
-Players reach the gardens through launch towers, aerial boost rings, updrafts and ascending rails. These routes should be accessible to every rig, although different builds may reach them in different ways.
-
-The gardens provide panoramic views of the world, rewarding exploration and offering opportunities for spectacular high-altitude dives. Waterfalls, suspended vegetation and monumental structures establish a fantastical skyline visible from the surface.
-
-### Grand Canyon
-
-A monumental landscape of warm red and golden sandstone, deep ravines, layered cliffs, natural arches, towering mesas and winding riverbeds. The region draws from the scale and geological formations of the Grand Canyon, interpreted through Bedlock's vibrant, illustrated anime aesthetic.
-
-Terracotta, coral, ochre and sandstone contrast with turquoise water, patches of greenery and the saturated blue sky. Broad geological formations and stylized erosion patterns provide visual richness without requiring realistic rock textures.
-
-The canyon is a three-dimensional movement environment. Pilots dive between cliffs, swing beneath natural arches, wall-kick along rock faces, grind rails suspended across ravines and slide through winding channels. Mesa tops offer elevated combat spaces, while the canyon floor contains fast, sheltered routes.
-
-Launch pads and updrafts allow players to climb out of the depths without excessive fuel expenditure. Bridges, cliffside stations and abandoned excavation facilities integrate the canyon into the island's infrastructure.
-
-Natural caves and mining passages connect directly to the Underworld. Waterfalls and river channels connect toward Bloom Valley. The canyon should feel enormous and adventurous, encouraging players to explore its depths rather than simply fly over it.
+The Garden floats over the city, reached by cannon, the Peak plume, and the Spire turbine. Windbreak, Beacon Island, and Sunset Isle float outside the rim. Their return cannons land back on the mainland away from the outbound launch points.
 
 ## 5. World connectivity and verticality
 
@@ -108,7 +90,7 @@ Environmental movement infrastructure is a core gameplay system. It should compl
 
 ### Grind rails
 
-Grind rails form the backbone of the island's transportation network. They connect rooftops, valleys, underground chambers, canyon walls, floating islands and distant regions.
+Grind rails give the island a few fast shortcuts and stunt lines. Streets, hills, roofs and building openings provide the everyday routes between regions and elevations.
 
 Players enter rails while moving, accelerate or retain momentum along them, and leave at any point. Exiting a rail should transition naturally into jumping, sliding, flight, dashing or melee movement. Rail grinding should preserve player agency and permit meaningful combat interaction.
 

@@ -1,149 +1,153 @@
 # Paradiso: world plan
 
-This is the first slice of [map.md](map.md) §15. It sets the art direction, region identities, skyline, transport network and curated asset library. The layout itself is data, in `packages/content/maps/paradiso/plan.ts`. `plan.test.ts` checks its connectivity rules. The diagram below is drawn from that data: `npx tsx scripts/maps/paradiso-plan.ts` regenerates it.
-
-Nothing playable changes in this slice. The plan is the seed for the blockout (slice 3), and slice 2's movement laboratory will measure the distances in it.
+The diagram shows the playable [ravine blockout](paradiso-ravine.md). It uses the routes in `packages/content/maps/paradiso/plan.ts` and samples the terrain through the Exchange. Run `npx tsx scripts/maps/paradiso-plan.ts` to regenerate it. [The island as built](#the-island-as-built) describes how to open it in Practice.
 
 ![Paradiso plan and section](paradiso/plan.svg)
 
+The following sections capture the original world plan and [Skyah-inspired blockout](paradiso-rework.md).
+
 ## Slices
 
-1. **World plan** (this document): art direction, regions, skyline, transport network and asset library.
-2. **Movement laboratory** (built, awaiting playtest): grind rails, boost rings, launch pads, updrafts and one cannon in a test map. Measure effective speeds with every rig, then fix the world's dimensions.
-3. **Blockout**: the whole island in gray box, built from this plan, with every layer and connection.
+1. **World plan** (this document): art direction, regions, skyline, movement network and asset library.
+2. **Movement laboratory** (built and playtested): grind rails, boost rings, launch pads, updrafts and one cannon in a test map. Measure effective speeds with every rig, then fix the world's dimensions.
+3. **Blockout** (Skyah-inspired build): the whole island in gray box, with every layer and connection. See [The island as built](#the-island-as-built) and the [plan for the next blockout](paradiso-ravine.md).
 4. **Free Run**: the mode, rig swapping and traversal evaluation with every rig and upgraded builds.
-5. **Art slice**: one representative corner dressed, probably the Well plaza where city, park, canyon and valley meet.
-6. **Loot and events**: patch trails, breakables, equipment sites, supply drops and the first three field events.
+5. **Art slice**: one representative corner dressed, probably the plaza where the Avenue, the Concourse and the Spire meet.
+6. **Loot and events**: patch trails, breakables, prize turbines, equipment sites, supply drops, event islands and the first three field events.
 7. **Playtests and metrics**: player counts, traversal times, encounter frequency and rendering cost.
 
 ## Frame
 
-- **Coordinates.** +x is east, +z is south and +y is up. The main surface sits near y = 0.
-- **Footprint.** The island is about 640 × 640 units, inside a 660-unit square. Dunes is 225 across, so the island covers about eight Dunes. The rim is irregular, with headlands and bays rather than a square berm.
-- **Speed budget.** Soft speeds run 22–34 u/s and top speeds 38–66. At about 40 u/s on an express rail, the Ring Line (about 1,700 units of straight chords, more once curved) takes over 40 s. A good chain crosses the island in 15–20 s. Slice 2 replaces these estimates with measurements.
+- **Coordinates.** +x is east, +z is south and +y is up.
+- **Footprint.** The island is about 317 × 328 units, inside a 352-unit square. Cloudport's piers reach about 50 past the east rim. That is 0.6× the first blockout and 1.4× Dunes, and Skyah's size scaled by Bedlock's speed. Height takes the space back.
+- **Ground.** It falls from Launch Peak (summit 70) across the city's terraces (15–22) to the south rim (about 0). Everything outside the terraces carries Dunes' ripple at wavelength 20 and amplitude 4, damped in the city's streets.
 - **Layers.**
 
 | Layer | Height | What lives there |
 | --- | --- | --- |
-| Deep | below −12 | Subway, caverns, the Well's floor and the canyon floor (−45) |
-| Surface | −12 to 25 | Streets, meadow, plaza, aprons and the canyon rim |
-| Elevated | 25 to 100 | Rooftops, Ring Line (38), coaster, mesas and the Halo |
-| Sky | 100 and up | The gardens (125–195) and the spire top (170) |
+| Deep | below −2.5 | The Concourse (−3), the Deep Line, the Grotto (−18), Cloudport station (−10), the Colosseum floor (−8) and the gorge (−20) |
+| Surface | −2.5 to 25 | Streets, terraces, the Ring Road, meadows, the apron and the Silo floor |
+| Elevated | 25 to 85 | Rooftops, the Highlands (36), the Peak (70), the Ring Line (55–75) and the Helix (74) |
+| Sky | 85 and up | The Garden (95) and the Spire deck (100) |
 
-The underside is at −75. Underside windows open beneath the rim, and gusts along the cliffs carry pilots back onto the island. The global fall-death plane moves below −75, which the blockout must handle.
+The underside is at −60, and the fall-death plane at −72. Gusts at the rim's edges catch fallers: under Cloudport's piers, at the gorge's mouth, off Bloom's west edge and north of the Peak.
 
 ## Layout
 
-Four surface regions sit around a central plaza. The Underworld lies beneath most of them, and the gardens float above the middle.
+```
+                                 north (-z)
+   HIGHLANDS (36)             LAUNCH PEAK (70)
+   cliffs, waterfall,         silo inside, road cut into the face,
+   the Flume's head           coaster down the southwest shoulder
+          \                         |
+           \               SUNBURST CITY (terraces 15-22)  ---------  CLOUDPORT (6)
+            \              Spire, Exchange, Helix, Gate,             apron, hangars, cranes,
+             \             plaza over the Concourse                  runway and crane piers
+              \            THE GARDEN floats at 95                   over the void
+               \                   | Sunset Avenue
+   BLOOM VALLEY                     |
+   Dunes ground, windmills,     SUNSET RUINS
+   Mirror Lake, Grotto below    Colosseum, gorge under the arch, airship wreck
+                                 south (+z)
+```
 
-- **Sunburst City** is the north, and runs south down a boulevard to the plaza and the Well.
-- **Velocity Park** is the east. The Coaster Runout carries its rails into the canyon.
-- **Grand Canyon** is the southeast. Its floor is at underworld depth, so caves and mines meet the subway on the level.
-- **Bloom Valley** is the southwest. It grows out of Dunes, and Mirror Lake drains east into the canyon.
-- **Cloudport** is the northwest. Its piers overhang the rim and its hangars sink into maintenance levels.
-- **The Underworld** runs under the city, plaza, valley and canyon. Its windows open on the island's underside.
-- **Celestial Gardens** are five islands from y = 125 to 195, spread from Cloudport's skies to above the canyon.
-
-The plaza around the Well is the crossroads where four regions meet. The Boulevard, Plaza Steps and Meadow Path all lead there, and the Well's updraft comes up through the middle of it. It is the natural first convergence point and the best candidate for the art slice.
+| Region | Center (x, z) | Character |
+| --- | --- | --- |
+| Sunburst City | (0, 4), Ring Road radius 66 | Four terraces on a rise: the crown (22) under the Spire, the north terrace (22) under the Helix, the west terrace (17) under the Exchange and the plaza (15) over the Concourse. Streets ramp between them. |
+| Launch Peak | (10, −115) | A steep cone, wider to the south, with a flat summit ring at 70 round the silo's shaft. The hangar mouth is a slot in the south face. |
+| The Highlands | (−100, −88) | A plateau at 36 with sheer cliffs. The waterfall and the Flume's head are on its south edge. |
+| Bloom Valley | (−105, 75) | The full Dunes ripple, windmill hill, Mirror Lake and low ruins for cover. The Grotto is under a meadow shelf at 4. |
+| Sunset Ruins | (60, 105) | The Colosseum (floor −8, banked walls to a rim at 8, 76 across with its outer bank), the gorge under Sunset Arch, the wreck and broken columns. |
+| Cloudport | (125, −15) | A flat apron at 6, two hangars, the control tower, two gantry cranes, the runway pier and the crane pier. Cloudport station is under the apron. |
+| The Garden | (−30, 30) at 95 | One deck 44 × 38 with a keel, a fountain hub and two colonnades. |
 
 ## Skyline
 
-Every region owns one silhouette that can be seen from most of the island. Read together, they give the island a shape a pilot can steer by without a minimap.
+Each shape class appears once, and everything else stays under about 45, so a pilot can steer by silhouette.
 
-| Landmark | Region | Top | Silhouette | Role |
-| --- | --- | --- | --- | --- |
-| Meridian Spire | City | 175 | A slender needle with three halo rings | Tallest point and island center. Its core is the launch tower to the gardens. |
-| The Cascade | Gardens | 200 | A white waterfall from the highest island into Mirror Lake | Joins sky to valley. Read from below, it says "the way up is here". |
-| Cloudport Control | Cloudport | 115 | A mushroom tower between gantry cranes, with a moored airship | Marks the northwest. Dropships circle it. |
-| The Halo | Velocity Park | 95 | A vertical rail loop 90 across, standing on edge | The east's ring shape. The Skyway leaves from its crown. |
-| Sunset Arch | Canyon | 75 (120 above the floor) | A sandstone arch over the river | The southeast's arc. Stunt rails run over it and a thermal rises under it. |
-| Windmill Hill | Valley | 75 | Three oversized windmills on a round hill | Moving sails read at distance. |
-| The Well | Underworld | 6 | A lit round shaft in the plaza, with a dust column | Marks the underworld from above. |
+| Shape | Landmark | Top |
+| --- | --- | --- |
+| Needle | Meridian Spire | 132 |
+| Mountain with a plume | Launch Peak | 70, the plume to about 106 |
+| Helix | The Helix | 74 |
+| Mushroom | Cloudport Control | 67 |
+| Arch | Sunset Arch | 46 |
+| Waterfall | Highland Falls | 36 |
+| Bowl | The Colosseum | 8, pillars to 18 |
 
-Skyline rules:
+## Movement network
 
-- Keep one needle (the Spire), one ring (the Halo), one arch, one tower cluster and one waterfall. Each silhouette is a different shape class, so they never read as each other.
-- Mid-height mass (city blocks, hangars and mesas) stays under 60. Only landmarks break that, so the skyline stays legible.
-- From the gardens the whole island reads as a map: the regions' colors, the Ring Line's red loop and the river's turquoise line.
+The network alone connects every site without jet fuel, and the tests hold it to that. They also check that there are no dead ends, that every region connects to at least two others, that the underground opens from at least four surface regions, that every site can get back to the plaza, that the Garden is reached by cannon, updraft and turbine but never by rail, and that each outer region's station fires into the city to its own landing.
 
-## Transport network
+### Rails
 
-The network alone connects every site without jet fuel, and the tests hold it to that. They also check that there are no dead ends except secrets, that every region connects to at least two others, and that the underground opens from at least four surface regions. The gardens must be reachable by cannon, rail, updraft, boost rings and the launch tower.
+Four above ground, each with one job, plus the subway.
 
-| Line | Kind | Route | Character |
-| --- | --- | --- | --- |
-| Ring Line | Express rail, y 38 | Cloudport → City → Park → Canyon (trestle over the ravine) → Valley → Cloudport | The backbone. It is fast, always visible, and gives the island its red outline. |
-| Crosstown | Urban rail | Catapult deck → City rooftops → Park halfpipes | Threads between towers, then drops into the bowls to feed momentum. |
-| Deep Line | Subway rail, y −25 to −45 | Hangars → Spire station → Well → Junction → Canyon mine | The underground's spine. It carries interceptions and shortcuts under the plaza. |
-| Skyway, Garden Line, Crown Stair, Spire Bridge | Sky rails | Halo crown → gardens, and between the islands | Altitude, and the high-dive start points. |
-| The Halo and Coaster Runout | Stunt rails | Through the loop, then the coaster out over Sunset Arch to the mesa | The demanding route, with the biggest reward in momentum. |
-| River run | Slide | Mirror Lake outlet → falls → canyon floor | A downhill water channel from the valley into the canyon. |
+| Rail | Where | Job |
+| --- | --- | --- |
+| **Ring Line** (express) | A broken halo round the Spire, radius 64, falling from 75 to 55 clockwise | Aerial mastery. Five segments with four gaps of 12–20 units. Each segment ends on a kicker angled at the next, and a turbine sits in every gap. Two stations, decks on steel columns with pads from the street, put you on it. |
+| **Peak coaster** (stunt) | From the summit down the southwest shoulder to the west terrace | The fast, committed way down. |
+| **Gorge Line** (stunt) | Down into the gorge and under Sunset Arch's crown | A short skill line. |
+| **Gantry Line** (urban) | Along the first crane's beam and out over the crane pier | Edge risk over the void. |
+| Deep Line and Silo spur (subway) | Cloudport station → Concourse → Grotto, and Concourse → Silo floor | The underground spine. |
 
-Free height comes from the Spire core (launch tower), the street pads, the rim pad and the halfpipe lip (launch pads), and the Freight Catapult (cannon). The updrafts are the Well, the canyon thermal, the Arch thermal and the rim gusts. The Cascade Ladder is a chain of boost rings climbing beside the waterfall.
+### Roads
 
-Height is spent through the Cascade dive, the Skyline dive (the spire top between towers onto the street), the Harbor dive, the Park dive, rooftop chutes and the canyon drops.
+Roads are graded into the ground: level across their width, smoothed and grade-limited along their length, banked on bends, with soft shoulders back to the terrain. They follow the hills, so they roll.
 
-The map.md §5 example route exists in this graph: garden terrace → rooftop drop → rooftop chutes → street → covered passage → Spire station → Deep Line → canyon mine → riverbed.
+- **Ring Road** circles the city's rise at radius 66.
+- **Sunset Avenue** runs straight downhill from the plaza (15) to the Colosseum's rim (8), with boost pads on it. At the **interchange** it crosses over the Ring Road on a bridge, the Ring Road dips beneath it, and the Avenue tunnel runs under both: three levels.
+- **Peak Switchbacks** is one turn round the mountain, cut into its face, from the summit to the Ring Road's northeast. It follows a falling contour, so it hugs the slope.
+- **Valley Lane** meanders from the Highlands down the plateau's east face, past the Grotto shelf and the windmills to the Colosseum's west side.
+- **Port Road and the Runway** run from the Ring Road across the apron and out along the runway pier.
+- City streets ramp between the terraces and out to the Ring Road.
+
+### Cannons
+
+Station cannons stand at each region's far end and all fire into the city, each to its own landing: the Highlands to the Exchange's roof, Bloom to the crown's west side, the Ruins to the plaza, the pier's end to the Helix's roof and the Peak's northeast foot to the Spire's foot. Climb cannons fire to the Garden (from the plaza and Cloudport's catapult), to the Peak's summit (from the Colosseum's rim) and to the Spire's deck (from a rooftop north of the Exchange).
+
+### Pads, turbines and air
+
+- **Boost pads** (about 20): down the Avenue, along the Ring Road, the Switchbacks and Valley Lane, on the runway, down the Flume, at the Helix's foot, in the Colosseum's floor (into the banks) and at the foot of the Concourse's plaza ramp.
+- **Launch pads**: across the Exchange's atrium on every floor and up the atrium to the roof, onto the Ring Line's stations, onto the Gate's roof and the crane, up the Highlands' cliffs, and up out of the Grotto.
+- **Turbines**: on the Spire's flank aimed at the Garden, under Sunset Arch, on the Colosseum's west rim, at the runway's end, and in the Ring Line's four gaps. Prize payouts wait for slice 6.
+- **Updrafts**: the Silo's exhaust and the plume that bends from the summit toward the Garden, the Spire's core, the Concourse well up into the plaza, the gorge thermal and the four rim gusts.
+
+## The city
+
+| Building | Where | Play |
+| --- | --- | --- |
+| Meridian Spire | Crown terrace | Four legs round an updraft core to the deck at 100, open frames at 50, 75 and 92 for Tether, a turbine on the flank to the Garden. |
+| The Exchange | West terrace | 26 across, four floors of 11 round a 12-wide atrium open to the sky. Wall openings turn a quarter each floor. A pad on every floor throws across the atrium to the floor above; the atrium pad throws to the roof (61). A bridge joins the roof to the next block north, whose roof cannon fires to the Spire's deck. |
+| The Helix | North terrace | An 18-wide tower to 74 wrapped three times by a 7-wide spiral road. A boost pad at its foot. |
+| The Gate | Over the Ring Road, southwest | Two legs either side of the road and a block on top, with a pad up to the roof. |
+| Twin towers | East | Two 52-tall slabs 6 apart: a wall-kick chimney. |
+| Terrace blocks | Around the rise | Seven blocks 18–36 tall, perches every 40–60 units. One has a chute down to the Ring Road. |
+
+## Underground
+
+Rooms sit under flat terraces and are roofed with slabs at the terrace's height. Tunnels are roofed by convex fills from their ceiling up to the ground above, wherever they run deep enough, so the surface keeps rolling over them. Shallow stretches stay open: those are the cuts where tunnels come out.
+
+- **The Concourse** (32 × 30, floor −3, ceiling 10) under the plaza: two pillars, and six ways in: the plaza ramp (a boost pad at its foot launches you out, like Skyah's mall ramp), two street stairs, the well's updraft, the Ring Road tunnel and the Avenue tunnel (which comes out on the Colosseum's floor). The Deep Line and the Silo spur leave from it too.
+- **The Grotto** (44 × 40, floor −18, ceiling −1) under Bloom: crystal pillars round an event dais, the sinkhole in and two pads up through the roof.
+- **Cloudport station** (floor −10) under the apron: platforms, a stair up, and a window east onto the island's underside, with a rim gust outside.
+- **The Silo** inside Launch Peak: a shaft 24 across from its floor at 4 to the summit at 70. The hangar mouth's floor (16) runs in as a ledge, and the Silo spur arrives at the floor.
+- **The Flume**: a half-pipe slide from the Highlands' edge (35) down past the Grotto and through windmill hill into Mirror Lake, on trestles where it leaves the ground. Boost pads keep it one way.
 
 ## Region identities
 
 Each region has broad planes in a few mid-value colors, one accent color and its own shadow hue. Exact values are in `regions[].palette`.
 
-### Sunburst City
-
-- **Silhouette:** stepped towers with rounded tops, deep street canyons sloping south, oversized billboards and the Spire at the plaza's head.
-- **Palette:** cream and coral facades, teal glass, warm off-white trim and a sunflower-yellow signage accent. Shadows turn periwinkle.
-- **Traversal:** street pads launch onto rooftops, and chutes drop back down. Crosstown runs between towers and the Skyline dive comes down between them. Covered passages lead to the Spire station. Streets are wide enough to stay in flight without scraping walls.
-- **Rig readings:** Tether swings from the Spire rings and billboard frames. Anchor stops dead in street canyons. Keel slides the south-sloping boulevard into the plaza.
-- **Event hooks:** a treasure drone fleeing across rooftops, and billboards that flip to announce events.
-
-### Velocity Park
-
-- **Silhouette:** the Halo, coaster spaghetti, banked bowls and tall launch towers.
-- **Palette:** white track, candy-red and cobalt structures, and pale steel. The accent is yellow.
-- **Traversal:** halfpipes convert speed into height, and the lip launches to the Halo's crown. The Halo feeds the Skyway, and the Coaster Runout leaves for the canyon.
-- **Rig readings:** Comet uses the long straights. Keel uses the bowls and banked curves. Kite dives off the Halo crown.
-- **Event hooks:** rail rallies, and a runaway train on the Ring Line scattering patches.
-
-### Bloom Valley
-
-- **Silhouette:** soft round hills, windmills, Mirror Lake under the Cascade, and Dunes' rolling ground.
-- **Palette:** Dunes' painted meadow greens, with lilac and pink flower accents. Shadows turn blue.
-- **Traversal:** the Windmill slope slides to the meadow, and the Meadow run's rings fly low over the grass. The Sinkhole beside the lake drops into the Great Cavern. The Cascade Ladder climbs to the gardens.
-- **Rig readings:** Keel and the starter rig slide the hills. Kite rides the low ring run. Comet uses the open stretches.
-- **Event hooks:** giant dodgeballs rolling downhill, and petal storms.
-
-### Cloudport
-
-- **Silhouette:** curved hangar roofs, gantry cranes, the control tower, piers over the rim and a moored airship.
-- **Palette:** slate blue and pale grey-white industrial planes, with a safety-orange accent. This is the closest region to the current concrete look.
-- **Traversal:** the Freight Catapult fires to the west garden, and maintenance ramps lead into the hangar deep. The Hangar window opens on the underside, and the Rim gust lifts back up. Large open hangars give room for fast aerial and Titan fights.
-- **Rig readings:** Tether uses the cranes. Anchor uses the hangar interiors. Comet uses the apron runways.
-- **Event hooks:** supply dropships, a flying fortress and a convoy carrying rigs.
-
-### The Underworld
-
-- **Silhouette (from inside):** vaulted subway halls, the Great Cavern, the Well's shaft of daylight and machinery the size of buildings.
-- **Palette:** indigo stone, slate violet and warm umber, lit by sodium-amber lamps. Mineral veins in coral and amber. No cyan or violet glow, because those hues belong to pickups.
-- **Traversal:** the Deep Line can be flown or grinded, and chambers are big enough for air fights. The Well's updraft returns pilots to the plaza. The windows open onto the sky beneath the island.
-- **Rig readings:** Comet uses the Deep Line tunnels. Anchor and Tether use the chamber ceilings and machinery.
-- **Event hooks:** blackouts, an opening vault (the sealed vault site) and crystal growth.
-
-### Celestial Gardens
-
-- **Silhouette:** white terraced islands with hanging vegetation, waterfalls falling off their edges, and colonnades.
-- **Palette:** white stone, mint and leaf green, and pale sky grey, with a gold accent.
-- **Traversal:** sky rails between islands, and every edge is a dive start. The highest point is the Crown, the Cascade's source.
-- **Rig readings:** Kite has the long dives. Anchor hops from island to island. Tether swings under the colonnades.
-- **Event hooks:** low gravity, patch showers falling to the island below, and tower contests.
-
-### Grand Canyon
-
-- **Silhouette:** layered terracotta cliffs, mesas, Sunset Arch, the river and the trestle where the Ring Line crosses.
-- **Palette:** terracotta, coral, ochre and sandstone, with turquoise water as the accent. Shadows turn violet.
-- **Traversal:** the River run enters over the falls. Thermals lift from the floor to the rim and from the arch to the south garden. Stunt rails cross the ravine, and the cliffs are for wall-kicks. The mine joins the Deep Line on the level.
-- **Rig readings:** Tether swings under the arch. Kite dives into the ravine. Keel rides the riverbed slide. Anchor holds in thermals.
-- **Event hooks:** flash floods down the river channel.
+| Region | Palette | Rigs and abilities |
+| --- | --- | --- |
+| Sunburst City | Cream and coral facades, teal glass, warm off-white trim, a sunflower-yellow accent. Shadows turn periwinkle. | Tether on the Spire's frames and the towers; Anchor in the Exchange's atrium; Comet down the Avenue; Meteor from the Ring Line onto the plaza; Wild Goose down the streets. |
+| Launch Peak | Grey-brown rock, launch-pad white and rocket red, a warm amber accent. | Kite on the plume and the dives; Keel and Big Wheel down the Switchbacks and the coaster; Anchor in the Silo. |
+| The Highlands | Meadow greens and pale stone, a coral accent. | Wall-kicks on the cliffs; Keel down the Flume. |
+| Bloom Valley | Dunes' painted meadow greens, lilac and pink flower accents. Shadows turn blue. | Big Wheel and Keel over the hills; Kite and snipers in the open; Twister among loose patches. |
+| Sunset Ruins | Terracotta, coral, ochre and sandstone, turquoise accent. Shadows turn violet. | Dodgeball and brawls in the Colosseum; Meteor from the Garden onto its floor; Tether under the arch. |
+| Cloudport | Slate blue and pale grey-white, safety-orange accent. | Boombox on the piers; Tether on the cranes; Comet down the runway. |
+| The Underground | Indigo stone, slate violet and warm umber, sodium-amber lamps. No cyan or violet glow, because those hues belong to pickups. | Shotgun, blade and parry in the Concourse; Dodgeball bounces; Wild Goose down the tunnels. |
+| The Garden | White stone, mint and leaf green, a gold accent. | The high-value, high-exposure perch: Meteor, Kite, snipers, and everyone below shooting up. |
 
 ## Traversal visual language
 
@@ -154,8 +158,8 @@ Players should read what a structure does from its look. Every region uses the s
 | Grind rail | A round tube on spaced brackets. Express rails are red with white sleepers, sky rails white with gold collars, subway rails steel with amber marker lamps, stunt rails yellow. |
 | Boost pad | A flat plate with three stacked chevrons that pulse in the travel direction. |
 | Launch pad | A round plate with a ring and an upward chevron. The ring's tilt shows the launch direction. |
-| Launch cannon or tower | A big barrel or shaft with a lit muzzle ring and a dotted arc painted in the sky along its path. |
-| Boost ring | A free-floating hoop with an inner chevron. Chains are evenly spaced so the line reads. |
+| Launch cannon | A red barrel with a gold muzzle ring and its arc dotted across the sky: bold near the barrel, fading toward the landing, so everyone can read where a shot will come down. |
+| Turbine | A boost ring dressed as a jet nacelle: a gold intake lip in front, a white cowl, a red exhaust narrowing behind and a fan spinning round the rim. It is always mounted on something (a pylon, a frame, a rim), never floated in rows. |
 | Updraft | A column of drifting leaves, paper or dust with streaks moving up. No solid surface. |
 | Slide channel or river | A smooth trough with flow lines on the water. |
 
@@ -174,7 +178,7 @@ Free assets add detail. Gameplay geometry stays authored. Large signature struct
 | Coaster Kit | Kenney, CC0 | Coaster cars and station dressing. The track itself is procedural. |
 | Nature Kit | Kenney, CC0 | Valley and garden props: fences, logs and small rocks |
 | Stylized Nature MegaKit | Quaternius, CC0 | Trees, bushes, flowers and garden vegetation |
-| Modular Sci-Fi MegaKit | Quaternius, CC0, already in use | Underworld machinery, hangar interiors and supports |
+| Modular Sci-Fi MegaKit | Quaternius, CC0, already in use | Underground machinery, hangar interiors and supports |
 | Cyberpunk Game Kit | Quaternius, CC0, already in use | Vending machines and crates (breakables) |
 | Ultimate Spaceships | Quaternius, CC0 | Background aircraft and the flying fortress silhouette |
 | City Builder Bits, Space Base Bits | KayKit, CC0 | Low-poly filler for skyline buildings and Cloudport structures |
@@ -183,7 +187,7 @@ Unification: every import goes through one pipeline. It rescales to Bedlock unit
 
 ## Movement laboratory
 
-Slice 2 is built and awaiting its first playtest. Open it from the home menu's **Movement Lab** button (or `?map=lab`), then **Practice**. The map is in `packages/content/maps/lab.ts`, the infrastructure in `packages/content/traversal/network.ts` (data and tuning) and `packages/shared/movement/traversal.ts` (the motor's side). [Gameplay simulation](gameplay-simulation.md#traversal-infrastructure) describes the rules.
+Slice 2 is built, and its first playtest found the movement infrastructure working well. Open it from the home menu's **Movement Lab** button (or `?map=lab`), then **Practice**. The map is in `packages/content/maps/lab.ts`, the infrastructure in `packages/content/traversal/network.ts` (data and tuning) and `packages/shared/movement/traversal.ts` (the motor's side). [Gameplay simulation](gameplay-simulation.md#traversal-infrastructure) describes the rules.
 
 | Station | Where | What it tests |
 | --- | --- | --- |
@@ -197,9 +201,26 @@ Slice 2 is built and awaiting its first playtest. Open it from the home menu's *
 
 The readout at the top of the screen shows speed, peak speed and the running course clock. Courses are timed in simulation ticks, and a finish posts the time and average speed. Crossing 580 times a full south-to-north crossing of the lab by any route, which is the island-scale measurement slice 2 is for. Rig stands sit in a row just north of the spawn.
 
+## The island as built
+
+Open **Paradiso** from the home menu, then **Practice**. Start on the plaza with rig stands or choose **Underground Switchyard**, **Sunset Gorge**, or **Beacon Island** under **Developer → Practice drill**. The dressed blockout is the default view. Add `graybox` to the URL to inspect collision, or use `?map=paradiso&traversal=off` to try a route without powered infrastructure.
+
+The ravine runs from the Peak shoulder through Sunburst City into the Colosseum. A graded bridge and staggered roofs cross in the north. Bloom has lines onto the Exchange and down to the Concourse. The Exchange has a bridge at its upper floor and a lower opening above the ravine floor. Sunset Avenue crosses above the open southern channel. The east bank leads to Cloudport's hangars and runway, with a ramp down to the station. Spire decks rise toward the Garden, whose east and west edges open onto different dives.
+
+The mainland rim spans about **357 × 382 units**, with graded routes around the west and south. Sunset Gorge bends through six sandstone spires and opens beneath the arch into the Colosseum. The floor runs below the rock benches, and the spire tops offer short landing perches.
+
+The Garden remains over Sunburst. **Windbreak**, **Beacon Island**, and **Sunset Isle** sit over open air beyond the west, east, and south rims. Each has an outbound cannon and a return to a different mainland landing. Together with the mainland, they span roughly **480 × 430 units**.
+
+The Deep Line still runs from the Grotto through the Concourse to Cloudport. The blue northern loop adds the Pumpworks, Switchyard, and Machine Hall, with a ramp into the north ravine. The amber southern loop connects the Grotto to the Cistern, Sunset Vault, and Concourse, with a side exit into the gorge. Both loops have walkable routes. Some of the big rooms also have overhead platforms and machinery for air fights and shortcuts.
+
+Matches start with patch trails and sheltered ability pickups. An announced Dodgeball Run draws players to the Colosseum early. Later, the round seed picks a cache at the Cistern or Beacon Island. Either cache has time to be contested before Titan selection.
+
+[Surface plan, Exchange section, and underground plan](paradiso/plan.svg) · [Ravine proposal and playtest checks](paradiso-ravine.md)
+
 ## Open questions
 
 1. **Name.** Paradiso is still a working name.
-2. **Dunes.** Bloom Valley grows out of Dunes, but Dunes' layout doesn't fit inside the valley as it stands. Either keep Dunes as a separate map, or rebuild its tower and ring as valley features.
-3. **Fall death.** Today the island is ringed by cliffs. With underside windows and gusts, falling past −75 should still kill or respawn. Should pilots get a recovery rule, such as a rim gust that catches anyone falling near the cliff?
+2. **Dunes.** Dunes stays a separate map. Bloom Valley carries its ripple.
+3. **Fall death.** −72 on Paradiso, set per map. Gusts stand at four points on the rim. Should more of the rim catch a falling pilot?
 4. **Rails in the simulation.** Ruled in slice 2: a rail is a motor state. See [Movement laboratory](#movement-laboratory).
+5. **Bots** can route along the underground walkways. Their use of rails, pads, and cannons still needs traversal-aware planning.

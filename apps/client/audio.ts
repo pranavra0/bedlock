@@ -782,6 +782,8 @@ export class GameAudio {
 
   progression(event: ProgressEvent, listener: Vec3, facing: Vec3) {
     switch (event.type) {
+      case 'fieldEvent': this.play('supply', event.position, listener, facing, event.warning ? 0.32 : 0.52, 0.85,
+        { range: 500, falloff: 0.005 }); break
       case 'supplyArrival': this.play('supply', event.position, listener, facing, 0.42, 1, { range: 300, falloff: 0.02 }); break
       case 'pickup': this.pickup(event.kind, event.kind === 'patch' && event.down); break
       case 'steal': this.pickup('patch'); break

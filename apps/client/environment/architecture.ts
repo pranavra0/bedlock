@@ -14,10 +14,16 @@ const plainFaces: Partial<Record<StageTone, Finish>> = {
   facade: 'plainFacade', oxide: 'plainOxide', steel: 'plainSteel', ramp: 'plainRamp',
 }
 
-export function addStageSolid(kit: EnvironmentKit, solid: StageSolid, appearance: 'standard' | 'plain' | 'graybox') {
+/** `paint` replaces the tone's finish on every face, as a blockout region color. */
+export function addStageSolid(kit: EnvironmentKit, solid: StageSolid, appearance: 'standard' | 'plain' | 'graybox', paint?: Finish) {
   const { tone } = solid
   const graybox = appearance === 'graybox'
-  const finish = graybox ? 'concrete' : (appearance === 'plain' ? plainFaces[tone] : undefined) ?? faces[tone]
+  const finish = paint ?? (graybox ? 'concrete' : (appearance === 'plain' ? plainFaces[tone] : undefined) ?? faces[tone])
+  if (paint && 'path' in solid) {
+    const { vertices, asphalt, stripes, shoulders, shell } = sweepMesh(solid)
+    kit.hull(paint, { vertices, faces: [...asphalt, ...stripes, ...shoulders, ...shell] })
+    return
+  }
   if ('heights' in solid) {
     const { vertices, faces } = heightfieldMesh(solid)
     // Smooth normals let the shader blend grass into sand across the slope.
@@ -43,7 +49,7 @@ export function addStageSolid(kit: EnvironmentKit, solid: StageSolid, appearance
     return
   }
   frame.part(finish, [0, 0, 0], [w, h, d], tone !== 'floor')
-  if (graybox || tone === 'floor') return
+  if (graybox || paint || tone === 'floor') return
   if (tone === 'ramp') {
     for (const side of [-1, 1]) {
       const x = side * w / 2

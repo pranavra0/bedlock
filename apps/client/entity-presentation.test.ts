@@ -43,3 +43,13 @@ it('preserves a projectile expiry tick in remote presentation', () => {
   const captured = captureEntityPresentation(rows)
   expect(spatialView('pilot', captured.byOwner.get('pilot')!).abilities[0].until).toBe(540)
 })
+
+it('keeps a field projectile visible before and after pilot deflection', () => {
+  const ball: EntitySnapshot = { id: 'field-ball', ownership: {}, transform: { position: vec() },
+    flight: { style: { kind: 'ability', ability: 'dodgeball' }, direction: vec(1), distance: 0 } }
+  const start = captureEntityPresentation([ball])
+  const after = captureEntityPresentation([{ ...ball, ownership: { credit: 'pilot' } }])
+  expect(spatialView(undefined, start.fieldFlights).abilities).toContainEqual(expect.objectContaining({ id: ball.id }))
+  expect(spatialView(undefined, after.fieldFlights).abilities).toContainEqual(expect.objectContaining({ id: ball.id, owner: 'pilot' }))
+  expect(after.byOwner.has('pilot')).toBe(false)
+})
