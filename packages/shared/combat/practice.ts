@@ -16,7 +16,10 @@ import { impulseBody } from './spatial'
 import { applyDamage } from './damage'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { traceShot, castPlayer } from './hitboxes'
-import { destroyOwned, practiceMotor } from './components'
+import { destroyOwned, operatorMotor, practiceMotor, transform } from './components'
+import { barrage, cutHoles, grantPower, groundUnder, orbitalStrike, prize, spawnPrism } from './orbital'
+import { prismRules } from '../../content/match/prism'
+import type { CombatWorld } from './world'
 import { cancelStrike, dummyBehavior, dummyStrikeOrigin, resetDummy, slideDummy, type Dummy } from './practice-targets'
 
 /** Practice equipment: the pistol plus one chosen weapon, and the chosen ability, all full. */
@@ -52,6 +55,35 @@ export function resetRange(entity: Pilot, loadout = practiceLoadout(entity)) {
   entity.abilities.stats = freshCastStats()
   respawn(entity)
   setPracticeLoadout(entity, loadout)
+  for (const [id] of entity.world.entities.query(prize)) entity.world.entities.destroy(id)
+  for (const [id] of entity.world.entities.query(orbitalStrike)) entity.world.entities.destroy(id)
+  entity.world.entities.remove(entity.id, barrage)
+  cutHoles(entity.world, [])
+}
+
+/**
+ * The range always has a Prism: one hovers just off the start the moment practice begins, and a fresh one
+ * appears as soon as the last breaks. Returns where a new one appeared.
+ */
+export function keepPracticePrism(world: CombatWorld, start: Vec3) {
+  if (world.entities.query(prize).length) return undefined
+  const toward = unit(flat(vec(-start.x, 0, -start.z)))
+  const site = plus(start, scale(length(toward) > cut ? toward : vec(1, 0, 0), 14))
+  const ground = groundUnder(world, site.x, site.z, start.y + 40) ?? start.y
+  const position = vec(site.x, ground + prismRules.altitude.min + 4, site.z)
+  spawnPrism(world, `prism-${world.tick}`, Math.imul(world.tick + 1, 0x27d4eb2d), position, position)
+  return position
+}
+
+/** Breaking the range's Prism hands its power to the pilot who landed the last hit. Returns where it broke. */
+export function claimPracticePrize(world: CombatWorld, id: string, source: string) {
+  const power = world.entities.get(id, prize)
+  const position = world.entities.get(id, transform)?.position
+  if (!power || !position) return undefined
+  world.entities.destroy(id)
+  const winner = world.entities.get(source, operatorMotor)
+  if (winner && !isDead(winner.vitals)) grantPower(world, source, power)
+  return { ...position }
 }
 
 export function enemyCombat(entity: Pilot, target: Dummy) {

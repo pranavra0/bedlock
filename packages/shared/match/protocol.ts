@@ -1,4 +1,5 @@
 import type { FractureState } from '../combat/fracture'
+import type { TerrainHole } from '../physics/holes'
 import type { PilotViewState } from '../combat/presentation'
 import type { ArenaInput, CombatEventRecord } from '../combat/combat-input'
 import type { EntitySnapshot } from '../combat/entity-snapshot'
@@ -30,7 +31,7 @@ export interface InputCommand {
 }
 
 const button = {
-  active: 1 << 0, jump: 1 << 1, jumpHeld: 1 << 2, ads: 1 << 3, fire: 1 << 4,
+  active: 1 << 0, jump: 1 << 1, jumpHeld: 1 << 2, ads: 1 << 3, fire: 1 << 4, strikePressed: 1 << 5,
   melee: 1 << 6, meleePressed: 1 << 7, boost: 1 << 8,
   parryPressed: 1 << 11,
   deployPressed: 1 << 12, reload: 1 << 13, cycleWeapon: 1 << 14, dropWeapon: 1 << 15, crouch: 1 << 16,
@@ -46,7 +47,7 @@ export function encodeInput(sequence: number, viewTick: number, input: ArenaInpu
     buttons = button.active
     const flags = { ...movement, ...combat, ads: aim.ads }
     for (const key of ['jump', 'jumpHeld', 'ads', 'fire', 'melee', 'meleePressed',
-      'boost', 'boostPressed', 'crouch', 'deployPressed', 'parryPressed', 'dashPressed', 'reload', 'cycleWeapon', 'dropWeapon', 'fireHeld', 'pounceHeld', 'roarPressed'] as const) {
+      'boost', 'boostPressed', 'crouch', 'deployPressed', 'parryPressed', 'dashPressed', 'reload', 'cycleWeapon', 'dropWeapon', 'fireHeld', 'pounceHeld', 'roarPressed', 'strikePressed'] as const) {
       if (flags[key]) buttons |= button[key]
     }
   }
@@ -88,6 +89,7 @@ export function decodeInput(command: InputCommand, hold = false): ArenaInput & {
       pounceHeld: pressed(button.pounceHeld), roarPressed: edge(button.roarPressed), melee: pressed(button.melee),
       meleePressed: edge(button.meleePressed),
       parryPressed: edge(button.parryPressed), dashPressed: edge(button.dashPressed), deployPressed: edge(button.deployPressed),
+      strikePressed: edge(button.strikePressed),
       reload: edge(button.reload), cycleWeapon: edge(button.cycleWeapon), dropWeapon: edge(button.dropWeapon),
       selectSlot: active && !hold ? command.selectSlot : undefined,
     },
@@ -106,6 +108,8 @@ export type OperatorState = Omit<PilotViewState, 'rockets' | 'abilities' | 'pads
   chips: number
   armor: number
   spawnProtectedUntil?: number
+  /** Orbital strikes left, while the pilot holds a barrage. */
+  barrage?: number
 }
 
 /** The between-life store sells weapons and abilities, handed over on respawn. */
@@ -134,6 +138,7 @@ export interface MatchSnapshot {
   operators: OperatorState[]
   entities: EntitySnapshot[]
   fractures?: FractureState[]
+  holes: TerrainHole[]
   events: CombatEventRecord[]
   credits: number
   nextLife: ShopItem[]

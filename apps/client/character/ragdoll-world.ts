@@ -3,7 +3,8 @@ import type { Breakable } from '../../../packages/content/maps/failures'
 import { salvageDeck } from '../../../packages/content/maps/salvage'
 import type { FractureState } from '../../../packages/shared/combat/fracture'
 import type { SalvagePose } from '../../../packages/shared/combat/salvage'
-import { addStageCollider, createStage, removeStageCollider, type StageSource } from '../../../packages/shared/physics/stage'
+import { addStageCollider, createStage, removeStageCollider, type StageSolid, type StageSource } from '../../../packages/shared/physics/stage'
+import { carveStage, sameHoles, type TerrainHole } from '../../../packages/shared/physics/holes'
 
 const stepSize = 1 / 60
 
@@ -13,6 +14,7 @@ export class RagdollWorld {
   private accumulator = 0
   private readonly fallen = new Set<Breakable>()
   private salvage?: RAPIER.Collider
+  private holes: TerrainHole[] = []
 
   constructor(solids: StageSource, private readonly breakables: readonly Breakable[] = []) {
     this.world = createStage(solids)
@@ -20,6 +22,13 @@ export class RagdollWorld {
     this.world.timestep = stepSize
     this.world.numSolverIterations = 8
     this.world.maxCcdSubsteps = 4
+  }
+
+  /** Bodies fall through the shafts orbital strikes burn. */
+  carve(solids: readonly StageSolid[], holes: readonly TerrainHole[]) {
+    if (sameHoles(this.holes, holes)) return
+    this.holes = holes.map(hole => ({ ...hole }))
+    carveStage(this.world, solids, this.holes)
   }
 
   step(elapsed: number, fractures?: readonly FractureState[], salvage?: SalvagePose) {

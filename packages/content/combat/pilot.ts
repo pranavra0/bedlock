@@ -72,19 +72,24 @@ export const pilotLaunch = {
 
 /**
  * Air melee. A melee hit on an airborne pilot hangs the victim, and the attacker if it is airborne too:
- * velocity damps toward `drift` and gravity drops, but every control keeps working.
+ * horizontal speed damps toward `drift`, vertical speed settles and each hit bobs them up, but every control keeps working.
  */
 export const pilotHang = {
-  duration: 0.4,
+  /** Outlasts the light's repeat, so a string of lights holds without a gap where gravity takes over. */
+  duration: 0.55,
   /** Each further light hit refreshes the hang at this share of the previous refresh. */
-  refreshScale: 0.75,
+  refreshScale: 1,
   /** Total hang per exchange. After it, a new exchange needs this rest or a landing. */
-  cap: 1.2,
+  cap: 1.7,
   rest: 0.6,
+  /** Horizontal speed the hang lets through; speed above it bleeds off by `damping` per tick. */
   drift: 2.5,
-  /** Share of the speed above `drift` removed per tick. */
   damping: 0.3,
-  gravity: 0.25,
+  /** Hanging pilots don't sink: gravity is off and vertical speed settles by this share per tick. */
+  gravity: 0,
+  settle: 0.14,
+  /** Each hang hit bobs both pilots up at this speed, so a string of lights climbs a touch instead of sinking. */
+  lift: 1.8,
   /** Share of fuel capacity given back to each hanging pilot on every hang hit. */
   fuel: 0.06,
 }

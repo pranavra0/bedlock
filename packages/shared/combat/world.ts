@@ -24,6 +24,8 @@ import { contactGeometry, dashControl, defense, destroyOwned, health, hurtbox, l
 import { clearEffects } from './effects'
 import { advanceDrones, installDrone, removeDrone } from './drone'
 import { accumulateFields, addBody, advanceFreeBodies, expireSpatial, resolveSpatialImpulses } from './spatial'
+import { advanceHover, advanceStrikes, openPendingHoles, resolveBarrage } from './orbital'
+import type { TerrainHole } from '../physics/holes'
 
 export interface CombatPolicy {
   allowsDamage(source: string, target: string): boolean
@@ -59,6 +61,8 @@ export interface CombatWorld {
   readonly prediction: boolean
   readonly mutableTerrain: boolean
   readonly fractures?: FractureState[]
+  /** Shafts burned through the arena this round. The server owns them; clients install them from snapshots. */
+  readonly holes: TerrainHole[]
   tick: number
   salvage?: SalvageRuntime
 }
@@ -79,7 +83,7 @@ export function createCombatWorld(source: StageSource | ArenaMap, options: {
       allowsInfluence: options.allowsDamage }, authoritative: options.authoritative ?? false, tick: 0,
     terrain: map ? map.createStage() : createStage(source as StageSource), map,
     arenaBounds: options.arenaBounds ?? map?.bounds, entities: new Entities(), events: [],
-    prediction: options.prediction ?? false, mutableTerrain: options.breakable === 'owned', fractures: options.breakable ? freshFractures({ map }) : undefined,
+    prediction: options.prediction ?? false, holes: [], mutableTerrain: options.breakable === 'owned', fractures: options.breakable ? freshFractures({ map }) : undefined,
   }
   for (const definition of options.targets ?? []) spawnDummy(world, definition)
   return world
@@ -188,15 +192,20 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
   resolveThrown(world, throws)
   for (const { pilot } of ready) resolveActionImpacts(pilot)
   for (const { pilot, input } of ready) resolvePilot(pilot, input.combat)
+  for (const { pilot, input } of ready) resolveBarrage(pilot, input.combat)
   advanceDrones(world)
+  advanceStrikes(world)
 
   // Spawns from actions above participate in flight this tick. Fields start at the next sample.
   resolveSpatialImpulses(world)
   advanceFreeBodies(world)
+  advanceHover(world)
   advanceFlights(world)
   // Late deliveries still share the same character response budget for this tick.
   resolveSpatialImpulses(world)
   expireSpatial(world)
+  // Shafts open after every contact of the tick has resolved against the old terrain.
+  openPendingHoles(world)
 }
 
 export function stepPilot(pilot: Pilot, input: ArenaInput & { active?: boolean }) {

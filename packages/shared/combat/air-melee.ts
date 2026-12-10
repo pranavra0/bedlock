@@ -1,9 +1,13 @@
 import { parryTuning, pilotHang, pilotKnockdown, pilotLaunch, pilotSpike } from '../../content/combat/pilot'
-import { length, scale } from '../movement/math'
-import { chestPoint } from './aim'
+import type { BladeReactionTuning } from '../../content/match/prism'
+import { component, type Entity } from '../ecs/world'
+import { flat, length, plus, scale, unit, vec, type Vec3 } from '../movement/math'
+import { chestPoint, directionOf } from './aim'
+import { motion } from './components'
 import { interruptSword, type Pilot } from './combatant'
 import { emitCombat } from './events'
 import { isDead, ticks } from './rules'
+import { impulseBody } from './spatial'
 
 /**
  * One air melee exchange. Hits refresh `until` at a shrinking duration, never past `start + cap`.
@@ -64,6 +68,8 @@ export function enterHang(entity: Pilot) {
   const start = hang?.start ?? tick
   const duration = Math.max(1, ticks(pilotHang.duration * pilotHang.refreshScale ** refreshes))
   entity.defense.hang = { start, until: Math.min(start + cap, tick + duration), refreshes }
+  const m = entity.movement
+  m.velocity = { ...m.velocity, y: Math.max(m.velocity.y, pilotHang.lift) }
   const rocket = entity.movement.rocket
   rocket.fuel = Math.min(entity.movement.tuning.rocket.capacity, rocket.fuel + entity.movement.tuning.rocket.capacity * pilotHang.fuel)
   if (!hang) emitCombat(entity, { type: 'telegraph', from: entity.movement.position, source: entity.id, attack: 'hang' })
@@ -89,16 +95,16 @@ export function dashOutOfReactions(entity: Pilot) {
 }
 
 /**
- * The hang's motor adapter. Damps velocity toward a slow drift and returns the gravity scale for this tick.
+ * The hang's motor adapter. Damps horizontal speed toward a slow drift, settles vertical speed and returns the gravity scale.
  * Steering, thrust and dash still apply on top.
  */
 export function hangMotion(entity: Pilot) {
   if (!hanging(entity)) return 1
   const m = entity.movement
-  const speed = length(m.velocity)
-  if (speed > pilotHang.drift) {
-    m.velocity = scale(m.velocity, (pilotHang.drift + (speed - pilotHang.drift) * (1 - pilotHang.damping)) / speed)
-  }
+  const { x, z } = m.velocity
+  const speed = Math.hypot(x, z)
+  const keep = speed > pilotHang.drift ? (pilotHang.drift + (speed - pilotHang.drift) * (1 - pilotHang.damping)) / speed : 1
+  m.velocity = vec(x * keep, m.velocity.y * (1 - pilotHang.settle), z * keep)
   return pilotHang.gravity
 }
 
@@ -128,4 +134,95 @@ export function settleAirReactions(entity: Pilot) {
   interruptSword(entity)
   defense.knockdown = { until: world.tick + ticks(pilotKnockdown.duration), getUpAt: world.tick + ticks(pilotKnockdown.getUp) }
   emitCombat(entity, { type: 'telegraph', from: chestPoint(movement), source: entity.id, attack: 'knockdown' })
+}
+
+/**
+ * A body that answers the blade the way an airborne pilot does: lights hold it in the air for the combo,
+ * a heavy launches it along the aim, and a heavy aimed down spikes it into the ground, where it lies pinned.
+ * The body's motion controller reads the state through `bladeHold`.
+ */
+export interface BladeReactions {
+  tuning: BladeReactionTuning
+  hang?: { start: number; until: number }
+  carryUntil?: number
+  spikeUntil?: number
+  downUntil?: number
+}
+export const bladeReactions = component<BladeReactions>('blade reactions')
+
+export type BladeHold = 'free' | 'hang' | 'carry' | 'spiked' | 'down'
+
+export function bladeHold(state: BladeReactions, tick: number): BladeHold {
+  if (state.downUntil !== undefined && tick < state.downUntil) return 'down'
+  if (state.spikeUntil !== undefined && tick < state.spikeUntil) return 'spiked'
+  if (state.hang && tick < state.hang.until) return 'hang'
+  if (state.carryUntil !== undefined && tick < state.carryUntil) return 'carry'
+  return 'free'
+}
+
+/** A spiked body met the ground: it lies pinned until `down.duration` passes or a heavy pops it up. */
+export function landSpiked(state: BladeReactions, tick: number) {
+  delete state.spikeUntil
+  delete state.hang
+  state.downUntil = tick + ticks(state.tuning.down.duration)
+}
+
+/** The blade struck a reacting body. The attacker hangs with a held body and is freed to chase a launched one. */
+export function strikeReactingBody(attacker: Pilot, id: Entity, state: BladeReactions, heavy: boolean, direction: Vec3) {
+  const { world } = attacker
+  const { tick } = world
+  const { tuning } = state
+  const speed = world.entities.get(id, motion)
+  const cause = { kind: 'actor' as const, source: attacker.id }
+  const hold = bladeHold(state, tick)
+  const aim = attacker.swordControl.swordSwing?.launch ?? directionOf(attacker.look.aim.yaw, attacker.look.aim.pitch)
+  const drive = (vector: Vec3) => {
+    if (speed) speed.velocity = vec()
+    impulseBody(world, id, { vector, strong: true, cause })
+  }
+  if (hold === 'down') {
+    // Pinned to the ground: a light only chips it, a heavy pops it back into the air.
+    if (!heavy) return
+    delete state.downUntil
+    state.carryUntil = tick + ticks(tuning.launch.carry)
+    drive(scale(unit(plus(flat(aim), vec(0, 2.2))), tuning.down.popup))
+    endHang(attacker)
+    return
+  }
+  if (heavy) {
+    delete state.hang
+    const launch = unit(aim)
+    if (launch.y < -Math.sin(pilotSpike.pitch)) {
+      state.spikeUntil = tick + ticks(tuning.spike.reaction)
+      drive(scale(launch, tuning.spike.push))
+    } else {
+      state.carryUntil = tick + ticks(tuning.launch.carry)
+      drive(scale(launch, tuning.launch.push))
+    }
+    endHang(attacker)
+    return
+  }
+  // A light holds it for the combo, refreshed per hit up to the cap; after the cap it slips free for `rest`.
+  const { hang } = tuning
+  let current = state.hang
+  if (current && tick >= current.start + ticks(hang.cap + hang.rest)) current = undefined
+  if (current && tick >= current.start + ticks(hang.cap)) {
+    impulseBody(world, id, { vector: scale(direction, tuning.lightPush * 2), strong: false, cause })
+    return
+  }
+  const start = current?.start ?? tick
+  state.hang = { start, until: Math.min(start + ticks(hang.cap), tick + ticks(hang.duration)) }
+  delete state.spikeUntil
+  delete state.carryUntil
+  if (speed) speed.velocity = scale(speed.velocity, 0.2)
+  impulseBody(world, id, { vector: scale(direction, tuning.lightPush), strong: false, cause })
+  if (!attacker.movement.grounded) enterHang(attacker)
+}
+
+/** The hang's motion for a held body: speed above `drift` bleeds off each tick. */
+export function dampHeldBody(state: BladeReactions, velocity: Vec3) {
+  const { drift, damping } = state.tuning.hang
+  const speed = length(velocity)
+  if (speed <= drift) return velocity
+  return scale(velocity, (drift + (speed - drift) * (1 - damping)) / speed)
 }

@@ -9,12 +9,12 @@ import { explosionPresets, type ExplosionKind } from './explosion-presets'
 import { confirmationKind, impactFeedback, type ConfirmationKind, type Hit } from './impact-feedback'
 import { impactSample, impactSamples, type ImpactSample } from './impact-audio'
 import { rewardSample, rewardSamples, type RewardSample } from './reward-audio'
-import { Atmosphere, atmospherePresets, spaceImpulse } from './atmosphere'
-import type { MapId } from '../../packages/content/maps/arena'
+import { spaceImpulse } from './atmosphere'
+import { dropImpact, renderCinematic, type CinematicSounds } from './cinematic-audio'
 import type { PilotWeapon } from '../../packages/content/weapons/pilot'
 
 const cues = ['rifle', 'smg', 'shotgun', 'precision', 'launcher', 'reload', 'footstep', 'footstep-2', 'footstep-3',
-  'footstep-4', 'land', 'impact', 'supply'] as const
+  'footstep-4', 'land', 'impact', 'supply', 'orbital-blast', 'orbital-theme'] as const
 /** Footsteps rotate through recorded variants so a run never repeats the same step. */
 const footsteps = ['footstep', 'footstep-2', 'footstep-3', 'footstep-4'] as const satisfies readonly Cue[]
 type Cue = typeof cues[number]
@@ -175,7 +175,6 @@ export class GameAudio {
   private front?: GainNode
   /** Send into the shared reverb that makes the arena sound large. */
   private space?: GainNode
-  private atmosphereBed?: Atmosphere
   private readonly rewards = new Map<RewardSample, AudioBuffer>()
   private chipStreak = { count: 0, at: -Infinity }
   private step = 0
@@ -197,6 +196,8 @@ export class GameAudio {
   private lastSpeed = 0
   private duckUntil = 0
   private readonly rockets = new Map<string, RocketVoice>()
+  private cinematic?: CinematicSounds
+  private theme?: AudioBufferSourceNode
 
   resume() {
     if (!this.context) {
@@ -237,7 +238,14 @@ export class GameAudio {
       }
       for (const cue of cues) {
         void fetch(import.meta.env.BASE_URL + 'sfx/' + cue + '.ogg').then(response => response.arrayBuffer())
-          .then(data => context.decodeAudioData(data)).then(buffer => this.sounds.set(cue, buffer))
+          .then(data => context.decodeAudioData(data)).then(buffer => {
+            this.sounds.set(cue, buffer)
+            // The barrage's cinematic cuts are built around the recorded blast.
+            if (cue === 'orbital-blast') {
+              void renderCinematic(context.sampleRate, buffer).then(sounds => { this.cinematic = sounds })
+                .catch(error => console.warn('Cinematic audio unavailable', error))
+            }
+          })
           .catch(error => console.warn('Audio sample unavailable', cue, error))
       }
     }
@@ -488,14 +496,6 @@ export class GameAudio {
     this.duck(0.7, 0.08)
   }
 
-  /** The ambient bed for the loaded map; per frame. `tension` 0 is calm, 1 is the Titan showdown. */
-  atmosphere(map: MapId, tension: number) {
-    const context = this.context
-    if (!context || context.state !== 'running') return
-    this.atmosphereBed ??= new Atmosphere(context, this.mix!, atmospherePresets[map])
-    this.atmosphereBed.update(tension)
-  }
-
   private sweep(shape: Sweep, point: Vec3, listener: Vec3, facing: Vec3, range = 60) {
     const context = this.context
     if (!context || context.state !== 'running') return
@@ -702,6 +702,67 @@ export class GameAudio {
     this.playTones(titanTones.growth, point, listener, facing, 0.6, 400, 0.3)
   }
 
+  /**
+   * The first beam of a barrage coming down: the arena drops out to near silence under a sub drop, a reversed
+   * boom sucks in toward the beam, and a dead beat of silence lands on the blast. Heard everywhere.
+   */
+  orbitalDrop(point: Vec3, listener: Vec3, impactIn: number) {
+    const context = this.context
+    const buffer = this.cinematic?.drop
+    if (!context || context.state !== 'running' || !buffer) return
+    this.duck(0.08, impactIn + 0.05)
+    this.playCinematic(buffer, this.cinematicLevel(point, listener) * 0.8, Math.max(0, dropImpact - impactIn))
+  }
+
+  /**
+   * A barrage blast: the recorded explosion, across the whole map. The first blast of a barrage also
+   * starts the orchestral theme and pulls the arena right down under it; the rest hit under the music.
+   */
+  orbitalBlast(point: Vec3, listener: Vec3, first: boolean) {
+    const blast = this.cinematic?.blast
+    const context = this.context
+    if (!context || context.state !== 'running' || !blast) return
+    this.playCinematic(blast, this.cinematicLevel(point, listener) * (first ? 1 : 0.7))
+    const theme = this.sounds.get('orbital-theme')
+    if (first && theme) {
+      this.theme?.stop()
+      this.theme = this.playCinematic(theme, 0.72)
+    }
+    this.duck(first ? 0.2 : 0.5, first ? 3 : 0.7)
+  }
+
+  private playCinematic(buffer: AudioBuffer, level: number, offset = 0) {
+    const context = this.context!
+    const source = context.createBufferSource()
+    source.buffer = buffer
+    // The hall is baked in; only a touch goes to the arena's own space.
+    const { input, release } = this.route({ ...here, send: 0.06 }, level, this.front)
+    source.connect(input)
+    source.onended = () => { source.disconnect(); release() }
+    source.start(context.currentTime, offset)
+    return source
+  }
+
+  /** Map-wide moments: full level at the mark, never quieter than half across the arena. */
+  private cinematicLevel(point: Vec3, listener: Vec3) {
+    return 0.5 + 0.5 / (1 + length(minus(point, listener)) * 0.012)
+  }
+
+
+  /** The Prism breaking: a glassy shatter that sparkles upward for the whole arena. */
+  prismBreak(point: Vec3, listener: Vec3, facing: Vec3, own: boolean) {
+    const tones: readonly Tone[] = [['sine', 1760, 2640, 0.5], ['triangle', 2217, 3520, 0.42, 0.05],
+      ['sine', 2637, 3951, 0.6, 0.1], ['sine', 3520, 5274, 0.5, 0.16], ['triangle', 1319, 1976, 0.8, 0.22]]
+    this.playTones(tones, point, listener, facing, own ? 0.55 : 0.4, 400, 0.01, 9000)
+    if (own && this.context?.state === 'running') this.layer('ability', here, 0.4, 1.2)
+  }
+
+  /** The Prism entering the arena: a falling chime. */
+  prismArrival(point: Vec3, listener: Vec3, facing: Vec3) {
+    this.playTones([['sine', 2637, 1760, 0.7], ['sine', 1976, 1319, 0.8, 0.12], ['triangle', 1568, 1047, 0.9, 0.24]],
+      point, listener, facing, 0.36, 400, 0.02, 8000)
+  }
+
   progression(event: ProgressEvent, listener: Vec3, facing: Vec3) {
     switch (event.type) {
       case 'supplyArrival': this.play('supply', event.position, listener, facing, 0.5); break
@@ -733,7 +794,7 @@ export class GameAudio {
     if (!context || context.state !== 'running') return
     const { sound, pitch, priority } = explosionPresets[kind]
     const distance = length(minus(point, listener))
-    const range = priority >= 5 ? 140 : 38 + sound * 54
+    const range = priority >= 6 ? 360 : priority >= 5 ? 140 : 38 + sound * 54
     const placement = this.place(point, listener, facing, range, priority >= 5 ? 0.05 : 0.12)
     if (!placement || this.blastVoices >= 8 + priority * 2) return
     const source = context.createBufferSource()

@@ -236,6 +236,17 @@ export class Hud {
     }
   }
 
+  private barrageShown = -1
+
+  /** The orbital strikes left, as pips on their own equipment card. Hidden without a barrage. */
+  barrage(charges: number) {
+    if (charges === this.barrageShown) return
+    this.barrageShown = charges
+    const card = element('barrage-card')
+    card.hidden = charges <= 0
+    card.querySelectorAll('i').forEach((pip, index) => { pip.dataset.full = String(index < charges) })
+  }
+
   showNotice(value: string, now: number) {
     text(this.notice, value)
     this.noticeUntil = now + 1100

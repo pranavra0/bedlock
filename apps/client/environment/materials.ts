@@ -10,6 +10,44 @@ import { makeSurfaceNoise, paintNoiseGLSL } from './noise'
 
 export const staticShadowLayer = 1
 
+/** Shafts burned through the arena by orbital strikes. The environment shaders cut them out of everything. */
+export const maxHoles = 32
+export const holeUniforms = {
+  uHoles: { value: Array.from({ length: maxHoles }, () => new Vector4()) },
+  uHoleCount: { value: 0 },
+}
+
+export function setHoles(holes: readonly { x: number; z: number; radius: number }[]) {
+  holeUniforms.uHoleCount.value = Math.min(maxHoles, holes.length)
+  holes.slice(0, maxHoles).forEach((hole, index) =>
+    holeUniforms.uHoles.value[index].set(hole.x, hole.z, hole.radius, (hole.x * 12.9898 + hole.z * 78.233) % 6.2832))
+}
+
+/** True where a fragment lies inside a burned shaft, with a broken, rocky edge. */
+export const holeGLSL = /* glsl */ `
+  uniform vec4 uHoles[${maxHoles}];
+  uniform int uHoleCount;
+
+  /** Inside any shaft but the one centered on \`self\`: a rim uses it so overlapping shafts read as one hole. */
+  bool burnedAwayBesides(vec3 world, vec2 self) {
+    for (int i = 0; i < ${maxHoles}; i++) {
+      if (i >= uHoleCount) break;
+      vec4 hole = uHoles[i];
+      vec2 d = world.xz - hole.xy;
+      float reach = hole.z + .6;
+      if (dot(d, d) > reach * reach) continue;
+      vec2 own = hole.xy - self;
+      if (dot(own, own) < 1e-4) continue;
+      float a = atan(d.y, d.x);
+      float edge = hole.z + sin(a * 7. + hole.w) * .22 + sin(a * 13. + hole.w * 2.3) * .14 + sin(a * 23. - hole.w) * .07;
+      if (length(d) < edge) return true;
+    }
+    return false;
+  }
+
+  bool burnedAway(vec3 world) { return burnedAwayBesides(world, vec2(1e9)); }
+`
+
 const surfaces = {
   pavement: { color: palette.pavement, kind: 1 },
   asphalt: { color: palette.asphalt, kind: 10 },
@@ -150,6 +188,7 @@ const atmosphere = {
 const lighting = {
   ...atmosphere,
   ...explosionLightUniforms,
+  ...holeUniforms,
   uShadowTint: { value: new Color(palette.shadow) },
   uSunTint: { value: new Color(palette.sun) },
   uRimTint: { value: new Color(palette.rim) },
@@ -173,6 +212,7 @@ export const lightingGLSL = /* glsl */ `
   #ifndef SHADOW_TAPS
     #define SHADOW_TAPS 4
   #endif
+  ${holeGLSL}
   ${atmosphereGLSL}
   ${explosionLightingGLSL}
   uniform vec3 uShadowTint, uSunTint, uRimTint;
@@ -491,6 +531,7 @@ const fragmentShader = /* glsl */ `
   }
 
   void main() {
+    if (burnedAway(vWorld)) discard;
     vec3 toEye = cameraPosition - vWorld;
     float distanceToEye = length(toEye);
     vec3 eye = toEye / max(distanceToEye, 0.001);

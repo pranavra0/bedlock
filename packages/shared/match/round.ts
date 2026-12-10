@@ -15,6 +15,9 @@ import { clearFlights } from '../combat/flight-components'
 import { clearAbilityEffects, clearBufferedInput, resetForPhase } from '../combat/combatant'
 import { plus, vec } from '../movement/math'
 import { hasClearPath } from '../physics/stage'
+import { inHole } from '../physics/holes'
+import { cutHoles } from '../combat/orbital'
+import { prismState, resetPrism } from './prism'
 
 export function setReady(match: Match, id: string, ready: boolean) {
   if (match.solo || !getOperator(match, id) || match.status !== 'lobby' && match.status !== 'finished') return
@@ -39,11 +42,12 @@ export function prepareRoundTick(match: Match, tick: number) {
   const rivals = operators(match)
   const fieldLoot = pickups(match)
   const supplies = supplyStates(match)
+  const prism = prismState(match)
   for (const arena of rivals) {
     const { id, brain: bot, lastSequence } = arena
     if (!bot || isDead(arena.vitals)) continue
     queueInput(match, id, encodeInput(lastSequence + 1, 0, botCommand(bot, arena, tick, rivals, fieldLoot, supplies,
-      { canCollectChips: arena.progress.chips < match.rules.chipCap, armor: arena.armor }), true, arena.life.revision))
+      { canCollectChips: arena.progress.chips < match.rules.chipCap, armor: arena.armor, prism }), true, arena.life.revision))
   }
 }
 
@@ -128,6 +132,8 @@ export function checkVotes(match: Match) {
 
 export function beginRound(match: Match, tick = match.tick) {
   syncFractures(match, freshFractures(match))
+  cutHoles(match, [])
+  resetPrism(match, tick)
   match.votes.clear()
   clearPickupsAndSupplies(match)
   match.notices.length = 0
@@ -152,6 +158,8 @@ export function respawnSite(match: Match, id: string) {
   let bestScore = -Infinity
   for (let offset = 0; offset < seats.length; offset++) {
     const site = seats[(self.seat + offset) % seats.length]
+    // A seat a strike burned away is a last resort; the spawn is moved to standing ground nearby.
+    const burned = inHole(match.holes, site.spawn, 2) ? 400 : 0
     const eye = plus(site.spawn, vec(0, 1.25))
     const score = rivals.reduce((min, arena) => {
       const point = plus(arena.movement.position, vec(0, 1.25))
@@ -159,7 +167,7 @@ export function respawnSite(match: Match, id: string) {
       const concealed = !hasClearPath(self.world.terrain, point, eye)
       const rocket = flightViews(match, arena.id).some(projectile => projectile.kind === 'launcher' && distance(projectile.position, eye) < 5)
       return Math.min(min, aimDistance + (concealed && aimDistance > 5 ? 45 : 0) - (rocket ? 120 : 0))
-    }, 200)
+    }, 200) - burned
     if (score <= bestScore) continue
     best = site
     bestScore = score

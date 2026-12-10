@@ -27,7 +27,7 @@ import { impulseBody, swordResponse } from './spatial'
 import { body, contactSphere, lifetime, motion, sphere, transform } from './components'
 import { flight } from './flight-components'
 import { compareEntities } from '../ecs/world'
-import { endHang, enterHang, knockedDown, punishes, spike } from './air-melee'
+import { bladeReactions, endHang, enterHang, knockedDown, punishes, spike, strikeReactingBody } from './air-melee'
 import type { Dummy } from './practice-targets'
 
 
@@ -510,7 +510,9 @@ export function resolveMelee({ entity, swing, origin, contacts, physical, direct
     if (isFlight) {
       if (!deflectFlight(world, id, entity.id, aimed, point)) continue
     } else {
-      impulseBody(world, id, { vector: scale(direction, swordDeflection.propImpulse),
+      const reactions = world.entities.get(id, bladeReactions)
+      if (reactions) strikeReactingBody(entity, id, reactions, Boolean(swing.heavy), direction)
+      else impulseBody(world, id, { vector: scale(direction, swordDeflection.propImpulse),
         strong: false, cause: { kind: 'actor', source: entity.id } })
     }
     response.lastHitAt = world.tick

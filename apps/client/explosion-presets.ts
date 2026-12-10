@@ -3,7 +3,7 @@ import { minus, type Vec3 } from '../../packages/shared/movement/math'
 import type { Quality } from './environment/palette'
 
 export type ExplosionKind = 'ballistic' | 'launcher' | 'seismic' | 'cataclysm' | 'overdrive'
-  | 'meteor' | 'capsuleLand' | 'capsuleBreak' | 'collapseGround' | 'collapse' | 'baffle'
+  | 'meteor' | 'capsuleLand' | 'capsuleBreak' | 'collapseGround' | 'collapse' | 'baffle' | 'orbital' | 'orbitalRing'
 
 export interface ExplosionPreset {
   priority: number
@@ -79,6 +79,22 @@ export const explosionPresets = {
   baffle: { ...rocket, priority: 3, size: 1.16, surface: true, lift: 0.62, smoke: 10, smokeTime: 1.7,
     fire: 3, heat: 0.45, dust: 0.64, trails: 3, debris: 14, waves: 1, waveRadius: 4.1,
     light: 0.26, lightRange: 7, shake: 0.38, sound: 0.5, pitch: 0.82 },
+  // An orbital strike: the biggest thing in the game. A towering fireball, a debris storm and a shock ring wider
+  // than the shaft it burns, with flame bursts around the rim a beat later.
+  orbital: { ...rocket, priority: 6, size: 5.2, referenceRadius: 12, surface: true, lift: 1.5, spread: 1.7,
+    smoke: 30, smokeTime: 4.2, fire: 26, fireTime: 1.1, heat: 1, dust: 0.9, trails: 18, trailLength: 2.6,
+    debris: 40, sparks: 60, waves: 3, waveRadius: 30, waveTime: 1.1, light: 1, lightRange: 48, shake: 1,
+    sound: 1, pitch: 0.5,
+    echoes: [
+      { kind: 'orbitalRing', delay: 0.14, offset: { x: 7, y: 0.5, z: 0 } },
+      { kind: 'orbitalRing', delay: 0.2, offset: { x: -5, y: 0.5, z: 5.5 } },
+      { kind: 'orbitalRing', delay: 0.27, offset: { x: -3, y: 0.5, z: -6.5 } },
+      { kind: 'orbitalRing', delay: 0.33, offset: { x: 4.5, y: 0.5, z: 5 } },
+    ] },
+  orbitalRing: { ...rocket, priority: 5, size: 1.9, referenceRadius: 6, surface: true, lift: 1.1, spread: 1.3,
+    smoke: 12, smokeTime: 2.6, fire: 9, fireTime: 0.6, heat: 1, dust: 0.6, trails: 6, trailLength: 1.6,
+    debris: 12, sparks: 24, waves: 1, waveRadius: 8, waveTime: 0.5, light: 0.5, lightRange: 14, shake: 0.4,
+    sound: 0.35, pitch: 0.8 },
 } satisfies Record<ExplosionKind, ExplosionPreset>
 
 export const explosionQuality = {

@@ -233,6 +233,7 @@ const fragmentShader = /* glsl */ `
   varying float vAlong, vGust, vHead;
 
   void main() {
+    if (burnedAway(vWorld)) discard;
     vec3 toEye = cameraPosition - vWorld;
     float distanceToEye = length(toEye);
     vec3 eye = toEye / max(distanceToEye, .001);

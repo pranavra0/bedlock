@@ -18,6 +18,8 @@ import { armor, type Armor } from '../combat/armor'
 import { beginBoss, recordDamage, resolveBossResult } from './boss'
 import { installTitanActions } from '../combat/operator-actions'
 import { component } from '../ecs/world'
+import { advancePrism, claimPrize, dropIntoHoles } from './prism'
+import { prize, solidGround } from '../combat/orbital'
 
 export type Operator = Pilot & {
   readonly seat: number
@@ -81,6 +83,8 @@ export interface Match extends CombatWorld {
   random: () => number
   nextId: number
   supplyAt: number
+  /** The tick the next Prism may enter. */
+  prismAt: number
   endAt: number
   candidate: string | null
   bossHealth: number
@@ -127,7 +131,10 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
     authoritative: true, breakable: 'owned',
     policy: {
       allowsDamage: isOpponent, allowsInfluence: isOpponent,
-      respawn: id => respawnSite(match, id), respawnTime: () => showdown(match) ? rules.bossRespawn : rules.respawn,
+      respawn: id => {
+        const site = respawnSite(match, id)
+        return { ...site, spawn: solidGround(match, site.spawn) }
+      }, respawnTime: () => showdown(match) ? rules.bossRespawn : rules.respawn,
       spawnProtection: () => showdown(match) ? rules.bossSpawnProtection : 0.8,
       latency: source => {
         const viewTick = getOperator(match, source)?.lastInput.viewTick ?? 0
@@ -139,6 +146,7 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
       damaged: (damage, amount) => recordDamage(match, damage, amount),
       killed(target, damage) {
         if (match.entities.get(target.id, supply)) breakSupply(match, target.id, damage.source)
+        else if (match.entities.get(target.id, prize)) claimPrize(match, target.id, damage.source)
         else if (getOperator(match, target.id)) died(match, target.id, damage)
       },
     },
@@ -150,7 +158,7 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
     votes: new Set(), notices: [],
     random,
     tieOrder: map.seats.map((_, index) => index).sort((a, b) => ties[a] - ties[b] || a - b),
-    nextId: 0, supplyAt: 0, endAt: 0, candidate: null,
+    nextId: 0, supplyAt: 0, prismAt: Infinity, endAt: 0, candidate: null,
     bossHealth: 0, bossMaxHealth: 0, bossDamage: {}, mechKills: 0,
   }
   return match
@@ -253,8 +261,11 @@ export function stepMatch(match: Match) {
     if (collapsed) settleFieldLoot(match, tick)
   }
   prepareRoundTick(match, tick)
+  if (canPlay(match)) advancePrism(match, tick)
   const active = canPlay(match)
+  const holes = match.holes.length
   stepCombat(match, applyCommands(match, tick), active)
+  if (match.holes.length !== holes) dropIntoHoles(match)
   if (active) recordHistory(match)
   finishRoundTick(match)
 }

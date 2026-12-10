@@ -88,11 +88,11 @@ it('matches the seeded match trace from the FFA into Titan selection', () => {
     expect(frame.ffa.candidate).toBeTruthy()
   } finally { disposeMatch(match) }
   expect(run.checkpoints).toEqual([
-    'afb1f0801da648a5545f113b069e77f764cc03b1b3a3ec68626cc016ff1739c1',
-    '690f7f958b44127923e97ec9987dcc606a1d8ce654598fb7fdaf3a44274abbd0',
-    '26a4ebf7947f879dae05bff833c1a5a500fe459735c5c3a54bb6a99bff0b2ee8',
-    'd98b316b359a1e7e89eb220e026a2de287694a7385dc9ebfc2f9343acdabf8bb',
-    'd71c279640df379f3a57cfdb2179b189d2a688e7485ffdf76ff6bfa3aaf9dfc5',
-    '42a7edcb08dcfbb9a8c5e3df322786c06a1a89c9967ee3101fc8e2364c2bf736',
+    '67f68274b60e45d2ccf5a6502c182228faaa7667d4e9ef8b0cf895d39850ec48',
+    'aa5a922c0cd42709abe2d7ca17000b9a32a10c4e062b99885442977e204adbda',
+    '97eda08d9298127d13990a6a543745d90b7b674712b2e453ac2aa669040045d3',
+    '44db2ba09958b09ffdf62e6165103d56682e9eb38b2cb64ecdb4df154499dc10',
+    '680e8bc84e232354bbd9b771adb17001d5f0e72d140ed5b41d999de9ae21e013',
+    'fcefa97cde05d0dd125e0035ac9de267a44198c125228cc536f7554c902cd6c0',
   ])
 }, 15_000)

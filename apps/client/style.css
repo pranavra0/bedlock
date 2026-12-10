@@ -262,6 +262,10 @@ kbd {
 #equipment-stack kbd { padding: 0; background: none; border: 0; box-shadow: none; color: inherit; opacity: .7; font-size: .7rem; }
 #drone-card { --card-accent: var(--ability-color, var(--paper)); }
 #drone-card strong { color: var(--card-accent); }
+#barrage-card { opacity: 1; align-items: center; }
+#barrage-card strong { color: #ff5a44; }
+#barrage-card .titan-pips i { border-color: #ff5a44; }
+#barrage-card .titan-pips i[data-full="true"] { background: #ff5a44; }
 @media (max-width: 900px) {
   #ability-hud .ability-prompts { justify-items: start; }
 }

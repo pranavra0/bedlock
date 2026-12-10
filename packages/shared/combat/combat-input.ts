@@ -25,6 +25,8 @@ export interface CombatInput {
   cycleWeapon?: boolean
   /** Drops the selected weapon, unless it is the last one carried. */
   dropWeapon?: boolean
+  /** Calls an orbital strike on the crosshair point while the pilot holds a barrage. */
+  strikePressed?: boolean
 }
 
 export interface ArenaInput {

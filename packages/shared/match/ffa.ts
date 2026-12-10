@@ -53,6 +53,16 @@ export interface SupplyDelivery {
   released: boolean
 }
 
+/** The Prism in the air, for every client to draw and chase. */
+export interface PrismState { id: string; position: Vec3; velocity: Vec3; health: number; maxHealth: number
+  /** How the blade is holding it: frozen in a combo, spiked downward, or pinned to the ground. */
+  hold?: 'hang' | 'spiked' | 'down' }
+
+/** A called orbital strike: everyone sees the mark until it lands. */
+export interface StrikeState { id: string; owner: string; position: Vec3; radius: number; hole: number
+  /** Seconds since it was called, and its whole delay. */
+  time: number; delay: number }
+
 export interface Rank {
   id: string
   chips: number
@@ -83,6 +93,8 @@ export interface FfaState {
   pickups: Loot[]
   supplies: SupplyState[]
   deliveries: SupplyDelivery[]
+  prism?: PrismState
+  strikes: StrikeState[]
   bots?: BotReport[]
 }
 
@@ -90,3 +102,5 @@ export type ProgressEvent =
   | ({ type: 'pickup'; position: Vec3 } & LootContents)
   | { type: 'supplyArrival' | 'supplyBreak' | 'bounty'; position: Vec3 }
   | { type: 'selection' }
+  | { type: 'prismArrival'; position: Vec3 }
+  | { type: 'prismBreak'; position: Vec3; owner: string }

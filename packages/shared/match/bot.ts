@@ -19,7 +19,9 @@ import type { BotDifficulty, BotMeleeStyle, BotReport, Loot, SupplyState } from 
 import { flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { TICK } from '../movement/tuning'
 import { seededRandom } from './random'
-import { findRoute, type RouteStep } from './navigation'
+import { findRoute, holedRoutes, type RouteStep } from './navigation'
+import { barrage } from '../combat/orbital'
+import { orbitalBarrage } from '../../content/match/prism'
 
 /**
  * Difficulty changes how well a bot tracks, how fast it reads and how often it commits, never what it knows.
@@ -87,6 +89,9 @@ export interface BotBrain {
   reflex?: { key: string; at: number; dash: boolean; side: number }
   /** When the bot last sent its drone out. */
   deployedAt: number
+  /** A strike the bot is lining up: when it started aiming, and when it may line up the next. */
+  strikeAim?: number
+  strikeReadyAt: number
   intent: string
 }
 
@@ -96,7 +101,7 @@ export function createBot(seat: number, seed: number, difficulty: BotDifficulty,
   return {
     seat, random, skill: profiles[difficulty], meleeStyle, style, contacts: new Map(),
     route: [], side: 1, aimError: 0, pitchError: 0, boostUntil: 0,
-    plannedAt: 0, revision: -1, recoveries: 0, heavyUntil: 0, parryAt: 0, deployedAt: 0, intent: 'Patrol',
+    plannedAt: 0, revision: -1, recoveries: 0, heavyUntil: 0, parryAt: 0, deployedAt: 0, strikeReadyAt: 0, intent: 'Patrol',
   }
 }
 
@@ -104,6 +109,8 @@ export function createBot(seat: number, seed: number, difficulty: BotDifficulty,
 export interface BotSense {
   canCollectChips: boolean
   armor?: Armor
+  /** The Prism in the air, which every bot wants to break. */
+  prism?: { position: Vec3; velocity: Vec3 }
 }
 
 export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pilot & { seat: number })[], pickups: readonly Loot[], supplies: readonly SupplyState[], sense: BotSense = { canCollectChips: false }): ArenaInput {
@@ -123,7 +130,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     bot.revision = arena.life.revision
   }
   const map = arenaMap(arena.world)
-  const topology = map.routes(arena.world)
+  const topology = holedRoutes(map.routes(arena.world), arena.world.holes)
   if (bot.topology !== topology) {
     bot.topology = topology
     bot.goal = bot.patrol = undefined
@@ -160,7 +167,31 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   const shootSupply = capsuleCenter && range(at, capsuleCenter) < 33 && hasClearPath(arena.world.terrain, origin, capsuleCenter)
     && !(canFight && distance < 8)
   const reactionReady = Boolean(canFight && tick - target.first >= bot.skill.reaction)
-  const fire = Boolean((shootSupply || reactionReady)
+  // The Prism: get under it, climb to it and shoot, unless a rival is in the bot's face.
+  const prism = sense.prism
+  const prismRange = prism ? range(origin, prism.position) : Infinity
+  const chasePrism = Boolean(prism && bot.intent === 'Prism' && !(canFight && distance < 9))
+  const shootPrism = Boolean(prism && prismRange < 48 && !(canFight && distance < 9)
+    && hasClearPath(arena.world.terrain, origin, prism.position))
+  if (chasePrism && prism) {
+    const across = flat(minus(prism.position, at))
+    if (length(across) > 6) wish = unit(across)
+  }
+  // A barrage goes on whoever the bot is fighting, led by how they are moving.
+  const held = arena.world.entities.get(arena.id, barrage)
+  let strikeAim: Vec3 | undefined
+  let strikePressed = false
+  if (held && enemy && reactionReady && tick >= held.readyAt && tick >= bot.strikeReadyAt) {
+    const mark = enemy.movement
+    strikeAim = plus(mark.position, scale(flat(mark.velocity), orbitalBarrage.delay * 0.45 * bot.skill.lead))
+    bot.strikeAim ??= tick
+    if (tick - bot.strikeAim > 20) {
+      strikePressed = true
+      bot.strikeAim = undefined
+      bot.strikeReadyAt = tick + 75 + Math.floor(bot.random() * 60)
+    }
+  } else bot.strikeAim = undefined
+  const fire = Boolean((shootSupply || reactionReady || shootPrism)
     && (tick + bot.seat * 13) % (bot.skill.burst + 13) < bot.skill.burst)
   if (recovering(arena)) {
     const landing = safeLanding(arena, wish)
@@ -171,9 +202,13 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     && (above > 3.6 || style.altitude > 0 && above > -style.altitude && distance < 24))
   // Duelists close long gaps on jets so they can get to work.
   const closing = canFight && bot.intent === 'Pursue' && ideal < 6 && distance > 9 && distance < style.pursue
-  let boosting = m.rocket.fuel > bot.skill.fuel && (pathBoost || highPursuit || closing || tick < bot.boostUntil)
+  const prismAbove = Boolean(chasePrism && prism && prism.position.y - at.y > 1.5)
+  let boosting = m.rocket.fuel > bot.skill.fuel && (pathBoost || highPursuit || closing || prismAbove || tick < bot.boostUntil)
   const deploy = chooseDeploy(bot, arena, tick, reactionReady && enemy || undefined)
-  const aimAt = deploy?.point ?? (shootSupply ? capsuleCenter : enemy ? leadAim(bot, arena, enemy) : canFight ? torso(target.point, target.height) : undefined)
+  const prismAim = shootPrism && prism ? plus(prism.position, scale(prism.velocity,
+    prismRange / currentWeapon(arena).flight.speed * bot.skill.lead)) : undefined
+  const aimAt = deploy?.point ?? strikeAim ?? (shootSupply ? capsuleCenter : prismAim && (!enemy || distance > 14) ? prismAim
+    : enemy ? leadAim(bot, arena, enemy) : canFight ? torso(target.point, target.height) : prismAim)
   const camera = aimAt ? aimPose(arena.look.aimRig, m, at, arena.look.aim, arena.look.recoil).origin : origin
   const look = aimAt ? unit(minus(aimAt, camera)) : wish
   const drift = canFight ? bot.skill.drift * (Math.sin(tick * 0.031 + bot.seat * 1.7) + 0.6 * Math.sin(tick * 0.077 + bot.seat * 4.1)) / 1.6 : 0
@@ -181,7 +216,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   const settle = canFight ? 1 + 2.5 * Math.max(0, 1 - (tick - target.first) / Math.max(1, bot.skill.reaction * 1.5)) : 1
   const desiredYaw = length(flat(look)) > 0
     ? Math.atan2(-look.x, -look.z) + (canFight ? bot.aimError * settle + drift : 0) : arena.look.aim.yaw
-  const desiredPitch = highPursuit && !deploy ? Math.max(0.35, Math.asin(look.y)) : aimAt
+  const desiredPitch = highPursuit && !deploy && !strikeAim && !prismAim ? Math.max(0.35, Math.asin(look.y)) : aimAt
     ? Math.asin(look.y) + bot.pitchError * settle + drift * 0.5 - arena.look.recoil : pathBoost && step.move === 'launch' ? 0.3 : 0
   const { yaw, pitch } = trackAim(bot, arena, desiredYaw, desiredPitch, Boolean(deploy))
   const warning = warnedSpan(arena.world, at)
@@ -224,7 +259,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     movement: { wish, facing: facingOf(yaw), boost: boosting, boostPressed, jump: false, jumpHeld: rebound, crouch: false },
     aim: { yaw, pitch, ads: Boolean(shootSupply || canFight && distance > 14 && bot.style !== 'duelist'), shoulder: 1 },
     combat: { fire: fire && !parry, melee: heavy, meleePressed: melee, parryPressed: parry, dashPressed: evade || Boolean(reflex?.dash),
-      deployPressed: Boolean(deploy), ...(selectSlot !== undefined && { selectSlot }) },
+      deployPressed: Boolean(deploy), strikePressed, ...(selectSlot !== undefined && { selectSlot }) },
   }
 }
 
@@ -399,6 +434,11 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
     if (dist > 75) continue
     goals.push({ point, score: (canCollectChips ? 46 : 28) - dist * 0.48,
       intent: 'Contest capsule', id: supply.id, supply })
+  }
+  if (sense.prism) {
+    const { position } = sense.prism
+    const dist = range(at, position)
+    if (dist < 110) goals.push({ point: vec(position.x, at.y, position.z), score: 52 - dist * 0.35, intent: 'Prism', id: 'prism' })
   }
   const utility = (goal: typeof goals[number]) => goal.score
     + (goal.id !== undefined && goal.id === bot.objective ? 7 : 0)

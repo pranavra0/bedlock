@@ -1,7 +1,10 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { disposeCombatWorld, createCombatWorld, spawnPilot, stepCombat } from './world'
-import { operatorMotor } from './components'
+import { contactSphere, motionController, operatorMotor, transform } from './components'
+import { addBody, swordResponse } from './spatial'
+import { hover } from './orbital'
+import { prismRules } from '../../content/match/prism'
 import type { ArenaInput } from './combat-input'
 import type { Pilot } from './combatant'
 import { recovering } from './reaction'
@@ -11,7 +14,7 @@ import { length, vec, type Vec3 } from '../movement/math'
 import type { StageBox } from '../physics/stage'
 import { swordTuning } from '../../content/weapons/pilot'
 import { parryTuning, pilotHang } from '../../content/combat/pilot'
-import { exposed, hanging, knockedDown, spiked, techOpensAt } from './air-melee'
+import { bladeHold, bladeReactions, exposed, hanging, knockedDown, spiked, techOpensAt, type BladeReactions } from './air-melee'
 
 const arenas: Pilot[] = []
 const floor: StageBox = { center: vec(0, -0.5), size: vec(150, 1, 150), tone: 'floor' }
@@ -183,4 +186,49 @@ it('replays hang, spike and knockdown from snapshots', () => {
   replay(victim, step, 30)
   expect(knockedDown(victim) || victim.defense.knockdown === undefined).toBe(true)
   expect(victim.movement.grounded).toBe(true)
+})
+
+/** A hovering body that is not a Prism: the blade reactions come from its components alone. */
+function drifter(world: ReturnType<typeof stage>['world'], position: Vec3) {
+  const id = 'drifter'
+  world.entities.create(id)
+  addBody(world, id, { position }, { velocity: vec() }, { mass: 2 })
+  world.entities.set(id, motionController, 'hover')
+  world.entities.set(id, contactSphere, { radius: 0.8 })
+  world.entities.set(id, swordResponse, {})
+  world.entities.set(id, hover, { radius: 0.8, speed: 0.4, accel: 3, altitude: { min: 2, max: 4 }, ceiling: 80, wander: 30,
+    shy: { radius: 1, strength: 0 }, seed: 3, goal: position, retargetAt: world.tick + 10_000 })
+  const reactions = { tuning: { ...prismRules.blade, down: { duration: 3, popup: 20 } } } as BladeReactions
+  world.entities.set(id, bladeReactions, reactions)
+  return { id, reactions, pose: world.entities.get(id, transform)! }
+}
+
+it('holds, spikes, pins and pops a hovering body the way it does an airborne pilot', () => {
+  const scene = stage()
+  const attacker = scene.make('attacker', vec(0, 30, 0))
+  const body = drifter(scene.world, vec(0, 30.9, -2))
+  scene.step({ attacker: tap }, 1)
+  scene.step({}, ticks(swordTuning.lightWindup) + 1)
+  expect(bladeHold(body.reactions, scene.world.tick)).toBe('hang')
+  expect(hanging(attacker)).toBe(true)
+  // A heavy aimed down drives it into the floor, where it lies pinned.
+  scene.step({}, ticks(pilotHang.cap) + 4)
+  attacker.movement.position = vec(body.pose.position.x, body.pose.position.y - 0.4, body.pose.position.z + 1.9)
+  attacker.movement.velocity = vec()
+  scene.step({ attacker: { combat: { melee: true, meleePressed: true }, aim: down } })
+  scene.step({ attacker: { combat: { melee: true }, aim: down } }, ticks(swordTuning.heavyWindup))
+  expect(bladeHold(body.reactions, scene.world.tick)).toBe('spiked')
+  scene.step({}, 120)
+  expect(bladeHold(body.reactions, scene.world.tick)).toBe('down')
+  expect(body.pose.position.y).toBeLessThan(2)
+  const pinned = { ...body.pose.position }
+  scene.step({}, 10)
+  expect(body.pose.position).toEqual(pinned)
+  // A heavy on the pinned body pops it back up.
+  scene.make('hitter', vec(pinned.x, 0, pinned.z + 2.2))
+  scene.step({ hitter: { combat: { melee: true, meleePressed: true } } })
+  scene.step({ hitter: { combat: { melee: true } } }, ticks(swordTuning.heavyWindup) + 2)
+  scene.step({}, 12)
+  expect(bladeHold(body.reactions, scene.world.tick)).not.toBe('down')
+  expect(body.pose.position.y).toBeGreaterThan(pinned.y + 0.5)
 })

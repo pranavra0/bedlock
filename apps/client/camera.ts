@@ -47,6 +47,9 @@ export class FollowCamera {
   /** The Titan's Pounce: a wider FOV as it leaves the ground. */
   pounce() { this.dashKick = 7 }
 
+  /** A huge blast nearby: the view punches wide. */
+  blast(strength: number) { this.dashKick = Math.max(this.dashKick, 10 * strength) }
+
   /** A short shake, scaled by how hard the Titan landed. */
   shake(strength: number, duration = 0.28) {
     if (strength * duration < this.shakeStrength * this.shakeFor) return

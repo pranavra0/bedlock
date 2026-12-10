@@ -10,8 +10,10 @@ export const deployCode = 'KeyE'
 export const reloadCode = 'KeyR'
 export const cycleCode = 'KeyX'
 export const dropCode = 'KeyG'
+/** T, or the middle mouse button, calls an orbital strike on the crosshair while a barrage is held. */
+export const strikeCode = 'KeyT'
 const slotCodes = ['Digit1', 'Digit2']
-const shortcutKeys = new Set(['Tab', deployCode, 'KeyM', 'BracketLeft', 'BracketRight', 'F2', 'F3', 'F4', cycleCode, dropCode, ...slotCodes])
+const shortcutKeys = new Set(['Tab', deployCode, strikeCode, 'KeyM', 'BracketLeft', 'BracketRight', 'F2', 'F3', 'F4', cycleCode, dropCode, ...slotCodes])
 
 const movementKeys = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight',
@@ -67,6 +69,10 @@ export class Input {
       if (event.button === 0) {
         this.fireHeld = true
         this.edges.add('Mouse0')
+      }
+      if (event.button === 1) {
+        event.preventDefault()
+        this.edges.add(strikeCode)
       }
       if (event.button === 2 && !this.aiming) {
         this.aiming = true
@@ -154,6 +160,7 @@ export class Input {
       melee: this.keys.has(meleeCode),
       meleePressed: this.edges.has(meleeCode),
       deployPressed: this.edges.has(deployCode),
+      strikePressed: this.edges.has(strikeCode),
       parryPressed: this.edges.has(this.parryCode),
       dashPressed: this.dashPressed || Boolean(this.dashCode && this.edges.has(this.dashCode)),
     }

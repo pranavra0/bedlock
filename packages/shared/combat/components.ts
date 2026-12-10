@@ -82,4 +82,4 @@ export function destroyOwned(entities: Entities, source: Entity) {
 export const lifetime = component<{ until: number }>('lifetime')
 
 /** Bodies advanced by a specialized motion system. */
-export const motionController = component<'character' | 'practice' | 'flight' | 'drone'>('controlled motion')
+export const motionController = component<'character' | 'practice' | 'flight' | 'drone' | 'hover'>('controlled motion')

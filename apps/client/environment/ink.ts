@@ -2,6 +2,7 @@ import {
   Color, Float32BufferAttribute, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, ShaderMaterial, Vector2,
 } from 'three'
 import { palette } from './palette'
+import { holeGLSL, holeUniforms } from './materials'
 
 export type InkPoint = readonly [number, number, number]
 export type InkStroke = { from: InkPoint; to: InkPoint; weight: number }
@@ -18,14 +19,16 @@ export function makeEnvironmentInk(strokes: readonly InkStroke[]) {
   const viewport = new Vector2(1, 1)
   const material = new ShaderMaterial({
     transparent: true, depthWrite: false, toneMapped: false,
-    uniforms: { uViewport: { value: viewport }, uInk: { value: new Color(palette.ink) } },
+    uniforms: { uViewport: { value: viewport }, uInk: { value: new Color(palette.ink) }, ...holeUniforms },
     vertexShader: /* glsl */ `
       attribute vec3 strokeStart, strokeEnd;
       attribute float weight;
       uniform vec2 uViewport;
       varying vec3 vStroke;
+      varying vec3 vInkWorld;
 
       void main() {
+        vInkWorld = mix(strokeStart, strokeEnd, position.x);
         vec3 start = (viewMatrix * vec4(strokeStart, 1.0)).xyz;
         vec3 end = (viewMatrix * vec4(strokeEnd, 1.0)).xyz;
         float nearZ = -projectionMatrix[3][2] / (projectionMatrix[2][2] - 1.0) * 1.01;
@@ -59,7 +62,10 @@ export function makeEnvironmentInk(strokes: readonly InkStroke[]) {
     fragmentShader: /* glsl */ `
       uniform vec3 uInk;
       varying vec3 vStroke;
+      varying vec3 vInkWorld;
+      ${holeGLSL}
       void main() {
+        if (burnedAway(vInkWorld)) discard;
         float aa = min(.75, fwidth(vStroke.x) * .58);
         float coverage = 1.0 - smoothstep(max(0.0, vStroke.y - aa), vStroke.y + aa, abs(vStroke.x));
         gl_FragColor = vec4(uInk, coverage * vStroke.z);

@@ -1,4 +1,5 @@
 import { hasClearPath } from '../physics/stage'
+import { inHole, type TerrainHole } from '../physics/holes'
 import type { Pilot } from '../combat/combatant'
 import { arenaMap } from '../combat/world'
 import type { Move, NavigationNode } from '../../content/maps/navigation'
@@ -41,6 +42,30 @@ export function clearWalk(arena: Pilot, from: Vec3, to: Vec3) {
   return true
 }
 
+const holedGraphs = new WeakMap<readonly NavigationNode[], { key: string; nodes: readonly NavigationNode[] }>()
+
+/**
+ * The route graph with every edge that starts, ends or passes over a burned shaft cut out. Node indices stay
+ * put; a node in a hole is left without edges. The result is stable while the holes are.
+ */
+export function holedRoutes(nodes: readonly NavigationNode[], holes: readonly TerrainHole[]) {
+  if (!holes.length) return nodes
+  const key = holes.map(hole => `${hole.x},${hole.z},${hole.radius}`).join('|')
+  const cached = holedGraphs.get(nodes)
+  if (cached?.key === key) return cached.nodes
+  const swallowed = nodes.map(node => inHole(holes, node.position, 1.5))
+  const crosses = (a: Vec3, b: Vec3) => holes.some(hole => {
+    const dx = b.x - a.x, dz = b.z - a.z
+    const span = dx * dx + dz * dz
+    const t = span > 0 ? Math.max(0, Math.min(1, ((hole.x - a.x) * dx + (hole.z - a.z) * dz) / span)) : 0
+    return Math.hypot(a.x + dx * t - hole.x, a.z + dz * t - hole.z) < hole.radius + 1
+  })
+  const carved = nodes.map((node, index) => ({ position: node.position, edges: swallowed[index] ? []
+    : node.edges.filter(edge => !swallowed[edge.to] && !crosses(node.position, nodes[edge.to].position)) }))
+  holedGraphs.set(nodes, { key, nodes: carved })
+  return carved
+}
+
 function anchors(arena: Pilot, position: Vec3, navigation: readonly NavigationNode[]) {
   return navigation.map((node, index) => ({ index,
     cost: length(flat(minus(node.position, position))) + Math.abs(node.position.y - position.y) * 5 }))
@@ -50,7 +75,7 @@ function anchors(arena: Pilot, position: Vec3, navigation: readonly NavigationNo
 }
 
 export function findRoute(arena: Pilot, from: Vec3, to: Vec3): RouteStep[] {
-  const navigation = arenaMap(arena.world).routes(arena.world)
+  const navigation = holedRoutes(arenaMap(arena.world).routes(arena.world), arena.world.holes)
   if (distance(from, to) < 15 && clearWalk(arena, from, to)) return [{ position: to, move: 'run' }]
   const sources = anchors(arena, from, navigation)
   const destinations = anchors(arena, to, navigation)

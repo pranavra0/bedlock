@@ -3,7 +3,7 @@ export interface ExplosionDefinition {
   radius: number
   impulse: number
   terrainStress: number
-  cue: 'launcher' | 'seismic' | 'cataclysm' | 'overdrive'
+  cue: 'launcher' | 'seismic' | 'cataclysm' | 'overdrive' | 'orbital'
   delivery?: 'weapon' | 'melee' | 'ability'
   selfScale?: number
   operatorsOnly?: boolean

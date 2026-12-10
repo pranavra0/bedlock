@@ -6,6 +6,8 @@ import type { FfaState } from './ffa'
 import { seconds } from '../combat/rules'
 import { ranking } from './round'
 import { supplyStates } from './loot'
+import { prismState, strikeStates } from './prism'
+import { barrage } from '../combat/orbital'
 import { TICK } from '../movement/tuning'
 import { botReport } from './bot'
 import type { MatchSnapshot, OperatorState } from './protocol'
@@ -33,6 +35,8 @@ function captureSnapshots(match: Match, detach: boolean) {
     deliveries: deliveries(match).map(({ id, release, releaseAt, approach, released }) => ({
       id, release, approach, time: (match.tick - releaseAt) * TICK, released,
     })),
+    prism: prismState(match),
+    strikes: strikeStates(match),
     ...(match.debugBots && { bots: roster.flatMap(pilot => pilot.brain ? [botReport(pilot.brain, pilot)] : []) }),
   }
   const snapshots = buildSnapshots(match, ffa, roster, detach)
@@ -43,7 +47,9 @@ function captureSnapshots(match: Match, detach: boolean) {
 function buildSnapshots(match: Match, ffa: FfaState, roster: ReturnType<typeof operators>, detach: boolean): Map<string, MatchSnapshot> {
   const actorViews: OperatorState[] = roster.map(pilot => {
     const { id, ...view } = pilotPoseView(pilot)
+    const held = match.entities.get(id, barrage)
     return { id, seat: pilot.seat, ...view, chips: pilot.progress.chips, armor: pilot.armor.value,
+      ...(held && { barrage: held.charges }),
       ...(pilot.life.spawnProtectedUntil > match.tick && { spawnProtectedUntil: pilot.life.spawnProtectedUntil }) }
   })
   const actors = detach ? structuredClone(actorViews) : actorViews
@@ -56,7 +62,7 @@ function buildSnapshots(match: Match, ffa: FfaState, roster: ReturnType<typeof o
     if (player.brain) continue
     snapshots.set(id, {
       tick: match.tick, ack: player.ack, self: detach ? snapshotPilot(player) : pilotSnapshotView(player), operators: actors,
-      entities, fractures, events: events.filter(({ owner, event }) => owner === id || event.type !== 'hurt'),
+      entities, fractures, holes: detach ? match.holes.map(hole => ({ ...hole })) : match.holes, events: events.filter(({ owner, event }) => owner === id || event.type !== 'hurt'),
       credits: player.progress.credits, nextLife: [...player.nextLife], shop: player.replies.splice(0),
       ffa,
       progression: match.notices.filter(notice => !notice.owner || notice.owner === id).map(notice => notice.event),

@@ -6,6 +6,7 @@ import { delivery, deliveries, pickup as pickupComponent, pickups, supply as sup
 import { health, hurtbox, lifetime, transform } from '../combat/components'
 import { addAmmo, addWeapon, freshArsenal, freshSlot, unlimitedReserve, type WeaponSlot } from '../combat/pilot'
 import { droneOf } from '../combat/drone'
+import { barrage } from '../combat/orbital'
 import { fieldWeapons, pilotWeapons, weaponSlots } from '../../content/weapons/pilot'
 import { abilityIds } from '../../content/abilities/pilot'
 import { type LootContents, supplyFlight } from './ffa'
@@ -56,6 +57,8 @@ const canPlay = (match: Match) => match.status === 'live' || match.status === 'b
  */
 export function died(match: Match, id: string, damage: Damage) {
   const victim = getOperator(match, id)!
+  // A held barrage dies with its pilot: the holder is the one everybody hunts.
+  match.entities.remove(id, barrage)
   if (match.status === 'boss' && id !== match.candidate && damage.source === match.candidate) match.mechKills++
   if (victim.role !== 'pilot' || !canPlay(match)) return
   const at = victim.movement.position

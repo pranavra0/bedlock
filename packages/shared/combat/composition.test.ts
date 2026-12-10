@@ -1,10 +1,10 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { pilotAbilities } from '../../content/abilities/pilot'
-import { launchTuning, pilotLaunch } from '../../content/combat/pilot'
+import { launchTuning, pilotHang, pilotLaunch } from '../../content/combat/pilot'
 import { swordDeflection } from '../../content/combat/pilot'
 import { launcherFlight, swordMomentum, swordTuning, swordVolume } from '../../content/weapons/pilot'
-import { length, plus, vec, type Vec3 } from '../movement/math'
+import { length, plus, unit, vec, type Vec3 } from '../movement/math'
 import { weaponSpread } from './weapons'
 import { resetMovement } from '../movement/motor'
 import { TICK } from '../movement/tuning'
@@ -88,8 +88,11 @@ it.each([false, true])('uses one sword sample across prop and pilot contacts (he
   expect(pilot.swordControl.swordSwing?.momentum).toBeCloseTo(0.5)
   expect(propVitals.value).toBe(100 - damage)
   expect(victim.vitals.value).toBe(100 - damage)
-  expect(length(victim.movement.velocity)).toBeCloseTo(Math.min(launchTuning.maximumImpulse,
-    push * (1 + 0.6 * damage / 100) / victim.movement.tuning.mass))
+  const response = Math.min(launchTuning.maximumImpulse, push * (1 + 0.6 * damage / 100) / victim.movement.tuning.mass)
+  // A light hangs the airborne victim, which bobs it up at the hang's lift.
+  const along = unit(vec(0, 0.17, -1))
+  const expected = heavy ? response : Math.hypot(response * along.z, Math.max(response * along.y, pilotHang.lift))
+  expect(length(victim.movement.velocity)).toBeCloseTo(expected)
   expect(victim.defense.recovery.until > world.tick).toBe(heavy)
 })
 

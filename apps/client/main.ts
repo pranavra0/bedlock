@@ -10,12 +10,14 @@ import { resetMovement } from '../../packages/shared/movement/motor'
 import { setAim } from '../../packages/shared/combat/combatant'
 import { WakeView } from './wake-view'
 import { FailureView } from './environment/failure-view'
-import { stepPilot, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
+import { stepPilot, createCombatWorld, practicePolicy, spawnPilot } from '../../packages/shared/combat/world'
 import { isDead, clamp } from '../../packages/shared/combat/rules'
 import { pilotView } from '../../packages/shared/combat/presentation'
 import { clearBufferedInput, type Pilot } from '../../packages/shared/combat/combatant'
 import { groundPosition, stageSurface } from '../../packages/shared/physics/stage'
-import { practiceLoadout, refillPracticeVitals, resetRange as resetPractice, setPracticeLoadout, type PracticeLoadout } from '../../packages/shared/combat/practice'
+import { claimPracticePrize, keepPracticePrism, practiceLoadout, refillPracticeVitals, resetRange as resetPractice, setPracticeLoadout,
+  type PracticeLoadout } from '../../packages/shared/combat/practice'
+import { prismState, strikeStates } from '../../packages/shared/match/prism'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { Quaternion, Vector3 } from 'three'
@@ -38,6 +40,11 @@ import { FollowCamera } from './camera'
 import { CombatView } from './combat-view'
 import { combatExplosion, type ExplosionCue } from './explosion-presets'
 import { ExplosionView } from './explosion-view'
+import { Sparkles } from './sparkles'
+import { OrbitalView } from './orbital-view'
+import { setHoles } from './environment/materials'
+import { barrage, solidGround, strikeTarget } from '../../packages/shared/combat/orbital'
+import { sameHoles, type TerrainHole } from '../../packages/shared/physics/holes'
 import { arenaScenes } from './environment/arenas'
 import { reviewView } from './environment/lookdev'
 import { makeStage } from './environment/stage'
@@ -96,7 +103,24 @@ async function start() {
   const salvage = map.salvage && new SalvageView(scene, stage.materials, graybox)
   let salvagePhase: 'lifting' | 'docked' | undefined
   const fractures = map.failures.length ? new FailureView(scene, stage.materials, stage.tier, graybox, map.failures) : undefined
-  const rangeWorld = createCombatWorld(map, { targets: map.practice.targets, breakable: 'owned' })
+  const rangeWorld = createCombatWorld(map, { targets: map.practice.targets, breakable: 'owned', policy: { ...practicePolicy,
+    respawn: id => id === range.id ? { spawn: solidGround(rangeWorld, range.spawn.position), yaw: range.spawn.yaw } : undefined,
+    killed(target, damage) {
+      const broke = claimPracticePrize(rangeWorld, target.id, damage.source)
+      if (!broke) return
+      orbital.shatter(broke)
+      explosions.flash(broke, 0xffffff, 4, 18)
+      audio.prismBreak(broke, arena.movement.position, input.facing(), damage.source === range.id)
+      if (damage.source === range.id) hud.showNotice('Orbital Barrage · T to strike', performance.now())
+    },
+  } })
+  /** The range keeps a Prism hovering off its start; a fresh one appears as soon as the last breaks. */
+  function keepRangePrism() {
+    const arrived = keepPracticePrism(rangeWorld, range.spawn.position)
+    if (!arrived) return
+    orbital.arrive(arrived)
+    audio.prismArrival(arrived, arena.movement.position, input.facing())
+  }
   const rangeTuning = { ...pilotMovement, rocket: { ...pilotMovement.rocket } }
   const range = spawnPilot(rangeWorld, map.practice.spawn, { pilotTuning: rangeTuning })
   let arena = range
@@ -146,6 +170,12 @@ async function start() {
   field.onDeflect = point => explosions.flash(point, palette.deflected, 2.4, 7)
   const abilityView = new AbilityView(scene, dodgeball.mesh, stage.tier,
     (point, tint, energy, radius) => explosions.flash(point, tint, energy, radius))
+  const sparkles = new Sparkles(scene, 10000)
+  const orbital = new OrbitalView(scene, sparkles, map, () => arena.world.terrain, {
+    descent: (point, impactIn) => audio.orbitalDrop(point, spectating?.position ?? arena.movement.position, impactIn),
+    boom: (point, first) => audio.orbitalBlast(point, spectating?.position ?? arena.movement.position, first),
+  })
+  let shownHoles: readonly TerrainHole[] = []
   renderer.initTexture(dodgeball.texture)
   await Promise.all([
     renderer.compileAsync(dodgeball.mesh, camera.view, scene),
@@ -443,6 +473,16 @@ async function start() {
       explosions.flash(event.point, 0xffffff, 3.2, 9)
       audio.airshot()
     }
+    if (event.type === 'area' && event.blast === 'orbital') {
+      orbital.impact(event.point, event.radius)
+      explosions.flash(event.point, 0xffd2a0, 18, 180)
+      // A long, heavy shake and a punch of the field of view for anyone in range of the blast.
+      const distance = length(minus(event.point, spectating?.position ?? arena.movement.position))
+      if (feel && distance < 170) {
+        camera.shake(1.6 * (1 - distance / 170), 1.1)
+        camera.blast(1 - distance / 170)
+      }
+    }
     if (feel && event.type === 'area' && (event.blast === 'cataclysm' || event.blast === 'overdrive')) {
       const distance = length(minus(event.point, arena.movement.position))
       const reach = event.radius * 2.5
@@ -521,6 +561,7 @@ async function start() {
     effects.setArena(next, next === range)
     abilityView.clear()
     explosions.clear()
+    orbital.clear()
     field.clearWake()
     audio.stopJet()
     fractures?.clearCues()
@@ -592,6 +633,8 @@ async function start() {
   /** Tells the local pilot what it collected and when a bounty goes up. */
   function progressNotice(event: ProgressEvent) {
     if (event.type === 'bounty') return 'Bounty posted'
+    if (event.type === 'prismBreak') return event.owner === arena.id ? 'Orbital Barrage · T to strike'
+      : (playerLabel(event.owner) ?? 'A pilot') + ' holds the barrage'
     if (event.type !== 'pickup') return
     switch (event.kind) {
       case 'chip': return 'Chip collected · +' + event.amount * ffaRules.chipHealth + ' max HP'
@@ -624,6 +667,7 @@ async function start() {
       camera.clearImpact()
       abilityView.clear()
       explosions.clear()
+      orbital.clear()
     field.clearWake()
     audio.stopJet()
       fractures?.clearCues()
@@ -653,7 +697,17 @@ async function start() {
         presentExplosion({ kind: landed ? 'capsuleLand' : 'capsuleBreak',
           point: landed ? event.position : plus(event.position, vec(0, 0.56)) }, `${snapshot.tick}/supply`)
       }
-      audio.progression(event, spectating?.position ?? arena.movement.position, input.facing())
+      const listener = spectating?.position ?? arena.movement.position
+      if (event.type === 'prismArrival') {
+        orbital.arrive(event.position)
+        audio.prismArrival(event.position, listener, input.facing())
+      }
+      if (event.type === 'prismBreak') {
+        orbital.shatter(event.position)
+        explosions.flash(event.position, 0xffffff, 4, 18)
+        audio.prismBreak(event.position, listener, input.facing(), event.owner === arena.id)
+      }
+      audio.progression(event, listener, input.facing())
       const grower = event.type === 'selection' && snapshot.operators.find(player => player.id === state.candidate)
       if (grower) audio.titanGrowth(grower.position, spectating?.position ?? arena.movement.position, input.facing())
       const notice = progressNotice(event)
@@ -781,9 +835,11 @@ async function start() {
     skipElapsed = true
     abilityView.clear()
     explosions.clear()
+    orbital.clear()
     field.clearWake()
     audio.stopJet()
     for (const { event, tick, owner, revision } of rangeWorld.events.splice(0)) handleEvent(event, performance.now(), undefined, owner, tick, revision)
+    keepRangePrism()
     hud.update()
   }
   reset.onclick = resetRange
@@ -993,7 +1049,10 @@ async function start() {
       } : { movement: input.sample(), combat: input.sampleCombat(), aim: input.sampleAim() }
       edge = false
       if (connection) connection.step(command, engaged && !watching)
-      else stepPilot(arena, command)
+      else {
+        stepPilot(arena, command)
+        if (practice && arena === range) keepRangePrism()
+      }
       current.copy(arena.movement.position)
       if (arena.abilities.warps !== warps || length(minus(current, previous)) > 2) previous.copy(current)
       for (const { event, tick, owner, revision } of rangeWorld.events.splice(0)) handleEvent(event, now, undefined, owner, tick, revision)
@@ -1054,13 +1113,30 @@ async function start() {
     abilityView.update(arena, local, remote, elapsed, viewTick)
     effects.update(elapsed, camera.view.quaternion, blend)
     explosions.update(elapsed, camera.view)
+    const ranged = practice && !connection
+    const holes = connection?.holes ?? (ranged ? rangeWorld.holes : [])
+    if (!sameHoles(shownHoles, holes)) {
+      shownHoles = holes.map(hole => ({ ...hole }))
+      setHoles(shownHoles)
+    }
+    ragdollWorld.carve(map.solids, shownHoles)
+    const presented = connection?.operators ?? []
+    const charges = (ranged ? rangeWorld.entities.get(range.id, barrage)?.charges
+      : presented.find(actor => actor.id === arena.id)?.barrage) ?? 0
+    const holders = [...(charges && alive ? [rendered] : []),
+      ...remote.filter(actor => actor.barrage && actor.health > 0).map(actor => actor.position)]
+    const aiming = charges > 0 && alive && engaged && !spectating && !review && !shot?.eye
+    orbital.update({ prism: ranged ? prismState(rangeWorld) : connection?.ffa?.prism,
+      strikes: ranged ? strikeStates(rangeWorld) : connection?.ffa?.strikes ?? [], holes: shownHoles, holders,
+      preview: aiming ? strikeTarget(arena) : undefined }, elapsed, camera.view)
+    sparkles.resize(canvas.clientHeight, camera.view.fov)
+    sparkles.update(elapsed)
+    hud.barrage((connection || ranged) && alive ? charges : 0)
     const fieldState = connection?.ffa
     field.deliveries(fieldState?.deliveries ?? [], now,
       review || connection?.isSolo && !simulate ? 0 : elapsed * (connection?.speed ?? 1), elapsed)
     field.update(fieldState?.pickups ?? [], fieldState?.supplies ?? [], [local, ...remote], now, elapsed, camera.view.quaternion,
       id => id === arena.id ? ownView.shotOrigin(new Vector3()) : opponents.shotOrigin(id, new Vector3()))
-    const round = fieldState?.status
-    audio.atmosphere(map.id, round === 'boss' ? 1 : round === 'transition' ? 0.6 : 0)
     if (engaged && !review) {
       const rocket = arena.movement.rocket
       audio.jet({ boosting: rocket.boosting && !spectating, fuel: rocket.fuel / arena.movement.tuning.rocket.capacity,

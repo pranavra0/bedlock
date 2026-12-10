@@ -4,6 +4,7 @@ import { installCombatEntities } from '../../packages/shared/combat/entity-snaps
 import { spatialView, type PilotViewState } from '../../packages/shared/combat/presentation'
 import { syncSalvage } from '../../packages/shared/combat/salvage'
 import { freshFractures, syncFractures } from '../../packages/shared/combat/fracture'
+import { cutHoles } from '../../packages/shared/combat/orbital'
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
 import { isDead, clamp, ticks } from '../../packages/shared/combat/rules'
 import { createMatch, disposeMatch, startPracticeBattle, startSolo, stepMatch, type Match } from '../../packages/shared/match/world'
@@ -37,7 +38,7 @@ import {
 
 export type EventPhase = 'predicted' | 'confirmed' | 'remote'
 
-export type PresentedMatch = Pick<MatchSnapshot, 'tick' | 'operators' | 'ffa' | 'credits' | 'nextLife' | 'progression'>
+export type PresentedMatch = Pick<MatchSnapshot, 'tick' | 'operators' | 'ffa' | 'credits' | 'nextLife' | 'progression' | 'holes'>
 
 /** The between-life store, open while the local pilot is dead in the FFA. */
 export interface DeathStoreState {
@@ -115,6 +116,8 @@ export class MatchConnection {
   private snapshot?: PresentedMatch
   get operators() { return this.snapshot?.operators ?? [] }
   get ffa() { return this.snapshot?.ffa }
+  /** Shafts burned through the arena this round. */
+  get holes() { return this.snapshot?.holes ?? [] }
   get deathStore(): DeathStoreState | undefined {
     const state = this.confirmedLife
     const snapshot = this.snapshot
@@ -344,8 +347,8 @@ export class MatchConnection {
       this.viewTick = 0
     }
     const previousStore = this.deathStore
-    const { tick, operators, ffa, progression, credits, nextLife } = snapshot
-    const presentation = this.snapshot = { tick, operators, ffa, progression, credits, nextLife }
+    const { tick, operators, ffa, progression, credits, nextLife, holes } = snapshot
+    const presentation = this.snapshot = { tick, operators, ffa, progression, credits, nextLife, holes }
     const { life, vitals, role } = snapshot.self
     this.confirmedLife = { life, vitals, role }
     for (const reply of snapshot.shop) this.finishPurchase(reply)
@@ -382,6 +385,7 @@ export class MatchConnection {
     const revision = this.arena.life.revision
     const warps = this.arena.abilities.warps
     syncFractures(this.arena.world, snapshot.fractures ?? freshFractures(this.arena.world))
+    cutHoles(this.arena.world, snapshot.holes ?? [])
     restorePilot(this.arena, snapshot.self)
     installCombatEntities(world, snapshot.entities, this.id)
     syncSalvage(this.arena.world, snapshot.tick, false)
