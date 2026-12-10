@@ -6,7 +6,7 @@ export type Hit = Extract<CombatEvent, { type: 'hit' }>
 export type ContactPose = 'current' | 'reaction' | 'light' | 'heavy'
 
 export const impactFeedback = {
-  hitstop: { weapon: 0.02, light: 0.105, heavy: 0.3, parry: 0.165, deflection: 0.11, ability: [0.12, 0.19], titan: [0.18, 0.23] },
+  hitstop: { weapon: 0.02, light: 0.105, heavy: 0.3, parry: 0.34, deflection: 0.11, ability: [0.12, 0.19], titan: [0.18, 0.23] },
   damageFlash: { weapon: 0.035, light: 0.06, heavy: 0.3, ability: [0.08, 0.1], titan: 0.12, finishing: 0.14 },
   finishingHold: 0.035,
   rearm: 0,
@@ -15,7 +15,7 @@ export const impactFeedback = {
   maxCameraDistance: 0.75,
   maxRepeatedFrameTime: 0.055,
   reactionPose: 0.24,
-  camera: { light: 2, heavy: 4.5, parry: 3.5, deflection: 2.5, ability: 3, titan: 5 },
+  camera: { light: 2, heavy: 4.5, parry: 7, deflection: 2.5, ability: 3, titan: 5 },
   confirmationInterval: 0.075,
   damageStackMs: 230,
   confirmation: {

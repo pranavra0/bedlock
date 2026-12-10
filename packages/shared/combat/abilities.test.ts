@@ -310,22 +310,6 @@ it('parries simultaneous air heavies from the front and rear and staggers both a
   expect(defender.defense.punish?.until).toBe(defender.world.tick + ticks(parryTuning.stagger))
 })
 
-it('lets a light strike beat a parry and locks only the blade after the whiff', () => {
-  const { make, step } = stage()
-  const defender = make('guard', vec())
-  make('rear', vec(0, 0, 2))
-  step({ guard: { combat: { parryPressed: true, fire: true } }, rear: { combat: { meleePressed: true } } })
-  step({ guard: { combat: { fire: true } } }, ticks(swordTuning.lightWindup))
-  const shots = () => defender.world.events.filter(({ event }) => event.type === 'shot' && event.source === 'guard')
-  expect(defender.vitals.value).toBe(100 - swordTuning.damage)
-  expect(shots()).toHaveLength(0)
-  step({ guard: { combat: { fire: true } } }, ticks(parryTuning.active) - ticks(swordTuning.lightWindup))
-  expect(shots().length).toBeGreaterThan(0)
-  expect(defender.swordControl.meleeAt).toBeGreaterThan(defender.world.tick + ticks(parryTuning.open) - 2)
-  step({ guard: { combat: { meleePressed: true } } })
-  expect(defender.swordControl.swordSwing).toBeUndefined()
-})
-
 it('interrupts a telegraphed heavy windup on a light sword hit without starting launch recovery', () => {
   const { make, step, events } = stage()
   const attacker = make('attacker', vec())

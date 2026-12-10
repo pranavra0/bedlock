@@ -37,6 +37,7 @@ import { GameAudio } from './audio'
 import { AbilityView } from './ability-view'
 import { loadDodgeball } from './dodgeball-view'
 import { FollowCamera } from './camera'
+import { LookBack } from './look-back'
 import { CombatView } from './combat-view'
 import { combatExplosion, type ExplosionCue } from './explosion-presets'
 import { ExplosionView } from './explosion-view'
@@ -133,6 +134,7 @@ async function start() {
   const field = new FlightView(scene, stage.tier)
   const audio = new GameAudio()
   const camera = new FollowCamera()
+  const lookBack = new LookBack()
   const menuCamera = createMenuCamera()
   const menuStage = new MenuStage(scene, ragdollWorld, menuCamera, appearance, canvas)
   let editorFocus: EditorFocus = 'body'
@@ -489,6 +491,8 @@ async function start() {
       if (distance < reach) camera.shake((event.blast === 'overdrive' ? 0.5 : 0.25 + event.radius * 0.02) * (1 - distance / reach))
     }
     if (event.type === 'parry') {
+      // A parry the local pilot is part of kicks the camera on top of the hit freeze.
+      if (feel && (event.source === arena.id || event.attacker === arena.id)) camera.shake(0.55, 0.32)
       if (sameLife(event.attacker, event.attackerRevision)) {
         if (event.attacker === arena.id) ownView.parried()
         else opponents.parried(event.attacker)
@@ -1071,7 +1075,9 @@ async function start() {
     followed = target?.id
     spectating = target && (remote.find(player => player.id === target.id && player.health > 0) ?? target)
     const weapon = activeWeapon(arena)
-    const aim = camera.update(rendered, arena, input, elapsed, weapon)
+    const glance = !spectating && !reducedMotion.matches && arena.role === 'pilot'
+      ? lookBack.update(rendered, arena.movement.velocity, remote, elapsed) : undefined
+    const aim = camera.update(rendered, arena, input, elapsed, weapon, glance)
 
     if (spectating) camera.spectate(spectating, arena, elapsed)
     if (shot?.eye && shot.focus) {

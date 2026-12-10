@@ -15,6 +15,8 @@ export interface GuardState {
   readyAt: number
   attackAt: number
   successTick: number
+  /** The window returned a shot. It stays up, and closing it does not leave the pilot open. */
+  caught?: boolean
 }
 
 export interface MovementCommitment {

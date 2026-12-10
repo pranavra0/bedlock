@@ -28,6 +28,7 @@ import { landPounce, prepareActions } from './action-motion'
 import { stepThrownMotor } from '../movement/titan-motor'
 import { airMeleeCues, canGetUp, dashOutOfReactions, hangMotion, knockedDown, settleAirReactions } from './air-melee'
 import { strikeLunge } from './sweeping-strike'
+import { airTurnScale, chargeMotion, spendStored } from './air-duel'
 import { impulseBody, redirectContact, redirectedVelocity, takeForce, useRedirect } from './spatial'
 
 export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean }) {
@@ -107,10 +108,10 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   // A knocked-down pilot lies still. Its dash (the get-up) was read from the real input above.
   const downed = sword && knockedDown(entity)
   const step = downed ? { ...movement, wish: vec(), jump: false, jumpHeld: false, crouch: false, boost: false } : movement
-  const gravityScale = sword ? hangMotion(entity) : 1
+  const gravityScale = sword ? Math.min(hangMotion(entity), chargeMotion(entity)) : 1
   const fallSpeed = stepMovement(m, step, lunge, steering * (policy?.thrust ?? 1), steering, impulse,
     { acceleration: activeModifiers(entity)?.acceleration, lateral: policy?.lateral, boostBlocked: policy?.jetsCut,
-      gravityScale, ...requests })
+      gravityScale, turnScale: sword ? airTurnScale(entity) : undefined, ...requests })
   if (sword) settleAirReactions(entity)
   if (grounded && !m.grounded && m.mode === 'Jump' && entity.role === 'mech') {
     emitCombat(entity, { type: 'action', action: 'leap', phase: 'active', point: m.position, actionId: combat.actionSequence || world.tick })
@@ -189,7 +190,8 @@ function prepareDash(entity: Pilot, dash: DashControl, movement: MovementInput, 
     emitCombat(entity, { type: 'telegraph', from: chestPoint(m), source: entity.id, attack: 'feint' })
   }
   emitCombat(entity, { type: 'dash', point: chestPoint(m), direction, actionId: sequence })
-  return { direction, speed: pilotDash.burstSpeed, opposingRetention: pilotDash.opposingRetention }
+  const speed = Math.max(pilotDash.burstSpeed, spendStored(entity))
+  return { direction, speed, opposingRetention: pilotDash.opposingRetention }
 }
 
 export function resolvePilot(entity: Pilot, combat: CombatInput) {

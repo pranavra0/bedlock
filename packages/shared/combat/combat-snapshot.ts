@@ -68,7 +68,7 @@ export function restorePilot(entity: Pilot, snapshot: ArenaState) {
   Object.assign(entity.swordControl, swordControl, { swordSwing: swordControl.swordSwing })
   Object.assign(entity.defense, { guard: defense.guard, recovery: defense.recovery, attackLockUntil: defense.attackLockUntil,
     staggerUntil: defense.staggerUntil, punish: defense.punish, hang: defense.hang, spikeUntil: defense.spikeUntil,
-    knockdown: defense.knockdown })
+    knockdown: defense.knockdown, stored: defense.stored, carryUntil: defense.carryUntil })
   Object.assign(entity.abilities, abilities, { equipped: abilities.equipped, rejection: abilities.rejection })
   entity.world.entities.set(entity.id, surfaceContacts, new Map(contacts))
   restoreEffects(entity, effects)

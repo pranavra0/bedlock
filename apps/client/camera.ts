@@ -7,6 +7,9 @@ import type { OperatorState } from '../../packages/shared/match/protocol'
 import type { Input } from './input'
 import type { PilotWeapon } from '../../packages/content/weapons/pilot'
 import { ContactAnchor, ContactHold, impactFeedback } from './impact-feedback'
+import { glanceYaw } from './look-back'
+
+const up = new Vector3(0, 1, 0)
 
 export class FollowCamera {
   readonly view = new PerspectiveCamera(70, 1, 0.09, 300)
@@ -86,7 +89,7 @@ export class FollowCamera {
     this.view.updateProjectionMatrix()
   }
 
-  update(position: Vec3, arena: Pilot, input: Input, elapsed: number, weapon?: PilotWeapon) {
+  update(position: Vec3, arena: Pilot, input: Input, elapsed: number, weapon?: PilotWeapon, glance?: { point: Vec3; weight: number }) {
     const m = arena.movement
     const aiming = input.aiming && arena.role !== 'mech'
     if (aiming) this.clearImpact()
@@ -128,6 +131,12 @@ export class FollowCamera {
       contact.held ? -0.018 * this.impactKick : -0.008 * this.impactKick)
     this.applyShake(0.3 * (1 - ads))
     this.view.lookAt(this.lookAt.copy(aim.origin).add(this.cameraForward))
+    // Look-back: a short glance toward the pilot just passed. The aim stays where it was.
+    if (glance && ads < 0.05) {
+      const from = { x: this.view.position.x, y: this.view.position.y, z: this.view.position.z }
+      const yaw = glanceYaw(from, unit(vec(aim.direction.x, 0, aim.direction.z)), glance.point, glance.weight)
+      if (yaw) this.view.rotateOnWorldAxis(up, yaw)
+    }
     const lateral = m.velocity.x * Math.cos(input.yaw) - m.velocity.z * Math.sin(input.yaw)
     this.bank = MathUtils.damp(this.bank, MathUtils.clamp(lateral * 0.004, -0.07, 0.07) * rush, 6, elapsed)
     this.view.rotateZ(this.bank)

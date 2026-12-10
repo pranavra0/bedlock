@@ -5,6 +5,7 @@ import { guarding, staggered } from './reaction'
 import { dashState } from './recovery'
 import { ticks } from './rules'
 import { canGetUp, exposed, knockedDown, techOpensAt } from './air-melee'
+import { whiffCarrying } from './air-duel'
 
 /**
  * What a pilot's current action allows. Movement, the gunbot and the blade all read this one answer,
@@ -52,7 +53,8 @@ export function actionPolicy(entity: Pilot): ActionPolicy {
   const down = knockedDown(entity)
   const open = exposed(entity)
   const dash = down ? canGetUp(entity) : !stagger && !committed && !reacting && !open
-  const movement = committed === 'heavy' ? pilotAttackMovement.heavy
+  // A whiff carries its speed: the heavy's recovery still holds the dash, but not the thrust.
+  const movement = whiffCarrying(entity) ? undefined : committed === 'heavy' ? pilotAttackMovement.heavy
     : committed === 'parry' || guarding(entity) || open ? pilotAttackMovement.parry
       : entity.look.aim.ads ? pilotAttackMovement.sights : undefined
   return {

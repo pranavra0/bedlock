@@ -88,6 +88,10 @@ export interface Defense {
   /** A spiked pilot that lands before this tick is knocked down. */
   spikeUntil?: number
   knockdown?: import('./air-melee').KnockdownState
+  /** Speed held by a heavy charge or a parry, spent by the next heavy, lunge or dash. See `air-duel.ts`. */
+  stored?: import('./air-duel').StoredSpeed
+  /** A whiffed heavy or lunge keeps its speed and turns sharper until this tick. */
+  carryUntil?: number
 }
 
 export interface Pilot {
@@ -108,7 +112,8 @@ export interface Pilot {
   role: 'pilot' | 'mech'
 }
 
-export const freshDefense = () => ({ guard: freshGuard(), recovery: freshRecovery(), attackLockUntil: 0 })
+export const freshDefense = (): Defense => ({ guard: freshGuard(), recovery: freshRecovery(), attackLockUntil: 0,
+  stored: undefined, carryUntil: undefined })
 
 export function createPilot(world: CombatWorld, position: Vec3, options: PilotOptions = {}): Pilot {
   const { id = 'player', spawnYaw: yaw = 0, spawnPitch: pitch = -0.07, seed = 0x4b39a221 } = options

@@ -45,6 +45,11 @@ const airTones: Record<'tech' | 'open' | 'hang' | 'spike' | 'knockdown', readonl
   spike: [['triangle', 660, 140, 0.18]],
   knockdown: [['sine', 110, 50, 0.22]],
 }
+/** The parry is the loudest moment in a fight: a struck bell over a deep drop. */
+const parryTones: readonly Tone[] = [
+  ['sine', 2093, 2093, 0.55, 0, 0.02], ['sine', 3136, 3136, 0.4, 0, 0.02], ['triangle', 1046, 1046, 0.45],
+  ['sine', 196, 49, 0.35],
+]
 /** The dash's body: a quick low thump under the whoosh. */
 const dashTones: readonly Tone[] = [['sine', 150, 55, 0.12]]
 
@@ -358,6 +363,7 @@ export class GameAudio {
       case 'parry':
         this.duckJet()
         this.contactSound('parry', owner, point, listener, facing)
+        this.playTones(parryTones, point, listener, facing, 0.42, 80, 0.002)
         break
       case 'action':
         if (event.action === 'strike') this.playTones(heavyMeleeTones, point, listener, facing, 0.2, 80, 0.008)

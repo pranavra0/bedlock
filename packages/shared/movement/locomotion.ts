@@ -48,7 +48,7 @@ export interface MovementBurst {
 
 export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?: Vec3, thrustScale = 1, steering = 1, externalImpulse?: Vec3,
   options?: { airJump?: { lift: number; push: number }; acceleration?: number; plungeAffected?: boolean;
-    boostBlocked?: boolean; burst?: MovementBurst; lateral?: number; gravityScale?: number }) {
+    boostBlocked?: boolean; burst?: MovementBurst; lateral?: number; gravityScale?: number; turnScale?: number }) {
   input = validatedInput(input)
   const tuning = motor.tuning.rocket
   const rocket = motor.rocket
@@ -102,7 +102,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     // 0 in slow, precise flight; 1 at cruising speed, where the trajectory carries and turns take time.
     const fast = smoothstep(8, tuning.softSpeed + 6, planarSpeed)
     if (!motor.grounded && hasWish) {
-      steerBoostInAir(motor, flat(steer), (tuning.airTurnRate + (tuning.fastTurnRate - tuning.airTurnRate) * fast) * thrustScale * lateral)
+      steerBoostInAir(motor, flat(steer), (tuning.airTurnRate + (tuning.fastTurnRate - tuning.airTurnRate) * fast) * thrustScale * lateral * (options?.turnScale ?? 1))
     }
     let applied: Vec3
     if (!hasWish && !ridingRamp && tuning.aimedFlight) {

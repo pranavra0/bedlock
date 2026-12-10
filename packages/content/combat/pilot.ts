@@ -11,11 +11,34 @@ export const pilotDash = {
 }
 
 /**
- * Parry beats a committed heavy or lunge. A plain light strike or gunfire beats the parrying pilot.
- * Success staggers the attacker and marks it for the defender's guaranteed punish.
+ * Heavy charge. When an airborne heavy shows its preparation the pilot stops: it keeps `keep` of its velocity
+ * and holds `store` of its speed. Through the rest of the charge it hangs in place, gravity off and any new speed
+ * bleeding by `damping` per tick. On release the held speed throws the pilot along the strike and counts as
+ * approach for `swordMomentum`. A dash feint during the charge spends it instead.
+ */
+export const heavyCharge = {
+  /** Slower than this (the `swordMomentum` threshold), the charge still hangs but holds nothing. */
+  minimumSpeed: 4,
+  store: 0.9,
+  keep: 0.05,
+  damping: 0.35,
+  /** The hold outlasts the release by this much, so a late frame never drops it. */
+  slack: 0.1,
+}
+
+/** A heavy or lunge that misses keeps its speed: no whiff slowdown, and air turns run `turnScale` faster for `duration`. */
+export const whiffCarry = {
+  duration: 0.4,
+  turnScale: 2.2,
+}
+
+/**
+ * Parry catches any melee hit inside a short window, and bullets caught in it fly back at the shooter.
+ * Success staggers the attacker, stops it nearly dead and hands its closing speed to the defender,
+ * held for the next heavy, lunge or dash. It also marks the attacker for the defender's punish.
  */
 export const parryTuning = {
-  active: 0.38,
+  active: 0.15,
   cooldown: 1.7,
   /** A successful parry refunds the cooldown down to this delay from the press. */
   repeatDelay: 0.3,
@@ -28,13 +51,12 @@ export const parryTuning = {
   /** Attacker stagger: blade, drone fire, dash, parry and jets locked, steering reduced. */
   stagger: 0.8,
   staggerSteering: 0.35,
-  /**
-   * The parried attacker is batted back along its own approach. Its closing speed is cancelled, then it leaves at
-   * `shove` plus `shoveScale` of that speed, up to `maximumShove`, which keeps it inside punish range.
-   */
+  /** The parried attacker keeps this share of its velocity, then a small `shove` along its approach keeps them apart. */
+  attackerKeep: 0.1,
   shove: 3,
-  shoveScale: 0.12,
-  maximumShove: 6,
+  /** Share of the attacker's closing speed the defender holds for its next heavy, lunge or dash. */
+  steal: 1,
+  stealHold: 0.6,
   /** Extra reach and full aim assist for the defender's strike against the staggered attacker. */
   punishReach: 0.9,
 }

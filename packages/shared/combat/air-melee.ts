@@ -39,7 +39,7 @@ export function spiked(entity: Pilot) { return entity.world.tick < (entity.defen
 export function exposed(entity: Pilot) {
   const { guard } = entity.defense
   const { tick } = entity.world
-  return guard.until > 0 && guard.successTick !== guard.until && tick >= guard.until && tick < guard.until + ticks(parryTuning.open)
+  return guard.until > 0 && guard.successTick !== guard.until && !guard.caught && tick >= guard.until && tick < guard.until + ticks(parryTuning.open)
 }
 
 /** The launch tick from which a dash (the tech) redirects the flight. */
@@ -116,7 +116,7 @@ export function airMeleeCues(entity: Pilot) {
   if (tick < recovery.until && tick === techOpensAt(entity)) {
     emitCombat(entity, { type: 'telegraph', from: entity.movement.position, source: entity.id, attack: 'tech' })
   }
-  if (guard.until > 0 && tick === guard.until && guard.successTick !== guard.until) {
+  if (guard.until > 0 && tick === guard.until && guard.successTick !== guard.until && !guard.caught) {
     emitCombat(entity, { type: 'telegraph', from: entity.movement.position, source: entity.id, attack: 'open' })
   }
 }

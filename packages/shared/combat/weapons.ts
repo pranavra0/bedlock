@@ -29,6 +29,7 @@ import { flight } from './flight-components'
 import { compareEntities } from '../ecs/world'
 import { bladeReactions, endHang, enterHang, knockedDown, punishes, spike, strikeReactingBody } from './air-melee'
 import type { Dummy } from './practice-targets'
+import { beginHeavyCharge, holdSpeed, momentumFraction, releaseHeavyCharge, spendStored, startWhiffCarry, storedSpeed } from './air-duel'
 
 
 /** The selected weapon. */
@@ -106,6 +107,7 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
   if (ending && now >= ending.start + ticks(ending.heavy ? swordTuning.heavyActive : swordTuning.active)) {
     if ((ending.heavy || ending.lunge) && !ending.struck.length) {
       emitCombat(entity, { type: 'telegraph', from: m.position, source: entity.id, attack: 'whiff' })
+      startWhiffCarry(entity)
     }
     if (ending.heavy && !ending.struck.length) {
       entity.defense.attackLockUntil = now + ticks(swordTuning.heavyWhiff)
@@ -135,6 +137,7 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
   const heavy = input.melee || showingHeavyWindup(entity)
   if (heavy && held === ticks(swordTuning.heavyCue)) {
     emitCombat(entity, { type: 'telegraph', from: chestPoint(entity.movement), source: entity.id, attack: 'heavy' })
+    beginHeavyCharge(entity)
   }
   if (heavy && held === ticks(swordTuning.heavyCommit)) {
     emitCombat(entity, { type: 'telegraph', from: chestPoint(entity.movement), source: entity.id, attack: 'commit' })
@@ -147,6 +150,8 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
   entity.swordControl.meleeSince = 0
   entity.swordControl.meleeConsumed = heavy && input.melee
   const lunge = heavy ? undefined : lungeTarget(entity)
+  // A lunge spends held speed (from a parry): it travels at least that fast and counts it as approach.
+  const spent = lunge ? spendStored(entity) : 0
   const start = heavy ? now : lunge ? now + lunge.ticks : Math.max(now, windupEnd)
   entity.swordControl.meleeAt = now + ticks(swordTuning.repeat)
   const verticalLimit = heavy ? 0.45 : m.grounded ? 0.42 : 0.92
@@ -154,9 +159,10 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
   entity.swordControl.swordSwing = {
     start, direction: lunge ? lunge.direction : aimed, struck: [],
     ...(heavy && { heavy, actionId: dash?.commitment?.id, launch: directionOf(yaw, pitch) }),
+    ...(spent > 0 && { momentum: momentumFraction(spent) }),
     ...(lunge && { lunge: { target: lunge.id, direction: lunge.direction, travelFrom: now + ticks(swordLungeTuning.ignition),
       guideUntil: now + ticks(swordLungeTuning.ignition) + Math.round((lunge.ticks - ticks(swordLungeTuning.ignition)) * swordLungeTuning.guidance),
-      step: swordLungeTuning.speed * TICK } }),
+      step: Math.max(swordLungeTuning.speed, spent) * TICK } }),
   }
   if (lunge) emitCombat(entity, { type: 'lunge', from: chestPoint(m), direction: lunge.direction, source: entity.id, target: lunge.id,
     travel: lunge.ticks })
@@ -178,8 +184,8 @@ export function lungeTarget(entity: Pilot) {
   const from = chestPoint(m)
   const { origin, direction: aim } = aimPose(entity.look.aimRig, m, m.position, entity.look.aim, 0)
   const forward = unit(flat(aim))
-  const { minimumSpeed, fullBonusSpeed } = swordMomentum
-  const approach = clamp((dot(m.velocity, aim) - minimumSpeed) / (fullBonusSpeed - minimumSpeed), 0, 1)
+  const held = storedSpeed(entity)
+  const approach = momentumFraction(Math.max(dot(m.velocity, aim), held))
   const t = swordLungeTuning
   const close = swordVolume.light.reach + 0.4
   const punish = entity.defense.punish && tick < entity.defense.punish.until ? entity.defense.punish.target : undefined
@@ -209,7 +215,7 @@ export function lungeTarget(entity: Pilot) {
   if (!best) return
   const intercept = leadPoint(entity, best.id, best.point, t.maxTravel)
   const direction = unit(minus(intercept, from))
-  const carried = Math.max(0, dot(m.velocity, direction))
+  const carried = Math.max(0, dot(m.velocity, direction), held)
   const travel = Math.max(0, length(minus(intercept, from)) - t.stopDistance)
   const speed = Math.max(t.speed, carried)
   const ticksToContact = ticks(t.ignition) + clamp(Math.ceil(travel / (speed * TICK)), 2, ticks(t.maxTravel))
@@ -255,9 +261,10 @@ export function swordLunge(entity: Pilot, swing: SwordSwing) {
   const { heavy } = swing
   const direction = heavy && !motor.grounded ? swing.direction : unit(flat(swing.direction))
   if (elapsed === 0 && swing.momentum === undefined) {
-    const approach = Math.max(0, dot(motor.velocity, direction))
-    const { minimumSpeed, fullBonusSpeed } = swordMomentum
-    swing.momentum = clamp((approach - minimumSpeed) / (fullBonusSpeed - minimumSpeed), 0, 1)
+    // A heavy releases its held speed (its own charge or a parry) along the strike, and it counts as approach.
+    const released = heavy ? releaseHeavyCharge(entity, direction) : 0
+    const approach = Math.max(0, dot(motor.velocity, direction), released)
+    swing.momentum = momentumFraction(approach)
   }
   if (swing.lunge || elapsed >= (heavy ? swordTuning.heavyLungeTicks : swordTuning.lungeTicks)) return
   const { lungeBonus } = heavy ? swordMomentum.heavy : swordMomentum.light
@@ -442,9 +449,9 @@ export function collectMelee(entity: Pilot, starts?: ReadonlyMap<string, Vec3>) 
   return {
     entity, swing, origin, physical, direction,
     contacts: contacts.sort((a, b) => a.target.id.localeCompare(b.target.id))
-      // Only a committed heavy or lunge can be parried. A plain light beats the parrying pilot.
+      // The parry window catches every melee hit, lights included.
       .map(({ target, point }) => ({ target, point,
-        guarding: (swing.heavy || swing.lunge) && target.kind === 'pilot' && canParry(target) ? target : undefined })),
+        guarding: target.kind === 'pilot' && canParry(target) ? target : undefined })),
   }
 }
 
@@ -531,6 +538,7 @@ function batDirection(entity: Pilot, from: Vec3) {
 
 /**
  * A successful parry staggers the attacker: blade, drone fire and parry lock, and steering drops.
+ * It steals speed: the attacker stops nearly dead and the defender holds its closing speed for the next heavy, lunge or dash.
  * The defender is marked for a guaranteed punish against the attacker until the stagger ends.
  */
 export function deflectMelee(attacker: Pilot | Dummy, defender: Pilot, origin: Vec3, point: Vec3, heavy: boolean, lockout = parryTuning.stagger) {
@@ -540,17 +548,17 @@ export function deflectMelee(attacker: Pilot | Dummy, defender: Pilot, origin: V
   let vector = scale(direction, parryTuning.shove)
   const lockUntil = defender.world.tick + ticks(lockout)
   if (attacker.kind === 'pilot' && attacker.role === 'pilot') {
-    // Batted back along its own approach: the closing speed is cancelled and part of it comes back as the shove.
-    // A lunge travels by displacement, so its speed counts toward the shove but has no velocity to cancel.
+    // The attacker stops nearly dead and the defender takes its closing speed. A lunge travels by displacement,
+    // so its speed counts toward the steal but has no velocity to cancel.
     const lunge = attacker.swordControl.swordSwing?.lunge
-    const moving = minus(attacker.movement.velocity, defender.movement.velocity)
-    const relative = plus(moving, lunge ? scale(lunge.direction, lunge.step / TICK) : vec())
-    const cancelled = Math.max(0, -dot(moving, away))
+    const relative = plus(minus(attacker.movement.velocity, defender.movement.velocity),
+      lunge ? scale(lunge.direction, lunge.step / TICK) : vec())
     const closing = Math.max(0, -dot(relative, away))
     const approach = length(relative) > 1 ? unit(relative) : scale(away, -1)
     direction = unit(plus(scale(approach, -1), vec(0, 0.2)))
-    const shove = Math.min(parryTuning.maximumShove, parryTuning.shove + closing * parryTuning.shoveScale)
-    vector = plus(scale(away, cancelled), scale(direction, shove))
+    attacker.movement.velocity = scale(attacker.movement.velocity, parryTuning.attackerKeep)
+    vector = scale(direction, parryTuning.shove)
+    holdSpeed(defender, closing * parryTuning.steal, parryTuning.stealHold)
   }
   if (attacker.kind === 'pilot') {
     attacker.swordControl.swordSwing = undefined
