@@ -4,6 +4,7 @@ import { palette, type Quality } from './environment/palette'
 
 export type ExplosionKind = 'ballistic' | 'launcher' | 'seismic' | 'cataclysm' | 'overdrive'
   | 'meteor' | 'capsuleLand' | 'capsuleBreak' | 'collapseGround' | 'collapse' | 'baffle' | 'orbital' | 'orbitalRing' | 'goose'
+  | 'meteorSmall' | 'meteorLarge' | 'meteorGiant' | 'meteorRim'
 
 export interface ExplosionPreset {
   priority: number
@@ -103,6 +104,33 @@ export const explosionPresets = {
     smoke: 12, smokeTime: 2.6, fire: 9, fireTime: 0.6, heat: 1, dust: 0.6, trails: 6, trailLength: 1.6,
     debris: 12, sparks: 24, waves: 1, waveRadius: 8, waveTime: 0.5, light: 0.5, lightRange: 14, shake: 0.4,
     sound: 0.35, pitch: 0.8 },
+  // Meteor strikes: ground bursts that throw rock and dirt more than flame. Each reference radius is its blast radius,
+  // so the dust ring lands on the warning circle. The giant adds rim bursts and a late ground heave.
+  meteorSmall: { ...rocket, priority: 4, size: 2.1, referenceRadius: 5.5, surface: true, lift: 1.15, spread: 1.25,
+    smoke: 14, smokeTime: 2.2, fire: 9, fireTime: 0.42, heat: 0.9, dust: 0.75, trails: 9, trailLength: 1.4,
+    debris: 24, sparks: 22, waves: 2, waveRadius: 5.5, waveTime: 0.42, light: 0.8, lightRange: 14, shake: 0,
+    sound: 0.72, pitch: 0.82 },
+  meteorLarge: { ...rocket, priority: 5, size: 3.3, referenceRadius: 9, surface: true, lift: 1.3, spread: 1.4,
+    smoke: 22, smokeTime: 3, fire: 15, fireTime: 0.62, heat: 1, dust: 0.8, trails: 14, trailLength: 1.9,
+    debris: 34, sparks: 34, waves: 2, waveRadius: 9, waveTime: 0.55, light: 1, lightRange: 26, shake: 0,
+    sound: 0.9, pitch: 0.66 },
+  meteorRim: { ...rocket, priority: 5, size: 2.4, referenceRadius: 7, surface: true, lift: 1.6, spread: 1.1,
+    smoke: 10, smokeTime: 3.2, fire: 8, fireTime: 0.7, heat: 1, dust: 0.85, trails: 5, trailLength: 1.6,
+    debris: 14, sparks: 16, waves: 1, waveRadius: 7, waveTime: 0.5, light: 0.4, lightRange: 14, shake: 0,
+    sound: 0.3, pitch: 0.7 },
+  meteorGiant: { ...rocket, priority: 6, size: 7, referenceRadius: 18, surface: true, lift: 1.7, spread: 1.6,
+    smoke: 36, smokeTime: 5.5, fire: 30, fireTime: 1.4, heat: 1, dust: 0.9, trails: 22, trailLength: 3,
+    debris: 50, sparks: 70, waves: 3, waveRadius: 34, waveTime: 1.25, light: 1, lightRange: 70, shake: 0,
+    sound: 1, pitch: 0.45,
+    echoes: [
+      { kind: 'meteorRim', delay: 0.12, offset: { x: 13, y: 0.5, z: 2 } },
+      { kind: 'meteorRim', delay: 0.17, offset: { x: -7, y: 0.5, z: 11 } },
+      { kind: 'meteorRim', delay: 0.22, offset: { x: -10, y: 0.5, z: -8 } },
+      { kind: 'meteorRim', delay: 0.27, offset: { x: 5, y: 0.5, z: -13 } },
+      { kind: 'meteorRim', delay: 0.33, offset: { x: 11, y: 0.5, z: 9 } },
+      { kind: 'meteorRim', delay: 0.4, offset: { x: -14, y: 0.5, z: 1 } },
+      { kind: 'meteorLarge', delay: 0.62, offset: { x: 0, y: 1, z: 0 } },
+    ] },
 } satisfies Record<ExplosionKind, ExplosionPreset>
 
 export const explosionQuality = {

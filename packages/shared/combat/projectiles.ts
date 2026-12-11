@@ -1,3 +1,4 @@
+import { impactReward, impactReceipt } from './impact-rewards'
 import { abilityCue, emitCombat } from './events'
 import { catchingShots } from './reaction'
 import { chestPoint } from './aim'
@@ -58,7 +59,7 @@ export function spawnFlight(world: CombatWorld, id: Entity, position: Vec3, dire
     ...(definition.detonateOnExpiry && { detonateOnExpiry: true }) }
   entities.set(id, flight, state)
   if (definition.swordDeflectable) entities.set(id, swordResponse, {})
-  entities.set(id, sphere, { radius, arenaBounded })
+  entities.set(id, sphere, { radius, arenaBounded, ...(definition.terrainOnly && { terrainOnly: true }) })
   entities.set(id, trajectory, { gravity, range, speed, fixedTrajectory })
   if (duration !== undefined) entities.set(id, lifetime, { until: world.tick + ticks(duration) })
   if (bounce) entities.set(id, restitution, { ...bounce })
@@ -208,10 +209,10 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
   const limit = terrain?.time ?? travel
   const launch = entities.get(id, contactLaunch)
   const actor = credited ?? origin
-  const targets = confirmsContact && (pierce || blast) ? targetsIn(world, source).filter(target => canDamage(world, source, target)) : []
+  const targets = confirmsContact && !collider.terrainOnly && (pierce || blast) ? targetsIn(world, source).filter(target => canDamage(world, source, target)) : []
   const hits = targets.length ? targetContacts(path, shape, targets, limit, contacts?.struck ?? []) : []
   const stop = blast ? hits[0]?.time ?? limit : limit
-  const redirect = redirectContact(world, id, position, plus(position, scale(direction, travel)), collider.radius,
+  const redirect = collider.terrainOnly ? undefined : redirectContact(world, id, position, plus(position, scale(direction, travel)), collider.radius,
     false, undefined, stop / travel)
   const redirectTime = redirect ? redirect.time * travel : Infinity
   const interactionLimit = Math.min(stop, redirectTime)
@@ -323,6 +324,12 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
   }
   if (!terrain && !direct && travel === step && (blast || state.distance < range - cut)) return true
   if (confirmsContact) {
+    const reward = entities.get(id, impactReward)
+    if (reward && terrain && !world.prediction) {
+      const receipt = entities.create(id + '/impact')
+      entities.set(receipt, transform, { position: { ...pose.position } })
+      entities.set(receipt, impactReceipt, { ...reward, tick })
+    }
     if (blast && (!state.detonateOnExpiry || !world.prediction)) detonate(world, source, cause, pose.position, blast, direct, surface?.normal)
     if (pierce && terrain) {
       stressTerrain(world, pose.position, pierce.terrainStress, 0.8)

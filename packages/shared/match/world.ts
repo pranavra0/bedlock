@@ -1,3 +1,4 @@
+import type { MeteorSequence } from './meteor-event'
 import { ffaRules, type FfaRules } from '../../content/match/ffa'
 import { syncSalvage } from '../combat/salvage'
 import { advanceFractures } from '../combat/fracture'
@@ -93,6 +94,8 @@ export interface Match extends CombatWorld {
   bossMaxHealth: number
   bossDamage: Record<string, number>
   /** Map loot spawner state for the round (`field-loot.ts`), on maps with a loot layout. */
+  meteor?: MeteorSequence
+  meteorStarted?: boolean
   field?: FieldLootState
   result?: FfaState['result']
   mechKills: number

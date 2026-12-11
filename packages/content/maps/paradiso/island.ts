@@ -1242,10 +1242,6 @@ function build(): ParadisoBuild {
     { kind: 'stream', id: 'silo-exhaust', from: vec(silo.x, silo.floor + 0.5, silo.z), to: vec(silo.x, 94, silo.z), radius: 9, speed: 34, grip: 3.2 },
     { kind: 'stream', id: 'silo-plume', from: vec(silo.x, 87, silo.z + 1), to: vec(-39, 84, 12), radius: 10, speed: 34, grip: 2.6 },
   )
-  // The toy rocket lifts off out of the summit crater, its exhaust the silo's updraft.
-  const rocketBody = column(silo.x, silo.z, 101, 131, 5.5, 3, 'wall')
-  add('peak', rocketBody)
-  dress('rocket', vec(silo.x, 99, silo.z), { y: 40 }, 0.6, rocketBody)
   const coaster = [p(-2, -96), p(-10, -88), p(-12, -77), p(-12, -69), p(-15, -63)]
     .map(({ x, z }) => at(x, z, 1.25))
   const coasterRail = addRail('stunt', 'peak-coaster', coaster)
@@ -1545,6 +1541,15 @@ function build(): ParadisoBuild {
       ...skyIslands.map(({ x, z, top }) => vec(x, top, z)),
     ],
     loot: paradisoLoot({ roads, at, roomWalks }),
+    meteorSites: [
+      { name: 'Central Plaza', position: vec(1, plaza.y, 24) },
+      { name: 'Garden', position: vec(-44, garden.top, 39) },
+      { name: 'Western Reach', position: at(-104, 70) },
+      { name: 'Colosseum', position: at(52, 112) },
+      { name: 'Eastern Reach', position: at(120, -10) },
+      { name: 'Northern Reach', position: at(-100, -80) },
+      { name: 'Northern Road', position: at(10, -100) },
+    ],
     fieldEvents: [
       { at: 0.31, sites: [{
         name: 'Dodgeball Run at the Colosseum', position: at(46, 68, 10), dodgeball: { direction: direction(0, -0.1, 36) },

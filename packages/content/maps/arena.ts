@@ -46,6 +46,7 @@ export interface ArenaMap {
   loot?: LootLayout
   /** Each beat chooses one site from the round seed. Times are fractions of the scramble. */
   fieldEvents?: readonly { at: number; sites: readonly FieldEventSite[] }[]
+  meteorSites?: readonly { name: string; position: Vec3 }[]
   patrol: readonly Vec3[]
   /** Array index is the wire ID. Empty when the map has nothing breakable. */
   failures: readonly Breakable[]

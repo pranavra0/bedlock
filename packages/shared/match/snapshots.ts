@@ -35,6 +35,7 @@ function captureSnapshots(match: Match, detach: boolean) {
     deliveries: deliveries(match).map(({ id, release, releaseAt, approach, released }) => ({
       id, release, approach, time: (match.tick - releaseAt) * TICK, released,
     })),
+    meteor: match.meteor && structuredClone(match.meteor),
     prism: prismState(match),
     strikes: strikeStates(match),
     ...(match.debugBots && { bots: roster.flatMap(pilot => pilot.brain ? [botReport(pilot.brain, pilot)] : []) }),

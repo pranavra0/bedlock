@@ -45,6 +45,8 @@ export interface WakeStyle {
   fade: number
   /** Crisp torn gaps through the body even at full coverage, widening as it fades: wisps without losing volume. */
   tatter: number
+  /** Replaces the house smoke colors, for soot or other non-exhaust trails. */
+  colors?: { lit: number; shade: number; deep: number; hot: number }
 }
 
 export const rocketWake: WakeStyle = {
@@ -83,8 +85,8 @@ function wakeMaterial(wake: WakeStyle) {
   return new ShaderMaterial({
     name: 'Rocket wake',
     uniforms: {
-      lit: { value: new Color(palette.wakeLit) }, shade: { value: new Color(palette.wakeShade) },
-      deep: { value: new Color(palette.wakeDeep) }, hot: { value: new Color(palette.rocketExhaust) },
+      lit: { value: new Color(wake.colors?.lit ?? palette.wakeLit) }, shade: { value: new Color(wake.colors?.shade ?? palette.wakeShade) },
+      deep: { value: new Color(wake.colors?.deep ?? palette.wakeDeep) }, hot: { value: new Color(wake.colors?.hot ?? palette.rocketExhaust) },
       deflected: { value: new Color(palette.deflected) }, sky: { value: new Color(palette.skyHorizon) },
       key: { value: new Vector3(...style.sun.direction).normalize() },
       erosion: { value: wake.erosion }, tatter: { value: wake.tatter },

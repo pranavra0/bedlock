@@ -1,3 +1,5 @@
+import { MeteorView } from './meteor-view'
+import { startMeteorEvent } from '../../packages/shared/match/meteor-event'
 import { practiceMotor } from '../../packages/shared/combat/components'
 import { operators } from '../../packages/shared/match/world'
 import { BrowserBenchmark } from './environment/benchmark'
@@ -200,6 +202,23 @@ async function start() {
   field.onDeflect = point => explosions.flash(point, palette.deflected, 2.4, 7)
   const abilityView = new AbilityView(scene, dodgeball.mesh, stage.tier,
     (point, tint, energy, radius) => explosions.flash(point, tint, energy, radius))
+  // Meteor shake per size: [strength at point blank, reach in world units]. Strength fades to 40% at the edge of
+  // the reach, and nothing beyond it. Strength 1 is about a 1.1 degree first-frame pitch.
+  const meteorShake = { small: [1.3, 180], large: [1.5, 180], giant: [2.6, 260] } as const
+  const meteors = new MeteorView(scene, stage.tier, {
+    explode: (kind, point, radius, key) => presentExplosion({ kind, point, radius }, key),
+    impact: (point, size) => {
+      const [strength, reach] = meteorShake[size]
+      explosions.flash(point, 0xffa860, size === 'giant' ? 16 : size === 'large' ? 6 : 3, size === 'giant' ? 140 : size === 'large' ? 40 : 18)
+      const distance = length(minus(point, spectating?.position ?? arena.movement.position))
+      if (distance >= reach) return 0
+      const near = 1 - distance / reach
+      if (size === 'giant') camera.blast(near)
+      return strength * (0.4 + 0.6 * near)
+    },
+    fall: (point, size) => audio.meteorFall(point, spectating?.position ?? arena.movement.position, size),
+    warn: seconds => audio.meteorWarning(camera.view.position, camera.view.position, seconds),
+  })
   const sparkles = new Sparkles(scene, 10000)
   const anime = new AnimeImpact(scene, canvas)
   const orbital = new OrbitalView(scene, sparkles, map, () => arena.world.terrain, {
@@ -518,7 +537,8 @@ async function start() {
       if (input.locked && !spectating && !reducedMotion.matches) { camera.dash() }
     }
     if (own && event.type === 'hurt') ownView.hurt(0.035, 0.65)
-    const feel = input.locked && !spectating && !reducedMotion.matches
+    // Screen shake ignores the OS reduced-motion flag: Windows sets it whenever animation effects are off.
+    const feel = input.locked && !spectating
     if (own && feel && phase !== 'confirmed' && event.type === 'action' && event.action === 'pounce' && event.phase === 'active') camera.pounce()
     // A Titan landing or Roar shakes the camera of anyone close enough to feel it, the Titan included.
     // A rocket that meets an airborne pilot directly gets its own bright pop and chime for the shooter.
@@ -694,7 +714,7 @@ async function start() {
   /** Tells the local pilot what it collected or spilled, and when a bounty goes up. */
   function progressNotice(event: ProgressEvent) {
     if (event.type === 'bounty') return 'Bounty posted'
-    if (event.type === 'fieldEvent') return event.name + (event.warning ? ' in 5 seconds' : ' is live')
+    if (event.type === 'fieldEvent') return event.name.includes('meteor') || event.name.includes('Meteor') ? event.name : event.name + (event.warning ? ' in 5 seconds' : ' is live')
     if (event.type === 'spill') return pilotPatches[event.patch].name + ' patch knocked out'
     if (event.type === 'steal') return 'Stole ' + pilotPatches[event.patch].name + ' · ' + patchSummary(event.patch)
     if (event.type === 'prismBreak') return event.owner === arena.id ? 'Orbital Barrage · T to strike'
@@ -871,6 +891,15 @@ async function start() {
       bots: practiceSide.value === 'squad' ? 4 : 1,
     }
   }
+  element<HTMLButtonElement>('practice-meteor').onclick = () => {
+    if (joiningRoom || connection && !connection.isSolo) return
+    practice = false
+    titanSetup = undefined
+    if (!connection?.isSolo) connection = MatchConnection.solo(handlers, map)
+    connection.restart(readOptions(), undefined, match => startMeteorEvent(match))
+    void lock()
+  }
+  element<HTMLButtonElement>('practice-meteor').hidden = !map.meteorSites?.length
   practiceBattle.onclick = () => {
     if (joiningRoom || connection && !connection.isSolo) return
     const { side, bots } = selectedTitanSetup()
@@ -1214,6 +1243,7 @@ async function start() {
     orbital.update({ prism: ranged ? prismState(rangeWorld) : connection?.ffa?.prism,
       strikes: ranged ? strikeStates(rangeWorld) : connection?.ffa?.strikes ?? [], holes: shownHoles, holders,
       preview: aiming ? strikeTarget(arena) : undefined }, elapsed, camera.view)
+    stage.meteorTint(meteors.update(connection?.ffa?.meteor, viewTick, elapsed, camera.view))
     sparkles.resize(canvas.clientHeight, camera.view.fov)
     sparkles.update(elapsed)
     anime.update(elapsed, camera.view, [{ ...local, id: arena.id, position: rendered }, ...remote])
@@ -1294,8 +1324,9 @@ async function start() {
     }
     const renderStart = capture || benchmark ? performance.now() : 0
     unshaken.copy(camera.view.quaternion)
-    if ((connection || practice) && !shot?.eye && !review && !reducedMotion.matches) {
+    if ((connection || practice) && !shot?.eye && !review) {
       explosions.shake(camera.view, input.aiming ? 0.28 : 1)
+      meteors.shake(camera.view, input.aiming ? 0.35 : 1)
     }
     benchmark?.beginRender()
     stage.render(!connection && !practice && !review && !shot?.eye ? menuCamera : camera.view, now * .001)

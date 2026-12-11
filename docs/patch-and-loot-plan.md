@@ -65,6 +65,8 @@ These Game-icons.net source pages each offer a transparent SVG. Adapt them into 
 
 ## Progress
 
+**Follow-up.** Removed the Launch Peak rocketship and its collision column. Supply planes remain on the 12-second cadence; unopened pods now expire after 36 seconds so three abandoned pods cannot block deliveries for the rest of the round. The next event is drafted in [Meteor shower event](meteor-event-spec.md); it is not implemented yet.
+
 **Spawning (2026-12-10).** Built in `packages/shared/match/field-loot.ts`, tuned in `ffaRules.fieldLoot`, with Paradiso's layout in `packages/content/maps/paradiso/loot.ts`. Loot comes in three tiers, so players know where something could be but never exactly what:
 
 - **Reliable.** About 210 trail patches in short chains along every road, tunnel, cavern bridge, the ravine and the gorge, plus the bowl banks, plaza, Exchange, Garden, summit, silo and sky islands. They restock 22–34 s after they leave their spot and lean toward the route's favored kinds. Each rig starts at one of eleven suited stands, chosen per round, and stands restock. Trails never hold down-patches, and every start has a patch within about 30 units.

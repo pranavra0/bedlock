@@ -159,7 +159,8 @@ function explosionSample(context: AudioContext) {
 /** The recorded blast for an explosion preset. The bullet puff and the orbital blasts keep their synth. */
 function explosionCue(kind: ExplosionKind, priority: number): Cue | undefined {
   if (kind === 'ballistic' || kind === 'orbital' || kind === 'orbitalRing' || kind === 'goose') return
-  if (kind === 'meteor') return 'meteor-blast'
+  if (kind === 'meteor' || kind === 'meteorSmall' || kind === 'meteorLarge' || kind === 'meteorGiant') return 'meteor-blast'
+  if (kind === 'meteorRim') return
   if (kind === 'collapse' || kind === 'collapseGround' || kind === 'baffle') return 'crumble'
   return priority >= 3 ? 'blast' : 'blast-small'
 }
@@ -727,6 +728,17 @@ export class GameAudio {
    * The first beam of a barrage coming down: the arena drops out to near silence under a sub drop, a reversed
    * boom sucks in toward the beam, and a dead beat of silence lands on the blast. Heard everywhere.
    */
+  meteorWarning(point: Vec3, listener: Vec3, impactIn: number) {
+    this.duck(0.35, impactIn)
+    this.play('meteor', point, listener, { x: 0, y: 0, z: 1 }, 0.6, impactIn > 5 ? 0.65 : 0.9)
+  }
+
+  /** One falling meteor's whistle, placed at its landing point. Bigger rocks sound lower and carry farther. */
+  meteorFall(point: Vec3, listener: Vec3, size: 'small' | 'large' | 'giant') {
+    const tuning = { small: [0.22, 1.25, 70], large: [0.36, 0.95, 120], giant: [0.6, 0.7, 400] }[size]
+    this.play('meteor', point, listener, { x: 0, y: 0, z: 1 }, tuning[0], tuning[1], { range: tuning[2], jitter: 0.08 })
+  }
+
   orbitalDrop(point: Vec3, listener: Vec3, impactIn: number) {
     const context = this.context
     const buffer = this.cinematic?.drop

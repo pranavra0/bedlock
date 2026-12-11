@@ -1,3 +1,4 @@
+import { advanceMeteorEvent, awardMeteorImpacts, clearMeteorEvent } from './meteor-event'
 import { getOperator, operators, pickups, clearPickupsAndSupplies, showdown } from './world'
 import { freshFractures, syncFractures } from '../combat/fracture'
 import { isDead, ticks } from '../combat/rules'
@@ -37,6 +38,7 @@ export function prepareRoundTick(match: Match, tick: number) {
   if (match.status === 'transition' && tick >= match.endAt) beginBoss(match, tick)
   if (match.status === 'boss' && tick >= match.endAt) resolveBossResult(match, tick)
   if (!canPlay(match)) return
+  advanceMeteorEvent(match, tick)
   advanceSupplies(match, tick)
   advanceFieldLoot(match, tick)
   advanceFieldEvents(match, tick)
@@ -63,6 +65,7 @@ export function finishRoundTick(match: Match) {
       arena.progress.lastGround = arena.movement.position
     }
   }
+  awardMeteorImpacts(match)
   flyLoot(match)
   collectLoot(match)
   if (match.status === 'boss') resolveBossResult(match)
@@ -83,6 +86,7 @@ export function ranking(match: Match): Rank[] {
  * their place, gear and loot, and keeps playing through the transformation.
  */
 export function select(match: Match) {
+  clearMeteorEvent(match)
   match.status = 'transition'
   match.endAt = match.tick + ticks(match.rules.transition)
   transformCandidate(match)
@@ -106,6 +110,7 @@ export function chooseCandidate(match: Match) {
 /** Ends the round, leaving results up until a rematch. */
 export function closeRound(match: Match, result: MatchResult, tick = match.tick) {
   if (match.status === 'finished') return
+  clearMeteorEvent(match)
   match.status = 'finished'
   match.endAt = tick + ticks(match.rules.resultDuration)
   match.result = result
@@ -139,6 +144,8 @@ export function checkVotes(match: Match) {
 export function beginRound(match: Match, tick = match.tick) {
   syncFractures(match, freshFractures(match))
   cutHoles(match, [])
+  clearMeteorEvent(match)
+  match.meteorStarted = false
   resetPrism(match, tick)
   match.votes.clear()
   clearPickupsAndSupplies(match)

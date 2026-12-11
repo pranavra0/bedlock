@@ -14,6 +14,8 @@ export const ffaRules = {
   /** A kill streak this long posts a bounty: that pilot's death spills more patches. */
   bountyThreshold: 3,
   supplyInterval: 12, supplyLimit: 3, supplyHealth: 60, supplyDescent: 2.5, supplyHeight: 13,
+  /** Unopened pods expire so abandoned drops cannot stop the supply planes for the rest of the round. */
+  supplyLifetime: 36,
   supplyPatchesMin: 3, supplyPatchesMax: 5,
   /** Each capsule patch may be a red down-patch instead. */
   supplyDownChance: 0.2,

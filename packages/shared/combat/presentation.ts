@@ -201,7 +201,7 @@ export function spatialView(id: string | undefined, rows: readonly EntitySnapsho
         until: row.lifetime?.until,
       }
       if (style.kind === 'ability') abilities.push({ ...view, ability: style.ability })
-      else rockets.push(style.model ? { ...view, model: style.model } : view)
+      else if (style.kind === 'launcher') rockets.push(style.model ? { ...view, model: style.model } : view)
     }
     const until = row.lifetime?.until
     if (until === undefined) continue

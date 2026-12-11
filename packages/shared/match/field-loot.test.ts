@@ -7,7 +7,7 @@ import { resetMovement } from '../movement/motor'
 import { length, minus, vec } from '../movement/math'
 import { supplyStates } from './loot'
 import { beginRound } from './round'
-import { createMatch, disposeMatch, getOperator, joinMatch, pickup as pickupComponent, pickups, stepMatch, type Match } from './world'
+import { createMatch, deliveries, disposeMatch, getOperator, joinMatch, pickup as pickupComponent, pickups, stepMatch, type Match } from './world'
 
 beforeAll(async () => { await RAPIER.init() })
 
@@ -40,6 +40,24 @@ it('stocks trails, one of each rig at a stand that suits it, abilities and crate
   expect(patches.some(item => item.kind === 'patch' && item.down)).toBe(false)
   const { crates } = ffaRules.fieldLoot
   expect(supplyStates(match).filter(supply => supply.crate)).toHaveLength(Math.round(crates.base + crates.perPilot * 2))
+})
+
+it('keeps supply planes coming on a stocked map after abandoned pods fill the capsule limit', () => {
+  const match = paradisoRound()
+  match.rules.supplyInterval = 1
+  match.rules.supplyLifetime = 2
+  match.rules.supplyDescent = 0.1
+  match.rules.supplyLimit = 1
+  match.supplyAt = match.tick + ticks(1)
+  const released = new Set<string>()
+  for (let index = 0; index < ticks(8); index++) {
+    stepMatch(match)
+    for (const delivery of deliveries(match)) if (delivery.released) released.add(delivery.id)
+    expect(supplyStates(match).filter(supply => !supply.crate).length).toBeLessThanOrEqual(1)
+  }
+  expect(released.size).toBeGreaterThanOrEqual(3)
+  expect(supplyStates(match).some(supply => supply.id === [...released][0])).toBe(false)
+  expect(supplyStates(match).some(supply => supply.crate)).toBe(true)
 })
 
 it('restocks a trail patch some time after it leaves its spot', () => {

@@ -444,6 +444,11 @@ export function advanceSupplies(match: Match, tick: number) {
 
   for (const delivery of deliveries(match)) {
     if (delivery.releaseAt !== tick || supplyOverlapsPilot(match, delivery.release, 1.35, 2.2, 1.35)) continue
+    const finale = match.meteor?.strikes.find(strike => strike.giant && !strike.impact)
+    if (finale && tick >= finale.launch && distance(delivery.ground, finale.position) < 24) {
+      match.entities.destroy('delivery-' + delivery.id)
+      continue
+    }
     const { id, release } = delivery
     const ground = delivery.ground
     match.entities.create(id)
@@ -453,6 +458,7 @@ export function advanceSupplies(match: Match, tick: number) {
       landAt: tick + ticks(match.rules.supplyDescent),
     })
     match.entities.set(id, transform, capsule)
+    match.entities.set(id, lifetime, { until: tick + ticks(match.rules.supplyLifetime) })
     match.entities.set(id, health, capsule.vitals)
     match.entities.set(id, hurtbox, { target: capsule, parts: () => [capsule], offset: capsuleCenter, blocksPiercing: true, scoresKill: false })
     delivery.released = true
@@ -496,6 +502,9 @@ function dispatchSupply(match: Match, releaseAt: number, tick: number) {
   for (let index = 0; index < supplies.length; index++) {
     const site = supplies[(offset + index) % supplies.length]
     const ground = groundPosition(arena.world.terrain, site, 1)
+    const finale = match.meteor?.strikes.find(strike => strike.giant && !strike.impact)
+    if (finale && ground && releaseAt >= finale.launch && releaseAt <= finale.impactAt + ticks(2)
+      && distance(ground, finale.position) < 24) continue
     if (!ground || supplyOverlapsPilot(match, ground, 4, 1, match.rules.supplyHeight + 2)
       || match.entities.values(supplyComponent).some(supply => distance(supply.ground, ground) < 6)) continue
     const center = plus(ground, capsuleCenter)

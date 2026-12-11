@@ -1,3 +1,4 @@
+import type { MeteorSequence } from './meteor-event'
 import type { Ability } from '../../content/abilities/pilot'
 import type { PilotWeapon } from '../../content/weapons/pilot'
 import type { Rig } from '../../content/rigs/pilot'
@@ -86,6 +87,7 @@ export interface MatchResult {
 }
 
 export interface FfaState {
+  meteor?: MeteorSequence
   round: number
   status: RoundStatus
   remaining: number

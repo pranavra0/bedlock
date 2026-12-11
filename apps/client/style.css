@@ -258,6 +258,8 @@ kbd {
   text-shadow: var(--hud-shadow);
 }
 #pilot-phase:empty { display: none; }
+#pilot-event { color: var(--sun); text-transform: uppercase; letter-spacing: .06em; }
+#pilot-event:empty { display: none; }
 #pilot-time { font-size: clamp(1.25rem, 2.4vw, 1.75rem); font-weight: 700; }
 [data-mode="ffa"] .telemetry { top: 4.25rem; }
 [data-mode="ffa"] .scoreboard { width: min(25rem, calc(100% - 2rem)); }
@@ -459,3 +461,4 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   #player-hud.critical { animation: none; }
 }
+
