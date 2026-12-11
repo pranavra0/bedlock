@@ -6,6 +6,8 @@ export interface ArchitecturePart {
   positions: readonly number[]
   normals?: readonly number[]
   paint: readonly [number, number, number, number, number]
+  /** Per-vertex colors, three per position, in place of the paint's color. */
+  colors?: readonly number[]
 }
 
 /** Build the exact vertex records while retaining the authored triangle order. */
@@ -18,7 +20,7 @@ export function architectureGeometry(parts: readonly ArchitecturePart[], count: 
   let corner = 0
   let vertices = 0
 
-  for (const { positions, normals, paint } of parts) {
+  for (const { positions, normals, paint, colors } of parts) {
     const { fround } = Math
     for (let i = 0; i < positions.length; i += 9) {
       // Three computes flat normals from float32 positions, stores the cross
@@ -38,7 +40,7 @@ export function architectureGeometry(parts: readonly ArchitecturePart[], count: 
         storage[scratch + 3] = normals ? normals[j] : nx * scale
         storage[scratch + 4] = normals ? normals[j + 1] : ny * scale
         storage[scratch + 5] = normals ? normals[j + 2] : nz * scale
-        for (let k = 0; k < paint.length; k++) storage[scratch + 6 + k] = paint[k]
+        for (let k = 0; k < paint.length; k++) storage[scratch + 6 + k] = colors && k < 3 ? colors[j + k] : paint[k]
         let hash = 0x811c9dc5
         for (let component = 0; component < stride; component++) {
           hash = Math.imul(hash ^ packed[scratch + component], 0x01000193)

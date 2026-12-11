@@ -183,25 +183,31 @@ export function addTraversal(kit: EnvironmentKit, network: TraversalNetwork) {
 const streamShader = {
   vertexShader: /* glsl */ `
     varying vec2 vUv;
+    varying float vDistance;
     void main() {
       vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      vec4 view = modelViewMatrix * vec4(position, 1.0);
+      vDistance = -view.z;
+      gl_Position = projectionMatrix * view;
     }`,
   fragmentShader: /* glsl */ `
     uniform float uTime;
     uniform float uLength;
     uniform float uSpeed;
     varying vec2 vUv;
+    varying float vDistance;
     float hash(float n) { return fract(sin(n * 91.345) * 47453.21); }
     void main() {
-      float lane = floor(vUv.x * 18.0);
+      float lane = floor(vUv.x * 30.0);
       float offset = hash(lane) * 40.0;
       float travel = vUv.y * uLength - uTime * uSpeed * (0.7 + hash(lane + 3.0) * 0.6) + offset;
       float streak = fract(travel / 9.0);
       float body = smoothstep(0.0, 0.12, streak) * (1.0 - smoothstep(0.32, 0.5, streak));
       float lit = step(0.45, hash(lane + 7.0));
       float ends = smoothstep(0.0, 0.06, vUv.y) * (1.0 - smoothstep(0.9, 1.0, vUv.y));
-      gl_FragColor = vec4(vec3(1.0, 0.98, 0.92), body * lit * ends * 0.55);
+      // Streaks thin out with distance, so a long stream reads as air up close rather than a ribbon from afar.
+      float near = 1.0 - smoothstep(30.0, 95.0, vDistance);
+      gl_FragColor = vec4(vec3(1.0, 0.98, 0.92), body * lit * ends * 0.4 * near);
     }`,
 }
 

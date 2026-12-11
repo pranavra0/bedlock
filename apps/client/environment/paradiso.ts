@@ -1,35 +1,43 @@
 import { BufferGeometry, Float32BufferAttribute, Quaternion, Vector3 } from 'three'
-import { paradiso, paradisoUnderside, tunnels, type ParadisoBuild } from '../../../packages/content/maps/paradiso/island'
+import { distanceToPath } from '../../../packages/content/maps/landforms'
+import { islandRim, paradiso, paradisoUnderside, ravine, rounded, tunnels, type ParadisoBuild } from '../../../packages/content/maps/paradiso/island'
 import { regions, type PlanPoint, type RegionId } from '../../../packages/content/maps/paradiso/plan'
 import { railPath } from '../../../packages/content/traversal/network'
-import type { Vec3 } from '../../../packages/shared/movement/math'
-import { heightfieldMesh } from '../../../packages/shared/physics/heightfield'
-import type { StageHeightfield, StageSolid } from '../../../packages/shared/physics/stage'
+import { vec, type Vec3 } from '../../../packages/shared/movement/math'
+import { heightfieldMesh, sampleHeightfield } from '../../../packages/shared/physics/heightfield'
+import type { StageBox, StageHeightfield, StageSolid, StageSweep } from '../../../packages/shared/physics/stage'
 import { addStageSolid } from './architecture'
 import type { EnvironmentKit } from './kit'
 import type { Finish } from './materials'
+import { addMeadow } from './meadow'
+import { addScenery, addSceneryMotion } from './scenery-view'
 import type { StageBuild } from './stage'
 import { addTraversal, addTraversalStreams } from './traversal-view'
 
 /**
- * Paradiso's blockout: every solid painted flat in its region's plane colors from the world plan, the ground colored
- * by region with the roads paved, water in Mirror Lake and the Flume, and the Highland Falls. Tunnel roofs take the
- * ground's colors so the surface reads as one. Traversal infrastructure keeps its shared white, red and gold. Graybox
- * draws the bare solids.
+ * Paradiso: Dunes' painted meadow carried across the island, blending into a toy desert in the Ruins, cream paving in
+ * the town and on the apron, and cooler rock on the Peak and the Highlands. Room roofs and tunnel fills shade with the
+ * ground so the surface reads as one. Roads are paved ribbons with Dunes' markings, and grass clumps grow on the
+ * meadow. Fixtures keep their region's plane colors from the world plan; traversal infrastructure keeps its shared
+ * white, red and gold. Graybox draws the bare solids.
  */
 export function paradisoStage(dressed: boolean): StageBuild {
-  return kit => {
+  return (kit, tier) => {
     const build = paradiso()
-    const { map, regionOf, water, cascade } = build
+    const { map, regionOf, water, cascade, groundCover } = build
     for (const solid of map.solids) {
       if ('heights' in solid) addGround(kit, solid, dressed, build)
-      else if (dressed && 'vertices' in solid && solid.tone === 'terrain') {
-        const top = solid.vertices.slice(4)
-        const middle = top.reduce((sum, { x, y, z }) => ({ x: sum.x + x / top.length, y: sum.y + y / top.length, z: sum.z + z / top.length }), { x: 0, y: 0, z: 0 })
-        addStageSolid(kit, solid, 'plain', groundFinish(build, middle.x, middle.y, middle.z, 1))
-      } else addStageSolid(kit, solid, dressed ? 'plain' : 'graybox', dressed ? paint(solid, regionOf.get(solid)) : undefined)
+      else if (dressed && build.dressed.has(solid)) continue
+      else if (dressed && groundCover.has(solid)) addCover(kit, solid)
+      else {
+        addStageSolid(kit, solid, dressed ? 'plain' : 'graybox', dressed ? paint(solid, regionOf.get(solid)) : undefined,
+          build.smooth.has(solid))
+      }
     }
     addTraversal(kit, map.traversal!)
+    const moving = dressed ? addScenery(kit, build.dressing) : []
+    const roads = dressed ? roadRibbons(build) : []
+    for (const road of roads) addStageSolid(kit, road, 'standard')
     if (dressed) {
       addTunnelMarkers(kit)
       addPolygon(kit, 'water', Array.from({ length: 24 }, (_, index) => {
@@ -37,19 +45,40 @@ export function paradisoStage(dressed: boolean): StageBuild {
         return { x: water.lake.x + Math.cos(angle) * (water.lake.radius - 4), z: water.lake.z + Math.sin(angle) * (water.lake.radius - 4) }
       }), water.lake.water)
       addStrip(kit, 'water', water.flume, 5, 0.5)
+      // The Canal: a shallow stream down the middle of the town's flood channel.
+      const canal = ravine.filter(({ z }) => z >= -45 && z <= 52).map(({ x, z }) => vec(x, 0, z))
+      addStrip(kit, 'water', railPath(canal, { spacing: 3 }).map(({ x, z }) => ({ x, y: canalFloor(build, x, z), z })), 8, 0.35)
       const height = cascade.top - cascade.bottom
       kit.frame(cascade.x, cascade.bottom + height / 2, cascade.z).part('cascade', [0, 0, 0], [cascade.width, height, 1.6])
     }
     return (root, materials) => {
-      if (dressed) materials.setCloudShade(0.28)
       addTraversalStreams(root, materials, map.traversal!)
+      if (!dressed) return
+      addSceneryMotion(root, materials, moving)
+      materials.setCloudShade(0.28)
+      const blockers = map.solids.filter(solid => !groundCover.has(solid) && !('heights' in solid))
+      addMeadow(root, materials, build.surface, [...blockers, ...roads], tier, (x, z, y, up) => {
+        if (y < paradisoUnderside + 5) return false
+        const [desert, paved] = zones(x, z)
+        return desert < .3 && !(paved > .5 && up > .9)
+      })
     }
   }
+}
+
+/** The channel floor under the Canal: the lowest ground across its middle. */
+function canalFloor({ surface }: ParadisoBuild, x: number, z: number) {
+  let low = Infinity
+  for (const dx of [-4, -2, 0, 2, 4]) low = Math.min(low, sampleHeightfield(surface, x + dx, z) ?? Infinity)
+  return low
 }
 
 /** Structural steel and oxide keep their own finishes; everything else takes its region's colors. */
 function paint(solid: StageSolid, region: RegionId | undefined): Finish | undefined {
   if (!region || solid.tone === 'steel' || solid.tone === 'oxide') return undefined
+  if (region === 'underground') return solid.tone === 'floor' || solid.tone === 'deck' || solid.tone === 'ramp' ? 'caveFloor' : 'caveStone'
+  if (region === 'sunburst' && (solid.tone === 'deck' || solid.tone === 'floor')) return 'townDeck'
+  if (region === 'sunburst' && solid.tone === 'ramp') return 'townRamp'
   if (region === 'ruins' && 'vertices' in solid) {
     return solid.tone === 'ledge' ? 'sandstoneBand' : solid.tone === 'wall' ? 'sandstoneDark' : 'sandstone'
   }
@@ -67,19 +96,110 @@ const inside = (outline: readonly PlanPoint[], x: number, z: number) => {
   }
   return hit
 }
-const outlineOf = (id: RegionId) => regions.find(region => region.id === id)!.outline
+const loops = new Map<RegionId, PlanPoint[]>(regions.map(region => [region.id, [...region.outline, region.outline[0]]]))
+/** Distance outside a region's outline, negative inside. */
+const outside = (id: RegionId, x: number, z: number) => {
+  const loop = loops.get(id)!
+  const d = distanceToPath(loop, x, z)
+  return inside(loop, x, z) ? -d : d
+}
+const ease = (t: number) => {
+  const c = Math.min(1, Math.max(0, t))
+  return c * c * (3 - 2 * c)
+}
+const apron = { x0: 88, x1: 154, z0: -60, z1: 26 }
+/**
+ * The toy desert: the Colosseum, the gorge and the spires. It starts south of the ravine's mouth and stops short of
+ * Bloom, and its edge wanders so the green gives way to sand along a curve rather than a surveyed line.
+ */
+const desertLoop = (() => {
+  const outline = rounded([
+    { x: -14, z: 106 }, { x: 2, z: 80 }, { x: 30, z: 70 }, { x: 64, z: 52 }, { x: 104, z: 50 }, { x: 150, z: 62 }, { x: 178, z: 80 },
+    { x: 168, z: 122 }, { x: 146, z: 152 }, { x: 108, z: 178 }, { x: 56, z: 190 }, { x: 14, z: 186 }, { x: -8, z: 150 },
+  ])
+  return [...outline, outline[0]]
+})()
+const wander = (x: number, z: number) => 7 * Math.sin(x * .043 + z * .021) + 4 * Math.sin(z * .071 - x * .033 + 1.7)
 
 /**
- * The ground's finish under a triangle: asphalt on the roads, rock on the Peak, meadow in the valley and the Highlands
- * with stone cliffs, sandstone in the Ruins, concrete at Cloudport, paving in the city.
+ * Ground zones at (x, z), as weights from 0 to 1: the Ruins' desert, paving in the town's core and on Cloudport's
+ * apron, and the cool rock of the Peak and the Highlands. The shader blends them with a painted edge.
  */
-function groundFinish(build: ParadisoBuild, x: number, y: number, z: number, upright: number): Finish {
-  if (upright > 0.75 && build.onRoad(x, z)) return 'asphalt'
-  if (inside(outlineOf('ruins'), x, z)) return upright > 0.85 && y > -1 ? 'ruins2' : 'sandstone'
-  if (z < -60 && inside(outlineOf('peak'), x, z)) return upright > 0.8 ? 'peak0' : 'peak2'
-  if (inside(outlineOf('highlands'), x, z) || inside(outlineOf('bloom'), x, z)) return upright > 0.7 ? 'terrain' : 'highlands2'
-  if (inside(outlineOf('cloudport'), x, z)) return 'concrete'
-  return upright > 0.8 ? 'pavement' : 'sunburst0'
+function zones(x: number, z: number): [number, number, number] {
+  const edge = distanceToPath(desertLoop, x, z) * (inside(desertLoop, x, z) ? -1 : 1) + wander(x, z)
+  const desert = ease((15 - edge) / 30)
+  const town = ease((56 - Math.hypot(x - 4, z - 6)) / 12)
+  const port = ease((3 - Math.max(apron.x0 - x, x - apron.x1, apron.z0 - z, z - apron.z1)) / 6)
+  const rock = Math.max(ease((8 - outside('peak', x, z)) / 20), ease((8 - outside('highlands', x, z)) / 20))
+  return [desert, Math.max(town, port) * (1 - desert), rock * (1 - desert)]
+}
+const tintsOf = (vertices: readonly Vec3[]) => vertices.map(({ x, z }) => zones(x, z))
+
+/**
+ * The heightfield inside the rim. Its stepped edge is covered by the rim band, the ground rolled smoothly over the lip
+ * down to the cliff skirt.
+ */
+function addGround(kit: EnvironmentKit, field: StageHeightfield, dressed: boolean, { rimBand }: ParadisoBuild) {
+  const mesh = heightfieldMesh(field)
+  const { faces } = mesh
+  // An open cavern's chasm drops out through the underside: its walls stop there, and the bottomless middle isn't drawn.
+  const floor = paradisoUnderside + 2
+  const vertices = mesh.vertices.map(vertex => vertex.y < floor ? { ...vertex, y: floor } : vertex)
+  const sunk = mesh.vertices.map(({ y }) => y < floor)
+  const within = vertices.map(({ x, z }) => inside(islandRim, x, z))
+  const kept: number[] = []
+  for (let i = 0; i < faces.length; i += 3) {
+    const [a, b, c] = [faces[i], faces[i + 1], faces[i + 2]]
+    if (within[a] && within[b] && within[c] && !(sunk[a] && sunk[b] && sunk[c])) kept.push(a, b, c)
+  }
+  const band = rimBand.flat()
+  const columns = rimBand[0].length
+  const bandFaces: number[] = []
+  for (let row = 0; row < rimBand.length; row++) {
+    const next = (row + 1) % rimBand.length
+    for (let column = 0; column < columns - 1; column++) {
+      const a = row * columns + column, b = next * columns + column
+      // Wound to face up.
+      bandFaces.push(a, b + 1, a + 1, a, b, b + 1)
+    }
+  }
+  if (!dressed) {
+    kit.hull('concrete', { vertices, faces: kept })
+    kit.hull('concrete', { vertices: band, faces: bandFaces })
+    return
+  }
+  for (const [points, triangles] of [[vertices, kept], [band, bandFaces]] as const) {
+    const geometry = new BufferGeometry().setIndex([...triangles])
+      .setAttribute('position', new Float32BufferAttribute(points.flatMap(({ x, y, z }) => [x, y, z]), 3))
+    geometry.computeVertexNormals()
+    kit.hull('islandGround', { vertices: points, faces: triangles }, undefined, geometry.getAttribute('normal'), tintsOf(points))
+  }
+}
+
+/** A room roof or tunnel fill, shaded as the ground it carries. */
+function addCover(kit: EnvironmentKit, solid: StageSolid) {
+  const hull = 'vertices' in solid ? solid : 'center' in solid && !('edgeRise' in solid) && !('heights' in solid) ? boxHull(solid) : undefined
+  if (!hull) return
+  kit.hull('islandGround', hull, undefined, undefined, tintsOf(hull.vertices))
+}
+
+function boxHull({ center, size }: StageBox) {
+  const vertices: Vec3[] = []
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+    vertices.push({ x: center.x + sx * size.x / 2, y: center.y + sy * size.y / 2, z: center.z + sz * size.z / 2 })
+  }
+  // Corner index: x * 4 + y * 2 + z, each 0 or 1.
+  const quads = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]
+  return { vertices, faces: quads.flatMap(([a, b, c, d]) => [a, b, c, a, c, d]) }
+}
+
+/** The graded roads as paved ribbons a little above the ground, banked with it, with Dunes' curbs and markings. */
+function roadRibbons({ roads }: ParadisoBuild): StageSweep[] {
+  return roads.map(({ half, samples }) => ({
+    path: samples.map(({ x, y, z }) => ({ x, y: y + 0.08, z })),
+    bank: samples.map(({ bank }) => -bank),
+    width: half * 2, profile: 'road', curl: 0.04, thickness: 0.5, openEnd: 'both', tone: 'deck',
+  }))
 }
 
 /** Blue follows the northern works. Amber leads around the cistern and toward Sunset. */
@@ -102,36 +222,6 @@ function addTunnelMarkers(kit: EnvironmentKit) {
       }
     }
   }
-}
-
-/** The heightfield, with the sheer drop past the rim cut off at the underside and each triangle colored by region. */
-function addGround(kit: EnvironmentKit, field: StageHeightfield, dressed: boolean, build: ParadisoBuild) {
-  const { vertices, faces } = heightfieldMesh(field)
-  const shown = vertices.map(({ x, y, z }) => ({ x, y: Math.max(y, paradisoUnderside), z }))
-  const kept: number[] = []
-  for (let i = 0; i < faces.length; i += 3) {
-    if ([faces[i], faces[i + 1], faces[i + 2]].some(index => vertices[index].y > -150)) kept.push(faces[i], faces[i + 1], faces[i + 2])
-  }
-  if (!dressed) {
-    kit.hull('concrete', { vertices: shown, faces: kept })
-    return
-  }
-  const geometry = new BufferGeometry().setIndex(kept)
-    .setAttribute('position', new Float32BufferAttribute(shown.flatMap(({ x, y, z }) => [x, y, z]), 3))
-  geometry.computeVertexNormals()
-  const normals = geometry.getAttribute('normal')
-  const groups = new Map<Finish, number[]>()
-  for (let i = 0; i < kept.length; i += 3) {
-    const a = shown[kept[i]], b = shown[kept[i + 1]], c = shown[kept[i + 2]]
-    const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z
-    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
-    const upright = Math.abs(ny) / (Math.hypot(nx, ny, nz) || 1)
-    const finish = groundFinish(build, (a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3, upright)
-    let group = groups.get(finish)
-    if (!group) groups.set(finish, group = [])
-    group.push(kept[i], kept[i + 1], kept[i + 2])
-  }
-  for (const [finish, group] of groups) kit.hull(finish, { vertices: shown, faces: group }, undefined, normals)
 }
 
 /** Triangles facing up: each is wound so its normal points to +y. */

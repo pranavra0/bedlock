@@ -14,8 +14,12 @@ const plainFaces: Partial<Record<StageTone, Finish>> = {
   facade: 'plainFacade', oxide: 'plainOxide', steel: 'plainSteel', ramp: 'plainRamp',
 }
 
-/** `paint` replaces the tone's finish on every face, as a blockout region color. */
-export function addStageSolid(kit: EnvironmentKit, solid: StageSolid, appearance: 'standard' | 'plain' | 'graybox', paint?: Finish) {
+/**
+ * `paint` replaces the tone's finish on every face, as a blockout region color. A `smooth` hull shades smooth wherever
+ * its faces share a vertex, so a column reads round while its caps, with their own vertices, stay flat.
+ */
+export function addStageSolid(kit: EnvironmentKit, solid: StageSolid, appearance: 'standard' | 'plain' | 'graybox', paint?: Finish,
+  smooth = false) {
   const { tone } = solid
   const graybox = appearance === 'graybox'
   const finish = paint ?? (graybox ? 'concrete' : (appearance === 'plain' ? plainFaces[tone] : undefined) ?? faces[tone])
@@ -34,7 +38,14 @@ export function addStageSolid(kit: EnvironmentKit, solid: StageSolid, appearance
     return
   }
   if ('vertices' in solid) {
-    kit.hull(finish, solid)
+    if (!smooth || graybox) {
+      kit.hull(finish, solid)
+      return
+    }
+    const geometry = new BufferGeometry().setIndex([...solid.faces])
+      .setAttribute('position', new Float32BufferAttribute(solid.vertices.flatMap(({ x, y, z }) => [x, y, z]), 3))
+    geometry.computeVertexNormals()
+    kit.hull(finish, solid, undefined, geometry.getAttribute('normal'))
     return
   }
   if ('path' in solid) {

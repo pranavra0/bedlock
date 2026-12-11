@@ -36,6 +36,7 @@ import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../../pac
 import { pilotMovement } from '../../packages/shared/movement/pilot'
 import type { OperatorState } from '../../packages/shared/match/protocol'
 import { loadModels } from './assets/models'
+import { loadScenery } from './assets/scenery'
 import { GameAudio } from './audio'
 import { AbilityView } from './ability-view'
 import { loadDodgeball } from './dodgeball-view'
@@ -100,6 +101,7 @@ async function start() {
   const graybox = (map.id === 'paradiso' || import.meta.env.DEV) && search.has('graybox')
   const practiceMap = map.id === 'paradiso' && search.get('traversal') === 'off' ? { ...map, traversal: undefined } : map
   const arenaScene = arenaScenes[map.id]
+  if (!graybox && arenaScene.scenery) await loadScenery(arenaScene.scenery)
   const stage = makeStage(canvas, arenaScene.stage(!graybox), [0, 0, 0], undefined, arenaScene.shadowSpan)
   const ragdollWorld = new RagdollWorld(map.createStage, map.failures)
   const { scene, renderer } = stage

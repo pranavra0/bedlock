@@ -1,5 +1,5 @@
 import {
-  BoxGeometry, BufferGeometry, Float32BufferAttribute, Matrix4, Mesh, MeshDepthMaterial, Quaternion, ShapeUtils, Vector2, Vector3,
+  BoxGeometry, BufferGeometry, Float32BufferAttribute, Matrix3, Matrix4, Mesh, MeshDepthMaterial, Quaternion, ShapeUtils, Vector2, Vector3,
   type BufferAttribute, type InterleavedBufferAttribute, type Object3D,
 } from 'three'
 import type { StageHull } from '../../../packages/shared/physics/stage'
@@ -15,9 +15,9 @@ class ArchitectureBatch {
   private readonly parts: ArchitecturePart[] = []
   private count = 0
 
-  add(finish: Finish, positions: readonly number[], normals?: number[]) {
+  add(finish: Finish, positions: readonly number[], normals?: number[], colors?: number[]) {
     const { color, kind, rim } = surfaceAppearance(finish)
-    this.parts.push({ positions, normals, paint: [color.r, color.g, color.b, kind, rim] })
+    this.parts.push({ positions, normals, colors, paint: [color.r, color.g, color.b, kind, rim] })
     this.count += positions.length / 3
   }
 
@@ -96,7 +96,7 @@ export class EnvironmentKit {
   }
 
   hull(finish: Finish, { faces, vertices }: Pick<StageHull, 'faces' | 'vertices'>, transform?: Matrix4,
-    normals?: BufferAttribute | InterleavedBufferAttribute) {
+    normals?: BufferAttribute | InterleavedBufferAttribute, tints?: readonly (readonly [number, number, number])[]) {
     const point = new Vector3()
     const positions = faces.flatMap(index => {
       const { x, y, z } = vertices[index]
@@ -107,9 +107,28 @@ export class EnvironmentKit {
       if (transform) point.transformDirection(transform)
       return point.toArray()
     })
-    this.arena.add(finish, positions, placedNormals)
+    this.arena.add(finish, positions, placedNormals, tints && faces.flatMap(index => tints[index]))
     // A terrain hull has hundreds of thousands of coordinates: too many to spread as arguments.
     for (const position of positions) this.shadow.push(position)
+  }
+
+  /**
+   * A scenery model's triangles, placed by `transform`, keeping their own per-vertex colors. They cast the baked
+   * shadow like the rest of the architecture.
+   */
+  colored(finish: Finish, positions: ArrayLike<number>, normals: ArrayLike<number>, colors: ArrayLike<number>, transform: Matrix4) {
+    const point = new Vector3()
+    const normalMatrix = new Matrix3().getNormalMatrix(transform)
+    const placed: number[] = new Array(positions.length)
+    const turned: number[] = new Array(positions.length)
+    for (let i = 0; i < positions.length; i += 3) {
+      point.set(positions[i], positions[i + 1], positions[i + 2]).applyMatrix4(transform)
+      placed[i] = point.x; placed[i + 1] = point.y; placed[i + 2] = point.z
+      point.set(normals[i], normals[i + 1], normals[i + 2]).applyMatrix3(normalMatrix).normalize()
+      turned[i] = point.x; turned[i + 1] = point.y; turned[i + 2] = point.z
+    }
+    this.arena.add(finish, placed, turned, Array.from(colors))
+    for (const position of placed) this.shadow.push(position)
   }
 
   ink(from: InkPoint, to: InkPoint, weight: number) {
