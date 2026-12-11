@@ -115,7 +115,24 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
       steerBoostInAir(motor, flat(steer), (tuning.airTurnRate + (tuning.fastTurnRate - tuning.airTurnRate) * fast) * thrustScale * lateral * (options?.turnScale ?? 1))
     }
     let applied: Vec3
-    if (hovering) {
+    if (tuning.aimedFlight && tuning.verticalResponse > 0 && !ridingRamp) {
+      // Jets counter gravity with bounded force, never by setting velocity. Arresting a fall
+      // spends the same thrust budget as accelerating horizontally; heavy builds recover slower.
+      const tilt = Math.sign(pitch) * Math.max(0, Math.abs(pitch) - tuning.hoverDeadzone)
+      let climb = tuning.hoverClimb * Math.max(-1, Math.min(1, tuning.hoverBias + tilt * 1.2))
+      if (motor.grounded || motor.airMode === 'Launch') climb = Math.max(tuning.takeoffClimb, climb)
+      const budget = tuning.acceleration * thrustScale
+      const vertical = Math.max(0, Math.min(budget,
+        motor.tuning.gravity * gravityScale + (climb - motor.velocity.y) * tuning.verticalResponse))
+      const horizontalBudget = Math.sqrt(Math.max(0, budget * budget - vertical * vertical))
+      const heading = unit(flat(steer))
+      const along = dot(planar, heading)
+      const drive = Math.max(0, Math.min(1, (tuning.softSpeed - along) / 5))
+      const horizontal = hovering
+        ? planarSpeed > 1e-6 ? scale(planar, -Math.min(planarSpeed / TICK, tuning.hoverDrag * thrustScale, horizontalBudget) / planarSpeed) : vec()
+        : scale(heading, horizontalBudget * drive)
+      applied = shapeThrust(scale(plus(horizontal, vec(0, vertical)), TICK), planar, planarSpeed, fast, lateral, tuning)
+    } else if (hovering) {
       // Boost with no direction hovers: pitch sets the climb, and drag bleeds horizontal speed.
       const tilt = Math.sign(pitch) * Math.max(0, Math.abs(pitch) - tuning.hoverDeadzone)
       const climb = tuning.hoverClimb * Math.max(-1, Math.min(1, tuning.hoverBias + tilt * 1.2))
@@ -130,7 +147,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
       const direction = ridingRamp ? tangent : unit(plus(steer, vec(0, climb)))
       const horizontal = flat(direction)
       const along = dot(flat(motor.velocity), unit(horizontal))
-      const driveSpeed = ridingRamp && tuning.aimedFlight ? 24 : tuning.softSpeed
+      const driveSpeed = ridingRamp && tuning.aimedFlight ? tuning.rampSpeed : tuning.softSpeed
       const drive = Math.max(0, Math.min(1, (driveSpeed - along) / 5))
       const diveDrive = tuning.aimedFlight && direction.y < 0 ? Math.min(1.38, drive + -direction.y * 0.55) : drive
       const ceiling = tuning.aimedFlight && direction.y > 0 ? Math.max(0, 1 - Math.max(0, motor.position.y - 49) / 24) : 1
@@ -141,6 +158,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     rocket.direction = unit(applied)
     motor.velocity = plus(motor.velocity, applied)
     if (motor.grounded && !ridingRamp && motor.velocity.y > 0.08) {
+      if (tuning.verticalResponse > 0) motor.airMode = 'Launch'
       motor.grounded = false
       motor.coyoteTime = 0
     }
@@ -165,16 +183,25 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
   if (diving) {
     if (!motor.grounded) advancePlunge(motor, options?.plungeAffected ? externalImpulse : undefined)
   } else {
+    // Authored launches keep their solved ballistic route; gliders author their own resistance.
+    // Ordinary air resistance acts before new instantaneous impulses, preserving their full release.
+    if (!motor.grounded && motor.traversal.carry <= 0 && !(options?.glide && length(flat(motor.velocity)) >= options.glide.minimumSpeed)) {
+      const speed = length(flat(motor.velocity))
+      const drag = 1 / (1 + motor.tuning.airDrag * speed * TICK)
+      motor.velocity = { x: motor.velocity.x * drag, y: motor.velocity.y, z: motor.velocity.z * drag }
+    }
     // Apply after locomotion so ground friction and jet steering leave the new burst intact.
     if (burst) {
       const opposing = Math.min(0, dot(motor.velocity, burst.direction))
       motor.velocity = plus(motor.velocity, scale(burst.direction, burst.speed - opposing * (1 - burst.opposingRetention)))
     }
     if (externalImpulse) impulseMovement(motor, externalImpulse)
-    if (!motor.grounded) motor.velocity = plus(motor.velocity, vec(0, -motor.tuning.gravity * gravityScale * TICK))
+    if (!motor.grounded) {
+      motor.velocity = plus(motor.velocity, vec(0, -motor.tuning.gravity * gravityScale * TICK))
+    }
     if (options?.rope) reelIn(motor, options.rope)
     // Rails, rings and cannons may leave the pilot faster than its jets go; that excess drains over time.
-    const topSpeed = Math.max(tuning.maxSpeed, motor.traversal.overspeed)
+    const topSpeed = Math.max(tuning.maxSpeed, motor.traversal.overspeed, motor.traversal.carry > 0 ? length(motor.velocity) : 0)
     capSpeed(motor, topSpeed)
     const travel = scale(motor.velocity, TICK)
     const downSpeed = -motor.velocity.y
@@ -185,7 +212,10 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     capSpeed(motor, topSpeed)
   }
   motor.sliding = canSlide && !rocket.boosting && shouldSlide(motor)
-  if (!motor.grounded && motor.coyoteTime > 0 && motor.velocity.y > 0 && rocket.boosting) motor.airMode = 'Launch'
+  // Finish the existing powered launch only after lift has established, rather than
+  // switching to level control a few millimeters off the floor. Releasing jets cancels it.
+  if (tuning.verticalResponse > 0 && motor.airMode === 'Launch'
+    && (!rocket.boosting || motor.grounded || motor.velocity.y >= tuning.takeoffClimb * 0.8)) motor.airMode = 'Airborne'
   if (diving && motor.grounded) {
     motor.plunged = true
     motor.plungeDrop = Math.max(0, (rocket.plungeStartY ?? motor.position.y) - motor.position.y)
@@ -194,6 +224,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     rocket.recovery = tuning.recoverySeconds
   }
   motor.acceleration = scale(minus(motor.velocity, before), 1 / TICK)
+  motor.acceleration.y += 0 // JSON replay normalizes signed zero.
   motor.mode = rocket.plunge > 0 ? 'Plunge' : rocket.boosting ? 'Boost' : motor.grounded ? groundMode(motor) : motor.airMode
   return diving && motor.plunged ? motor.plungeImpactSpeed : landingSpeed
 }

@@ -76,7 +76,7 @@ export function patchedRig(rig: Rig | undefined, counts: MovementPatches, base =
     Object.assign(patchedRocket, {
       capacity: rocket.capacity * (1 + lift * standard.lift.capacity),
       acceleration: rocket.acceleration * acceleration, rampAcceleration: rocket.rampAcceleration * acceleration,
-      softSpeed: rocket.softSpeed * speed, maxSpeed: rocket.maxSpeed * speed,
+      rampSpeed: rocket.rampSpeed * speed, softSpeed: rocket.softSpeed * speed, maxSpeed: rocket.maxSpeed * speed,
       airTurnRate: rocket.airTurnRate * turning, fastTurnRate: rocket.fastTurnRate * turning,
     })
   }

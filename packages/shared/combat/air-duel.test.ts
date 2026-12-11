@@ -2,6 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { heavyCharge, parryTuning, pilotDash, whiffCarry } from '../../content/combat/pilot'
 import { swordTuning } from '../../content/weapons/pilot'
+import { syncCollider } from '../movement/motor'
 import { length, vec, type Vec3 } from '../movement/math'
 import type { StageBox } from '../physics/stage'
 import { actionPolicy } from './action-policy'
@@ -48,6 +49,7 @@ function stage() {
 function flying(pilot: Pilot, velocity: Vec3) {
   pilot.movement.position = vec(pilot.movement.position.x, 20, pilot.movement.position.z)
   pilot.movement.grounded = false
+  syncCollider(pilot.movement)
   pilot.movement.velocity = velocity
   pilot.life.spawnProtectedUntil = 0
 }

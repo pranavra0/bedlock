@@ -8,11 +8,12 @@ export const titanMovement = {
   ...pilotMovement,
   radius: 1.18, standingHeight: 6.4, crouchingHeight: 5.9, headshots: false, mass: 7, propulsionResistance: 0.72,
   crouchWithoutSlide: true, crouchSpeed: 5.5, runSpeed: 17, groundAcceleration: 140, groundFriction: 40,
-  airSpeed: 14, airAcceleration: 40, airMomentumLimit: 60, gravity: 48, jumpHeight: 7,
-  // Jet thrust scales with the Titan's heavier gravity so its flight matches a pilot's.
-  rocket: { ...pilotMovement.rocket, acceleration: 168, rampAcceleration: 136, maxSpeed: 60, mantle: false, slide: false,
+  airDrag: 0, airSpeed: 14, airAcceleration: 40, airMomentumLimit: 60, gravity: 48, jumpHeight: 7,
+  // Preserve the Titan's original vector jets and hover, independently of ordinary pilot altitude control.
+  rocket: { ...pilotMovement.rocket, verticalResponse: 0, hoverClimb: 16, hoverDeadzone: 0, hoverBias: 0.2,
+    acceleration: 168, rampAcceleration: 136, rampSpeed: 24, maxSpeed: 60, mantle: false, slide: false,
     softSpeed: 35, airTurnRate: 3.5, fastTurnRate: 3.5, fastLateral: 1, brake: 1, consumption: 31, airRefuel: 13, refuelDelay: 0.5,
-    hoverClimb: 16, hoverDrag: 30,
+    hoverDrag: 30,
     plungeDescent: 48, plungeGlideDescent: 14, plungeForwardSpeed: 10, recoverySeconds: 0.22 },
   plungeAcceleration: 64,
 }

@@ -447,7 +447,7 @@ it.each([
   pilot.movement.velocity = velocity
   step()
   expect(pilot.swordControl.swordSwing?.momentum).toBeCloseTo(momentum)
-  expect(pilot.movement.velocity.z).toBeCloseTo(velocity.z)
+  expect(pilot.movement.velocity.z).toBeCloseTo(velocity.z / (1 + pilot.movement.tuning.airDrag * Math.abs(velocity.z) * TICK))
   expect(before.z - pilot.movement.position.z + pilot.movement.velocity.z * TICK)
     .toBeCloseTo(swordTuning.lunge * 0.72 * (1 + momentum * swordMomentum.light.lungeBonus))
 })

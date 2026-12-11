@@ -108,7 +108,7 @@ export const pilotRigs: Record<Rig, RigTuning> = {
     name: 'Kite', symbol: '⟡', color: 0x7fe3c4,
     description: 'No hover. Glide off the jets: dives build speed and turns keep it.',
     // Weaker jets and no hover: altitude is the fuel. Fast turns at speed lose almost nothing.
-    rocket: { hover: false, acceleration: 31, softSpeed: 30, maxSpeed: 58, fastTurnRate: 2.6, fastLateral: 0.7, consumption: 40 },
+    rocket: { hover: false, acceleration: 45, softSpeed: 30, maxSpeed: 58, fastTurnRate: 2.6, fastLateral: 0.7, consumption: 40 },
     dash: { burstSpeed: 17 },
     glide: { minimumSpeed: 9, gravity: 0.3, divePitch: -0.3, diveGain: 0.9, turnRate: 2.4, drag: 2 },
   },
@@ -133,7 +133,7 @@ export const pilotRigs: Record<Rig, RigTuning> = {
   comet: {
     name: 'Comet', symbol: '☄', color: 0xff6f61,
     description: 'One charged burst that crosses the map. Wide turns, high top speed.',
-    rocket: { airTurnRate: 3, fastTurnRate: 0.6, fastLateral: 0.15, softSpeed: 34, maxSpeed: 66, acceleration: 40 },
+    rocket: { airTurnRate: 3, fastTurnRate: 0.6, fastLateral: 0.15, softSpeed: 34, maxSpeed: 66, acceleration: 56 },
     dash: { fuelFraction: 0.3, rearmTicks: 30, opposingRetention: 0.6 },
     burst: { minimumSpeed: 20, maximumSpeed: 48, charge: 3.5 },
   },
@@ -141,7 +141,7 @@ export const pilotRigs: Record<Rig, RigTuning> = {
     name: 'Keel', symbol: '⛸', color: 0x5fd0ff,
     description: 'Lives on the ground: fast runs, long slides, and ground dashes that skate on. Weak jets; climb by ramps and wall kicks.',
     // A small, weak tank that refills fast on the ground. Ramps push harder than the jets do in the air.
-    rocket: { capacity: 65, acceleration: 27, rampAcceleration: 44, groundRefuel: 75, softSpeed: 25, maxSpeed: 52 },
+    rocket: { capacity: 65, acceleration: 34, rampAcceleration: 60, rampSpeed: 38, groundRefuel: 75, softSpeed: 25, maxSpeed: 52 },
     // Slides keep their speed and start downhill sooner, so a dune face or a street slope pays out.
     ground: { runSpeed: 12, groundAcceleration: 72, slideFriction: 1.4, slideSteer: 6, slideDownhillStartSpeed: 3.5 },
     // A ground dash goes further and costs less than an air one.

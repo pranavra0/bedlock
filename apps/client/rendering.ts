@@ -299,6 +299,10 @@ export class Runner {
   private dronePlaced = false
   private droneBounce = 0
   private droneBounceVelocity = 0
+  private readonly previousVelocity = new Vector3()
+  private readonly feltAcceleration = new Vector3()
+  private readonly motionDelta = new Vector3()
+  private motionSampled = false
   private grounded?: boolean
   private ragdoll?: Ragdoll
   private side = false
@@ -534,6 +538,8 @@ export class Runner {
     this.mixer.stopAllAction()
     this.motion = this.gesture = undefined
     this.grounded = undefined
+    this.motionSampled = false
+    this.feltAcceleration.set(0, 0, 0)
     this.kicked = false
     this.gestureFor = this.blendFor = this.trailFor = this.recoil = this.yawOffset = this.hipYaw = this.slideIntro = 0
     this.contactHold.clear()
@@ -678,6 +684,20 @@ export class Runner {
     this.dashFor = Math.max(0, this.dashFor - elapsed)
     const thrust = dashing ? this.dashDirection : boost
     const speed = Math.hypot(velocity.x, velocity.z)
+    // Read changing velocity rather than camera direction: lean into turns and brace against braking.
+    if (this.motionSampled && elapsed > 0 && !contact.held) {
+      const response = 1 - Math.exp(-12 * elapsed)
+      this.feltAcceleration.lerp(this.motionDelta.set(
+        MathUtils.clamp((velocity.x - this.previousVelocity.x) / elapsed, -70, 70),
+        MathUtils.clamp((velocity.y - this.previousVelocity.y) / elapsed, -70, 70),
+        MathUtils.clamp((velocity.z - this.previousVelocity.z) / elapsed, -70, 70)), response)
+    }
+    this.previousVelocity.copy(velocity)
+    this.motionSampled = true
+    const forceForward = -this.feltAcceleration.x * Math.sin(yaw) - this.feltAcceleration.z * Math.cos(yaw)
+    const forceSide = this.feltAcceleration.x * Math.cos(yaw) - this.feltAcceleration.z * Math.sin(yaw)
+    const jetLoad = MathUtils.clamp(Math.hypot(this.feltAcceleration.x,
+      this.feltAcceleration.y + (giant ? 48 : pilotMovement.gravity), this.feltAcceleration.z) / pilotMovement.rocket.acceleration, 0.3, 1.4)
     this.facing.set(-Math.sin(yaw), 0, -Math.cos(yaw))
     this.localVelocity.copy(velocity).applyAxisAngle(up, -yaw)
     if (!this.posed || !contact.held || contact.sample && contact.sample !== 'current') {
@@ -699,7 +719,7 @@ export class Runner {
       if (committed && !this.committed) this.commitFlash = 0.2
       this.committed = committed
       this.commitFlash = Math.max(0, this.commitFlash - elapsed)
-      if (landed && this.verticalSpeed < -2.8) this.compression = Math.min(0.22, -this.verticalSpeed * 0.0075)
+      if (landed && this.verticalSpeed < -2.8) this.compression = Math.min(0.28, -this.verticalSpeed * 0.012)
       this.verticalSpeed = velocity.y
       this.compression = MathUtils.damp(this.compression, 0, 13, poseElapsed)
       this.impactRecoil = MathUtils.damp(this.impactRecoil, 0, 18, poseElapsed)
@@ -745,10 +765,10 @@ export class Runner {
       this.hipYaw = MathUtils.damp(this.hipYaw, motion === 'run' ? -travelTurn * 0.55 : 0, 12, poseElapsed)
       this.body.rotation.y = yaw + this.yawOffset
       const localThrustZ = -thrust.x * Math.sin(yaw) - thrust.z * Math.cos(yaw)
-      const airPitch = !grounded ? MathUtils.clamp(-velocity.y * 0.014 - localThrustZ * 0.14, -0.24, 0.27) : 0
+      const airPitch = !grounded ? MathUtils.clamp(-velocity.y * 0.014 - localThrustZ * 0.14 - forceForward * 0.004, -0.24, 0.27) : 0
       const airLean = MathUtils.lerp(airPitch + MathUtils.clamp(this.localVelocity.z * 0.006, -0.055, 0.055),
         -this.wallLocal.z * 0.035, wallLean)
-      const strafeLean = MathUtils.clamp(-this.localVelocity.x * (boosting ? 0.035 : 0.013), boosting ? -0.42 : -0.20,
+      const strafeLean = MathUtils.clamp(-this.localVelocity.x * 0.008 - forceSide * 0.009, boosting ? -0.42 : -0.20,
         boosting ? 0.42 : 0.20)
       this.lean.rotation.x = MathUtils.damp(this.lean.rotation.x, alive
         ? titan?.phase === 'aim' ? -0.24 : titan?.phase === 'roar' ? 0.22 : plunging ? -0.31 : !grounded ? airLean
@@ -830,7 +850,7 @@ export class Runner {
       this.feet[index].localToWorld(nozzle.position.set(0, 0.075, 0))
       this.exhaust.copy(thrust).normalize()
       nozzle.quaternion.setFromUnitVectors(up, this.exhaust)
-      const length = dashing ? this.dashStrength * (0.34 + this.dashFor * 4) : 0.45 + 0.14 * Math.sin(this.time * 70 + index * 2.5)
+      const length = dashing ? this.dashStrength * (0.34 + this.dashFor * 4) : 0.22 + jetLoad * 0.35 + 0.08 * Math.sin(this.time * 70 + index * 2.5)
       const width = dashing ? 0.052 * this.dashStrength : 0.043
       nozzle.scale.set(width, length, width)
     }

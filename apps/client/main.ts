@@ -1043,7 +1043,7 @@ async function start() {
   }
   slider('pilot-gravity', value => {
     rangeTuning.gravity = value
-    rangeTuning.jumpHeight = 49 / (2 * value)
+    rangeTuning.jumpHeight = pilotMovement.jumpHeight
     return `${value} m/s²`
   })
   slider('pilot-thrust', value => {
@@ -1258,7 +1258,9 @@ async function start() {
     if (engaged && !review) {
       const rocket = arena.movement.rocket
       audio.jet({ boosting: rocket.boosting && !spectating, fuel: rocket.fuel / arena.movement.tuning.rocket.capacity,
-        alive: !dead })
+        alive: !dead, load: Math.min(1.4, Math.hypot(arena.movement.acceleration.x,
+          arena.movement.acceleration.y + arena.movement.tuning.gravity, arena.movement.acceleration.z)
+          / arena.movement.tuning.rocket.acceleration) })
       audio.rocketLoops([local, ...remote].flatMap(actor => actor.rockets.filter(flight => flight.model !== 'bolt')),
         camera.view.position, input.facing())
       const { x, y, z } = arena.movement.velocity

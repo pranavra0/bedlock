@@ -561,7 +561,7 @@ export class GameAudio {
    * The local jetpack loop: ignition swell, a sustained roar that opens with thrust,
    * a clipped cutoff on release, and a sputter when the tank is nearly dry. Silent when dead or in menus.
    */
-  jet(state: { boosting: boolean; fuel: number; alive: boolean }) {
+  jet(state: { boosting: boolean; fuel: number; alive: boolean; load: number }) {
     const context = this.context
     if (!context || context.state !== 'running') return
     const on = state.boosting && state.alive
@@ -596,8 +596,8 @@ export class GameAudio {
       // Low fuel sputters: the roar gutters on an irregular beat and narrows.
       const sputter = low ? 0.35 + 0.65 * Math.abs(Math.sin(at * 23 + Math.sin(at * 7) * 3)) : 1
       const duck = at < this.duckUntil ? 0.45 : 1
-      voice.gain.gain.setTargetAtTime(0.2 * sputter * duck, at, 0.03)
-      voice.filter.frequency.setTargetAtTime((low ? 650 : 1000) + sputter * 250, at, 0.06)
+      voice.gain.gain.setTargetAtTime((0.12 + state.load * 0.1) * sputter * duck, at, 0.03)
+      voice.filter.frequency.setTargetAtTime((low ? 650 : 750 + state.load * 650) + sputter * 250, at, 0.06)
     } else if (this.jetOn) {
       // Cutoff: a fast choke rather than a long fade.
       voice.filter.frequency.setTargetAtTime(300, at, 0.04)
