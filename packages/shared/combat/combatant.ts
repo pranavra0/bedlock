@@ -135,7 +135,8 @@ export const freshDefense = (): Defense => ({ guard: freshGuard(), recovery: fre
 export function createPilot(world: CombatWorld, position: Vec3, options: PilotOptions = {}): Pilot {
   const { id = 'player', spawnYaw: yaw = 0, spawnPitch: pitch = -0.07, seed = 0x4b39a221 } = options
   const baseline = { movement: options.pilotTuning ?? pilotMovement, health: options.baseHealth ?? pilotHealth }
-  const movement = createMotor(world.terrain, position, baseline.movement)
+  // A fresh pilot flies on the patch floor (patchHeadlines), the same profile a restore or respawn would give it.
+  const movement = createMotor(world.terrain, position, patchedMovement(baseline.movement, undefined, noPatches()))
   stepMovement(movement, { wish: vec(), facing: facingOf(yaw), jump: false, crouch: false })
   return {
     kind: 'pilot', id, world, movement, spawn: { position, yaw, pitch },

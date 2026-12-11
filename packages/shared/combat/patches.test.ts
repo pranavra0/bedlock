@@ -10,7 +10,7 @@ import { dashTuning, equipRig, rigTuning } from './rig'
 import { ticks } from './rules'
 import { createCombatWorld, disposeCombatWorld, practicePolicy, spawnPilot, stepCombat } from './world'
 import { swordTuning } from '../../content/weapons/pilot'
-import { handlingStacks, movementPatches, patchCap, patchEffects, type PatchCounts } from '../../content/patches/pilot'
+import { headline, movementPatches, patchCap, patchCosts, patchEffects, patchHeadlines, type PatchCounts } from '../../content/patches/pilot'
 import { pilotRigs, rigDash, rigMovement } from '../../content/rigs/pilot'
 import { length } from '../movement/math'
 
@@ -81,36 +81,38 @@ it('reads Lift, Thrust and Turn through the rig, or the standard jets without on
   const m = movementPatches
   const standard = rigMovement(undefined).rocket
   const { rocket: plain } = pilot.movement.tuning
-  expect(plain.capacity).toBeCloseTo(standard.capacity * (1 + handlingStacks(2) * m.standard.lift.capacity), 9)
-  expect(plain.acceleration).toBeCloseTo(standard.acceleration * (1 + 2 * m.standard.thrust.acceleration), 9)
-  expect(plain.maxSpeed).toBeCloseTo(standard.maxSpeed * (1 + 2 * m.standard.thrust.topSpeed), 9)
-  expect(plain.airTurnRate).toBeCloseTo(standard.airTurnRate * (1 + handlingStacks(2) * m.standard.turn.turnRate), 9)
+  const acceleration = 1 + 2 * patchHeadlines.thrust.acceleration
+  const carve = (thrust: number) => Math.max(patchCosts.thrust.minimum, 1 - thrust * patchCosts.thrust.fastTurn)
+  expect(plain.capacity).toBeCloseTo(standard.capacity * headline('lift', 2), 9)
+  expect(plain.acceleration).toBeCloseTo(standard.acceleration * acceleration, 9)
+  expect(plain.maxSpeed).toBeCloseTo(standard.maxSpeed * headline('thrust', 2), 9)
+  expect(plain.airTurnRate).toBeCloseTo(standard.airTurnRate * headline('turn', 2), 9)
 
-  // No rig keeps the standard jets: each kind goes to the mechanic instead.
+  // Every rig gets the headline stats, and its mechanic reads each kind its own way on top.
   equipRig(pilot, 'kite')
   const kite = rigMovement('kite').rocket
   const glide = rigTuning(pilot)!.glide!
   const base = pilotRigs.kite.glide!
-  expect(glide.gravity).toBeCloseTo(base.gravity * (1 - handlingStacks(2) * m.glide.lift.gravity), 9)
+  expect(glide.gravity).toBeCloseTo(base.gravity * (1 - 2 * m.glide.lift.gravity), 9)
   expect(glide.diveGain).toBeCloseTo(base.diveGain + 2 * m.glide.thrust.diveGain, 9)
-  expect(glide.turnRate).toBeCloseTo(base.turnRate + handlingStacks(2) * m.glide.turn.turnRate, 9)
-  expect(glide.drag).toBeCloseTo(base.drag * (1 - handlingStacks(2) * m.glide.turn.drag), 9)
-  expect(pilot.movement.tuning.rocket.maxSpeed).toBeCloseTo(kite.maxSpeed * (1 + 2 * m.glide.thrust.topSpeed), 9)
-  expect(pilot.movement.tuning.rocket.capacity).toBe(kite.capacity)
-  expect(pilot.movement.tuning.rocket.acceleration).toBe(kite.acceleration)
-  expect(pilot.movement.tuning.rocket.airTurnRate).toBe(kite.airTurnRate)
+  expect(glide.turnRate).toBeCloseTo(base.turnRate + 2 * m.glide.turn.turnRate, 9)
+  expect(glide.drag).toBeCloseTo(base.drag * (1 - 2 * m.glide.turn.drag), 9)
+  expect(pilot.movement.tuning.rocket.maxSpeed).toBeCloseTo(kite.maxSpeed * headline('thrust', 2), 9)
+  expect(pilot.movement.tuning.rocket.capacity).toBeCloseTo(kite.capacity * headline('lift', 2), 9)
+  expect(pilot.movement.tuning.rocket.acceleration).toBeCloseTo(kite.acceleration * acceleration, 9)
+  expect(pilot.movement.tuning.rocket.airTurnRate).toBeCloseTo(kite.airTurnRate * headline('turn', 2), 9)
 
   equipRig(pilot, 'anchor')
   const hold = rigTuning(pilot)!.hoverHold!
   const dart = rigDash('anchor')
-  expect(hold.seconds).toBeCloseTo(pilotRigs.anchor.hoverHold!.seconds + handlingStacks(2) * m.hoverHold.lift.seconds, 9)
+  expect(hold.seconds).toBeCloseTo(pilotRigs.anchor.hoverHold!.seconds + 2 * m.hoverHold.lift.seconds, 9)
   expect(hold.store).toBeCloseTo(pilotRigs.anchor.hoverHold!.store + 2 * m.hoverHold.thrust.store, 9)
-  expect(dashTuning(pilot).fuelFraction).toBeCloseTo(dart.fuelFraction * (1 - handlingStacks(2) * m.hoverHold.lift.dashFuel), 9)
+  expect(dashTuning(pilot).fuelFraction).toBeCloseTo(dart.fuelFraction * (1 - 2 * m.hoverHold.lift.dashFuel), 9)
   expect(dashTuning(pilot).burstSpeed).toBe(dart.burstSpeed + 2 * m.hoverHold.thrust.burstSpeed)
-  expect(dashTuning(pilot).rearmTicks).toBe(dart.rearmTicks - Math.round(handlingStacks(2) * m.hoverHold.turn.rearmTicks))
+  expect(dashTuning(pilot).rearmTicks).toBe(dart.rearmTicks - Math.round(2 * m.hoverHold.turn.rearmTicks))
   const anchor = rigMovement('anchor').rocket
-  expect(pilot.movement.tuning.rocket.airTurnRate).toBeCloseTo(anchor.airTurnRate * (1 + handlingStacks(2) * m.hoverHold.turn.turnRate), 9)
-  expect(pilot.movement.tuning.rocket.fastTurnRate).toBe(anchor.fastTurnRate)
+  expect(pilot.movement.tuning.rocket.airTurnRate).toBeCloseTo(anchor.airTurnRate * headline('turn', 2), 9)
+  expect(pilot.movement.tuning.rocket.fastTurnRate).toBeCloseTo(anchor.fastTurnRate * headline('turn', 2) * carve(2), 9)
   // Held speed stops at all of it, and the rearm at its floor.
   setPatchCounts(pilot, { thrust: 99, turn: 99 })
   expect(rigTuning(pilot)!.hoverHold!.store).toBeLessThanOrEqual(m.hoverHold.thrust.maximumStore)
@@ -120,20 +122,21 @@ it('reads Lift, Thrust and Turn through the rig, or the standard jets without on
   equipRig(pilot, 'tether')
   const line = rigTuning(pilot)!.tether!
   const rope = pilotRigs.tether.tether!
-  expect(line.range).toBe(rope.range + handlingStacks(2) * m.tether.lift.range)
-  expect(line.duration).toBeCloseTo(rope.duration + handlingStacks(2) * m.tether.lift.duration, 9)
+  expect(line.range).toBe(rope.range + 2 * m.tether.lift.range)
+  expect(line.duration).toBeCloseTo(rope.duration + 2 * m.tether.lift.duration, 9)
   expect(line.reel).toBe(rope.reel + 2 * m.tether.thrust.reel)
   expect(line.slingshot).toBeCloseTo(rope.slingshot + 2 * m.tether.thrust.slingshot, 9)
   expect(line.cone).toBe(rope.cone)
-  expect(line.terrainCone).toBeCloseTo(handlingStacks(2) * m.tether.turn.terrainCone, 9)
-  expect(pilot.movement.tuning.rocket).toEqual(rigMovement('tether').rocket)
+  expect(line.terrainCone).toBeCloseTo(2 * m.tether.turn.terrainCone, 9)
+  expect(pilot.movement.tuning.rocket.maxSpeed).toBeCloseTo(rigMovement('tether').rocket.maxSpeed * headline('thrust', 2), 9)
 
   equipRig(pilot, 'comet')
   const burst = rigTuning(pilot)!.burst!
-  expect(burst.charge).toBeCloseTo(pilotRigs.comet.burst!.charge * (1 - handlingStacks(2) * m.burst.lift.charge), 9)
+  expect(burst.charge).toBeCloseTo(pilotRigs.comet.burst!.charge * (1 - 2 * m.burst.lift.charge), 9)
   expect(burst.maximumSpeed).toBe(pilotRigs.comet.burst!.maximumSpeed + 2 * m.burst.thrust.maximumSpeed)
-  expect(pilot.movement.tuning.rocket.fastTurnRate).toBeCloseTo(rigMovement('comet').rocket.fastTurnRate + handlingStacks(2) * m.burst.turn.fastTurnRate, 9)
-  expect(pilot.movement.tuning.rocket.maxSpeed).toBe(rigMovement('comet').rocket.maxSpeed)
+  expect(pilot.movement.tuning.rocket.fastTurnRate).toBeCloseTo(rigMovement('comet').rocket.fastTurnRate * headline('turn', 2) * carve(2)
+    + 2 * m.burst.turn.fastTurnRate, 9)
+  expect(pilot.movement.tuning.rocket.maxSpeed).toBeCloseTo(rigMovement('comet').rocket.maxSpeed * headline('thrust', 2), 9)
 
   // Over the rig's cap a kind counts as the cap, and the same counts give the same object.
   setPatchCounts(pilot, { lift: 99, thrust: 99, turn: 99 })
@@ -150,18 +153,21 @@ it('builds the patched profile over the rig and keeps it through a snapshot rest
   applyRoleProfile(pilot)
   const comet = rigMovement('comet')
   const { rocket } = pilot.movement.tuning
-  expect(rocket.maxSpeed).toBe(comet.rocket.maxSpeed)
-  expect(rocket.acceleration).toBeCloseTo(comet.rocket.acceleration * (1 + patchEffects.weight.drag), 9)
-  expect(rocket.fastTurnRate).toBeCloseTo((comet.rocket.fastTurnRate + handlingStacks(2) * movementPatches.burst.turn.fastTurnRate)
-    * (1 + patchEffects.weight.stiffness), 9)
+  const carve = Math.max(patchCosts.thrust.minimum, 1 - 3 * patchCosts.thrust.fastTurn)
+  expect(rocket.maxSpeed).toBeCloseTo(comet.rocket.maxSpeed * headline('thrust', 3), 9)
+  expect(rocket.acceleration).toBeCloseTo(comet.rocket.acceleration * (1 + 3 * patchHeadlines.thrust.acceleration) * (1 + patchEffects.weight.drag), 9)
+  expect(rocket.fastTurnRate).toBeCloseTo((comet.rocket.fastTurnRate * headline('turn', 2) * carve
+    + 2 * movementPatches.burst.turn.fastTurnRate) * (1 + patchEffects.weight.stiffness), 9)
   expect(pilot.movement.tuning.mass).toBeCloseTo(comet.mass * (1 - patchEffects.weight.mass), 9)
-  expect(rocket.capacity).toBe(comet.rocket.capacity)
+  expect(rocket.capacity).toBeCloseTo(comet.rocket.capacity * headline('lift', 0), 9)
+  // Negative Weight burns less fuel.
+  expect(rocket.consumption).toBeCloseTo(comet.rocket.consumption * (1 - patchCosts.weight.fuel), 9)
   const profile = pilot.movement.tuning
   const saved = snapshotPilot(pilot)
 
   setPatchCounts(pilot, {})
   equipRig(pilot, undefined)
-  expect(pilot.movement.tuning.rocket.maxSpeed).toBe(rigMovement(undefined).rocket.maxSpeed)
+  expect(pilot.movement.tuning.rocket.maxSpeed).toBeCloseTo(rigMovement(undefined).rocket.maxSpeed * headline('thrust', 0), 9)
   restorePilot(pilot, saved)
   expect(pilot.patches).toMatchObject({ thrust: 3, turn: 2, weight: -1 })
   // The same counts give the same profile object, so the motor sees no change.

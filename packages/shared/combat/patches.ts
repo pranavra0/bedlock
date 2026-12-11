@@ -1,4 +1,4 @@
-import { downFloor, handlingStacks, movementPatches, noPatches, patchCap, patchEffects, patchIds, type Patch, type PatchCounts } from '../../content/patches/pilot'
+import { downFloor, headline, movementPatches, noPatches, patchCap, patchCosts, patchEffects, patchHeadlines, patchIds, type Patch, type PatchCounts } from '../../content/patches/pilot'
 import { groundTuningKeys, pilotRigs, rigDash, rigMovement, type GroundTuning, type Rig, type RigTuning } from '../../content/rigs/pilot'
 import { pilotWeapons, type PilotWeapon, type WeaponDefinition } from '../../content/weapons/pilot'
 import type { pilotDash } from '../../content/combat/pilot'
@@ -42,15 +42,14 @@ function groundOf(profile: typeof pilotMovement): GroundTuning {
 const patchedRigs = new WeakMap<typeof pilotMovement, Map<string, PatchedRig>>()
 
 /**
- * Lift, Thrust and Turn applied to the rig's mechanic (`movementPatches`), over a base motor profile. Each mechanic
- * the rig has reads them; a rig with none, or no rig, reads them as the standard jets. Stride then applies to the
- * running, sliding and grounded dash of any rig. The same object for the same rig and counts.
+ * Lift, Thrust and Turn applied over a base motor profile: first the headline stats every rig gets (tank, speed,
+ * turning, from a weak floor up to about twice the rig; `patchHeadlines`), then the rig's mechanic reads them its own
+ * way (`movementPatches`). Stride's headline is run speed on any rig, plus its slide and grounded dash effects. The
+ * same object for the same rig and counts.
  */
 export function patchedRig(rig: Rig | undefined, counts: MovementPatches, base = pilotMovement): PatchedRig {
-  const { thrust } = counts
-  const lift = handlingStacks(counts.lift)
-  const turn = handlingStacks(counts.turn)
-  const stride = handlingStacks(counts.stride ?? 0)
+  const { lift, thrust, turn } = counts
+  const stride = counts.stride ?? 0
   let byKey = patchedRigs.get(base)
   if (!byKey) patchedRigs.set(base, byKey = new Map())
   const key = [rig ?? '', lift, thrust, turn, stride].join('/')
@@ -60,29 +59,30 @@ export function patchedRig(rig: Rig | undefined, counts: MovementPatches, base =
   const profile = rigMovement(rig, base)
   const rocket = profile.rocket
   const dash = rigDash(rig)
-  if (!lift && !thrust && !turn && !stride) {
-    byKey.set(key, result = { tuning, dash, rocket, ground: groundOf(profile) })
-    return result
-  }
   const patchedRocket = { ...rocket }
   const patchedDash = { ...dash }
   const ground = groundOf(profile)
   const patched = tuning && { ...tuning }
   const { glide, hoverHold, burst, tether, skate } = tuning ?? {}
   const m = movementPatches
+  // Headline stats on every rig: a fresh pilot is weak and a capped kind is about twice the rig (patchHeadlines).
+  const speed = headline('thrust', thrust)
+  const acceleration = Math.max(patchHeadlines.minimum, 1 + thrust * patchHeadlines.thrust.acceleration)
+  const turning = headline('turn', turn)
+  // Thrust's cost: a speed build carves wide at speed.
+  const carve = Math.max(patchCosts.thrust.minimum, 1 - Math.max(0, thrust) * patchCosts.thrust.fastTurn)
+  Object.assign(patchedRocket, {
+    capacity: rocket.capacity * headline('lift', lift),
+    acceleration: rocket.acceleration * acceleration, rampAcceleration: rocket.rampAcceleration * acceleration,
+    rampSpeed: rocket.rampSpeed * speed, softSpeed: rocket.softSpeed * speed, maxSpeed: rocket.maxSpeed * speed,
+    airTurnRate: rocket.airTurnRate * turning,
+    fastTurnRate: rocket.fastTurnRate * turning * carve,
+    fastLateral: rocket.fastLateral * carve,
+  })
   if (!glide && !hoverHold && !burst && !tether && !skate) {
     const { standard } = m
-    const acceleration = 1 + thrust * standard.thrust.acceleration
-    const speed = 1 + thrust * standard.thrust.topSpeed
-    const turning = 1 + turn * standard.turn.turnRate
-    Object.assign(patchedRocket, {
-      capacity: rocket.capacity * (1 + lift * standard.lift.capacity),
-      acceleration: rocket.acceleration * acceleration, rampAcceleration: rocket.rampAcceleration * acceleration,
-      rampSpeed: rocket.rampSpeed * speed, softSpeed: rocket.softSpeed * speed, maxSpeed: rocket.maxSpeed * speed,
-      airTurnRate: rocket.airTurnRate * turning,
-      fastTurnRate: rocket.fastTurnRate * (1 + turn * standard.turn.fastTurnRate),
-      fastLateral: Math.min(Math.max(rocket.fastLateral, standard.turn.maximumFastLateral), rocket.fastLateral + turn * standard.turn.fastLateral),
-    })
+    patchedRocket.fastLateral = Math.min(Math.max(patchedRocket.fastLateral, standard.turn.maximumFastLateral),
+      patchedRocket.fastLateral + turn * standard.turn.fastLateral)
   }
   if (patched && glide) {
     const g = m.glide
@@ -92,9 +92,6 @@ export function patchedRig(rig: Rig | undefined, counts: MovementPatches, base =
       diveGain: glide.diveGain + thrust * g.thrust.diveGain,
       turnRate: glide.turnRate + turn * g.turn.turnRate,
       drag: glide.drag * Math.max(g.turn.minimumDrag, 1 - turn * g.turn.drag) }
-    const speed = 1 + thrust * g.thrust.topSpeed
-    patchedRocket.softSpeed *= speed
-    patchedRocket.maxSpeed *= speed
   }
   if (patched && hoverHold) {
     const h = m.hoverHold
@@ -105,7 +102,6 @@ export function patchedRig(rig: Rig | undefined, counts: MovementPatches, base =
     patchedDash.burstSpeed += thrust * h.thrust.burstSpeed
     patchedDash.rearmTicks = Math.max(Math.min(h.turn.minimumRearmTicks, dash.rearmTicks),
       dash.rearmTicks - Math.round(turn * h.turn.rearmTicks))
-    patchedRocket.airTurnRate *= 1 + turn * h.turn.turnRate
   }
   if (patched && burst) {
     const b = m.burst
@@ -131,9 +127,10 @@ export function patchedRig(rig: Rig | undefined, counts: MovementPatches, base =
     patchedDash.groundSpeed += thrust * k.thrust.dashSpeed
     ground.slideSteer += turn * k.turn.slideSteer
   }
+  // Stride's headline is run speed, on every rig, so ground builds start slow and end fast.
+  ground.runSpeed += profile.runSpeed * (headline('stride', stride) - 1)
   if (stride) {
     const s = patchEffects.stride
-    ground.runSpeed += stride * s.runSpeed
     ground.groundAcceleration *= 1 + stride * s.groundAcceleration
     ground.slideFriction *= Math.max(s.minimumSlideFriction, 1 - stride * s.slideFriction)
     ground.slideSteer += stride * s.slideSteer
@@ -159,24 +156,26 @@ const weighted = new WeakMap<typeof pilotMovement, Map<string, typeof pilotMovem
  * object for the same rig and counts, so the motor sees no change.
  */
 export function patchedMovement(base: typeof pilotMovement, rig: Rig | undefined, counts: PatchCounts): typeof pilotMovement {
-  const { lift, thrust, turn, weight, stride } = counts
-  if (!lift && !thrust && !turn && !weight && !stride) return rigMovement(rig, base)
+  const { lift, weight, stride } = counts
   let byKey = weighted.get(base)
   if (!byKey) weighted.set(base, byKey = new Map())
-  const key = [rig ?? '', lift, thrust, turn, weight, stride].join('/')
+  const key = [rig ?? '', lift, counts.thrust, counts.turn, weight, stride].join('/')
   let result = byKey.get(key)
   if (!result) {
     const { rocket, ground } = patchedRig(rig, counts, base)
     const w = patchEffects.weight
-    const acceleration = Math.max(0.5, 1 - weight * w.drag)
     const turning = Math.max(0.5, 1 - weight * w.stiffness)
+    const heavy = Math.max(0.5, 1 - weight * w.drag)
+    // Weight's cost is fuel; Lift's cost is mass, so a floaty build is launched farther.
+    const fuel = Math.max(patchCosts.weight.minimum, 1 + weight * patchCosts.weight.fuel)
+    const floaty = Math.max(patchCosts.lift.minimum, 1 - Math.max(0, lift) * patchCosts.lift.mass)
     const profile = rigMovement(rig, base)
     byKey.set(key, result = {
       ...profile,
       ...ground,
-      mass: profile.mass * Math.max(w.minimumMass, 1 + weight * w.mass),
-      rocket: { ...rocket,
-        acceleration: rocket.acceleration * acceleration, rampAcceleration: rocket.rampAcceleration * acceleration,
+      mass: profile.mass * Math.max(w.minimumMass, (1 + weight * w.mass) * floaty),
+      rocket: { ...rocket, consumption: rocket.consumption * fuel,
+        acceleration: rocket.acceleration * heavy, rampAcceleration: rocket.rampAcceleration * heavy,
         airTurnRate: rocket.airTurnRate * turning, fastTurnRate: rocket.fastTurnRate * turning },
     })
   }
@@ -184,7 +183,7 @@ export function patchedMovement(base: typeof pilotMovement, rig: Rig | undefined
 }
 
 /** Blade reach multiplier. */
-export const reachScale = (entity: Pilot) => 1 + effective(entity, 'edge') * patchEffects.edge.reach
+export const reachScale = (entity: Pilot) => headline('edge', effective(entity, 'edge'))
 
 /** Fire rate multiplier. */
 export const fireRateScale = (entity: Pilot) => 1 + effective(entity, 'drone') * patchEffects.drone.rate

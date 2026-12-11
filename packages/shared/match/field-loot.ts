@@ -282,6 +282,7 @@ export function burstCrate(match: Match, crate: Supply, carry?: Vec3) {
       contents.push({ kind: 'weapon', weapon, ammo: stats.magazine, reserve: stats.reserve * stats.magazine })
     }
   }
+  if (big && match.random() < rules.bigCrate.allPatchChance) contents.push({ kind: 'allPatch' })
   if (big && match.random() < rules.bigCrate.rigChance) contents.push({ kind: 'rig', rig: pick(match, rigIds) })
   if (match.random() < rules.crates.healChance) contents.push({ kind: 'health', amount: match.rules.supplyHeal })
   if (match.random() < rules.crates.armorChance) contents.push({ kind: 'armor', amount: match.rules.armor.pickup })

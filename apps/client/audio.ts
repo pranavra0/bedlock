@@ -792,7 +792,7 @@ export class GameAudio {
         if (event.kind === 'rig') {
           this.playTones([['square', 190, 88, 0.105], ['triangle', 390, 980, 0.15, 0.035],
             ['sine', 760, 1240, 0.11, 0.105]], event.position, listener, facing, 0.48, 110, 0.006, 4800)
-        } else this.pickup(event.kind, event.kind === 'patch' && event.down)
+        } else this.pickup(event.kind === 'allPatch' ? 'patch' : event.kind, event.kind === 'patch' && event.down)
         break
       case 'steal': this.pickup('patch'); break
       case 'bounty': this.play('bounty', event.position, listener, facing, 0.4, 1, { range: 260, falloff: 0.02 }); break

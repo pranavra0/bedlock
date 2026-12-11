@@ -1,5 +1,5 @@
 import { CanvasTexture, SRGBColorSpace } from 'three'
-import { pilotPatches, type Patch } from '../../packages/content/patches/pilot'
+import { patchIds, pilotPatches, type Patch } from '../../packages/content/patches/pilot'
 import { patchGlyphs } from './patch-glyphs'
 
 const size = 256
@@ -42,6 +42,50 @@ function draw(patch: Patch, down: boolean) {
     g.fillRect(x - 27, y - 8, 54, 16)
   }
   return canvas
+}
+
+/** The All patch: a wheel of every kind's color with a white star, larger than a normal badge reads. */
+function drawAll() {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = size
+  const g = canvas.getContext('2d')!
+  const middle = size / 2, radius = middle - 14
+  const step = Math.PI * 2 / patchIds.length
+  patchIds.forEach((id, index) => {
+    g.beginPath()
+    g.moveTo(middle, middle)
+    g.arc(middle, middle, radius, index * step - Math.PI / 2, (index + 1) * step - Math.PI / 2)
+    g.closePath()
+    g.fillStyle = hex(pilotPatches[id].color)
+    g.fill()
+  })
+  g.beginPath()
+  g.arc(middle, middle, radius, 0, Math.PI * 2)
+  g.lineWidth = 16
+  g.strokeStyle = '#050507'
+  g.stroke()
+  g.beginPath()
+  for (let point = 0; point < 10; point++) {
+    const angle = point * Math.PI / 5 - Math.PI / 2
+    const reach = point % 2 ? radius * 0.26 : radius * 0.62
+    g.lineTo(middle + Math.cos(angle) * reach, middle + Math.sin(angle) * reach)
+  }
+  g.closePath()
+  g.fillStyle = '#ffffff'
+  g.fill()
+  g.lineWidth = 10
+  g.stroke()
+  return canvas
+}
+
+let allTexture: CanvasTexture | undefined
+export function allPatchBadgeTexture() {
+  if (!allTexture) {
+    allTexture = new CanvasTexture(drawAll())
+    allTexture.colorSpace = SRGBColorSpace
+    allTexture.anisotropy = 4
+  }
+  return allTexture
 }
 
 const canvases = new Map<string, HTMLCanvasElement>()

@@ -2,7 +2,7 @@ import { rumble } from './finals'
 import { pilotHealth } from '../combat/pilot'
 export const ffaRules = {
   duration: 300, countdown: 3, finalReveal: 60, resultDuration: 8,
-  respawn: 5, pickupRadius: 1.35, lootLifetime: 24,
+  respawn: 5, pickupRadius: 1.35, lootLifetime: 36,
   /** Seconds before a dropped weapon can be collected again by the pilot who dropped it. */
   dropLockout: 1.2,
   baseHealth: pilotHealth,
@@ -13,7 +13,9 @@ export const ffaRules = {
   supplyInterval: 12, supplyLimit: 3, supplyHealth: 60, supplyDescent: 2.5, supplyHeight: 13,
   /** Unopened pods expire so abandoned drops cannot stop the supply planes for the rest of the round. */
   supplyLifetime: 36,
-  supplyPatchesMin: 3, supplyPatchesMax: 5,
+  supplyPatchesMin: 4, supplyPatchesMax: 7,
+  /** A capsule may also hold the rainbow All patch. */
+  supplyAllPatchChance: 0.15,
   /** Each capsule patch may be a red down-patch instead. */
   supplyDownChance: 0.2,
   /** Each capsule also rolls one piece of equipment (weapon or ability) and its survivability drops. */
@@ -45,10 +47,10 @@ export const ffaRules = {
    */
   fieldLoot: {
     trailRestock: [22, 34], trailFavor: 0.5,
-    scatter: { base: 8, perPilot: 2.5, every: 1, reach: [4, 11], lifetime: 45, clearance: 9 },
+    scatter: { base: 10, perPilot: 3, every: 1, reach: [4, 11], lifetime: 60, clearance: 9 },
     crates: { base: 3, perPilot: 1, every: 2, clearance: 18, spacing: 8, health: 25, smashSpeed: 10,
-      patches: [2, 3], downChance: 0.12, downAfter: 50, equipmentChance: 0.1, healChance: 0.12, armorChance: 0.1 },
-    bigCrate: { chance: 0.12, health: 150, smashSpeed: 22, patches: [6, 8], downChance: 0.2, rigChance: 0.35 },
+      patches: [3, 4], downChance: 0.12, downAfter: 50, equipmentChance: 0.1, healChance: 0.12, armorChance: 0.1 },
+    bigCrate: { chance: 0.12, health: 150, smashSpeed: 22, patches: [7, 10], downChance: 0.2, rigChance: 0.35, allPatchChance: 0.5 },
     /** Seconds after a burst before anyone can collect its loot, so it flies out before the smasher sweeps it up. */
     smashCarry: 0.55, burstLoose: 0.3,
     rigRestock: 40, abilityRestock: 25,

@@ -505,6 +505,7 @@ function lootValue(arena: Pilot, loot: Loot, { armor }: BotSense) {
     // Any rig beats none; a bot doesn't trade one it already flies.
     case 'rig': return arena.rig.id ? 0 : 48
     case 'patch': return !loot.down && arena.patches[loot.patch] < patchCap(arena.rig.id, loot.patch) ? 57 : 0
+    case 'allPatch': return patchIds.some(patch => arena.patches[patch] < patchCap(arena.rig.id, patch)) ? 90 : 0
     case 'health': return arena.vitals.value < arena.vitals.max ? 30 + 40 * (1 - arena.vitals.value / arena.vitals.max) : 0
     case 'armor': return armor && armor.value < armor.max ? 34 : 0
     case 'ammo': return arena.weaponControl.arsenal.slots.some(slot => !unlimitedReserve(slot.weapon)

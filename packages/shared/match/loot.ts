@@ -447,6 +447,11 @@ function grant(match: Match, arena: Operator, pickup: FieldLoot) {
     }
     case 'patch':
       return pickup.down ? addPatches(arena, pickup.patch, -1, true) < 0 : addPatches(arena, pickup.patch, 1) > 0
+    case 'allPatch': {
+      let added = 0
+      for (const patch of patchIds) added += addPatches(arena, patch, 1)
+      return added > 0
+    }
     case 'health':
       if (arena.vitals.value >= arena.vitals.max) return false
       healVitals(arena.vitals, pickup.amount)
@@ -586,6 +591,7 @@ export function supplyContents(match: Match): LootContents[] {
     contents.push(rules.supplyDownChance > 0 && match.random() < rules.supplyDownChance
       ? { kind: 'patch', patch, down: true } : { kind: 'patch', patch })
   }
+  if (match.random() < rules.supplyAllPatchChance) contents.push({ kind: 'allPatch' })
   if (match.random() < rules.supplyEquipmentChance) contents.push(drawEquipment(match))
   if (rules.supplyRigChance > 0 && match.random() < rules.supplyRigChance) contents.push({ kind: 'rig', rig: pick(match, rigIds) })
   if (match.random() < rules.supplyHealChance) contents.push({ kind: 'health', amount: rules.supplyHeal })

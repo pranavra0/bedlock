@@ -28,6 +28,8 @@ export class FollowCamera {
   private readonly impactDirection = new Vector3()
   private readonly pendingImpactDirection = new Vector3()
   private dashKick = 0
+  /** How fast the pilot reads on screen, 0–1: drives the FOV, the boom and the speed lines. */
+  speedFeel = 0
   private bank = 0
   private boom = 0
   private shakeFor = 0
@@ -48,7 +50,7 @@ export class FollowCamera {
     this.pendingImpactDirection.set(0, 0, 0)
   }
 
-  dash() { this.dashKick = 4 }
+  dash() { this.dashKick = 7 }
 
   /** A huge blast nearby: the view punches wide. */
   blast(strength: number) { this.dashKick = Math.max(this.dashKick, 10 * strength) }
@@ -156,8 +158,11 @@ export class FollowCamera {
     const closer = cameraDistance(arena.movement, aim.origin, this.cameraForward, 0.55 * (1 - arena.look.aimRig.ads))
     const ads = arena.look.aimRig.ads
     const speed = length(m.velocity)
-    const rush = MathUtils.smoothstep(speed, 9, 44) * (1 - ads)
-    this.boom = MathUtils.damp(this.boom, rush * 1.55, 6, elapsed)
+    // Speed reads in two stages: a cruise ramp, then an overdrive band only big Thrust builds reach.
+    const rush = MathUtils.smoothstep(speed, 10, 50) * (1 - ads)
+    const overdrive = MathUtils.smoothstep(speed, 50, 95) * (1 - ads)
+    this.speedFeel = Math.min(1, rush * 0.55 + overdrive * 0.45)
+    this.boom = MathUtils.damp(this.boom, rush * 1.6 + overdrive * 0.9, 6, elapsed)
     const behind = unit(scale(aim.direction, -1))
     const setback = this.boom > 0.01 ? cameraDistance(m, aim.origin, behind, this.boom) : 0
     this.view.position.copy(aim.origin).addScaledVector(this.cameraForward, closer - setback)
@@ -174,7 +179,7 @@ export class FollowCamera {
     const lateral = m.velocity.x * Math.cos(input.yaw) - m.velocity.z * Math.sin(input.yaw)
     this.bank = MathUtils.damp(this.bank, reduced ? 0 : MathUtils.clamp(lateral * 0.002, -0.035, 0.035) * rush, 6, elapsed)
     this.view.rotateZ(this.bank)
-    const boost = rush * (reduced ? 0 : 13)
+    const boost = reduced ? 0 : rush * 13 + overdrive * 9
     const aimedFov = weapon === 'sniper' ? 22 : 52
     this.fovToward(this.fov + boost * (1 - ads) + this.dashKick * (1 - ads * 0.75)
       + (aimedFov - this.fov) * ads, elapsed, this.impactKick * (1 - ads))

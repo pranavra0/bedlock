@@ -25,7 +25,7 @@ it('plays each predicted dash once through acknowledgement and skips a rejected 
     connection.restart({ bots: 1, seed: 7, difficulty: 'Normal' }, match => {
       const pilot = getOperator(match, connection.id)!
       // Fuel for exactly one ordinary dash before the second press.
-      pilot.movement.rocket.fuel = pilot.movement.tuning.rocket.capacity * pilotDash.fuelFraction
+      pilot.movement.rocket.fuel = pilot.baseline.movement.rocket.capacity * pilotDash.fuelFraction
     })
     connection.step(press, true)
     expect(event).toHaveBeenCalledWith(expect.objectContaining({ type: 'dash', actionId: 1 }), 'predicted',

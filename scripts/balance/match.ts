@@ -46,7 +46,7 @@ export function runMatch(seed: number, difficulty: BotDifficulty, round = 1) {
       if (live && match.tick + 1 >= nextExpiry) {
         nextExpiry = Infinity
         for (const [, item, life] of match.entities.query(pickup, lifetime)) {
-          if (life.until <= match.tick + 1) expired[item.kind !== 'patch' ? 'other' : item.down ? 'down' : 'positive']++
+          if (life.until <= match.tick + 1) expired[item.kind === 'allPatch' ? 'positive' : item.kind !== 'patch' ? 'other' : item.down ? 'down' : 'positive']++
           else nextExpiry = Math.min(nextExpiry, life.until)
         }
       }
@@ -57,6 +57,7 @@ export function runMatch(seed: number, difficulty: BotDifficulty, round = 1) {
         for (const { event } of match.notices) {
           if (event.type === 'steal') stolen++
           if (event.type === 'pickup' && event.kind === 'patch' && !event.down) pickCounts[event.patch]++
+          if (event.type === 'pickup' && event.kind === 'allPatch') for (const kind of patchIds) pickCounts[kind]++
           if (event.type === 'pickup' && event.kind === 'rig') rigPicks[event.rig]++
         }
         for (const { event } of match.events) {

@@ -33,7 +33,7 @@ import { directionOf, facingOf } from '../../packages/shared/combat/aim'
 import { droneOf } from '../../packages/shared/combat/drone'
 import { activeWeapon } from '../../packages/shared/combat/weapons'
 import { botDifficulties, type FfaState, type Loot, type ProgressEvent, type SoloOptions } from '../../packages/shared/match/ffa'
-import { isPatch, patchIds, patchSummary, pilotPatches } from '../../packages/content/patches/pilot'
+import { allPatch, isPatch, patchIds, patchSummary, pilotPatches } from '../../packages/content/patches/pilot'
 import { FixedClock } from '../../packages/shared/movement/clock'
 import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
@@ -43,6 +43,7 @@ import { loadScenery } from './assets/scenery'
 import { GameAudio } from './audio'
 import { AbilityView } from './ability-view'
 import { loadDodgeball } from './dodgeball-view'
+import { SpeedLines } from './speed-lines'
 import { FollowCamera } from './camera'
 import { LookBack } from './look-back'
 import { CombatView } from './combat-view'
@@ -161,6 +162,7 @@ async function start() {
   const field = new FlightView(scene, stage.tier)
   const audio = new GameAudio()
   const camera = new FollowCamera()
+  const speedLines = new SpeedLines(canvas)
   if (arenaScene.farPlane) {
     camera.view.far = arenaScene.farPlane
     camera.view.updateProjectionMatrix()
@@ -541,10 +543,10 @@ async function start() {
     if (own && sourceIsSelf && (phase !== 'confirmed' || event.type === 'melee')) ownView.attack(event)
     if (own && event.type === 'dash') {
       ownView.attack(event)
-      if (input.locked && !spectating && !reducedMotion.matches) { camera.dash() }
+      if (input.locked && !spectating) { camera.dash() }
     }
     if (own && event.type === 'hurt') ownView.hurt(0.035, 0.65)
-    const feel = input.locked && !spectating && !reducedMotion.matches
+    const feel = input.locked && !spectating
     if (own && feel && phase !== 'confirmed' && event.type === 'melee' && event.charge) camera.blast(event.charge * 0.38)
     // A rocket that meets an airborne pilot directly gets its own bright pop and chime for the shooter.
     if (event.type === 'area' && event.airshot && own) {
@@ -718,6 +720,7 @@ async function start() {
     if (event.type !== 'pickup') return
     switch (event.kind) {
       case 'patch': return patchSummary(event.patch, event.down, arena.rig.id)
+      case 'allPatch': return allPatch.name + ' patch · ' + allPatch.describe
       case 'health': return 'Health restored'
       case 'armor': return 'Armor +' + event.amount
       case 'ammo': return 'Ammo collected'
@@ -1150,15 +1153,15 @@ async function start() {
     const flying = canChase && drone?.phase === 'deployed' && drone.ability === 'goose'
     if (!canChase) camera.clearChase()
     const aftermath = canChase && !flying && camera.gooseAftermath(arena, elapsed,
-      drone?.phase === 'recalling' && drone.ability === 'goose', reducedMotion.matches)
-    const glance = !spectating && !flying && !aftermath && !reducedMotion.matches
+      drone?.phase === 'recalling' && drone.ability === 'goose', false)
+    const glance = !spectating && !flying && !aftermath
       ? lookBack.update(rendered, arena.movement.velocity, remote, elapsed) : undefined
-    const aim = flying || aftermath ? directionOf(input.yaw, input.pitch) : camera.update(rendered, arena, input, elapsed, weapon, glance, reducedMotion.matches)
+    const aim = flying || aftermath ? directionOf(input.yaw, input.pitch) : camera.update(rendered, arena, input, elapsed, weapon, glance)
     if (spectating) camera.spectate(spectating, arena, elapsed)
     else if (flying) {
       const { cruiseSpeed, topSpeed } = pilotAbilities.goose
       const boost = clamp((length(drone.motion.velocity) - cruiseSpeed) / (topSpeed - cruiseSpeed), 0, 1)
-      camera.chase(drone.pose.position, aim, arena, elapsed, boost, reducedMotion.matches)
+      camera.chase(drone.pose.position, aim, arena, elapsed, boost, false)
     }
     if (shot?.eye && shot.focus) {
       camera.view.position.copy(shot.eye)
@@ -1216,6 +1219,7 @@ async function start() {
       preview: aiming ? strikeTarget(arena) : undefined }, elapsed, camera.view)
     stage.meteorTint(meteors.update(connection?.ffa?.meteor, viewTick, elapsed, camera.view))
     sparkles.resize(canvas.clientHeight, camera.view.fov)
+    speedLines.update(!spectating && !review && !flying && !aftermath ? camera.speedFeel : 0, elapsed)
     sparkles.update(elapsed)
     anime.update(elapsed, camera.view, [{ ...local, id: arena.id, position: rendered }, ...remote])
     hud.barrage((connection || ranged) && alive ? charges : 0)

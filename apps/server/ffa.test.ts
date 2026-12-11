@@ -21,7 +21,7 @@ import { sluiceSolids } from '../../packages/content/maps/sluice'
 import { ffaRules, type FfaRules } from '../../packages/content/match/ffa'
 import { minus, plus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { decodeInput, encodeInput, MAX_REWIND_TICKS } from '../../packages/shared/match/protocol'
-import { downFloor, handlingStacks, movementPatches, patchCap, patchEffects, patchSpill, patchTotal, type Patch } from '../../packages/content/patches/pilot'
+import { downFloor, headline, patchCap, patchCosts, patchHeadlines, patchEffects, patchSpill, patchTotal, type Patch } from '../../packages/content/patches/pilot'
 import { equipRig } from '../../packages/shared/combat/rig'
 import { addPatches, setPatchCounts } from '../../packages/shared/combat/patches'
 import { applyRoleProfile } from '../../packages/shared/combat/combatant'
@@ -143,7 +143,7 @@ it('breaks a descending capsule and spills its patches and rolled drops once', (
   expect(state.ffa.ranking.reduce((total, entry) => total + entry.patches, 0)).toBeGreaterThan(0)
 })
 
-it('applies each patch up to its rig cap, lets down-patches go below zero, and spills half on death', () => {
+it('applies each patch up to its rig cap, lets down-patches go below zero, and spills a share on death', () => {
   const session = match({ supplyInterval: 1000, respawn: 0.1 })
   const a = session.arena('a')
   resetMovement(a.movement, vec(4, 0.018, 38))
@@ -159,12 +159,13 @@ it('applies each patch up to its rig cap, lets down-patches go below zero, and s
   stepMatch(session)
   expect(a.patches).toMatchObject({ lift: 0, thrust: 3, turn: 2, edge: 0, weight: 1 })
   const { weight } = patchEffects
-  const { thrust, turn } = movementPatches.standard
   const base = pilotMovement.rocket
   expect(a.movement.tuning.mass).toBeCloseTo(1 + weight.mass, 9)
-  expect(a.movement.tuning.rocket.acceleration).toBeCloseTo(base.acceleration * (1 + 3 * thrust.acceleration) * (1 - weight.drag), 9)
-  expect(a.movement.tuning.rocket.maxSpeed).toBeCloseTo(base.maxSpeed * (1 + 3 * thrust.topSpeed), 9)
-  expect(a.movement.tuning.rocket.airTurnRate).toBeCloseTo(base.airTurnRate * (1 + handlingStacks(2) * turn.turnRate) * (1 - weight.stiffness), 9)
+  expect(a.movement.tuning.rocket.acceleration).toBeCloseTo(base.acceleration * (1 + 3 * patchHeadlines.thrust.acceleration) * (1 - weight.drag), 9)
+  expect(a.movement.tuning.rocket.maxSpeed).toBeCloseTo(base.maxSpeed * headline('thrust', 3), 9)
+  expect(a.movement.tuning.rocket.airTurnRate).toBeCloseTo(base.airTurnRate * headline('turn', 2) * (1 - weight.stiffness), 9)
+  // Weight's cost is fuel.
+  expect(a.movement.tuning.rocket.consumption).toBeCloseTo(base.consumption * (1 + patchCosts.weight.fuel), 9)
   expect(a.vitals.max).toBe(ffaRules.baseHealth)
   expect(session.self().operators.find(row => row.id === 'a')?.patches).toEqual(a.patches)
 
@@ -189,13 +190,14 @@ it('applies each patch up to its rig cap, lets down-patches go below zero, and s
   const before = session.nextId
   resetMovement(a.movement, vec(10, 0.018, 28))
   environmentDamage(a, 'fall', 500)
-  // Half of the seven carried spill, rounded up, and the death clears the down-patch.
-  expect(patchTotal(a.patches)).toBe(3)
+  // `deathShare` of the seven carried spill, rounded up, and the death clears the down-patch.
+  const spillCount = Math.ceil(7 * patchSpill.deathShare)
+  expect(patchTotal(a.patches)).toBe(7 - spillCount)
   expect(a.patches.edge).toBe(0)
   const spilled = pickups(session).filter(loot => loot.id > before && loot.kind === 'patch')
-  expect(spilled).toHaveLength(4)
+  expect(spilled).toHaveLength(spillCount)
   expect(spilled.every(loot => loot.heldFrom === 'a' && loot.velocity)).toBe(true)
-  expect(session.self().progression.filter(event => event.type === 'spill')).toHaveLength(4)
+  expect(session.self().progression.filter(event => event.type === 'spill')).toHaveLength(spillCount)
   session.advance(ticks(0.1) + 2)
   expect(isDead(a.vitals)).toBe(false)
   expect(a.vitals).toMatchObject({ max: ffaRules.baseHealth, value: ffaRules.baseHealth })
@@ -359,6 +361,20 @@ it('redirects nearby loose patches on a parry and awards them on a catch', () =>
   session.advance(ticks(0.22))
   expect(b.patches.lift).toBe(1)
   expect(pickups(session).some(loot => loot.id === patchId)).toBe(false)
+})
+
+it('collects an All patch as one of every kind, stopping at the rig caps', () => {
+  const session = match({ supplyInterval: 1000 })
+  const b = session.arena('b')
+  resetMovement(b.movement, vec(4, 0.018, 38))
+  resetMovement(session.arena('a').movement, vec(40, 0.018, 40))
+  setPatchCounts(b, { weight: patchCap(b.rig.id, 'weight') })
+  applyRoleProfile(b)
+  const id = spawnPickup(session, b.movement.position, { kind: 'allPatch' })
+  session.advance(1)
+  expect(pickups(session).some(loot => loot.id === id)).toBe(false)
+  expect(b.patches).toMatchObject({ lift: 1, thrust: 1, turn: 1, edge: 1, stride: 1, drone: 1,
+    weight: patchCap(b.rig.id, 'weight') })
 })
 
 it('catches an airborne patch crossing the pilot between tick endpoints', () => {

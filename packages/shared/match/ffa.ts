@@ -33,6 +33,8 @@ export type LootContents =
   | { kind: 'rig'; rig: Rig }
   /** A red `down` patch takes one away. */
   | { kind: 'patch'; patch: Patch; down?: true }
+  /** The rainbow All patch: one of every kind. */
+  | { kind: 'allPatch' }
   | { kind: 'health' | 'armor' | 'ammo'; amount: number }
 export type Loot = { id: number; position: Vec3 } & LootContents
 

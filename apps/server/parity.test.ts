@@ -65,10 +65,10 @@ it('matches the practice range trace', () => {
     }
   } finally { disposeCombatWorld(arena.world) }
   expect(run.checkpoints).toEqual([
-    '7b181aeb39341dddffea7f724f53cde3c1ba15fc288819fb7612197f6f5c2592',
-    'f87cb6f1f42d73f5894e91c4ffdc2fd6414fd0010f8994dddeab3d46c8c3c33f',
-    '0195a04b46f809c2b6f905243f007b0e512271b138b65c79394bd1b01c48a08b',
-    '456f8b899dd0ea5b9410eedb084523b201ce6a69c93ad8a3e80f0e66d8fedd9a',
+    '0de9f195780689ebba404ead149e5d3a00022a48b25023024b83230c1aab92e3',
+    '35356ecc8e682bbf3f58cd7ad968f1ec2e4139985d6eac80cd0b2510db6a585b',
+    'be3626084feb27078bb7d6839e3ea486ed37ad6ae4f849fa937b67909b203b78',
+    'f0febf495c76ef8fc92ef38538ed54f1060d5c2a6a9a1ef313e2a98f41911ffb',
   ])
 }, 15_000)
 
@@ -91,12 +91,12 @@ it('matches the seeded match trace through the scramble, Rumble and results', ()
     expect(frame.ffa.result?.placement).toHaveLength(5)
   } finally { disposeMatch(match) }
   expect(run.checkpoints).toEqual([
-    '26cc9b24dec8a013a696568794b2248fc4943ad9627dd26eee1c4172740e8749',
-    '5d628af29a15c72b302a1da5608ee96ead0028f622492eb07f70b8f4fe70b552',
-    '2d227cd15a9a74f8f0df861870a339f9fdb7f0a052bc060bafd9118caea1ce36',
-    'd201dbe655b1ec753d09925b5821d3236000dfb2201f70a7ea25789733275fd7',
-    'ddedcd1040d452dc643b8fa6bdc54696e1cfae3f519f9cb38a264652c5f69624',
-    '9e2c299e5f91ac171e0cf6d90bd404f4bf8d1de7c93f7ac3a168d67b4cf8afb3',
-    '645e23e02c4e9c80f97db0ba60ee1bc9293bf4025b0ca6ca643e1ecc3a22bd82',
+    '1af32f8e2f21b81360176058849eecb1b03f56d267ef1d29797ce0989fb14352',
+    '142b3a513d6f05e79cf10a928dd6d1a043a452a3f407e4ba11442627dc2309db',
+    'f597577480f2d9bd4fbfcb239f1e4dec2aa328e3399e173920cc2e5273371391',
+    '20c392ca51dd72efd0609874d9f74b1ce737335d1e0333a14eb1a77acf1d6eb0',
+    '3ae397d1b8f6a71fac3410f345a92043ea00d67350a68f7b198a51ad641142f1',
+    '2dd5715dd9f214a20cc08d8901b64ab8637ed150e2fd9251d75d835d2f21cb3c',
+    '94ada70d04d4ee040de2831e2ac760d9a1eae4d882707cbc42c13a3a14644a7e',
   ])
 }, 15_000)

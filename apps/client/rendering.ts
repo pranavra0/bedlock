@@ -18,7 +18,7 @@ import { animationClips, model, pilotClipHips, weaponLength, weaponModel } from 
 import { ContactHold, impactFeedback, type ContactPose } from './impact-feedback'
 import { Outfit } from './character/outfit/outfit'
 import { RigView } from './rig-view'
-import { patchEffects, patchIds, pilotPatches, spillable, type PatchCounts } from '../../packages/content/patches/pilot'
+import { headline, patchEffects, patchIds, pilotPatches, spillable, type PatchCounts } from '../../packages/content/patches/pilot'
 
 /** A pilot carrying this many patches glows faintly. */
 const patchGlowAt = 16
@@ -264,7 +264,6 @@ export class Runner {
   private readonly nozzles: Mesh<ConeGeometry, MeshBasicMaterial>[]
   private readonly shadow = new Mesh(contactShape, new MeshBasicMaterial({ color: 0x364650, transparent: true,
     map: shadowMap, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }))
-  private bladeReach = 1
   private readonly trail: BladeTrail
   private readonly boostTrail?: BoostCloudTrail
   private readonly facing = new Vector3()
@@ -816,7 +815,7 @@ export class Runner {
     }
     this.body.updatePose()
     if (this.trailFor > 0) {
-      this.trail.sample(this.blade, 0.93 * this.bladeReach, this.trailFor)
+      this.trail.sample(this.blade, 0.93, this.trailFor)
     } else this.trail.idle()
     this.rig.update(elapsed, { grounded, velocity, boosting, tether: alive ? pose.tether : undefined })
     for (const [index, nozzle] of this.nozzles.entries()) {
@@ -961,9 +960,13 @@ export class Runner {
   get currentRig() { return this.rig.current }
   rigMountPosition(target: Vector3) { return this.rig.mountPosition(target) }
 
-  /** Shows the patches carried as tiles on the harness: one per patch, red for a down-patch. A big pile glows. */
+  /**
+   * Shows the patches carried as tiles on the harness: one per patch, red for a down-patch. A big pile glows. Edge
+   * grows the blade to its reach, and Weight grows the body, so a build reads from across the map.
+   */
   setPatches(patches: PatchCounts | undefined) {
-    this.bladeReach = 1 + (patches?.edge ?? 0) * patchEffects.edge.reach
+    this.blade.scale.setScalar(headline('edge', patches?.edge ?? 0))
+    this.body.scale.setScalar(Math.max(0.85, 1 + (patches?.weight ?? 0) * patchEffects.weight.body))
     const colors: number[] = []
     for (const id of patchIds) {
       const count = patches?.[id] ?? 0
