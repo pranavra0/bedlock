@@ -13,7 +13,7 @@ import { ticks } from './rules'
 import { vec, type Vec3 } from '../movement/math'
 import type { StageBox } from '../physics/stage'
 import { swordTuning } from '../../content/weapons/pilot'
-import { airCombatFuel, parryTuning, pilotHang } from '../../content/combat/pilot'
+import { parryTuning, pilotHang } from '../../content/combat/pilot'
 import { bladeHold, bladeReactions, enterHang, exposed, hanging, knockedDown, spiked, techOpensAt, type BladeReactions } from './air-melee'
 
 const arenas: Pilot[] = []
@@ -66,7 +66,7 @@ function spikeFrom(height: number) {
   return { ...scene, attacker, victim }
 }
 
-it('steadies both pilots on contact and refunds fuel to the pilot who landed the hit', () => {
+it('pops and brakes both pilots on an air-light contact and refreshes the combo hang', () => {
   const { make, step } = stage()
   const attacker = make('attacker', vec(0, 30, 0))
   const target = make('target', vec(0, 30, -2), Math.PI)
@@ -82,36 +82,48 @@ it('steadies both pilots on contact and refunds fuel to the pilot who landed the
   expect(hanging(target)).toBe(true)
   expect(hanging(attacker)).toBe(true)
   expect(hanging(bystander)).toBe(false)
-  expect(attacker.movement.rocket.fuel).toBe(50 + airCombatFuel.fraction * attacker.baseline.movement.rocket.capacity)
-  expect(target.movement.rocket.fuel).toBe(50)
+  expect(attacker.movement.rocket.fuel).toBe(50 + attacker.movement.tuning.rocket.capacity * pilotHang.fuel)
+  expect(target.movement.rocket.fuel).toBe(50 + target.movement.tuning.rocket.capacity * pilotHang.fuel)
   const saved = snapshotPilot(attacker)
-  expect(saved.defense.airFuelAt).toBe(attacker.world.tick + ticks(airCombatFuel.interval))
-  delete attacker.defense.airFuelAt
+  expect(saved.defense.hang?.refreshes).toBe(0)
+  delete attacker.defense.hang
   restorePilot(attacker, saved)
-  expect(attacker.defense.airFuelAt).toBe(saved.defense.airFuelAt)
-  const before = target.movement.velocity.x
-  step({}, ticks(pilotHang.duration))
+  expect(snapshotPilot(attacker).defense.hang?.refreshes).toBe(saved.defense.hang?.refreshes)
+  const before = Math.hypot(target.movement.velocity.x, target.movement.velocity.z)
+  const height = target.movement.position.y
+  step({}, ticks(pilotHang.duration) - 1)
+  expect(hanging(target)).toBe(true)
+  expect(Math.hypot(target.movement.velocity.x, target.movement.velocity.z)).toBeLessThan(before * 0.5)
+  expect(target.movement.velocity.y).toBeGreaterThan(0)
+  expect(target.movement.velocity.y).toBeLessThan(0.1)
+  expect(target.movement.position.y).toBeGreaterThan(height)
+  expect(target.movement.position.y).toBeGreaterThan(bystander.movement.position.y)
+  step()
   expect(hanging(target)).toBe(false)
-  expect(target.movement.velocity.x).toBeGreaterThan(before * 0.55)
-  expect(target.movement.velocity.x).toBeLessThan(before * 0.8)
-  expect(target.movement.velocity.y).toBeGreaterThan(bystander.movement.velocity.y)
+  expect(target.movement.velocity.y).toBeLessThan(0)
 })
 
-it('gives each follow-up a shorter reaction and leaves time to move between contacts', () => {
+it('refreshes air hangs up to the exchange cap, then starts a fresh exchange after rest', () => {
   const { make, step } = stage()
   const target = make('target', vec(0, 40, -2), Math.PI)
   enterHang(target)
-  const hang = target.defense.hang!
+  const first = target.defense.hang!
   step({}, 2)
   enterHang(target)
-  expect(target.defense.hang).toBe(hang)
-  step({}, ticks(pilotHang.duration) - 2)
+  const refreshed = target.defense.hang!
+  expect(refreshed.refreshes).toBe(1)
+  expect(refreshed.start).toBe(first.start)
+  expect(refreshed.until).toBeGreaterThan(first.until)
+  expect(refreshed.until).toBeLessThanOrEqual(first.start + ticks(pilotHang.cap))
+  step({}, refreshed.until - target.world.tick)
   expect(hanging(target)).toBe(false)
-  step({}, ticks(swordTuning.repeat - pilotHang.duration))
   enterHang(target)
-  expect(target.defense.hang?.until).toBe(target.world.tick + ticks(pilotHang.followup))
-  step({}, ticks(pilotHang.followup + pilotHang.rest))
+  expect(target.defense.hang?.refreshes).toBe(2)
+  expect(target.defense.hang?.until).toBe(target.world.tick + ticks(pilotHang.duration))
+  step({}, ticks(pilotHang.cap + pilotHang.rest) - target.world.tick)
   enterHang(target)
+  expect(target.defense.hang?.refreshes).toBe(0)
+  expect(target.defense.hang?.start).toBe(target.world.tick)
   expect(target.defense.hang?.until).toBe(target.world.tick + ticks(pilotHang.duration))
 })
 

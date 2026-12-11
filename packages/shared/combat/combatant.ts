@@ -38,6 +38,8 @@ export interface SwordSwing {
   direction: Vec3
   struck: string[]
   heavy?: boolean
+  /** A confirmed heavy contact plants the attacker for the rest of this swing. */
+  stopped?: true
   momentum?: number
   /** Fraction of a base fuel tank spent on this heavy. */
   fuelCharge?: number
@@ -227,6 +229,14 @@ export function setAim(entity: Pilot, aim: AimInput) {
 export function clearBufferedInput(entity: Pilot) {
   entity.swordControl.meleeSince = entity.swordControl.meleeBufferedUntil = entity.weaponControl.fireBufferedUntil = 0
   entity.swordControl.meleeConsumed = false
+  delete entity.defense.guard.bufferedUntil
+  const dash = dashState(entity)
+  if (dash) {
+    delete dash.bufferedUntil
+    delete dash.bufferedWish
+    delete dash.bufferedFacing
+    delete dash.bufferedActionId
+  }
   delete entity.swordControl.fuelCharge
   delete entity.swordControl.airCharge
   entity.swordControl.swordSwing = undefined

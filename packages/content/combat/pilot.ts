@@ -4,6 +4,8 @@ export const swordDeflection = { minimumSpeed: 18, maximumSpeed: 240, boost: 1.1
 export const pilotLaunchHealthBonus = 0.6
 
 export const pilotDash = {
+  /** A dash press waits briefly through a short movement commitment or rearm edge. */
+  inputBuffer: 0.12,
   burstSpeed: 19,
   fuelFraction: 0.16,
   rearmTicks: 9,
@@ -42,6 +44,8 @@ export const whiffCarry = {
 }
 
 export const parryTuning = {
+  /** A near-ready parry press waits briefly for its action lock or cooldown to clear. */
+  buffer: 0.12,
   /** Melee hits are parried for this long after the press. */
   active: 0.75,
   /** Shots are only caught and returned in the opening of the window. */
@@ -100,8 +104,19 @@ export const pilotLaunch = {
   dashFuelScale: 1.25,
 }
 
-/** Air lights steady both pilots briefly. A follow-up gives a shorter pause after movement resumes. */
-export const pilotHang = { duration: 14 / 60, followup: 8 / 60, rest: 0.6, damping: 0.035, gravity: 0.42, settle: 0.14 }
+/** Air lights pop both pilots up, brake them toward a slow drift and refresh the combo hang. */
+export const pilotHang = {
+  duration: 0.55,
+  refreshScale: 1,
+  cap: 1.7,
+  rest: 0.6,
+  drift: 2.5,
+  damping: 0.3,
+  gravity: 0,
+  settle: 0.14,
+  lift: 1.8,
+  fuel: 0.06,
+}
 
 /**
  * A heavy aimed this far below horizontal at an airborne pilot is a spike: the victim is driven down along the aim.

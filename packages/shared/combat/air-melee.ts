@@ -9,8 +9,8 @@ import { emitCombat } from './events'
 import { isDead, ticks } from './rules'
 import { impulseBody } from './spatial'
 
-/** The current light reaction. It stays available for the short follow-up window. */
-export interface HangState { start: number; until: number }
+/** One air melee exchange. Hits refresh the hang up to its cap; landing clears the exchange. */
+export interface HangState { start: number; until: number; refreshes: number }
 
 /** A spiked pilot that landed. A dash after `getUpAt` stands it early. */
 export interface KnockdownState { until: number; getUpAt: number }
@@ -54,13 +54,25 @@ export function punishes(attacker: Pilot, target: Pilot) {
 }
 
 export function enterHang(entity: Pilot) {
-  if (entity.role !== 'pilot' || entity.movement.grounded || isDead(entity.vitals)) return
+  if (entity.role !== 'pilot' || entity.movement.grounded || isDead(entity.vitals)) return false
   const { tick } = entity.world
-  const hang = entity.defense.hang
-  if (hang && tick < hang.until) return
-  const followup = hang && tick < hang.until + ticks(pilotHang.rest)
-  entity.defense.hang = { start: tick, until: tick + ticks(followup ? pilotHang.followup : pilotHang.duration) }
-  emitCombat(entity, { type: 'telegraph', from: entity.movement.position, source: entity.id, attack: 'hang' })
+  const cap = ticks(pilotHang.cap)
+  let hang = entity.defense.hang
+  if (hang && tick >= hang.start + cap + ticks(pilotHang.rest)) hang = undefined
+  if (hang && tick >= hang.start + cap) return false
+  const refreshes = hang ? hang.refreshes + 1 : 0
+  const start = hang?.start ?? tick
+  const duration = Math.max(1, ticks(pilotHang.duration * pilotHang.refreshScale ** refreshes))
+  entity.defense.hang = { start, until: Math.min(start + cap, tick + duration), refreshes }
+  const m = entity.movement
+  m.velocity = { ...m.velocity, y: Math.max(m.velocity.y, pilotHang.lift) }
+  if (!entity.world.prediction) {
+    const rocket = entity.movement.rocket
+    rocket.fuel = Math.min(entity.movement.tuning.rocket.capacity,
+      rocket.fuel + entity.movement.tuning.rocket.capacity * pilotHang.fuel)
+  }
+  if (!hang) emitCombat(entity, { type: 'telegraph', from: m.position, source: entity.id, attack: 'hang' })
+  return true
 }
 
 /** Landing clears the exchange. A launch or dash ends only the current reaction. */
@@ -90,13 +102,16 @@ export function dashOutOfReactions(entity: Pilot) {
   if (entity.defense.knockdown) delete entity.defense.knockdown
 }
 
-/** Settle the light reaction while the pilot's regular controls stay available. */
+/** Brake horizontal speed toward a slow drift and settle vertical speed while controls stay live. */
 export function hangMotion(entity: Pilot) {
   if (!hanging(entity)) return 1
   const m = entity.movement
-  const { x, y, z } = m.velocity
-  const keep = 1 - pilotHang.damping
-  m.velocity = vec(x * keep, y * (1 - pilotHang.settle), z * keep)
+  const { x, z } = m.velocity
+  const speed = Math.hypot(x, z)
+  const keep = speed > pilotHang.drift
+    ? (pilotHang.drift + (speed - pilotHang.drift) * (1 - pilotHang.damping)) / speed
+    : 1
+  m.velocity = vec(x * keep, m.velocity.y * (1 - pilotHang.settle), z * keep)
   return pilotHang.gravity
 }
 

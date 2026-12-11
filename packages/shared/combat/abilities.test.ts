@@ -621,6 +621,29 @@ it('parries simultaneous swings and holds dash until the commitment ends', () =>
   expect(bursts[1].direction.z).toBeCloseTo(1)
 })
 
+it('buffers a dash through the short parry recovery and keeps the pressed heading', () => {
+  const { make, step, events } = stage()
+  const pilot = make('pilot', vec())
+  make('attacker', vec(0, 0, -2), Math.PI)
+  const heavy = { combat: { melee: true } }
+  step({ attacker: { combat: { melee: true, meleePressed: true } } })
+  step({ attacker: heavy }, ticks(swordTuning.heavyWindup) - 2)
+  step({ pilot: { combat: { parryPressed: true } }, attacker: heavy })
+  step()
+  expect(events().some(event => event.type === 'parry')).toBe(true)
+
+  const dash = dashState(pilot)!
+  const until = dash.commitment!.until
+  step({ pilot: { combat: { dashPressed: true }, movement: { wish: vec(1, 0, 0) } } })
+  expect(events().some(event => event.type === 'dash')).toBe(false)
+  step({}, Math.max(0, until - pilot.world.tick))
+  step()
+
+  const burst = events().find(event => event.type === 'dash')
+  expect(burst).toMatchObject({ type: 'dash' })
+  if (burst?.type === 'dash') expect(burst.direction.x).toBeCloseTo(1)
+})
+
 it('releases dash when parry movement recovery ends and blocks it when another guard starts', () => {
   for (const newGuard of [false, true]) {
     const { make, step, events } = stage()
@@ -639,13 +662,15 @@ it('releases dash when parry movement recovery ends and blocks it when another g
     step({}, Math.max(dash.commitment!.until, pilot.defense.guard.readyAt) - pilot.world.tick)
     expect(dash.commitment).toBeUndefined()
     step({ pilot: { combat: { dashPressed: true, parryPressed: newGuard } } })
-    expect(events().filter(event => event.type === 'dash')).toHaveLength(newGuard ? 0 : 1)
+    // The earlier dash press auto-fires as soon as the short parry movement recovery clears.
+    expect(events().filter(event => event.type === 'dash')).toHaveLength(newGuard ? 1 : 2)
     if (!newGuard) continue
 
     const fuel = pilot.movement.rocket.fuel
+    const dashCount = events().filter(event => event.type === 'dash').length
     step({ pilot: { combat: { dashPressed: true } } })
     expect(pilot.movement.rocket.fuel).toBe(fuel)
-    expect(events().some(event => event.type === 'dash')).toBe(false)
+    expect(events().filter(event => event.type === 'dash')).toHaveLength(dashCount)
   }
 })
 

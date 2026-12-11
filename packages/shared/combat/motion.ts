@@ -77,7 +77,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const movement = { ...input.movement, facing: facingOf(entity.look.aim.yaw), pitch: entity.look.aim.pitch }
   const strike = world.entities.get(id, sweepingStrike)
   if (sword) {
-    if (combat.parryPressed) prepareParry(entity)
+    prepareParry(entity, combat.parryPressed)
     if (!strike) prepareSword(entity, combat)
   }
   const pounce = world.entities.get(id, aimedPounce)
@@ -169,6 +169,23 @@ function prepareMovementRequests(entity: Pilot, movement: MovementInput, combat:
   const { tick } = entity.world
   if (dash.commitment && tick >= dash.commitment.until) delete dash.commitment
   if (!active) return
+  if (dash.bufferedUntil !== undefined && tick > dash.bufferedUntil) {
+    delete dash.bufferedUntil
+    delete dash.bufferedWish
+    delete dash.bufferedFacing
+    delete dash.bufferedActionId
+  }
+  if (combat.parryPressed) {
+    delete dash.bufferedUntil
+    delete dash.bufferedWish
+    delete dash.bufferedFacing
+    delete dash.bufferedActionId
+  } else if (combat.dashPressed) {
+    dash.bufferedUntil = tick + ticks(dashTuning(entity).inputBuffer)
+    dash.bufferedWish = { ...movement.wish }
+    dash.bufferedFacing = { ...movement.facing }
+    dash.bufferedActionId = combat.actionSequence ?? tick
+  }
   const m = entity.movement
   const mobile = !m.mantle
     && m.rocket.plunge <= 0 && m.rocket.recovery === 0
@@ -180,20 +197,21 @@ function prepareMovementRequests(entity: Pilot, movement: MovementInput, combat:
 
 function prepareDash(entity: Pilot, dash: DashControl, movement: MovementInput, combat: CombatInput, mobile: boolean): MovementBurst | undefined {
   const { tick } = entity.world
-  if (!mobile || !combat.dashPressed || tick < dash.readyAt) return
-  const sequence = combat.actionSequence ?? tick
+  if (!mobile || dash.bufferedUntil === undefined || tick > dash.bufferedUntil || tick < dash.readyAt) return
+  const sequence = dash.bufferedActionId ?? combat.actionSequence ?? tick
 
   const m = entity.movement
   const { yaw, pitch } = entity.look.aim
   const facing = movement.facing
   if (!Number.isFinite(movement.wish.x) || !Number.isFinite(movement.wish.z)) return
-  const wish = unit(flat(movement.wish))
+  const wish = unit(flat(dash.bufferedWish ?? movement.wish))
   const hasWish = length(wish) > 0
   const aim = directionOf(yaw, pitch)
-  const right = vec(-facing.z, 0, facing.x)
+  const bufferedFacing = dash.bufferedFacing ?? facing
+  const right = vec(-bufferedFacing.z, 0, bufferedFacing.x)
   const direction = m.grounded
-    ? unit(reject(hasWish ? wish : facing, m.surfaceNormal))
-    : hasWish ? unit(plus(scale(aim, dot(wish, facing)), scale(right, dot(wish, right)))) : aim
+    ? unit(reject(hasWish ? wish : bufferedFacing, m.surfaceNormal))
+    : hasWish ? unit(plus(scale(aim, dot(wish, bufferedFacing)), scale(right, dot(wish, right)))) : aim
   const magnitude = length(direction)
   if (!Number.isFinite(magnitude) || magnitude <= cut) return
   // Redirecting out of a launch costs more fuel than an ordinary dash. Getting up from a knockdown costs the usual.
@@ -204,11 +222,19 @@ function prepareDash(entity: Pilot, dash: DashControl, movement: MovementInput, 
   if (entity.rig.tether && !teching) {
     releaseTether(entity, true)
     dash.readyAt = tick + tuning.rearmTicks
+    delete dash.bufferedUntil
+    delete dash.bufferedWish
+    delete dash.bufferedFacing
+    delete dash.bufferedActionId
     return
   }
   const cost = tuning.fuelFraction * (recovering(entity) && !gettingUp ? pilotLaunch.dashFuelScale : 1)
     * (m.grounded ? tuning.groundFuel : 1)
   if (!spendFuel(m, entity.baseline.movement.rocket.capacity * cost)) return
+  delete dash.bufferedUntil
+  delete dash.bufferedWish
+  delete dash.bufferedFacing
+  delete dash.bufferedActionId
   dashOutOfReactions(entity)
   if (teching) releaseTether(entity, false)
 

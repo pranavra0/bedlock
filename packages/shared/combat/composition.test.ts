@@ -1,7 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { pilotAbilities } from '../../content/abilities/pilot'
-import { airCombatFuel, heavyFuelCharge, launchTuning, pilotLaunch } from '../../content/combat/pilot'
+import { airCombatFuel, heavyFuelCharge, launchTuning, pilotHang, pilotLaunch } from '../../content/combat/pilot'
 import { swordDeflection } from '../../content/combat/pilot'
 import { launcherFlight, swordMomentum, swordTuning, swordVolume } from '../../content/weapons/pilot'
 import { length, plus, unit, vec, type Vec3 } from '../movement/math'
@@ -83,7 +83,13 @@ it.each([false, true])('uses one sword sample across prop and pilot contacts (he
   expect(propVitals.value).toBe(100 - damage)
   expect(victim.vitals.value).toBe(victim.vitals.max - damage)
   const response = Math.min(launchTuning.maximumImpulse, push * (1 + 0.6 * damage / victim.vitals.max) / victim.movement.tuning.mass)
-  expect(length(victim.movement.velocity)).toBeCloseTo(response)
+  if (heavy) expect(length(victim.movement.velocity)).toBeCloseTo(response)
+  else {
+    const liftShare = 0.17 / Math.sqrt(1 + 0.17 ** 2)
+    expect(Math.hypot(victim.movement.velocity.x, victim.movement.velocity.z))
+      .toBeCloseTo(response * Math.sqrt(1 - liftShare ** 2))
+    expect(victim.movement.velocity.y).toBeCloseTo(pilotHang.lift)
+  }
   expect(victim.defense.recovery.until > world.tick).toBe(heavy)
 })
 

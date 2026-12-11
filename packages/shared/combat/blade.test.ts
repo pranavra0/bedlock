@@ -89,6 +89,37 @@ it('clips the lunge against low cover between the pilots', () => {
   expect(target.vitals.value).toBe(100)
 })
 
+it('plants the attacker on a confirmed heavy hit and holds that line through the slash', () => {
+  const { make, step } = stage()
+  const attacker = make('attacker', vec(0, 30, 0))
+  const target = make('target', vec(0, 30, -3.8), Math.PI)
+  const hold = { combat: { melee: true } }
+  step({ attacker: { combat: { melee: true, meleePressed: true } } })
+  step({ attacker: hold }, ticks(swordTuning.heavyWindup) - 1)
+  attacker.movement.velocity = vec(0, 0, -10)
+  step()
+
+  expect(target.vitals.value).toBe(100 - swordTuning.heavyDamage)
+  expect(attacker.movement.velocity.z).toBe(0)
+  expect(attacker.swordControl.swordSwing?.stopped).toBe(true)
+  const planted = attacker.movement.position.z
+  step({}, 5)
+  expect(attacker.movement.position.z).toBeCloseTo(planted)
+})
+
+it('buffers a parry for a press made just before its cooldown clears', () => {
+  const { make, step, events } = stage()
+  const pilot = make('pilot', vec())
+  pilot.defense.guard.readyAt = pilot.world.tick + ticks(0.04)
+
+  step({ pilot: { combat: { parryPressed: true } } })
+  expect(events().some(event => event.type === 'telegraph' && event.attack === 'guard')).toBe(false)
+  step({}, ticks(0.04))
+
+  expect(events()).toContainEqual(expect.objectContaining({ type: 'telegraph', source: 'pilot', attack: 'guard' }))
+  expect(pilot.defense.guard.until).toBeGreaterThan(pilot.world.tick)
+})
+
 it('locks blade and dash after a whiffed lunge and lets a dash cancel the lunge without the lock', () => {
   for (const cancel of [false, true]) {
     const { make, step } = stage()

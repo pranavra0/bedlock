@@ -2,6 +2,7 @@ import { clamp, ticks, type Vitals } from './rules'
 import { pilotLaunchHealthBonus } from '../../content/combat/pilot'
 import type { Pilot } from './combatant'
 import { dashControl } from './components'
+import type { Vec3 } from '../movement/math'
 
 export interface RecoveryState {
   until: number
@@ -16,6 +17,7 @@ export interface GuardState {
   readyAt: number
   attackAt: number
   successTick: number
+  bufferedUntil?: number
   /** The window returned a shot. It stays up, and closing it does not leave the pilot open. */
   caught?: boolean
 }
@@ -28,6 +30,10 @@ export interface MovementCommitment {
 
 export interface DashControl {
   readyAt: number
+  bufferedUntil?: number
+  bufferedWish?: Vec3
+  bufferedFacing?: Vec3
+  bufferedActionId?: number
   commitment?: MovementCommitment
 }
 

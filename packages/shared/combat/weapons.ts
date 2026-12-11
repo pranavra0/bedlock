@@ -69,12 +69,18 @@ export function weaponSpread(entity: Pilot) {
   return base + entity.look.recoil * 0.12
 }
 
-export function prepareParry(entity: Pilot) {
+export function prepareParry(entity: Pilot, pressed = false) {
   const now = entity.world.tick
+  if (pressed) entity.defense.guard.bufferedUntil = now + ticks(parryTuning.buffer)
+  if (entity.defense.guard.bufferedUntil === undefined) return false
+  if (now > entity.defense.guard.bufferedUntil) {
+    delete entity.defense.guard.bufferedUntil
+    return false
+  }
   // A heavy that shows its preparation can only be cancelled by a dash feint, never by a free parry.
   if (now < Math.max(entity.defense.guard.readyAt, entity.defense.attackLockUntil) || knockedDown(entity) || showingHeavyWindup(entity)
     || entity.swordControl.swordSwing
-    || entity.movement.rocket.plunge > 0) return
+    || entity.movement.rocket.plunge > 0) return false
   entity.swordControl.meleeSince = entity.swordControl.meleeBufferedUntil = entity.weaponControl.fireBufferedUntil = 0
   const until = now + ticks(parryTuning.active)
   entity.defense.guard = { until, readyAt: now + ticks(parryTuning.cooldown), attackAt: until, successTick: -1 }
@@ -82,6 +88,7 @@ export function prepareParry(entity: Pilot) {
   entity.swordControl.meleeAt = Math.max(entity.swordControl.meleeAt, until + ticks(parryTuning.open))
   startMovementCommitment(entity, 'parry', until)
   emitCombat(entity, { type: 'telegraph', from: chestPoint(entity.movement), source: entity.id, attack: 'guard' })
+  return true
 }
 
 export function canParry(entity: Pilot) {
@@ -258,6 +265,7 @@ function leadPoint(entity: Pilot, id: string, point: Vec3, seconds: number) {
  * guidance, then holds its committed line and stops short of the target. Swings step forward a little.
  */
 export function swordLunge(entity: Pilot, swing: SwordSwing) {
+  if (swing.stopped) return
   const motor = entity.movement
   const now = entity.world.tick
   const elapsed = now - swing.start
@@ -495,11 +503,18 @@ export function resolveMelee({ entity, swing, origin, contacts, physical, direct
     const airborne = target.kind === 'pilot' && target.role === 'pilot' && !target.movement.grounded
     // A light on a parried or open pilot lands as a launch. A heavy aimed down at an airborne pilot spikes.
     const punish = !swing.heavy && target.kind === 'pilot' && punishes(entity, target)
+    const hangingHit = !swing.heavy && airborne && !punish
     const spiking = Boolean(swing.heavy && airborne && swing.launch && swing.launch.y < -Math.sin(pilotSpike.pitch))
     const damage = applyDamage(entity.world, { source: entity.id, target: target.id, point,
       amount: swing.heavy ? swordTuning.heavyDamage : swordTuning.damage,
       delivery: 'melee', heavy: swing.heavy, direction })
-    if (damage && target.kind === 'pilot' && target.role === 'pilot') rewardAirCombat(entity)
+    if (damage && swing.heavy && !swing.stopped) {
+      // The confirmed contact spends the heavy's forward carry. Its hit was collected before this phase,
+      // so simultaneous contacts still resolve against the same movement snapshot.
+      swing.stopped = true
+      entity.movement.velocity = vec()
+    }
+    if (damage && target.kind === 'pilot' && target.role === 'pilot' && !hangingHit) rewardAirCombat(entity)
     if (target.kind === 'pilot' && target.id === entity.defense.punish?.target) delete entity.defense.punish
     if (swing.heavy) {
       // A connected heavy recovers quickly into the follow-up.
