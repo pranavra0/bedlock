@@ -11,7 +11,7 @@ import { delivery, getOperator, pickup, supply, type Match } from './world'
 
 /** A fresh Prism enters from the sky once the last one has been gone long enough. */
 export function advancePrism(match: Match, tick: number) {
-  if (match.status !== 'live' && match.status !== 'boss') return
+  if (match.status !== 'live') return
   if (match.entities.query(prize).length || tick < match.prismAt) return
   const id = 'prism-' + ++match.nextId
   const seed = match.seed ^ Math.imul(match.nextId, 0x27d4eb2d)

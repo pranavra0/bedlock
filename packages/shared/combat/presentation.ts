@@ -1,9 +1,7 @@
-import { actionState, pounceRecharge } from './operator-actions'
-import { pounceTarget } from './action-motion'
 import { landingOf } from './effects'
 import type { EntitySnapshot } from './entity-snapshot'
 import { swordTuning, type PilotWeapon } from '../../content/weapons/pilot'
-import { dot, flat, length, minus, scale, unit, vec, type Vec3 } from '../movement/math'
+import { dot, flat, length, scale, unit, vec, type Vec3 } from '../movement/math'
 import { probeWall } from '../movement/locomotion'
 import type { BouncePad, LandingPreview, GravityField } from './abilities'
 import type { AimInput } from './aim'
@@ -38,7 +36,6 @@ export interface PilotViewState {
   health: number
   maxHealth: number
   revision: number
-  role: 'pilot' | 'mech'
   weapon: PilotWeapon
   rockets: readonly ProjectileFlight[]
   abilities?: readonly Omit<AbilityProjectile, 'struck'>[]
@@ -54,30 +51,9 @@ export interface PilotViewState {
   drone?: DroneView
   landing?: LandingPreview
   warps?: number
-  standingHeight?: number
   /** The flight rig, for its silhouette, and the Tether line's far end while one is out. */
   rig?: Rig
   tether?: Vec3
-  /** Held at a Titan's hands, or flying after a throw. */
-  carried?: boolean
-  thrown?: boolean
-  titan?: {
-    /** Ticks until Smash is ready. */
-    strike: number
-    pounce: { charges: number; max: number; recharge: number; rechargeTicks: number
-      /** While RMB is held: where the leap would land, and how far the hold has charged (0 to 1). */
-      aim?: Vec3; hold?: number }
-    /** The pilot being held and the ticks before it is thrown on its own. */
-    grip?: { target: string; remaining: number }
-    /** The Roar meter, 0 to 100, and the ticks of surge left. */
-    energy: number
-    roar: number
-    roarWindup: boolean
-    /** Growth through the transformation, from 0 to 1. */
-    growth?: number
-    phase?: 'strike' | 'strikeWindup' | 'aim' | 'pounce' | 'roar' | 'recovery'
-    direction?: Vec3
-  }
 }
 
 /** What remote peers need to render a gunbot. */
@@ -105,61 +81,31 @@ function wallView({ movement: m }: Pilot): Pick<PilotViewState, 'wall' | 'wallKi
 
 export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'abilities' | 'pads' | 'fields'> {
   const { tick } = arena.world
-  const actions = actionState(arena)
-  const strike = actions?.strike
-  const slash = strike?.swing
-  const pounce = actions?.pounce
-  const energy = actions?.energy
-  const growth = actions?.growth
-  const roarWindup = energy?.roarAt !== undefined && tick < energy.roarAt
-  const titan: PilotViewState['titan'] = arena.role === 'mech' && actions ? {
-    strike: Math.max(0, (strike?.readyAt ?? 0) - tick, arena.defense.attackLockUntil - tick),
-    pounce: { charges: pounce?.charges ?? 0, max: pounce?.profile.charges ?? 0,
-      recharge: pounce ? pounceRecharge(pounce, tick) : 0, rechargeTicks: pounce ? ticks(pounce.profile.recharge) : 1,
-      ...(pounce?.holdSince !== undefined && {
-        aim: pounceTarget(arena, tick - pounce.holdSince, pounce.profile),
-        hold: Math.min(1, (tick - pounce.holdSince) / ticks(pounce.profile.fullHold)),
-      }) },
-    ...(actions.grip && { grip: { target: actions.grip.target, remaining: Math.max(0, actions.grip.until - tick) } }),
-    energy: energy?.value ?? 0,
-    roar: energy && !roarWindup ? Math.max(0, energy.until - tick) : 0,
-    roarWindup,
-    ...(growth && tick < growth.until && { growth: Math.min(1, (tick - growth.start) / Math.max(1, growth.until - growth.start)) }),
-    phase: roarWindup ? 'roar' : slash ? tick < slash.start ? 'strikeWindup' : 'strike'
-      : pounce?.flight ? 'pounce' : pounce?.holdSince !== undefined ? 'aim'
-        : arena.defense.attackLockUntil > tick ? 'recovery' : undefined,
-    direction: slash?.direction ?? (pounce?.flight && unit(minus(pounce.flight.target, arena.movement.position))),
-  } : undefined
   const swing = arena.swordControl.swordSwing
   const { fuelCharge, airCharge } = arena.swordControl
-  const meleeWindup = slash && strike && tick < slash.start
-    ? { from: slash.start - ticks(strike.profile.windup), heavy: true }
-    : isDead(arena.vitals) || arena.role !== 'pilot' ? undefined
+  const meleeWindup = isDead(arena.vitals) ? undefined
     : chargingMelee(arena) ? { from: arena.swordControl.meleeSince, heavy: true, ...(fuelCharge && { fuelCharge }), ...(airCharge && { airCharge: airCharge.focus }) }
       : swing && !swing.lunge && arena.world.tick < swing.start ? { from: swing.start - ticks(swordTuning.lightWindup), heavy: false }
         : undefined
-  const lunge = swing?.lunge && tick < swing.start && arena.role === 'pilot'
+  const lunge = swing?.lunge && tick < swing.start
     ? { direction: swing.lunge.direction, igniting: tick < swing.lunge.travelFrom } : undefined
   return {
-    ...(arena.role === 'mech' && { standingHeight: arena.movement.tuning.standingHeight, titan }),
     id: arena.id, position: arena.movement.position, velocity: arena.movement.velocity,
     height: arena.movement.height, grounded: arena.movement.grounded,
     // A rail rider takes the slide pose.
     ...((arena.movement.sliding || arena.movement.traversal.ride) && { sliding: true }),
     ...wallView(arena),
     aim: arena.look.aim, meleeWindup, ...(lunge && { lunge }),
-    ...(arena.role === 'pilot' && arena.rig.id && { rig: arena.rig.id }),
+    ...(arena.rig.id && { rig: arena.rig.id }),
     ...(arena.rig.tether && { tether: arena.rig.tether.anchor }),
     boost: arena.movement.rocket.direction, plunging: arena.movement.rocket.plunge > 0,
     health: arena.vitals.value, maxHealth: arena.vitals.max, revision: arena.life.revision,
-    weapon: activeWeapon(arena), role: arena.role,
+    weapon: activeWeapon(arena),
     ...(droneView(arena) && { drone: droneView(arena) }),
     ...(staggered(arena) && { staggered: true }),
-    ...(arena.role === 'pilot' && hanging(arena) && { hanging: true }),
-    ...(arena.role === 'pilot' && knockedDown(arena) && { knockedDown: true }),
-    ...(arena.role === 'pilot' && exposed(arena) && { exposed: true }),
-    ...(actions?.held && { carried: true }),
-    ...(actions?.thrown && { thrown: true }),
+    ...(hanging(arena) && { hanging: true }),
+    ...(knockedDown(arena) && { knockedDown: true }),
+    ...(exposed(arena) && { exposed: true }),
     guarding: guarding(arena), recovering: recovering(arena),
     landing: landingOf(arena), warps: arena.abilities.warps,
   }
@@ -167,7 +113,7 @@ export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'a
 
 function droneView(arena: Pilot): DroneView | undefined {
   const state = droneOf(arena)
-  if (!state || arena.role !== 'pilot') return
+  if (!state) return
   return { phase: state.phase, ...(state.ability && { ability: state.ability }), position: state.pose.position,
     facing: state.facing, health: state.vitals.value,
     ...(state.phase === 'deployed' && state.ability === 'goose' && { speed: length(state.motion.velocity) }) }

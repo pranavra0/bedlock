@@ -177,13 +177,6 @@
             <button id="practice-meteor" type="button" class="subtle">Meteor shower · start scramble now</button>
             <button id="reset-range" type="button" class="subtle">Reset practice</button>
           </fieldset>
-          <fieldset id="experimental-settings">
-            <legend>Experimental</legend>
-            <label id="practice-side-label">Titan battle side
-              <select id="practice-side"><option value="pilot">Assault pilots</option><option value="mech">Control Titan · 1 pilot</option><option value="squad">Control Titan · 4 pilots</option></select>
-            </label>
-            <button id="practice-battle" type="button" class="command" disabled>Titan battle</button>
-          </fieldset>
           <fieldset>
             <legend>Debug</legend>
             <label class="check"><input id="solo-debug" type="checkbox" /> Bot debug <kbd>F2</kbd></label>
@@ -203,23 +196,13 @@
 
       <section id="pilot-round" aria-label="Round status" hidden>
         <time id="pilot-time"></time><span id="pilot-rank"></span><span id="pilot-phase"></span><span id="pilot-event"></span>
-      </section>
-      <section id="boss-hud" class="panel boss-hud" aria-label="Titan battle status" hidden>
-        <strong id="boss-label">Titan</strong><span id="boss-time"></span>
-        <div class="boss-track"><i id="boss-health-fill"></i></div><span id="boss-health-number"></span>
-        <span id="boss-role"></span><span id="boss-survivors"></span>
-      </section>
-      <section id="selection" class="panel" aria-live="polite" hidden>
-        <strong id="selection-name"></strong>
-      </section>
-      <section id="respawn" tabindex="-1" class="panel respawn" aria-label="Death status" hidden>
-        <header><strong id="death-title">Respawn</strong><p id="respawn-time"></p></header>
+        <span id="final-reveal" aria-live="polite"></span><span id="final-rules"></span>
       </section>
       <section id="scoreboard" class="panel scoreboard" aria-labelledby="scoreboard-title" hidden>
         <h2 id="scoreboard-title">Practice results</h2>
         <dl id="range-score"><div><dt>Targets down</dt><dd id="stats-kills">0</dd></div><div><dt>Deaths</dt><dd id="stats-deaths">0</dd></div></dl>
         <table id="match-score" hidden>
-          <thead><tr><th scope="col">Pilot</th><th scope="col">Patches</th><th scope="col">Streak</th><th scope="col">Kills</th><th scope="col">Deaths</th><th scope="col" hidden>Boss damage</th></tr></thead>
+          <thead><tr><th scope="col">Pilot</th><th scope="col">Patches</th><th scope="col">Streak</th><th scope="col">Kills</th><th scope="col">Deaths</th><th scope="col" hidden>Final score</th></tr></thead>
           <tbody></tbody>
         </table>
       </section>
@@ -237,12 +220,6 @@
             <meter id="fuel-fill" aria-label="Fuel" max="100" low="10" optimum="100" value="100"></meter>
           </div>
           <section id="aim-hud" aria-label="Combat status" hidden>
-            <div id="titan-combat-hud" hidden>
-              <div id="titan-smash"><kbd>LMB</kbd><span class="hud-label">Smash</span><strong></strong></div>
-              <div id="titan-pounce"><kbd>RMB</kbd><span class="hud-label">Pounce</span><span class="titan-pips"><i></i><i></i></span><strong></strong></div>
-              <div id="titan-grip"><kbd>LMB</kbd><span class="hud-label">Throw</span><strong></strong></div>
-              <div id="titan-roar"><kbd>R</kbd><span class="hud-label">Roar</span><strong></strong><meter max="100" value="0" aria-label="Roar meter"></meter></div>
-            </div>
             <div id="pilot-combat-hud">
               <div class="ammo-rail" aria-label="Ammunition">
                 <strong id="ammo" class="hud-number"></strong><span id="ammo-capacity"></span>
@@ -270,7 +247,7 @@
               <li id="drone-card"><kbd>E</kbd><strong id="drone-ability"></strong><b id="drone-action" hidden></b></li>
               <li id="rig-card" hidden><kbd>Rig</kbd><strong id="rig-name"></strong><b id="rig-state" hidden></b></li>
               <li id="patch-card" hidden><kbd>Patches</kbd><strong id="patch-list"></strong></li>
-              <li id="barrage-card" hidden><kbd>T</kbd><strong>Orbital</strong><span class="titan-pips"><i></i><i></i><i></i></span></li>
+              <li id="barrage-card" hidden><kbd>T</kbd><strong>Orbital</strong><span class="charge-pips"><i></i><i></i><i></i></span></li>
             </ol>
           </div>
         </section>

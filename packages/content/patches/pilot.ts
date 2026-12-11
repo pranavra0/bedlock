@@ -4,7 +4,7 @@ import type { Rig } from '../rigs/pilot'
  * Patches: stackable flight stats found in supply drops and knocked out of pilots in fights (docs/city-trial-spec.md, C3).
  * Each one is felt, and they pull against each other: Weight hits harder and shrugs off launches, but flies
  * worse. The rig decides what Lift, Thrust and Turn do and how many of each kind count. The pilot with the most
- * patches in total becomes the Titan.
+ * patches in total ranks the scramble.
  *
  * - Lift, Thrust and Turn read through the rig (`movementPatches`): how much of its trick, how hard it pushes, how
  *   well it steers. With no rig they are a bigger tank, acceleration and top speed, and air turning.

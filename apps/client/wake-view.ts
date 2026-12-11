@@ -55,9 +55,8 @@ export class WakeView {
         path = { head: 0, count: 0, revision, warps, samples: Array.from({ length: capacity }, () => new Vector3()) }
         this.paths.set(id, path)
       }
-      const charge = actor.titan?.phase === 'pounce'
       // A slide throws a ribbon just like flight, hugging the ground.
-      const grounded = actor.grounded && !charge && !actor.sliding
+      const grounded = actor.grounded && !actor.sliding
       if (path.revision !== revision || path.warps !== warps || actor.health <= 0 || grounded) {
         path.count = 0
         path.revision = revision
@@ -68,7 +67,7 @@ export class WakeView {
         path.count = 0
         continue
       }
-      this.point.copy(actor.position).addScaledVector(this.offset.copy(actor.velocity).normalize(), actor.role === 'mech' ? -1.2 : -0.48)
+      this.point.copy(actor.position).addScaledVector(this.offset.copy(actor.velocity).normalize(), -0.48)
       this.point.y += actor.sliding ? 0.18 : actor.height * 0.35
       const previous = path.samples[path.head]
       if (!path.count || previous.distanceToSquared(this.point) > spacing * spacing) {
@@ -77,7 +76,7 @@ export class WakeView {
         path.samples[path.head].copy(this.point)
         path.count = Math.min(capacity, path.count + 1)
       }
-      const tint = charge || actor.titan?.roar ? colors[0] : id === own ? white : colors[index % colors.length]
+      const tint = id === own ? white : colors[index % colors.length]
       const count = Math.min(path.count, this.tier === 'low' ? 14 : capacity)
       if (count < 2) continue
       // One strip per pilot: two vertices per sample, widened across the view so it always reads as a flat painted band.
@@ -91,7 +90,7 @@ export class WakeView {
         if (this.side.lengthSq() < 1e-6) this.side.set(0, 1, 0)
         this.side.normalize()
         const life = 1 - segment / (count - 1)
-        const width = ribbonWidth * (actor.role === 'mech' ? 2.4 : 1) * Math.pow(life, 0.8)
+        const width = ribbonWidth * Math.pow(life, 0.8)
         // Hot white core at the pilot cooling into the pilot's colour; the quad fades to nothing at the tail.
         const heat = life * life
         const r = tint.r + (1 - tint.r) * heat * 0.7

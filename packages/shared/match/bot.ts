@@ -1,3 +1,4 @@
+import type { FinalVenue } from '../../content/match/finals'
 import { parryTuning } from '../../content/combat/pilot'
 import { patchCap, patchIds } from '../../content/patches/pilot'
 import { warnedSpan } from '../combat/fracture'
@@ -26,7 +27,7 @@ import { clearWalk, findRoute, holedRoutes, type RouteStep } from './navigation'
 import { barrage } from '../combat/orbital'
 import { orbitalBarrage } from '../../content/match/prism'
 
-import { botProfiles as profiles } from '../../content/match/bots'
+import { botNavigation, botProfiles as profiles } from '../../content/match/bots'
 
 /** Fighting tendencies. `ideal` is the preferred range, `melee` scales how often the bot reaches for the blade. */
 const styles = {
@@ -66,6 +67,8 @@ export interface BotBrain {
   plannedAt: number
   revision: number
   lastPosition?: Vec3
+  stalledAt?: number
+  readonly blockedGoals: Map<number | string | Vec3, number>
   recoveries: number
   heavyUntil: number
   parryAt: number
@@ -90,7 +93,7 @@ export function createBot(seat: number, seed: number, difficulty: BotDifficulty,
   const random = seededRandom(seed ^ Math.imul(seat + 1, 0x4e5b361d))
   const style: BotStyle = meleeStyle === 'off' ? 'skirmisher' : styleOrder[seat % styleOrder.length]
   return {
-    seat, random, skill: profiles[difficulty], meleeStyle, style, contacts: new Map(),
+    seat, random, skill: profiles[difficulty], meleeStyle, style, contacts: new Map(), blockedGoals: new Map(),
     route: [], side: 1, aimError: 0, pitchError: 0, boostUntil: 0,
     plannedAt: 0, revision: -1, recoveries: 0, heavyUntil: 0, parryAt: 0, deployedAt: 0, strikeReadyAt: 0, intent: 'Patrol',
   }
@@ -98,6 +101,7 @@ export function createBot(seat: number, seed: number, difficulty: BotDifficulty,
 
 /** What a bot knows about its own progression when choosing loot. */
 export interface BotSense {
+  venue?: FinalVenue
   armor?: Armor
   /** The Prism in the air, which every bot wants to break. */
   prism?: { position: Vec3; velocity: Vec3 }
@@ -115,6 +119,8 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     bot.plannedAt = bot.boostUntil = 0
     bot.boostHeld = false
     bot.lastPosition = undefined
+    bot.stalledAt = undefined
+    bot.blockedGoals.clear()
     bot.heavyUntil = bot.parryAt = 0
     bot.seenWindup = bot.aim = bot.reflex = undefined
     bot.revision = arena.life.revision
@@ -126,6 +132,8 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     bot.goal = bot.patrol = undefined
     bot.route = []
     bot.plannedAt = 0
+    bot.stalledAt = undefined
+    bot.blockedGoals.clear()
   }
   if (tick >= bot.plannedAt && !isDead(arena.vitals)) {
     bot.plannedAt = tick + 9
@@ -151,6 +159,9 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     if (!hasClearPath(arena.world.terrain, origin, plus(origin, scale(wish, 2.2)))) wish = scale(side, -1)
   }
   if (!map.contains(plus(at, scale(wish, 4)))) wish = unit(scale(flat(at), -1))
+  if (sense.venue && length(flat(minus(plus(at, scale(wish, 5)), sense.venue.center))) > sense.venue.radius - 2) {
+    wish = unit(flat(minus(sense.venue.center, at)))
+  }
   const pathBoost = step?.move === 'launch' || (step?.move === 'ramp' && step.position.y > at.y + 0.4)
   // A clear sightline across Paradiso's ravines is not a walkable fighting lane.
   if (canFight && m.grounded && !pathBoost && length(wish)
@@ -413,9 +424,12 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
   if (contact && grounded && tick >= bot.boostUntil && bot.random() < bot.skill.dodge * 0.16) {
     bot.boostUntil = tick + 14
   }
-  if (!bot.patrol || range(at, bot.patrol) < 2.5) {
-    const { patrol } = arenaMap(arena.world)
-    bot.patrol = patrol[Math.floor(bot.random() * patrol.length)]
+  for (const [key, until] of bot.blockedGoals) if (tick >= until) bot.blockedGoals.delete(key)
+  if (!bot.patrol || range(at, bot.patrol) < 2.5 || bot.blockedGoals.has(bot.patrol)) {
+    const patrol = sense.venue ? sense.venue.seats.map(seat => seat.spawn) : arenaMap(arena.world).patrol
+    const available = bot.blockedGoals.size ? patrol.filter(point => !bot.blockedGoals.has(point)) : patrol
+    const choices = available.length ? available : patrol
+    bot.patrol = choices[Math.floor(bot.random() * choices.length)]
   }
   const goals: { point: Vec3; score: number; intent: string; id?: number | string; supply?: SupplyState }[] = [
     { point: bot.patrol, score: 7, intent: 'Patrol' },
@@ -445,14 +459,32 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
     const dist = range(at, position)
     if (dist < 110) goals.push({ point: vec(position.x, at.y, position.z), score: 52 - dist * 0.35, intent: 'Prism', id: 'prism' })
   }
+  const goalKey = (goal: typeof goals[number]) => goal.id ?? goal.point
   const utility = (goal: typeof goals[number]) => goal.score
     + (goal.id !== undefined && goal.id === bot.objective ? 7 : 0)
-  const goalChoice = goals.reduce((best, next) => utility(next) > utility(best) ? next : best)
+  const bestGoal = () => goals.filter(goal => !bot.blockedGoals.has(goalKey(goal)))
+    .reduce<typeof goals[number] | undefined>((best, next) => !best || utility(next) > utility(best) ? next : best, undefined)
+  let goalChoice = bestGoal() ?? goals[0]
+  const stuck = bot.lastPosition && range(at, bot.lastPosition) < 0.32 && range(at, goalChoice.point) > 4 && grounded
+  const sameGoal = bot.objective === goalChoice.id && bot.goal && range(bot.goal, goalChoice.point) <= 3
+  // A failed boost can briefly leave the ground before settling back at the same obstacle.
+  if (!sameGoal || grounded && !stuck) bot.stalledAt = undefined
+  if (stuck) {
+    bot.stalledAt ??= tick
+    if (tick - bot.stalledAt >= ticks(botNavigation.stallTime)) {
+      bot.blockedGoals.set(goalKey(goalChoice), tick + ticks(botNavigation.retryDelay))
+      const alternative = bestGoal()
+      if (alternative) {
+        goalChoice = alternative
+        bot.route = []
+      }
+      bot.stalledAt = undefined
+    }
+  }
   bot.intent = goalChoice.intent
   bot.supply = goalChoice.supply
   bot.objective = goalChoice.id
   const goal = goalChoice.point
-  const stuck = bot.lastPosition && range(at, bot.lastPosition) < 0.32 && range(at, goal) > 4 && grounded
   if (stuck) {
     bot.recoveries++
     bot.side *= -1

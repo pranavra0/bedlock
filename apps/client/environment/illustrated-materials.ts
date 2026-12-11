@@ -9,7 +9,7 @@ export const illustratedKind = {
   lake: 23,
 } as const
 
-const { concrete, enamel, glass, metal, stone, water, sandstone } = illustratedKind
+const { concrete, enamel, glass, stone, sandstone } = illustratedKind
 
 export const illustratedMaterialsGLSL = /* glsl */ `
   vec3 illustratedSolid(int kind, vec3 paint, vec3 world, vec3 normal, vec3 eye, float height, float rimScale, float distanceToEye) {

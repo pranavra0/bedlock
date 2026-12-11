@@ -150,8 +150,6 @@ export class Input {
   sampleCombat(): CombatInput {
     const input = {
       fireHeld: this.fireHeld,
-      pounceHeld: this.aiming,
-      roarPressed: this.edges.has(reloadCode),
       reload: this.edges.has(reloadCode),
       cycleWeapon: this.edges.has(cycleCode) || this.edges.has('Wheel'),
       dropWeapon: this.edges.has(dropCode),

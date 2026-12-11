@@ -193,7 +193,7 @@ function spendCharge(entity: Pilot) {
  */
 export function commandDrone(entity: Pilot, pressed: boolean | undefined) {
   const state = droneOf(entity)
-  if (!pressed || !state || entity.role !== 'pilot' || isDead(entity.vitals)) return
+  if (!pressed || !state || isDead(entity.vitals)) return
   const { tick } = entity.world
   if (state.phase === 'deployed') {
     const definition = state.ability && pilotAbilities[state.ability]
@@ -282,7 +282,7 @@ export function advanceDrones(world: CombatWorld, turns: readonly CombatTurn[]) 
 function advanceDrone(entity: Pilot, state: DroneState, forwardHeld: boolean) {
   const { world } = entity
   const { tick } = world
-  if (isDead(entity.vitals) || entity.role !== 'pilot') {
+  if (isDead(entity.vitals)) {
     if (state.phase !== 'docked' && state.phase !== 'rebooting') resetDrone(entity)
     state.pose.position = dockedMuzzle(entity)
     return

@@ -5,16 +5,14 @@ import { createMotor, resetMovement, setMovementProfile, type MovementMotor } fr
 import { createAimRig, resetAim, type AimInput, type AimState, facingOf, validateAim } from './aim'
 import { createVitals, resetVitals, seconds, ticks, type Vitals } from './rules'
 import { pilotMovement } from '../movement/pilot'
-import { mechMovement } from '../movement/mech'
 import { type Vec3, vec } from '../movement/math'
 import type { CombatWorld } from './world'
-import { dashControl, destroyOwned, loadout, operatorMotor, practiceMotor, swordControl, weaponControl } from './components'
+import { dashControl, destroyOwned, operatorMotor, practiceMotor } from './components'
 import { clearSpatial } from './spatial'
 import { clearEffects } from './effects'
 import { freshArsenal, type Arsenal } from './pilot'
 import { type GuardState, type RecoveryState, dashState, freshGuard, freshRecovery } from './recovery'
 import { type AbilityState, freshAbilities } from './abilities'
-import { installTitanActions, restoreActions } from './operator-actions'
 import { cancelStrike } from './practice-targets'
 import { resetDrone } from './drone'
 import { freshRig, type RigState } from './rig'
@@ -128,7 +126,6 @@ export interface Pilot {
   readonly rig: RigState
   /** Stackable stat patches. See `patches.ts`. */
   readonly patches: PatchCounts
-  role: 'pilot' | 'mech'
 }
 
 export const freshDefense = (): Defense => ({ guard: freshGuard(), recovery: freshRecovery(), attackLockUntil: 0,
@@ -143,7 +140,7 @@ export function createPilot(world: CombatWorld, position: Vec3, options: PilotOp
   return {
     kind: 'pilot', id, world, movement, spawn: { position, yaw, pitch },
     vitals: createVitals(baseline.health), baseline,
-    weaponSeed: seed, role: 'pilot',
+    weaponSeed: seed,
     abilities: freshAbilities(),
     rig: freshRig(),
     patches: noPatches(),
@@ -163,7 +160,6 @@ export function respawnRemaining(entity: Pilot) { return seconds(entity.vitals.r
 export function clearAbilityEffects(entity: Pilot) {
   clearSpatial(entity.world, entity.id)
   clearEffects(entity)
-  restoreActions(entity)
   resetDrone(entity)
   entity.abilities.rejection = undefined
   cancelPlunge(entity.movement)
@@ -185,36 +181,8 @@ function resetActionTimers(entity: Pilot) {
   entity.look.recoil = entity.look.stride = entity.weaponControl.fireAt = entity.swordControl.meleeAt = entity.life.impactAt = 0
 }
 
-export function setRole(entity: Pilot, role: 'pilot' | 'mech') {
-  if (entity.role === role) return
-  entity.role = role
-  const { entities } = entity.world
-  const { id } = entity
-  if (role === 'mech') {
-    entity.look.aim.ads = false
-    entities.set(id, dashControl, { readyAt: 0 })
-    entities.remove(id, loadout)
-    entities.remove(id, swordControl)
-    entities.remove(id, weaponControl)
-    clearBufferedInput(entity)
-    entity.defense.recovery = freshRecovery()
-    installTitanActions(entity)
-  } else {
-    clearAbilityEffects(entity)
-    entities.set(id, loadout, entity.abilities)
-    entities.set(id, dashControl, { readyAt: 0 })
-    entities.set(id, swordControl, entity.swordControl)
-    entities.set(id, weaponControl, entity.weaponControl)
-  }
-  applyRoleProfile(entity)
-}
-
-/** Restores the role's movement profile (a pilot's follows its rig and patches) and, for pilots, the health ceiling. */
+/** Restores the movement profile from the rig and patches, and applies the health ceiling. */
 export function applyRoleProfile(entity: Pilot) {
-  if (entity.role === 'mech') {
-    setMovementProfile(entity.movement, mechMovement)
-    return
-  }
   setMovementProfile(entity.movement, patchedMovement(entity.baseline.movement, entity.rig.id, effectivePatches(entity)))
   entity.vitals.max = entity.baseline.health
   entity.vitals.value = Math.min(entity.vitals.max, entity.vitals.value)
@@ -222,7 +190,6 @@ export function applyRoleProfile(entity: Pilot) {
 
 export function setAim(entity: Pilot, aim: AimInput) {
   entity.look.aim = validateAim(aim)
-  if (entity.role === 'mech') entity.look.aim.ads = false
   resetAim(entity.look.aimRig, entity.look.aim.shoulder)
 }
 
@@ -270,7 +237,6 @@ export function respawn(entity: Pilot) {
   resetActionTimers(entity)
   clearBufferedInput(entity)
   clearAbilityEffects(entity)
-  if (entity.role === 'mech') installTitanActions(entity)
   for (const target of entity.world.entities.values(practiceMotor)) cancelStrike(target)
   emitCombat(entity, { type: 'respawn', point: entity.movement.position })
 }

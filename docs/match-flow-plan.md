@@ -229,8 +229,8 @@ Bots aren't players. The harness catches numbers that are badly off, and the use
 
 | | Work | Done when |
 |---|---|---|
-| **F0** | Balance harness, run against the current game as a baseline (Titan and all). | A report exists showing how much the scramble snowballs today. |
-| **F1** | Titan removed. Final pipeline: reveal at T−60, venue staging, ranking, results. **Colosseum Rumble** as the only final. 300 s scramble. | A match runs end to end without the Titan; tests, build and parity pass. |
+| **F0** | Balance harness, run against the current game as a baseline (Titan and all). | [Paradiso baseline](balance/f0-paradiso.md) |
+| **F1** | Titan removed. Final pipeline: reveal at T−60, venue staging, ranking, results. **Colosseum Rumble** as the only final. 300 s scramble. | Done: [Rumble report](balance/f1-rumble.md). Tests, build and parity pass. |
 | **F2** | Patch numbers (3a), density and the All patch (3b), pickup HUD and build panel (3d). | The harness shows the 25–35 target. Playtest: "I feel my patches." |
 | **F2g** | Guns: weapon forms (4a), guns in the air fight (4b), recoil movement (4c), weapon weight (4d), loot (4e), spills (4f). Pistol, shotgun and sniper forms first. | The harness shows gun builds winning about as often as blade builds. Playtest: "I want that gun." |
 | **F3** | **Long Drop**, **Gate Run** and **Gunbot Gallery**, weighted draw, bot strategies, rig-matrix report. | Every rig is the best in at least one of the four finals in the harness. |

@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs'
 import { practiceMotor } from '../../packages/shared/combat/components'
 import type { Pilot } from '../../packages/shared/combat/combatant'
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
@@ -26,6 +27,8 @@ function trace() {
   const checkpoints: string[] = []
   return {
     record(tick: number, state: unknown) {
+      const tracePath = process.env.BEDLOCK_PARITY_TRACE
+      if (tracePath) appendFileSync(tracePath + (Array.isArray(state) ? '-practice' : '-match'), JSON.stringify(state) + '\n')
       hash.update(JSON.stringify(state))
       if (tick % 120 === 0) {
         checkpoints.push(hash.digest('hex'))
@@ -62,15 +65,15 @@ it('matches the practice range trace', () => {
     }
   } finally { disposeCombatWorld(arena.world) }
   expect(run.checkpoints).toEqual([
-    'c5b1f86f8f3523423b35734ca5810c1eff5db038701c21890ad4d56c09195a19',
-    '4ec91bc3b4d3b730ca65f0c9fa1e07b6462db639d12b1718c03bc4d17c37b6f0',
-    '1b5dd6c475235bd0280f82399ee946ce7c96c004d933cfd51d1d300342dd4aae',
-    '9c3c73cfc5f8ce6bd3badcf3dd0a1f335605599530773c4b7b6cc66d1106321e',
+    '7b181aeb39341dddffea7f724f53cde3c1ba15fc288819fb7612197f6f5c2592',
+    'f87cb6f1f42d73f5894e91c4ffdc2fd6414fd0010f8994dddeab3d46c8c3c33f',
+    '0195a04b46f809c2b6f905243f007b0e512271b138b65c79394bd1b01c48a08b',
+    '456f8b899dd0ea5b9410eedb084523b201ce6a69c93ad8a3e80f0e66d8fedd9a',
   ])
 }, 15_000)
 
-it('matches the seeded match trace from the FFA into Titan selection', () => {
-  const match = createMatch({ ...ffaRules, duration: 10, supplyInterval: 1.3, respawn: 0.5 },
+it('matches the seeded match trace through the scramble, Rumble and results', () => {
+  const match = createMatch({ ...ffaRules, duration: 10, finalReveal: 2, finalDuration: 4, supplyInterval: 1.3, respawn: 0.5 },
     { seed: 123, bots: 4, difficulty: 'Hard', botMelee: 'mixed' }, 1, undefined, 'sluice')
   const run = trace()
   try {
@@ -78,21 +81,22 @@ it('matches the seeded match trace from the FFA into Titan selection', () => {
     startSolo(match, 'local')
     const local = getOperator(match, 'local')!
     let frame = matchSnapshots(match).get('local')!
-    for (let tick = 1; tick <= 720; tick++) {
+    for (let tick = 1; tick <= 840; tick++) {
       queueInput(match, 'local', encodeInput(tick, Math.max(0, frame.tick - 3.5), command(tick, local), tick % 119 !== 0, frame.self.life.revision))
       stepMatch(match)
       frame = matchSnapshots(match).get('local')!
       run.record(tick, frame)
     }
-    expect(frame.ffa.status).toBe('transition')
-    expect(frame.ffa.candidate).toBeTruthy()
+    expect(frame.ffa.status).toBe('finished')
+    expect(frame.ffa.result?.placement).toHaveLength(5)
   } finally { disposeMatch(match) }
   expect(run.checkpoints).toEqual([
-    '6ae96af81af4c8d530c4ccaba6301cedc51dc1cd94eeab3263848a9a8b914b5a',
-    '77c3322a48669b69f533422845714417d21256956a1ad35fac7466b32259c41c',
-    'b85b35ab76d20c041feb97bf86898e0f1150ce097d45d7d09281f1bd49075124',
-    '3461198e0bd2b6a3267210c6970c30052416c8363140fbd4618eb1ce80deb0d2',
-    '9069e8fc4b0de7ef2ff4af656fc12656e762f7fa902ee6739deaf1a4c02a4ac0',
-    '5b9cd4e13086370954e04e3a07f14c928e27bac8fe57e00bef888ee1678592a5',
+    '26cc9b24dec8a013a696568794b2248fc4943ad9627dd26eee1c4172740e8749',
+    '5d628af29a15c72b302a1da5608ee96ead0028f622492eb07f70b8f4fe70b552',
+    '2d227cd15a9a74f8f0df861870a339f9fdb7f0a052bc060bafd9118caea1ce36',
+    'd201dbe655b1ec753d09925b5821d3236000dfb2201f70a7ea25789733275fd7',
+    'ddedcd1040d452dc643b8fa6bdc54696e1cfae3f519f9cb38a264652c5f69624',
+    '9e2c299e5f91ac171e0cf6d90bd404f4bf8d1de7c93f7ac3a168d67b4cf8afb3',
+    '645e23e02c4e9c80f97db0ba60ee1bc9293bf4025b0ca6ca643e1ecc3a22bd82',
   ])
 }, 15_000)

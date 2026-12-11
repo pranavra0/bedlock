@@ -61,7 +61,7 @@ export const pilotMovement = {
     brake: 2,
     /** Maximum commanded powered climb/descent speed (also used by directional flight). */
     hoverClimb: 18,
-    /** Climb-rate response per second; zero retains the legacy vector jets (Titan). */
+    /** Climb-rate response per second; zero keeps the legacy vector jets. */
     verticalResponse: 3.5,
     /** A level ground ignition lifts clear of the ground before settling to level flight. */
     takeoffClimb: 5,

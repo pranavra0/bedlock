@@ -99,7 +99,7 @@ export function deflectFlight(world: CombatWorld, id: Entity, source: Entity, di
 
 /** Returns a blade-deflectable shot during the opening of a live guard. */
 export function returnGuardedFlight(target: CombatTarget, id: Entity, point: Vec3, direction: Vec3) {
-  if (target.kind !== 'pilot' || target.role !== 'pilot' || target.world.prediction || !catchingShots(target)) return false
+  if (target.kind !== 'pilot' || target.world.prediction || !catchingShots(target)) return false
   const { world, defense: { guard } } = target
   if (!world.entities.get(id, swordResponse)) return false
   const owner = world.entities.get(id, ownership)?.credit

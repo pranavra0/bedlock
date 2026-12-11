@@ -13,7 +13,7 @@ import { addPropHurtbox, sphereShape } from './hitboxes'
 import { aimPose } from './aim'
 import { decodeInput, encodeInput } from '../match/protocol'
 import { canShoot } from './weapons'
-import { setRole, type Pilot } from './combatant'
+import { type Pilot } from './combatant'
 import { recovering } from './reaction'
 import { pilotSnapshotView, restorePilot, snapshotPilot } from './combat-snapshot'
 import { setPracticeLoadout } from './practice'
@@ -45,10 +45,9 @@ afterEach(() => { for (const arena of arenas.splice(0)) disposeCombatWorld(arena
 
 function stage(solids = [floor], arenaBounds?: { x: number; z: number }) {
   const world = createCombatWorld(solids, { authoritative: true, arenaBounds })
-  const make = (id: string, position: Vec3, yaw = 0, mech = false) => {
+  const make = (id: string, position: Vec3, yaw = 0) => {
     const spawn = { ...position, y: position.y + 0.018 }
     const arena = spawnPilot(world, spawn, { id, spawnYaw: yaw, seed: 1, baseHealth: 100 })
-    if (mech) setRole(arena, 'mech')
     if (world.entities.query(operatorMotor).length === 1) arenas.push(arena)
     return arena
   }

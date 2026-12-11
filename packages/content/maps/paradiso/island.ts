@@ -1492,6 +1492,11 @@ function build(): ParadisoBuild {
     return { spawn, yaw: facing(spawn, plaza.x, plaza.z) }
   }
   const seats = [seat(7, 26), seat(-100, 84), seat(20, 128), seat(145, -4), seat(-104, -86), seat(46, -52), seat(-64, 8), seat(80, 40)]
+  const rumbleSeats = seats.map((_, index) => {
+    const { cos: x, sin: z } = yawBasis(index * Math.PI / 4)
+    const spawn = at(colosseum.x + x * 12, colosseum.z + z * 12, 0.02)
+    return { spawn, yaw: facing(spawn, colosseum.x, colosseum.z) }
+  })
   const spawn = vec(2, plaza.y + 0.018, 31)
   const spawnYaw = facing(spawn, exchange.x, exchange.z)
   const contains = ({ x, z }: Vec3) => Math.abs(x) < paradisoBounds.x && Math.abs(z) < paradisoBounds.z
@@ -1538,7 +1543,9 @@ function build(): ParadisoBuild {
   const map: ArenaMap = {
     id: 'paradiso', name: 'Paradiso',
     createStage, solids, bounds: paradisoBounds, contains,
-    seats, mechSpawn: at(colosseum.x, colosseum.z, 0.02), assaultSpawns: seats.map(({ spawn }) => spawn),
+    seats,
+    rumble: { center: vec(colosseum.x, colosseum.floor, colosseum.z), radius: colosseum.rimOuter,
+      bottom: colosseum.floor - 5, top: colosseum.rim + 32, seats: rumbleSeats },
     supplies: [
       vec(1, plaza.y, 24), vec(-44, garden.top, 39), at(-104, 70), at(52, 112), at(120, -10), at(-100, -80), at(10, -100),
       ...skyIslands.map(({ x, z, top }) => vec(x, top, z)),

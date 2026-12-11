@@ -48,11 +48,6 @@ export function resetVitals(vitals: Vitals) {
   vitals.respawnAt = 0
 }
 
-export function resizeVitals(vitals: Vitals, max: number) {
-  if (!isDead(vitals)) vitals.value = Math.min(max, vitals.value + Math.max(0, max - vitals.max))
-  vitals.max = max
-}
-
 export function healVitals(vitals: Vitals, amount: number) {
   if (!isDead(vitals)) vitals.value = Math.min(vitals.max, vitals.value + amount)
 }

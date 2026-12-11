@@ -4,13 +4,13 @@ export type Hit = Extract<CombatEvent, { type: 'hit' }>
 export type ContactPose = 'current' | 'reaction' | 'light' | 'heavy'
 
 export const impactFeedback = {
-  hitstop: { weapon: 0.02, light: 0.055, heavy: 0.095, parry: 0.11, deflection: 0.055, ability: [0.04, 0.085], titan: [0.09, 0.15] },
-  damageFlash: { weapon: 0.035, light: 0.06, heavy: 0.3, ability: [0.08, 0.1], titan: 0.12, finishing: 0.14 },
+  hitstop: { weapon: 0.02, light: 0.055, heavy: 0.095, parry: 0.11, deflection: 0.055, ability: [0.04, 0.085] },
+  damageFlash: { weapon: 0.035, light: 0.06, heavy: 0.3, ability: [0.08, 0.1], finishing: 0.14 },
   finishingHold: 0.035,
   rearm: 0.075,
   recoveryRate: 24,
   reactionPose: 0.24,
-  camera: { light: 1.4, heavy: 3.6, parry: 4.4, deflection: 2, ability: 2.5, titan: 5 },
+  camera: { light: 1.4, heavy: 3.6, parry: 4.4, deflection: 2, ability: 2.5, cataclysm: 5 },
   confirmationInterval: 0.075,
   damageStackMs: 230,
   confirmation: {
@@ -24,7 +24,6 @@ export const impactFeedback = {
     heavy: { color: 0xffb367, size: 1.18, life: 0.27, reach: 1.1, sparks: 5 },
     deflection: { color: 0xc7fbff, size: 0.64, life: 0.19, reach: 1.25, sparks: 3 },
     ability: { color: 0xffe1ab, size: 0.62, life: 0.29, reach: 0.68, sparks: 4 },
-    titan: { color: 0xffba71, size: 1.32, life: 0.32, reach: 1.45, sparks: 6 },
   },
 } as const
 
@@ -53,8 +52,6 @@ export function contactFor(event: CombatEvent): ImpactContact | undefined {
     const pose = event.melee ? event.heavy ? 'heavy' : 'light' : 'current'
     const target = { target: event.target, targetRevision: event.targetRevision }
     const strength = event.strength ?? event.amount
-    if (event.titan) return { ...target, pose, kind: 'titan',
-      duration: scaledDuration(hitstop.titan, strength, 160) + (event.killed ? impactFeedback.finishingHold : 0) }
     if (pose !== 'current') return { ...target, pose, kind: pose, duration: hitstop[pose] + (event.killed ? impactFeedback.finishingHold : 0) }
     if (event.delivery === 'ability') {
       return { ...target, pose, kind: 'ability',
@@ -70,7 +67,7 @@ export function contactFor(event: CombatEvent): ImpactContact | undefined {
       pose: event.deflection.returned ? 'current' : event.deflection.heavy ? 'heavy' : 'light' }
   }
   if (event.type === 'area' && event.authoritative && event.blast === 'cataclysm') {
-    return { kind: 'titan', duration: hitstop.titan[0], pose: 'current' }
+    return { kind: 'cataclysm', duration: 0.09, pose: 'current' }
   }
   return undefined
 }

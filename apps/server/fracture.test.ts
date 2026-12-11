@@ -1,3 +1,4 @@
+import { pilotMovement } from '../../packages/shared/movement/pilot'
 import { getOperator, operators } from '../../packages/shared/match/world'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { beforeAll, expect, it } from 'vitest'
@@ -9,17 +10,15 @@ import { syncSalvage } from '../../packages/shared/combat/salvage'
 import { createCombatWorld, disposeCombatWorld } from '../../packages/shared/combat/world'
 import { groundPosition, terrainQueries, upright } from '../../packages/shared/physics/stage'
 import { motorCenter, resetMovement, setMovementProfile } from '../../packages/shared/movement/motor'
-import { mechMovement } from '../../packages/shared/movement/mech'
 import { vec } from '../../packages/shared/movement/math'
 import { createMatch, disposeMatch, joinMatch, stepMatch } from '../../packages/shared/match/world'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
 import { beginRound } from '../../packages/shared/match/round'
-import { beginBoss } from '../../packages/shared/match/boss'
-import { queueInput } from '../../packages/shared/match/commands'
-import { encodeInput } from '../../packages/shared/match/protocol'
 import { findRoute } from '../../packages/shared/match/navigation'
 
 beforeAll(async () => { await RAPIER.init() })
+
+const largeBody = { ...pilotMovement, radius: 1.18, standingHeight: 6.4, crouchingHeight: 5.9 }
 
 const routeTopology = (arena: Pilot) => sluiceRouteVariants.indexOf(sluiceMap.routes(arena.world) as typeof sluiceRouteVariants[number])
 
@@ -66,24 +65,24 @@ it.each([[0, 1], [1, 0]])('replicates failures in order %i then %i, including a 
   }
 })
 
-it('reopens air lanes, creates a bot ramp and frees a mech inside the wreck footprint', () => {
+it('reopens air lanes, creates a bot ramp and frees a large body inside the wreck footprint', () => {
   const match = createMatch()
   try {
     joinMatch(match, 'a')
     joinMatch(match, 'b')
     beginRound(match)
     const pilot = getOperator(match, 'a')!
-    const mech = getOperator(match, 'b')!
+    const wide = getOperator(match, 'b')!
     const west = vec(-45, 8.62, -12)
     const east = vec(47, 8.62, -12)
     expect(findRoute(pilot, west, east).some(step => step.position.x === 0 && step.position.y === 8.5)).toBe(true)
     stressTerrain(match, sluiceFailures[0].bounds, 250)
     stressTerrain(match, sluiceFailures[1].bounds, 250)
     while (match.tick < match.fractures![0].collapseAt - 1) stepMatch(match)
-    setMovementProfile(mech.movement, mechMovement)
-    resetMovement(mech.movement, vec(20, -4.95, -11))
+    setMovementProfile(wide.movement, largeBody)
+    resetMovement(wide.movement, vec(20, -4.95, -11))
     stepMatch(match)
-    const m = mech.movement
+    const m = wide.movement
     expect(match.terrain.intersectionWithShape(motorCenter(m), upright, m.physics.standing, undefined, terrainQueries)).toBeNull()
     const route = findRoute(pilot, west, east)
     expect(route.length).toBeGreaterThan(3)
@@ -95,19 +94,19 @@ it('reopens air lanes, creates a bot ramp and frees a mech inside the wreck foot
   }
 })
 
-it.each([0, 1])('carries a pilot and a mech on a first-failure load from leaf %i', first => {
+it.each([0, 1])('carries a pilot and a large body on a first-failure load from leaf %i', first => {
   const match = createMatch()
   const prediction = createCombatWorld(sluiceMap, { breakable: 'replicated' })
   try {
     joinMatch(match, 'pilot')
-    joinMatch(match, 'mech')
+    joinMatch(match, 'wide')
     beginRound(match)
     stressTerrain(match, sluiceFailures[first].bounds, 250)
     while (!match.salvage) stepMatch(match)
     const start = match.salvage.pose
     const actors = operators(match)
     const rider = actors[0]
-    setMovementProfile(actors[1].movement, mechMovement)
+    setMovementProfile(actors[1].movement, largeBody)
     for (const [index, actor] of actors.entries()) {
       resetMovement(actor.movement, { ...start.position, y: start.position.y + 0.453, z: start.position.z + index * 0.85 })
       actor.movement.grounded = true
@@ -139,37 +138,6 @@ it.each([0, 1])('carries a pilot and a mech on a first-failure load from leaf %i
     expect(groundPosition(match.terrain, vec(0, 2, 12), 9)!.y).toBeLessThan(-2)
   } finally {
     disposeCombatWorld(prediction)
-    disposeMatch(match)
-  }
-})
-
-it('leaves the bridge intact when a pouncing Titan lands on the leaf', () => {
-  const match = createMatch()
-  try {
-    joinMatch(match, 'titan')
-    joinMatch(match, 'pilot')
-    match.candidate = 'titan'
-    beginBoss(match)
-    const titan = getOperator(match, 'titan')!
-    const { x, z } = sluiceFailures[0].bounds
-    resetMovement(titan.movement, vec(x, 31, z + 2))
-    const press = (sequence: number, pounceHeld: boolean) => queueInput(match, titan.id, encodeInput(sequence, 0, {
-      movement: { wish: vec(), facing: vec(0, 0, -1), jump: false, crouch: false },
-      aim: { yaw: 0, pitch: -1.2, ads: false, shoulder: 1 },
-      combat: { fire: false, melee: false, meleePressed: false, pounceHeld },
-    }, true, titan.life.revision))
-    press(1, true)
-    stepMatch(match)
-    press(2, false)
-    let landed = false
-    for (let step = 0; step < 240 && !landed; step++) {
-      stepMatch(match)
-      landed = match.events.some(({ event }) => event.type === 'area' && event.blast === 'cataclysm')
-    }
-    expect(landed).toBe(true)
-    expect(match.fractures![0].collapseAt).toBeFalsy()
-    expect(match.fractures![0].health).toBe(sluiceFailures[0].health)
-  } finally {
     disposeMatch(match)
   }
 })

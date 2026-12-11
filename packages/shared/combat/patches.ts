@@ -10,19 +10,18 @@ import { operatorMotor, type SubmittedImpulse } from './components'
  * A pilot's patches (docs/city-trial-spec.md, C3). The counts live on the pilot, so snapshots and replay carry them,
  * and every effect is read from them: the rig's mechanic, dash and jets (Lift, Thrust and Turn, `patchedRig`), the
  * body (Weight), running and sliding (Stride), blade reach (Edge), outgoing melee push (Weight) and the gun (Drone).
- * Only a pilot gets the effects; the Titan ignores them. A count above the rig's cap counts as the cap.
+ * A count above the rig's cap counts as the cap.
  */
 
-/** The counts that take effect: each kind clamped to the rig's cap. A Titan has none. */
+/** The counts that take effect: each kind clamped to the rig's cap. */
 export function effectivePatches(entity: Pilot): PatchCounts {
   const counts = noPatches()
-  if (entity.role !== 'pilot') return counts
   for (const id of patchIds) counts[id] = Math.min(entity.patches[id], patchCap(entity.rig.id, id))
   return counts
 }
 
 const effective = (entity: Pilot, patch: Patch) =>
-  entity.role === 'pilot' ? Math.min(entity.patches[patch], patchCap(entity.rig.id, patch)) : 0
+  Math.min(entity.patches[patch], patchCap(entity.rig.id, patch))
 
 /** The movement kinds: Lift, Thrust and Turn read through the rig, and Stride works the same on every rig. */
 export type MovementPatches = Pick<PatchCounts, 'lift' | 'thrust' | 'turn'> & { stride?: number }
@@ -146,7 +145,7 @@ export function patchedRig(rig: Rig | undefined, counts: MovementPatches, base =
   return result
 }
 
-/** The movement counts in effect. A Titan has none. */
+/** The movement counts in effect. */
 const movementCounts = (entity: Pilot): MovementPatches => ({ lift: effective(entity, 'lift'), thrust: effective(entity, 'thrust'),
   turn: effective(entity, 'turn'), stride: effective(entity, 'stride') })
 
@@ -205,7 +204,6 @@ export const impactScale = (entity: Pilot) => Math.max(0.5, 1 + effective(entity
  * pilot stays under it. With no Weight on either side it is 1.
  */
 export function launchCapScale(entity: Pilot, contributions: readonly SubmittedImpulse[]) {
-  if (entity.role !== 'pilot') return 1
   let impact = 1
   for (const { hostile, strong, cause } of contributions) {
     if (!hostile || !strong || cause.kind !== 'actor') continue

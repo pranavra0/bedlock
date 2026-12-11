@@ -12,7 +12,6 @@ import { permanentWeapon, swordTuning, type PilotWeapon } from '../../packages/c
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import type { Vec3 } from '../../packages/shared/movement/math'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
-import { titanMovement } from '../../packages/content/mechs/titan'
 import { CelMaterial } from './environment/materials'
 import { boostWake, SmokeWake } from './rocket-wake-view'
 import { animationClips, model, pilotClipHips, weaponLength, weaponModel } from './assets/models'
@@ -225,7 +224,6 @@ export interface DroneAway { position: Vec3; facing: Vec3; phase: string; abilit
 
 export class Runner {
   private readonly body = new PilotBody()
-  private rigScale = 1
   private readonly lean = new Group()
   private readonly rig: RigView
   private readonly pilot: Object3D
@@ -566,16 +564,6 @@ export class Runner {
     this.boostTrail?.clear()
   }
 
-  setScale(scale: number) {
-    if (scale === this.rigScale) return
-    // The Titan's growth changes scale a little every frame. Only a jump between roles resets the pose.
-    if (Math.abs(scale - this.rigScale) > 0.35) this.resetCombatPose()
-    this.rigScale = scale
-    this.body.scale.setScalar(scale)
-    this.shadow.scale.setScalar(scale)
-    this.body.invalidatePose()
-  }
-
   get ragdollPosition() { return this.ragdoll?.position }
 
 
@@ -611,7 +599,7 @@ export class Runner {
   private startRagdoll(velocity: Vec3) {
     // Leaving the mixer untouched preserves all sampled bones, including the
     // ones the ragdoll does not drive. The dead update path never advances it.
-    this.ragdoll = new Ragdoll(this.pilot, this.ragdollWorld, velocity, this.rigScale)
+    this.ragdoll = new Ragdoll(this.pilot, this.ragdollWorld, velocity)
     this.outfit.knockout()
     this.drone.visible = this.shadow.visible = this.blade.visible = this.sheath.visible = false
     this.bladeCharge.root.visible = false
@@ -628,7 +616,7 @@ export class Runner {
 
   private animate(position: Vec3, pose: Pose, yaw: number, direction: Vec3, elapsed: number, alive: boolean,
     away: DroneAway | undefined, windup?: { age: number; heavy: boolean; duration?: number; fuelCharge?: number; airCharge?: number }, ground?: Vec3, aiming = false,
-    groundAt?: (position: Vec3) => Vec3 | undefined, titan?: PilotViewState['titan']) {
+    groundAt?: (position: Vec3) => Vec3 | undefined) {
     this.body.invalidatePose()
     this.damageFlashFor = Math.max(0, this.damageFlashFor - elapsed)
     if (this.damageFlashFor > 0) {
@@ -643,7 +631,6 @@ export class Runner {
       for (const material of this.damageMaterials) material.damageFlash.value = 0
       for (const material of this.outfit.materials) material.damageFlash.value = 0
     }
-    const giant = this.rigScale !== 1
     if (alive && this.ragdoll) this.resetCombatPose()
     if (this.ragdoll) {
       this.ragdoll.update()
@@ -664,7 +651,7 @@ export class Runner {
       this.startRagdoll(velocity)
       return
     }
-    const crouching = height < pilotMovement.standingHeight * this.rigScale - 0.01
+    const crouching = height < pilotMovement.standingHeight - 0.01
     const landed = grounded && this.grounded === false
     this.time += elapsed
     this.jetClock.value = this.time
@@ -692,7 +679,7 @@ export class Runner {
     const forceForward = -this.feltAcceleration.x * Math.sin(yaw) - this.feltAcceleration.z * Math.cos(yaw)
     const forceSide = this.feltAcceleration.x * Math.cos(yaw) - this.feltAcceleration.z * Math.sin(yaw)
     const jetLoad = MathUtils.clamp(Math.hypot(this.feltAcceleration.x,
-      this.feltAcceleration.y + (giant ? 48 : pilotMovement.gravity), this.feltAcceleration.z) / pilotMovement.rocket.acceleration, 0.3, 1.4)
+      this.feltAcceleration.y + pilotMovement.gravity, this.feltAcceleration.z) / pilotMovement.rocket.acceleration, 0.3, 1.4)
     this.facing.set(-Math.sin(yaw), 0, -Math.cos(yaw))
     this.localVelocity.copy(velocity).applyAxisAngle(up, -yaw)
     if (!this.posed || !contact.held || contact.sample && contact.sample !== 'current') {
@@ -708,9 +695,9 @@ export class Runner {
         this.gestureFor = swordPose(contactMotion)?.duration ?? 0.23
       }
       const preparing = alive && !plunging && this.gestureFor === 0 ? windup : undefined
-      const heavyCharge = preparing?.heavy && (giant || preparing.age >= swordTuning.heavyCue)
+      const heavyCharge = preparing?.heavy && preparing.age >= swordTuning.heavyCue
       // The commit is a visible flare: the charge snaps hot the instant the strike can no longer be feinted.
-      const committed = Boolean(heavyCharge && !giant && preparing && preparing.age >= swordTuning.heavyCommit)
+      const committed = Boolean(heavyCharge && preparing && preparing.age >= swordTuning.heavyCommit)
       if (committed && !this.committed) this.commitFlash = 0.2
       this.committed = committed
       this.commitFlash = Math.max(0, this.commitFlash - elapsed)
@@ -718,8 +705,7 @@ export class Runner {
       this.verticalSpeed = velocity.y
       this.compression = MathUtils.damp(this.compression, 0, 13, poseElapsed)
       this.impactRecoil = MathUtils.damp(this.impactRecoil, 0, 18, poseElapsed)
-      const crouchOffset = giant && crouching ? 0.12 : 0
-      this.lean.position.y = grounded ? -this.compression - crouchOffset - (downed ? 0.28 : 0) : 0
+      this.lean.position.y = grounded ? -this.compression - (downed ? 0.28 : 0) : 0
       // Slides enter with the authored drop, then hold the loop. Anything else resets the intro.
       if (!grounded || !sliding) this.slideIntro = 0
       else if (this.motion !== 'slide' && this.motion !== 'slideStart') this.slideIntro = slideIntroSeconds
@@ -728,9 +714,7 @@ export class Runner {
       // A wall jump replays the jump start once. Clients without physics read the cue from the snapshot.
       const pushingOff = Boolean(wallKick) && !this.kicked
       this.kicked = Boolean(wallKick)
-      const carried = pose.carried || pose.thrown
-      const motion: Motion = contactMotion ?? (plunging ? 'plunge' : carried ? 'tuck'
-        : titan?.phase === 'pounce' ? velocity.y > 0 ? 'jump' : 'tuck'
+      const motion: Motion = contactMotion ?? (plunging ? 'plunge'
         : this.gestureFor && this.gesture ? this.gesture
           : preparing ? heavyCharge ? 'heavy' : this.side ? 'slashAlt' : 'slash'
             : downed ? 'crouch' : exposedStance ? 'impact'
@@ -739,20 +723,18 @@ export class Runner {
               : landed || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
               : pushingOff ? 'jump' : crouching || dashing || braking > 0.45 || boosting && speed > 23 ? 'tuck' : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air')
       const sword = swordPose(motion)
-      const braceInAir = alive && !grounded && !carried && !dashing && (motion === 'air' || motion === 'jump')
-        && (!titan?.phase || titan.phase === 'recovery')
+      const braceInAir = alive && !grounded && !dashing && (motion === 'air' || motion === 'jump')
       const braceWall = braceInAir && !wallKick ? wall : undefined
       let wallLean = 0
       if (braceWall) {
         this.wallWorld.set(-braceWall.normal.x, 0, -braceWall.normal.z)
-        const radius = titan ? titanMovement.radius : pilotMovement.radius
-        this.wallDistance = radius + braceWall.gap
+        this.wallDistance = pilotMovement.radius + braceWall.gap
         this.wallLocal.copy(this.wallWorld).applyAxisAngle(up, -yaw)
-        wallLean = (1 - MathUtils.smoothstep(braceWall.gap / this.rigScale, 0.12, 0.35))
+        wallLean = (1 - MathUtils.smoothstep(braceWall.gap, 0.12, 0.35))
           * MathUtils.smoothstep(this.wallWorld.dot(this.facing), -0.55, -0.1)
       }
       if (plunging && this.motion !== 'plunge') this.trailFor = 0.22
-      const targetRate = MathUtils.clamp(speed / (4.9 * this.rigScale), 0.42, 1.65) * (reverse ? -1 : 1)
+      const targetRate = MathUtils.clamp(speed / (4.9), 0.42, 1.65) * (reverse ? -1 : 1)
       this.strideRate = MathUtils.damp(this.strideRate, targetRate, 15, poseElapsed)
       this.play(motion, Boolean(contactMotion) || pushingOff && motion === 'jump' && this.motion === 'jump')
       this.grounded = grounded
@@ -766,7 +748,7 @@ export class Runner {
       const strafeLean = MathUtils.clamp(-this.localVelocity.x * 0.008 - forceSide * 0.009, boosting ? -0.42 : -0.20,
         boosting ? 0.42 : 0.20)
       this.lean.rotation.x = MathUtils.damp(this.lean.rotation.x, alive
-        ? titan?.phase === 'aim' ? -0.24 : titan?.phase === 'roar' ? 0.22 : plunging ? -0.31 : !grounded ? airLean
+        ? plunging ? -0.31 : !grounded ? airLean
           : MathUtils.clamp(this.localVelocity.z * 0.014, -0.13, 0.13) : 0, 9, poseElapsed)
       this.lean.rotation.z = MathUtils.damp(this.lean.rotation.z,
         alive ? MathUtils.lerp(strafeLean, this.wallLocal.x * 0.035, wallLean) : 0, 10, poseElapsed)
@@ -778,8 +760,7 @@ export class Runner {
         this.spine.quaternion.copy(this.spinePose)
       }
       const chargeProgress = heavyCharge && preparing
-        ? giant ? MathUtils.clamp(preparing.age / (preparing.duration ?? 0.12), 0, 1)
-          : MathUtils.clamp((preparing.age - swordTuning.heavyCue) / (swordTuning.heavyWindup - swordTuning.heavyCue), 0, 1)
+        ? MathUtils.clamp((preparing.age - swordTuning.heavyCue) / (swordTuning.heavyWindup - swordTuning.heavyCue), 0, 1)
         : 0
       if (contactMotion === 'impact' || motion === 'impact' && exposedStance) {
         const action = this.actions.get(motion)!
@@ -806,7 +787,7 @@ export class Runner {
       this.wallReach.restore()
       this.outfit.unpose()
       this.mixer.update(poseElapsed)
-      this.poise = MathUtils.damp(this.poise, motion === 'idle' && alive && !titan ? 1 : 0, 5, poseElapsed)
+      this.poise = MathUtils.damp(this.poise, motion === 'idle' && alive ? 1 : 0, 5, poseElapsed)
       this.outfit.pose(this.poise)
       this.headPose.copy(this.head.quaternion)
       this.spinePose.copy(this.spine.quaternion)
@@ -815,16 +796,15 @@ export class Runner {
       this.spine.rotateY(this.hipYaw)
       if (!sword) this.spine.rotateX(this.impactRecoil)
       if (alive && groundAt && grounded && speed < 2.5 && !sword) {
-        this.footPlant.apply(groundAt, position.y, 0.32 * this.rigScale, (this.compression + crouchOffset) * this.rigScale,
-          1 - MathUtils.smoothstep(speed, 0.9, 2.5), this.rigScale)
+        this.footPlant.apply(groundAt, position.y, 0.32, (this.compression),
+          1 - MathUtils.smoothstep(speed, 0.9, 2.5))
       }
       if (braceInAir) this.wallReach.apply(poseElapsed, Boolean(braceWall), this.body.position,
-        this.wallWorld, this.wallDistance, this.rigScale, this.facing)
+        this.wallWorld, this.wallDistance, 1, this.facing)
       else this.wallReach.reset()
-      this.blade.visible = giant || Boolean(sword) || motion === 'plunge'
-      if (heavyCharge || titan && (titan.roar > 0 || titan.roarWindup || titan.energy >= 100)) {
-        this.bladeCharge.update(this.time, heavyCharge ? Math.min(1.6, chargeProgress + (committed ? 0.25 : 0) + (preparing?.fuelCharge ?? 0) + (preparing?.airCharge ?? 0) * 0.55 + this.commitFlash * 4)
-          : titan?.roar ? 1 : 0.65, committed)
+      this.blade.visible = Boolean(sword) || motion === 'plunge'
+      if (heavyCharge) {
+        this.bladeCharge.update(this.time, Math.min(1.6, chargeProgress + (committed ? 0.25 : 0) + (preparing?.fuelCharge ?? 0) + (preparing?.airCharge ?? 0) * 0.55 + this.commitFlash * 4), committed)
       }
       else this.bladeCharge.root.visible = false
       this.sheath.visible = !this.blade.visible
@@ -857,7 +837,7 @@ export class Runner {
       this.shadow.material.opacity = Math.max(0.025, 0.40 - Math.max(0, position.y - ground.y) * 0.11)
     }
 
-    this.drone.visible = this.companion && !giant
+    this.drone.visible = this.companion
     this.held = false
     this.drone.scale.setScalar(1)
     this.muzzleFlashFor = Math.max(0, this.muzzleFlashFor - elapsed)

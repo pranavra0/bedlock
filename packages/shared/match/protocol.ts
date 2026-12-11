@@ -35,7 +35,7 @@ const button = {
   melee: 1 << 6, meleePressed: 1 << 7, boost: 1 << 8,
   parryPressed: 1 << 11,
   deployPressed: 1 << 12, reload: 1 << 13, cycleWeapon: 1 << 14, dropWeapon: 1 << 15, crouch: 1 << 16,
-  fireHeld: 1 << 19, pounceHeld: 1 << 20, roarPressed: 1 << 22,
+  fireHeld: 1 << 19,
   boostPressed: 1 << 24, dashPressed: 1 << 25, forwardHeld: 1 << 26,
 }
 const maxButtons = (1 << 27) - 1
@@ -47,7 +47,7 @@ export function encodeInput(sequence: number, viewTick: number, input: ArenaInpu
     buttons = button.active
     const flags = { ...movement, ...combat, ads: aim.ads }
     for (const key of ['jump', 'jumpHeld', 'ads', 'fire', 'melee', 'meleePressed',
-      'boost', 'boostPressed', 'crouch', 'deployPressed', 'parryPressed', 'dashPressed', 'reload', 'cycleWeapon', 'dropWeapon', 'fireHeld', 'pounceHeld', 'roarPressed', 'strikePressed', 'forwardHeld'] as const) {
+      'boost', 'boostPressed', 'crouch', 'deployPressed', 'parryPressed', 'dashPressed', 'reload', 'cycleWeapon', 'dropWeapon', 'fireHeld', 'strikePressed', 'forwardHeld'] as const) {
       if (flags[key]) buttons |= button[key]
     }
   }
@@ -86,7 +86,7 @@ export function decodeInput(command: InputCommand, hold = false): ArenaInput & {
     },
     combat: {
       fire: edge(button.fire), actionSequence: active ? command.sequence : undefined, fireHeld: pressed(button.fireHeld),
-      pounceHeld: pressed(button.pounceHeld), roarPressed: edge(button.roarPressed), melee: pressed(button.melee),
+      melee: pressed(button.melee),
       meleePressed: edge(button.meleePressed),
       parryPressed: edge(button.parryPressed), dashPressed: edge(button.dashPressed), deployPressed: edge(button.deployPressed),
       strikePressed: edge(button.strikePressed),

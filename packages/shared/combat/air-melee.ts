@@ -48,13 +48,12 @@ export function techOpensAt(entity: Pilot) {
 
 /** A light from this attacker on this target lands as a launch: the parry punish, or any hit on an open pilot. */
 export function punishes(attacker: Pilot, target: Pilot) {
-  if (target.role !== 'pilot') return false
   const punish = attacker.defense.punish
   return exposed(target) || Boolean(punish && punish.target === target.id && attacker.world.tick < punish.until)
 }
 
 export function enterHang(entity: Pilot) {
-  if (entity.role !== 'pilot' || entity.movement.grounded || isDead(entity.vitals)) return false
+  if (entity.movement.grounded || isDead(entity.vitals)) return false
   const { tick } = entity.world
   const cap = ticks(pilotHang.cap)
   let hang = entity.defense.hang
@@ -82,7 +81,7 @@ export function endHang(entity: Pilot) {
 
 export function rewardAirCombat(entity: Pilot) {
   const { world, defense, movement, baseline } = entity
-  if (world.prediction || entity.role !== 'pilot' || movement.grounded || isDead(entity.vitals)
+  if (world.prediction || movement.grounded || isDead(entity.vitals)
     || world.tick < (defense.airFuelAt ?? 0) || movement.rocket.fuel >= movement.tuning.rocket.capacity) return
   movement.rocket.fuel = Math.min(movement.tuning.rocket.capacity,
     movement.rocket.fuel + baseline.movement.rocket.capacity * airCombatFuel.fraction)
@@ -117,7 +116,7 @@ export function hangMotion(entity: Pilot) {
 
 /** Readable moments: the tech opening on a launched pilot and a parry that caught nothing. */
 export function airMeleeCues(entity: Pilot) {
-  if (entity.role !== 'pilot' || isDead(entity.vitals)) return
+  if (isDead(entity.vitals)) return
   const { tick } = entity.world
   const { guard, recovery } = entity.defense
   const launchTech = tick === techOpensAt(entity) && tick < recovery.until

@@ -131,14 +131,6 @@ CUES = {
     'boing': ([L('boyon1', 0, 0.59)], CLEAN, 0.6),
     'boing-big': ([L('boyoyon1', 0, 1.2)], CLEAN, 1.2),
     # The Titan.
-    'titan-pounce-aim': ([L('clasped', 0, 1.0)], CLEAN, 1.0),
-    'titan-pounce': ([L('best-step-into1', 0, 1.0), L('kick-real-swing2', 0, 0.45, gain=-2, rate=0.7)], PUNCH, 1.0),
-    'titan-roar-windup': ([L('gogogogo1', 0, 1.6)], CLEAN, 1.6),
-    'titan-roar': ([L('dragon-cry2', 0, 1.38, rate=0.85)], PUNCH, 1.6),
-    'titan-grab': ([L('grap1', 0, 0.34)], PUNCH, 0.35),
-    'titan-throw': ([L('wepon-swing1', 0, 0.6), L('kick-real-swing2', 0, 0.45, rate=0.7)], CLEAN, 0.6),
-    'titan-rescue': ([L('hero1', 0, 0.8)], CLEAN, 0.8),
-    'titan-growth': ([L('gogogogo1', 0, 4.6), L('transform-monster1', 0, 4.1, gain=-6)], CLEAN, 4.6),
     # Breakables, pickups and round events.
     'crack': ([L('stone-break1', 0, 0.61)], PUNCH, 0.61),
     'crumble': ([L('rock-break1', 0, 2.8)], PUNCH, 2.8),

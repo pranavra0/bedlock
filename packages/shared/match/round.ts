@@ -1,10 +1,10 @@
 import { advanceMeteorEvent, awardMeteorImpacts, clearMeteorEvent } from './meteor-event'
-import { getOperator, operators, pickups, clearPickupsAndSupplies, showdown } from './world'
+import { getOperator, operators, pickups, clearPickupsAndSupplies } from './world'
 import { freshFractures, syncFractures } from '../combat/fracture'
 import { isDead, ticks } from '../combat/rules'
 import { removePilot } from '../combat/world'
 import { type Match, joinMatch } from './world'
-import { beginBoss, deployMech, resolveBossResult, driveBossBots } from './boss'
+import { beginFinal, checkRingOuts, finishFinal } from './final'
 import { advanceSupplies, supplyStates, collectLoot, type lootCatchStarts, distance, flyLoot, placeStartingAbilities, placeStartingRigs, hasBounty } from './loot'
 import { advanceFieldLoot, beginFieldLoot } from './field-loot'
 import { patchTotal } from '../../content/patches/pilot'
@@ -15,7 +15,7 @@ import type { MatchResult, Rank } from './ffa'
 import { seededRandom } from './random'
 import { flightViews } from '../combat/projectiles'
 import { clearFlights } from '../combat/flight-components'
-import { clearAbilityEffects, clearBufferedInput, resetForPhase } from '../combat/combatant'
+import { clearAbilityEffects, clearBufferedInput } from '../combat/combatant'
 import { plus, vec } from '../movement/math'
 import { hasClearPath } from '../physics/stage'
 import { inHole } from '../physics/holes'
@@ -30,36 +30,37 @@ export function setReady(match: Match, id: string, ready: boolean) {
   checkVotes(match)
 }
 
-/** Pilots keep playing through the Titan's transformation. The Titan itself is rooted while it grows. */
-export function canPlay(match: Match) { return match.status === 'live' || showdown(match) }
+export function canPlay(match: Match) { return match.status === 'live' || match.status === 'final' }
 
 export function prepareRoundTick(match: Match, tick: number) {
   if (match.status === 'countdown' && tick >= match.endAt) beginRound(match, tick)
-  if (match.status === 'transition' && tick >= match.endAt) beginBoss(match, tick)
-  if (match.status === 'boss' && tick >= match.endAt) resolveBossResult(match, tick)
   if (!canPlay(match)) return
-  advanceMeteorEvent(match, tick)
-  advanceSupplies(match, tick)
-  advanceFieldLoot(match, tick)
-  advanceFieldEvents(match, tick)
-  if (showdown(match)) {
-    driveBossBots(match, tick)
-    return
+  if (match.status === 'live') {
+    advanceMeteorEvent(match, tick)
+    advanceSupplies(match, tick)
+    advanceFieldLoot(match, tick)
+    advanceFieldEvents(match, tick)
   }
   const rivals = operators(match)
   const fieldLoot = pickups(match)
   const supplies = supplyStates(match)
   const prism = prismState(match)
+  const venue = match.status === 'final' ? match.map.rumble : undefined
   for (const arena of rivals) {
     const { id, brain: bot, lastSequence } = arena
     if (!bot || isDead(arena.vitals)) continue
     queueInput(match, id, encodeInput(lastSequence + 1, 0, botCommand(bot, arena, tick, rivals, fieldLoot, supplies,
-      { armor: arena.armor, prism }), true, arena.life.revision))
+      { armor: arena.armor, prism, venue }), true, arena.life.revision))
   }
 }
 
 export function finishRoundTick(match: Match, catchStarts?: ReturnType<typeof lootCatchStarts>) {
-  if (!canPlay(match)) return
+  if (match.status === 'final') {
+    checkRingOuts(match)
+    if (match.tick >= match.endAt) finishFinal(match)
+    return
+  }
+  if (match.status !== 'live') return
   for (const arena of operators(match)) {
     if (!isDead(arena.vitals) && arena.movement.grounded && match.map.contains(arena.movement.position)) {
       arena.progress.lastGround = arena.movement.position
@@ -68,8 +69,10 @@ export function finishRoundTick(match: Match, catchStarts?: ReturnType<typeof lo
   awardMeteorImpacts(match)
   const flights = flyLoot(match)
   collectLoot(match, catchStarts, flights)
-  if (match.status === 'boss') resolveBossResult(match)
-  else if (match.status === 'live' && match.tick >= match.endAt) select(match)
+  for (const pilot of operators(match)) {
+    pilot.progress.peakPatches = Math.max(pilot.progress.peakPatches, patchTotal(pilot.patches))
+  }
+  if (match.tick >= match.endAt) beginFinal(match)
 }
 
 /** Orders pilots by patches carried, then kills, deaths and the seeded seat order. */
@@ -77,34 +80,8 @@ export function ranking(match: Match): Rank[] {
   return operators(match).sort((a, b) => patchTotal(b.patches) - patchTotal(a.patches)
     || b.life.kills - a.life.kills || a.life.deaths - b.life.deaths
     || match.tieOrder.indexOf(a.seat) - match.tieOrder.indexOf(b.seat))
-    .map(arena => ({ id: arena.id, patches: patchTotal(arena.patches), kills: arena.life.kills, deaths: arena.life.deaths,
-      streak: arena.progress.streak, bounty: hasBounty(match, arena) }))
-}
-
-/**
- * The FFA clock ran out: the top-ranked pilot grows into the Titan where it stands. Everyone else keeps
- * their place, gear and loot, and keeps playing through the transformation.
- */
-export function select(match: Match) {
-  clearMeteorEvent(match)
-  match.status = 'transition'
-  match.endAt = match.tick + ticks(match.rules.transition)
-  transformCandidate(match)
-}
-
-/** Picks the top-ranked pilot and starts its growth for the rest of the transition. */
-export function transformCandidate(match: Match) {
-  chooseCandidate(match)
-  const candidate = match.candidate && getOperator(match, match.candidate)
-  if (!candidate) return
-  resetForPhase(candidate)
-  if (candidate.role !== 'mech') candidate.life.revision++
-  deployMech(match, candidate, match.tick, match.endAt)
-}
-
-export function chooseCandidate(match: Match) {
-  match.candidate = ranking(match)[0]?.id ?? null
-  if (match.candidate) match.notices.push({ event: { type: 'selection' } })
+    .map(arena => ({ id: arena.id, seat: arena.seat, patches: patchTotal(arena.patches), kills: arena.life.kills, deaths: arena.life.deaths,
+      streak: arena.progress.streak, stolen: arena.progress.stolen, spilled: arena.progress.spilled, peakPatches: arena.progress.peakPatches, bounty: hasBounty(match, arena) }))
 }
 
 /** Ends the round, leaving results up until a rematch. */
@@ -130,7 +107,6 @@ export function checkVotes(match: Match) {
   if (match.status === 'finished') {
     const players = connected.map(({ id, seat }) => ({ id, seat }))
     match.round++
-    match.candidate = null
     match.status = 'lobby'
     for (const id of operators(match).map(player => player.id)) removePilot(match, id)
     for (const { id, seat } of players) {
@@ -151,24 +127,23 @@ export function beginRound(match: Match, tick = match.tick) {
   clearPickupsAndSupplies(match)
   match.notices.length = 0
   match.nextId = 0
-  match.candidate = null
+  match.finalRanks = undefined
   match.result = undefined
-  match.bossDamage = {}
-  match.bossHealth = match.bossMaxHealth = match.mechKills = 0
   match.random = seededRandom(match.seed ^ Math.imul(match.round, 0x9e3779b9))
   match.status = 'live'
   match.endAt = tick + ticks(match.rules.duration)
+  match.revealAt = Math.max(tick, match.endAt - ticks(match.rules.finalReveal))
   match.supplyAt = tick + ticks(match.rules.supplyInterval)
   placeStartingRigs(match)
   placeStartingAbilities(match)
   beginFieldLoot(match, tick)
 }
 
-/** The seat farthest from danger. In the showdown the Titan is the only danger. */
+/** The scramble seat farthest from danger, or the pilot’s assigned final seat. */
 export function respawnSite(match: Match, id: string) {
   const self = getOperator(match, id)!
-  const rivals = operators(match).filter(player => player !== self && !isDead(player.vitals)
-    && (!showdown(match) || player.id === match.candidate))
+  if (match.status === 'final') return match.map.rumble.seats[self.seat]
+  const rivals = operators(match).filter(player => player !== self && !isDead(player.vitals))
   const { seats } = match.map
   let best = seats[self.seat]
   let bestScore = -Infinity

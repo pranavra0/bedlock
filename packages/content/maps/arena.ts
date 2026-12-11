@@ -1,3 +1,4 @@
+import type { FinalVenue } from '../match/finals'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import type { TargetDefinition } from '../../shared/combat/practice-targets'
 import type { CombatWorld } from '../../shared/combat/world'
@@ -39,8 +40,7 @@ export interface ArenaMap {
   bounds: { x: number; z: number }
   contains(position: Vec3): boolean
   seats: readonly Seat[]
-  mechSpawn: Vec3
-  assaultSpawns: readonly Vec3[]
+  rumble: FinalVenue
   supplies: readonly Vec3[]
   /** Authored map loot: trails, rig stands, ability sites and crates. Without it rigs and abilities start at supply sites. */
   loot?: LootLayout

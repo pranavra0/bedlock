@@ -9,9 +9,6 @@ export interface CombatInput {
   fire: boolean
   fireHeld?: boolean
   actionSequence?: number
-  /** The Titan aims a pounce while this is held and leaps on release. */
-  pounceHeld?: boolean
-  roarPressed?: boolean
   melee: boolean
   meleePressed: boolean
   parryPressed?: boolean
@@ -41,12 +38,9 @@ export type CombatEvent =
   | { type: 'shot'; from: Vec3; to: Vec3; source: string; surface: boolean; weapon: PilotWeapon }
   | { type: 'melee'; from: Vec3; to: Vec3; source: string; heavy: boolean; actionId?: number; charge?: number }
   | { type: 'hit'; point: Vec3; headshot: boolean; killed: boolean; amount: number; target: string; targetRevision?: number;
-      melee?: boolean; heavy?: boolean; delivery?: Damage['delivery']; titan?: boolean;
+      melee?: boolean; heavy?: boolean; delivery?: Damage['delivery'];
       direction?: Vec3; strength?: number; contact?: { source: Vec3; target: Vec3 } }
   | { type: 'parry'; point: Vec3; source: string; attacker: string; attackerRevision?: number; heavy: boolean; direction: Vec3 }
-  | { type: 'action'; action: 'leap' | 'strike' | 'pounce' | 'roar';
-      phase: 'windup' | 'active'; point: Vec3; direction?: Vec3; to?: Vec3; actionId?: number }
-  | { type: 'grab'; phase: 'hold' | 'throw' | 'rescue'; point: Vec3; source: string; target: string; direction?: Vec3; actionId: number }
   | { type: 'lunge'; from: Vec3; direction: Vec3; source: string; target: string; travel: number }
   | { type: 'drone'; phase: 'deploy' | 'recall' | 'dock' | 'destroyed' | 'reboot'; source: string; point: Vec3; ability?: Ability }
   | { type: 'dash'; point: Vec3; direction: Vec3; actionId: number }
@@ -59,7 +53,7 @@ export type CombatEvent =
       | 'hang' | 'spike' | 'tech' | 'open' | 'knockdown' }
   | { type: 'impact'; point: Vec3; deflection?: { direction: Vec3; heavy: boolean; returned?: true } }
   | { type: 'respawn' | 'boost' | 'land'; point: Vec3 }
-  | { type: 'death'; point: Vec3; mech?: true }
+  | { type: 'death'; point: Vec3 }
   | { type: 'footstep'; point: Vec3; heavy?: boolean }
   | { type: 'reload'; phase: 'start' | 'finish'; point: Vec3 }
   | { type: 'area'; point: Vec3; radius: number; authoritative?: boolean; airshot?: boolean; direct?: boolean;

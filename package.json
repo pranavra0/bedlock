@@ -10,7 +10,8 @@
     "test": "vitest run",
     "test:browser": "tsx scripts/browser-playtest.ts",
     "bench:perf": "tsx scripts/performance/run.ts",
-    "map:metrics": "tsx scripts/map-metrics.ts"
+    "map:metrics": "tsx scripts/map-metrics.ts",
+    "balance": "tsx scripts/balance/run.ts"
   },
   "dependencies": {
     "@colyseus/core": "^0.18.30",

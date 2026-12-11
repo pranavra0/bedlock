@@ -190,8 +190,8 @@ class DummyView {
     if (event.type === 'melee' && event.source === this.target.id) this.runner.melee(event.heavy)
     if (event.type === 'parry' && event.attacker === this.target.id) this.runner.parried()
     if (event.type === 'hit' && event.target === this.target.id) {
-      const duration = event.killed ? 0.14 : event.titan ? 0.12 : event.melee ? event.heavy ? 0.1 : 0.06 : 0.035
-      const strength = Math.max(0.65, Math.min(1, (event.strength ?? event.amount) / (event.titan ? 160 : event.heavy ? 100 : 75)))
+      const duration = event.killed ? 0.14 : event.melee ? event.heavy ? 0.1 : 0.06 : 0.035
+      const strength = Math.max(0.65, Math.min(1, (event.strength ?? event.amount) / (event.heavy ? 100 : 75)))
       this.runner.hurt(duration, strength)
     }
   }
@@ -331,11 +331,6 @@ export class CombatView {
         break
       case 'area':
         if (!event.authoritative) this.pulse().wave(event.point, event.radius, 0xe5cfa9, 1.14)
-        break
-      case 'action':
-        if (event.action === 'leap') this.pulse().wave(event.point, 2.4, 0xffc584, 0.28)
-        if (event.action === 'pounce' && event.phase === 'active') this.pulse().wave(event.point, 3.2, 0xffc584, 0.32)
-        if (event.action === 'roar') this.pulse().wave(event.point, event.phase === 'windup' ? 4 : 16, 0xff8a4a, event.phase === 'windup' ? 0.3 : 0.6)
         break
       case 'ability':
         this.ability(event)

@@ -1,6 +1,5 @@
 import { fireRateScale, impactScale, magazineSize, reachScale } from './patches'
 import { emitCombat } from './events'
-import { sweepingStrike } from './operator-actions'
 import { stressTerrain } from './fracture'
 import { cut, hasClearPath, distanceToTerrain } from '../physics/stage'
 import { chestPoint, aimPose, directionOf } from './aim'
@@ -92,7 +91,7 @@ export function prepareParry(entity: Pilot, pressed = false) {
 }
 
 export function canParry(entity: Pilot) {
-  return entity.role === 'pilot' && (guarding(entity) || entity.defense.guard.successTick === entity.world.tick)
+  return guarding(entity) || entity.defense.guard.successTick === entity.world.tick
 }
 
 export function parrySuccess(entity: Pilot) {
@@ -500,7 +499,7 @@ export function resolveMelee({ entity, swing, origin, contacts, physical, direct
   for (const { target, point } of contacts) {
     if (isDead(target.vitals)) continue
     swing.struck.push(target.id)
-    const airborne = target.kind === 'pilot' && target.role === 'pilot' && !target.movement.grounded
+    const airborne = target.kind === 'pilot' && !target.movement.grounded
     // A light on a parried or open pilot lands as a launch. A heavy aimed down at an airborne pilot spikes.
     const punish = !swing.heavy && target.kind === 'pilot' && punishes(entity, target)
     const hangingHit = !swing.heavy && airborne && !punish
@@ -514,7 +513,7 @@ export function resolveMelee({ entity, swing, origin, contacts, physical, direct
       swing.stopped = true
       entity.movement.velocity = vec()
     }
-    if (damage && target.kind === 'pilot' && target.role === 'pilot' && !hangingHit) rewardAirCombat(entity)
+    if (damage && target.kind === 'pilot' && !hangingHit) rewardAirCombat(entity)
     if (target.kind === 'pilot' && target.id === entity.defense.punish?.target) delete entity.defense.punish
     if (swing.heavy) {
       // A connected heavy recovers quickly into the follow-up.
@@ -523,7 +522,7 @@ export function resolveMelee({ entity, swing, origin, contacts, physical, direct
     }
     if (isDead(target.vitals)) continue
     // A light only interrupts a heavy that is still preparing. A committed heavy goes through.
-    if (damage && !swing.heavy && target.kind === 'pilot' && target.role === 'pilot' && heavyPhase(target) === 'preparing') {
+    if (damage && !swing.heavy && target.kind === 'pilot' && heavyPhase(target) === 'preparing') {
       interruptSword(target)
     }
     const launches = Boolean(swing.heavy) || punish
@@ -538,7 +537,7 @@ export function resolveMelee({ entity, swing, origin, contacts, physical, direct
       vector: scale(launch, push),
       strong: launches, cause: { kind: 'actor', source: entity.id },
     })
-    if (!damage || target.kind !== 'pilot' || target.role !== 'pilot') continue
+    if (!damage || target.kind !== 'pilot') continue
     if (spiking) spike(target)
     if (launches) {
       entity.world.policy.knocked?.(entity.id, target.id, spiking ? 'spike' : 'launch', launch)
@@ -591,7 +590,7 @@ export function deflectMelee(attacker: Pilot | Dummy, defender: Pilot, origin: V
   let direction = unit(plus(away, vec(0, 0.2)))
   let vector = scale(direction, parryTuning.shove)
   const lockUntil = defender.world.tick + ticks(lockout)
-  if (attacker.kind === 'pilot' && attacker.role === 'pilot') {
+  if (attacker.kind === 'pilot') {
     // A lunge travels by displacement, so its speed counts toward the steal but has no velocity to cancel.
     const lunge = attacker.swordControl.swordSwing?.lunge
     const relative = plus(minus(attacker.movement.velocity, defender.movement.velocity),
@@ -605,8 +604,6 @@ export function deflectMelee(attacker: Pilot | Dummy, defender: Pilot, origin: V
   }
   if (attacker.kind === 'pilot') {
     interruptSword(attacker)
-    const strike = attacker.world.entities.get(attacker.id, sweepingStrike)
-    if (strike) strike.swing = undefined
     attacker.defense.attackLockUntil = Math.max(attacker.defense.attackLockUntil, lockUntil)
     attacker.defense.staggerUntil = Math.max(attacker.defense.staggerUntil ?? 0, lockUntil)
     defender.defense.punish = { target: attacker.id, until: lockUntil }
@@ -667,7 +664,7 @@ function launchBolt(entity: Pilot, from: Vec3, direction: Vec3, definition: Flig
       if (canDamage(world, entity.id, trace.target)) {
         const travelled = length(minus(trace.point, from))
         const target = trace.target
-        if (definition.swordDeflectable && target.kind === 'pilot' && target.role === 'pilot' && catchingShots(target)) {
+        if (definition.swordDeflectable && target.kind === 'pilot' && catchingShots(target)) {
           const id = launchFlight(entity, trace.point, direction, definition, style)
           world.entities.get(id, flight)!.distance = travelled
           returnGuardedFlight(target, id, trace.point, direction)

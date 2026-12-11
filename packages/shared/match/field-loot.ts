@@ -76,7 +76,7 @@ function drawAbility(match: Match): LootContents {
   return { kind: 'ability', ability, charges: fullCharges(ability) }
 }
 
-const pilots = (match: Match) => operators(match).filter(arena => arena.role === 'pilot' && !isDead(arena.vitals))
+const pilots = (match: Match) => operators(match).filter(arena => !isDead(arena.vitals))
 
 const clearOfPilots = (match: Match, point: Vec3, clearance: number) =>
   pilots(match).every(arena => distance(arena.movement.position, point) >= clearance)
@@ -297,7 +297,7 @@ export function burstCrate(match: Match, crate: Supply, carry?: Vec3) {
 /** Restocks trails, stands and ability sites, keeps the crates and scatter topped up, and lets pilots smash crates. */
 export function advanceFieldLoot(match: Match, tick: number) {
   const field = match.field
-  if (!field || match.status !== 'live' && match.status !== 'boss' && match.status !== 'transition') return
+  if (!field || match.status !== 'live') return
   smashCrates(match)
   if (tick % cadence) return
   stockTrails(match, tick)

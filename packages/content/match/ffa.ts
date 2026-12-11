@@ -1,11 +1,7 @@
+import { rumble } from './finals'
 import { pilotHealth } from '../combat/pilot'
-/**
- * Free-for-all: fight over supply drops and loose loot until the clock runs out, then the pilot with the most
- * patches becomes Titan for the showdown. Patch tuning lives in `content/patches/pilot.ts`. Values are Bedlock tuning (earlier FFA at `23a4456` where it existed);
- * SideArms' own timings, armor and store rules are unverified.
- */
 export const ffaRules = {
-  duration: 240, countdown: 3, transition: 5, resultDuration: 8,
+  duration: 300, countdown: 3, finalReveal: 60, resultDuration: 8,
   respawn: 5, pickupRadius: 1.35, lootLifetime: 24,
   /** Seconds before a dropped weapon can be collected again by the pilot who dropped it. */
   dropLockout: 1.2,
@@ -58,16 +54,7 @@ export const ffaRules = {
     rigRestock: 40, abilityRestock: 25,
     abilityWeights: { dodgeball: 3, meteor: 3, twister: 3, boombox: 3, wheel: 1.5, goose: 1 } as Record<string, number>,
   },
-  /**
-   * The showdown is a survival round: the Titan wins by outlasting `bossDuration`, the pilots by killing it.
-   * Pilots respawn after `bossRespawn` without the gear they died with, and supply drops keep falling.
-   * Titan health is `bossHealthPerPilot` per opposing pilot, at least `bossHealthFloor`: endless respawns
-   * keep the damage coming for the whole clock, so it is several times a pilot's life.
-   */
-  bossDuration: 120, bossRespawn: 4, bossSpawnProtection: 1.2,
-  bossHealthFloor: 2000, bossHealthPerPilot: 1500,
-  /** The transformation's closing shockwave knocks nearby pilots back without damage. Overlapping pilots get `overlapImpulse`. */
-  transformShockwave: { radius: 9, impulse: 14, lift: 0.45 }, overlapImpulse: 16,
+  finalDuration: rumble.duration, finalRespawn: 2,
 }
 
 export type FfaRules = typeof ffaRules

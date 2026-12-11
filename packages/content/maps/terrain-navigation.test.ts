@@ -42,7 +42,7 @@ it('reaches every enterable node from the first seat, and returns to the ground 
 })
 
 it('anchors every seat, supply site and patrol point to a nearby node', () => {
-  for (const point of [...map.seats.map(seat => seat.spawn), ...map.supplies, ...map.patrol, map.mechSpawn]) {
+  for (const point of [...map.seats.map(seat => seat.spawn), ...map.supplies, ...map.patrol, ...map.rumble.seats.map(seat => seat.spawn)]) {
     const near = nodes.some(({ position, edges }) => edges.length > 0
       && Math.hypot(position.x - point.x, position.z - point.z) < 6.5 && Math.abs(position.y - point.y) < 2.5)
     expect(near, `${point.x.toFixed(1)}, ${point.z.toFixed(1)}`).toBe(true)

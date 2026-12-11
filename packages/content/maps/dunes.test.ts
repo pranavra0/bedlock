@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { flat, length, minus, unit, vec, type Vec3 } from '../../shared/movement/math'
-import { mechMovement } from '../../shared/movement/mech'
 import { pilotMovement } from '../../shared/movement/pilot'
 import { createMotor, type MovementMotor } from '../../shared/movement/motor'
 import { stepMovement, type MovementInput } from '../../shared/movement/locomotion'
@@ -53,8 +52,7 @@ it('grounds every seat, spawn, supply site and practice start inside the arena',
   const { practice } = map
   const points: [string, Vec3][] = [
     ...map.seats.map(({ spawn }, index) => ['seat ' + index, spawn] as [string, Vec3]),
-    ['mech', map.mechSpawn],
-    ...map.assaultSpawns.map((spawn, index) => ['assault ' + index, spawn] as [string, Vec3]),
+    ...map.rumble.seats.map(({ spawn }, index) => ['final ' + index, spawn] as [string, Vec3]),
     ...map.supplies.map((supply, index) => ['supply ' + index, supply] as [string, Vec3]),
     ...map.patrol.map((point, index) => ['patrol ' + index, point] as [string, Vec3]),
     ['practice', practice.spawn], ['crossing', practice.starts.crossing.spawn], ['cover', practice.starts.cover.spawn],
@@ -81,28 +79,6 @@ it('seats every pilot on a flat pad facing the center', () => {
     const facing = vec(-Math.sin(yaw), 0, -Math.cos(yaw))
     expect(facing.x * -spawn.x + facing.z * -spawn.z).toBeGreaterThan(0.99 * length(flat(spawn)))
   }
-})
-
-it('lets the mech stand on the central mound and walk out under the ring overpass', () => {
-  const world = stage()
-  const onMound = polar(0, 9)
-  const mound = createMotor(world, vec(onMound.x, groundPosition(world, vec(onMound.x, 20, onMound.z), 30)!.y + 0.3, onMound.z), mechMovement)
-  step(mound, 20, {})
-  expect(mound.grounded).toBe(true)
-
-  // Under arc one, away from the slabs: out from the mound's skirt to beyond the deck.
-  const start = polar(22, 33)
-  const outward = unit(flat(polar(22, 1)))
-  const mech = createMotor(world, vec(start.x, groundPosition(world, vec(start.x, 20, start.z), 30)!.y + 0.3, start.z), mechMovement)
-  step(mech, 10, {})
-  let lowest = Infinity
-  for (let tick = 0; tick < 540 && length(flat(mech.position)) < 68; tick++) {
-    step(mech, 1, { wish: outward, facing: outward })
-    const radius = length(flat(mech.position))
-    if (radius > 48.5 && radius < 56.5) lowest = Math.min(lowest, dunesRecipe.ring.height - dunesRecipe.ring.height + mech.position.y)
-  }
-  expect(length(flat(mech.position))).toBeGreaterThan(68)
-  expect(lowest).toBeLessThan(dunesRecipe.ring.channel + 0.1)
 })
 
 function slabRun(boost: boolean) {

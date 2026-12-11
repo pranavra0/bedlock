@@ -217,21 +217,3 @@ it('sends direct slot selection once and cycles weapons on X or the wheel', () =
   expect(decodeInput(sample()).combat.cycleWeapon).toBe(true)
   expect(validateInput({ ...selected, selectSlot: 2 })).toBeUndefined()
 })
-
-it('holds Pounce on RMB and sends Roar as a press edge', () => {
-  const mouse = (button: number, down = true) =>
-    documentEvents.dispatchEvent(Object.assign(new Event(down ? 'mousedown' : 'mouseup'), { button }))
-  mouse(0)
-  mouse(2)
-  key('KeyR')
-  const packet = encodeInput(4, 0, { movement: input.sample(), aim: input.sampleAim(), combat: input.sampleCombat() }, true, 7)
-  expect(decodeInput(packet).combat).toMatchObject({ fire: true, fireHeld: true, pounceHeld: true, roarPressed: true })
-  expect(decodeInput(packet, true).combat).toMatchObject({ fire: false, fireHeld: true, pounceHeld: true, roarPressed: false })
-  expect(input.sampleCombat()).toMatchObject({ fireHeld: true, pounceHeld: true, roarPressed: false })
-  mouse(2, false)
-  expect(input.sampleCombat()).toMatchObject({ pounceHeld: false })
-  mouse(2)
-  documentEvents.pointerLockElement = null
-  documentEvents.dispatchEvent(new Event('pointerlockchange'))
-  expect(input.sampleCombat()).toMatchObject({ fireHeld: false, pounceHeld: false })
-})

@@ -35,8 +35,8 @@ try {
         const { addPatches } = await import(paths.patches) as typeof import('../packages/shared/combat/patches')
         const { applyRoleProfile } = await import(paths.combatant) as typeof import('../packages/shared/combat/combatant')
         const restart = MatchConnection.prototype.restart
-        MatchConnection.prototype.restart = function (options, side, configure) {
-          return restart.call(this, options, side, match => {
+        MatchConnection.prototype.restart = function (options, configure) {
+          return restart.call(this, options, match => {
             configure?.(match)
             const pilot = getOperator(match, this.id)!
             const movement = pilot.baseline.movement

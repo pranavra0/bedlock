@@ -1,3 +1,4 @@
+import type { rumble } from '../../content/match/finals'
 import type { MeteorSequence } from './meteor-event'
 import type { Ability } from '../../content/abilities/pilot'
 import type { PilotWeapon } from '../../content/weapons/pilot'
@@ -7,8 +8,7 @@ import type { Vec3 } from '../movement/math'
 
 export const FFA_ROOM = 'bedlock_ffa'
 
-/** FFA, then Titan selection (`transition`), then the Titan showdown (`boss`), then results. */
-export type RoundStatus = 'lobby' | 'countdown' | 'live' | 'transition' | 'boss' | 'finished'
+export type RoundStatus = 'lobby' | 'countdown' | 'live' | 'final' | 'finished'
 export const botDifficulties = ['Easy', 'Normal', 'Hard'] as const
 export type BotDifficulty = typeof botDifficulties[number]
 export type BotMeleeStyle = 'off' | 'light' | 'mixed'
@@ -71,19 +71,28 @@ export interface StrikeState { id: string; owner: string; position: Vec3; radius
 
 export interface Rank {
   id: string
+  seat: number
   /** Patches carried, which rank the FFA. */
   patches: number
   kills: number
   deaths: number
   streak: number
   bounty: boolean
+  stolen: number
+  spilled: number
+  peakPatches: number
 }
 
+export interface FinalRank extends Rank { score: number }
+
 export interface MatchResult {
-  winner: 'pilots' | 'mech' | 'draw'
-  mech: string | null
-  mechKills: number
-  damage: Record<string, number>
+  winner: string | null
+  placement: FinalRank[]
+}
+
+export interface FinalState {
+  id: typeof rumble.id
+  ranking: FinalRank[]
 }
 
 export interface FfaState {
@@ -92,10 +101,7 @@ export interface FfaState {
   status: RoundStatus
   remaining: number
   ready: string[]
-  candidate: string | null
-  bossHealth: number
-  bossMaxHealth: number
-  bossDamage: Record<string, number>
+  final?: FinalState
   result?: MatchResult
   ranking: Rank[]
   pickups: Loot[]
@@ -113,7 +119,6 @@ export type ProgressEvent =
   | { type: 'spill'; patch: Patch; position: Vec3 }
   /** A parry took a patch from the attacker (`stolen` on the parrier's side, `spill` on the attacker's). */
   | { type: 'steal'; patch: Patch; position: Vec3 }
-  | { type: 'selection' }
   | { type: 'prismArrival'; position: Vec3 }
   | { type: 'prismBreak'; position: Vec3; owner: string }
   | { type: 'fieldEvent'; position: Vec3; name: string; warning: boolean }

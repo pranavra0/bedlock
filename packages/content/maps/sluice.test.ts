@@ -1,9 +1,8 @@
-import { createMotor, type MovementMotor } from '../../shared/movement/motor'
+import { createMotor } from '../../shared/movement/motor'
 import { stepMovement } from '../../shared/movement/locomotion'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { vec, type Vec3 } from '../../shared/movement/math'
-import { mechMovement } from '../../shared/movement/mech'
 import { createStage, removeStageCollider, stageTemplate } from '../../shared/physics/stage'
 import { sluiceSolids } from './sluice'
 
@@ -13,36 +12,11 @@ const north = vec(0, 0, -1)
 beforeAll(async () => { await RAPIER.init() })
 afterEach(() => { for (const world of worlds.splice(0)) world.free() })
 
-function mover(start: Vec3, mech = false) {
+function mover(start: Vec3) {
   const world = createStage(sluiceSolids)
   worlds.push(world)
-  return createMotor(world, start, mech ? mechMovement : undefined)
+  return createMotor(world, start)
 }
-
-function walk(actor: MovementMotor, wish: Vec3, steps: number) {
-  for (let i = 0; i < steps; i++) stepMovement(actor, { wish, facing: wish, jump: false, crouch: false })
-}
-
-it('lets the mech cross both basin banks and clear the bridge overhead at full height', () => {
-  const mech = mover(vec(1, 0.018, 30), true)
-  for (let step = 0; step < 420 && mech.position.z >= -18; step++) walk(mech, north, 1)
-  expect(mech.position.z).toBeLessThan(-17)
-  expect(mech.position.y).toBeCloseTo(-5, 1)
-  for (let step = 0; step < 300 && mech.position.z >= -49; step++) walk(mech, north, 1)
-  expect(mech.position.z).toBeLessThan(-47)
-  expect(mech.position.y).toBeCloseTo(0, 1)
-  expect(mech.grounded).toBe(true)
-})
-
-it('lets the mech ascend the west ramp and turn across the transfer deck', () => {
-  const mech = mover(vec(-47, 0.018, 33), true)
-  for (let step = 0; step < 360 && mech.position.z > -12; step++) walk(mech, north, 1)
-  expect(mech.position.y).toBeCloseTo(8.5, 1)
-  for (let step = 0; step < 620 && mech.position.x <= 20; step++) walk(mech, vec(1), 1)
-  expect(mech.position.x).toBeGreaterThan(20)
-  expect(mech.position.y).toBeCloseTo(8.5, 1)
-  expect(mech.grounded).toBe(true)
-})
 
 it('raises both shoulders of the viaduct and ramp while keeping the deck junction level', () => {
   const world = createStage(sluiceSolids)

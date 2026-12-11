@@ -22,7 +22,7 @@ it('plays each predicted dash once through acknowledgement and skips a rejected 
   }
   const press = { ...input, combat: { ...input.combat, dashPressed: true } }
   try {
-    connection.restart({ bots: 1, seed: 7, difficulty: 'Normal' }, undefined, match => {
+    connection.restart({ bots: 1, seed: 7, difficulty: 'Normal' }, match => {
       const pilot = getOperator(match, connection.id)!
       // Fuel for exactly one ordinary dash before the second press.
       pilot.movement.rocket.fuel = pilot.movement.tuning.rocket.capacity * pilotDash.fuelFraction
@@ -58,7 +58,7 @@ it('presents confirmed contact once to the attacker, victim and observer paths',
   try {
     let local!: Operator
     let bots!: Operator[]
-    connection.restart({ bots: 2, seed: 7, difficulty: 'Normal' }, undefined, match => {
+    connection.restart({ bots: 2, seed: 7, difficulty: 'Normal' }, match => {
       local = getOperator(match, connection.id)!
       bots = operators(match).filter(actor => actor.brain)
       for (const actor of [local, ...bots]) actor.life.spawnProtectedUntil = 0

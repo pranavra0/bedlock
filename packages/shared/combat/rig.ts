@@ -35,7 +35,7 @@ export const freshRig = (id?: Rig): RigState => ({ ...(id && { id }), burstAt: 0
 export function rigTuning(entity: Pilot) { return entity.rig.id ? rigPatches(entity, entity.rig.id).tuning : undefined }
 
 /** The dash, with the rig's and its movement patches applied. */
-export function dashTuning(entity: Pilot) { return rigPatches(entity, entity.role === 'pilot' ? entity.rig.id : undefined).dash }
+export function dashTuning(entity: Pilot) { return rigPatches(entity, entity.rig.id).dash }
 
 /** Installs a rig, or the standard flight with none. The motor keeps its state. */
 export function equipRig(entity: Pilot, rig: Rig | undefined) {
@@ -150,7 +150,7 @@ export function tetherRope(entity: Pilot): MovementRope | undefined {
   const line = entity.rig.tether
   const tether = rigTuning(entity)?.tether
   if (!line) return
-  if (!tether || entity.role !== 'pilot') { delete entity.rig.tether; return }
+  if (!tether) { delete entity.rig.tether; return }
   const { world } = entity
   if (world.tick >= line.until || recovering(entity)) { releaseTether(entity, false); return }
   const center = motorCenter(entity.movement)

@@ -13,7 +13,6 @@ export interface CaptureSetup {
   /** The weapon and ability the captured pilot starts with. */
   loadout?: PracticeLoadout
   seats?: Vec3[]
-  mech?: boolean
 }
 
 export interface CaptureFrame {

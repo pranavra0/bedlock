@@ -9,7 +9,6 @@ import type { Impulse, ImpulseCause, SubmittedImpulse } from './components'
 import { pendingLanding, landingImpact } from './effects'
 import { emitCombat } from './events'
 import { beginRecovery, dashState, healthImpulseMultiplier } from './recovery'
-import { activeModifiers, cancelActionMotion, sweepingStrike } from './operator-actions'
 import { isDead, ticks } from './rules'
 import { endHang } from './air-melee'
 import { sumImpulses } from './spatial'
@@ -27,7 +26,7 @@ export function recovering(entity: Pilot) { return entity.world.tick < entity.de
 export function staggered(entity: Pilot) { return entity.world.tick < (entity.defense.staggerUntil ?? 0) }
 
 export function launchSteering(entity: Pilot) {
-  const launched = recovering(entity) ? (entity.role === 'pilot' ? pilotLaunch : launchTuning).steering : 1
+  const launched = recovering(entity) ? pilotLaunch.steering : 1
   return staggered(entity) ? Math.min(launched, parryTuning.staggerSteering) : launched
 }
 
@@ -38,7 +37,7 @@ export function isHostileImpulse({ id, life, vitals, world: { policy, tick } }: 
 
 export function prepareCharacterImpulse(entity: Pilot, impulse: Impulse): SubmittedImpulse {
   if (!isHostileImpulse(entity, impulse.cause)) return impulse
-  const multiplier = entity.role === 'pilot' ? healthImpulseMultiplier(entity.vitals) : 1
+  const multiplier = healthImpulseMultiplier(entity.vitals)
   return { ...impulse, hostile: true, vector: multiplier === 1 ? impulse.vector : scale(impulse.vector, multiplier) }
 }
 
@@ -50,37 +49,38 @@ export function receiveImpulses(entity: Pilot, contributions: readonly Submitted
     state.impulseUsed = 0
   }
   let strong = false
-  let strongExternal = false
   let hostileLaunch = vec()
   for (const impulse of contributions) {
     if (!impulse.strong) continue
     strong = true
-    strongExternal ||= impulse.cause.kind === 'environment' || impulse.cause.source !== entity.id
     if (impulse.hostile) hostileLaunch = plus(hostileLaunch, impulse.vector)
   }
   const push = sumImpulses(contributions)
   const mass = entity.movement.tuning.mass
   const resisted = strong && tick < state.resistUntil
-  const resistance = strongExternal ? activeModifiers(entity)?.strongImpulseResistance ?? 1 : 1
   const magnitude = Math.min(launchTuning.maximumImpulse * launchCapScale(entity, contributions) - state.impulseUsed,
-    length(push) / mass * resistance * (resisted ? launchTuning.repeatedScale : 1))
+    length(push) / mass * (resisted ? launchTuning.repeatedScale : 1))
   if (magnitude <= cut) return
   const direction = unit(push)
   // A pilot's resultant push must still carry a meaningful part of the hostile launch.
-  const hostileMagnitude = entity.role === 'pilot' ? dot(hostileLaunch, direction) : length(hostileLaunch)
-  const accepted = !isDead(entity.vitals) && hostileMagnitude / mass * resistance > cut
-    && beginRecovery(state, tick, (entity.role === 'pilot' ? pilotLaunch : launchTuning).recovery / Math.sqrt(mass),
-      launchTuning.resistance, entity.role === 'pilot' ? pilotLaunch.dashAfter : undefined)
+  const hostileMagnitude = dot(hostileLaunch, direction)
+  const accepted = !isDead(entity.vitals) && hostileMagnitude / mass > cut
+    && beginRecovery(state, tick, pilotLaunch.recovery / Math.sqrt(mass),
+      launchTuning.resistance, pilotLaunch.dashAfter)
   state.impulseUsed += magnitude
   impulseMovement(entity.movement, scale(direction, magnitude))
+  if (entity.world.policy.pushed) {
+    for (const impulse of contributions) {
+      if (impulse.hostile && impulse.cause.kind === 'actor' && dot(impulse.vector, direction) > cut) {
+        entity.world.policy.pushed(impulse.cause.source, entity.id)
+      }
+    }
+  }
   if (accepted) {
     const dash = dashState(entity)
     if (dash) delete dash.commitment
     cancelPlunge(entity.movement)
-    cancelActionMotion(entity)
     entity.world.entities.remove(entity.id, landingImpact)
-    const strike = entity.world.entities.get(entity.id, sweepingStrike)
-    if (strike) strike.swing = undefined
     entity.world.entities.remove(entity.id, pendingLanding)
     interruptSword(entity)
     endHang(entity)

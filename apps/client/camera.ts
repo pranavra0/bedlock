@@ -1,5 +1,5 @@
 import { cameraDistance } from '../../packages/shared/movement/motor'
-import { aimPose, facingOf, titanView } from '../../packages/shared/combat/aim'
+import { aimPose, facingOf } from '../../packages/shared/combat/aim'
 import type { Pilot } from '../../packages/shared/combat/combatant'
 import { MathUtils, PerspectiveCamera, Vector3 } from 'three'
 import { length, type Vec3, plus, scale, unit, vec } from '../../packages/shared/movement/math'
@@ -50,13 +50,10 @@ export class FollowCamera {
 
   dash() { this.dashKick = 4 }
 
-  /** The Titan's Pounce: a wider FOV as it leaves the ground. */
-  pounce() { this.dashKick = 7 }
-
   /** A huge blast nearby: the view punches wide. */
   blast(strength: number) { this.dashKick = Math.max(this.dashKick, 10 * strength) }
 
-  /** A short shake, scaled by how hard the Titan landed. */
+  /** A short shake, scaled by the strength of the impact. */
   shake(strength: number, duration = 0.28) {
     if (strength * duration < this.shakeStrength * this.shakeFor) return
     this.shakeStrength = strength
@@ -109,12 +106,12 @@ export class FollowCamera {
     this.gooseBurst = false
   }
 
-  spectate(operator: Pick<OperatorState, 'position' | 'height' | 'aim' | 'role'>, arena: Pilot, elapsed: number, ragdoll?: Vec3) {
+  spectate(operator: Pick<OperatorState, 'position' | 'height' | 'aim'>, arena: Pilot, elapsed: number, ragdoll?: Vec3) {
     const { position, height, aim } = operator
     const facing = facingOf(aim.yaw)
-    const anchor = ragdoll ? plus(ragdoll, vec(0, 0.2)) : plus(position, vec(0, height * (operator.role === 'mech' ? 0.78 : 0.86)))
+    const anchor = ragdoll ? plus(ragdoll, vec(0, 0.2)) : plus(position, vec(0, height * 0.86))
     const direction = unit(vec(-facing.x + Math.cos(aim.yaw) * 0.13, 0.32, -facing.z - Math.sin(aim.yaw) * 0.13))
-    const available = cameraDistance(arena.movement, anchor, direction, operator.role === 'mech' ? 11.5 : 5.2)
+    const available = cameraDistance(arena.movement, anchor, direction, 5.2)
     this.view.position.copy(plus(anchor, scale(direction, available)))
     this.lookAt.copy(anchor)
     if (!ragdoll) this.lookAt.addScaledVector(new Vector3(facing.x, aim.pitch * 0.62, facing.z), 4)
@@ -140,7 +137,7 @@ export class FollowCamera {
 
   update(position: Vec3, arena: Pilot, input: Input, elapsed: number, weapon?: PilotWeapon, glance?: { point: Vec3; weight: number }, reduced = false) {
     const m = arena.movement
-    const aiming = input.aiming && arena.role !== 'mech'
+    const aiming = input.aiming
     if (aiming || reduced) this.clearImpact()
     const contact = this.contactHold.advance(elapsed)
     if (contact.sample) {
@@ -154,15 +151,6 @@ export class FollowCamera {
     }
     this.dashKick = MathUtils.damp(this.dashKick, 0, 14, elapsed)
     this.shakeFor = Math.max(0, this.shakeFor - elapsed)
-    if (arena.role === 'mech') {
-      // The same view the simulation casts the Pounce aim from, so the crosshair and the landing agree.
-      const { origin, direction: aim } = titanView(m, position, input)
-      this.view.position.set(origin.x, origin.y, origin.z)
-      this.applyShake(1)
-      this.view.lookAt(this.lookAt.copy(this.view.position).add(this.cameraForward.set(aim.x, aim.y, aim.z)))
-      this.fovToward(this.fov + Math.min(9, length(m.velocity) * 0.18) + this.dashKick, elapsed, this.impactKick)
-      return aim
-    }
     const aim = aimPose(arena.look.aimRig, m, position, input.sampleAim(), arena.look.recoil)
     this.cameraForward.set(aim.direction.x, aim.direction.y, aim.direction.z)
     const closer = cameraDistance(arena.movement, aim.origin, this.cameraForward, 0.55 * (1 - arena.look.aimRig.ads))

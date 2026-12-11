@@ -11,8 +11,9 @@ beforeAll(async () => { await RAPIER.init() })
 
 function testWorld(width = 150) {
   const solids: StageBox[] = [{ center: vec(0, -0.5), size: vec(width, 1, 150), tone: 'floor' }]
+  const routes = [] as const
   return createCombatWorld({ ...sluiceMap, solids, createStage: () => createStage(solids),
-    patrol: [vec(10, 0, 0)], routes: () => [], contains: () => true })
+    patrol: [vec(10, 0, 0)], routes: () => routes, contains: () => true })
 }
 
 it.each<BotDifficulty>(['Easy', 'Normal', 'Hard'])('%s bots leave attack gaps even against a vulnerable opponent', difficulty => {
@@ -53,5 +54,20 @@ it('does not strafe off a narrow ledge while fighting a visible opponent', () =>
     const input = botCommand(bot, pilot, 1, [rival], [], [])
     expect(bot.intent).toBe('Pursue')
     expect(input.movement.wish).toEqual(vec())
+  } finally { disposeCombatWorld(world) }
+})
+
+it('moves on from a loot goal when repeated recoveries make no progress', () => {
+  const world = testWorld()
+  try {
+    const pilot = spawnPilot(world, vec(), { id: 'stalled-bot', seed: 1 })
+    pilot.movement.grounded = true
+    const bot = createBot(0, 10, 'Normal')
+    const loot = { id: 1, kind: 'patch', patch: 'lift', position: vec(0, 0.1, -7) } as const
+    expect(botCommand(bot, pilot, 1, [], [loot], []).movement.wish.z).toBeLessThan(0)
+    expect(bot.intent).toBe('Collect patch')
+    for (let tick = 2; tick <= 100; tick++) botCommand(bot, pilot, tick, [], [loot], [])
+    expect(bot.intent).toBe('Patrol')
+    expect(botCommand(bot, pilot, 110, [], [loot], []).movement.wish.x).toBeGreaterThan(0)
   } finally { disposeCombatWorld(world) }
 })
