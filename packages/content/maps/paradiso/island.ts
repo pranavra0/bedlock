@@ -578,7 +578,8 @@ const rimPoints = (() => {
 })()
 /** Across the rim band, from inside the rim out to the skirt's edge. The ground rolls over the lip past 0. */
 const bandAcross = [-4, -3, -2, -1.2, -0.5, 0, 0.6, 1.2, 1.8, 2.4]
-const lipDrop = (out: number) => 9 * (out / rimLip) ** 2
+/** How far the ground has fallen `out` units past the rim, over the lip. */
+export const lipDrop = (out: number) => 9 * (out / rimLip) ** 2
 
 /**
  * The island's sides: a band of convex wall pieces standing just outside the rim, under the lip, tapering in toward
@@ -848,8 +849,6 @@ export interface ParadisoBuild {
   onRoad(x: number, z: number): boolean
   /** Still water: Mirror Lake, and the Flume's channel. */
   water: { lake: typeof lake; flume: readonly Vec3[] }
-  /** The Highlands waterfall, from the plateau's edge onto the Flume's head. */
-  cascade: { x: number; z: number; top: number; bottom: number; width: number }
   /** Rounded solids, whose curved sides the client shades smooth. */
   smooth: { has(solid: StageSolid): boolean }
   /** Sourced scenery models, placed over the collision that stands for them. */
@@ -1601,7 +1600,6 @@ function build(): ParadisoBuild {
   return {
     map, regionOf, roads, onRoad: roadWidth, surface: navigationField, groundCover, rimBand,
     water: { lake, flume: flume.path },
-    cascade: { x: -100, z: -52, top: 36, bottom: surfaceAt(-100, -46), width: 7 },
     smooth: roundedHulls, dressing, dressed, dressingCollisions,
   }
 }

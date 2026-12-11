@@ -1,3 +1,4 @@
+import { pilotHealth } from '../../content/combat/pilot'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
 import { disposeCombatWorld, createCombatWorld, practicePolicy, spawnPilot, stepCombat, type CombatPolicy } from './world'
@@ -201,6 +202,6 @@ it('lands a 120 ms shooter’s lead on a strafing target only with spawn-time la
     }
     return runner.vitals.value
   }
-  expect(duel(true)).toBeLessThan(100)
-  expect(duel(false)).toBe(100)
+  expect(duel(true)).toBeLessThan(pilotHealth)
+  expect(duel(false)).toBe(pilotHealth)
 })

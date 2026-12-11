@@ -19,6 +19,8 @@ import { cancelStrike } from './practice-targets'
 import { resetDrone } from './drone'
 import { freshRig, type RigState } from './rig'
 import { noPatches, type PatchCounts } from '../../content/patches/pilot'
+import type { AirCharge } from './air-duel'
+import { pilotHealth } from '../../content/combat/pilot'
 import { effectivePatches, patchedMovement } from './patches'
 
 export interface PilotOptions {
@@ -39,6 +41,7 @@ export interface SwordSwing {
   momentum?: number
   /** Fraction of a base fuel tank spent on this heavy. */
   fuelCharge?: number
+  airCharge?: AirCharge
   /** The heavy's camera aim at release. The launch follows it within a cone. */
   launch?: Vec3
   /**
@@ -78,6 +81,7 @@ export interface SwordControl {
   swordSwing?: SwordSwing
   meleeSince: number
   fuelCharge?: number
+  airCharge?: AirCharge
   meleeConsumed: boolean
 }
 
@@ -87,17 +91,20 @@ export interface Defense {
   attackLockUntil: number
   /** A parried attacker has reduced steering until this tick. */
   staggerUntil?: number
-  /** After a successful parry, the defender's strike on this target is guaranteed until the stagger ends. */
+  /** After a successful parry, the defender's strike on this target is easier to land for a short window. */
   punish?: { target: string; until: number }
   /** Air melee exchange. See `air-melee.ts`. */
   hang?: import('./air-melee').HangState
   /** A spiked pilot that lands before this tick is knocked down. */
   spikeUntil?: number
   knockdown?: import('./air-melee').KnockdownState
-  /** Speed held by a heavy charge or a parry, spent by the next heavy, lunge or dash. See `air-duel.ts`. */
+  /** Speed held by an Anchor brake or a parry, spent by the next heavy, lunge or dash. See `air-duel.ts`. */
+  hoverBrake?: { tick: number; speed: number }
   stored?: import('./air-duel').StoredSpeed
   /** A whiffed heavy or lunge keeps its speed and turns sharper until this tick. */
   carryUntil?: number
+  /** Next eligible tick for a confirmed air-combat fuel refund. */
+  airFuelAt?: number
 }
 
 export interface Pilot {
@@ -123,11 +130,12 @@ export interface Pilot {
 }
 
 export const freshDefense = (): Defense => ({ guard: freshGuard(), recovery: freshRecovery(), attackLockUntil: 0,
-  stored: undefined, carryUntil: undefined })
+  staggerUntil: undefined, punish: undefined, hang: undefined, spikeUntil: undefined, knockdown: undefined,
+  stored: undefined, hoverBrake: undefined, carryUntil: undefined, airFuelAt: undefined })
 
 export function createPilot(world: CombatWorld, position: Vec3, options: PilotOptions = {}): Pilot {
   const { id = 'player', spawnYaw: yaw = 0, spawnPitch: pitch = -0.07, seed = 0x4b39a221 } = options
-  const baseline = { movement: options.pilotTuning ?? pilotMovement, health: options.baseHealth ?? createVitals().max }
+  const baseline = { movement: options.pilotTuning ?? pilotMovement, health: options.baseHealth ?? pilotHealth }
   const movement = createMotor(world.terrain, position, baseline.movement)
   stepMovement(movement, { wish: vec(), facing: facingOf(yaw), jump: false, crouch: false })
   return {
@@ -220,6 +228,7 @@ export function clearBufferedInput(entity: Pilot) {
   entity.swordControl.meleeSince = entity.swordControl.meleeBufferedUntil = entity.weaponControl.fireBufferedUntil = 0
   entity.swordControl.meleeConsumed = false
   delete entity.swordControl.fuelCharge
+  delete entity.swordControl.airCharge
   entity.swordControl.swordSwing = undefined
 }
 
@@ -229,6 +238,7 @@ export function interruptSword(entity: Pilot) {
   if (swordControl.meleeSince || swordControl.swordSwing) swordControl.meleeBufferedUntil = 0
   swordControl.meleeSince = 0
   delete swordControl.fuelCharge
+  delete swordControl.airCharge
   swordControl.swordSwing = undefined
   const dash = dashState(entity)
   if (dash?.commitment?.kind === 'heavy') delete dash.commitment

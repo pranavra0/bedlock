@@ -44,15 +44,15 @@ export interface SkateTuning {
 }
 
 /**
- * Anchor: braking into a hover holds the speed it killed, like the heavy charge does. The next dash, heavy or lunge
+ * Anchor: braking into a hover holds the speed it killed, for a short time. The next dash, heavy or lunge
  * spends it, so a pilot can stop dead and leave just as fast.
  */
 export interface HoverHoldTuning {
   /** Slower than this, a hover holds nothing. */
   minimumSpeed: number
-  /** Share of the speed at the start of the hover that is held. */
+  /** Share of the speed removed by the hover brake that is held. */
   store: number
-  /** Seconds the held speed lasts after the hover catches it. A faster entry replaces it and restarts the clock. */
+  /** Seconds the held speed lasts after braking. A stronger brake replaces a smaller hold. */
   seconds: number
 }
 
@@ -82,6 +82,8 @@ export interface BurstTuning {
 /** Tether: the dash fires a line along the aim. It hooks a pilot or terrain and reels the pilot in, swinging. */
 export interface TetherTuning {
   range: number
+  terrainReach?: number
+  terrainCone?: number
   /** A pilot within this angle of the aim (radians) is hooked ahead of terrain. */
   cone: number
   /** The line closes at least this fast; sideways speed and gravity are left alone, so the pilot swings. */

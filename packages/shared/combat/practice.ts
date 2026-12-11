@@ -2,7 +2,7 @@ import { chestPoint } from './aim'
 import { emitCombat } from './events'
 import { freshFractures, syncFractures } from './fracture'
 import { clamp, isDead, combatTuning as t, ticks } from './rules'
-import { type Pilot, clearAbilityEffects, respawn } from './combatant'
+import { type Pilot, applyRoleProfile, clearAbilityEffects, respawn } from './combatant'
 import { canParry, deflectMelee } from './weapons'
 import { swordTuning, swordVolume } from '../../content/weapons/pilot'
 import type { PilotWeapon } from '../../content/weapons/pilot'
@@ -21,13 +21,21 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { traceShot, castPlayer } from './hitboxes'
 import { destroyOwned, operatorMotor, practiceMotor, transform } from './components'
 import { barrage, cutHoles, grantPower, groundUnder, orbitalStrike, prize, spawnPrism } from './orbital'
+import { type Patch, patchIds } from '../../content/patches/pilot'
+import { addPatches } from './patches'
 import { prismRules } from '../../content/match/prism'
 import type { CombatWorld } from './world'
 import { equipAbility } from './abilities'
 import { cancelStrike, dummyBehavior, dummyStrikeOrigin, resetDummy, slideDummy, type Dummy } from './practice-targets'
 
 /** Practice equipment: the pistol plus one chosen weapon, the chosen ability, all full, and the chosen rig. */
-export interface PracticeLoadout { weapon?: PilotWeapon; ability?: Ability; rig?: Rig }
+export interface PracticeLoadout {
+  weapon?: PilotWeapon
+  ability?: Ability
+  rig?: Rig
+  health?: number
+  patch?: { kind: Patch; count: number } | null
+}
 
 export function setPracticeLoadout(entity: Pilot, loadout: PracticeLoadout) {
   resetDrone(entity)
@@ -37,11 +45,22 @@ export function setPracticeLoadout(entity: Pilot, loadout: PracticeLoadout) {
   equipAbility(entity.abilities, loadout.ability)
   entity.abilities.endless = true
   if (loadout.rig !== entity.rig.id) equipRig(entity, loadout.rig)
+  if (loadout.health !== undefined && loadout.health > 0 && Number.isFinite(loadout.health) && loadout.health !== entity.baseline.health) {
+    entity.baseline.health = loadout.health
+    applyRoleProfile(entity)
+    refillPracticeVitals(entity)
+  }
+  if (loadout.patch !== undefined) for (const kind of patchIds) {
+    const desired = kind === loadout.patch?.kind && Number.isFinite(loadout.patch.count) ? Math.round(loadout.patch.count) : 0
+    addPatches(entity, kind, desired - entity.patches[kind])
+  }
   entity.weaponControl.fireBufferedUntil = 0
 }
 
 export function practiceLoadout(entity: Pilot): PracticeLoadout {
-  return { weapon: entity.weaponControl.arsenal.slots[1]?.weapon, ability: entity.abilities.equipped, rig: entity.rig.id }
+  const kind = patchIds.find(id => entity.patches[id] > 0)
+  return { weapon: entity.weaponControl.arsenal.slots[1]?.weapon, ability: entity.abilities.equipped, rig: entity.rig.id,
+    health: entity.baseline.health, ...(kind && { patch: { kind, count: entity.patches[kind] } }) }
 }
 
 /** The map's practice rig stands, set on the ground under each point. */

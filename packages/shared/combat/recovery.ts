@@ -5,6 +5,7 @@ import { dashControl } from './components'
 
 export interface RecoveryState {
   until: number
+  dashAt?: number
   resistUntil: number
   impulseTick: number
   impulseUsed: number
@@ -46,9 +47,10 @@ export function healthImpulseMultiplier({ value, max }: Pick<Vitals, 'value' | '
   return 1 + pilotLaunchHealthBonus * (1 - ratio)
 }
 
-export function beginRecovery(state: RecoveryState, tick: number, duration: number, resistance: number) {
+export function beginRecovery(state: RecoveryState, tick: number, duration: number, resistance: number, dashAfter?: number) {
   if (tick < state.resistUntil) return false
   state.until = tick + ticks(duration)
   state.resistUntil = tick + ticks(resistance)
+  if (dashAfter !== undefined) state.dashAt = tick + ticks(duration * dashAfter)
   return true
 }

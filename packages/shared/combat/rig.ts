@@ -1,5 +1,5 @@
 import type { Rig } from '../../content/rigs/pilot'
-import { dot, length, minus, plus, scale, unit, type Vec3 } from '../movement/math'
+import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { motorCenter } from '../movement/motor'
 import type { MovementRope } from '../movement/locomotion'
 import { distanceToTerrain, hasClearPath } from '../physics/stage'
@@ -39,6 +39,10 @@ export function dashTuning(entity: Pilot) { return rigPatches(entity, entity.rol
 
 /** Installs a rig, or the standard flight with none. The motor keeps its state. */
 export function equipRig(entity: Pilot, rig: Rig | undefined) {
+  if (rig !== entity.rig.id && rigTuning(entity)?.hoverHold) {
+    delete entity.defense.hoverBrake
+    if (entity.defense.stored?.hover) delete entity.defense.stored
+  }
   if (rig) entity.rig.id = rig
   else delete entity.rig.id
   delete entity.rig.tether
@@ -104,9 +108,24 @@ export function fireTether(entity: Pilot) {
     impulseBody(world, best.id, { vector: scale(unit(minus(origin, best.center)), tether.yank), strong: false,
       cause: { kind: 'actor', source: entity.id } })
   } else {
-    const reach = distanceToTerrain(world.terrain, origin, aim, tether.range)
-    if (reach >= tether.range - 0.01) return false
-    entity.rig.tether = { anchor: plus(origin, scale(aim, reach)), until }
+    const range = tether.range + (tether.terrainReach ?? 0)
+    const cone = tether.terrainCone ?? 0
+    const right = vec(Math.cos(entity.look.aim.yaw), 0, -Math.sin(entity.look.aim.yaw))
+    const up = vec(-right.z * aim.y, right.z * aim.x - right.x * aim.z, right.x * aim.y)
+    const offsets = [vec(), scale(right, cone), scale(right, -cone), scale(up, cone), scale(up, -cone)]
+    let anchor: Vec3 | undefined
+    let nearest = range
+    for (const [index, offset] of offsets.entries()) {
+      if (index && !cone) break
+      const direction = unit(plus(aim, offset))
+      const distance = distanceToTerrain(world.terrain, origin, direction, range)
+      if (distance >= nearest - 0.01 || distance < tether.releaseDistance) continue
+      anchor = plus(origin, scale(direction, distance))
+      if (!index) break
+      nearest = distance
+    }
+    if (!anchor) return false
+    entity.rig.tether = { anchor, until }
   }
   emitCombat(entity, { type: 'tether', point: origin, to: entity.rig.tether.anchor, phase: 'hook' })
   return true

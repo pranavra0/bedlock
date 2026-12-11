@@ -39,6 +39,7 @@ export class AbilityView {
   private readonly rings
   private readonly pulses
   private readonly ends: number[] = []
+  private readonly wallMotion = new Map<string, { revision: number; warps?: number; velocity: Vec3; scrapeAt: number }>()
   private readonly forms: GunbotForms
   private readonly direction = new Vector3()
   private readonly point = new Vector3()
@@ -73,6 +74,7 @@ export class AbilityView {
     this.forms.begin(elapsed)
     this.drawActor(arena, local, arena.world.tick)
     for (const actor of peers) this.drawActor(arena, actor, viewTick)
+    for (const id of this.wallMotion.keys()) if (id !== local.id && !peers.some(actor => actor.id === id)) this.wallMotion.delete(id)
     for (const projectile of fieldProjectiles) this.drawProjectile(projectile, viewTick)
     this.forms.finish()
     this.finishFrame()
@@ -88,6 +90,7 @@ export class AbilityView {
   }
 
   clear() {
+    this.wallMotion.clear()
     this.ends.length = 0
     this.pulses.show(0)
     this.forms.clear()
@@ -99,9 +102,12 @@ export class AbilityView {
     for (const pad of actor.pads) this.drawPad(pad, tick)
     for (const field of actor.fields) this.drawTwister(arena, field, field.until - tick)
     this.forms.actor(actor)
-    if (actor.recovering && length(actor.velocity) > 5) this.drawTrail(actor)
+    if ((actor.recovering || actor.staggered) && length(actor.velocity) > 4) this.drawTrail(actor)
     if (actor.guarding) this.drawGuard(actor)
-    if (actor.health > 0) this.drawAirReads(actor)
+    if (actor.health > 0) {
+      this.drawAirReads(actor)
+      this.drawWallScrape(arena, actor)
+    }
     if (actor.landing?.point) this.drawLanding(arena, actor.landing)
     if (actor.plunging && actor.health > 0) this.drawMeteor(actor)
     if (actor.drone && actor.drone.phase !== 'docked' && actor.health > 0) this.drawDrone(actor.drone)
@@ -155,13 +161,13 @@ export class AbilityView {
       ball.userData.expiryFlash = remaining > 0 && remaining <= ticks(1.5) && Math.floor(remaining / ticks(.15)) % 2 === 0 ? .75 : 0
       ball.position.copy(position)
       ball.quaternion.setFromAxisAngle(ballSpinAxis, distance / pilotAbilities.dodgeball.radius)
-      if (projectile.velocity && length(projectile.velocity) > 17) {
+      if (projectile.velocity && length(projectile.velocity) > 10) {
         const tangent = this.axis.set(direction.z, 0, -direction.x).normalize()
         if (tangent.lengthSq() < .001) tangent.set(1, 0, 0)
         for (const side of [-1, 1]) {
-          const center = this.point.copy(position).addScaledVector(tangent, side * 3.75).addScaledVector(direction, -3.2)
-          this.add({ shape: abilityInk.ribbon, point: center, axis: direction, width: .28, height: 2.75,
-            color: tint, opacity: .38, plane: effectPlane.ribbon, phase: side * 2 })
+          const center = this.point.copy(position).addScaledVector(tangent, side * 1.08).addScaledVector(direction, -1.65)
+          this.add({ shape: abilityInk.ribbon, point: center, axis: direction, width: .18, height: 2.75,
+            color: tint, opacity: .64, plane: effectPlane.ribbon, phase: side * 2 })
         }
       }
     }
@@ -245,6 +251,29 @@ export class AbilityView {
     point.y += actor.height * .65
     this.add({ shape: abilityInk.ribbon, point, axis, width: .34, height: distance, color: color.recovery,
       opacity: .65, plane: effectPlane.ribbon })
+  }
+
+  private drawWallScrape(arena: Pilot, actor: PilotViewState) {
+    const previous = this.wallMotion.get(actor.id)
+    const continuous = previous?.revision === actor.revision && previous.warps === actor.warps
+    const sample = { revision: actor.revision, warps: actor.warps, velocity: actor.velocity, scrapeAt: continuous ? previous.scrapeAt : 0 }
+    this.wallMotion.set(actor.id, sample)
+    const wall = actor.wall
+    if (!wall || actor.wallKick || !continuous || this.clock < sample.scrapeAt) return
+    const into = -dot(previous.velocity, wall.normal)
+    const lost = into + Math.min(0, dot(actor.velocity, wall.normal))
+    if (into < 7 || lost < 4) return
+    const chest = plus(actor.position, vec(0, actor.height * 0.58))
+    const direction = scale(wall.normal, -1)
+    const hit = stageSurface(arena.world.terrain, chest, direction, wall.gap + actor.height * 0.35, false)
+    if (!hit) return
+    const point = plus(chest, scale(direction, Math.max(0, hit.timeOfImpact - 0.045)))
+    const tangent = minus(previous.velocity, scale(direction, into))
+    const strength = MathUtils.clamp(lost / 18, 0.25, 1)
+    this.pulse({ shape: abilityInk.ribbon, point, axis: length(tangent) > 1 ? unit(tangent) : up,
+      width: 0.15 + 0.18 * strength, height: 0.45 + strength, color: color.hot, opacity: 0.9, life: 0.14,
+      plane: effectPlane.ribbon })
+    sample.scrapeAt = this.clock + 0.15
   }
 
   private drawPad(pad: BouncePad, tick: number) {

@@ -47,7 +47,7 @@ function stage(solids = [floor], arenaBounds?: { x: number; z: number }) {
   const world = createCombatWorld(solids, { authoritative: true, arenaBounds })
   const make = (id: string, position: Vec3, yaw = 0, mech = false) => {
     const spawn = { ...position, y: position.y + 0.018 }
-    const arena = spawnPilot(world, spawn, { id, spawnYaw: yaw, seed: 1 })
+    const arena = spawnPilot(world, spawn, { id, spawnYaw: yaw, seed: 1, baseHealth: 100 })
     if (mech) setRole(arena, 'mech')
     if (world.entities.query(operatorMotor).length === 1) arenas.push(arena)
     return arena
@@ -306,10 +306,10 @@ it('parries simultaneous air heavies from the front and rear and staggers both a
   step({ first: heavy(a), second: heavy(b) }, ticks(swordTuning.heavyWindup) - 2)
   step({ guard: { combat: { parryPressed: true } }, first: heavy(a), second: heavy(b) })
   step({ first: { aim: heavy(a).aim }, second: { aim: heavy(b).aim } })
+  const pressed = defender.world.tick - 1
   expect(defender.vitals.value).toBe(100)
   expect(events().filter(event => event.type === 'parry')).toHaveLength(2)
-  const pressed = defender.world.tick - 1
-  expect(defender.defense.guard.readyAt).toBe(pressed + ticks(parryTuning.repeatDelay))
+  expect(defender.defense.guard.readyAt).toBe(Math.max(defender.world.tick, pressed + ticks(parryTuning.repeatDelay)))
   expect(defender.defense.guard.attackAt).toBe(defender.world.tick + ticks(parryTuning.successRecovery))
   for (const attacker of [first, second]) {
     expect(attacker.defense.staggerUntil).toBe(defender.world.tick + ticks(parryTuning.stagger))
@@ -416,7 +416,7 @@ it('rolls a Big Wheel where the camera looks, puts the blade away, runs a rival 
   expect(drone.phase).toBe('recalling')
 })
 
-it('commits an unobstructed aerial heavy lunge over the same distance as on the ground', () => {
+it('carries a fully charged aerial heavy farther than a grounded heavy', () => {
   const { make, step } = stage()
   const ground = make('ground', vec(4, 0, 0))
   const air = make('air', vec(-4, 10, 0))
@@ -426,7 +426,7 @@ it('commits an unobstructed aerial heavy lunge over the same distance as on the 
   step({ ground: hold, air: hold }, ticks(swordTuning.heavyWindup) + 20)
   step({}, 17)
   expect(ground.movement.position.z).toBeLessThan(-4)
-  expect(air.movement.position.z).toBeCloseTo(ground.movement.position.z, 1)
+  expect(air.movement.position.z).toBeLessThan(ground.movement.position.z - 3)
 })
 
 it.each([
@@ -455,7 +455,7 @@ it.each([
 it('captures approach speed at heavy activation and replays the lunge across snapshots', () => {
   const live = stage()
   const pilot = live.make('pilot', vec(0, 10))
-  const copy = spawnPilot(createCombatWorld([floor], { prediction: true }), pilot.spawn.position, { id: pilot.id })
+  const copy = spawnPilot(createCombatWorld([floor], { prediction: true }), pilot.spawn.position, { id: pilot.id, baseHealth: pilot.baseline.health })
   arenas.push(copy)
   const hold = { combat: { melee: true } }
   live.step({ pilot: { combat: { melee: true, meleePressed: true } } })

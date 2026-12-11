@@ -5,7 +5,7 @@ import { isDead, ticks } from '../combat/rules'
 import { removePilot } from '../combat/world'
 import { type Match, joinMatch } from './world'
 import { beginBoss, deployMech, resolveBossResult, driveBossBots } from './boss'
-import { advanceSupplies, supplyStates, collectLoot, distance, flyLoot, placeStartingAbilities, placeStartingRigs, hasBounty } from './loot'
+import { advanceSupplies, supplyStates, collectLoot, type lootCatchStarts, distance, flyLoot, placeStartingAbilities, placeStartingRigs, hasBounty } from './loot'
 import { advanceFieldLoot, beginFieldLoot } from './field-loot'
 import { patchTotal } from '../../content/patches/pilot'
 import { botCommand } from './bot'
@@ -58,7 +58,7 @@ export function prepareRoundTick(match: Match, tick: number) {
   }
 }
 
-export function finishRoundTick(match: Match) {
+export function finishRoundTick(match: Match, catchStarts?: ReturnType<typeof lootCatchStarts>) {
   if (!canPlay(match)) return
   for (const arena of operators(match)) {
     if (!isDead(arena.vitals) && arena.movement.grounded && match.map.contains(arena.movement.position)) {
@@ -66,8 +66,8 @@ export function finishRoundTick(match: Match) {
     }
   }
   awardMeteorImpacts(match)
-  flyLoot(match)
-  collectLoot(match)
+  const flights = flyLoot(match)
+  collectLoot(match, catchStarts, flights)
   if (match.status === 'boss') resolveBossResult(match)
   else if (match.status === 'live' && match.tick >= match.endAt) select(match)
 }

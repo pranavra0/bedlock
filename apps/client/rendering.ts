@@ -16,10 +16,10 @@ import { titanMovement } from '../../packages/content/mechs/titan'
 import { CelMaterial } from './environment/materials'
 import { boostWake, SmokeWake } from './rocket-wake-view'
 import { animationClips, model, modelScene, weaponLength, weaponModel } from './assets/models'
-import { ContactAnchor, ContactHold, impactFeedback, type ContactPose } from './impact-feedback'
+import { ContactHold, impactFeedback, type ContactPose } from './impact-feedback'
 import { Outfit } from './character/outfit/outfit'
 import { RigView } from './rig-view'
-import { patchIds, pilotPatches, spillable, type PatchCounts } from '../../packages/content/patches/pilot'
+import { patchEffects, patchIds, pilotPatches, spillable, type PatchCounts } from '../../packages/content/patches/pilot'
 
 /** A pilot carrying this many patches glows faintly. */
 const patchGlowAt = 16
@@ -266,6 +266,7 @@ export class Runner {
   private readonly nozzles: Mesh<ConeGeometry, MeshBasicMaterial>[]
   private readonly shadow = new Mesh(contactShape, new MeshBasicMaterial({ color: 0x364650, transparent: true,
     map: shadowMap, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }))
+  private bladeReach = 1
   private readonly trail: BladeTrail
   private readonly boostTrail?: BoostCloudTrail
   private readonly facing = new Vector3()
@@ -288,7 +289,6 @@ export class Runner {
   private gestureFor = 0
   private trailFor = 0
   private readonly contactHold = new ContactHold()
-  private readonly contactAnchor = new ContactAnchor()
   private swingMotion: 'slash' | 'slashAlt' | 'heavy' = 'slash'
   private recoil = 0
   private recoilPitch = 0
@@ -509,8 +509,8 @@ export class Runner {
     this.rig.dash()
   }
 
-  holdContact(duration: number, pose: ContactPose, position?: Vec3) {
-    if (!this.ragdoll && this.contactHold.request(duration, pose) && position) this.contactAnchor.seed(position)
+  holdContact(duration: number, pose: ContactPose) {
+    if (!this.ragdoll) this.contactHold.request(duration, pose)
   }
 
   hurt(duration = 0.035, strength = 1) {
@@ -543,7 +543,6 @@ export class Runner {
     this.kicked = false
     this.gestureFor = this.blendFor = this.trailFor = this.recoil = this.yawOffset = this.hipYaw = this.slideIntro = 0
     this.contactHold.clear()
-    this.contactAnchor.clear()
     this.swingMotion = 'slash'
     this.damageFlashFor = 0
     this.damageFlashStrength = 0
@@ -628,7 +627,7 @@ export class Runner {
   }
 
   private animate(position: Vec3, pose: Pose, yaw: number, direction: Vec3, elapsed: number, alive: boolean,
-    away: DroneAway | undefined, windup?: { age: number; heavy: boolean; duration?: number; fuelCharge?: number }, ground?: Vec3, aiming = false,
+    away: DroneAway | undefined, windup?: { age: number; heavy: boolean; duration?: number; fuelCharge?: number; airCharge?: number }, ground?: Vec3, aiming = false,
     groundAt?: (position: Vec3) => Vec3 | undefined, titan?: PilotViewState['titan']) {
     this.body.invalidatePose()
     this.damageFlashFor = Math.max(0, this.damageFlashFor - elapsed)
@@ -660,13 +659,7 @@ export class Runner {
     const exposedStance = alive && Boolean(pose.exposed) && !lunging
     const downed = alive && Boolean(pose.knockedDown)
     const contact = this.contactHold.advance(elapsed)
-    const contactLimit = contact.held
-      ? contact.sample === 'heavy' ? 0.28
-        : contact.sample === 'light' ? 0.42
-          : contact.sample === 'reaction' ? 0.55 : 0.82
-      : impactFeedback.maxRecoveryDistance
-    const anchor = this.contactAnchor.update(position, contact.held, contact.elapsed, contactLimit)
-    this.body.position.copy(anchor)
+    this.body.position.copy(position)
     if (!alive && this.posed && !contact.held) {
       this.startRagdoll(velocity)
       return
@@ -685,7 +678,7 @@ export class Runner {
     const thrust = dashing ? this.dashDirection : boost
     const speed = Math.hypot(velocity.x, velocity.z)
     // Read changing velocity rather than camera direction: lean into turns and brace against braking.
-    if (this.motionSampled && elapsed > 0 && !contact.held) {
+    if (this.motionSampled && elapsed > 0) {
       const response = 1 - Math.exp(-12 * elapsed)
       this.feltAcceleration.lerp(this.motionDelta.set(
         MathUtils.clamp((velocity.x - this.previousVelocity.x) / elapsed, -70, 70),
@@ -694,6 +687,8 @@ export class Runner {
     }
     this.previousVelocity.copy(velocity)
     this.motionSampled = true
+    const braking = boosting && !grounded && !dashing && speed > 3
+      ? MathUtils.smoothstep(-(boost.x * velocity.x + boost.z * velocity.z) / speed, 0.18, 0.8) : 0
     const forceForward = -this.feltAcceleration.x * Math.sin(yaw) - this.feltAcceleration.z * Math.cos(yaw)
     const forceSide = this.feltAcceleration.x * Math.cos(yaw) - this.feltAcceleration.z * Math.sin(yaw)
     const jetLoad = MathUtils.clamp(Math.hypot(this.feltAcceleration.x,
@@ -742,7 +737,7 @@ export class Runner {
             : guardStance ? 'slashAlt'
             : grounded ? sliding ? slideMotion : crouching ? 'crouch'
               : landed || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
-              : pushingOff ? 'jump' : crouching || dashing || boosting && speed > 23 ? 'tuck' : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air')
+              : pushingOff ? 'jump' : crouching || dashing || braking > 0.45 || boosting && speed > 23 ? 'tuck' : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air')
       const sword = swordPose(motion)
       const braceInAir = alive && !grounded && !carried && !dashing && (motion === 'air' || motion === 'jump')
         && (!titan?.phase || titan.phase === 'recovery')
@@ -766,7 +761,7 @@ export class Runner {
       this.body.rotation.y = yaw + this.yawOffset
       const localThrustZ = -thrust.x * Math.sin(yaw) - thrust.z * Math.cos(yaw)
       const airPitch = !grounded ? MathUtils.clamp(-velocity.y * 0.014 - localThrustZ * 0.14 - forceForward * 0.004, -0.24, 0.27) : 0
-      const airLean = MathUtils.lerp(airPitch + MathUtils.clamp(this.localVelocity.z * 0.006, -0.055, 0.055),
+      const airLean = MathUtils.lerp(airPitch - braking * 0.17 + MathUtils.clamp(this.localVelocity.z * 0.006, -0.055, 0.055),
         -this.wallLocal.z * 0.035, wallLean)
       const strafeLean = MathUtils.clamp(-this.localVelocity.x * 0.008 - forceSide * 0.009, boosting ? -0.42 : -0.20,
         boosting ? 0.42 : 0.20)
@@ -828,7 +823,7 @@ export class Runner {
       else this.wallReach.reset()
       this.blade.visible = giant || Boolean(sword) || motion === 'plunge'
       if (heavyCharge || titan && (titan.roar > 0 || titan.roarWindup || titan.energy >= 100)) {
-        this.bladeCharge.update(this.time, heavyCharge ? Math.min(1.6, chargeProgress + (committed ? 0.25 : 0) + (preparing?.fuelCharge ?? 0) + this.commitFlash * 4)
+        this.bladeCharge.update(this.time, heavyCharge ? Math.min(1.6, chargeProgress + (committed ? 0.25 : 0) + (preparing?.fuelCharge ?? 0) + (preparing?.airCharge ?? 0) * 0.55 + this.commitFlash * 4)
           : titan?.roar ? 1 : 0.65, committed)
       }
       else this.bladeCharge.root.visible = false
@@ -841,7 +836,7 @@ export class Runner {
     }
     this.body.updatePose()
     if (this.trailFor > 0) {
-      if (!contact.held || contact.sample) this.trail.sample(this.blade, 0.93, this.trailFor)
+      this.trail.sample(this.blade, 0.93 * this.bladeReach, this.trailFor)
     } else this.trail.idle()
     this.rig.update(elapsed, { grounded, velocity, boosting, tether: alive ? pose.tether : undefined })
     for (const [index, nozzle] of this.nozzles.entries()) {
@@ -850,8 +845,8 @@ export class Runner {
       this.feet[index].localToWorld(nozzle.position.set(0, 0.075, 0))
       this.exhaust.copy(thrust).normalize()
       nozzle.quaternion.setFromUnitVectors(up, this.exhaust)
-      const length = dashing ? this.dashStrength * (0.34 + this.dashFor * 4) : 0.22 + jetLoad * 0.35 + 0.08 * Math.sin(this.time * 70 + index * 2.5)
-      const width = dashing ? 0.052 * this.dashStrength : 0.043
+      const length = dashing ? this.dashStrength * (0.34 + this.dashFor * 4) : (0.22 + jetLoad * 0.35 + 0.08 * Math.sin(this.time * 70 + index * 2.5)) * (1 - braking * 0.45)
+      const width = dashing ? 0.052 * this.dashStrength : 0.043 + braking * 0.033
       nozzle.scale.set(width, length, width)
     }
     this.boostTrail?.update(this.body.position, thrust, boosting || dashing, elapsed, ground)
@@ -988,6 +983,7 @@ export class Runner {
 
   /** Shows the patches carried as tiles on the harness: one per patch, red for a down-patch. A big pile glows. */
   setPatches(patches: PatchCounts | undefined) {
+    this.bladeReach = 1 + (patches?.edge ?? 0) * patchEffects.edge.reach
     const colors: number[] = []
     for (const id of patchIds) {
       const count = patches?.[id] ?? 0

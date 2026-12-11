@@ -70,10 +70,10 @@ describe('fixed-tick combat', () => {
     expect(open.events()).toContainEqual(expect.objectContaining({ type: 'telegraph', attack: 'rifle' }))
     open.step({}, 45)
     expect(open.events()).toContainEqual(expect.objectContaining({ type: 'shot', source: 'drone', weapon: 'pistol' }))
-    expect(open.arena.vitals.value).toBe(87)
+    expect(open.arena.vitals.value).toBe(open.arena.vitals.max - 13)
     const hidden = yard([drone], [floor, wall])
     hidden.step({}, 230)
-    expect(hidden.arena.vitals.value).toBe(100)
+    expect(hidden.arena.vitals.value).toBe(hidden.arena.vitals.max)
     expect(hidden.events().some(event => event.type === 'telegraph')).toBe(false)
   })
 

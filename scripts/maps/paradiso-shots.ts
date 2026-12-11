@@ -54,6 +54,9 @@ const paradisoShots: Record<string, { eye: V; focus: V }> = {
   rift: { eye: [-80, -8, -30], focus: [-30, -24, -80] },
   'grotto-wide': { eye: [-84, -4, 20], focus: [-125, -24, 60] },
   underground: { eye: [0, -40, 260], focus: [0, -20, 0] },
+  'flume-head': { eye: [-80, 45, -30], focus: [-102, 30, -55] },
+  'north-portal': { eye: [14, 8, 10], focus: [3, -1, -22] },
+  'tunnel-ground': { eye: [-40, 40, 70], focus: [-60, 0, 40] },
 }
 
 const map = process.env.BEDLOCK_SHOTS_MAP ?? 'paradiso'

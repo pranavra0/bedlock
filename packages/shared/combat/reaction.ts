@@ -70,7 +70,7 @@ export function receiveImpulses(entity: Pilot, contributions: readonly Submitted
   const hostileMagnitude = entity.role === 'pilot' ? dot(hostileLaunch, direction) : length(hostileLaunch)
   const accepted = !isDead(entity.vitals) && hostileMagnitude / mass * resistance > cut
     && beginRecovery(state, tick, (entity.role === 'pilot' ? pilotLaunch : launchTuning).recovery / Math.sqrt(mass),
-      launchTuning.resistance)
+      launchTuning.resistance, entity.role === 'pilot' ? pilotLaunch.dashAfter : undefined)
   state.impulseUsed += magnitude
   impulseMovement(entity.movement, scale(direction, magnitude))
   if (accepted) {

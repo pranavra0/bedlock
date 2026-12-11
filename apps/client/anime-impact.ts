@@ -4,18 +4,11 @@ import {
   type PerspectiveCamera, type Scene,
 } from 'three'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
-import { length, minus, plus, scale, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
+import { length, plus, scale, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { Glitter, glitzHues } from './glitter'
 
-/**
- * Over-the-top anime contact, in the spirit of the orbital barrage: giant slash crescents, shockwave rings, spark
- * storms and katakana onomatopoeia at every blade contact. Big moments near the local pilot also get impact frames
- * (one inverted, one ink-red monochrome frame over the whole screen) and radial focus lines. Pilots stunned by a parry
- * wear circling stars for the whole stun.
- */
+/** World-space slash, parry and finish accents. */
 export const animeImpact = {
-  /** Within this distance a parry or heavy gets the screen treatment even when the local pilot isn't in it. */
-  screenRange: 14,
   frame: { invert: 0.05, ink: 0.06 },
   focusLines: { duration: 0.26, count: 72 },
   arc: {
@@ -384,11 +377,10 @@ class ScreenImpact {
 export interface ImpactContext {
   /** The local pilot is the source, target or parried attacker. */
   involved: boolean
-  listener: Vec3
   reduced: boolean
 }
 
-export interface StunnedActor { id: string; position: Vec3; staggered?: boolean; health: number }
+export interface StunnedActor { id: string; position: Vec3; staggered?: boolean; health: number; height?: number }
 
 export class AnimeImpact {
   private readonly arcs: Arc[]
@@ -403,6 +395,7 @@ export class AnimeImpact {
   private nextWord = 0
   private time = 0
   private readonly projected = new Vector3()
+  private readonly viewPosition = new Vector3()
   private pendingFocus?: Vec3
 
   constructor(private readonly scene: Scene, canvas: HTMLCanvasElement) {
@@ -426,13 +419,15 @@ export class AnimeImpact {
         const { size, life, color } = animeImpact.arc[kind]
         const roll = (heavy ? 0.6 : 0.3) * (Math.random() < 0.5 ? -1 : 1) + (Math.random() - 0.5) * 0.6
         this.arc(event.point, size, life, color, roll)
-        this.sparks(event.point, event.direction, heavy ? 34 : 12, heavy ? 0.06 : 0.1, heavy ? 9 : 6)
+        const aftermath = event.direction ? plus(event.point, scale(event.direction, -0.45)) : event.point
+        this.sparks(aftermath, event.direction && scale(event.direction, -1), event.titan ? 34 : heavy ? 15 : 6,
+          heavy ? 0.06 : 0.1, heavy ? 8 : 5)
         if (heavy) {
           this.arc(event.point, size * 0.7, life * 0.8, 0xffffff, roll + 0.25)
           this.ring(event.point, animeImpact.ring.heavy, 0xffb070)
         }
-        this.word(event.point, event.killed ? 'kill' : kind, 1)
-        if (heavy || event.killed) this.screenMoment(event.point, context, event.killed ? 'rgba(255,40,70,0.55)' : 'rgba(255,90,30,0.5)')
+        if (event.killed || event.titan) this.word(event.point, event.killed ? 'kill' : kind, 1)
+        if (event.titan || event.killed) this.screenMoment(event.point, context, event.killed ? 'rgba(255,40,70,0.55)' : 'rgba(255,90,30,0.5)')
         break
       }
       case 'parry': {
@@ -442,13 +437,12 @@ export class AnimeImpact {
         this.arc(event.point, size, life, 0xffd36a, -0.8)
         this.ring(event.point, animeImpact.ring.parry, 0xbff6ff)
         this.ring(event.point, { size: animeImpact.ring.parry.size * 0.55, life: animeImpact.ring.parry.life * 0.8 }, 0xffe7a0)
-        this.sparks(event.point, event.direction, 46, 0.03, 11)
-        for (let i = 0; i < 18; i++) {
+        this.sparks(event.point, event.direction && scale(event.direction, -1), 15, 0.48, 8)
+        for (let i = 0; i < 8; i++) {
           this.glitter.emit(event.point, scale(randomDirection(), 5 + Math.random() * 7),
             { kind: 'confetti', hue: glitzHues[i % glitzHues.length], size: [0.18, 0.34], life: [0.4, 0.7], gravity: 4, drag: 3, spin: 1.2 })
         }
         this.word(event.point, 'parry', 1)
-        this.screenMoment(event.point, context, 'rgba(40,200,255,0.5)', true)
         break
       }
       case 'impact':
@@ -456,7 +450,10 @@ export class AnimeImpact {
           const { size, life, color } = animeImpact.arc.deflect
           this.arc(event.point, size, life, color, (Math.random() - 0.5) * 2)
           this.sparks(event.point, event.deflection.direction, 10, 0.52, 7)
-          this.word(event.point, 'deflect', 1)
+          if (event.deflection.returned) {
+            this.ring(event.point, animeImpact.ring.parry, 0xbff6ff)
+            this.word(event.point, 'parry', 0.76)
+          }
         }
         break
       case 'telegraph': {
@@ -471,11 +468,8 @@ export class AnimeImpact {
     }
   }
 
-  /** Impact frames and focus lines for a big moment the local pilot is in, or is close enough to feel. */
-  private screenMoment(point: Vec3, context: ImpactContext, ink: string, always = false) {
-    if (context.reduced) return
-    const near = length(minus(point, context.listener)) < animeImpact.screenRange
-    if (!context.involved && !(always && near)) return
+  private screenMoment(point: Vec3, context: ImpactContext, ink: string) {
+    if (context.reduced || !context.involved) return
     this.screen.impact(ink)
     this.pendingFocus = point
   }
@@ -519,6 +513,24 @@ export class AnimeImpact {
     for (const arc of this.arcs) arc.update(elapsed, camera)
     for (const ring of this.rings) ring.update(elapsed, camera)
     for (const word of this.words) word.update(elapsed)
+    const silhouettes = actors.flatMap(actor => {
+      if (actor.health <= 0) return []
+      const height = actor.height ?? 1.72
+      const center = this.viewPosition.copy(actor.position)
+      center.y += height * 0.56
+      center.applyMatrix4(camera.matrixWorldInverse)
+      if (center.z > -0.1) return []
+      const size = height / -center.z
+      const projected = this.projected.copy(center).applyMatrix4(camera.projectionMatrix)
+      if (Math.abs(projected.x) > 1.2 || Math.abs(projected.y) > 1.2) return []
+      return [{ x: projected.x, y: projected.y, size, score: projected.x ** 2 + projected.y ** 2 }]
+    }).sort((a, b) => a.score - b.score)
+    for (const [index, mask] of this.glitter.silhouettes.entries()) {
+      const shape = silhouettes[index]
+      if (shape) mask.set(shape.x, shape.y, shape.size * camera.projectionMatrix.elements[0] * 0.31,
+        shape.size * camera.projectionMatrix.elements[5] * 0.55)
+      else mask.set(9, 9, 1, 1)
+    }
     this.glitter.update(elapsed)
     if (this.pendingFocus) {
       const screen = this.projected.copy(this.pendingFocus).project(camera)

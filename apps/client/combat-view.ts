@@ -196,8 +196,8 @@ class DummyView {
     }
   }
 
-  holdContact(id: string, duration: number, pose: ContactPose, position?: Vec3) {
-    if (this.target.id === id) this.runner.holdContact(duration, pose, position)
+  holdContact(id: string, duration: number, pose: ContactPose) {
+    if (this.target.id === id) this.runner.holdContact(duration, pose)
   }
 
   update(rotation: Quaternion, blend: number, tick: number, elapsed: number, player: Vec3) {
@@ -261,8 +261,8 @@ export class CombatView {
     for (const pulse of this.pulses) pulse.hide()
   }
 
-  holdContact(id: string, duration: number, pose: ContactPose, position?: Vec3) {
-    if (this.training) for (const target of this.targets) target.holdContact(id, duration, pose, position)
+  holdContact(id: string, duration: number, pose: ContactPose) {
+    if (this.training) for (const target of this.targets) target.holdContact(id, duration, pose)
   }
 
   /** A shot drawn from a visible gun starts at its muzzle, which draws its own flash. */
@@ -282,6 +282,12 @@ export class CombatView {
         if (!event.heavy) this.pulse().slash(event.from, event.to)
         else {
           this.pulse().line(event.from, event.to, 0xffad62, 0.075, 0.13, 0.65)
+          if (event.charge && event.charge > 0.25) {
+            const direction = unit(minus(event.to, event.from))
+            const back = plus(event.from, scale(direction, -2.2 - event.charge * 2.4))
+            this.pulse().line(back, event.from, 0xffbb73, 0.07 + event.charge * 0.07, 0.18)
+            this.pulse().hitStar(event.from, 0xffedcc, 0.5 + event.charge * 0.48, 0.15)
+          }
         }
         break
       case 'dash': {
@@ -302,9 +308,14 @@ export class CombatView {
         // Sword reads, at chest height: commit snaps a hot star, a feint breaks into a cool scatter,
         // a guard rings a pale halo and a whiff collapses into a small gray puff.
         const chest = plus(event.from, vec(0, 1.25))
-        if (event.attack === 'commit') this.pulse().hitStar(chest, 0xfff0c8, 1.25, 0.16)
+        if (event.attack === 'heavy' && event.direction) {
+          this.pulse().line(event.from, plus(event.from, scale(event.direction, 1.55)), 0xffa362, 0.065, 0.14)
+        } else if (event.attack === 'commit') {
+          this.pulse().hitStar(event.from, 0xfff0c8, 0.9, 0.13)
+          if (event.direction) this.pulse().line(event.from, plus(event.from, scale(event.direction, 1.85)), 0xffd39d, 0.07, 0.14)
+        }
         else if (event.attack === 'feint') this.pulse().wave(chest, 1.4, 0x9fdcff, 0.22)
-        else if (event.attack === 'guard') this.pulse().wave(chest, 0.9, 0xeef8ff, 0.3)
+        else if (event.attack === 'guard') this.pulse().wave(event.from, 0.9, 0xeef8ff, 0.3)
         else if (event.attack === 'whiff') this.pulse().flash(chest, 0xa9a9b4, 0.22, 0.2)
         // Air melee: the tech glint is the timing both players learn; open and knockdown mark the punish.
         else if (event.attack === 'tech') this.pulse().hitStar(chest, 0xe8fbff, 0.9, 0.14)
@@ -355,7 +366,11 @@ export class CombatView {
     } else if (cue === 'impact') {
       this.pulse().hitStar(point, color, 0.47, 0.18)
     } else if (ability === 'meteor') {
-      this.pulse().hitStar(point, color, 0.9, 0.25)
+      this.pulse().hitStar(point, color, 0.9, 0.18)
+      if (to) {
+        const direction = unit(minus(to, point))
+        this.pulse().line(point, plus(point, scale(direction, 3.4)), color, 0.08, 0.17)
+      }
     } else {
       this.pulse().flash(point, color, 0.25, 0.18)
     }

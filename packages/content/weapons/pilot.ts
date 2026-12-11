@@ -9,6 +9,7 @@ interface WeaponStats {
   range: number
   pellets: number
   magazine: number
+  magazineGrowth?: number
   /** Seconds to refill the magazine. */
   reload: number
   /** Spare magazines carried with the weapon. */
@@ -19,7 +20,7 @@ interface WeaponStats {
 
 export type LauncherProjectileModel = 'bolt'
 
-type WeaponDefinition = WeaponStats & { flight: FlightDefinition; projectileModel?: LauncherProjectileModel }
+export type WeaponDefinition = WeaponStats & { flight: FlightDefinition; projectileModel?: LauncherProjectileModel }
 
 const launcherStats = { damage: 60, range: 110 }
 /**
@@ -37,9 +38,10 @@ export const launcherFlight = {
  * The server advances a new bolt by the shooter's latency against rewound poses.
  */
 export function boltFlight(damage: number, { speed = 190, radius = 0.12, range = 100, falloff = 35, floor = 0.4,
-  hits = 1, push = 0, pushLift = 0, terrainStress = damage * 0.46 } = {}): FlightDefinition {
+  hits = 1, push = 0, pushLift = 0, fuelOnReturn, terrainStress = damage * 0.46 }: { speed?: number; radius?: number; range?: number; falloff?: number; floor?: number;
+    hits?: number; push?: number; pushLift?: number; fuelOnReturn?: false; terrainStress?: number } = {}): FlightDefinition {
   return { speed, radius, range, swordDeflectable: true,
-    pierce: { damage, push, hits, terrainStress, nearMargin: 0.4, delivery: 'weapon', ...(pushLift && { pushLift }),
+    pierce: { damage, push, hits, terrainStress, nearMargin: 0.4, delivery: 'weapon', ...(pushLift && { pushLift }), ...(fuelOnReturn === false && { fuelOnReturn }),
       falloff: { start: falloff, floor }, headshot: 1.35 } }
 }
 
@@ -58,13 +60,13 @@ export const pilotWeapons = {
     projectileModel: 'bolt', flight: boltFlight(6, { speed: 175, range: 60, falloff: 18 }) },
   // A two-shell blaster: each blast shoves the target hard and kicks the shooter back.
   shotgun: { name: 'Shotgun', rate: 2.2, spread: 0.068, recoil: 0.04, range: 38, pellets: 7,
-    magazine: 2, reload: 1.5, reserve: 5, kick: 10,
-    projectileModel: 'bolt', flight: boltFlight(7, { speed: 150, range: 38, falloff: 9, floor: 0.45, push: 4.4, pushLift: 0.35 }) },
+    magazine: 2, magazineGrowth: 0, reload: 1.5, reserve: 5, kick: 10,
+    projectileModel: 'bolt', flight: boltFlight(7, { speed: 150, range: 38, falloff: 9, floor: 0.45, push: 4.4, pushLift: 0.35, fuelOnReturn: false }) },
   sniper: { name: 'Sniper', rate: 1.1, spread: 0.002, recoil: 0.05, range: 155, pellets: 1,
-    magazine: 5, reload: 2.1, reserve: 1,
+    magazine: 5, magazineGrowth: 1, reload: 2.1, reserve: 1,
     projectileModel: 'bolt', flight: boltFlight(40, { speed: 320, radius: 0.16, range: 155, falloff: 75, hits: 2, push: 4 }) },
   launcher: { name: 'Rocket launcher', rate: 1.05, spread: 0.004, recoil: 0.034, range: launcherStats.range, pellets: 1,
-    magazine: 4, reload: 2.2, reserve: 1, flight: launcherFlight },
+    magazine: 4, magazineGrowth: 1, reload: 2.2, reserve: 1, flight: launcherFlight },
 } satisfies Record<string, WeaponDefinition>
 
 export type PilotWeapon = keyof typeof pilotWeapons
@@ -113,7 +115,7 @@ export const swordLungeTuning = {
   ignition: 0.08,
   speed: 27,
   maxTravel: 0.36,
-  guidance: 0.6,
+  guidance: 0.4,
   /** Radians per tick the guided line can turn. */
   turnRate: 0.05,
   /** Seconds of target velocity used to lead the intercept, and the furthest lead allowed. */

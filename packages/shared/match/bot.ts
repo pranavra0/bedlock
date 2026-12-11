@@ -1,3 +1,4 @@
+import { parryTuning } from '../../content/combat/pilot'
 import { patchCap, patchIds } from '../../content/patches/pilot'
 import { warnedSpan } from '../combat/fracture'
 import { aimPose, facingOf } from '../combat/aim'
@@ -330,6 +331,9 @@ function readThreat(bot: BotBrain, arena: Pilot, enemy: Pilot | undefined, tick:
   }
   const seen = bot.seenWindup
   if (seen.tried || tick < seen.at + seen.delay) return
+  const contactAt = lunging ? swing!.start : enemy.swordControl.meleeSince + ticks(swordTuning.heavyWindup)
+  // Stay on the tell until the estimated contact fits inside the short guard.
+  if (seen.parry && contactAt - tick >= ticks(parryTuning.active)) return
   seen.tried = true
   if (seen.parry && tick >= Math.max(bot.parryAt, arena.defense.guard.readyAt, arena.defense.attackLockUntil)) {
     bot.parryAt = tick + 30

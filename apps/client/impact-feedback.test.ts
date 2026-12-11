@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { confirmationKind, contactFor, ContactAnchor, ContactHold, impactFeedback, type Hit } from './impact-feedback'
+import { confirmationKind, contactFor, ContactHold, impactFeedback, type Hit } from './impact-feedback'
 import { vec } from '../../packages/shared/movement/math'
 
 const hit: Hit = { type: 'hit', target: 'victim', point: vec(), amount: 7, killed: false, headshot: false, delivery: 'weapon' }
@@ -26,6 +26,8 @@ it('samples the strongest pending contact, bounds repeated holds, and resumes wi
   const released = hold.advance(0.020)
   expect(released.held).toBe(false)
   expect(released.elapsed).toBeCloseTo(0.005)
+  expect(hold.request(0.035, 'reaction')).toBe(false)
+  hold.advance(0.01)
   expect(hold.request(0.035, 'reaction')).toBe(true)
   expect(hold.advance(0.016)).toEqual({ held: true, sample: 'reaction', elapsed: 0 })
 
@@ -36,23 +38,13 @@ it('samples the strongest pending contact, bounds repeated holds, and resumes wi
   expect(hold.advance(0.016)).toMatchObject({ held: false, elapsed: 0.016 })
 })
 
-it('holds the light contact pose across multiple 24 fps frames and limits the catch-up offset', () => {
+it('does not restart the accent for overlapping pellets and lets a heavy take priority', () => {
   const hold = new ContactHold()
-  const anchor = new ContactAnchor()
-  anchor.update(vec(), false, 1 / 24, 0.75)
-  hold.request(0.085, 'light')
-  const first = hold.advance(1 / 24)
-  expect(anchor.update(vec(0.25), first.held, first.elapsed, 0.75).x).toBe(0)
-  const second = hold.advance(1 / 24)
-  expect(second.held).toBe(true)
-  expect(anchor.update(vec(0.5), second.held, second.elapsed, 0.75).x).toBe(0)
-  const third = hold.advance(1 / 24)
-  expect(third.held).toBe(true)
-  expect(anchor.update(vec(0.75), third.held, third.elapsed, 0.75).x).toBe(0)
-  const release = hold.advance(1 / 24)
-  const x = anchor.update(vec(0.75), release.held, release.elapsed, 0.75).x
-  expect(x).toBeGreaterThan(0)
-  expect(x).toBeLessThan(0.75)
-
-  expect(anchor.update(vec(10), true, 0, 0.75).x).toBeCloseTo(9.25)
+  expect(hold.request(0.02, 'current')).toBe(true)
+  expect(hold.request(0.02, 'current')).toBe(false)
+  hold.advance(0.016)
+  hold.advance(0.022)
+  expect(hold.request(0.02, 'current')).toBe(false)
+  expect(hold.request(0.095, 'heavy')).toBe(true)
+  expect(hold.advance(0.016)).toMatchObject({ sample: 'heavy', held: true })
 })

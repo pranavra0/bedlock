@@ -1,4 +1,4 @@
-import { parryTuning, pilotHang, pilotKnockdown, pilotLaunch, pilotSpike } from '../../content/combat/pilot'
+import { airCombatFuel, parryTuning, pilotHang, pilotKnockdown, pilotLaunch, pilotSpike } from '../../content/combat/pilot'
 import type { BladeReactionTuning } from '../../content/match/prism'
 import { component, type Entity } from '../ecs/world'
 import { flat, length, plus, scale, unit, vec, type Vec3 } from '../movement/math'
@@ -9,11 +9,8 @@ import { emitCombat } from './events'
 import { isDead, ticks } from './rules'
 import { impulseBody } from './spatial'
 
-/**
- * One air melee exchange. Hits refresh `until` at a shrinking duration, never past `start + cap`.
- * The record outlives the hang so the cap and rest hold across refreshes; landing clears it.
- */
-export interface HangState { start: number; until: number; refreshes: number }
+/** The current light reaction. It stays available for the short follow-up window. */
+export interface HangState { start: number; until: number }
 
 /** A spiked pilot that landed. A dash after `getUpAt` stands it early. */
 export interface KnockdownState { until: number; getUpAt: number }
@@ -45,8 +42,8 @@ export function exposed(entity: Pilot) {
 /** The launch tick from which a dash (the tech) redirects the flight. */
 export function techOpensAt(entity: Pilot) {
   const { recovery } = entity.defense
-  const duration = ticks(pilotLaunch.recovery)
-  return recovery.until - duration + ticks(pilotLaunch.recovery * pilotLaunch.dashAfter)
+  const duration = pilotLaunch.recovery / Math.sqrt(entity.movement.tuning.mass)
+  return recovery.dashAt ?? recovery.until - ticks(duration) + ticks(duration * pilotLaunch.dashAfter)
 }
 
 /** A light from this attacker on this target lands as a launch: the parry punish, or any hit on an open pilot. */
@@ -56,30 +53,28 @@ export function punishes(attacker: Pilot, target: Pilot) {
   return exposed(target) || Boolean(punish && punish.target === target.id && attacker.world.tick < punish.until)
 }
 
-/** Starts or refreshes the pilot's hang. False when it is grounded or this exchange's cap is spent. */
 export function enterHang(entity: Pilot) {
-  if (entity.role !== 'pilot' || entity.movement.grounded || isDead(entity.vitals)) return false
+  if (entity.role !== 'pilot' || entity.movement.grounded || isDead(entity.vitals)) return
   const { tick } = entity.world
-  const cap = ticks(pilotHang.cap)
-  let hang = entity.defense.hang
-  if (hang && tick >= hang.start + cap + ticks(pilotHang.rest)) hang = undefined
-  if (hang && tick >= hang.start + cap) return false
-  const refreshes = hang ? hang.refreshes + 1 : 0
-  const start = hang?.start ?? tick
-  const duration = Math.max(1, ticks(pilotHang.duration * pilotHang.refreshScale ** refreshes))
-  entity.defense.hang = { start, until: Math.min(start + cap, tick + duration), refreshes }
-  const m = entity.movement
-  m.velocity = { ...m.velocity, y: Math.max(m.velocity.y, pilotHang.lift) }
-  const rocket = entity.movement.rocket
-  rocket.fuel = Math.min(entity.movement.tuning.rocket.capacity, rocket.fuel + entity.movement.tuning.rocket.capacity * pilotHang.fuel)
-  if (!hang) emitCombat(entity, { type: 'telegraph', from: entity.movement.position, source: entity.id, attack: 'hang' })
-  return true
+  const hang = entity.defense.hang
+  if (hang && tick < hang.until) return
+  const followup = hang && tick < hang.until + ticks(pilotHang.rest)
+  entity.defense.hang = { start: tick, until: tick + ticks(followup ? pilotHang.followup : pilotHang.duration) }
+  emitCombat(entity, { type: 'telegraph', from: entity.movement.position, source: entity.id, attack: 'hang' })
 }
 
-/** A launch or a dash ends the hang. The exchange record stays, so its cap still holds. */
+/** Landing clears the exchange. A launch or dash ends only the current reaction. */
 export function endHang(entity: Pilot) {
-  const hang = entity.defense.hang
-  if (hang && entity.world.tick < hang.until) hang.until = entity.world.tick
+  if (hanging(entity)) entity.defense.hang!.until = entity.world.tick
+}
+
+export function rewardAirCombat(entity: Pilot) {
+  const { world, defense, movement, baseline } = entity
+  if (world.prediction || entity.role !== 'pilot' || movement.grounded || isDead(entity.vitals)
+    || world.tick < (defense.airFuelAt ?? 0) || movement.rocket.fuel >= movement.tuning.rocket.capacity) return
+  movement.rocket.fuel = Math.min(movement.tuning.rocket.capacity,
+    movement.rocket.fuel + baseline.movement.rocket.capacity * airCombatFuel.fraction)
+  defense.airFuelAt = world.tick + ticks(airCombatFuel.interval)
 }
 
 export function spike(target: Pilot) {
@@ -90,21 +85,18 @@ export function spike(target: Pilot) {
 /** A dash: ends the hang, techs a spike and stands a knocked-down pilot. */
 export function dashOutOfReactions(entity: Pilot) {
   endHang(entity)
+  entity.defense.recovery.until = Math.min(entity.defense.recovery.until, entity.world.tick)
   delete entity.defense.spikeUntil
   if (entity.defense.knockdown) delete entity.defense.knockdown
 }
 
-/**
- * The hang's motor adapter. Damps horizontal speed toward a slow drift, settles vertical speed and returns the gravity scale.
- * Steering, thrust and dash still apply on top.
- */
+/** Settle the light reaction while the pilot's regular controls stay available. */
 export function hangMotion(entity: Pilot) {
   if (!hanging(entity)) return 1
   const m = entity.movement
-  const { x, z } = m.velocity
-  const speed = Math.hypot(x, z)
-  const keep = speed > pilotHang.drift ? (pilotHang.drift + (speed - pilotHang.drift) * (1 - pilotHang.damping)) / speed : 1
-  m.velocity = vec(x * keep, m.velocity.y * (1 - pilotHang.settle), z * keep)
+  const { x, y, z } = m.velocity
+  const keep = 1 - pilotHang.damping
+  m.velocity = vec(x * keep, y * (1 - pilotHang.settle), z * keep)
   return pilotHang.gravity
 }
 
@@ -113,7 +105,10 @@ export function airMeleeCues(entity: Pilot) {
   if (entity.role !== 'pilot' || isDead(entity.vitals)) return
   const { tick } = entity.world
   const { guard, recovery } = entity.defense
-  if (tick < recovery.until && tick === techOpensAt(entity)) {
+  const launchTech = tick === techOpensAt(entity) && tick < recovery.until
+  const parryTech = !entity.movement.grounded && tick === entity.defense.staggerUntil
+    && (tick >= recovery.until || tick >= techOpensAt(entity))
+  if (launchTech && tick >= (entity.defense.staggerUntil ?? 0) || parryTech) {
     emitCombat(entity, { type: 'telegraph', from: entity.movement.position, source: entity.id, attack: 'tech' })
   }
   if (guard.until > 0 && tick === guard.until && guard.successTick !== guard.until && !guard.caught) {
@@ -137,7 +132,7 @@ export function settleAirReactions(entity: Pilot) {
 }
 
 /**
- * A body that answers the blade the way an airborne pilot does: lights hold it in the air for the combo,
+ * A body with authored blade reactions: lights hold it in the air for the combo,
  * a heavy launches it along the aim, and a heavy aimed down spikes it into the ground, where it lies pinned.
  * The body's motion controller reads the state through `bladeHold`.
  */
@@ -167,7 +162,7 @@ export function landSpiked(state: BladeReactions, tick: number) {
   state.downUntil = tick + ticks(state.tuning.down.duration)
 }
 
-/** The blade struck a reacting body. The attacker hangs with a held body and is freed to chase a launched one. */
+/** The blade struck a reacting body. */
 export function strikeReactingBody(attacker: Pilot, id: Entity, state: BladeReactions, heavy: boolean, direction: Vec3) {
   const { world } = attacker
   const { tick } = world
@@ -216,7 +211,7 @@ export function strikeReactingBody(attacker: Pilot, id: Entity, state: BladeReac
   delete state.carryUntil
   if (speed) speed.velocity = scale(speed.velocity, 0.2)
   impulseBody(world, id, { vector: scale(direction, tuning.lightPush), strong: false, cause })
-  if (!attacker.movement.grounded) enterHang(attacker)
+  enterHang(attacker)
 }
 
 /** The hang's motion for a held body: speed above `drift` bleeds off each tick. */

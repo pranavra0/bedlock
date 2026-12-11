@@ -348,7 +348,7 @@ export class Hud {
       : recovering(a) ? 'Recovering' : a.world.tick < a.defense.attackLockUntil ? 'Attack recovery'
       : reboot ? 'Gunbot rebooting · ' + reboot.toFixed(1) + ' s'
       : a.swordControl.fuelCharge ? 'Heavy melee · release to strike'
-      : showingHeavyWindup(a) ? 'Heavy melee charge · hold to spend thrust fuel'
+      : showingHeavyWindup(a) ? a.swordControl.airCharge ? 'Heavy melee charge · hold to bank speed' : 'Heavy melee charge · hold to spend thrust fuel'
         : drone && !docked ? 'E · Recall the gunbot to shoot'
         : reloading > 0 ? 'Reloading · ' + reloading.toFixed(1) + ' s'
         : slot && slot.ammo === 0 ? 'R · Reload'

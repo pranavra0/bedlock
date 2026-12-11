@@ -1,9 +1,10 @@
 import { impactReward, impactReceipt } from './impact-rewards'
 import { abilityCue, emitCombat } from './events'
+import { rewardAirCombat } from './air-melee'
 import { catchingShots } from './reaction'
 import { chestPoint } from './aim'
 import type RAPIER from '@dimforge/rapier3d-compat'
-import { swordDeflection } from '../../content/combat/pilot'
+import { parryTuning, swordDeflection } from '../../content/combat/pilot'
 import type { FlightDefinition } from '../../content/weapons/projectiles'
 import type { LauncherProjectileModel } from '../../content/weapons/pilot'
 import { compareEntities, type Entity } from '../ecs/world'
@@ -82,11 +83,36 @@ export function deflectFlight(world: CombatWorld, id: Entity, source: Entity, di
   state.discontinuity = { index: (state.discontinuity?.index ?? 0) + 1, point: pose.position, distance: state.distance }
   const contacts = entities.get(id, flightContacts)
   if (contacts) contacts.struck = []
+  const previous = owner.credit
+  const defender = entities.get(source, operatorMotor)
+  if (defender && previous !== undefined && previous !== source && entities.get(previous, operatorMotor)
+    && world.policy.allowsDamage(previous, source) && entities.get(id, piercing)?.fuelOnReturn !== false) {
+    rewardAirCombat(defender)
+  }
   owner.credit = source
   state.reflections = (state.reflections ?? 0) + 1
   state.direction = direction
   const burst = Math.min(swordDeflection.maximumSpeed, Math.max(swordDeflection.minimumSpeed, length(speed.velocity) * swordDeflection.boost))
   speed.velocity = scale(direction, burst)
+  return true
+}
+
+/** Returns a blade-deflectable shot during the opening of a live guard. */
+export function returnGuardedFlight(target: CombatTarget, id: Entity, point: Vec3, direction: Vec3) {
+  if (target.kind !== 'pilot' || target.role !== 'pilot' || target.world.prediction || !catchingShots(target)) return false
+  const { world, defense: { guard } } = target
+  if (!world.entities.get(id, swordResponse)) return false
+  const owner = world.entities.get(id, ownership)?.credit
+  const shooter = owner === undefined ? undefined : world.entities.get(owner, operatorMotor)
+  const offset = shooter ? minus(chestPoint(shooter.movement), point) : vec()
+  const back = length(offset) > cut ? unit(offset) : scale(direction, -1)
+  if (!deflectFlight(world, id, target.id, back, point)) return false
+  if (!guard.caught) {
+    guard.caught = true
+    guard.readyAt = world.tick + ticks(parryTuning.repeatDelay)
+    target.swordControl.meleeAt = Math.min(target.swordControl.meleeAt, guard.until)
+    emitCombat(target, { type: 'impact', point, deflection: { direction: back, heavy: false, returned: true } })
+  }
   return true
 }
 
@@ -217,18 +243,9 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
   const redirectTime = redirect ? redirect.time * travel : Infinity
   const interactionLimit = Math.min(stop, redirectTime)
 
-  // The opening of a parry window returns any shot the blade could bat: it flies back at whoever gets the credit.
-  const returned = (target: CombatTarget, time: number) => {
-    if (world.prediction || target.kind !== 'pilot' || target.role !== 'pilot' || !catchingShots(target)
-      || !entities.get(id, swordResponse)) return false
-    const point = plus(position, scale(direction, time))
-    const back = actor ? unit(minus(chestPoint(actor.movement), point)) : scale(direction, -1)
-    if (!deflectFlight(world, id, target.id, back, point)) return false
-    target.defense.guard.caught = true
-    emitCombat(target, { type: 'impact', point, deflection: { direction: back, heavy: false } })
-    return true
-  }
-  if (blast && hits[0] && hits[0].time < interactionLimit && returned(hits[0].target, hits[0].time)) return true
+  const returned = (target: CombatTarget, time: number) =>
+    returnGuardedFlight(target, id, plus(position, scale(direction, time)), direction)
+  if (blast && hits[0] && hits[0].time < Math.min(limit, redirectTime) && returned(hits[0].target, hits[0].time)) return true
 
   if (pierce && contacts) for (const { target, time } of hits) {
     if (time >= interactionLimit) break

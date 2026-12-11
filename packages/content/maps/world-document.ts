@@ -1,13 +1,21 @@
 import { roadMesh, sweepMesh } from '../../shared/physics/road'
 import type { ArenaMap, MapId } from './arena'
 import type { Vec3 } from '../../shared/movement/math'
-import { stageTemplate, type StageHeightfield, type StageSolid } from '../../shared/physics/stage'
+import { stageTemplate, type StageHeightfield, type StageHull, type StageSolid } from '../../shared/physics/stage'
 import { railLine, type Gadget, type Rail } from '../traversal/network'
-import { islandRim, ravine, type Dressing, type ParadisoBuild } from './paradiso/island'
+import type { Dressing } from './paradiso/island'
 
 export interface Transform { position: Vec3; rotation: Vec3; scale: Vec3 }
-export type SolidData = Exclude<StageSolid, StageHeightfield> | (Omit<StageHeightfield, 'heights'> & { heights: number[] })
+/**
+ * A hull may lie on the ground grid. `drape` gives, per vertex, the index into the ground heightfield whose height the
+ * vertex rides (-1 for none), so the terrain brush lifts it with the ground: the roof over a tunnel or a cavern is
+ * edited as ground, not as a block.
+ */
+export type HullData = StageHull & { drape?: number[] }
+export type SolidData = Exclude<StageSolid, StageHeightfield | StageHull> | HullData
+  | (Omit<StageHeightfield, 'heights'> & { heights: number[] })
 export interface CollisionGeometry { id: string; solid: SolidData; transform: Transform; order?: number; followsVisual?: boolean }
+export type VisualStyle = 'ground' | 'cover' | 'plain' | 'standard' | 'water'
 export interface WorldObject {
   id: string
   name: string
@@ -16,7 +24,8 @@ export interface WorldObject {
   hidden?: boolean
   pivot: Vec3
   transform: Transform
-  visual?: { solid: SolidData; style: 'ground' | 'cover' | 'plain' | 'standard'; smooth?: boolean } | { model: Dressing }
+  /** `cover` draws as the ground it carries; `water` is a surface with no collision. */
+  visual?: { solid: SolidData; style: VisualStyle; smooth?: boolean } | { model: Dressing }
   collisions: CollisionGeometry[]
   rail?: Rail
   gadget?: Gadget
@@ -27,12 +36,11 @@ export interface WorldDocument {
   objects: WorldObject[]
   /** Presentation data is pinned with the geometry, rather than regenerated when loading a saved map. */
   landscape: {
+    /** The top surface a pilot stands on: the ground, or the roof over the ground where something is cut beneath it. */
     surface: SolidData
+    /** The ground rolled over the rim's lip, row by row round the island. The brush keeps it on the surface. */
     rimBand: Vec3[][]
     outline: { x:number; z:number }[]
-    canal: Vec3[]
-    water: ParadisoBuild['water']
-    cascade: ParadisoBuild['cascade']
   }
 }
 export const identity = (position: Vec3 = { x: 0, y: 0, z: 0 }): Transform => ({
@@ -143,53 +151,6 @@ export function documentTraversal(document: WorldDocument) {
 export function mapWithDocument(map: ArenaMap, document: WorldDocument, fallDeath: number): ArenaMap {
   const solids = documentSolids(document)
   return { ...map, solids, createStage: stageTemplate(solids, { fallDeath }), traversal: documentTraversal(document) }
-}
-
-/** Capture once; saved IDs and geometry are never reconstructed from procedural array positions. */
-export function captureParadiso(build: ParadisoBuild): WorldDocument {
-  const objects: WorldObject[] = []
-  const ids = new Set<string>()
-  const named = (prefix: string) => { let id = prefix, i = 2; while (ids.has(id)) id = `${prefix}-${i++}`; ids.add(id); return id }
-  const solidIds = new Map<StageSolid, WorldObject>()
-  for (const solid of build.map.solids) {
-    const data = encodeSolid(solid), pivot = solidPivot(data), region = build.regionOf.get(solid) ?? 'island'
-    const kind = 'heights' in solid ? 'terrain' : 'path' in solid ? 'surface' : 'vertices' in solid ? 'hull' : solid.tone
-    const id = named(`${region}/${kind}-${Math.round(pivot.x)}-${Math.round(pivot.y)}-${Math.round(pivot.z)}`)
-    const o: WorldObject = { id, name: `${kind} · ${region}`, region, pivot, transform: identity(pivot),
-      visual: build.dressed.has(solid) ? undefined : { solid: data, style: 'heights' in solid ? 'ground' : build.groundCover.has(solid) ? 'cover' : 'plain', smooth: build.smooth.has(solid) },
-      collisions: [{ id: `${id}/collision`, solid: data, transform: identity(pivot), order:objects.length, followsVisual:!build.dressed.has(solid) }] }
-    objects.push(o); solidIds.set(solid, o)
-  }
-  for (const model of build.dressing) {
-    const id = named(`scenery/${model.model}-${Math.round(model.at.x)}-${Math.round(model.at.z)}`)
-    const linked = build.dressingCollisions.get(model) ?? []
-    const collisions = linked.flatMap(solid => {
-      const o = solidIds.get(solid)!
-      objects.splice(objects.indexOf(o), 1)
-      return o.collisions.map(c => ({ ...c, transform: identity(model.at), followsVisual:false }))
-    })
-    objects.push({ id, name: model.model, region: linked.length ? build.regionOf.get(linked[0]) ?? 'island' : 'island',
-      pivot: { ...model.at }, transform: identity(model.at), visual: { model: clone(model) }, collisions })
-  }
-  for (const road of build.roads) {
-    const solid: SolidData = { path: road.samples.map(p => ({ x:p.x, y:p.y + .08, z:p.z })), bank: road.samples.map(p => -p.bank),
-      width: road.half*2, profile:'road', curl:.04, thickness:.5, openEnd:'both', tone:'deck' }
-    const pivot = solidPivot(solid)
-    objects.push({ id:`road/${road.id}`, name:road.id, region:'roads', pivot, transform:identity(pivot), visual:{ solid, style:'standard' }, collisions:[] })
-  }
-  for (const rail of build.map.traversal?.rails ?? []) {
-    const pivot = { ...rail.path[0] }
-    const { id, kind, path, loop } = rail
-    objects.push({ id, name:id, region:'rails', pivot, transform:identity(pivot), collisions:[], rail:clone({ id, kind, path, loop }) })
-  }
-  for (const gadget of build.map.traversal?.gadgets ?? []) {
-    const pivot = { ...(gadget.kind === 'stream' ? gadget.from : gadget.position) }
-    objects.push({ id:gadget.id, name:gadget.id, region:'traversal', pivot, transform:identity(pivot), collisions:[], gadget:clone(gadget) })
-  }
-  return { version:1, mapId:'paradiso', objects, landscape: {
-    surface:encodeSolid(build.surface), rimBand:clone(build.rimBand) as Vec3[][],
-    outline:clone(islandRim) as {x:number;z:number}[], canal:ravine.filter(({z})=>z>=-45 && z<=52).map(({x,z})=>({x,y:0,z})), water:clone(build.water), cascade:clone(build.cascade),
-  } }
 }
 
 export { parseDocument } from './world-document-validation'

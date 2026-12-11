@@ -1,10 +1,11 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { pilotAbilities } from '../../content/abilities/pilot'
-import { heavyFuelCharge, launchTuning, pilotHang, pilotLaunch } from '../../content/combat/pilot'
+import { airCombatFuel, heavyFuelCharge, launchTuning, pilotLaunch } from '../../content/combat/pilot'
 import { swordDeflection } from '../../content/combat/pilot'
 import { launcherFlight, swordMomentum, swordTuning, swordVolume } from '../../content/weapons/pilot'
 import { length, plus, unit, vec, type Vec3 } from '../movement/math'
+import { airChargeSpeed, momentumFraction } from './air-duel'
 import { weaponSpread } from './weapons'
 import { resetMovement } from '../movement/motor'
 import { TICK } from '../movement/tuning'
@@ -67,24 +68,22 @@ it.each([false, true])('uses one sword sample across prop and pilot contacts (he
   const propVitals = createVitals()
   addPropHurtbox(world, 'test prop', [{ center: vec(), shape: sphereShape(0.25) }], propVitals)
   pilot.movement.velocity = vec(0, 0, -14)
+  const momentum = momentumFraction(Math.max(14, airChargeSpeed(pilot.swordControl.airCharge)))
   stepPilot(pilot, idle)
   const damage = heavy ? swordTuning.heavyDamage : swordTuning.damage
   const { impulseBonus } = heavy ? swordMomentum.heavy : swordMomentum.light
-  const push = (heavy ? swordTuning.heavyPush : swordTuning.lightPush) * (1 + 0.5 * impulseBonus)
+  const push = (heavy ? swordTuning.heavyPush : swordTuning.lightPush) * (1 + momentum * impulseBonus)
   expect(propVitals.value).toBe(100 - damage)
   expect(length(prop.velocity)).toBeCloseTo(push / 2)
 
   pilot.movement.velocity = vec()
   resetMovement(victim.movement, plus(pilot.movement.position, vec(0, 0, -2)))
   stepPilot(pilot, idle)
-  expect(pilot.swordControl.swordSwing?.momentum).toBeCloseTo(0.5)
+  expect(pilot.swordControl.swordSwing?.momentum).toBeCloseTo(momentum)
   expect(propVitals.value).toBe(100 - damage)
-  expect(victim.vitals.value).toBe(100 - damage)
-  const response = Math.min(launchTuning.maximumImpulse, push * (1 + 0.6 * damage / 100) / victim.movement.tuning.mass)
-  // A light hangs the airborne victim, which bobs it up at the hang's lift.
-  const along = unit(vec(0, 0.17, -1))
-  const expected = heavy ? response : Math.hypot(response * along.z, Math.max(response * along.y, pilotHang.lift))
-  expect(length(victim.movement.velocity)).toBeCloseTo(expected)
+  expect(victim.vitals.value).toBe(victim.vitals.max - damage)
+  const response = Math.min(launchTuning.maximumImpulse, push * (1 + 0.6 * damage / victim.vitals.max) / victim.movement.tuning.mass)
+  expect(length(victim.movement.velocity)).toBeCloseTo(response)
   expect(victim.defense.recovery.until > world.tick).toBe(heavy)
 })
 
@@ -110,7 +109,7 @@ it.each([true, false])('holds dash through a heavy commitment and replays the re
   if (victim) resetMovement(victim.movement, plus(pilot.movement.position, vec(0, 0, -2.5)))
   for (let i = 0; i < 120 && dashState(pilot)?.commitment; i++) stepPilot(pilot, idle)
   expect(dashState(pilot)?.commitment).toBeUndefined()
-  if (victim) expect(victim.vitals.value).toBe(100 - swordTuning.heavyDamage)
+  if (victim) expect(victim.vitals.value).toBe(victim.vitals.max - swordTuning.heavyDamage)
   stepPilot(pilot, dashPress)
   expect(dashes()).toHaveLength(1)
   expect(dashes()[0].event).toMatchObject({ actionId: 43 })
@@ -323,7 +322,7 @@ it.each([[-5.2, 0], [-5.2, 8], [-10, 0]])('rejects recovery when the hostile con
   const world = arena()
   const pilot = spawnPilot(world, vec(0, 3))
   pilot.movement.velocity = vec()
-  pilot.vitals.value = 50
+  pilot.vitals.value = pilot.vitals.max / 2
   queueImpulse(world, pilot.id, { vector: vec(4), strong: true, cause: { kind: 'actor', source: 'opponent' } })
   queueImpulse(world, pilot.id, { vector: vec(selfX, 0, selfZ), strong: false,
     cause: { kind: 'actor', source: pilot.id } })
@@ -338,7 +337,7 @@ it('keeps steering and resistance independent across replay and life changes', (
   const pilot = spawnPilot(world, vec(0, 3))
   const from = { vector: vec(5), strong: true, cause: { kind: 'actor', source: 'opponent' } } as const
   world.tick = 1
-  pilot.vitals.value = 50
+  pilot.vitals.value = pilot.vitals.max / 2
   pilot.movement.velocity = vec(2)
   impulseBody(world, pilot.id, from)
   const initial = snapshotPilot(pilot)
@@ -363,7 +362,7 @@ it('keeps steering and resistance independent across replay and life changes', (
   expect(copy.defense.recovery).toEqual(freshRecovery())
 
   for (const reset of [resetForPhase, respawn, () => setRole(pilot, 'mech'),
-    () => applyDamage(world, { source: 'opponent', target: pilot.id, delivery: 'weapon', amount: 100 })]) {
+    () => applyDamage(world, { source: 'opponent', target: pilot.id, delivery: 'weapon', amount: pilot.vitals.max })]) {
     setRole(pilot, 'pilot')
     pilot.life.spawnProtectedUntil = 0
     world.tick += ticks(launchTuning.resistance)
@@ -380,6 +379,7 @@ it('preserves self-explosion response and Titan impulse at low health', () => {
   for (const health of [50, 100]) {
     const world = arena()
     const pilot = spawnPilot(world, vec(0, 3))
+    pilot.vitals.max = 100
     pilot.vitals.value = health
     pilot.movement.velocity = vec()
     detonate(world, pilot.id, { kind: 'actor', source: pilot.id }, vec(-2, chestPoint(pilot.movement).y), {
@@ -423,7 +423,7 @@ it('replays a remote launch flight against props while the server resolves chara
   const pilot = spawnPilot(server, vec(0, 2), { id: 'local' })
   const predicted = spawnPilot(client, vec(0, 2), { id: 'local' })
   const remote = spawnPilot(server, vec(10, 2), { id: 'remote' })
-  pilot.vitals.value = 50
+  pilot.vitals.value = pilot.vitals.max / 2
   restorePilot(predicted, snapshotPilot(pilot))
   const prop = testBody(server, 'prop', vec(0, 3, 0.7))
   server.entities.set('prop', contactSphere, { radius: 0.2 })
@@ -439,6 +439,23 @@ it('replays a remote launch flight against props while the server resolves chara
   expect(predicted.defense.recovery).toEqual(freshRecovery())
   restorePilot(predicted, snapshotPilot(pilot))
   expect(predicted.defense.recovery).toEqual(pilot.defense.recovery)
+})
+
+it('returns an unfamiliar blast flight and rewards the airborne defender once per exchange', () => {
+  const world = arena({ authoritative: true })
+  const defender = spawnPilot(world, vec(0, 10), { id: 'defender' })
+  const shooter = spawnPilot(world, vec(0, 10, 12), { id: 'shooter' })
+  defender.movement.rocket.fuel = 50
+  defender.movement.rocket.refuelIn = 1
+  for (const id of ['test flare A', 'test flare B']) {
+    spawnFlight(world, id, vec(0, 11, 2), forward, { ...launcherFlight, speed: 180, radius: 0.3 },
+      { kind: 'launcher' }, { origin: shooter.id, credit: shooter.id })
+  }
+  stepPilot(defender, { ...idle, combat: { ...idle.combat, parryPressed: true } })
+  for (const id of ['test flare A', 'test flare B']) expect(world.entities.get(id, ownership)?.credit).toBe(defender.id)
+  expect(defender.vitals.value).toBe(defender.vitals.max)
+  expect(defender.movement.rocket.fuel).toBe(50 + airCombatFuel.fraction * defender.baseline.movement.rocket.capacity)
+  expect(world.events.filter(({ event }) => event.type === 'impact' && event.deflection?.returned)).toHaveLength(1)
 })
 
 it('removes flights and props with their lifecycle owner, not with the pilot holding their credit', () => {
@@ -565,7 +582,7 @@ it('bats a rocket into its original shooter while preserving its flight identity
   expect(replay.entities.get(id, swordResponse)?.lastHitAt).toBe(world.tick)
 
   for (let i = 0; i < 20; i++) stepPilot(striker, idle)
-  expect(shooter.vitals.value).toBe(100 - launcherFlight.blast.damage)
+  expect(shooter.vitals.value).toBe(shooter.vitals.max - launcherFlight.blast.damage)
   expect(world.events).toContainEqual(expect.objectContaining({ owner: striker.id,
     event: expect.objectContaining({ type: 'hit', target: shooter.id, targetRevision: shooter.life.revision,
       delivery: 'weapon', amount: launcherFlight.blast.damage }) }))

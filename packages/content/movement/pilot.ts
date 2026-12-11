@@ -54,18 +54,18 @@ export const pilotMovement = {
     rampSpeed: 34,
     /** Velocity turn rate (rad/s) while boosting, from slow flight down to full speed. */
     airTurnRate: 5.5,
-    fastTurnRate: 1.3,
+    fastTurnRate: 1.6,
     /** Share of sideways thrust kept at full speed. Slow flight keeps all of it. */
     fastLateral: 0.3,
     /** Thrust against the current velocity brakes this much harder than it accelerates. */
-    brake: 1.6,
+    brake: 2,
     /** Maximum commanded powered climb/descent speed (also used by directional flight). */
     hoverClimb: 18,
     /** Climb-rate response per second; zero retains the legacy vector jets (Titan). */
     verticalResponse: 3.5,
     /** A level ground ignition lifts clear of the ground before settling to level flight. */
     takeoffClimb: 5,
-    hoverDrag: 16,
+    hoverDrag: 28,
     /** Hover is on: boost with no direction held. Off, the jets push along the facing instead. */
     hover: true,
     /** Hover climb at level pitch, in units of `hoverClimb`. */

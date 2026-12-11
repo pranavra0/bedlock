@@ -62,6 +62,7 @@ export function restorePilot(entity: Pilot, snapshot: ArenaState) {
   else delete entity.rig.id
   entity.rig.burstAt = rig?.burstAt ?? 0
   setRole(entity, role)
+  if (role === 'pilot') entity.baseline.health = vitals.max
   Object.assign(entity.vitals, vitals)
   applyRoleProfile(entity)
   if (rig?.tether) entity.rig.tether = rig.tether
@@ -74,10 +75,11 @@ export function restorePilot(entity: Pilot, snapshot: ArenaState) {
   Object.assign(entity.weaponControl, weaponControl)
   restoreDrone(entity, drone)
   delete entity.swordControl.fuelCharge
+  delete entity.swordControl.airCharge
   Object.assign(entity.swordControl, swordControl, { swordSwing: swordControl.swordSwing })
   Object.assign(entity.defense, { guard: defense.guard, recovery: defense.recovery, attackLockUntil: defense.attackLockUntil,
     staggerUntil: defense.staggerUntil, punish: defense.punish, hang: defense.hang, spikeUntil: defense.spikeUntil,
-    knockdown: defense.knockdown, stored: defense.stored, carryUntil: defense.carryUntil })
+    knockdown: defense.knockdown, stored: defense.stored, hoverBrake: defense.hoverBrake, carryUntil: defense.carryUntil, airFuelAt: defense.airFuelAt })
   Object.assign(entity.abilities, abilities, { equipped: abilities.equipped, rejection: abilities.rejection })
   entity.world.entities.set(entity.id, surfaceContacts, new Map(contacts))
   restoreEffects(entity, effects)

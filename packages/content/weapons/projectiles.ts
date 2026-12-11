@@ -31,6 +31,8 @@ export interface FlightDefinition {
   bounce?: { restitution: number; remaining?: number; minimumLift?: number; tangentialLoss?: boolean }
   pierce?: { damage: number; push: number; hits: number; terrainStress: number; nearMargin: number
     delivery?: 'weapon' | 'ability'
+    /** Scatter pellets carry no air-combat fuel reward when returned. */
+    fuelOnReturn?: false
     /** Damage falls from full at `start` travel to `floor` of full at the end of the range. */
     falloff?: { start: number; floor: number }
     /** Damage multiplier for a contact on a headshot hitbox. */

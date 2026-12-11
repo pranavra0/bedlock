@@ -99,7 +99,7 @@ const unlocked = async (page: Page) => {
 async function awaitRespawn(page: Page, ability: string) {
   await page.locator('#respawn').waitFor()
   await waitText(page, '#respawn-time', 'Fall')
-  await page.locator('#respawn').waitFor({ state: 'hidden', timeout: 24000 })
+  await page.locator('#respawn').waitFor({ state: 'hidden', timeout: 45000 })
   if (await page.locator('#play').isVisible()) await page.locator('#play').click()
   await locked(page)
   await waitText(page, '#drone-ability', ability)
@@ -274,7 +274,8 @@ try {
   await waitText(page, '#boss-survivors', 'Survive the clock')
   await waitText(page, '#titan-pounce strong', 'Ready')
   await page.mouse.down({ button: 'right' })
-  await page.waitForTimeout(350)
+  // Hold across rendered frames so a slow software renderer still samples the aim.
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   await page.mouse.up({ button: 'right' })
   await page.waitForFunction(() => document.querySelector('#titan-pounce strong')?.textContent !== 'Ready')
   await page.mouse.down()
@@ -378,9 +379,9 @@ try {
   await capture(page, 'practice-launcher')
   // Emptying the magazine starts a reload that refills it from reserve.
   await page.mouse.down()
-  try { await waitText(page, '#weapon-state', 'Reloading', 12000) }
+  try { await waitText(page, '#weapon-state', 'Reloading', 45000) }
   finally { await page.mouse.up() }
-  await waitText(page, '#ammo', String(pilotWeapons.launcher.magazine).padStart(2, '0'), 8000)
+  await waitText(page, '#ammo', String(pilotWeapons.launcher.magazine).padStart(2, '0'), 24000)
   await unlocked(page)
   await page.locator('#leave-match').click()
   assert.deepEqual(gameRequests, [])

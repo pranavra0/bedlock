@@ -71,7 +71,7 @@ export class PilotView {
     const age = meleeWindup && seconds(tick - meleeWindup.from)
     const duration = titan ? titanSmash.windup : meleeWindup?.heavy ? swordTuning.heavyWindup : swordTuning.lightWindup
     const windup = meleeWindup && age !== undefined && (titan || meleeWindup.fuelCharge || age < duration)
-      ? { age, heavy: meleeWindup.heavy, duration, fuelCharge: meleeWindup.fuelCharge } : undefined
+      ? { age, heavy: meleeWindup.heavy, duration, fuelCharge: meleeWindup.fuelCharge, airCharge: meleeWindup.airCharge } : undefined
     const phase = state.titan?.phase
     const locked = phase === 'pounce' || phase === 'strike' || phase === 'strikeWindup' ? state.titan?.direction : undefined
     this.runner.visible(true)
@@ -97,7 +97,7 @@ export class PilotView {
     this.revision = undefined
     this.runner.resetCombatPose()
   }
-  holdContact(duration: number, pose: ContactPose, position?: Vec3) { this.runner.holdContact(duration, pose, position) }
+  holdContact(duration: number, pose: ContactPose) { this.runner.holdContact(duration, pose) }
   parried() { this.runner.parried() }
   hurt(duration = 0.035, strength = 1) { this.runner.hurt(duration, strength) }
 

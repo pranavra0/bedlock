@@ -1,6 +1,6 @@
 import {
   AdditiveBlending, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Float32BufferAttribute, Mesh,
-  ShaderMaterial, type Scene,
+  ShaderMaterial, Vector4, type Scene,
 } from 'three'
 import type { Vec3 } from '../../packages/shared/movement/math'
 
@@ -35,7 +35,7 @@ const vertexShader = /* glsl */ `
   attribute vec4 timing;
   attribute vec4 look;
   uniform float uTime;
-  varying vec2 vCorner;
+  varying vec2 vCorner, vScreen;
   varying float vFade, vHue, vKind, vFlash;
 
   void main() {
@@ -61,6 +61,7 @@ const vertexShader = /* glsl */ `
     vec4 view = viewMatrix * vec4(world, 1.0);
     view.xy += turned * look.x * pop * mix(1.0, twinkle, 0.6);
     gl_Position = projectionMatrix * view;
+    vScreen = gl_Position.xy / gl_Position.w;
     vCorner = corner;
     vFade = fade;
     vHue = look.y;
@@ -70,8 +71,9 @@ const vertexShader = /* glsl */ `
 `
 
 const fragmentShader = /* glsl */ `
-  varying vec2 vCorner;
+  varying vec2 vCorner, vScreen;
   varying float vFade, vHue, vKind, vFlash;
+  uniform vec4 uSilhouettes[4];
   vec3 hue(float h) { return clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0); }
   float band(float x, float at, float width) { return 1.0 - smoothstep(0.0, width, abs(x - at)); }
 
@@ -112,13 +114,20 @@ const fragmentShader = /* glsl */ `
     if (shape < 0.003) discard;
     vec3 tint = hue(vHue) * 1.15 + 0.08;
     vec3 color = mix(tint, vec3(1.0), clamp(core * 1.5 + vFlash * 0.5, 0.0, 1.0));
-    gl_FragColor = vec4(color * shape * vFade * 1.6, 1.0);
+    float visibility = 1.0;
+    for (int i = 0; i < 4; i++) {
+      vec4 silhouette = uSilhouettes[i];
+      float radius = length((vScreen - silhouette.xy) / silhouette.zw);
+      visibility = min(visibility, mix(0.14, 1.0, smoothstep(0.65, 1.25, radius)));
+    }
+    gl_FragColor = vec4(color * shape * vFade * visibility * 1.6, 1.0);
   }
 `
 
 export class Glitter {
   private readonly geometry = new InstancedBufferGeometry()
   private readonly material: ShaderMaterial
+  readonly silhouettes = Array.from({ length: 4 }, () => new Vector4(9, 9, 1, 1))
   private readonly origin: InstancedBufferAttribute
   private readonly velocity: InstancedBufferAttribute
   private readonly timing: InstancedBufferAttribute
@@ -144,7 +153,7 @@ export class Glitter {
     this.geometry.setAttribute('look', this.look)
     this.geometry.instanceCount = capacity
     this.material = new ShaderMaterial({
-      uniforms: { uTime: { value: 0 } }, vertexShader, fragmentShader, transparent: true, depthWrite: false,
+      uniforms: { uTime: { value: 0 }, uSilhouettes: { value: this.silhouettes } }, vertexShader, fragmentShader, transparent: true, depthWrite: false,
       blending: AdditiveBlending, toneMapped: false,
     })
     this.mesh = new Mesh(this.geometry, this.material)

@@ -49,12 +49,13 @@ export interface MovementBurst {
   direction: Vec3
   speed: number
   opposingRetention: number
+  minimumSpeed?: number
 }
 
 export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?: Vec3, thrustScale = 1, steering = 1, externalImpulse?: Vec3,
   options?: { airJump?: { lift: number; push: number }; acceleration?: number; plungeAffected?: boolean;
     boostBlocked?: boolean; burst?: MovementBurst; lateral?: number; gravityScale?: number; turnScale?: number
-    glide?: GlideTuning; rope?: MovementRope; skate?: SkateTuning; roll?: RollTuning }) {
+    hoverBrake?: (entrySpeed: number, speedLost: number) => void; glide?: GlideTuning; rope?: MovementRope; skate?: SkateTuning; roll?: RollTuning }) {
   input = validatedInput(input)
   const tuning = motor.tuning.rocket
   const rocket = motor.rocket
@@ -131,7 +132,8 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
       const horizontal = hovering
         ? planarSpeed > 1e-6 ? scale(planar, -Math.min(planarSpeed / TICK, tuning.hoverDrag * thrustScale, horizontalBudget) / planarSpeed) : vec()
         : scale(heading, horizontalBudget * drive)
-      applied = shapeThrust(scale(plus(horizontal, vec(0, vertical)), TICK), planar, planarSpeed, fast, lateral, tuning)
+      const thrust = scale(plus(horizontal, vec(0, vertical)), TICK)
+      applied = hovering ? thrust : shapeThrust(thrust, planar, planarSpeed, fast, lateral, tuning)
     } else if (hovering) {
       // Boost with no direction hovers: pitch sets the climb, and drag bleeds horizontal speed.
       const tilt = Math.sign(pitch) * Math.max(0, Math.abs(pitch) - tuning.hoverDeadzone)
@@ -154,6 +156,9 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
       const thrust = scale(plus(scale(horizontal, diveDrive), vec(0, direction.y * (ridingRamp ? diveDrive : ceiling))),
         (ridingRamp ? tuning.rampAcceleration : tuning.acceleration) * TICK * thrustScale)
       applied = ridingRamp ? reject(thrust, motor.surfaceNormal) : shapeThrust(thrust, planar, planarSpeed, fast, lateral, tuning)
+    }
+    if (hovering && !motor.grounded && !burst && options?.hoverBrake) {
+      options.hoverBrake(planarSpeed, length(flat(applied)))
     }
     rocket.direction = unit(applied)
     motor.velocity = plus(motor.velocity, applied)
@@ -193,7 +198,9 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     // Apply after locomotion so ground friction and jet steering leave the new burst intact.
     if (burst) {
       const opposing = Math.min(0, dot(motor.velocity, burst.direction))
-      motor.velocity = plus(motor.velocity, scale(burst.direction, burst.speed - opposing * (1 - burst.opposingRetention)))
+      const carried = Math.max(0, dot(motor.velocity, burst.direction))
+      const speed = Math.max(burst.speed, (burst.minimumSpeed ?? 0) - carried)
+      motor.velocity = plus(motor.velocity, scale(burst.direction, speed - opposing * (1 - burst.opposingRetention)))
     }
     if (externalImpulse) impulseMovement(motor, externalImpulse)
     if (!motor.grounded) {
@@ -339,11 +346,11 @@ function shouldSlide(motor: MovementMotor) {
   const t = motor.tuning
   const carried = reject(motor.velocity, motor.surfaceNormal)
   const speed = length(carried)
-  if (motor.sliding) return speed >= t.slideEndSpeed
-
+  if (speed <= 1e-6) return false
   // Qualify on the descent of the carried velocity along the ground.
   const movingDownhill = carried.y < -0.08 * speed
-  return speed >= (movingDownhill ? t.slideDownhillStartSpeed : t.slideStartSpeed)
+  const entry = movingDownhill ? t.slideDownhillStartSpeed : t.slideStartSpeed
+  return speed >= (motor.sliding ? Math.min(entry, t.slideEndSpeed) : entry)
 }
 
 function accelerateOnGround(motor: MovementMotor, wish: Vec3, steering = 1, acceleration = 1, skate?: SkateTuning) {

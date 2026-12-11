@@ -16,7 +16,7 @@ import { placement } from '../environment/scenery-view'
 import { EditorState } from './state'
 import { editorMaps } from './maps'
 import { EditorView } from './view'
-import { bevelBox, brushTerrain, createObject, objectPath, primitiveNames, setObjectPath, smoothPath, smoothMesh } from './tools'
+import { bevelBox, brushTerrain, createObject, isPaintable, objectPath, primitiveNames, setObjectPath, smoothPath, smoothMesh } from './tools'
 import { button, element, field, inspector, number, select } from './ui'
 import { readDraft, writeDraft, clearDraft } from './draft'
 import './style.css'
@@ -50,7 +50,7 @@ export async function startWorldEditor(canvas:HTMLCanvasElement) {
   const renderTier=new URLSearchParams(location.search).get('quality') === 'low' ? 'low' : 'medium'
   const stage=makeStage(canvas,kit=>{
     for(const object of state.document.objects) definition.drawObject(kit,object,state.document)
-    addTraversal(kit,documentTraversal(state.document));definition.drawBackground(kit,state.document)
+    addTraversal(kit,documentTraversal(state.document))
     // Bake the existing map once, then replace the batched meshes with selectable groups below.
     return root=>{
       for(const child of [...root.children]) {
@@ -61,16 +61,6 @@ export async function startWorldEditor(canvas:HTMLCanvasElement) {
   },[0,0,0],renderTier,definition.shadowSpan,1024)
   const view=new EditorView(state.document,stage.materials,definition.drawObject)
   stage.scene.add(view.root)
-  const water=new Group()
-  stage.scene.add(water)
-  // The landscape water is drawn through the same kit as the game.
-  const { EnvironmentKit }=await import('../environment/kit')
-  const rebuildBackground=()=>{
-    for(const child of [...water.children]){child.removeFromParent();child.traverse(node=>{if(node instanceof Mesh && node.geometry.type!=='BoxGeometry')node.geometry.dispose()})}
-    const kit=new EnvironmentKit(water,stage.materials)
-    definition.drawBackground(kit,state.document);kit.build({bakeShadow:false,drawInk:false})
-  }
-  rebuildBackground()
   view.update()
   const camera=view.camera
   const spawn=definition.baseMap().practice.spawn
@@ -122,10 +112,8 @@ export async function startWorldEditor(canvas:HTMLCanvasElement) {
     view.visibility();view.selection();drawInspector();drawHierarchy();attach()
   }
   const afterMutation=(ids?:string[],landscapeChanged=false)=>{
-    if(landscapeChanged){
-      rebuildBackground()
-      if(ids)ids=[...new Set([...ids,...state.document.objects.filter(o=>o.visual && 'solid' in o.visual && o.visual.style==='ground').map(o=>o.id)])]
-    }
+    // The ground draws the rim band, and sheets shade from the surface: both redraw with the landscape.
+    if(landscapeChanged && ids)ids=[...new Set([...ids,...state.document.objects.filter(o=>o.visual && 'solid' in o.visual && (o.visual.style==='ground' || o.visual.style==='cover')).map(o=>o.id)])]
     view.update(ids)
     if(!selectedObject()) {selected=ids?.find(id=>state.document.objects.some(o=>o.id===id)) ?? '';collisionId='';pointIndex=-1}
     view.selected=selected;view.visibility();view.selection();attach();drawInspector();drawHierarchy()
@@ -376,7 +364,7 @@ export async function startWorldEditor(canvas:HTMLCanvasElement) {
   }
   const objectHit=(event:PointerEvent,terrainOnly=false)=>{
     pointerRay(event)
-    const candidates=[...view.groups].filter(([id,g])=>g.visible && (!terrainOnly || (()=>{const o=state.document.objects.find(o=>o.id===id);return !!o?.visual && 'solid' in o.visual && 'heights' in o.visual.solid})())).map(([,g])=>g)
+    const candidates=[...view.groups].filter(([id,g])=>g.visible && (!terrainOnly || (()=>{const o=state.document.objects.find(o=>o.id===id);return !!o && isPaintable(o)})())).map(([,g])=>g)
     for(const hit of ray.intersectObjects(candidates,true)) {
       let visible=true
       for(let ancestor:Object3D|null=hit.object;ancestor;ancestor=ancestor.parent) if(!ancestor.visible) {visible=false;break}
@@ -401,8 +389,7 @@ export async function startWorldEditor(canvas:HTMLCanvasElement) {
       updateBrush(event)
       if(!brushHit)return
       selection(brushHit.object.id);painting=true;state.begin('Terrain stroke')
-      const local=brushHit.point.clone(),group=view.groups.get(selected)!
-      group.worldToLocal(local);local.add(xyz(brushHit.object.pivot));flatten=local.y;lastBrush=0;canvas.setPointerCapture(event.pointerId);paint(.08);return
+      flatten=brushHit.point.y;lastBrush=0;canvas.setPointerCapture(event.pointerId);paint(.08);return
     }
     pointerRay(event)
     const handle=ray.intersectObjects(view.handles.children)[0]
@@ -420,10 +407,8 @@ export async function startWorldEditor(canvas:HTMLCanvasElement) {
   canvas.addEventListener('wheel',event=>{if(!player){event.preventDefault();flySpeed=Math.max(2,Math.min(240,flySpeed*(event.deltaY>0 ? .8 : 1.25)))}},{passive:false})
   function paint(dt:number) {
     if(!brushHit)return
-    const o=brushHit.object,point=brushHit.point.clone(),group=view.groups.get(o.id)!
-    group.worldToLocal(point);point.add(xyz(o.pivot))
-    brushTerrain(state.document,o,point,brushRadius/Math.max(.01,o.transform.scale.x),brushStrength*dt,held.has('ShiftLeft') ? 'lower' : brushMode,flatten)
-    view.update([o.id])
+    const changed=brushTerrain(state.document,brushHit.point,brushRadius,brushStrength*dt,held.has('ShiftLeft') ? 'lower' : brushMode,flatten)
+    if(changed.length)view.update(changed)
   }
   window.addEventListener('keydown',event=>{
     if(isTyping(event.target))return

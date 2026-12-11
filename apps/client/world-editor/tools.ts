@@ -1,8 +1,10 @@
 import { BoxGeometry, CylinderGeometry, SphereGeometry, Vector3, type BufferGeometry } from 'three'
 import { railPath } from '../../../packages/content/traversal/network'
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js'
-import { clone, identity, type SolidData, type WorldObject, type WorldDocument } from '../../../packages/content/maps/world-document'
-import type { StageTone } from '../../../packages/shared/physics/stage'
+import { clone, identity, type HullData, type SolidData, type WorldObject, type WorldDocument } from '../../../packages/content/maps/world-document'
+import { lipDrop, paradisoUnderside } from '../../../packages/content/maps/paradiso/island'
+import { sampleHeightfield } from '../../../packages/shared/physics/heightfield'
+import type { StageHeightfield, StageTone } from '../../../packages/shared/physics/stage'
 import type { Vec3 } from '../../../packages/shared/movement/math'
 
 export function meshSolid(geometry:BufferGeometry, tone:StageTone = 'wall'):SolidData {
@@ -79,34 +81,121 @@ export function bevelBox(solid:SolidData, radius:number):SolidData | undefined {
   }
   return meshSolid(new ConvexGeometry(points),solid.tone)
 }
-export function brushTerrain(document:WorldDocument, object:WorldObject, at:Vec3, radius:number, strength:number, mode:string, flatten:number) {
-  if (!object.visual || !('solid' in object.visual) || !('heights' in object.visual.solid)) return
-  const field = object.visual.solid
-  const source = field.heights.slice()
+type Grid = { center:Vec3; size:{x:number;z:number}; rows:number; cols:number; heights:number[] }
+const settled = (o:WorldObject) => o.transform.position.x === o.pivot.x && o.transform.position.y === o.pivot.y && o.transform.position.z === o.pivot.z
+  && !o.transform.rotation.x && !o.transform.rotation.y && !o.transform.rotation.z && o.transform.scale.x === 1 && o.transform.scale.y === 1 && o.transform.scale.z === 1
+const sample = (grid:Grid, x:number, z:number) => sampleHeightfield(grid as unknown as StageHeightfield, x, z)
+/** Ground the brush can paint: the heightfield itself, and sheets draped on it over what is cut beneath. */
+export const isPaintable = (o:WorldObject) => !!o.visual && 'solid' in o.visual && ('heights' in o.visual.solid || ('vertices' in o.visual.solid && !!o.visual.solid.drape))
+/**
+ * One brush step on the top surface, then everything resting on it follows: open heightfield ground, draped ground
+ * sheets, roads, the rim's lip and the cliffs under it. Ground cut away beneath a sheet (a tunnel or cavern floor)
+ * stays where it is. A sheet keeps a little thickness over its ceiling. Returns the objects it changed.
+ */
+export function brushTerrain(document:WorldDocument, at:Vec3, radius:number, strength:number, mode:string, flatten:number):string[] {
+  if (!('heights' in document.landscape.surface)) return []
+  const surface = document.landscape.surface as Grid
+  const { rows, cols } = surface
+  const index = (row:number, col:number) => row+col*(rows+1)
+  const sameGrid = (g:Grid) => g.rows === rows && g.cols === cols && g.center.x === surface.center.x && g.center.z === surface.center.z
+  const grounds = document.objects.filter(o => settled(o) && o.visual && 'solid' in o.visual && o.visual.style === 'ground'
+    && 'heights' in o.visual.solid && sameGrid(o.visual.solid as Grid))
+  const sheets = document.objects.filter(o => settled(o) && isPaintable(o) && o.visual && 'solid' in o.visual && 'vertices' in o.visual.solid)
+  const source = surface.heights.slice()
+  const open = (i:number) => grounds.some(o => Math.abs((o.visual as {solid:Grid}).solid.heights[i]-source[i]) < .05)
+  // Each draped vertex, and how low it may go: its ceiling, the sheet's vertex under it, plus a little.
+  const draped = new Map<number,{solid:HullData;k:number;floor:number}[]>()
+  for (const o of sheets) {
+    const solid = (o.visual as {solid:HullData}).solid
+    const under = new Map<string,number>()
+    solid.vertices.forEach((p,k) => { if (solid.drape![k] < 0) under.set(`${p.x},${p.z}`,Math.min(under.get(`${p.x},${p.z}`) ?? Infinity,p.y)) })
+    solid.drape!.forEach((i,k) => {
+      if (i < 0) return
+      const p = solid.vertices[k]
+      draped.set(i,[...draped.get(i) ?? [],{solid,k,floor:(under.get(`${p.x},${p.z}`) ?? -Infinity)+.6}])
+    })
+  }
   const delta = new Map<number,number>()
-  for (let col=0;col<=field.cols;col++) for(let row=0;row<=field.rows;row++) {
-    const x = field.center.x+(col/field.cols-.5)*field.size.x
-    const z = field.center.z+(row/field.rows-.5)*field.size.z
+  const cell = surface.size.x/cols, reach = Math.ceil(radius/cell)+1
+  const c0 = Math.round((at.x-surface.center.x)/surface.size.x*cols+cols/2), r0 = Math.round((at.z-surface.center.z)/surface.size.z*rows+rows/2)
+  for (let col=Math.max(0,c0-reach);col<=Math.min(cols,c0+reach);col++) for(let row=Math.max(0,r0-reach);row<=Math.min(rows,r0+reach);row++) {
+    const x = surface.center.x+(col/cols-.5)*surface.size.x
+    const z = surface.center.z+(row/rows-.5)*surface.size.z
     const distance = Math.hypot(x-at.x,z-at.z)
     if (distance >= radius) continue
-    const i = row+col*(field.rows+1), w = (1-distance/radius)**2
+    const i = index(row,col), w = (1-distance/radius)**2
+    if (!draped.has(i) && !open(i)) continue
     let height:number
-    if (mode === 'flatten') height = source[i]+(flatten-field.center.y-source[i])*Math.min(1,strength*w)
+    if (mode === 'flatten') height = source[i]+(flatten-surface.center.y-source[i])*Math.min(1,strength*w)
     else if (mode === 'smooth') {
       let sum=0,count=0
       for(let dc=-1;dc<=1;dc++) for(let dr=-1;dr<=1;dr++) {
         const c=col+dc,r=row+dr
-        if(c>=0 && c<=field.cols && r>=0 && r<=field.rows) {sum+=source[r+c*(field.rows+1)];count++}
+        if(c>=0 && c<=cols && r>=0 && r<=rows) {sum+=source[index(r,c)];count++}
       }
       height=source[i]+(sum/count-source[i])*Math.min(1,strength*w)
     } else height=source[i]+strength*w*(mode === 'lower' ? -1 : 1)
-    field.heights[i] = Math.fround(height); delta.set(i,field.heights[i]-source[i])
+    for (const { solid,k,floor } of draped.get(i) ?? []) height = Math.max(height,floor+(source[i]-solid.vertices[k].y))
+    height = Math.fround(height)
+    if (height !== source[i]) delta.set(i,height-source[i])
   }
-  for (const c of object.collisions) if ('heights' in c.solid && c.solid.rows === field.rows && c.solid.cols === field.cols)
-    for(const [i,d] of delta) c.solid.heights[i]=Math.fround(c.solid.heights[i]+d)
-  const surface=document.landscape.surface
-  if ('heights' in surface && surface.rows === field.rows && surface.cols === field.cols)
-    for(const [i,d] of delta) surface.heights[i]=Math.fround(surface.heights[i]+d)
+  if (!delta.size) return []
+  const changed = new Set<string>()
+  for (const [i,d] of delta) surface.heights[i] = Math.fround(source[i]+d)
+  for (const o of grounds) {
+    const field = (o.visual as {solid:Grid}).solid
+    const fields = [field,...o.collisions.filter(c => c.solid !== field && 'heights' in c.solid && sameGrid(c.solid as Grid)).map(c => c.solid as Grid)]
+    for (const [i,d] of delta) if (Math.abs(field.heights[i]-source[i]) < .05) for (const f of fields) f.heights[i] = Math.fround(f.heights[i]+d)
+    changed.add(o.id)
+  }
+  for (const o of sheets) {
+    const solid = (o.visual as {solid:HullData}).solid
+    let moved = false
+    solid.drape!.forEach((i,k) => { const d = delta.get(i); if (d !== undefined) { solid.vertices[k].y += d; moved = true } })
+    if (!moved) continue
+    for (const c of o.collisions) if (c.followsVisual) c.solid = clone(solid)
+    changed.add(o.id)
+  }
+  // Roads keep their height over the ground.
+  const lift = (x:number, z:number) => (sample(surface,x,z) ?? 0)-(sample({...surface,heights:source},x,z) ?? 0)
+  for (const o of document.objects) {
+    if (o.region !== 'roads' || !settled(o) || !o.visual || !('solid' in o.visual) || !('path' in o.visual.solid)) continue
+    const path = o.visual.solid.path as Vec3[]
+    if (!path.some(p => Math.hypot(p.x-at.x,p.z-at.z) < radius+cell)) continue
+    setObjectPath(o,path.map(p => ({ ...p,y:p.y+lift(p.x,p.z) })))
+    changed.add(o.id)
+  }
+  // The rim's lip follows the ground inside it, and the cliff tops stay tucked under its outer edge.
+  const band = document.landscape.rimBand
+  const cliffs = document.objects.find(o => o.id === 'island/cliffs' && settled(o))
+  const tucked = cliffs?.collisions.length === band.length
+  band.forEach((points,row) => {
+    if (!points.some(p => Math.hypot(p.x-at.x,p.z-at.z) < radius+cell*2)) return
+    const middle = Math.floor(points.length/2), base = points[middle], edge = points[points.length-1]
+    const span = Math.hypot(edge.x-base.x,edge.z-base.z) || 1
+    const ox = (edge.x-base.x)/span, oz = (edge.z-base.z)/span
+    const rim = sample(surface,base.x-ox*.4,base.z-oz*.4)
+    const before = edge.y
+    points.forEach((p,k) => {
+      const across = Math.hypot(p.x-base.x,p.z-base.z)
+      const y = k <= middle ? sample(surface,p.x,p.z) : rim === undefined ? undefined : rim-lipDrop(across)
+      if (y !== undefined) p.y = y
+    })
+    const d = edge.y-before
+    if (!tucked || !d) return
+    // Piece `row` starts at this row and the one before ends at it: move the corners standing at this row's edge.
+    const pieces = [cliffs!.collisions[row],cliffs!.collisions[(row-1+band.length)%band.length]]
+    const tops = new Set<string>()
+    for (const piece of pieces) {
+      const solid = piece.solid as HullData
+      // Tops: every corner above the island's underside, where the pieces' feet stand.
+      for (const v of solid.vertices) if (v.y > paradisoUnderside+.5 && Math.hypot(v.x-edge.x,v.z-edge.z) < 2) { tops.add(`${v.x},${v.y},${v.z}`);v.y += d }
+    }
+    const visual = cliffs!.visual && 'solid' in cliffs!.visual ? cliffs!.visual.solid as HullData : undefined
+    for (const v of visual?.vertices ?? []) if (tops.has(`${v.x},${v.y},${v.z}`)) v.y += d
+    changed.add(cliffs!.id)
+  })
+  return [...changed]
 }
 export function boxGeometry() { return meshSolid(new BoxGeometry(6,3,6)) }
 

@@ -1,6 +1,8 @@
 import { isMapId } from './arena.ts'
 import type { Vec3 } from '../../shared/movement/math'
-import type { SolidData, Transform, WorldDocument } from './world-document'
+import type { SolidData, Transform, VisualStyle, WorldDocument } from './world-document'
+
+const visualStyles: readonly VisualStyle[] = ['ground', 'cover', 'plain', 'standard', 'water']
 
 /** Validate at file boundaries; unsupported versions and invalid physics data fail explicitly. */
 export function parseDocument(value: unknown): WorldDocument {
@@ -21,6 +23,7 @@ export function parseDocument(value: unknown): WorldDocument {
         || (s.bank && (s.bank.length !== s.path.length || !s.bank.every(Number.isFinite)))) throw new Error('Invalid surface path')
     } else if ('vertices' in s) {
       if (!Array.isArray(s.vertices) || s.vertices.length < 4 || !s.vertices.every(finite) || !Array.isArray(s.faces) || s.faces.length < 3 || s.faces.length % 3 || !s.faces.every(i => Number.isInteger(i) && i >= 0 && i < s.vertices.length)) throw new Error('Invalid mesh')
+      if (s.drape && (!Array.isArray(s.drape) || s.drape.length !== s.vertices.length || !s.drape.every(i => Number.isInteger(i) && i >= -1))) throw new Error('Invalid draped mesh')
     } else {
       if (!finite(s.center) || !finite(s.size) || !Object.values(s.size).every(positive)) throw new Error('Invalid box')
       if (s.rotation && (!finite(s.rotation) || !Number.isFinite(s.rotation.w) || Math.abs(Math.hypot(s.rotation.x,s.rotation.y,s.rotation.z,s.rotation.w)-1) > .001)) throw new Error('Invalid box rotation')
@@ -28,14 +31,16 @@ export function parseDocument(value: unknown): WorldDocument {
     }
   }
   solid(doc.landscape.surface)
-  if (!Array.isArray(doc.landscape.rimBand) || !doc.landscape.rimBand.every(row=>Array.isArray(row) && row.every(finite)) || !doc.landscape.water || !doc.landscape.cascade) throw new Error('Invalid landscape presentation')
-  if(!Array.isArray(doc.landscape.outline) || doc.landscape.outline.length < 3 || !doc.landscape.outline.every(p=>Number.isFinite(p.x) && Number.isFinite(p.z)) || !Array.isArray(doc.landscape.canal) || !doc.landscape.canal.every(finite)) throw new Error('Invalid landscape outline')
+  if (!('heights' in doc.landscape.surface)) throw new Error('Invalid landscape surface')
+  if (!Array.isArray(doc.landscape.rimBand) || !doc.landscape.rimBand.every(row=>Array.isArray(row) && row.length >= 2 && row.every(finite))) throw new Error('Invalid landscape presentation')
+  if(!Array.isArray(doc.landscape.outline) || doc.landscape.outline.length < 3 || !doc.landscape.outline.every(p=>Number.isFinite(p.x) && Number.isFinite(p.z))) throw new Error('Invalid landscape outline')
   for (const o of doc.objects) {
     if (typeof o.id !== 'string' || !o.id || ids.has(o.id) || typeof o.name !== 'string' || typeof o.region !== 'string' || !finite(o.pivot) || !transform(o.transform) || !Array.isArray(o.collisions)) throw new Error(`Invalid or duplicate object: ${o.id}`)
     ids.add(o.id)
     if (o.visual && 'solid' in o.visual) {
       solid(o.visual.solid)
-      if (!['ground','cover','plain','standard'].includes(o.visual.style)) throw new Error(`Invalid visual style: ${o.id}`)
+      if (!visualStyles.includes(o.visual.style)) throw new Error(`Invalid visual style: ${o.id}`)
+      if (o.visual.style === 'water' && !('vertices' in o.visual.solid)) throw new Error(`Water must be a mesh: ${o.id}`)
       if ('heights' in o.visual.solid && rotated(o.transform)) throw new Error('Terrain cannot be rotated')
     } else if (o.visual && 'model' in o.visual) {
       const m=o.visual.model

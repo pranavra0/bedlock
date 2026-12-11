@@ -6,7 +6,7 @@ import { length, type Vec3, plus, scale, unit, vec } from '../../packages/shared
 import type { OperatorState } from '../../packages/shared/match/protocol'
 import type { Input } from './input'
 import type { PilotWeapon } from '../../packages/content/weapons/pilot'
-import { ContactAnchor, ContactHold, impactFeedback } from './impact-feedback'
+import { ContactHold, impactFeedback } from './impact-feedback'
 import { glanceYaw } from './look-back'
 
 const up = new Vector3(0, 1, 0)
@@ -22,7 +22,6 @@ export class FollowCamera {
   private gooseBurst = false
   private readonly gooseImpactEye = new Vector3()
   private readonly contactHold = new ContactHold()
-  private readonly contactAnchor = new ContactAnchor()
   private baseFov = this.fov
   private impactKick = 0
   private pendingKick = 0
@@ -36,15 +35,14 @@ export class FollowCamera {
   private shakeStrength = 0
 
   confirmImpact(strength: number, duration: number, direction?: Vec3) {
-    if (this.contactHold.request(duration, 'current')) {
-      this.pendingKick = Math.max(this.pendingKick, strength)
-      if (direction) this.pendingImpactDirection.set(direction.x, direction.y, direction.z)
+    if (this.contactHold.request(duration, 'current', strength)) {
+      this.pendingKick = strength
+      this.pendingImpactDirection.copy(direction ?? vec())
     }
   }
 
   clearImpact() {
     this.contactHold.clear()
-    this.contactAnchor.clear()
     this.pendingKick = this.impactKick = 0
     this.impactDirection.set(0, 0, 0)
     this.pendingImpactDirection.set(0, 0, 0)
@@ -140,35 +138,32 @@ export class FollowCamera {
     this.view.updateProjectionMatrix()
   }
 
-  update(position: Vec3, arena: Pilot, input: Input, elapsed: number, weapon?: PilotWeapon, glance?: { point: Vec3; weight: number }) {
+  update(position: Vec3, arena: Pilot, input: Input, elapsed: number, weapon?: PilotWeapon, glance?: { point: Vec3; weight: number }, reduced = false) {
     const m = arena.movement
     const aiming = input.aiming && arena.role !== 'mech'
-    if (aiming) this.clearImpact()
+    if (aiming || reduced) this.clearImpact()
     const contact = this.contactHold.advance(elapsed)
     if (contact.sample) {
       this.impactKick = this.pendingKick
       this.impactDirection.copy(this.pendingImpactDirection)
       this.pendingKick = 0
       this.pendingImpactDirection.set(0, 0, 0)
-    } else if (!contact.held) {
-      this.impactKick = MathUtils.damp(this.impactKick, 0, impactFeedback.recoveryRate, contact.elapsed)
-      this.impactDirection.multiplyScalar(Math.exp(-contact.elapsed * impactFeedback.recoveryRate))
+    } else {
+      this.impactKick = MathUtils.damp(this.impactKick, 0, impactFeedback.recoveryRate, elapsed)
+      this.impactDirection.multiplyScalar(Math.exp(-elapsed * impactFeedback.recoveryRate))
     }
-    // Hold only the follow origin. Pitch, yaw and collision checks still run every frame.
-    const holdingLimit = contact.held ? Math.min(impactFeedback.maxCameraDistance, 0.28 + Math.max(0, this.impactKick - 3) * 0.018) : impactFeedback.maxCameraDistance
-    const follow = this.contactAnchor.update(position, contact.held, contact.elapsed, holdingLimit)
     this.dashKick = MathUtils.damp(this.dashKick, 0, 14, elapsed)
     this.shakeFor = Math.max(0, this.shakeFor - elapsed)
     if (arena.role === 'mech') {
       // The same view the simulation casts the Pounce aim from, so the crosshair and the landing agree.
-      const { origin, direction: aim } = titanView(m, follow, input)
+      const { origin, direction: aim } = titanView(m, position, input)
       this.view.position.set(origin.x, origin.y, origin.z)
       this.applyShake(1)
       this.view.lookAt(this.lookAt.copy(this.view.position).add(this.cameraForward.set(aim.x, aim.y, aim.z)))
       this.fovToward(this.fov + Math.min(9, length(m.velocity) * 0.18) + this.dashKick, elapsed, this.impactKick)
       return aim
     }
-    const aim = aimPose(arena.look.aimRig, m, follow, input.sampleAim(), arena.look.recoil)
+    const aim = aimPose(arena.look.aimRig, m, position, input.sampleAim(), arena.look.recoil)
     this.cameraForward.set(aim.direction.x, aim.direction.y, aim.direction.z)
     const closer = cameraDistance(arena.movement, aim.origin, this.cameraForward, 0.55 * (1 - arena.look.aimRig.ads))
     const ads = arena.look.aimRig.ads
@@ -189,9 +184,9 @@ export class FollowCamera {
       if (yaw) this.view.rotateOnWorldAxis(up, yaw)
     }
     const lateral = m.velocity.x * Math.cos(input.yaw) - m.velocity.z * Math.sin(input.yaw)
-    this.bank = MathUtils.damp(this.bank, MathUtils.clamp(lateral * 0.004, -0.07, 0.07) * rush, 6, elapsed)
+    this.bank = MathUtils.damp(this.bank, reduced ? 0 : MathUtils.clamp(lateral * 0.002, -0.035, 0.035) * rush, 6, elapsed)
     this.view.rotateZ(this.bank)
-    const boost = rush * 13
+    const boost = rush * (reduced ? 0 : 13)
     const aimedFov = weapon === 'sniper' ? 22 : 52
     this.fovToward(this.fov + boost * (1 - ads) + this.dashKick * (1 - ads * 0.75)
       + (aimedFov - this.fov) * ads, elapsed, this.impactKick * (1 - ads))

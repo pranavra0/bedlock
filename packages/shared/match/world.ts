@@ -15,7 +15,7 @@ import { type CombatWorld, createCombatWorld, spawnPilot, removePilot, disposeCo
 import { arenaMaps, type ArenaMap, type MapId } from '../../content/maps'
 import { seededRandom } from './random'
 import { beginRound, checkVotes, prepareRoundTick, canPlay, finishRoundTick, respawnSite, select, transformCandidate } from './round'
-import { breakSupply, died, dropWeapon, knockPatches, pullPatches, settleFieldLoot, spillOnHit, stealPatch } from './loot'
+import { breakSupply, died, dropWeapon, knockPatches, lootCatchStarts, pullPatches, settleFieldLoot, spillOnHit, stealPatch } from './loot'
 import { armor, type Armor } from '../combat/armor'
 import { beginBoss, recordDamage, resolveBossResult } from './boss'
 import { installTitanActions } from '../combat/operator-actions'
@@ -276,9 +276,10 @@ export function stepMatch(match: Match) {
   prepareRoundTick(match, tick)
   if (canPlay(match)) advancePrism(match, tick)
   const active = canPlay(match)
+  const catchStarts = active ? lootCatchStarts(match) : undefined
   const holes = match.holes.length
   stepCombat(match, applyCommands(match, tick), active)
   if (match.holes.length !== holes) dropIntoHoles(match)
   if (active) recordHistory(match)
-  finishRoundTick(match)
+  finishRoundTick(match, catchStarts)
 }

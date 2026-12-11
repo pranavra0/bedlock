@@ -10,11 +10,11 @@ import type { Pilot } from './combatant'
 import { recovering } from './reaction'
 import { restorePilot, snapshotPilot } from './combat-snapshot'
 import { ticks } from './rules'
-import { length, vec, type Vec3 } from '../movement/math'
+import { vec, type Vec3 } from '../movement/math'
 import type { StageBox } from '../physics/stage'
 import { swordTuning } from '../../content/weapons/pilot'
-import { parryTuning, pilotHang } from '../../content/combat/pilot'
-import { bladeHold, bladeReactions, exposed, hanging, knockedDown, spiked, techOpensAt, type BladeReactions } from './air-melee'
+import { airCombatFuel, parryTuning, pilotHang } from '../../content/combat/pilot'
+import { bladeHold, bladeReactions, enterHang, exposed, hanging, knockedDown, spiked, techOpensAt, type BladeReactions } from './air-melee'
 
 const arenas: Pilot[] = []
 const floor: StageBox = { center: vec(0, -0.5), size: vec(150, 1, 150), tone: 'floor' }
@@ -66,40 +66,53 @@ function spikeFrom(height: number) {
   return { ...scene, attacker, victim }
 }
 
-it('hangs both airborne pilots on a light hit and leaves a third pilot alone', () => {
+it('steadies both pilots on contact and refunds fuel to the pilot who landed the hit', () => {
   const { make, step } = stage()
   const attacker = make('attacker', vec(0, 30, 0))
   const target = make('target', vec(0, 30, -2), Math.PI)
   const bystander = make('bystander', vec(12, 30, 0))
-  step({ attacker: tap }, 1)
-  step({}, ticks(swordTuning.lightWindup) + 1)
-  expect(target.vitals.value).toBe(100 - swordTuning.damage)
+  for (const pilot of [attacker, target, bystander]) {
+    pilot.movement.rocket.fuel = 50
+    pilot.movement.rocket.refuelIn = 1
+    pilot.movement.velocity = vec(16, -2, 0)
+  }
+  step({ attacker: tap })
+  step({}, ticks(swordTuning.lightWindup))
+  expect(target.vitals.value).toBe(target.vitals.max - swordTuning.damage)
   expect(hanging(target)).toBe(true)
   expect(hanging(attacker)).toBe(true)
   expect(hanging(bystander)).toBe(false)
-  step({}, 16)
-  // The exchange holds: both drift slowly while the bystander keeps falling.
-  const speed = (pilot: Pilot) => length(pilot.movement.velocity)
-  expect(speed(target)).toBeLessThan(speed(bystander) - 1.5)
-  expect(speed(attacker)).toBeLessThan(speed(bystander) - 1.5)
+  expect(attacker.movement.rocket.fuel).toBe(50 + airCombatFuel.fraction * attacker.baseline.movement.rocket.capacity)
+  expect(target.movement.rocket.fuel).toBe(50)
+  const saved = snapshotPilot(attacker)
+  expect(saved.defense.airFuelAt).toBe(attacker.world.tick + ticks(airCombatFuel.interval))
+  delete attacker.defense.airFuelAt
+  restorePilot(attacker, saved)
+  expect(attacker.defense.airFuelAt).toBe(saved.defense.airFuelAt)
+  const before = target.movement.velocity.x
+  step({}, ticks(pilotHang.duration))
+  expect(hanging(target)).toBe(false)
+  expect(target.movement.velocity.x).toBeGreaterThan(before * 0.55)
+  expect(target.movement.velocity.x).toBeLessThan(before * 0.8)
+  expect(target.movement.velocity.y).toBeGreaterThan(bystander.movement.velocity.y)
 })
 
-it('ends the exchange at the hang cap however many lights land', () => {
+it('gives each follow-up a shorter reaction and leaves time to move between contacts', () => {
   const { make, step } = stage()
-  make('attacker', vec(0, 40, 0))
   const target = make('target', vec(0, 40, -2), Math.PI)
-  let hits = 0
-  for (let index = 0; index < ticks(pilotHang.cap) + 30; index++) {
-    const before = target.vitals.value
-    step({ attacker: tap })
-    if (target.vitals.value < before) hits++
-    if (target.vitals.value < 30) target.vitals.value = 100
-  }
-  expect(hits).toBeGreaterThan(2)
+  enterHang(target)
   const hang = target.defense.hang!
-  expect(hang.refreshes).toBeGreaterThan(0)
-  expect(hang.until - hang.start).toBeLessThanOrEqual(ticks(pilotHang.cap))
+  step({}, 2)
+  enterHang(target)
+  expect(target.defense.hang).toBe(hang)
+  step({}, ticks(pilotHang.duration) - 2)
   expect(hanging(target)).toBe(false)
+  step({}, ticks(swordTuning.repeat - pilotHang.duration))
+  enterHang(target)
+  expect(target.defense.hang?.until).toBe(target.world.tick + ticks(pilotHang.followup))
+  step({}, ticks(pilotHang.followup + pilotHang.rest))
+  enterHang(target)
+  expect(target.defense.hang?.until).toBe(target.world.tick + ticks(pilotHang.duration))
 })
 
 it('knocks a spiked pilot down on landing, and an early dash stands it up', () => {
@@ -123,10 +136,13 @@ it('knocks a spiked pilot down on landing, and an early dash stands it up', () =
 
 it('lets a tech before landing avoid the knockdown', () => {
   const { victim, step, events } = spikeFrom(14)
-  step({}, Math.max(0, techOpensAt(victim) - victim.world.tick))
-  expect(events()).toContainEqual(expect.objectContaining({ type: 'telegraph', source: 'victim', attack: 'tech' }))
+  const opens = techOpensAt(victim)
+  step({}, opens - victim.world.tick - 1)
   expect(victim.movement.grounded).toBe(false)
   step({ victim: { movement: { wish: vec(1, 0, 0) }, combat: { dashPressed: true } } })
+  const eventsAtOpen = events().filter(event => event.type === 'dash' || event.type === 'telegraph' && event.attack === 'tech')
+  expect(victim.world.tick).toBe(opens)
+  expect(eventsAtOpen.map(event => event.type)).toEqual(['telegraph', 'dash'])
   expect(spiked(victim)).toBe(false)
   step({}, 120)
   expect(victim.movement.grounded).toBe(true)
@@ -146,7 +162,7 @@ it('cuts a parried attacker\'s jets and launches it with a light punish', () => 
   step({}, ticks(parryTuning.successRecovery))
   step({ defender: tap })
   step({}, ticks(swordTuning.lightWindup) + 1)
-  expect(attacker.vitals.value).toBe(100 - swordTuning.damage)
+  expect(attacker.vitals.value).toBe(attacker.vitals.max - swordTuning.damage)
   expect(recovering(attacker)).toBe(true)
 })
 
@@ -160,7 +176,7 @@ it('leaves a missed parry open, and a light on an open pilot launches', () => {
   expect(events()).toContainEqual(expect.objectContaining({ type: 'telegraph', source: 'defender', attack: 'open' }))
   step({ attacker: tap })
   step({}, ticks(swordTuning.lightWindup) + 1)
-  expect(defender.vitals.value).toBe(100 - swordTuning.damage)
+  expect(defender.vitals.value).toBe(defender.vitals.max - swordTuning.damage)
   expect(recovering(defender)).toBe(true)
 })
 
@@ -213,7 +229,7 @@ it('holds, spikes, pins and pops a hovering body the way it does an airborne pil
   expect(bladeHold(body.reactions, scene.world.tick)).toBe('hang')
   expect(hanging(attacker)).toBe(true)
   // A heavy aimed down drives it into the floor, where it lies pinned.
-  scene.step({}, ticks(pilotHang.cap) + 4)
+  scene.step({}, ticks(pilotHang.duration + pilotHang.rest) + 4)
   attacker.movement.position = vec(body.pose.position.x, body.pose.position.y - 0.4, body.pose.position.z + 1.9)
   attacker.movement.velocity = vec()
   scene.step({ attacker: { combat: { melee: true, meleePressed: true }, aim: down } })

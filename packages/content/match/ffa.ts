@@ -1,3 +1,4 @@
+import { pilotHealth } from '../combat/pilot'
 /**
  * Free-for-all: fight over supply drops and loose loot until the clock runs out, then the pilot with the most
  * patches becomes Titan for the showdown. Patch tuning lives in `content/patches/pilot.ts`. Values are Bedlock tuning (earlier FFA at `23a4456` where it existed);
@@ -8,7 +9,7 @@ export const ffaRules = {
   respawn: 5, pickupRadius: 1.35, lootLifetime: 24,
   /** Seconds before a dropped weapon can be collected again by the pilot who dropped it. */
   dropLockout: 1.2,
-  baseHealth: 100,
+  baseHealth: pilotHealth,
   /** Armor absorbs `share` of each hit until it runs out. It is lost on death. */
   armor: { cap: 50, share: 0.5, pickup: 25 },
   /** A kill streak this long posts a bounty: that pilot's death spills more patches. */

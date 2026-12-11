@@ -1,7 +1,7 @@
 import { getOperator, operators } from './world'
-import { createVitals, healVitals, isDead, type Damage, ticks, seconds } from '../combat/rules'
+import { createVitals, healVitals, isDead, type Damage, clamp, ticks, seconds } from '../combat/rules'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { vec, type Vec3, length, minus, plus, scale, unit } from '../movement/math'
+import { vec, type Vec3, dot, length, minus, plus, scale, unit } from '../movement/math'
 import { TICK } from '../movement/tuning'
 import { delivery, deliveries, pickup as pickupComponent, pickups, supply as supplyComponent, type FieldLoot, type Match, type Operator } from './world'
 import { contactSphere, health, hurtbox, lifetime, transform } from '../combat/components'
@@ -119,19 +119,24 @@ export function stealPatch(match: Match, defenderId: string, attackerId: string)
   }
 }
 
-/**
- * A successful parry pulls the loose patches around the parrier straight into its hands, whoever batted or dropped
- * them. Down-patches are left where they are.
- */
+/** A parry sends eligible loose patches toward the defender along a clear path. */
 export function pullPatches(match: Match, id: string) {
   const arena = getOperator(match, id)
   if (match.status !== 'live' || !arena || arena.role !== 'pilot' || isDead(arena.vitals)) return
   const at = spillPoint(arena)
-  for (const pickup of pickups(match)) {
-    const point = plus(pickup.position, vec(0, patchSpill.bat.height))
-    if (pickup.kind !== 'patch' || pickup.down || distance(at, point) > patchSpill.parryPull
-      || !hasClearPath(match.terrain, at, point)) continue
-    if (addPatches(arena, pickup.patch, 1)) takePickup(match, pickup, arena.id)
+  const { radius, speed, catchDelay } = patchSpill.parryPull
+  for (const loot of pickups(match)) {
+    if (loot.kind !== 'patch' || loot.down || loot.heldFrom === id
+      || loot.batUntil !== undefined && match.tick < loot.batUntil && loot.battedBy !== id
+      || arena.patches[loot.patch] >= patchCap(arena.rig.id, loot.patch)) continue
+    const point = loot.velocity ? loot.position : plus(loot.position, vec(0, patchSpill.bat.height))
+    const toward = minus(at, point)
+    const gap = length(toward)
+    if (gap <= cut || gap > radius || !hasClearPath(match.terrain, point, at)) continue
+    loot.position = point
+    const travel = gap / speed
+    loot.velocity = plus(scale(toward, 1 / travel), vec(0, patchSpill.gravity * travel / 2))
+    loot.looseUntil = Math.max(loot.looseUntil ?? 0, match.tick + ticks(catchDelay))
   }
 }
 
@@ -153,9 +158,11 @@ function shedOverflow(match: Match, arena: Operator) {
  * into it and it keeps falling; it can't leave the map's bounds sideways.
  */
 export function flyLoot(match: Match) {
+  const paths = new Map<number, { from: Vec3; to: Vec3 }>()
   for (const loot of pickups(match)) {
     const velocity = loot.velocity
     if (!velocity) continue
+    const from = loot.position
     const keep = Math.max(0, 1 - patchSpill.drag * TICK)
     const next = vec(velocity.x * keep, velocity.y * keep - patchSpill.gravity * TICK, velocity.z * keep)
     let step = scale(next, TICK)
@@ -168,14 +175,17 @@ export function flyLoot(match: Match) {
     if (clear >= travel) {
       loot.position = plus(loot.position, step)
       loot.velocity = next
+      paths.set(loot.id, { from, to: loot.position })
       continue
     }
     const at = plus(loot.position, scale(unit(step), Math.max(0, clear - 0.15)))
     const ground = next.y <= 0 ? groundPosition(match.terrain, at, 0.6) : undefined
     loot.position = ground ?? at
+    paths.set(loot.id, { from, to: at })
     if (ground || clear < 0.05) delete loot.velocity
     else loot.velocity = vec(0, Math.min(0, next.y), 0)
   }
+  return paths
 }
 
 /** Drops the selected weapon at the pilot's feet with the rounds it still has. */
@@ -344,7 +354,11 @@ function takePickup(match: Match, pickup: FieldLoot, collector: string) {
  * A pilot's own drop stays out of its reach for `dropLockout`, and after that until it steps away,
  * so standing on a swap doesn't trade back and forth.
  */
-export function collectLoot(match: Match) {
+export function lootCatchStarts(match: Match) {
+  return new Map(operators(match).map(arena => [arena.id, { position: arena.movement.position, revision: arena.life.revision }]))
+}
+
+export function collectLoot(match: Match, starts?: ReturnType<typeof lootCatchStarts>, flights?: ReturnType<typeof flyLoot>) {
   const players = operators(match)
   for (const pickup of pickups(match)) {
     if (pickup.heldFrom !== undefined && match.tick >= pickup.heldUntil!) {
@@ -360,14 +374,36 @@ export function collectLoot(match: Match) {
         || pickup.batUntil !== undefined && match.tick < pickup.batUntil && pickup.battedBy !== arena.id) continue
       // Loot in flight is caught around the chest.
       const at = pickup.velocity ? plus(arena.movement.position, vec(0, 0.85)) : arena.movement.position
-      if (distance(at, pickup.position) > match.rules.pickupRadius
-        || !hasClearPath(arena.world.terrain, plus(at, vec(0, 0.5)), pickup.position)) continue
+      const near = distance(at, pickup.position) <= match.rules.pickupRadius
+        && hasClearPath(match.terrain, plus(at, vec(0, 0.5)), pickup.position)
+      if (!near) {
+        const start = starts?.get(arena.id)
+        const path = flights?.get(pickup.id)
+        if (!path || start?.revision !== arena.life.revision || !crossedLoot(match, start.position, arena.movement.position, path)) continue
+      }
       if (grant(match, arena, pickup)) {
         takePickup(match, pickup, arena.id)
         break
       }
     }
   }
+}
+
+/** Closest approach over the completed movement step, in the same time frame for both paths. */
+function crossedLoot(match: Match, from: Vec3, to: Vec3, path: { from: Vec3; to: Vec3 }) {
+  const chest = plus(from, vec(0, 0.85))
+  const travel = minus(to, from)
+  const lootTravel = minus(path.to, path.from)
+  const offset = minus(chest, path.from)
+  const relative = minus(travel, lootTravel)
+  const speedSquared = dot(relative, relative)
+  if (speedSquared <= cut * cut) return false
+  const t = clamp(-dot(offset, relative) / speedSquared, 0, 1)
+  const pilot = plus(chest, scale(travel, t))
+  const loot = plus(path.from, scale(lootTravel, t))
+  return distance(pilot, loot) <= match.rules.pickupRadius
+    && hasClearPath(match.terrain, chest, pilot)
+    && hasClearPath(match.terrain, plus(pilot, vec(0, 0.5)), loot)
 }
 
 function grant(match: Match, arena: Operator, pickup: FieldLoot) {

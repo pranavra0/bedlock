@@ -39,7 +39,7 @@ export interface ArenaInput {
 
 export type CombatEvent =
   | { type: 'shot'; from: Vec3; to: Vec3; source: string; surface: boolean; weapon: PilotWeapon }
-  | { type: 'melee'; from: Vec3; to: Vec3; source: string; heavy: boolean; actionId?: number }
+  | { type: 'melee'; from: Vec3; to: Vec3; source: string; heavy: boolean; actionId?: number; charge?: number }
   | { type: 'hit'; point: Vec3; headshot: boolean; killed: boolean; amount: number; target: string; targetRevision?: number;
       melee?: boolean; heavy?: boolean; delivery?: Damage['delivery']; titan?: boolean;
       direction?: Vec3; strength?: number; contact?: { source: Vec3; target: Vec3 } }
@@ -55,9 +55,9 @@ export type CombatEvent =
   /** Map infrastructure: a rail caught, hopped off or left, or a pad, ring, cannon or stream that fired. */
   | { type: 'traverse'; kind: import('../movement/traversal').TraversalCue['kind']; point: Vec3 }
   | { type: 'hurt'; from: Vec3; amount: number }
-  | { type: 'telegraph'; from: Vec3; source: string; attack: 'rifle' | 'melee' | 'heavy' | 'commit' | 'feint' | 'guard' | 'whiff'
+  | { type: 'telegraph'; from: Vec3; source: string; direction?: Vec3; attack: 'rifle' | 'melee' | 'heavy' | 'commit' | 'feint' | 'guard' | 'whiff'
       | 'hang' | 'spike' | 'tech' | 'open' | 'knockdown' }
-  | { type: 'impact'; point: Vec3; deflection?: { direction: Vec3; heavy: boolean } }
+  | { type: 'impact'; point: Vec3; deflection?: { direction: Vec3; heavy: boolean; returned?: true } }
   | { type: 'respawn' | 'boost' | 'land'; point: Vec3 }
   | { type: 'death'; point: Vec3; mech?: true }
   | { type: 'footstep'; point: Vec3; heavy?: boolean }

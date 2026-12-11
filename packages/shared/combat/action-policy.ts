@@ -54,7 +54,7 @@ export function actionPolicy(entity: Pilot): ActionPolicy {
   const open = exposed(entity)
   const dash = down ? canGetUp(entity) : !stagger && !committed && !reacting && !open
   // A whiff carries its speed: the heavy's recovery still holds the dash, but not the thrust.
-  const movement = whiffCarrying(entity) ? undefined : committed === 'heavy' ? pilotAttackMovement.heavy
+  const movement = heavy || committed === 'heavy' && !whiffCarrying(entity) ? pilotAttackMovement.heavy
     : committed === 'parry' || guarding(entity) || open ? pilotAttackMovement.parry
       : entity.look.aim.ads ? pilotAttackMovement.sights : undefined
   return {

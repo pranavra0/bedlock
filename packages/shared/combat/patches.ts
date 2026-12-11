@@ -1,5 +1,6 @@
-import { downFloor, movementPatches, noPatches, patchCap, patchEffects, patchIds, type Patch, type PatchCounts } from '../../content/patches/pilot'
+import { downFloor, handlingStacks, movementPatches, noPatches, patchCap, patchEffects, patchIds, type Patch, type PatchCounts } from '../../content/patches/pilot'
 import { groundTuningKeys, pilotRigs, rigDash, rigMovement, type GroundTuning, type Rig, type RigTuning } from '../../content/rigs/pilot'
+import { pilotWeapons, type PilotWeapon, type WeaponDefinition } from '../../content/weapons/pilot'
 import type { pilotDash } from '../../content/combat/pilot'
 import { pilotMovement } from '../movement/pilot'
 import { applyRoleProfile, type Pilot } from './combatant'
@@ -47,8 +48,10 @@ const patchedRigs = new WeakMap<typeof pilotMovement, Map<string, PatchedRig>>()
  * running, sliding and grounded dash of any rig. The same object for the same rig and counts.
  */
 export function patchedRig(rig: Rig | undefined, counts: MovementPatches, base = pilotMovement): PatchedRig {
-  const { lift, thrust, turn } = counts
-  const stride = counts.stride ?? 0
+  const { thrust } = counts
+  const lift = handlingStacks(counts.lift)
+  const turn = handlingStacks(counts.turn)
+  const stride = handlingStacks(counts.stride ?? 0)
   let byKey = patchedRigs.get(base)
   if (!byKey) patchedRigs.set(base, byKey = new Map())
   const key = [rig ?? '', lift, thrust, turn, stride].join('/')
@@ -77,13 +80,16 @@ export function patchedRig(rig: Rig | undefined, counts: MovementPatches, base =
       capacity: rocket.capacity * (1 + lift * standard.lift.capacity),
       acceleration: rocket.acceleration * acceleration, rampAcceleration: rocket.rampAcceleration * acceleration,
       rampSpeed: rocket.rampSpeed * speed, softSpeed: rocket.softSpeed * speed, maxSpeed: rocket.maxSpeed * speed,
-      airTurnRate: rocket.airTurnRate * turning, fastTurnRate: rocket.fastTurnRate * turning,
+      airTurnRate: rocket.airTurnRate * turning,
+      fastTurnRate: rocket.fastTurnRate * (1 + turn * standard.turn.fastTurnRate),
+      fastLateral: Math.min(Math.max(rocket.fastLateral, standard.turn.maximumFastLateral), rocket.fastLateral + turn * standard.turn.fastLateral),
     })
   }
   if (patched && glide) {
     const g = m.glide
     patched.glide = { ...glide,
       gravity: glide.gravity * Math.max(g.lift.minimumGravity, 1 - lift * g.lift.gravity),
+      minimumSpeed: Math.max(g.lift.speedFloor, glide.minimumSpeed - lift * g.lift.minimumSpeed),
       diveGain: glide.diveGain + thrust * g.thrust.diveGain,
       turnRate: glide.turnRate + turn * g.turn.turnRate,
       drag: glide.drag * Math.max(g.turn.minimumDrag, 1 - turn * g.turn.drag) }
@@ -99,7 +105,8 @@ export function patchedRig(rig: Rig | undefined, counts: MovementPatches, base =
     patchedDash.fuelFraction *= Math.max(h.lift.minimumDashFuel, 1 - lift * h.lift.dashFuel)
     patchedDash.burstSpeed += thrust * h.thrust.burstSpeed
     patchedDash.rearmTicks = Math.max(Math.min(h.turn.minimumRearmTicks, dash.rearmTicks),
-      dash.rearmTicks - turn * h.turn.rearmTicks)
+      dash.rearmTicks - Math.round(turn * h.turn.rearmTicks))
+    patchedRocket.airTurnRate *= 1 + turn * h.turn.turnRate
   }
   if (patched && burst) {
     const b = m.burst
@@ -113,7 +120,7 @@ export function patchedRig(rig: Rig | undefined, counts: MovementPatches, base =
     patched.tether = { ...tether,
       range: tether.range + lift * t.lift.range, duration: tether.duration + lift * t.lift.duration,
       reel: tether.reel + thrust * t.thrust.reel, slingshot: tether.slingshot + thrust * t.thrust.slingshot,
-      cone: tether.cone + turn * t.turn.cone }
+      terrainReach: turn * t.turn.terrainReach, terrainCone: Math.max(0, turn * t.turn.terrainCone) }
   }
   if (patched && skate) {
     const k = m.skate
@@ -130,6 +137,8 @@ export function patchedRig(rig: Rig | undefined, counts: MovementPatches, base =
     ground.runSpeed += stride * s.runSpeed
     ground.groundAcceleration *= 1 + stride * s.groundAcceleration
     ground.slideFriction *= Math.max(s.minimumSlideFriction, 1 - stride * s.slideFriction)
+    ground.slideSteer += stride * s.slideSteer
+    ground.slideDownhillStartSpeed = Math.max(s.minimumDownhillEntry, ground.slideDownhillStartSpeed - stride * s.downhillEntry)
     patchedDash.groundSpeed += stride * s.dashSpeed
     patchedDash.groundFuel *= Math.max(s.minimumDashFuel, 1 - stride * s.dashFuel)
   }
@@ -181,8 +190,12 @@ export const reachScale = (entity: Pilot) => 1 + effective(entity, 'edge') * pat
 /** Fire rate multiplier. */
 export const fireRateScale = (entity: Pilot) => 1 + effective(entity, 'drone') * patchEffects.drone.rate
 
-/** Rounds in a full magazine of a weapon whose base magazine is `magazine`. */
-export const magazineSize = (entity: Pilot, magazine: number) => magazine + effective(entity, 'drone') * patchEffects.drone.magazine
+/** Rounds in a full magazine, with the weapon's growth limit. */
+export function magazineSize(entity: Pilot, weapon: PilotWeapon) {
+  const stats: WeaponDefinition = pilotWeapons[weapon]
+  const extra = effective(entity, 'drone') * patchEffects.drone.magazine
+  return Math.max(1, stats.magazine + Math.min(stats.magazineGrowth ?? Infinity, extra))
+}
 
 /** Outgoing melee push multiplier: heavier pilots hit harder, lighter ones softer. */
 export const impactScale = (entity: Pilot) => Math.max(0.5, 1 + effective(entity, 'weight') * patchEffects.weight.push)

@@ -10,7 +10,7 @@ import { disposeMatch, joinMatch, leaveMatch, startSolo, stepMatch, createMatch 
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
 import { queueInput } from '../../packages/shared/match/commands'
 import { setReady } from '../../packages/shared/match/round'
-import { scatter, supplyStates } from '../../packages/shared/match/loot'
+import { scatter, spawnPickup, supplyStates } from '../../packages/shared/match/loot'
 import { setPracticeLoadout } from '../../packages/shared/combat/practice'
 import { droneOf } from '../../packages/shared/combat/drone'
 import { applyDamage, environmentDamage } from '../../packages/shared/combat/damage'
@@ -23,7 +23,7 @@ import { ffaRules, type FfaRules } from '../../packages/content/match/ffa'
 import { beginBoss } from '../../packages/shared/match/boss'
 import { minus, plus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { decodeInput, encodeInput, MAX_REWIND_TICKS } from '../../packages/shared/match/protocol'
-import { downFloor, movementPatches, patchCap, patchEffects, patchSpill, patchTotal, type Patch } from '../../packages/content/patches/pilot'
+import { downFloor, handlingStacks, movementPatches, patchCap, patchEffects, patchSpill, patchTotal, type Patch } from '../../packages/content/patches/pilot'
 import { equipRig } from '../../packages/shared/combat/rig'
 import { addPatches, setPatchCounts } from '../../packages/shared/combat/patches'
 import { applyRoleProfile } from '../../packages/shared/combat/combatant'
@@ -176,7 +176,7 @@ it('applies each patch up to its rig cap, lets down-patches go below zero, and s
   expect(a.movement.tuning.mass).toBeCloseTo(1 + weight.mass, 9)
   expect(a.movement.tuning.rocket.acceleration).toBeCloseTo(base.acceleration * (1 + 3 * thrust.acceleration) * (1 - weight.drag), 9)
   expect(a.movement.tuning.rocket.maxSpeed).toBeCloseTo(base.maxSpeed * (1 + 3 * thrust.topSpeed), 9)
-  expect(a.movement.tuning.rocket.airTurnRate).toBeCloseTo(base.airTurnRate * (1 + 2 * turn.turnRate) * (1 - weight.stiffness), 9)
+  expect(a.movement.tuning.rocket.airTurnRate).toBeCloseTo(base.airTurnRate * (1 + handlingStacks(2) * turn.turnRate) * (1 - weight.stiffness), 9)
   expect(a.vitals.max).toBe(ffaRules.baseHealth)
   expect(session.self().operators.find(row => row.id === 'a')?.patches).toEqual(a.patches)
 
@@ -210,7 +210,7 @@ it('applies each patch up to its rig cap, lets down-patches go below zero, and s
   expect(session.self().progression.filter(event => event.type === 'spill')).toHaveLength(4)
   session.advance(ticks(0.1) + 2)
   expect(isDead(a.vitals)).toBe(false)
-  expect(a.vitals).toMatchObject({ max: 100, value: 100 })
+  expect(a.vitals).toMatchObject({ max: ffaRules.baseHealth, value: ffaRules.baseHealth })
   expect(a.weaponControl.arsenal.slots.map(slot => slot.weapon)).toEqual(['pistol'])
   expect(a.abilities.equipped).toBeUndefined()
   expect(droneOf(a)).toMatchObject({ phase: 'docked' })
@@ -352,23 +352,31 @@ it('bats a loose patch with the blade, and only the batter can take it at first'
   expect(b.patches.edge).toBe(1)
 })
 
-it('pulls nearby loose patches into a parrier, but leaves down-patches', () => {
+it('redirects nearby loose patches on a parry and awards them on a catch', () => {
   const session = match({ supplyInterval: 1000 })
   const b = session.arena('b')
   resetMovement(b.movement, vec(4, 0.018, 38))
   resetMovement(session.arena('a').movement, vec(40, 0.018, 40))
-  for (const down of [false, true]) {
-    scatter(session, b, b.movement.position, down ? { kind: 'patch', patch: 'lift', down } : { kind: 'patch', patch: 'lift' }, { reach: 0.7 })
-  }
-  const patchLoot = () => pickups(session).filter(loot => loot.kind === 'patch')
-  for (const [index, loot] of patchLoot().entries()) {
-    loot.position = vec(4 + index, b.movement.position.y, 35)
-    loot.heldFrom = 'b'
-    loot.heldUntil = session.tick + 100
-  }
+  const at = vec(4, b.movement.position.y, 35)
+  const patchId = spawnPickup(session, at, { kind: 'patch', patch: 'lift' })
+  const downId = spawnPickup(session, at, { kind: 'patch', patch: 'lift', down: true })
   session.policy.parried!('b', 'a')
+  expect(b.patches.lift).toBe(0)
+  expect(pickups(session).find(loot => loot.id === patchId)?.velocity?.z).toBeGreaterThan(10)
+  expect(pickups(session).find(loot => loot.id === downId)?.velocity).toBeUndefined()
+  session.advance(ticks(0.22))
   expect(b.patches.lift).toBe(1)
-  expect(patchLoot()).toMatchObject([{ kind: 'patch', down: true }])
+  expect(pickups(session).some(loot => loot.id === patchId)).toBe(false)
+})
+
+it('catches an airborne patch crossing the pilot between tick endpoints', () => {
+  const session = match({ supplyInterval: 1000 })
+  const b = session.arena('b')
+  resetMovement(b.movement, vec(4, 6, 38))
+  const id = spawnPickup(session, vec(4, 6.85, 36), { kind: 'patch', patch: 'turn' }, undefined, vec(0, 0, 245))
+  stepMatch(session)
+  expect(b.patches.turn).toBe(1)
+  expect(pickups(session).some(loot => loot.id === id)).toBe(false)
 })
 
 it('pops out the patches over a new rig\'s caps', () => {
@@ -496,7 +504,7 @@ it('rewinds recent target poses and rejects shots into a previous life', () => {
     stepMatch(session)
     const viewTick = session.tick
     if (respawn) {
-      environmentDamage(b, 'fall', 100)
+      environmentDamage(b, 'fall', b.vitals.max)
       stepMatch(session)
       b.life.spawnProtectedUntil = 0
     } else impulseMovement(b.movement, vec(35))
@@ -505,10 +513,28 @@ it('rewinds recent target poses and rejects shots into a previous life', () => {
     session.advance(6)
     return session.self('b').self.vitals.value
   }
-  expect(shot(false, 4)).toBe(100)
-  expect(shot(true, 4)).toBeLessThan(100)
-  expect(shot(true, MAX_REWIND_TICKS + 5)).toBe(100)
-  expect(shot(true, 1, true)).toBe(100)
+  expect(shot(false, 4)).toBe(ffaRules.baseHealth)
+  expect(shot(true, 4)).toBeLessThan(ffaRules.baseHealth)
+  expect(shot(true, MAX_REWIND_TICKS + 5)).toBe(ffaRules.baseHealth)
+  expect(shot(true, 1, true)).toBe(ffaRules.baseHealth)
+})
+
+it('returns a bolt when its latency-catch-up segment crosses a live guard', () => {
+  const session = match({ supplyInterval: 1000 })
+  const shooter = session.arena('a')
+  const defender = session.arena('b')
+  resetMovement(shooter.movement, vec(0, 0.018, 30))
+  resetMovement(defender.movement, vec(0.67, 0.018, 23))
+  stepMatch(session)
+  const viewTick = session.tick
+  session.advance(4)
+  session.act('b', { parryPressed: true })
+  session.act('a', { fire: true }, vec(0, 0, -1), viewTick)
+  stepMatch(session)
+  expect(defender.vitals.value).toBe(defender.vitals.max)
+  expect(defender.defense.guard.caught).toBe(true)
+  expect(session.self('b').events).toContainEqual(expect.objectContaining({ owner: 'b',
+    event: expect.objectContaining({ type: 'impact', deflection: expect.objectContaining({ returned: true }) }) }))
 })
 
 it('runs seeded bots through a whole FFA of shooting and pickups into Titan selection', () => {
@@ -543,7 +569,7 @@ it('deploys the Titan, scales boss health, and resets the assault team while it 
   expect(droneOf(session.arena('c'))).toMatchObject({ phase: 'docked' })
   expect(pilot.weaponControl.arsenal.slots.map(slot => slot.weapon)).toEqual(['pistol', 'smg'])
   expect(pilot.abilities.equipped).toBe('dodgeball')
-  expect(pilot.vitals).toMatchObject({ max: 100, value: 100 })
+  expect(pilot.vitals).toMatchObject({ max: ffaRules.baseHealth, value: ffaRules.baseHealth })
   expect(session.arena('a').movement.tuning).toBe(mechMovement)
   expect(boss.ffa.supplies).toEqual([])
 })
@@ -559,7 +585,7 @@ it('prevents friendly damage among pilots and awards boss damage to the assault 
   c.life.spawnProtectedUntil = 0
   session.act('b', { meleePressed: true }, vec(0, 0, -1))
   session.advance(1 + ticks(swordTuning.lightWindup))
-  expect(c.vitals.value).toBe(100)
+  expect(c.vitals.value).toBe(ffaRules.baseHealth)
 
   resetMovement(a.movement, vec(0, 0.018, 18))
   resetMovement(b.movement, vec(0, 0.018, 20))

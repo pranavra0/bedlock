@@ -1,12 +1,11 @@
-import { BufferGeometry, Float32BufferAttribute, Matrix4, Quaternion, Euler, Vector3 } from 'three'
+import { BufferGeometry, Float32BufferAttribute, Matrix4, Quaternion, Euler, Vector3, type BufferAttribute } from 'three'
 import { paradisoDocument } from '../../../packages/content/maps/edited-paradiso'
-import { collisionSolid, decodeSolid, documentSolids, documentTraversal, type WorldDocument, type WorldObject } from '../../../packages/content/maps/world-document'
+import { collisionSolid, decodeSolid, documentSolids, documentTraversal, type HullData, type SolidData, type WorldDocument, type WorldObject } from '../../../packages/content/maps/world-document'
 import { distanceToPath } from '../../../packages/content/maps/landforms'
-import { paradisoUnderside, rounded, type ParadisoBuild } from '../../../packages/content/maps/paradiso/island'
+import { paradisoUnderside, rounded } from '../../../packages/content/maps/paradiso/island'
 import { regions, type PlanPoint, type RegionId } from '../../../packages/content/maps/paradiso/plan'
-import { railPath } from '../../../packages/content/traversal/network'
 import { type Vec3 } from '../../../packages/shared/movement/math'
-import { heightfieldMesh, sampleHeightfield } from '../../../packages/shared/physics/heightfield'
+import { heightfieldMesh, heightIndex } from '../../../packages/shared/physics/heightfield'
 import type { StageBox, StageHeightfield, StageSolid } from '../../../packages/shared/physics/stage'
 import { addStageSolid } from './architecture'
 import type { EnvironmentKit } from './kit'
@@ -29,7 +28,6 @@ export function paradisoStage(dressed: boolean): StageBuild {
     const moving = document.objects.flatMap(object => drawWorldObject(kit, object, document, dressed))
     const traversal = documentTraversal(document)
     addTraversal(kit, traversal)
-    if (dressed) drawLandscapeWater(kit, document)
     return (root, materials) => {
       addTraversalStreams(root, materials, traversal)
       if (!dressed) return
@@ -68,32 +66,12 @@ export function drawWorldObject(kit: EnvironmentKit, object: WorldObject, docume
   const solid = decodeSolid(visual.solid)
   kit.withTransform(matrix, () => {
     if (visual.style === 'ground' && 'heights' in solid) addGround(kit, solid, true, document.landscape)
-    else if (visual.style === 'cover') addCover(kit, solid)
+    else if (visual.style === 'cover') addCover(kit, solid, document.landscape.surface)
+    else if (visual.style === 'water' && 'vertices' in solid) kit.hull('water', solid)
     else addStageSolid(kit, solid, visual.style === 'standard' ? 'standard' : 'plain',
       visual.style === 'standard' ? undefined : paint(solid, object.region as RegionId), visual.smooth)
   })
   return []
-}
-
-export function drawLandscapeWater(kit: EnvironmentKit, document: WorldDocument) {
-  const { water, cascade } = document.landscape
-  addPolygon(kit, 'water', Array.from({ length: 24 }, (_, i) => {
-    const a = i / 24 * Math.PI * 2
-    return { x:water.lake.x + Math.cos(a)*(water.lake.radius-4), z:water.lake.z + Math.sin(a)*(water.lake.radius-4) }
-  }), water.lake.water)
-  addStrip(kit, 'water', water.flume, 5, .5)
-  const build = { surface:decodeSolid(document.landscape.surface) as StageHeightfield }
-  const canal = document.landscape.canal
-  addStrip(kit, 'water', railPath(canal,{spacing:3}).map(({x,z}) => ({x,y:canalFloor(build,x,z),z})),8,.35)
-  const height = cascade.top - cascade.bottom
-  kit.frame(cascade.x,cascade.bottom + height/2,cascade.z).part('cascade',[0,0,0],[cascade.width,height,1.6])
-}
-
-/** The channel floor under the Canal: the lowest ground across its middle. */
-function canalFloor({ surface }: Pick<ParadisoBuild, 'surface'>, x: number, z: number) {
-  let low = Infinity
-  for (const dx of [-4, -2, 0, 2, 4]) low = Math.min(low, sampleHeightfield(surface, x + dx, z) ?? Infinity)
-  return low
 }
 
 /** Structural steel and oxide keep their own finishes; everything else takes its region's colors. */
@@ -162,7 +140,9 @@ const tintsOf = (vertices: readonly Vec3[]) => vertices.map(({ x, z }) => zones(
  * The heightfield inside the rim. Its stepped edge is covered by the rim band, the ground rolled smoothly over the lip
  * down to the cliff skirt.
  */
-function addGround(kit: EnvironmentKit, field: StageHeightfield, dressed: boolean, { rimBand, outline }: Pick<WorldDocument['landscape'], 'rimBand' | 'outline'>) {
+function addGround(kit: EnvironmentKit, field: StageHeightfield, dressed: boolean, landscape: Pick<WorldDocument['landscape'], 'rimBand' | 'outline' | 'surface'>) {
+  const { rimBand, outline } = landscape
+  const surface = decodeSolid(landscape.surface) as StageHeightfield
   const mesh = heightfieldMesh(field)
   const { faces } = mesh
   // An open cavern's chasm drops out through the underside: its walls stop there, and the bottomless middle isn't drawn.
@@ -191,19 +171,79 @@ function addGround(kit: EnvironmentKit, field: StageHeightfield, dressed: boolea
     kit.hull('concrete', { vertices: band, faces: bandFaces })
     return
   }
-  for (const [points, triangles] of [[vertices, kept], [band, bandFaces]] as const) {
-    const geometry = new BufferGeometry().setIndex([...triangles])
-      .setAttribute('position', new Float32BufferAttribute(points.flatMap(({ x, y, z }) => [x, y, z]), 3))
+  // Ground cut away under a sheet (a tunnel's or cavern's walls) gets corners of its own, so the walls shade as rock
+  // while the open ground beside them takes the surface's normals, as the sheets do, and no seam shows.
+  const gridIndex = (k: number) => heightIndex(field, Math.floor(k / (field.cols + 1)), k % (field.cols + 1))
+  const cut = mesh.vertices.map((_, k) => field.heights[gridIndex(k)] < surface.heights[gridIndex(k)] - 0.3)
+  const walls = new Map<number, number>()
+  const points = [...vertices]
+  const triangles = [...kept]
+  for (let f = 0; f < triangles.length; f += 3) {
+    const corners = [triangles[f], triangles[f + 1], triangles[f + 2]]
+    if (!corners.some(k => cut[k])) continue
+    corners.forEach((k, j) => {
+      if (!walls.has(k)) { walls.set(k, points.length); points.push(vertices[k]) }
+      triangles[f + j] = walls.get(k)!
+    })
+  }
+  for (const [shape, faces] of [[points, triangles], [band, bandFaces]] as const) {
+    const geometry = new BufferGeometry().setIndex([...faces])
+      .setAttribute('position', new Float32BufferAttribute(shape.flatMap(({ x, y, z }) => [x, y, z]), 3))
     geometry.computeVertexNormals()
-    kit.hull('islandGround', { vertices: points, faces: triangles }, undefined, geometry.getAttribute('normal'), tintsOf(points))
+    const normals = geometry.getAttribute('normal')
+    if (shape === points) {
+      for (let k = 0; k < vertices.length; k++) {
+        const i = gridIndex(k)
+        if (Math.abs(field.heights[i] - surface.heights[i]) > 0.05) continue
+        const n = surfaceNormal(surface, i)
+        if (n) normals.setXYZ(k, n.x, n.y, n.z)
+      }
+    }
+    kit.hull('islandGround', { vertices: shape, faces }, undefined, normals, tintsOf(shape))
   }
 }
 
-/** A room roof or tunnel fill, shaded as the ground it carries. */
-function addCover(kit: EnvironmentKit, solid: StageSolid) {
+/**
+ * The surface's normal at a grid vertex, from its neighbors' heights. At the brink of a sheer drop (the rim, the silo,
+ * a cavern's chasm) there is none: the mesh's own normal turns the edge into the wall below it.
+ */
+function surfaceNormal(surface: StageHeightfield, i: number) {
+  const { rows, cols, size, heights } = surface
+  const row = i % (rows + 1), col = Math.floor(i / (rows + 1)), h = heights[i]
+  const at = (r: number, c: number) => r < 0 || c < 0 || r > rows || c > cols ? h : heights[heightIndex(surface, r, c)]
+  const west = at(row, col - 1), east = at(row, col + 1), north = at(row - 1, col), south = at(row + 1, col)
+  if ([west, east, north, south].some(value => Math.abs(value - h) > 8)) return undefined
+  const dx = (east - west) / (2 * size.x / cols), dz = (south - north) / (2 * size.z / rows)
+  const length = Math.hypot(dx, 1, dz)
+  return { x: -dx / length, y: 1 / length, z: -dz / length }
+}
+
+/**
+ * A roof slab or a ground sheet, shaded as the ground it carries. A sheet's draped top takes the surface's normals so
+ * it meets the open ground without a crease; its underside faces down.
+ */
+function addCover(kit: EnvironmentKit, solid: StageSolid, surfaceData: SolidData) {
   const hull = 'vertices' in solid ? solid : 'center' in solid && !('edgeRise' in solid) && !('heights' in solid) ? boxHull(solid) : undefined
   if (!hull) return
-  kit.hull('islandGround', hull, undefined, undefined, tintsOf(hull.vertices))
+  const drape = (hull as HullData).drape
+  let normals: BufferAttribute | undefined
+  if (drape) {
+    const geometry = new BufferGeometry().setIndex([...hull.faces])
+      .setAttribute('position', new Float32BufferAttribute(hull.vertices.flatMap(({ x, y, z }) => [x, y, z]), 3))
+    geometry.computeVertexNormals()
+    normals = geometry.getAttribute('normal') as BufferAttribute
+    // The top: faces whose corners all ride the ground. Walls have corners of their own below.
+    const surface = decodeSolid(surfaceData) as StageHeightfield
+    for (let f = 0; f < hull.faces.length; f += 3) {
+      const corners = [hull.faces[f], hull.faces[f + 1], hull.faces[f + 2]]
+      if (corners.some(k => drape[k] < 0)) continue
+      for (const k of corners) {
+        const n = surfaceNormal(surface, drape[k])
+        if (n) normals.setXYZ(k, n.x, n.y, n.z)
+      }
+    }
+  }
+  kit.hull('islandGround', hull, undefined, normals, tintsOf(hull.vertices))
 }
 
 function boxHull({ center, size }: StageBox) {
@@ -214,38 +254,4 @@ function boxHull({ center, size }: StageBox) {
   // Corner index: x * 4 + y * 2 + z, each 0 or 1.
   const quads = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]
   return { vertices, faces: quads.flatMap(([a, b, c, d]) => [a, b, c, a, c, d]) }
-}
-
-/** Triangles facing up: each is wound so its normal points to +y. */
-function upward(vertices: readonly Vec3[], triangles: readonly (readonly [number, number, number])[]) {
-  return triangles.flatMap(([a, b, c]) => {
-    const p = vertices[a], q = vertices[b], r = vertices[c]
-    const ny = (q.z - p.z) * (r.x - p.x) - (q.x - p.x) * (r.z - p.z)
-    return ny >= 0 ? [a, b, c] : [a, c, b]
-  })
-}
-
-/** A flat convex polygon at height `y`. */
-function addPolygon(kit: EnvironmentKit, finish: Finish, points: readonly PlanPoint[], y: number) {
-  const vertices = points.map(({ x, z }) => ({ x, y, z }))
-  const triangles = points.slice(2).map((_, index) => [0, index + 1, index + 2] as const)
-  kit.hull(finish, { vertices, faces: upward(vertices, triangles) })
-}
-
-/** A flat ribbon `width` wide along a path, `lift` above it. */
-function addStrip(kit: EnvironmentKit, finish: Finish, path: readonly Vec3[], width: number, lift: number) {
-  const vertices: Vec3[] = []
-  const triangles: [number, number, number][] = []
-  path.forEach((point, index) => {
-    const before = path[Math.max(0, index - 1)], after = path[Math.min(path.length - 1, index + 1)]
-    const dx = after.x - before.x, dz = after.z - before.z
-    const span = Math.hypot(dx, dz) || 1
-    const sx = -dz / span * width / 2, sz = dx / span * width / 2
-    vertices.push({ x: point.x + sx, y: point.y + lift, z: point.z + sz }, { x: point.x - sx, y: point.y + lift, z: point.z - sz })
-    if (index > 0) {
-      const a = (index - 1) * 2
-      triangles.push([a, a + 1, a + 2], [a + 1, a + 3, a + 2])
-    }
-  })
-  kit.hull(finish, { vertices, faces: upward(vertices, triangles) })
 }

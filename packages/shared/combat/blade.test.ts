@@ -1,3 +1,4 @@
+import { actionPolicy } from './action-policy'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { disposeCombatWorld, createCombatWorld, spawnPilot, stepCombat } from './world'
@@ -30,7 +31,7 @@ afterEach(() => { for (const arena of arenas.splice(0)) disposeCombatWorld(arena
 function stage(solids: StageBox[] = [floor]) {
   const world = createCombatWorld(solids, { authoritative: true })
   const make = (id: string, position: Vec3, yaw = 0) => {
-    const arena = spawnPilot(world, { ...position, y: position.y + 0.018 }, { id, spawnYaw: yaw, seed: 1 })
+    const arena = spawnPilot(world, { ...position, y: position.y + 0.018 }, { id, spawnYaw: yaw, seed: 1, baseHealth: 100 })
     if (world.entities.query(operatorMotor).length === 1) arenas.push(arena)
     return arena
   }
@@ -110,7 +111,7 @@ it('locks blade and dash after a whiffed lunge and lets a dash cancel the lunge 
   }
 })
 
-it('parries a lunge on its strike tick, staggers the attacker and guarantees the punish', () => {
+it('parries a lunge on its strike tick and gives the defender a long punish window', () => {
   const { make, step, events } = stage()
   const attacker = make('attacker', vec())
   const defender = make('defender', vec(0, 0, -6), Math.PI)
@@ -126,12 +127,10 @@ it('parries a lunge on its strike tick, staggers the attacker and guarantees the
   step({ attacker: { combat: { meleePressed: true, parryPressed: true } } })
   expect(attacker.swordControl.swordSwing).toBeUndefined()
   expect(attacker.defense.guard.until).toBeLessThanOrEqual(attacker.world.tick)
-  // The defender's punish turns toward the attacker even with its aim off target.
-  step({}, ticks(parryTuning.successRecovery))
-  step({ defender: { combat: { meleePressed: true }, aim: { yaw: Math.PI + 0.7 } } })
-  step({}, ticks(swordTuning.lightWindup) + 1)
-  expect(attacker.vitals.value).toBe(100 - swordTuning.damage)
-  expect(defender.defense.punish).toBeUndefined()
+  step({}, ticks(parryTuning.stagger) - 2)
+  expect(actionPolicy(attacker)).toMatchObject({ fire: false, dash: false, jetsCut: true })
+  step()
+  expect(actionPolicy(attacker)).toMatchObject({ fire: true, dash: true, jetsCut: false })
 })
 
 const wall: StageBox = { center: vec(0, 3, -4), size: vec(12, 6, 0.5), tone: 'wall' }

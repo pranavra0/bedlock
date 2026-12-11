@@ -129,7 +129,7 @@ function brownNoise(context: BaseAudioContext) {
   return buffer
 }
 interface RocketVoice { source: AudioBufferSourceNode; filter: BiquadFilterNode; gain: GainNode; pan: StereoPannerNode }
-const rocketVoiceLimit = 4
+const rocketVoiceLimit = 2
 /** How much sub sits under each weapon's report, and how far its distant echo carries. */
 const weaponWeight: Record<PilotWeapon, number> = { pistol: 0.35, smg: 0.25, shotgun: 0.9, sniper: 0.8, launcher: 0.7 }
 
@@ -308,7 +308,7 @@ export class GameAudio {
 
   private contactSound(cue: Contact, owner: string, point: Vec3, listener: Vec3, facing: Vec3, rate = 1) {
     const context = this.context
-    if (!context || context.state !== 'running' || this.contactVoices >= 5) return
+    if (!context || context.state !== 'running' || this.contactVoices >= 3) return
     const at = context.currentTime
     const last = this.lastContact
     if (last?.owner === owner && last.cue === cue && at - last.at < 0.045) return
@@ -357,17 +357,19 @@ export class GameAudio {
       case 'reload':
         this.play(event.phase === 'start' ? 'reload-start' : 'reload-end', point, listener, facing, 0.3, 1, { range: 40 })
         break
-      case 'melee':
-        this.play(event.heavy ? 'swing-heavy' : 'swing-light', point, listener, facing, event.heavy ? 0.4 : 0.32, 1, { range: 60, jitter: 0.06 })
+      case 'melee': {
+        const charge = event.charge ?? 0
+        this.play(event.heavy ? 'swing-heavy' : 'swing-light', point, listener, facing, event.heavy ? 0.4 + charge * 0.16 : 0.32,
+          1 - charge * 0.16, { range: 60, jitter: 0.06 })
+        if (charge > 0.45) this.punch(point, listener, charge * 0.21, 0.1)
         break
+      }
       case 'lunge': this.play('lunge', point, listener, facing, 0.36, 1, { range: 60, jitter: 0.04 }); break
       case 'drone': this.playTones(droneTones[event.phase] ?? [], point, listener, facing, 0.3, 60, 0.005); break
       case 'parry':
-        this.duckJet()
+        if (length(minus(point, listener)) < 20) this.duckJet()
         this.contactSound('parry', owner, point, listener, facing)
-        // The parried attacker reels, chicks circling, for the whole stun.
-        this.play('stun', point, listener, facing, 0.3, 1, { range: 60, jitter: 0 })
-        this.punch(point, listener, 0.25, 0.3)
+        this.punch(point, listener, 0.2, 0.12)
         break
       case 'action':
         if (event.action === 'strike') this.play('swing-heavy', point, listener, facing, 0.5, 0.8, { range: 90 })
@@ -384,7 +386,10 @@ export class GameAudio {
         if (event.melee) {
           const heavy = event.heavy || event.titan
           this.contactSound(heavy ? 'hit-heavy' : 'hit-light', owner, point, listener, facing, event.titan ? 0.78 : 1)
-          if (heavy) this.punch(point, listener, 0.5, 0.14)
+          if (heavy && length(minus(point, listener)) < 18) {
+            this.duckJet()
+            this.punch(point, listener, 0.34, 0.12)
+          }
         }
         break
       case 'footstep': {
@@ -402,14 +407,16 @@ export class GameAudio {
         this.play('death', point, listener, facing, event.mech ? 0.6 : 0.42, event.mech ? 0.75 : 1, { range: 120 })
         break
       case 'telegraph': {
-        this.duckJet()
         const read = telegraphs[event.attack]
         if (read) this.play(read.cue, point, listener, facing, read.volume, 1, { range: 65, jitter: 0.03 })
         else this.sweep(sweeps.ready, point, listener, facing)
         break
       }
       case 'impact':
-        if (event.deflection) this.contactSound('deflect', owner, point, listener, facing)
+        if (event.deflection?.returned) {
+          if (length(minus(point, listener)) < 20) this.duckJet()
+          this.contactSound('parry', owner, point, listener, facing, 1.12)
+        } else if (event.deflection) this.contactSound('deflect', owner, point, listener, facing)
         break
       case 'ability': this.playAbility(event, listener, facing); break
     }
@@ -555,7 +562,7 @@ export class GameAudio {
     this.play('dash', point, listener, facing, 0.3, 1, { range: 60, jitter: 0.05 })
   }
 
-  private duckJet() { this.duckUntil = (this.context?.currentTime ?? 0) + 0.35 }
+  private duckJet() { this.duckUntil = (this.context?.currentTime ?? 0) + 0.11 }
 
   /**
    * The local jetpack loop: ignition swell, a sustained roar that opens with thrust,
@@ -643,7 +650,7 @@ export class GameAudio {
     this.lastSpeed = speed
     // Uneven buffeting from a few slow, unrelated waves.
     const buffet = 1 + 0.22 * (Math.sin(at * 0.9) * 0.5 + Math.sin(at * 1.7 + 1.3) * 0.3 + Math.sin(at * 2.9 + 0.4) * 0.2)
-    voice.gain.gain.setTargetAtTime(rush.gain * amount * amount * buffet * (1 + gaining * 0.35), at, 0.18)
+    voice.gain.gain.setTargetAtTime(rush.gain * amount * amount * buffet * (1 + gaining * 0.35) * (at < this.duckUntil ? 0.55 : 1), at, 0.18)
     voice.body.frequency.setTargetAtTime(160 + amount * 420 * buffet, at, 0.2)
     voice.air.frequency.setTargetAtTime(500 + amount * 500, at, 0.2)
     voice.airGain.gain.setTargetAtTime(0.35 * amount * amount, at, 0.2)
@@ -662,11 +669,17 @@ export class GameAudio {
   }
 
   /** Spatial flight loops for the nearest few rockets: a hissing whistle that pans and Doppler-bends as it passes. */
-  rocketLoops(rockets: readonly { id: string; position: Vec3; velocity?: Vec3 }[], listener: Vec3, facing: Vec3) {
+  rocketLoops(rockets: readonly { id: string; position: Vec3; velocity?: Vec3; ability?: string }[], listener: Vec3, facing: Vec3) {
     const context = this.context
     if (!context || context.state !== 'running') return
-    const nearest = rockets.map(rocket => ({ rocket, distance: length(minus(rocket.position, listener)) }))
-      .filter(({ distance }) => distance < 70).sort((a, b) => a.distance - b.distance).slice(0, rocketVoiceLimit)
+    const nearest = rockets.map(rocket => {
+      const offset = minus(rocket.position, listener)
+      const distance = length(offset)
+      const closing = rocket.velocity ? -dot(rocket.velocity, unit(offset)) : 0
+      const score = distance / (1 + Math.max(0, closing) * 0.075)
+      return { rocket, distance, closing, score }
+    }).filter(({ distance, closing }) => distance < 70 && (closing > 1 || distance < 10))
+      .sort((a, b) => a.score - b.score).slice(0, rocketVoiceLimit)
     const keep = new Set(nearest.map(({ rocket }) => rocket.id))
     for (const [id, voice] of this.rockets) {
       if (keep.has(id)) continue
@@ -675,7 +688,7 @@ export class GameAudio {
       this.rockets.delete(id)
     }
     const at = context.currentTime
-    for (const { rocket, distance } of nearest) {
+    for (const { rocket, distance, closing } of nearest) {
       let voice = this.rockets.get(rocket.id)
       if (!voice) {
         const source = context.createBufferSource()
@@ -701,9 +714,9 @@ export class GameAudio {
       }
       const offset = minus(rocket.position, listener)
       // Approaching rockets whistle higher, receding ones drop.
-      const closing = rocket.velocity ? -dot(rocket.velocity, unit(offset)) : 0
-      voice.filter.frequency.setTargetAtTime(1400 * Math.pow(2, Math.max(-1, Math.min(1, closing / 60))), at, 0.05)
-      voice.gain.gain.setTargetAtTime(0.22 / (1 + distance * 0.12), at, 0.04)
+      const pitch = rocket.ability ? 780 : 1400
+      voice.filter.frequency.setTargetAtTime(pitch * Math.pow(2, Math.max(-1, Math.min(1, closing / 60))), at, 0.05)
+      voice.gain.gain.setTargetAtTime((closing > 1 ? 0.26 : 0.08) / (1 + distance * 0.12), at, 0.04)
       voice.pan.pan.setTargetAtTime(dot(unit(offset), vec(-facing.z, 0, facing.x)) * Math.min(0.95, distance * 0.15), at, 0.04)
     }
   }

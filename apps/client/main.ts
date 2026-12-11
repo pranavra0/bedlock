@@ -32,7 +32,7 @@ import { directionOf, facingOf } from '../../packages/shared/combat/aim'
 import { droneOf } from '../../packages/shared/combat/drone'
 import { activeWeapon } from '../../packages/shared/combat/weapons'
 import { botDifficulties, type FfaState, type Loot, type ProgressEvent, type SoloOptions } from '../../packages/shared/match/ffa'
-import { patchSummary, pilotPatches } from '../../packages/content/patches/pilot'
+import { isPatch, patchIds, patchSummary, pilotPatches } from '../../packages/content/patches/pilot'
 import { FixedClock } from '../../packages/shared/movement/clock'
 import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
@@ -260,21 +260,39 @@ async function start() {
   const practiceWeapon = element<HTMLSelectElement>('practice-weapon')
   const practiceAbility = element<HTMLSelectElement>('practice-ability')
   const practiceRig = element<HTMLSelectElement>('practice-rig')
+  const practiceHealth = element<HTMLSelectElement>('practice-health')
+  const practicePatch = element<HTMLSelectElement>('practice-patch')
+  const practiceStacks = element<HTMLSelectElement>('practice-stacks')
   practiceRig.replaceChildren(new Option('Standard', ''), ...rigIds.map(id => new Option(pilotRigs[id].name, id)))
   practiceWeapon.replaceChildren(new Option('Pistol only', ''), ...fieldWeapons.map(id => new Option(pilotWeapons[id].name, id)))
   practiceAbility.replaceChildren(new Option('None', ''), ...abilityIds.map(id => new Option(pilotAbilities[id].name, id)))
-  const practiceChoice = (): PracticeLoadout => ({
-    weapon: isWeapon(practiceWeapon.value) ? practiceWeapon.value : undefined,
-    ability: isAbility(practiceAbility.value) ? practiceAbility.value : undefined,
-    rig: isRig(practiceRig.value) ? practiceRig.value : undefined,
-  })
-  function applyPracticeLoadout() { setPracticeLoadout(range, practiceChoice()) }
-  practiceWeapon.onchange = practiceAbility.onchange = practiceRig.onchange = () => { applyPracticeLoadout(); if (practice) hud.update() }
+  practiceHealth.replaceChildren(...[100, 160, range.baseline.health, 200].map(value => new Option(`${value} HP`, String(value))))
+  practicePatch.replaceChildren(new Option('None', ''), ...patchIds.map(id => new Option(pilotPatches[id].name, id)))
+  const practiceChoice = (): PracticeLoadout => {
+    const patch = practicePatch.value
+    return {
+      weapon: isWeapon(practiceWeapon.value) ? practiceWeapon.value : undefined,
+      ability: isAbility(practiceAbility.value) ? practiceAbility.value : undefined,
+      rig: isRig(practiceRig.value) ? practiceRig.value : undefined,
+      health: Number(practiceHealth.value),
+      patch: isPatch(patch) ? { kind: patch, count: Number(practiceStacks.value) } : null,
+    }
+  }
+  function applyPracticeLoadout() {
+    practiceStacks.disabled = !practicePatch.value
+    setPracticeLoadout(range, practiceChoice())
+    if (practice) hud.update()
+  }
+  for (const control of [practiceWeapon, practiceAbility, practiceRig, practiceHealth, practicePatch, practiceStacks]) {
+    control.onchange = applyPracticeLoadout
+  }
   function syncPracticeLoadout() {
-    const { weapon, ability, rig } = practiceLoadout(range)
+    const { weapon, ability, rig, health } = practiceLoadout(range)
     practiceWeapon.value = weapon ?? ''
     practiceAbility.value = ability ?? ''
     practiceRig.value = rig ?? ''
+    practiceHealth.value = String(health)
+    practiceStacks.disabled = !practicePatch.value
   }
   const restart = element<HTMLButtonElement>('restart-solo')
   const seed = element<HTMLInputElement>('solo-seed')
@@ -530,8 +548,8 @@ async function start() {
       if (input.locked && !spectating && !reducedMotion.matches) { camera.dash() }
     }
     if (own && event.type === 'hurt') ownView.hurt(0.035, 0.65)
-    // Screen shake ignores the OS reduced-motion flag: Windows sets it whenever animation effects are off.
-    const feel = input.locked && !spectating
+    const feel = input.locked && !spectating && !reducedMotion.matches
+    if (own && feel && phase !== 'confirmed' && event.type === 'melee' && event.charge) camera.blast(event.charge * 0.38)
     if (own && feel && phase !== 'confirmed' && event.type === 'action' && event.action === 'pounce' && event.phase === 'active') camera.pounce()
     // A Titan landing or Roar shakes the camera of anyone close enough to feel it, the Titan included.
     // A rocket that meets an airborne pilot directly gets its own bright pop and chime for the shooter.
@@ -555,8 +573,6 @@ async function start() {
       if (distance < reach) camera.shake((event.blast === 'overdrive' ? 0.5 : 0.25 + event.radius * 0.02) * (1 - distance / reach))
     }
     if (event.type === 'parry') {
-      // A parry the local pilot is part of kicks the camera on top of the hit freeze.
-      if (feel && (event.source === arena.id || event.attacker === arena.id)) camera.shake(0.95, 0.42)
       if (sameLife(event.attacker, event.attackerRevision)) {
         if (event.attacker === arena.id) ownView.parried()
         else opponents.parried(event.attacker)
@@ -565,14 +581,14 @@ async function start() {
     if (phase === 'remote') opponents.event(owner, event)
     const contact = phase === 'predicted' ? undefined : contactFor(event)
     if (contact) {
-      const hold = (id: string, pose: ContactPose, position?: Vec3) => {
-        if (id === arena.id) ownView.holdContact(contact.duration, pose, position)
+      const hold = (id: string, pose: ContactPose) => {
+        if (id === arena.id) ownView.holdContact(contact.duration, pose)
         else {
-          opponents.holdContact(id, contact.duration, pose, position)
-          effects.holdContact(id, contact.duration, pose, position)
+          opponents.holdContact(id, contact.duration, pose)
+          effects.holdContact(id, contact.duration, pose)
         }
       }
-      if (!connection || sameLife(owner, revision)) hold(owner, contact.pose, contact.sourcePosition)
+      if (!connection || sameLife(owner, revision)) hold(owner, contact.pose)
       const localVictim = contact.target === arena.id && sameLife(arena.id, contact.targetRevision)
       if (localVictim && event.type === 'hit') {
         const duration = event.killed ? 0.14 : event.titan ? 0.12 : event.melee ? event.heavy ? 0.1 : 0.06 : 0.035
@@ -581,12 +597,12 @@ async function start() {
         ownView.hurt(duration, strength)
       }
       if (contact.target && sameLife(contact.target, contact.targetRevision)) {
-        hold(contact.target, 'reaction', contact.targetPosition)
+        hold(contact.target, event.type === 'hit' && !event.melee && event.delivery === 'weapon' && !event.killed ? 'current' : 'reaction')
       }
       if (!reducedMotion.matches && (own && sameLife(owner, revision) || localVictim)
         && input.locked && !spectating && (!input.aiming || arena.role === 'mech')) {
         camera.confirmImpact(impactFeedback.camera[contact.kind] * (localVictim ? 0.65 : 1), contact.duration,
-          'direction' in event ? event.direction : undefined)
+          'direction' in event ? event.direction : event.type === 'impact' ? event.deflection?.direction : undefined)
       }
     }
     const shotOrigin = event.type === 'shot'
@@ -597,8 +613,7 @@ async function start() {
     if (phase !== 'predicted') {
       const involved = own && sourceIsSelf || 'target' in event && event.target === arena.id
         || event.type === 'parry' && event.attacker === arena.id
-      if (involved && feel && event.type === 'hit' && event.melee && (event.heavy || event.titan)) camera.shake(0.6, 0.26)
-      anime.event(event, { involved, listener: spectating?.position ?? arena.movement.position, reduced: reducedMotion.matches })
+      anime.event(event, { involved, reduced: reducedMotion.matches })
     }
     if (own) hud.event(event, input.facing(), now, reducedMotion.matches)
     audio.event(event, spectating?.position ?? (event.type === 'ability' && event.ability === 'goose' ? camera.view.position : arena.movement.position),
@@ -709,12 +724,12 @@ async function start() {
     if (event.type === 'bounty') return 'Bounty posted'
     if (event.type === 'fieldEvent') return event.name.includes('meteor') || event.name.includes('Meteor') ? event.name : event.name + (event.warning ? ' in 5 seconds' : ' is live')
     if (event.type === 'spill') return pilotPatches[event.patch].name + ' patch knocked out'
-    if (event.type === 'steal') return 'Stole ' + pilotPatches[event.patch].name + ' · ' + patchSummary(event.patch)
+    if (event.type === 'steal') return 'Stole ' + patchSummary(event.patch, false, arena.rig.id)
     if (event.type === 'prismBreak') return event.owner === arena.id ? 'Orbital Barrage · T to strike'
       : (playerLabel(event.owner) ?? 'A pilot') + ' holds the barrage'
     if (event.type !== 'pickup') return
     switch (event.kind) {
-      case 'patch': return patchSummary(event.patch, event.down)
+      case 'patch': return patchSummary(event.patch, event.down, arena.rig.id)
       case 'health': return 'Health restored'
       case 'armor': return 'Armor +' + event.amount
       case 'ammo': return 'Ammo collected'
@@ -904,7 +919,7 @@ async function start() {
     refillPracticeVitals(range)
     hud.update()
   }
-  element('refill-practice-loadout').onclick = () => { applyPracticeLoadout(); if (practice) hud.update() }
+  element('refill-practice-loadout').onclick = applyPracticeLoadout
   const resetRange = () => {
     resetPractice(range, practiceChoice())
     input.clear()
@@ -1066,7 +1081,7 @@ async function start() {
 
   syncPracticeLoadout()
   const practicePreferences = persistControls('bedlock-practice-loadout', [
-    practiceDrill, practiceSparring, practiceWeapon, practiceAbility,
+    practiceDrill, practiceSparring, practiceWeapon, practiceAbility, practiceHealth, practicePatch, practiceStacks,
   ], () => {
     practiceDrill.dispatchEvent(new Event('change'))
     practiceSparring.dispatchEvent(new Event('change'))
@@ -1178,7 +1193,7 @@ async function start() {
       drone?.phase === 'recalling' && drone.ability === 'goose', reducedMotion.matches)
     const glance = !spectating && !flying && !aftermath && !reducedMotion.matches && arena.role === 'pilot'
       ? lookBack.update(rendered, arena.movement.velocity, remote, elapsed) : undefined
-    const aim = flying || aftermath ? directionOf(input.yaw, input.pitch) : camera.update(rendered, arena, input, elapsed, weapon, glance)
+    const aim = flying || aftermath ? directionOf(input.yaw, input.pitch) : camera.update(rendered, arena, input, elapsed, weapon, glance, reducedMotion.matches)
     if (spectating) camera.spectate(spectating, arena, elapsed)
     else if (flying) {
       const { cruiseSpeed, topSpeed } = pilotAbilities.goose
@@ -1258,8 +1273,10 @@ async function start() {
         alive: !dead, load: Math.min(1.4, Math.hypot(arena.movement.acceleration.x,
           arena.movement.acceleration.y + arena.movement.tuning.gravity, arena.movement.acceleration.z)
           / arena.movement.tuning.rocket.acceleration) })
-      audio.rocketLoops([local, ...remote].flatMap(actor => actor.rockets.filter(flight => flight.model !== 'bolt')),
-        camera.view.position, input.facing())
+      const threats = [local, ...remote].flatMap(actor => [...actor.rockets.filter(flight => flight.model !== 'bolt'),
+        ...(actor.abilities?.filter(flight => flight.ability === 'dodgeball') ?? [])])
+      threats.push(...connection?.fieldProjectiles().filter(flight => flight.ability === 'dodgeball') ?? [])
+      audio.rocketLoops(threats, camera.view.position, input.facing())
       const { x, y, z } = arena.movement.velocity
       audio.motion(dead || spectating ? 0 : Math.hypot(x, y, z))
     } else {

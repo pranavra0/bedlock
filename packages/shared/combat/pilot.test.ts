@@ -1,3 +1,4 @@
+import { pilotHealth } from '../../content/combat/pilot'
 import { flightViews, spawnFlight } from './projectiles'
 import { restoreCombatEntities, snapshotCombatEntities } from './entity-snapshot'
 import { practiceMotor } from './components'
@@ -47,7 +48,7 @@ it('fires a travelling bolt from the drone anchor and checks obstruction between
   const good = pilot()
   good.step({ fire: true })
   const { movement } = good.arena
-  expect(good.arena.vitals.max).toBe(100)
+  expect(good.arena.vitals.max).toBe(pilotHealth)
   expect(good.events()).toContainEqual(expect.objectContaining({ type: 'shot', weapon: 'pistol',
     from: droneMuzzle(movement.position, movement.height, idle.movement.facing) }))
   expect(flightViews(good.arena.world, good.arena.id)).toMatchObject([{ kind: 'launcher', model: 'bolt' }])

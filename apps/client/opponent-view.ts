@@ -50,7 +50,7 @@ class OpponentView {
 
   parried() { this.pilot.parried() }
   setAppearance(appearance: Appearance) { this.pilot.setAppearance(appearance) }
-  holdContact(duration: number, pose: ContactPose, position?: Vec3) { this.pilot.holdContact(duration, pose, position) }
+  holdContact(duration: number, pose: ContactPose) { this.pilot.holdContact(duration, pose) }
 
   shotOrigin(target: Vector3) { return this.pilot.shotOrigin(target) }
 
@@ -96,8 +96,8 @@ export class OpponentViews {
   }
 
   parried(id: string) { this.players.get(id)?.parried() }
-  holdContact(id: string, duration: number, pose: ContactPose, position?: Vec3) {
-    this.players.get(id)?.holdContact(duration, pose, position)
+  holdContact(id: string, duration: number, pose: ContactPose) {
+    this.players.get(id)?.holdContact(duration, pose)
   }
 
   shotOrigin(id: string, target: Vector3) { return this.players.get(id)?.shotOrigin(target) }
