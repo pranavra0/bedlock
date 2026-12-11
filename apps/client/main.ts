@@ -1212,6 +1212,8 @@ async function start() {
     const fieldState = connection?.ffa
     field.deliveries(fieldState?.deliveries ?? [], now,
       review || connection?.isSolo && !simulate ? 0 : elapsed * (connection?.speed ?? 1), elapsed)
+    camera.view.getWorldPosition(field.eye)
+    field.viewHeight = 2 * Math.tan(camera.view.fov * Math.PI / 180 / 2)
     field.update(ranged ? rigStandLoot : fieldState?.pickups ?? [], fieldState?.supplies ?? [], [local, ...remote], now, elapsed, camera.view.quaternion,
       id => id === arena.id ? ownView.shotOrigin(new Vector3()) : opponents.shotOrigin(id, new Vector3()))
     if (engaged && !review) {

@@ -30,7 +30,7 @@ export const symbolShapes = {
 }
 
 const paper = '#fff4dc'
-const ink = '#231d3d'
+const ink = '#08080c'
 
 /** A paper-filled cutout with a heavy ink outline, ready for a double-sided plane. */
 export function cutoutMaterial(points: Points, aspect: number, fill = paper) {

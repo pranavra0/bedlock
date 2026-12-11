@@ -1,6 +1,6 @@
 import { AdditiveBlending, CylinderGeometry, DoubleSide, Group, MathUtils, Mesh, ShaderMaterial, SkinnedMesh,
   type Object3D } from 'three'
-import { supplyFlight, type SupplyDelivery } from '../../packages/shared/match/ffa'
+import { supplyFlight, type CrateSize, type SupplyDelivery } from '../../packages/shared/match/ffa'
 import { fitModel, model } from './assets/models'
 
 const engines = ['engine_FL', 'engine_FR', 'engine_RL', 'engine_RR']
@@ -39,6 +39,13 @@ const plumeMaterial = new ShaderMaterial({
     }
   `,
 })
+
+/** Kenney Platformer Kit crates, oversized to read across the island: the item crate, and the banded strong one for a big crate. */
+export function crateModel(size: CrateSize) {
+  const crates = model('crates')
+  crates.getObjectByName(size === 'big' ? 'crate-item-mesh' : 'crate-item-strong-mesh')?.removeFromParent()
+  return fitModel(crates, size === 'big' ? 3.2 : 2)
+}
 
 export function supplyCapsuleModel() {
   const shell = fitModel(model('capsule'), 1.31)

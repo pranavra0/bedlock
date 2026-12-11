@@ -1,6 +1,6 @@
-import { BufferGeometry, Float32BufferAttribute, Quaternion, Vector3 } from 'three'
+import { BufferGeometry, Float32BufferAttribute } from 'three'
 import { distanceToPath } from '../../../packages/content/maps/landforms'
-import { islandRim, paradiso, paradisoUnderside, ravine, rounded, tunnels, type ParadisoBuild } from '../../../packages/content/maps/paradiso/island'
+import { islandRim, paradiso, paradisoUnderside, ravine, rounded, type ParadisoBuild } from '../../../packages/content/maps/paradiso/island'
 import { regions, type PlanPoint, type RegionId } from '../../../packages/content/maps/paradiso/plan'
 import { railPath } from '../../../packages/content/traversal/network'
 import { vec, type Vec3 } from '../../../packages/shared/movement/math'

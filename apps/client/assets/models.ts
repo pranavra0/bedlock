@@ -13,7 +13,7 @@ import { batchPaintedPanels } from './paint-batches'
 const loader = new GLTFLoader()
 const models = new Map<string, GLTF>()
 const filenames = ['pilot', 'pilot-b', 'hair', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'capsule', 'health',
-  'support', 'supply-dropship', 'rigs', 'flamingo']
+  'support', 'supply-dropship', 'rigs', 'flamingo', 'crates']
 const combatModels = new Set(['pilot', 'pilot-b', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'rigs', 'flamingo'])
 const sceneryRim = new Map([['support', 0.18], ['supply-dropship', 0.63]])
 

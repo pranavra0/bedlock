@@ -11,6 +11,7 @@ import { block, curvedRoad, deck, halfpipe, heightfield, ramp, trestle } from '.
 import type { ArenaMap, Seat } from '../arena'
 import { distanceToPath, dunes, groundGrade, mound, yawBasis, type Point } from '../landforms'
 import { terrainNavigation } from '../terrain-navigation'
+import { paradisoLoot } from './loot'
 import { deepNavigation } from './deep-navigation'
 import type { RegionId } from './plan'
 
@@ -1543,16 +1544,7 @@ function build(): ParadisoBuild {
       vec(1, plaza.y, 24), vec(-44, garden.top, 39), at(-104, 70), at(52, 112), at(120, -10), at(-100, -80), at(10, -100),
       ...skyIslands.map(({ x, z, top }) => vec(x, top, z)),
     ],
-    abilitySites: [
-      at(-104, 70), vec(-84, -24, -43), vec(-38, -27, 78), vec(1, plaza.y, 24),
-      at(52, 112), vec(66, -23, 64), vec(72, -22, -48), at(120, -10), vec(222, 61, 65),
-    ],
-    patchSites: [
-      vec(-92, -24, -43), vec(-83, -24, -39), vec(-20, -25, -82), vec(-14, -25, -83), vec(71, -22, -46),
-      vec(79, -22, -42), vec(-42, -27, 78), vec(-36, -27, 79), vec(65, -23, 63), vec(69, -23, 62),
-      at(-121, 139), at(-73, 149), at(21, 164), at(94, 91), at(106, 114), at(138, 128),
-      vec(-223, 51, -35), vec(221, 61, 65), vec(66, 47, 225),
-    ],
+    loot: paradisoLoot({ roads, at, roomWalks }),
     fieldEvents: [
       { at: 0.31, sites: [{
         name: 'Dodgeball Run at the Colosseum', position: at(46, 68, 10), dodgeball: { direction: direction(0, -0.1, 36) },

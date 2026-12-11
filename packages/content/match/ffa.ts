@@ -29,6 +29,33 @@ export const ffaRules = {
    */
   startingRigs: true, supplyRigChance: 0.3, rigLifetime: 75,
   /**
+   * Map loot, on maps that author a `loot` layout (docs/patch-and-loot-plan.md). Players know where something
+   * could be, never exactly what. Densities are City Trial–like: the field is never empty.
+   * - Reliable: patch trails along the routes, restocked `trailRestock` seconds (min–max) after a patch leaves its
+   *   spot, drawn `trailFavor` of the time from the trail's favored kinds. Rig stands that restock a rig the stand
+   *   suits `rigRestock` after it leaves. Never down-patches.
+   * - Random: loose patches kept around the field (`scatter`), `base + perPilot × pilots` of them, each appearing
+   *   `reach` units from a random authored loot point at least `clearance` from any pilot, and gone after `lifetime`.
+   *   Crates (`crates`) kept out the same way at crate sites; flying or sliding through one faster than `smashSpeed`
+   *   (scaled by the pilot's Weight) bursts it, and its loot sprays on with `smashCarry` of the smasher's velocity,
+   *   out of everyone's reach for `burstLoose`.
+   *   Abilities stand at `startingAbilities` of the ability sites; one taken comes back `abilityRestock` later at
+   *   another site, drawn by `abilityWeights`. Crates roll down-patches only after `downAfter` seconds.
+   * - Exceptional: a crate rolls big at `bigCrate.chance` while none is out, with a pile of patches, equipment and
+   *   maybe a rig. The rare abilities are the light weights. The field events are authored by the map.
+   */
+  fieldLoot: {
+    trailRestock: [22, 34], trailFavor: 0.5,
+    scatter: { base: 8, perPilot: 2.5, every: 1, reach: [4, 11], lifetime: 45, clearance: 9 },
+    crates: { base: 3, perPilot: 1, every: 2, clearance: 18, spacing: 8, health: 25, smashSpeed: 10,
+      patches: [2, 3], downChance: 0.12, downAfter: 50, equipmentChance: 0.1, healChance: 0.12, armorChance: 0.1 },
+    bigCrate: { chance: 0.12, health: 150, smashSpeed: 22, patches: [6, 8], downChance: 0.2, rigChance: 0.35 },
+    /** Seconds after a burst before anyone can collect its loot, so it flies out before the smasher sweeps it up. */
+    smashCarry: 0.55, burstLoose: 0.3,
+    rigRestock: 40, abilityRestock: 25,
+    abilityWeights: { dodgeball: 3, meteor: 3, twister: 3, boombox: 3, wheel: 1.5, goose: 1 } as Record<string, number>,
+  },
+  /**
    * The showdown is a survival round: the Titan wins by outlasting `bossDuration`, the pilots by killing it.
    * Pilots respawn after `bossRespawn` without the gear they died with, and supply drops keep falling.
    * Titan health is `bossHealthPerPilot` per opposing pilot, at least `bossHealthFloor`: endless respawns

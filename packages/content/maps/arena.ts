@@ -3,6 +3,7 @@ import type { TargetDefinition } from '../../shared/combat/practice-targets'
 import type { CombatWorld } from '../../shared/combat/world'
 import type { Vec3 } from '../../shared/movement/math'
 import type { Rig } from '../rigs/pilot'
+import type { Patch } from '../patches/pilot'
 import type { StageSolid } from '../../shared/physics/stage'
 import type { Breakable } from './failures'
 import type { NavigationNode } from './navigation'
@@ -41,9 +42,8 @@ export interface ArenaMap {
   mechSpawn: Vec3
   assaultSpawns: readonly Vec3[]
   supplies: readonly Vec3[]
-  /** Ground pickups can use sheltered sites the dropships can't reach. */
-  abilitySites?: readonly Vec3[]
-  patchSites?: readonly Vec3[]
+  /** Authored map loot: trails, rig stands, ability sites and crates. Without it rigs and abilities start at supply sites. */
+  loot?: LootLayout
   /** Each beat chooses one site from the round seed. Times are fractions of the scramble. */
   fieldEvents?: readonly { at: number; sites: readonly FieldEventSite[] }[]
   patrol: readonly Vec3[]
@@ -62,6 +62,23 @@ export interface ArenaMap {
     excursions?: Readonly<Record<string, Seat>>
   }
 }
+
+/**
+ * Where map loot can appear (docs/patch-and-loot-plan.md, `ffaRules.fieldLoot`). Points are a little above the
+ * floor they stand on; placement grounds them and skips any that find no floor.
+ */
+export interface LootLayout {
+  /** Short patch chains along routes. `favor` biases their kinds toward what the route suits. */
+  trails: readonly LootTrail[]
+  /** Each rig starts at one stand that suits it, chosen per round. A stand restocks one of its rigs. */
+  rigStands: readonly { position: Vec3; rigs: readonly Rig[] }[]
+  /** Abilities stand at a few of these at a time, moving to another site when one is taken. */
+  abilitySites: readonly Vec3[]
+  /** Breakable crates appear at these. */
+  crates: readonly Vec3[]
+}
+
+export interface LootTrail { name: string; points: readonly Vec3[]; favor?: readonly Patch[] }
 
 /** A practice rig stand. It never runs out: flying into it installs the rig. */
 export interface RigStand { rig: Rig; position: Vec3 }

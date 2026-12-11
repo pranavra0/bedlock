@@ -4,7 +4,8 @@ import { isDead, ticks } from '../combat/rules'
 import { removePilot } from '../combat/world'
 import { type Match, joinMatch } from './world'
 import { beginBoss, deployMech, resolveBossResult, driveBossBots } from './boss'
-import { advanceSupplies, supplyStates, collectLoot, distance, flyLoot, placeFieldPatches, placeStartingAbilities, placeStartingRigs, hasBounty } from './loot'
+import { advanceSupplies, supplyStates, collectLoot, distance, flyLoot, placeStartingAbilities, placeStartingRigs, hasBounty } from './loot'
+import { advanceFieldLoot, beginFieldLoot } from './field-loot'
 import { patchTotal } from '../../content/patches/pilot'
 import { botCommand } from './bot'
 import { queueInput } from './commands'
@@ -37,6 +38,7 @@ export function prepareRoundTick(match: Match, tick: number) {
   if (match.status === 'boss' && tick >= match.endAt) resolveBossResult(match, tick)
   if (!canPlay(match)) return
   advanceSupplies(match, tick)
+  advanceFieldLoot(match, tick)
   advanceFieldEvents(match, tick)
   if (showdown(match)) {
     driveBossBots(match, tick)
@@ -152,7 +154,7 @@ export function beginRound(match: Match, tick = match.tick) {
   match.supplyAt = tick + ticks(match.rules.supplyInterval)
   placeStartingRigs(match)
   placeStartingAbilities(match)
-  if (match.map.patchSites) placeFieldPatches(match, match.map.patchSites, match.endAt)
+  beginFieldLoot(match, tick)
 }
 
 /** The seat farthest from danger. In the showdown the Titan is the only danger. */

@@ -45,9 +45,9 @@ Build the graybox loop, one cannon swap, and the first contested capsule before 
 
 ## Patch icons at speed
 
-- **Make the glyph the pickup.** Replace the jewel with a big, upright, camera-facing badge. Use a near-black face, a thick light rim, and one oversized glyph, with saturated color as a secondary cue. Keep the face steady and put the motion on a soft halo. Keep badges terrain-occluded and align their ground marks with the actual collection point.
+- **Make the glyph the pickup.** Replace the jewel with a big, upright, camera-facing glyph. Fill it with saturated color and give it a bold dark outline. Keep the icon steady and free of a surrounding frame or glow. Keep icons terrain-occluded and align their ground marks with the actual collection point.
 - **Tune for the decision ahead.** At 1080p, start with a **32–40 px badge** for nearby pickups in the flyby decision range. Fade the screen-size boost with distance and keep nearby badges anchored to their world positions. Space trails and scatters so their icons read individually. Test in sun, shade, and combat effects, with the same visual priority for patches knocked loose in a fight. Preserve the existing rising pickup chime for chains. [Current patch rendering](../apps/client/flight-view.ts) · [Current pickup audio](../apps/client/audio.ts)
-- **Make hazards obvious in grayscale.** Use the same stat glyph on down-patches, a clipped or broken frame, a large minus, and a red accent. Use the same glyphs in the HUD and pickup notice. Keep rigs on recognizable stands, abilities on a different-shaped panel, and supply capsules readable as larger world objects. [Kirby Air Riders patch art reference](https://wikirby.com/wiki/Patch#Sprites)
+- **Make hazards obvious in grayscale.** Use the same stat glyph on down-patches, with a large minus marker and a red accent. Use the same glyphs in the HUD and pickup notice. Keep rigs on recognizable stands, abilities on a different-shaped panel, and supply capsules readable as larger world objects. [Kirby Air Riders patch art reference](https://wikirby.com/wiki/Patch#Sprites)
 
 ### Free SVG shortlist
 
@@ -62,3 +62,13 @@ These Game-icons.net source pages each offer a transparent SVG. Adapt them into 
 | Weight | Squat ballast block | [Weight by Delapouite](https://game-icons.net/1x1/delapouite/weight.html) |
 | Stride | Low running shoe | [Running shoe by Delapouite](https://game-icons.net/1x1/delapouite/running-shoe.html) |
 | Drone | Robot face with a big visor | [Mecha head by Delapouite](https://game-icons.net/1x1/delapouite/mecha-head.html) |
+
+## Progress
+
+**Spawning (2026-12-10).** Built in `packages/shared/match/field-loot.ts`, tuned in `ffaRules.fieldLoot`, with Paradiso's layout in `packages/content/maps/paradiso/loot.ts`. Loot comes in three tiers, so players know where something could be but never exactly what:
+
+- **Reliable.** About 210 trail patches in short chains along every road, tunnel, cavern bridge, the ravine and the gorge, plus the bowl banks, plaza, Exchange, Garden, summit, silo and sky islands. They restock 22–34 s after they leave their spot and lean toward the route's favored kinds. Each rig starts at one of eleven suited stands, chosen per round, and stands restock. Trails never hold down-patches, and every start has a patch within about 30 units.
+- **Random.** Loose scatter patches (8 + 2.5 per pilot) appear near the authored loot and away from pilots. Oversized breakable crates (3 + 1 per pilot, at about 55 sites) burst when a pilot slides or flies through them at speed, or when they are hit. Abilities move to a new site each time one is taken.
+- **Exceptional.** About 1 crate in 8 is a big crate, with 6–8 patches, equipment and sometimes a rig; it needs serious speed or Weight to smash. Wild Goose and Big Wheel are the rare abilities. The authored field events stay.
+
+Patches are now upright, color-filled Game-icons glyphs with dark outlines, and the HUD uses the same icons. Not built yet: traversal, the roaming-hazard trail and the cache flare.

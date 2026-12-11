@@ -6,7 +6,8 @@ import { clearAbilityEffects, type Pilot } from '../combat/combatant'
 import { type BotBrain, createBot } from './bot'
 import { type InputCommand, SPAWN_PITCH, idleInput, encodeInput, MAX_REWIND_TICKS } from './protocol'
 import { type HistoryPose, idleFor, applyCommands, recordHistory, rewindPose } from './commands'
-import type { Loot, ProgressEvent, SoloOptions, RoundStatus, FfaState } from './ffa'
+import type { CrateSize, Loot, ProgressEvent, SoloOptions, RoundStatus, FfaState } from './ffa'
+import type { FieldLootState } from './field-loot'
 import type { StructureTarget } from '../combat/hitboxes'
 import type { Vec3 } from '../movement/math'
 import { type CombatWorld, createCombatWorld, spawnPilot, removePilot, disposeCombatWorld, stepCombat } from '../combat/world'
@@ -40,9 +41,13 @@ export type FieldLoot = Loot & { heldFrom?: string; heldUntil?: number
   /** Loose loot still flying, until it lands (`flyLoot`). */
   velocity?: Vec3
   /** A batted patch: only `battedBy` can collect it before `batUntil`. */
-  battedBy?: string; batUntil?: number }
+  battedBy?: string; batUntil?: number
+  /** Burst out of a crate: nobody collects it before this tick, so it flies out first. */
+  looseUntil?: number }
 
 export type Supply = StructureTarget & {
+  /** A map crate rather than a dropped capsule: already standing, and burst by flying through it (`smashCrates`). */
+  crate?: CrateSize
   ground: Vec3
   landAt: number
   dropHeight?: number
@@ -87,6 +92,8 @@ export interface Match extends CombatWorld {
   bossHealth: number
   bossMaxHealth: number
   bossDamage: Record<string, number>
+  /** Map loot spawner state for the round (`field-loot.ts`), on maps with a loot layout. */
+  field?: FieldLootState
   result?: FfaState['result']
   mechKills: number
 }

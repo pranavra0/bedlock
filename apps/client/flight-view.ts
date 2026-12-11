@@ -23,13 +23,14 @@ import {
 } from 'three'
 import { pilotWeapons } from '../../packages/content/weapons/pilot'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
-import { pilotPatches } from '../../packages/content/patches/pilot'
+import { pilotPatches, type Patch } from '../../packages/content/patches/pilot'
+import { patchBadgeTexture } from './patch-badges'
 import { pilotRigs } from '../../packages/content/rigs/pilot'
 import type { ProjectileFlight } from '../../packages/shared/combat/projectiles'
 import type { Vec3 } from '../../packages/shared/movement/math'
 import type { BotReport, Loot, SupplyDelivery, SupplyState } from '../../packages/shared/match/ffa'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
-import { DropshipView, supplyCapsuleModel } from './dropship-view'
+import { DropshipView, crateModel, supplyCapsuleModel } from './dropship-view'
 import { cutoutMaterial, symbolShapes, weaponShapes } from './silhouettes'
 import { SmokeWake } from './rocket-wake-view'
 import { palette, type Quality } from './environment/palette'
@@ -140,17 +141,32 @@ function pickupTag(name: string, color: number, symbol: string) {
   ctx.roundRect(16, 17, 360, 66, 10)
   ctx.fill()
   ctx.fillStyle = '#fff4dc'
-  ctx.strokeStyle = '#231d3d'
-  ctx.lineWidth = 6
+  ctx.strokeStyle = '#08080c'
+  ctx.lineWidth = 7
   ctx.beginPath()
   ctx.roundRect(8, 9, 360, 66, 10)
   ctx.fill()
   ctx.stroke()
   ctx.fillStyle = '#231d3d'
   ctx.font = '600 41px system-ui, sans-serif'
-  ctx.textAlign = 'center'
+  ctx.textAlign = 'left'
   ctx.textBaseline = 'middle'
-  ctx.fillText((symbol ? symbol + '  ' : '') + name, 188, 43, 330)
+  const label = (symbol ? symbol + '  ' : '') + name
+  const labelX = 188 - ctx.measureText(label).width / 2
+  if (symbol) {
+    const symbolWidth = ctx.measureText(symbol).width
+    ctx.lineJoin = 'round'
+    ctx.lineWidth = 8
+    ctx.strokeStyle = '#08080c'
+    ctx.strokeText(symbol, labelX, 43)
+    ctx.fillStyle = '#' + color.toString(16).padStart(6, '0')
+    ctx.fillText(symbol, labelX, 43)
+    ctx.fillStyle = '#231d3d'
+    ctx.fillText('  ' + name, labelX + symbolWidth, 43, 330)
+  } else {
+    ctx.textAlign = 'center'
+    ctx.fillText(label, 188, 43, 330)
+  }
   const map = new CanvasTexture(canvas)
   map.colorSpace = SRGBColorSpace
   const item = { jewel: new MeshBasicMaterial({ color }), label: new SpriteMaterial({ map, depthWrite: false }) }
@@ -158,8 +174,25 @@ function pickupTag(name: string, color: number, symbol: string) {
   return item
 }
 
+/** Badge size in world units, and the share of the view's height a nearby badge never shrinks below (about 38 px at 1080p). */
+const badgeSize = 1.5
+const badgeScreenFloor = 0.035
+/** The screen-size floor holds through the flyby decision range and fades out beyond it. */
+const badgeBoostRange = { full: 110, gone: 190 }
+
+const badgeMaterials = new Map<string, SpriteMaterial>()
+function badgeMaterial(patch: Patch, down: boolean) {
+  const key = patch + (down ? '-' : '+')
+  let material = badgeMaterials.get(key)
+  if (!material) badgeMaterials.set(key, material = new SpriteMaterial({ map: patchBadgeTexture(patch, down), alphaTest: 0.5 }))
+  return material
+}
 export class FlightView {
-  private readonly loot = new Map<number, { root: Group; model: Group }>()
+  private readonly loot = new Map<number, { root: Group; model: Group; badge?: Sprite }>()
+  /** The camera's world position, for keeping patch badges a readable size on screen. */
+  readonly eye = new Vector3()
+  /** Height of the view at one unit's distance: 2 tan(fov / 2). */
+  viewHeight = 1.25
   private readonly capsules = new Map<string, { root: Group; shell: Group; marker: Group; health: Mesh }>()
   private readonly ships = new Map<string, DropshipView>()
   private readonly projectiles: { root: Group; body: Mesh; ink: Mesh; exhaust: Mesh; streaks: Mesh[] }[] = []
@@ -227,6 +260,20 @@ export class FlightView {
     for (const pickup of pickups) {
       let item = this.loot.get(pickup.id)
       if (!item) {
+        if (pickup.kind === 'patch') {
+          // A patch is its badge: upright, facing the camera, standing over its ground mark.
+          const down = Boolean(pickup.down)
+          const root = new Group()
+          const mark = new Mesh(ring, patchMaterial(pickup)!)
+          mark.scale.setScalar(1.5)
+          const badge = new Sprite(badgeMaterial(pickup.patch, down))
+          root.add(mark, badge)
+          item = { root, model: new Group(), badge }
+          this.loot.set(pickup.id, item)
+          this.scene.add(root)
+        }
+      }
+      if (!item) {
         const root = new Group()
         const labelMaterial = lootTag(pickup)
         const material = labelMaterial?.jewel ?? patchMaterial(pickup) ?? colors[pickup.kind]
@@ -252,6 +299,14 @@ export class FlightView {
       }
       item.root.position.copy(pickup.position)
       item.root.position.y -= 0.088
+      if (item.badge) {
+        const range = this.eye.distanceTo(item.root.position)
+        const boost = 1 - MathUtils.smoothstep(range, badgeBoostRange.full, badgeBoostRange.gone)
+        const scale = Math.max(badgeSize, range * this.viewHeight * badgeScreenFloor * boost)
+        item.badge.scale.setScalar(scale)
+        item.badge.position.y = 0.25 + scale / 2
+        continue
+      }
       item.model.position.y = 0.48 + Math.sin(now * 0.003 + pickup.id) * 0.065
       // Sway instead of spinning, so a flat cutout is never edge-on.
       item.model.rotation.y = Math.sin(now * 0.0016 + pickup.id) * 0.9
@@ -266,19 +321,25 @@ export class FlightView {
       if (!item) {
         const root = new Group()
         const modelPivot = new Group()
-        modelPivot.add(supplyCapsuleModel())
+        modelPivot.add(supply.crate ? crateModel(supply.crate) : supplyCapsuleModel())
         const marker = new Group()
         const track = new Mesh(healthRail, rangeMaterial)
         const health = new Mesh(healthRail, capsuleMaterial)
         health.position.z = 0.01
-        marker.position.y = 1.52
+        marker.position.y = supply.crate === 'big' ? 3.7 : 1.52
         marker.add(track, health)
+        // A small crate bursts in one hit or one pass, so it needs no health bar or landing pad.
+        marker.visible = supply.crate !== 'small'
         root.position.copy(supply.position)
         root.position.y -= supply.height
         modelPivot.position.y = supply.height
-        const pad = new Mesh(ring, capsuleMaterial)
-        pad.scale.setScalar(1.6)
-        root.add(pad, modelPivot)
+        if (supply.crate) modelPivot.rotation.y = (supply.position.x * 7.3 + supply.position.z * 3.1) % (Math.PI * 2)
+        else {
+          const pad = new Mesh(ring, capsuleMaterial)
+          pad.scale.setScalar(1.6)
+          root.add(pad)
+        }
+        root.add(modelPivot)
         modelPivot.add(marker)
         this.scene.add(root)
         item = { root, shell: modelPivot, marker, health }

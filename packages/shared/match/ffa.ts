@@ -35,8 +35,12 @@ export type LootContents =
   | { kind: 'health' | 'armor' | 'ammo'; amount: number }
 export type Loot = { id: number; position: Vec3 } & LootContents
 
+export type CrateSize = 'small' | 'big'
+
 export interface SupplyState {
   id: string
+  /** A map crate (`field-loot.ts`), not a dropped capsule. */
+  crate?: CrateSize
   position: Vec3
   height: number
   health: number

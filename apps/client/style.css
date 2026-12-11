@@ -288,10 +288,13 @@ kbd {
 #equipment-stack li.empty { color: var(--hud-warning); }
 #equipment-stack li.away { opacity: .35; }
 #equipment-stack li[hidden] { display: none; }
+#rig-name::first-letter { color: var(--ability-color); -webkit-text-stroke: 1.25px #050507; }
 #equipment-stack kbd { padding: 0; background: none; border: 0; box-shadow: none; color: inherit; opacity: .7; font-size: .7rem; }
 #drone-card { --card-accent: var(--ability-color, var(--paper)); }
 #drone-card strong { color: var(--card-accent); }
 #patch-card #patch-list { display: flex; gap: .55rem; }
+#patch-card #patch-list span { display: inline-flex; align-items: center; gap: .25rem; }
+.patch-badge { width: 1.6em; height: 1.6em; }
 #barrage-card { opacity: 1; align-items: center; }
 #barrage-card strong { color: #ff5a44; }
 #barrage-card .titan-pips i { border-color: #ff5a44; }

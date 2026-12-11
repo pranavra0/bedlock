@@ -1,4 +1,5 @@
 import { droneTuning } from '../../packages/content/drone/gunbot'
+import { patchBadgeUrl } from './patch-badges'
 import { droneOf } from '../../packages/shared/combat/drone'
 import { ffaRules } from '../../packages/content/match/ffa'
 import { isDead, seconds } from '../../packages/shared/combat/rules'
@@ -157,7 +158,11 @@ export class Hud {
       const entry = document.createElement('span')
       // Down-patches show red, below zero.
       entry.style.color = count < 0 ? '#ff5a5a' : '#' + color.toString(16).padStart(6, '0')
-      entry.textContent = name + ' ' + (count < 0 ? '−' + -count : count + '/' + cap) + (count >= cap ? ' max' : '')
+      const badge = document.createElement('img')
+      badge.className = 'patch-badge'
+      badge.src = patchBadgeUrl(id, count < 0)
+      badge.alt = ''
+      entry.append(badge, name + ' ' + (count < 0 ? '−' + -count : count + '/' + cap) + (count >= cap ? ' max' : ''))
       entry.title = patchSummary(id)
       return entry
     }))

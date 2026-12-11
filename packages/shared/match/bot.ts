@@ -439,9 +439,11 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
   for (const supply of supplies) {
     const point = minus(supply.position, vec(0, supply.height))
     const dist = range(at, point)
-    if (dist > 75) continue
-    goals.push({ point, score: (patchRoom ? 46 : 28) - dist * 0.48,
-      intent: 'Contest capsule', id: supply.id, supply })
+    // A small crate is a detour worth taking nearby; a capsule or a big crate is worth crossing the map for.
+    const small = supply.crate === 'small'
+    if (dist > (small ? 40 : 75)) continue
+    goals.push({ point, score: small ? (patchRoom ? 34 : 12) - dist * 0.7 : (patchRoom ? 46 : 28) - dist * 0.48,
+      intent: supply.crate ? 'Smash crate' : 'Contest capsule', id: supply.id, supply })
   }
   if (sense.prism) {
     const { position } = sense.prism

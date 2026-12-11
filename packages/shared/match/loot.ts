@@ -18,6 +18,7 @@ import { patchCap, patchIds, patchSpill, spillable, type Patch } from '../../con
 import { addPatches } from '../combat/patches'
 import { type LootContents, supplyFlight } from './ffa'
 import { groundPosition, canPlace, cut, distanceToTerrain, hasClearPath, sweepStage } from '../physics/stage'
+import { burstCrate } from './field-loot'
 
 const capsuleShape = new RAPIER.Ball(0.66)
 
@@ -42,7 +43,7 @@ function drawCarried(match: Match, arena: Operator): Patch | undefined {
 const spillPoint = (arena: Operator) => plus(arena.movement.position, vec(0, 0.9))
 
 /** A popped patch: up and out in a random direction. */
-function pop(match: Match, strength = 1) {
+export function pop(match: Match, strength = 1) {
   const angle = match.random() * Math.PI * 2
   const speed = patchSpill.pop.speed * (0.6 + 0.4 * match.random()) * strength
   return vec(Math.cos(angle) * speed, patchSpill.pop.lift * (0.8 + 0.4 * match.random()), Math.sin(angle) * speed)
@@ -230,15 +231,16 @@ export function died(match: Match, id: string, damage: Damage) {
   for (const patch of patchIds) if (victim.patches[patch] < 0) addPatches(victim, patch, -victim.patches[patch])
 }
 
-function spawnPickup(match: Match, position: Vec3, contents: LootContents, heldFrom?: string, velocity?: Vec3) {
+/** Loose loot lies around for `lootLifetime` (`rigLifetime` for a rig) unless `until` says otherwise. */
+export function spawnPickup(match: Match, position: Vec3, contents: LootContents, heldFrom?: string, velocity?: Vec3, until?: number) {
   const id = ++match.nextId
   const entity = match.entities.create('pickup-' + id)
   const pickup = match.entities.set(entity, pickupComponent, { id, position, ...contents,
     ...(heldFrom && { heldFrom, heldUntil: match.tick + ticks(match.rules.dropLockout) }), ...(velocity && { velocity }) })
   match.entities.set(entity, transform, pickup)
-  match.entities.set(entity, lifetime, { until: match.tick + ticks(contents.kind === 'rig' ? match.rules.rigLifetime : match.rules.lootLifetime) })
+  match.entities.set(entity, lifetime, { until: until ?? match.tick + ticks(contents.kind === 'rig' ? match.rules.rigLifetime : match.rules.lootLifetime) })
   if (contents.kind === 'patch') batPatch(match, entity, pickup)
-  return entity
+  return id
 }
 
 /**
@@ -263,19 +265,18 @@ function batPatch(match: Match, entity: string, pickup: FieldLoot) {
 const freshAbility = (ability: Ability): LootContents => ({ kind: 'ability', ability, charges: fullCharges(ability) })
 
 /**
- * Abilities also stand at points of interest: when the round starts, `startingAbilities` different abilities wait at
- * authored ability sites or, by default, the supply sites between the rigs.
+ * On a map without a loot layout, `startingAbilities` different abilities wait at the supply sites between the rigs
+ * when the round starts. A layout places its own (`field-loot.ts`).
  */
 export function placeStartingAbilities(match: Match) {
   const arena = operators(match)[0]
-  const sites = match.map.abilitySites ?? match.map.supplies
+  const sites = match.map.supplies
   const count = Math.min(match.rules.startingAbilities, abilityIds.length)
-  if (!arena || !sites.length || count <= 0) return
+  if (match.map.loot || !arena || !sites.length || count <= 0) return
   const pool = [...abilityIds]
-  const offset = match.map.abilitySites ? Math.floor(match.random() * sites.length) : 0
   for (let index = 0; index < count; index++) {
     const ability = pool.splice(Math.floor(match.random() * pool.length), 1)[0]
-    const site = sites[(offset + Math.floor((index + 0.5) * sites.length / count)) % sites.length]
+    const site = sites[Math.floor((index + 0.5) * sites.length / count) % sites.length]
     const position = groundPosition(arena.world.terrain, site, 1)
     if (position) spawnPickup(match, plus(position, vec(1.6, 0, 1.6)), freshAbility(ability))
   }
@@ -285,8 +286,7 @@ export function placeFieldPatches(match: Match, sites: readonly Vec3[], until: n
   for (const site of sites) {
     const position = groundPosition(match.terrain, site, 3)
     if (!position) continue
-    const id = spawnPickup(match, position, { kind: 'patch', patch: pick(match, patchIds) })
-    match.entities.set(id, lifetime, { until })
+    spawnPickup(match, position, { kind: 'patch', patch: pick(match, patchIds) }, undefined, undefined, until)
   }
 }
 
@@ -294,7 +294,7 @@ export function placeFieldPatches(match: Match, sites: readonly Vec3[], until: n
 export function placeStartingRigs(match: Match) {
   const arena = operators(match)[0]
   const { supplies } = match.map
-  if (!match.rules.startingRigs || !arena || !supplies.length) return
+  if (match.map.loot || !match.rules.startingRigs || !arena || !supplies.length) return
   rigIds.forEach((rig, index) => {
     const site = supplies[Math.floor(index * supplies.length / rigIds.length)]
     const position = groundPosition(arena.world.terrain, site, 1)
@@ -333,7 +333,8 @@ function drawEquipment(match: Match): LootContents {
 
 function takePickup(match: Match, pickup: FieldLoot, collector: string) {
   match.entities.destroy('pickup-' + pickup.id)
-  const { id: _id, heldFrom: _from, heldUntil: _until, velocity: _velocity, battedBy: _batter, batUntil: _batUntil, ...contents } = pickup
+  const { id: _id, heldFrom: _from, heldUntil: _until, velocity: _velocity, battedBy: _batter, batUntil: _batUntil,
+    looseUntil: _loose, ...contents } = pickup
   match.notices.push({ owner: collector, event: { type: 'pickup', ...contents } })
 }
 
@@ -352,6 +353,7 @@ export function collectLoot(match: Match) {
         pickup.heldFrom = pickup.heldUntil = undefined
       }
     }
+    if (pickup.looseUntil !== undefined && match.tick < pickup.looseUntil) continue
     for (let index = 0; index < players.length; index++) {
       const arena = players[(match.tick + index) % players.length]
       if (arena.role !== 'pilot' || isDead(arena.vitals) || pickup.heldFrom === arena.id
@@ -417,8 +419,8 @@ function grant(match: Match, arena: Operator, pickup: FieldLoot) {
 }
 
 export function supplyStates(match: Match) {
-  return match.entities.values(supplyComponent).map(({ id, position, vitals, ground }) => ({
-    id, position, height: position.y - ground.y,
+  return match.entities.values(supplyComponent).map(({ id, position, vitals, ground, crate }) => ({
+    id, ...(crate && { crate }), position, height: position.y - ground.y,
     health: vitals.value, maxHealth: vitals.max,
   }))
 }
@@ -434,7 +436,8 @@ export function advanceSupplies(match: Match, tick: number) {
   const interval = Math.max(1, ticks(match.rules.supplyInterval))
   const lead = Math.min(ticks(supplyFlight.approach), Math.floor(interval / 2))
   const releaseAt = Math.max(match.supplyAt, tick + lead)
-  if (tick >= match.supplyAt - lead && releaseAt < match.endAt && match.entities.values(supplyComponent).length < match.rules.supplyLimit) {
+  const capsules = match.entities.values(supplyComponent).filter(supply => !supply.crate).length
+  if (tick >= match.supplyAt - lead && releaseAt < match.endAt && capsules < match.rules.supplyLimit) {
     match.supplyAt = releaseAt + interval
     dispatchSupply(match, releaseAt, tick)
   }
@@ -512,6 +515,7 @@ export function breakSupply(match: Match, id: string, attacker: string) {
   const player = getOperator(match, attacker)
   if (!supply) return
   match.entities.destroy(id)
+  if (supply.crate) return burstCrate(match, supply)
   if (!player) return
   const { ground, position } = supply
   match.notices.push({ event: { type: 'supplyBreak', position } })
