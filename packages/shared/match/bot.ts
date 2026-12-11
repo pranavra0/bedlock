@@ -21,23 +21,11 @@ import type { BotDifficulty, BotMeleeStyle, BotReport, Loot, SupplyState } from 
 import { dot, flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { TICK } from '../movement/tuning'
 import { seededRandom } from './random'
-import { findRoute, holedRoutes, type RouteStep } from './navigation'
+import { clearWalk, findRoute, holedRoutes, type RouteStep } from './navigation'
 import { barrage } from '../combat/orbital'
 import { orbitalBarrage } from '../../content/match/prism'
 
-/**
- * Difficulty changes how well a bot tracks, how fast it reads and how often it commits, never what it knows.
- * `track` is the fastest aim turn in rad/s; `drift` is a slow wandering aim error; `lead` is how much of a target's
- * motion it leads. Parries are decided `parryDelay` ticks (a range) after the bot sees a heavy or lunge cue.
- */
-const profiles = {
-  Easy: { error: 0.05, drift: 0.04, track: 2.4, lead: 0.4, reaction: 27, burst: 21, dodge: 0.25, fuel: 24,
-    parry: 0.3, parryDelay: [14, 30], aggression: 0.6 },
-  Normal: { error: 0.022, drift: 0.022, track: 4.5, lead: 0.7, reaction: 15, burst: 32, dodge: 0.45, fuel: 13,
-    parry: 0.5, parryDelay: [10, 22], aggression: 1 },
-  Hard: { error: 0.009, drift: 0.011, track: 8, lead: 0.92, reaction: 10, burst: 48, dodge: 0.65, fuel: 8,
-    parry: 0.68, parryDelay: [7, 17], aggression: 1.3 },
-}
+import { botProfiles as profiles } from '../../content/match/bots'
 
 /** Fighting tendencies. `ideal` is the preferred range, `melee` scales how often the bot reaches for the blade. */
 const styles = {
@@ -163,6 +151,9 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   }
   if (!map.contains(plus(at, scale(wish, 4)))) wish = unit(scale(flat(at), -1))
   const pathBoost = step?.move === 'launch' || (step?.move === 'ramp' && step.position.y > at.y + 0.4)
+  // A clear sightline across Paradiso's ravines is not a walkable fighting lane.
+  if (canFight && m.grounded && !pathBoost && length(wish)
+    && !clearWalk(arena, at, plus(at, scale(wish, 2)))) wish = vec()
   const capsule = bot.supply && supplies.find(supply => supply.id === bot.supply!.id)
   const capsuleCenter = capsule && plus(capsule.position, vec(0, 0.66))
   const shootSupply = capsuleCenter && range(at, capsuleCenter) < 33 && hasClearPath(arena.world.terrain, origin, capsuleCenter)
@@ -192,8 +183,8 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
       bot.strikeReadyAt = tick + 75 + Math.floor(bot.random() * 60)
     }
   } else bot.strikeAim = undefined
-  const fire = Boolean((shootSupply || reactionReady || shootPrism)
-    && (tick + bot.seat * 13) % (bot.skill.burst + 13) < bot.skill.burst)
+  const attackWindow = (tick + bot.seat * 13) % (bot.skill.burst + bot.skill.pause) < bot.skill.burst
+  const fire = Boolean((shootSupply || reactionReady || shootPrism) && attackWindow)
   if (recovering(arena)) {
     const landing = safeLanding(arena, wish)
     if (landing) wish = landing
@@ -205,7 +196,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   const closing = canFight && bot.intent === 'Pursue' && ideal < 6 && distance > 9 && distance < style.pursue
   const prismAbove = Boolean(chasePrism && prism && prism.position.y - at.y > 1.5)
   let boosting = m.rocket.fuel > bot.skill.fuel && (pathBoost || highPursuit || closing || prismAbove || tick < bot.boostUntil)
-  const deploy = chooseDeploy(bot, arena, tick, reactionReady && enemy || undefined)
+  const deploy = chooseDeploy(bot, arena, tick, reactionReady && attackWindow && enemy || undefined)
   const prismAim = shootPrism && prism ? plus(prism.position, scale(prism.velocity,
     prismRange / currentWeapon(arena).flight.speed * bot.skill.lead)) : undefined
   const aimAt = deploy?.point ?? strikeAim ?? (shootSupply ? capsuleCenter : prismAim && (!enemy || distance > 14) ? prismAim
@@ -234,9 +225,9 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   const evade = threat === 'evade'
   if (evade && enemy) wish = unit(vec(-(enemy.movement.position.z - at.z) * bot.side, 0, (enemy.movement.position.x - at.x) * bot.side))
   const meleeOn = bot.meleeStyle !== 'off'
-  const ready = meleeOn && reactionReady && !chargingMelee(arena) && !parry && enemy && !recovering(arena)
+  const ready = meleeOn && fire && reactionReady && !chargingMelee(arena) && !parry && enemy && !recovering(arena)
   // Openings a player can see: a staggered attacker with its jets out, an open pilot, a knocked-down pilot.
-  const opening = Boolean(enemy && (staggered(enemy) || exposed(enemy) || knockedDown(enemy)
+  const opening = Boolean(bot.skill.punish && enemy && (staggered(enemy) || exposed(enemy) || knockedDown(enemy)
     || tick < enemy.defense.attackLockUntil))
   const reflex = airReflex(bot, arena, tick)
   if (reflex?.dash && enemy) {
@@ -427,7 +418,7 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
   ]
   if (contact) {
     const retreat = contact.visible && arena.vitals.value < arena.vitals.max * 0.22
-    goals.push({ point: contact.point, score: retreat ? 60 : (contact.visible ? 50 : 31) - range(at, contact.point) * 0.65,
+    goals.push({ point: contact.point, score: retreat ? 60 : (contact.visible ? 50 : 31) * bot.skill.pursue - range(at, contact.point) * 0.65,
       intent: retreat ? 'Disengage' : 'Pursue', id: contact.id })
   }
   for (const loot of pickups) {
