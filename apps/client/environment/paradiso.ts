@@ -1,11 +1,13 @@
-import { BufferGeometry, Float32BufferAttribute } from 'three'
+import { BufferGeometry, Float32BufferAttribute, Matrix4, Quaternion, Euler, Vector3 } from 'three'
+import { paradisoDocument } from '../../../packages/content/maps/edited-paradiso'
+import { collisionSolid, decodeSolid, documentSolids, documentTraversal, type WorldDocument, type WorldObject } from '../../../packages/content/maps/world-document'
 import { distanceToPath } from '../../../packages/content/maps/landforms'
-import { islandRim, paradiso, paradisoUnderside, ravine, rounded, type ParadisoBuild } from '../../../packages/content/maps/paradiso/island'
+import { paradisoUnderside, rounded, type ParadisoBuild } from '../../../packages/content/maps/paradiso/island'
 import { regions, type PlanPoint, type RegionId } from '../../../packages/content/maps/paradiso/plan'
 import { railPath } from '../../../packages/content/traversal/network'
-import { vec, type Vec3 } from '../../../packages/shared/movement/math'
+import { type Vec3 } from '../../../packages/shared/movement/math'
 import { heightfieldMesh, sampleHeightfield } from '../../../packages/shared/physics/heightfield'
-import type { StageBox, StageHeightfield, StageSolid, StageSweep } from '../../../packages/shared/physics/stage'
+import type { StageBox, StageHeightfield, StageSolid } from '../../../packages/shared/physics/stage'
 import { addStageSolid } from './architecture'
 import type { EnvironmentKit } from './kit'
 import type { Finish } from './materials'
@@ -23,50 +25,72 @@ import { addTraversal, addTraversalStreams } from './traversal-view'
  */
 export function paradisoStage(dressed: boolean): StageBuild {
   return (kit, tier) => {
-    const build = paradiso()
-    const { map, regionOf, water, cascade, groundCover } = build
-    for (const solid of map.solids) {
-      if ('heights' in solid) addGround(kit, solid, dressed, build)
-      else if (dressed && build.dressed.has(solid)) continue
-      else if (dressed && groundCover.has(solid)) addCover(kit, solid)
-      else {
-        addStageSolid(kit, solid, dressed ? 'plain' : 'graybox', dressed ? paint(solid, regionOf.get(solid)) : undefined,
-          build.smooth.has(solid))
-      }
-    }
-    addTraversal(kit, map.traversal!)
-    const moving = dressed ? addScenery(kit, build.dressing) : []
-    const roads = dressed ? roadRibbons(build) : []
-    for (const road of roads) addStageSolid(kit, road, 'standard')
-    if (dressed) {
-      addPolygon(kit, 'water', Array.from({ length: 24 }, (_, index) => {
-        const angle = index / 24 * Math.PI * 2
-        return { x: water.lake.x + Math.cos(angle) * (water.lake.radius - 4), z: water.lake.z + Math.sin(angle) * (water.lake.radius - 4) }
-      }), water.lake.water)
-      addStrip(kit, 'water', water.flume, 5, 0.5)
-      // The Canal: a shallow stream down the middle of the town's flood channel.
-      const canal = ravine.filter(({ z }) => z >= -45 && z <= 52).map(({ x, z }) => vec(x, 0, z))
-      addStrip(kit, 'water', railPath(canal, { spacing: 3 }).map(({ x, z }) => ({ x, y: canalFloor(build, x, z), z })), 8, 0.35)
-      const height = cascade.top - cascade.bottom
-      kit.frame(cascade.x, cascade.bottom + height / 2, cascade.z).part('cascade', [0, 0, 0], [cascade.width, height, 1.6])
-    }
+    const document = paradisoDocument
+    const moving = document.objects.flatMap(object => drawWorldObject(kit, object, document, dressed))
+    const traversal = documentTraversal(document)
+    addTraversal(kit, traversal)
+    if (dressed) drawLandscapeWater(kit, document)
     return (root, materials) => {
-      addTraversalStreams(root, materials, map.traversal!)
+      addTraversalStreams(root, materials, traversal)
       if (!dressed) return
       addSceneryMotion(root, materials, moving)
       materials.setCloudShade(0.28)
-      const blockers = map.solids.filter(solid => !groundCover.has(solid) && !('heights' in solid))
-      addMeadow(root, materials, build.surface, [...blockers, ...roads], tier, (x, z, y, up) => {
-        if (y < paradisoUnderside + 5) return false
-        const [desert, paved] = zones(x, z)
-        return desert < .3 && !(paved > .5 && up > .9)
-      })
+      addMeadow(root, materials, decodeSolid(document.landscape.surface) as StageHeightfield,
+        [...documentSolids({ ...document,objects:document.objects.filter(o => !o.visual || !('solid' in o.visual) || o.visual.style !== 'cover') }).filter(s => !('heights' in s)),
+          ...document.objects.flatMap(o => o.visual && 'solid' in o.visual && o.visual.style === 'standard' && 'path' in o.visual.solid ? [decodeSolid(o.visual.solid)] : [])], tier, (x, z, y, up) => {
+          if (y < paradisoUnderside + 5) return false
+          const [desert, paved] = zones(x, z)
+          return desert < .3 && !(paved > .5 && up > .9)
+        })
     }
   }
 }
 
+/** Same authored materials in the game and editor. The editor gives each call its own selectable group. */
+export function drawWorldObject(kit: EnvironmentKit, object: WorldObject, document: WorldDocument, dressed = true) {
+  if (!dressed) {
+    for (const c of object.collisions) addStageSolid(kit, collisionSolid(object, c), 'graybox')
+    return []
+  }
+  const visual = object.visual
+  if (!visual) return []
+  if ('model' in visual) {
+    const t = object.transform
+    const matrix = new Matrix4().compose(new Vector3(t.position.x,t.position.y,t.position.z),
+      new Quaternion().setFromEuler(new Euler(t.rotation.x,t.rotation.y,t.rotation.z)), new Vector3(t.scale.x,t.scale.y,t.scale.z))
+      .multiply(new Matrix4().makeTranslation(-object.pivot.x,-object.pivot.y,-object.pivot.z))
+    return addScenery(kit, [visual.model], matrix)
+  }
+  const t = object.transform
+  const matrix = new Matrix4().compose(new Vector3(t.position.x,t.position.y,t.position.z),
+    new Quaternion().setFromEuler(new Euler(t.rotation.x,t.rotation.y,t.rotation.z)),new Vector3(t.scale.x,t.scale.y,t.scale.z))
+    .multiply(new Matrix4().makeTranslation(-object.pivot.x,-object.pivot.y,-object.pivot.z))
+  const solid = decodeSolid(visual.solid)
+  kit.withTransform(matrix, () => {
+    if (visual.style === 'ground' && 'heights' in solid) addGround(kit, solid, true, document.landscape)
+    else if (visual.style === 'cover') addCover(kit, solid)
+    else addStageSolid(kit, solid, visual.style === 'standard' ? 'standard' : 'plain',
+      visual.style === 'standard' ? undefined : paint(solid, object.region as RegionId), visual.smooth)
+  })
+  return []
+}
+
+export function drawLandscapeWater(kit: EnvironmentKit, document: WorldDocument) {
+  const { water, cascade } = document.landscape
+  addPolygon(kit, 'water', Array.from({ length: 24 }, (_, i) => {
+    const a = i / 24 * Math.PI * 2
+    return { x:water.lake.x + Math.cos(a)*(water.lake.radius-4), z:water.lake.z + Math.sin(a)*(water.lake.radius-4) }
+  }), water.lake.water)
+  addStrip(kit, 'water', water.flume, 5, .5)
+  const build = { surface:decodeSolid(document.landscape.surface) as StageHeightfield }
+  const canal = document.landscape.canal
+  addStrip(kit, 'water', railPath(canal,{spacing:3}).map(({x,z}) => ({x,y:canalFloor(build,x,z),z})),8,.35)
+  const height = cascade.top - cascade.bottom
+  kit.frame(cascade.x,cascade.bottom + height/2,cascade.z).part('cascade',[0,0,0],[cascade.width,height,1.6])
+}
+
 /** The channel floor under the Canal: the lowest ground across its middle. */
-function canalFloor({ surface }: ParadisoBuild, x: number, z: number) {
+function canalFloor({ surface }: Pick<ParadisoBuild, 'surface'>, x: number, z: number) {
   let low = Infinity
   for (const dx of [-4, -2, 0, 2, 4]) low = Math.min(low, sampleHeightfield(surface, x + dx, z) ?? Infinity)
   return low
@@ -74,7 +98,7 @@ function canalFloor({ surface }: ParadisoBuild, x: number, z: number) {
 
 /** Structural steel and oxide keep their own finishes; everything else takes its region's colors. */
 function paint(solid: StageSolid, region: RegionId | undefined): Finish | undefined {
-  if (!region || solid.tone === 'steel' || solid.tone === 'oxide') return undefined
+  if (!region || !regions.some(r => r.id === region) || solid.tone === 'steel' || solid.tone === 'oxide') return undefined
   if (region === 'underground') return solid.tone === 'floor' || solid.tone === 'deck' || solid.tone === 'ramp' ? 'caveFloor' : 'caveStone'
   if (region === 'sunburst' && (solid.tone === 'deck' || solid.tone === 'floor')) return 'townDeck'
   if (region === 'sunburst' && solid.tone === 'ramp') return 'townRamp'
@@ -138,14 +162,14 @@ const tintsOf = (vertices: readonly Vec3[]) => vertices.map(({ x, z }) => zones(
  * The heightfield inside the rim. Its stepped edge is covered by the rim band, the ground rolled smoothly over the lip
  * down to the cliff skirt.
  */
-function addGround(kit: EnvironmentKit, field: StageHeightfield, dressed: boolean, { rimBand }: ParadisoBuild) {
+function addGround(kit: EnvironmentKit, field: StageHeightfield, dressed: boolean, { rimBand, outline }: Pick<WorldDocument['landscape'], 'rimBand' | 'outline'>) {
   const mesh = heightfieldMesh(field)
   const { faces } = mesh
   // An open cavern's chasm drops out through the underside: its walls stop there, and the bottomless middle isn't drawn.
   const floor = paradisoUnderside + 2
   const vertices = mesh.vertices.map(vertex => vertex.y < floor ? { ...vertex, y: floor } : vertex)
   const sunk = mesh.vertices.map(({ y }) => y < floor)
-  const within = vertices.map(({ x, z }) => inside(islandRim, x, z))
+  const within = vertices.map(({ x, z }) => inside(outline, x, z))
   const kept: number[] = []
   for (let i = 0; i < faces.length; i += 3) {
     const [a, b, c] = [faces[i], faces[i + 1], faces[i + 2]]
@@ -190,15 +214,6 @@ function boxHull({ center, size }: StageBox) {
   // Corner index: x * 4 + y * 2 + z, each 0 or 1.
   const quads = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]
   return { vertices, faces: quads.flatMap(([a, b, c, d]) => [a, b, c, a, c, d]) }
-}
-
-/** The graded roads as paved ribbons a little above the ground, banked with it, with Dunes' curbs and markings. */
-function roadRibbons({ roads }: ParadisoBuild): StageSweep[] {
-  return roads.map(({ half, samples }) => ({
-    path: samples.map(({ x, y, z }) => ({ x, y: y + 0.08, z })),
-    bank: samples.map(({ bank }) => -bank),
-    width: half * 2, profile: 'road', curl: 0.04, thickness: 0.5, openEnd: 'both', tone: 'deck',
-  }))
 }
 
 /** Triangles facing up: each is wound so its normal points to +y. */

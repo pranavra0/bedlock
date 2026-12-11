@@ -19,6 +19,8 @@ export interface StageBox {
 }
 
 export interface StageHull {
+  /** Authored concave surface; ordinary hulls keep convex collision. */
+  mesh?: true
   vertices: readonly Vec3[]
   faces: readonly number[]
   tone: StageTone
@@ -112,7 +114,9 @@ export function addStageCollider(world: RAPIER.World, solid: StageSolid) {
     collider = meshCollider(sweepMesh(solid))
   } else if ('vertices' in solid) {
     const points = new Float32Array(solid.vertices.flatMap(({ x, y, z }) => [x, y, z]))
-    collider = RAPIER.ColliderDesc.convexHull(points)
+    collider = solid.mesh
+      ? RAPIER.ColliderDesc.trimesh(points, new Uint32Array(solid.faces), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+      : RAPIER.ColliderDesc.convexHull(points)
     if (!collider) throw new Error('Invalid convex terrain panel')
   } else {
     const { center, size, rotation } = solid

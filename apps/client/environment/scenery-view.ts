@@ -20,7 +20,7 @@ const motions: Record<string, Record<string, Motion>> = {
 }
 
 /** The transform that stands a model at its dressing, fitted to the dressing's size. */
-function placement(model: SceneryModel, { at, yaw, size }: Dressing) {
+export function placement(model: SceneryModel, { at, yaw, size }: Dressing) {
   const extent = model.bounds.getSize(new Vector3())
   const given = (['x', 'y', 'z'] as const).filter(axis => size[axis] !== undefined)
   const scales = given.map(axis => size[axis]! / (extent[axis] || 1))
@@ -37,12 +37,12 @@ function placement(model: SceneryModel, { at, yaw, size }: Dressing) {
 const finishOf = (dressing: Dressing): Finish => dressing.glow ? 'toyGlow' : 'toy'
 
 /** Bakes every dressing's still pieces into the kit. Returns the turning ones, for `addSceneryMotion` after the bake. */
-export function addScenery(kit: EnvironmentKit, dressing: readonly Dressing[]) {
+export function addScenery(kit: EnvironmentKit, dressing: readonly Dressing[], parent?: Matrix4) {
   const moving: { dressing: Dressing; model: SceneryModel; transform: Matrix4 }[] = []
   for (const item of dressing) {
     const model = sceneryModel(item.model)
     if (!model) continue
-    const transform = placement(model, item)
+    const transform = parent ? parent.clone().multiply(placement(model, item)) : placement(model, item)
     const motion = motions[item.model] ?? {}
     const still = [...(model.body ? [model.body] : []), ...[...model.parts].filter(([name]) => !motion[name]).map(([, piece]) => piece)]
     for (const piece of still) {

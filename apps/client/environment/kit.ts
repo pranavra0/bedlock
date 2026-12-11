@@ -41,6 +41,14 @@ function placedTriangles(geometry: BufferGeometry, matrix: Matrix4) {
 }
 
 export class EnvironmentKit {
+  private transform = new Matrix4()
+
+  withTransform(matrix: Matrix4, draw: () => void) {
+    const previous = this.transform
+    this.transform = previous.clone().multiply(matrix)
+    try { draw() } finally { this.transform = previous }
+  }
+
   private readonly arena = new ArchitectureBatch()
   private readonly setting = new ArchitectureBatch()
   private readonly shadow: number[] = []
@@ -53,6 +61,7 @@ export class EnvironmentKit {
   }
 
   add(finish: Finish, matrix: Matrix4, cast: boolean) {
+    matrix = this.transform.clone().multiply(matrix)
     if (finish === 'water') {
       const water = new Mesh(box, this.materials.get(finish))
       water.matrix.copy(matrix)
@@ -67,6 +76,7 @@ export class EnvironmentKit {
   }
 
   mesh(finish: Finish, mesh: Mesh, cast = false) {
+    mesh.applyMatrix4(this.transform)
     mesh.material = this.materials.get(finish)
     if (finish === 'leaf') mesh.renderOrder = 2
     if (cast) mesh.layers.enable(staticShadowLayer)
@@ -78,12 +88,13 @@ export class EnvironmentKit {
     root.traverse(object => {
       if (!(object instanceof Mesh) || Array.isArray(object.material)) return
       const finish = finishes[object.material.name] ?? 'concrete'
-      this.setting.add(finish, placedTriangles(object.geometry, object.matrixWorld))
+      this.setting.add(finish, placedTriangles(object.geometry, this.transform.clone().multiply(object.matrixWorld)))
     })
   }
 
   triangles(finish: Finish, vertices: readonly XYZ[], faces: readonly number[]) {
-    const positions = faces.flatMap(index => vertices[index])
+    const point = new Vector3()
+    const positions = faces.flatMap(index => point.set(...vertices[index]).applyMatrix4(this.transform).toArray())
     if (finish === 'cascade') {
       const sheet = new BufferGeometry()
       sheet.setAttribute('position', new Float32BufferAttribute(positions, 3))
@@ -97,6 +108,8 @@ export class EnvironmentKit {
 
   hull(finish: Finish, { faces, vertices }: Pick<StageHull, 'faces' | 'vertices'>, transform?: Matrix4,
     normals?: BufferAttribute | InterleavedBufferAttribute, tints?: readonly (readonly [number, number, number])[]) {
+    transform = this.transform.clone().multiply(transform ?? new Matrix4())
+    const normalMatrix = new Matrix3().getNormalMatrix(transform)
     const point = new Vector3()
     const positions = faces.flatMap(index => {
       const { x, y, z } = vertices[index]
@@ -104,7 +117,7 @@ export class EnvironmentKit {
     })
     const placedNormals = normals && faces.flatMap(index => {
       point.fromBufferAttribute(normals, index)
-      if (transform) point.transformDirection(transform)
+      point.applyMatrix3(normalMatrix).normalize()
       return point.toArray()
     })
     this.arena.add(finish, positions, placedNormals, tints && faces.flatMap(index => tints[index]))
@@ -117,6 +130,7 @@ export class EnvironmentKit {
    * shadow like the rest of the architecture.
    */
   colored(finish: Finish, positions: ArrayLike<number>, normals: ArrayLike<number>, colors: ArrayLike<number>, transform: Matrix4) {
+    transform = this.transform.clone().multiply(transform)
     const point = new Vector3()
     const normalMatrix = new Matrix3().getNormalMatrix(transform)
     const placed: number[] = new Array(positions.length)
@@ -132,7 +146,9 @@ export class EnvironmentKit {
   }
 
   ink(from: InkPoint, to: InkPoint, weight: number) {
-    this.strokes.push({ from, to, weight })
+    const a = new Vector3(...from).applyMatrix4(this.transform).toArray() as InkPoint
+    const b = new Vector3(...to).applyMatrix4(this.transform).toArray() as InkPoint
+    this.strokes.push({ from:a, to:b, weight })
   }
 
   build({ bakeShadow = true, drawInk = true } = {}) {

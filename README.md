@@ -10,6 +10,10 @@ npm ci
 npm run dev
 ```
 
+## World editor
+
+Open `http://localhost:5173/?editor&map=paradiso` while Vite is running. See [World editor](docs/world-editor.md) for controls, collision and terrain editing, playtesting, and saving maps to Git.
+
 ## Multiplayer
 
 Run `npm run server` alongside Vite. Select **Multiplayer**, share the invite, and have at least two pilots select **Ready**, then select **Enter match**. Vote for a rematch at the results screen.

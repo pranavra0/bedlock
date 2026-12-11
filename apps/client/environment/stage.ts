@@ -30,7 +30,7 @@ function bakeSun(renderer: WebGLRenderer, scene: Scene, materials: EnvironmentMa
 export type StageBuild = (kit: EnvironmentKit, tier: Quality) => ((root: Group, materials: EnvironmentMaterials) => void) | undefined
 
 export function makeStage(canvas: HTMLCanvasElement, build: StageBuild,
-  shadowCenter: readonly [number, number, number], tier = readQuality(window.location.search), shadowSpan: number = style.shadow.span) {
+  shadowCenter: readonly [number, number, number], tier = readQuality(window.location.search), shadowSpan: number = style.shadow.span, shadowResolution?: number) {
   const game = makeGameRenderer(canvas, tier)
   const { renderer } = game
 
@@ -45,8 +45,8 @@ export function makeStage(canvas: HTMLCanvasElement, build: StageBuild,
   const { ink, shadowCaster } = kit.build()
   scene.add(root)
   // Larger arenas get proportionally more texels, so shadow edges stay as crisp as Sluice's.
-  const resolution = Math.round((tier === 'low' ? 1024 : style.shadow.resolution) * Math.max(1, shadowSpan / style.shadow.span))
-  const sunlight = bakeSun(renderer, scene, materials, new Vector3(...shadowCenter), shadowSpan,
+  const resolution = shadowResolution ?? Math.round((tier === 'low' ? 1024 : style.shadow.resolution) * Math.max(1, shadowSpan / style.shadow.span))
+  let sunlight = bakeSun(renderer, scene, materials, new Vector3(...shadowCenter), shadowSpan,
     Math.min(resolution, 4096, renderer.capabilities.maxTextureSize))
   materials.setSunDepth(sunlight.depth, sunlight.matrix)
   if (shadowCaster) {
@@ -66,6 +66,13 @@ export function makeStage(canvas: HTMLCanvasElement, build: StageBuild,
     renderer,
     materials,
     tier,
+    refreshShadows() {
+      sunlight.target.dispose()
+      sunlight.depth.dispose()
+      sunlight = bakeSun(renderer, scene, materials, new Vector3(...shadowCenter), shadowSpan,
+        Math.min(resolution, 4096, renderer.capabilities.maxTextureSize))
+      materials.setSunDepth(sunlight.depth, sunlight.matrix)
+    },
     meteorTint(amount: number) {
       atmosphere.meteorTint(amount)
       materials.lighting.uSunTint.value.copy(sunColor).lerp(meteorSun, amount)

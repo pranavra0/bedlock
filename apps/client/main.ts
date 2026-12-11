@@ -85,6 +85,11 @@ const message = element('pause-message')
 const search = new URL(location.href).searchParams
 
 async function start() {
+  if (search.has('editor')) {
+    const { startWorldEditor } = await import('./world-editor/editor')
+    await startWorldEditor(canvas)
+    return
+  }
   if (search.get('lookdev') === 'character') {
     const { startCharacterLookdev } = await import('./character/lookdev')
     await startCharacterLookdev(canvas, search)

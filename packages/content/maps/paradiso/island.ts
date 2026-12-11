@@ -853,6 +853,7 @@ export interface ParadisoBuild {
   /** Rounded solids, whose curved sides the client shades smooth. */
   smooth: { has(solid: StageSolid): boolean }
   /** Sourced scenery models, placed over the collision that stands for them. */
+  dressingCollisions: ReadonlyMap<Dressing, readonly StageSolid[]>
   dressing: readonly Dressing[]
   /** Solids a model draws in place of: the dressed client skips them, graybox still draws them. */
   dressed: { has(solid: StageSolid): boolean }
@@ -964,9 +965,12 @@ function build(): ParadisoBuild {
   }
   const dressing: Dressing[] = []
   const dressed = new Set<StageSolid>()
+  const dressingCollisions = new Map<Dressing, readonly StageSolid[]>()
   /** A scenery model over `under`: collision whose look the model replaces. */
   const dress = (model: string, at: Vec3, size: Dressing['size'], yaw = 0, ...under: StageSolid[]) => {
-    dressing.push({ model, at, yaw, size })
+    const item = { model, at, yaw, size }
+    dressing.push(item)
+    dressingCollisions.set(item, under)
     for (const solid of under) dressed.add(solid)
   }
 
@@ -1598,7 +1602,7 @@ function build(): ParadisoBuild {
     map, regionOf, roads, onRoad: roadWidth, surface: navigationField, groundCover, rimBand,
     water: { lake, flume: flume.path },
     cascade: { x: -100, z: -52, top: 36, bottom: surfaceAt(-100, -46), width: 7 },
-    smooth: roundedHulls, dressing, dressed,
+    smooth: roundedHulls, dressing, dressed, dressingCollisions,
   }
 }
 

@@ -70,3 +70,6 @@ export async function loadScenery(files: readonly string[]) {
 }
 
 export const sceneryModel = (name: string) => models.get(name)
+
+/** Model names exposed to the world editor's asset library after loading. */
+export const sceneryNames = () => [...models.keys()]
