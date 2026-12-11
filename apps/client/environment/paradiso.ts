@@ -39,7 +39,6 @@ export function paradisoStage(dressed: boolean): StageBuild {
     const roads = dressed ? roadRibbons(build) : []
     for (const road of roads) addStageSolid(kit, road, 'standard')
     if (dressed) {
-      addTunnelMarkers(kit)
       addPolygon(kit, 'water', Array.from({ length: 24 }, (_, index) => {
         const angle = index / 24 * Math.PI * 2
         return { x: water.lake.x + Math.cos(angle) * (water.lake.radius - 4), z: water.lake.z + Math.sin(angle) * (water.lake.radius - 4) }
@@ -200,28 +199,6 @@ function roadRibbons({ roads }: ParadisoBuild): StageSweep[] {
     bank: samples.map(({ bank }) => -bank),
     width: half * 2, profile: 'road', curl: 0.04, thickness: 0.5, openEnd: 'both', tone: 'deck',
   }))
-}
-
-/** Blue follows the northern works. Amber leads around the cistern and toward Sunset. */
-function addTunnelMarkers(kit: EnvironmentKit) {
-  const northern = new Set(['pump-branch', 'north-loop', 'crosscut', 'station-branch', 'north-portal'])
-  const southern = new Set(['grotto-cistern', 'south-loop', 'vault-ramp', 'gorge-door'])
-  const up = new Vector3(0, 1, 0)
-  for (const { id, path, half } of tunnels) {
-    const finish = northern.has(id) ? 'tunnelBlue' : southern.has(id) ? 'tunnelAmber' : undefined
-    if (!finish) continue
-    const line = railPath(path, { spacing: 11 })
-    for (let i = 0; i < line.length; i++) {
-      const { x, y, z } = line[i]
-      const from = line[Math.max(0, i - 1)], to = line[Math.min(i + 1, line.length - 1)]
-      const yaw = Math.atan2(to.x - from.x, to.z - from.z)
-      const frame = kit.frame(x, y, z, new Quaternion().setFromAxisAngle(up, yaw))
-      for (const side of [-1, 1]) {
-        frame.part(finish, [side * (half - 1.5), 0.14, 0], [0.3, 0.22, 2])
-        if (i === 0 || i === line.length - 1) frame.part(finish, [side * (half - 1.5), 1.2, 0], [0.23, 2.4, 0.23])
-      }
-    }
-  }
 }
 
 /** Triangles facing up: each is wound so its normal points to +y. */
