@@ -30,7 +30,7 @@ export interface PilotViewState {
   /** Normal of the wall just pushed off, for a moment after a wall jump, so clients can play the push-off. */
   wallKick?: Vec3
   aim: AimInput
-  meleeWindup?: { from: number; heavy: boolean }
+  meleeWindup?: { from: number; heavy: boolean; fuelCharge?: number }
   /** A sword lunge on its way: its line, and whether it is still igniting in place. */
   lunge?: { direction: Vec3; igniting: boolean }
   boost: Vec3
@@ -131,10 +131,11 @@ export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'a
     direction: slash?.direction ?? (pounce?.flight && unit(minus(pounce.flight.target, arena.movement.position))),
   } : undefined
   const swing = arena.swordControl.swordSwing
+  const { fuelCharge } = arena.swordControl
   const meleeWindup = slash && strike && tick < slash.start
     ? { from: slash.start - ticks(strike.profile.windup), heavy: true }
     : isDead(arena.vitals) || arena.role !== 'pilot' ? undefined
-    : chargingMelee(arena) ? { from: arena.swordControl.meleeSince, heavy: true }
+    : chargingMelee(arena) ? { from: arena.swordControl.meleeSince, heavy: true, ...(fuelCharge && { fuelCharge }) }
       : swing && !swing.lunge && arena.world.tick < swing.start ? { from: swing.start - ticks(swordTuning.lightWindup), heavy: false }
         : undefined
   const lunge = swing?.lunge && tick < swing.start && arena.role === 'pilot'

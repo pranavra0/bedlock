@@ -37,6 +37,8 @@ export interface SwordSwing {
   struck: string[]
   heavy?: boolean
   momentum?: number
+  /** Fraction of a base fuel tank spent on this heavy. */
+  fuelCharge?: number
   /** The heavy's camera aim at release. The launch follows it within a cone. */
   launch?: Vec3
   /**
@@ -75,6 +77,7 @@ export interface SwordControl {
   meleeBufferedUntil: number
   swordSwing?: SwordSwing
   meleeSince: number
+  fuelCharge?: number
   meleeConsumed: boolean
 }
 
@@ -216,6 +219,7 @@ export function setAim(entity: Pilot, aim: AimInput) {
 export function clearBufferedInput(entity: Pilot) {
   entity.swordControl.meleeSince = entity.swordControl.meleeBufferedUntil = entity.weaponControl.fireBufferedUntil = 0
   entity.swordControl.meleeConsumed = false
+  delete entity.swordControl.fuelCharge
   entity.swordControl.swordSwing = undefined
 }
 
@@ -224,6 +228,7 @@ export function interruptSword(entity: Pilot) {
   if (swordControl.meleeSince) swordControl.meleeConsumed = true
   if (swordControl.meleeSince || swordControl.swordSwing) swordControl.meleeBufferedUntil = 0
   swordControl.meleeSince = 0
+  delete swordControl.fuelCharge
   swordControl.swordSwing = undefined
   const dash = dashState(entity)
   if (dash?.commitment?.kind === 'heavy') delete dash.commitment

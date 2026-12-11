@@ -305,7 +305,7 @@ it('parries simultaneous air heavies from the front and rear and staggers both a
   step({ first: heavy(a, true), second: heavy(b, true) })
   step({ first: heavy(a), second: heavy(b) }, ticks(swordTuning.heavyWindup) - 2)
   step({ guard: { combat: { parryPressed: true } }, first: heavy(a), second: heavy(b) })
-  step({ first: heavy(a), second: heavy(b) })
+  step({ first: { aim: heavy(a).aim }, second: { aim: heavy(b).aim } })
   expect(defender.vitals.value).toBe(100)
   expect(events().filter(event => event.type === 'parry')).toHaveLength(2)
   const pressed = defender.world.tick - 1
@@ -352,7 +352,8 @@ it('resolves both captured sword contacts even when one launch stops the other s
   const hold = { combat: { melee: true } }
   step({ heavy: hold }, ticks(swordTuning.heavyWindup) - ticks(swordTuning.lightWindup))
   step({ heavy: hold, light: { combat: { meleePressed: true } } })
-  step({ heavy: hold }, ticks(swordTuning.lightWindup))
+  step({ heavy: hold }, ticks(swordTuning.lightWindup) - 1)
+  step()
   expect(light.vitals.value).toBe(100 - swordTuning.heavyDamage)
   expect(heavy.vitals.value).toBe(100 - swordTuning.damage)
   expect(light.swordControl.swordSwing).toBeUndefined()
@@ -363,7 +364,7 @@ it('stops a parried heavy from hitting on later active ticks and delays its gunf
   const a = make('a', vec())
   const b = make('b', vec(0, 0, -3.6))
   step({ a: { combat: { melee: true, meleePressed: true } } }, ticks(swordTuning.heavyWindup))
-  step({ a: { combat: { melee: true, fire: true } }, b: { combat: { parryPressed: true } } })
+  step({ a: { combat: { fire: true } }, b: { combat: { parryPressed: true } } })
   const shots = () => a.world.events.filter(({ event }) => event.type === 'shot' && event.source === 'a')
   expect(snapshotPilot(a).swordControl.swordSwing).toBeUndefined()
   expect(shots()).toHaveLength(0)
@@ -422,7 +423,8 @@ it('commits an unobstructed aerial heavy lunge over the same distance as on the 
   const charge = { combat: { meleePressed: true, melee: true } }
   const hold = { combat: { melee: true } }
   step({ ground: charge, air: charge })
-  step({ ground: hold, air: hold }, ticks(swordTuning.heavyWindup) + 17)
+  step({ ground: hold, air: hold }, ticks(swordTuning.heavyWindup) + 20)
+  step({}, 17)
   expect(ground.movement.position.z).toBeLessThan(-4)
   expect(air.movement.position.z).toBeCloseTo(ground.movement.position.z, 1)
 })
@@ -468,8 +470,7 @@ it('captures approach speed at heavy activation and replays the lunge across sna
   const expected = Math.min(1, Math.max(0, (dot(direction, velocity) - swordMomentum.minimumSpeed)
     / (swordMomentum.fullBonusSpeed - swordMomentum.minimumSpeed)))
   expect(expected).toBeGreaterThan(0)
-  const release = { aim: { ...idle.aim, pitch }, movement: idle.movement,
-    combat: { ...idle.combat, melee: true } }
+  const release = { ...idle, aim: { ...idle.aim, pitch } }
   const before = pilot.movement.position
   stepPilot(pilot, release)
   stepPilot(copy, release)
@@ -600,7 +601,7 @@ it('parries simultaneous swings and holds dash until the commitment ends', () =>
   step({ first: heavy, second: heavy }, ticks(swordTuning.heavyWindup) - 3)
   step({ pilot: { combat: { dashPressed: true }, movement: { wish: vec(0, 0, 1) } }, first: heavy, second: heavy })
   step({ pilot: { combat: { parryPressed: true }, movement: { boost: true } }, first: heavy, second: heavy })
-  step({ pilot: { movement: { boost: true } }, first: heavy, second: heavy })
+  step({ pilot: { movement: { boost: true } } })
   expect(events().filter(event => event.type === 'parry')).toHaveLength(2)
   const dash = dashState(pilot)!
   expect(dash.commitment?.kind).toBe('parry')
@@ -629,7 +630,7 @@ it('releases dash when parry movement recovery ends and blocks it when another g
     step({ attacker: { combat: { melee: true, meleePressed: true } } })
     step({ attacker: heavy }, ticks(swordTuning.heavyWindup) - 2)
     step({ pilot: { combat: { parryPressed: true } }, attacker: heavy })
-    step({ attacker: heavy })
+    step()
     expect(events().some(event => event.type === 'parry')).toBe(true)
     const dash = dashState(pilot)!
     expect(dash.commitment?.kind).toBe('parry')

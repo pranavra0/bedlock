@@ -1,7 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { pilotAbilities } from '../../content/abilities/pilot'
-import { launchTuning, pilotHang, pilotLaunch } from '../../content/combat/pilot'
+import { heavyFuelCharge, launchTuning, pilotHang, pilotLaunch } from '../../content/combat/pilot'
 import { swordDeflection } from '../../content/combat/pilot'
 import { launcherFlight, swordMomentum, swordTuning, swordVolume } from '../../content/weapons/pilot'
 import { length, plus, unit, vec, type Vec3 } from '../movement/math'
@@ -67,7 +67,7 @@ it.each([false, true])('uses one sword sample across prop and pilot contacts (he
   const propVitals = createVitals()
   addPropHurtbox(world, 'test prop', [{ center: vec(), shape: sphereShape(0.25) }], propVitals)
   pilot.movement.velocity = vec(0, 0, -14)
-  stepPilot(pilot, windup)
+  stepPilot(pilot, idle)
   const damage = heavy ? swordTuning.heavyDamage : swordTuning.damage
   const { impulseBonus } = heavy ? swordMomentum.heavy : swordMomentum.light
   const push = (heavy ? swordTuning.heavyPush : swordTuning.lightPush) * (1 + 0.5 * impulseBonus)
@@ -108,12 +108,54 @@ it.each([true, false])('holds dash through a heavy commitment and replays the re
   expect(dashes()).toHaveLength(0)
   expect(pilot.movement.rocket.fuel).toBe(pilot.movement.tuning.rocket.capacity)
   if (victim) resetMovement(victim.movement, plus(pilot.movement.position, vec(0, 0, -2.5)))
-  for (let i = 0; i < 120 && dashState(pilot)?.commitment; i++) stepPilot(pilot, holdHeavy)
+  for (let i = 0; i < 120 && dashState(pilot)?.commitment; i++) stepPilot(pilot, idle)
   expect(dashState(pilot)?.commitment).toBeUndefined()
   if (victim) expect(victim.vitals.value).toBe(100 - swordTuning.heavyDamage)
   stepPilot(pilot, dashPress)
   expect(dashes()).toHaveLength(1)
   expect(dashes()[0].event).toMatchObject({ actionId: 43 })
+})
+
+it.each([false, true])('spends fuel for a longer heavy and replays the release (empty tank: %s)', empty => {
+  const world = arena()
+  const pilot = spawnPilot(world, vec())
+  const copy = spawnPilot(arena({ prediction: true }), pilot.spawn.position)
+  const prop = testBody(world, 'distant test prop', vec(0, 1, -11))
+  const vitals = createVitals()
+  addPropHurtbox(world, 'distant test prop', [{ center: vec(), shape: sphereShape(0.25) }], vitals)
+
+  stepPilot(pilot, holdHeavy)
+  for (let i = 1; i < ticks(swordTuning.heavyWindup); i++) stepPilot(pilot, holdHeavy)
+  const standard = snapshotPilot(pilot)
+  const capacity = pilot.baseline.movement.rocket.capacity
+  const perTick = capacity * heavyFuelCharge.fuelPerSecond * TICK
+  const extensionTicks = 40
+  const initialFuel = empty ? perTick * (extensionTicks + 0.5) : standard.movement.rocket.fuel
+  pilot.movement.rocket.fuel = initialFuel
+  for (let i = 0; i < extensionTicks; i++) stepPilot(pilot, holdHeavy)
+  expect(pilot.swordControl.swordSwing).toBeUndefined()
+  expect(pilot.movement.rocket.fuel).toBeCloseTo(initialFuel - extensionTicks * perTick)
+  expect(dashState(pilot)?.commitment?.until).toBe(standard.dash!.commitment!.until + extensionTicks)
+
+  restorePilot(copy, JSON.parse(JSON.stringify(snapshotPilot(pilot))))
+  const release = empty ? holdHeavy : idle
+  stepPilot(pilot, release)
+  stepPilot(copy, release)
+  expect(snapshotPilot(copy)).toEqual(snapshotPilot(pilot))
+  expect(pilot.swordControl.swordSwing?.fuelCharge).toBeCloseTo(
+    (empty ? initialFuel : extensionTicks * perTick) / capacity)
+  expect(pilot.movement.rocket.fuel).toBeCloseTo(empty ? 0 : initialFuel - extensionTicks * perTick)
+
+  for (let i = 1; i < swordTuning.heavyLungeTicks; i++) stepPilot(pilot, release)
+  expect(vitals.value).toBe(100 - swordTuning.heavyDamage)
+  expect(length(prop.velocity)).toBeGreaterThan(0)
+
+  // Replaying from before the fuel charge still produces the ordinary heavy.
+  restorePilot(copy, standard)
+  stepPilot(copy, idle)
+  expect(copy.swordControl.swordSwing?.fuelCharge).toBeUndefined()
+  for (let i = 1; i < swordTuning.heavyLungeTicks; i++) stepPilot(copy, idle)
+  expect(-copy.movement.position.z).toBeLessThan(11 - swordVolume.heavy.reach - swordVolume.heavy.radius)
 })
 
 it('clears dash state at life, role and phase boundaries', () => {
@@ -161,7 +203,7 @@ it('keeps a capped heavy lunge clipped by cover and keeps the blade inside its a
     const vitals = createVitals()
     addPropHurtbox(world, 'test prop', [{ center: vec(), shape: sphereShape(0.2) }], vitals)
     pilot.movement.velocity = vec(0, 0, -speed)
-    stepPilot(pilot, hold)
+    stepPilot(pilot, idle)
     expect(pilot.swordControl.swordSwing?.momentum).toBe(1)
     if (blocked) expect(pilot.movement.position.z - pilot.movement.tuning.radius).toBeGreaterThan(-1.15)
     expect(vitals.value).toBe(100)

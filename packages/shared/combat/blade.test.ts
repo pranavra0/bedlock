@@ -179,7 +179,8 @@ it('aims the heavy launch with the camera inside the launch cone', () => {
     const target = make('target', vec(0, 0, -2.6), Math.PI)
     const hold = { combat: { melee: true }, aim: { pitch } }
     step({ attacker: { combat: { melee: true, meleePressed: true }, aim: { pitch } } })
-    step({ attacker: hold }, ticks(swordTuning.heavyWindup))
+    step({ attacker: hold }, ticks(swordTuning.heavyWindup) - 1)
+    step({ attacker: { aim: { pitch } } })
     expect(target.vitals.value).toBe(100 - swordTuning.heavyDamage)
     return target.movement.velocity
   }
@@ -195,7 +196,8 @@ it('keeps airborne light and heavy attacks aimed steeply down from casting Meteo
   const target = make('target', vec(0, 0, -2), Math.PI)
   const down = { pitch: -1.2 }
   step({ attacker: { combat: { melee: true, meleePressed: true }, aim: down } })
-  step({ attacker: { combat: { melee: true }, aim: down } }, ticks(swordTuning.heavyWindup))
+  step({ attacker: { combat: { melee: true }, aim: down } }, ticks(swordTuning.heavyWindup) - 1)
+  step({ attacker: { aim: down } })
   expect(attacker.movement.rocket.plunge).toBe(0)
   expect(events()).not.toContainEqual(expect.objectContaining({ type: 'ability', ability: 'meteor' }))
   expect(events()).toContainEqual(expect.objectContaining({ type: 'melee', source: 'attacker', heavy: true }))

@@ -65,8 +65,8 @@ export class PilotView {
     const { position, aim, meleeWindup } = state
     const age = meleeWindup && seconds(tick - meleeWindup.from)
     const duration = titan ? titanSmash.windup : meleeWindup?.heavy ? swordTuning.heavyWindup : swordTuning.lightWindup
-    const windup = meleeWindup && age !== undefined && (titan || age < duration)
-      ? { age, heavy: meleeWindup.heavy, duration } : undefined
+    const windup = meleeWindup && age !== undefined && (titan || meleeWindup.fuelCharge || age < duration)
+      ? { age, heavy: meleeWindup.heavy, duration, fuelCharge: meleeWindup.fuelCharge } : undefined
     const phase = state.titan?.phase
     const locked = phase === 'pounce' || phase === 'strike' || phase === 'strikeWindup' ? state.titan?.direction : undefined
     this.runner.visible(true)

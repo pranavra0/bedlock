@@ -256,3 +256,13 @@ The caverns kept their layout but are now **open and precarious**, as asked duri
 - **Look.** Cave floors are warm sand and cave stone is teal. The ground mesh stops at the underside, and the chasms' bottomless middles aren't drawn.
 - **Kept.** The Deep Line, the Concourse and Cloudport Station keep their floors.
 - **Unverified:** bot navigation in the open caverns (`deepNavigation` samples the bridges) and pilots' fall-outs through the chasms. The fall-death height is unchanged.
+
+### Smoothing pass
+
+After a playtest, the user asked for smoother ground and less rigid dressing:
+
+- **Removed:** Sunset Arch, the hex pads stepping up the Spire, the Spire's deck, its turbine, and the islets on to the Garden. The mast now stands alone. The Garden is reached by the silo plume or the plaza cannon. The `garden-approach` site sits on the lawn's north edge, where the plume lands.
+- **Tunnel roofs** are cut into four strips across and 4 units along. Each strip's top is lowered until no part of it pokes through the grass. Before this, the fills showed as thin tan slivers on the ground.
+- **Ramp feet:** each ramp that lands on the ground is listed in `landings`. The ground rises to meet its foot and shoulders up its sides while the slab runs low, so pilots slide on and off with no lip.
+- **Footings:** columns, piers, the water tower, the windmill, the colonnade, the cactus, the hoodoos, the spires and the buildings sink to the lowest ground under their footprint, so none of them hangs off a slope.
+- **Cloudport:** the hangars are solid bodies under their barrel roofs, not two end walls. The piers start just inside the rim, so they no longer lie on the apron and z-fight it.

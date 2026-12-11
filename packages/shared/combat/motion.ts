@@ -111,8 +111,9 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   // Map infrastructure: a rail replaces the motor step while it's ridden. A dash, hit, line, wheel or plunge lets go.
   const network = world.map?.traversal
   const cues: TraversalCue[] = []
+  const fueledStrike = lunge && swing?.fuelCharge
   const rail = network ? stepRail(m, network, step, {
-    release: Boolean(impulse || requests?.burst || rope || wheel || downed || m.rocket.plunge > 0 || m.mantle),
+    release: Boolean(impulse || requests?.burst || fueledStrike || rope || wheel || downed || m.rocket.plunge > 0 || m.mantle),
     jetsBlocked: policy?.jetsCut }, cues) : 'off'
   const fallSpeed = rail === 'riding' ? undefined : stepMovement(m, rail === 'hopped' ? { ...step, jump: false } : step, lunge,
     steering * (policy?.thrust ?? 1), steering, impulse,

@@ -60,7 +60,7 @@ describe('Paradiso plan', () => {
   it('keeps the sparse express budget in the playable map', () => {
     const { traversal } = paradiso().map
     expect(traversal!.rails.map(rail => rail.id).sort()).toEqual(['deep-line', 'peak-coaster', 'sunset-bridge-rail'])
-    expect(traversal!.gadgets.filter(gadget => gadget.kind === 'ring').map(gadget => gadget.id)).toEqual(['spire-turbine', 'arch-turbine'])
+    expect(traversal!.gadgets.filter(gadget => gadget.kind === 'ring').map(gadget => gadget.id)).toEqual(['arch-turbine'])
     expect(traversal!.gadgets.filter(gadget => gadget.kind === 'cannon').map(gadget => gadget.id)).toEqual([
       'garden-cannon', ...skyIslands.flatMap(({ id }) => [id + '-out', id + '-back']), 'cloudport-catapult',
     ])

@@ -622,7 +622,7 @@ export class Runner {
   }
 
   private animate(position: Vec3, pose: Pose, yaw: number, direction: Vec3, elapsed: number, alive: boolean,
-    away: DroneAway | undefined, windup?: { age: number; heavy: boolean; duration?: number }, ground?: Vec3, aiming = false,
+    away: DroneAway | undefined, windup?: { age: number; heavy: boolean; duration?: number; fuelCharge?: number }, ground?: Vec3, aiming = false,
     groundAt?: (position: Vec3) => Vec3 | undefined, titan?: PilotViewState['titan']) {
     this.body.invalidatePose()
     this.damageFlashFor = Math.max(0, this.damageFlashFor - elapsed)
@@ -808,7 +808,7 @@ export class Runner {
       else this.wallReach.reset()
       this.blade.visible = giant || Boolean(sword) || motion === 'plunge'
       if (heavyCharge || titan && (titan.roar > 0 || titan.roarWindup || titan.energy >= 100)) {
-        this.bladeCharge.update(this.time, heavyCharge ? Math.min(1.6, chargeProgress + (committed ? 0.25 : 0) + this.commitFlash * 4)
+        this.bladeCharge.update(this.time, heavyCharge ? Math.min(1.6, chargeProgress + (committed ? 0.25 : 0) + (preparing?.fuelCharge ?? 0) + this.commitFlash * 4)
           : titan?.roar ? 1 : 0.65, committed)
       }
       else this.bladeCharge.root.visible = false

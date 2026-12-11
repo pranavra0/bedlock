@@ -46,7 +46,8 @@ function heavyAt(distance: number, attackerPatches: Partial<PatchCounts> = {}, t
   const held: ArenaInput = { ...idle(), combat: { ...idle().combat, melee: true } }
   let speed = 0
   for (let tick = 0; tick < ticks(swordTuning.heavyWindup) + 6; tick++) {
-    stepCombat(world, [{ pilot: attacker, input: held }, { pilot: target, input: idle() }], true, false)
+    const input = tick < ticks(swordTuning.heavyWindup) - 1 ? held : idle()
+    stepCombat(world, [{ pilot: attacker, input }, { pilot: target, input: idle() }], true, false)
     speed = Math.max(speed, length(target.movement.velocity))
   }
   return { damage: target.vitals.max - target.vitals.value, speed, knocked }

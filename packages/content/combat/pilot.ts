@@ -29,6 +29,14 @@ export const heavyCharge = {
   slack: 0.1,
 }
 
+/** Holding through the normal heavy windup buys more travel with thrust fuel. */
+export const heavyFuelCharge = {
+  /** Fraction of the base tank spent per second. */
+  fuelPerSecond: 0.86,
+  /** Extra travel per base tank spent. */
+  distancePerTank: 14,
+}
+
 /** A heavy or lunge that misses keeps its speed: no whiff slowdown, and air turns run `turnScale` faster for `duration`. */
 export const whiffCarry = {
   duration: 0.4,

@@ -1,6 +1,6 @@
 import type { Vec3 } from '../../../shared/movement/math'
 
-import { arch, centralSectionZ, colosseum, exchange, garden, islandRim, paradisoBounds, peak, plaza, skyIslands, spire, spireIslets } from './island'
+import { centralSectionZ, colosseum, exchange, garden, islandRim, paradisoBounds, peak, plaza, skyIslands, spire } from './island'
 
 // Routes through the playable ravine blockout. See docs/paradiso-ravine.md.
 export type RegionId = 'sunburst' | 'peak' | 'highlands' | 'bloom' | 'ruins' | 'cloudport' | 'underground' | 'garden'
@@ -133,7 +133,7 @@ export const regions: readonly Region[] = [
 
 export const landmarks: readonly Landmark[] = [
   { id: 'spire', name: 'Meridian Spire', region: 'sunburst', position: v(spire.x, spire.base, spire.z), top: spire.top,
-    silhouette: 'A striped mast with round pads stepping up round it to a deck, and islets on toward the Garden.' },
+    silhouette: 'A red-and-white lattice mast with the Sunburst fan at its top.' },
   { id: 'exchange', name: 'The Exchange', region: 'sunburst', position: v(exchange.x, exchange.lower, exchange.z), top: exchange.roof,
     silhouette: 'An open, through-running bridge level above a lower flight line and catch decks.' },
   { id: 'helix', name: 'The Helix', region: 'sunburst', position: v(36, 21, -48), top: 33,
@@ -144,8 +144,6 @@ export const landmarks: readonly Landmark[] = [
     silhouette: 'An open bowl with a broad graded west exit and a broken colonnade on the south rim.' },
   { id: 'control', name: 'Cloudport Control', region: 'cloudport', position: v(101, 6, -48), top: 31,
     silhouette: 'A mushroom tower over the barrel-roofed hangars and the helipads.' },
-  { id: 'arch', name: 'Sunset Arch', region: 'ruins', position: v(arch.x, 1, arch.z), top: arch.crown + 1,
-    silhouette: 'Arch framing the ravine mouth and a turbine toward the east rim.' },
   { id: 'sunset-spires', name: 'Sunset Spires', region: 'ruins', position: v(109, -7, 111), top: 43,
     silhouette: 'Banded sandstone needles on both shoulders of the gorge.' },
 ]
@@ -165,8 +163,6 @@ export const sites: readonly Site[] = [
   { id: 'north-west', region: 'sunburst', position: v(-34, 23, -54) },
   { id: 'north-roofs', region: 'sunburst', position: v(-1, 30, -41) },
   { id: 'north-east', region: 'sunburst', position: v(38, 21, -54) },
-  { id: 'spire-decks', region: 'sunburst', position: v(spire.x, spire.deck, spire.z + 6) },
-  { id: 'spire-approach', region: 'sunburst', position: v(spireIslets[0].x, spireIslets[0].top, spireIslets[0].z) },
   { id: 'bloom-bank', region: 'sunburst', position: v(-47, 18, -19) },
   { id: 'exchange-west', region: 'sunburst', position: v(-53, 13, 15) },
   { id: 'exchange-roof', region: 'sunburst', position: v(exchange.x, exchange.roof, exchange.z) },
@@ -189,7 +185,7 @@ export const sites: readonly Site[] = [
   { id: 'crane-decks', region: 'cloudport', position: v(166, 23, -42), offshore: true },
   { id: 'runway', region: 'cloudport', position: v(128, 6, -4) },
   { id: 'return-cannon', region: 'cloudport', position: v(189, 6, -6), offshore: true },
-  { id: 'garden-approach', region: 'garden', position: v(spireIslets[1].x, spireIslets[1].top, spireIslets[1].z) },
+  { id: 'garden-approach', region: 'garden', position: v(-39, garden.top, 14) },
   { id: 'garden', region: 'garden', position: v(garden.x, garden.top, garden.z) },
   { id: 'pumpworks', region: 'underground', position: v(-84, -24, -43) },
   { id: 'switchyard', region: 'underground', position: v(-19, -25, -82) },
@@ -227,8 +223,7 @@ export const links: readonly Link[] = [
   { kind: 'stunt-rail', name: 'Peak coaster', path: ['peak-summit', 'peak-shoulder', 'north-west'] },
   { kind: 'stunt-rail', name: 'Sunset bridge rail', path: ['sunset-avenue', 'sunset-east'] },
   { kind: 'updraft', name: 'Silo exhaust', path: ['silo', 'peak-plume', 'garden-approach'] },
-  { kind: 'air', name: 'Spire steps', path: ['north-roofs', 'spire-decks', 'spire-approach', 'garden-approach', 'garden'] },
-  { kind: 'turbine', name: 'Spire turbine', path: ['spire-decks', 'garden-approach'] },
+  { kind: 'ground', name: 'Garden lawn', path: ['garden-approach', 'garden'] },
   { kind: 'cannon', name: 'Garden cannon', path: ['plaza', 'garden'] },
   { kind: 'dive', name: 'Garden east dive', path: ['garden', 'plaza'] },
   { kind: 'dive', name: 'Garden west dive', path: ['garden', 'bloom-crest'] },

@@ -14,11 +14,12 @@ import { applyDamage } from './damage'
 import { swordMomentum, swordTuning, swordVolume, pilotWeapons, swordLungeTuning, heavyLaunch, weaponSwitchSeconds, type LauncherProjectileModel, type PilotWeapon } from '../../content/weapons/pilot'
 import { actionPolicy, attacksBlocked, heavyPhase } from './action-policy'
 import { guidanceTarget, hurtbox } from './components'
-import { parryTuning, pilotAttackMovement, pilotSpike, swordDeflection } from '../../content/combat/pilot'
+import { heavyCharge, heavyFuelCharge, parryTuning, pilotAttackMovement, pilotSpike, swordDeflection } from '../../content/combat/pilot'
 import { activeSlot, activeWeapon as armedWeapon, dropSelected, droneMuzzle, unlimitedReserve } from './pilot'
 import { commandDrone, droneOf } from './drone'
 import { pierceDamage, piercePush } from './projectiles'
 import { TICK } from '../movement/tuning'
+import { spendFuel } from '../movement/locomotion'
 import type { FlightDefinition } from '../../content/weapons/projectiles'
 import { dashState, startMovementCommitment } from './recovery'
 import { guarding } from './reaction'
@@ -145,6 +146,22 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
     startMovementCommitment(entity, 'heavy', activeAt + ticks(swordTuning.heavyActive) + pilotAttackMovement.heavyRecoveryTicks)
   }
   if (heavy && held < ticks(swordTuning.heavyWindup)) return
+  let fuelCharge = entity.swordControl.fuelCharge ?? 0
+  if (heavy && input.melee && m.rocket.fuel > 0) {
+    const capacity = entity.baseline.movement.rocket.capacity
+    const perTick = capacity * heavyFuelCharge.fuelPerSecond * TICK
+    const cost = m.rocket.fuel <= perTick + 1e-8 ? m.rocket.fuel : perTick
+    spendFuel(m, cost)
+    fuelCharge += cost / capacity
+    if (m.rocket.fuel > 0) {
+      entity.swordControl.fuelCharge = fuelCharge
+      if (dash?.commitment?.kind === 'heavy') dash.commitment.until++
+      const stored = entity.defense.stored
+      if (stored && now < stored.until) stored.until = Math.max(stored.until, now + 1 + ticks(heavyCharge.slack))
+      return
+    }
+  }
+  delete entity.swordControl.fuelCharge
   const { yaw, pitch } = entity.look.aim
   const windupEnd = entity.swordControl.meleeSince + ticks(swordTuning.lightWindup)
   entity.swordControl.meleeSince = 0
@@ -159,6 +176,7 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
   entity.swordControl.swordSwing = {
     start, direction: lunge ? lunge.direction : aimed, struck: [],
     ...(heavy && { heavy, actionId: dash?.commitment?.id, launch: directionOf(yaw, pitch) }),
+    ...(fuelCharge > 0 && { fuelCharge }),
     ...(spent > 0 && { momentum: momentumFraction(spent) }),
     ...(lunge && { lunge: { target: lunge.id, direction: lunge.direction, travelFrom: now + ticks(swordLungeTuning.ignition),
       guideUntil: now + ticks(swordLungeTuning.ignition) + Math.round((lunge.ticks - ticks(swordLungeTuning.ignition)) * swordLungeTuning.guidance),
@@ -269,7 +287,8 @@ export function swordLunge(entity: Pilot, swing: SwordSwing) {
   if (swing.lunge || elapsed >= (heavy ? swordTuning.heavyLungeTicks : swordTuning.lungeTicks)) return
   const { lungeBonus } = heavy ? swordMomentum.heavy : swordMomentum.light
   const distance = (heavy ? swordTuning.heavyLunge : swordTuning.lunge) * (motor.grounded || heavy ? 1 : 0.72)
-  return scale(direction, distance * (1 + (swing.momentum ?? 0) * lungeBonus))
+  const extra = (swing.fuelCharge ?? 0) * heavyFuelCharge.distancePerTank / swordTuning.heavyLungeTicks
+  return scale(direction, distance * (1 + (swing.momentum ?? 0) * lungeBonus) + extra)
 }
 
 /** Rotates a unit vector toward another by at most `limit` radians. */

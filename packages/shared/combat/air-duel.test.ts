@@ -73,7 +73,9 @@ it('stops an airborne heavy while it charges and throws the held speed along the
   // Charging hangs in place: no fall, no drift.
   expect(Math.abs(pilot.movement.position.y - height)).toBeLessThan(0.3)
   expect(length(pilot.movement.velocity)).toBeLessThan(1)
-  step({ pilot: { combat: { melee: true } } }, 2)
+  step({ pilot: { combat: { melee: true } } }, ticks(0.6))
+  expect(storedSpeed(pilot)).toBeGreaterThan(speed * heavyCharge.store * 0.9)
+  step()
   expect(storedSpeed(pilot)).toBe(0)
   // Released along the strike (yaw 0 faces -z), not along the old heading.
   expect(-pilot.movement.velocity.z).toBeGreaterThan(speed * heavyCharge.store * 0.8)
@@ -148,7 +150,8 @@ it('keeps speed and sharpens turns after a whiffed heavy', () => {
   const pilot = make('pilot', vec())
   step({}, 3)
   step({ pilot: { combat: { melee: true, meleePressed: true } } })
-  step({ pilot: { combat: { melee: true } } }, ticks(swordTuning.heavyWindup) + ticks(swordTuning.heavyActive) + 1)
+  step({ pilot: { combat: { melee: true } } }, ticks(swordTuning.heavyWindup) - 1)
+  step({}, ticks(swordTuning.heavyActive) + 2)
   expect(whiffCarrying(pilot)).toBe(true)
   expect(actionPolicy(pilot).thrust).toBe(1)
   expect(actionPolicy(pilot).dash).toBe(false)
@@ -185,7 +188,8 @@ it('throws an Anchor out of its hover along a heavy, even when the hold would la
   // Hover until the charge would outlast the hold, then swing.
   const lead = ticks(pilotRigs.anchor.hoverHold!.seconds) - ticks(swordTuning.heavyCue) - 2
   step({ pilot: hover }, lead)
-  holdHeavy(step, 'pilot', ticks(swordTuning.heavyWindup) + 1, hover)
+  holdHeavy(step, 'pilot', ticks(swordTuning.heavyWindup), hover)
+  step({ pilot: hover })
   expect(-pilot.movement.velocity.z).toBeGreaterThan(30 * pilotRigs.anchor.hoverHold!.store * 0.8)
 })
 

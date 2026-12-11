@@ -73,6 +73,7 @@ export function restorePilot(entity: Pilot, snapshot: ArenaState) {
   Object.assign(entity.life, life, { killer: life.killer })
   Object.assign(entity.weaponControl, weaponControl)
   restoreDrone(entity, drone)
+  delete entity.swordControl.fuelCharge
   Object.assign(entity.swordControl, swordControl, { swordSwing: swordControl.swordSwing })
   Object.assign(entity.defense, { guard: defense.guard, recovery: defense.recovery, attackLockUntil: defense.attackLockUntil,
     staggerUntil: defense.staggerUntil, punish: defense.punish, hang: defense.hang, spikeUntil: defense.spikeUntil,

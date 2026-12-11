@@ -358,7 +358,11 @@ try {
   await page.keyboard.down('q')
   try {
     await waitText(page, '#weapon-state', 'Heavy melee charge')
-    await page.waitForFunction(() => document.querySelector('#weapon-state')?.textContent === '')
+    const fuel = await page.locator('#fuel-fill').evaluate(node => (node as HTMLMeterElement).value)
+    await waitText(page, '#weapon-state', 'release to strike')
+    await page.waitForFunction(before => (document.querySelector('#fuel-fill') as HTMLMeterElement).value < before, fuel)
+    await page.keyboard.up('q')
+    await page.waitForFunction(() => !document.querySelector('#weapon-state')?.textContent?.includes('Heavy melee'))
     await capture(page, 'heavy-melee')
   } finally { await page.keyboard.up('q') }
   await unlocked(page)

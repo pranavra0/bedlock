@@ -33,6 +33,8 @@ const beyond = -200
 export const paradisoUnderside = -60
 /** Lost below this. */
 export const paradisoFallDeath = -72
+/** Half the width of a bridge across an open cavern. */
+const bridgeHalf = 2.5
 /** Roof slabs over rooms are this thick. */
 const slab = 2
 
@@ -132,7 +134,7 @@ function colosseumShape(x: number, z: number, height: number) {
   return height + (rim - height) * (1 - t) * (1 - t)
 }
 
-/** The Ruins gorge, under Sunset Arch, breaking out through the east rim. */
+/** The Ruins gorge, breaking out through the east rim. */
 export const gorgePath: readonly Point[] = [p(74, 62), p(94, 82), p(107, 112), p(137, 128), p(164, 151)]
 const gorge = { floor: -22, half: 7, wall: 32 }
 /** The gorge: a halfpipe channel whose walls curl up to the ground on either side. */
@@ -151,13 +153,10 @@ export const sunsetSpires = [
   { x: 126, z: 145, height: 48, width: 16, depth: 12, turn: 1.4 },
   { x: 151, z: 121, height: 25, width: 10, depth: 8, turn: 0.1 },
 ] as const
-export const arch = { x: 52, z: 75, span: 22, crown: 36 }
 export const exchange = { x: -21, z: 8, width: 28, depth: 24, lower: 2, middle: 9, crossing: 16, roof: 24 }
 export const plaza = vec(2, 12, 31)
-export const spire = { x: -20, z: -30, base: 10, deck: 70, top: 91 }
+export const spire = { x: -20, z: -30, base: 10, top: 91 }
 export const garden = { x: -44, z: 31, top: 79, width: 44, depth: 38 }
-/** Stepping-stone islets from the Spire's deck up to the Garden, just west of the turbine's line. */
-export const spireIslets = [{ x: -32, z: -13, top: 73, r: 6, drop: 9 }, { x: -36, z: 0, top: 76, r: 5.5, drop: 8 }] as const
 export const skyIslands = [
   { id: 'windbreak', name: 'Windbreak', x: -223, z: -34, top: 51, width: 32, depth: 27, drop: 20,
     launch: p(-165, -49), landing: p(-112, -86), returnFrom: p(-217, -41) },
@@ -301,7 +300,7 @@ function ground(x: number, z: number) {
   height = gorgeCut(x, z, height)
   // The silo's shaft.
   if (hypot2(x - silo.x, z - silo.z) < silo.radius) height = silo.floor
-  for (const room of deepRooms) {
+  for (const room of openRooms) {
     const distance = hypot2(Math.max(room.x0 - x, 0, x - room.x1), Math.max(room.z0 - z, 0, z - room.z1))
     if (distance < 24) height = lerp(room.roof, height, smooth(distance / 24))
   }
@@ -422,7 +421,8 @@ interface Room {
   kind: 'room'; id: string; x0: number; x1: number; z0: number; z1: number; floor: number; roof: number; region: RegionId
   /**
    * An open cavern: no floor, only a chasm that drops out through the island's underside. Pilots cross on the tunnel
-   * decks that jut in, narrow walkways between them, pads under its sites and pillars rising out of the dark.
+   * decks that narrow to bridges as they jut in, narrow walkways between them and pads under its sites. Nothing else
+   * stands in it: the space is for flying.
    */
   open?: boolean
 }
@@ -430,19 +430,25 @@ interface Tunnel { kind: 'tunnel'; id: string; path: readonly Vec3[]; half: numb
 type Void = Room | Tunnel
 
 export const deepRooms: readonly Room[] = [
-  { kind: 'room', open: true, id: 'pumpworks', x0: -105, x1: -57, z0: -62, z1: -26, floor: -24, roof: 12, region: 'underground' },
-  { kind: 'room', open: true, id: 'switchyard', x0: -43, x1: 5, z0: -101, z1: -65, floor: -25, roof: 19, region: 'underground' },
-  { kind: 'room', open: true, id: 'machine-hall', x0: 53, x1: 99, z0: -67, z1: -34, floor: -22, roof: 9, region: 'underground' },
-  { kind: 'room', open: true, id: 'cistern', x0: -58, x1: -13, z0: 68, z1: 101, floor: -27, roof: 5, region: 'underground' },
+  { kind: 'room', open: true, id: 'pumpworks', x0: -105, x1: -57, z0: -62, z1: -22, floor: -24, roof: 12, region: 'underground' },
+  // The Rift: the north loop's tunnel opened into a chasm, so the Pumpworks and the Switchyard read as one cave.
+  { kind: 'room', open: true, id: 'rift', x0: -57, x1: -43, z0: -65, z1: -44, floor: -25, roof: 15, region: 'underground' },
+  { kind: 'room', open: true, id: 'switchyard', x0: -50, x1: 5, z0: -101, z1: -62, floor: -25, roof: 19, region: 'underground' },
+  { kind: 'room', open: true, id: 'machine-hall', x0: 53, x1: 112, z0: -67, z1: -28, floor: -22, roof: 9, region: 'underground' },
+  { kind: 'room', open: true, id: 'cistern', x0: -58, x1: -10, z0: 60, z1: 110, floor: -27, roof: 5, region: 'underground' },
   { kind: 'room', open: true, id: 'vault', x0: 52, x1: 81, z0: 55, z1: 78, floor: -23, roof: 5, region: 'underground' },
 ]
 export const rooms: readonly Room[] = [
   { kind: 'room', id: 'concourse', x0: -13, x1: 12, z0: 20, z1: 43, floor: -3, roof: plaza.y, region: 'underground' },
-  { kind: 'room', open: true, id: 'grotto', x0: -128, x1: -84, z0: 22, z1: 62, floor: -18, roof: 4, region: 'underground' },
+  { kind: 'room', open: true, id: 'grotto', x0: -132, x1: -80, z0: 16, z1: 66, floor: -18, roof: 4, region: 'underground' },
   // Its east end runs past the rim: the window onto the island's underside.
   { kind: 'room', id: 'cloudport-station', x0: 98, x1: 176, z0: -22, z1: 4, floor: -10, roof: 6, region: 'cloudport' },
   ...deepRooms,
 ]
+const openRooms = rooms.filter(room => room.open)
+/** The open cavern whose footprint holds (x, z) at least `margin` in from its sides. */
+const openRoomAt = (x: number, z: number, margin = 0) => openRooms.find(room =>
+  x > room.x0 + margin && x < room.x1 - margin && z > room.z0 + margin && z < room.z1 - margin)
 const tunnel = (id: string, region: RegionId, halfWidth: number, height: number, ...path: Vec3[]): Tunnel =>
   ({ kind: 'tunnel', id, region, path, half: halfWidth, height })
 export const tunnels: readonly Tunnel[] = [
@@ -475,7 +481,7 @@ const roomWalks: readonly (readonly Vec3[])[] = [
   [vec(-120, -18, 29), vec(-111, -18, 34), vec(-102, -18, 41), vec(-86, -18, 38)],
   [vec(-47, -27, 75), vec(-40, -27, 78), vec(-31, -27, 79), vec(-20, -27, 81)],
   [vec(56, -23, 66), vec(64, -23, 64), vec(70, -23, 65), vec(75, -23, 68)],
-  [vec(57, -23, 57), vec(56, -23, 66)],
+  [vec(57, -23, 55), vec(56, -23, 66)],
   [vec(-9, -3, 33), vec(2, -3, 33), vec(13, -3, 31), vec(20, -3, 22), vec(22, -3, 17)],
   [vec(4, -1.2, -17), vec(7, -1, -11), vec(10, -3, 1)],
   [vec(-20, -25, -70), vec(-20, -25, -76), vec(-20, -25, -82)],
@@ -505,6 +511,9 @@ const openings = {
     { id: 'cistern-skylight', x: -36, z: 80, r: 6.5 },
     { id: 'cistern-shaft', x: -51, z: 93, r: 5.5 },
     { id: 'vault-skylight', x: 65, z: 66, r: 6 },
+    { id: 'rift-skylight', x: -50, z: -55, r: 6 },
+    { id: 'machine-east-skylight', x: 104, z: -36, r: 5.5 },
+    { id: 'cistern-east-skylight', x: -19, z: 103, r: 5.5 },
   ],
   boxes: [
     { id: 'plaza-drop', x0: 5, x1: 12, z0: 33, z1: 39 },
@@ -660,18 +669,28 @@ function facingOut(vertices: readonly Vec3[], triangles: readonly (readonly numb
   })
 }
 
+/** Strips across a tunnel roof: few enough to stay cheap, narrow enough that each follows the ground above it. */
+const fillLanes = 4
 /**
- * A tunnel roof: four ceiling corners, the ground above each, and the ground above the two ends of the centerline
- * (indices 8 and 9, between corners 4-5 and 6-7). Each triangle is wound to face away from the middle.
+ * One strip of a tunnel roof: ceiling corners 0-3 and the ground above them 4-7, corner `k + 4` over corner `k`, going
+ * round the strip. Its top takes the diagonal the convex hull takes, so the drawn and the solid roof agree.
  */
 function fill(vertices: readonly Vec3[]): StageHull {
+  const upper = vertices[4].y + vertices[6].y >= vertices[5].y + vertices[7].y
   const triangles = [
-    [0, 2, 1], [0, 3, 2],
-    [4, 8, 9], [4, 9, 7], [8, 5, 6], [8, 6, 9],
-    [0, 1, 5], [0, 5, 8], [0, 8, 4], [2, 3, 7], [2, 7, 9], [2, 9, 6],
-    [0, 4, 7], [0, 7, 3], [1, 2, 6], [1, 6, 5],
+    [0, 1, 2], [0, 2, 3], ...upper ? [[4, 5, 6], [4, 6, 7]] : [[4, 5, 7], [5, 6, 7]],
+    [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7],
   ]
   return { vertices, faces: facingOut(vertices, triangles), tone: 'terrain' }
+}
+/**
+ * The height of the convex top over a quad of corner heights `c` (going round, 0 and 3 at one end), at `u` along and
+ * `v` across: the higher of its two triangulations.
+ */
+function hullTop(c: readonly number[], u: number, v: number) {
+  const first = v >= u ? c[0] + v * (c[1] - c[0]) + u * (c[2] - c[1]) : c[0] + u * (c[3] - c[0]) + v * (c[2] - c[3])
+  const second = u + v <= 1 ? c[0] + v * (c[1] - c[0]) + u * (c[3] - c[0]) : c[2] + (1 - u) * (c[1] - c[2]) + (1 - v) * (c[3] - c[2])
+  return Math.max(first, second)
 }
 // --- Rounded pieces: the toybox shapes. ---------------------------------------------------------------------------
 /** Hulls whose sides the client shades smooth. Their flat caps carry their own vertices, so they stay crisp. */
@@ -870,6 +889,50 @@ function build(): ParadisoBuild {
     const dz = Math.max(Math.abs(z - exchange.z) - 7, 0)
     return 4 + 0.78 * hypot2(dx, dz)
   }
+  /** The open ground, kept low round the Exchange so its levels stay open. */
+  const natural = (x: number, z: number) => {
+    const height = open(x, z)
+    return x > -59 && x < -3 && Math.abs(z - exchange.z) < 26 ? Math.min(height, exchangeGrade(x, z)) : height
+  }
+
+  // --- Ramps whose foot lands on the ground: from, to (each the middle of the slab's top edge), width, thickness. --
+  const westFace = exchange.x - exchange.width / 2 + 1, eastFace = exchange.x + exchange.width / 2 - 1
+  const landings = {
+    exchangeWest: [vec(-51, 7, 6), vec(westFace, exchange.middle, 6), 9, 1.25],
+    exchangeRoof: [vec(-47, 18, -19), vec(westFace, exchange.roof, -1), 10, 1.25],
+    exchangeBloom: [vec(westFace, exchange.crossing, 15), vec(-56, 13, 15), 7, 1.2],
+    exchangeEast: [vec(eastFace, exchange.crossing, 8), vec(39, 12, 8), 11, 1.4],
+    exchangeLow: [vec(0, exchange.middle, 14), vec(7, 4, 19), 6, 1.2],
+    plazaWest: [vec(-11, plaza.y, 40), vec(-25, 9, 45), 8, 1.2],
+    concourse: [vec(7, rooms[0].floor, 40), vec(13, 2, 53), 7, 1.2],
+    avenueDown: [vec(55, 12, 47), vec(82, 0, 36), 10, 1.25],
+    hangarWest: [vec(73, 8, 8), vec(93, 13, 14), 10, 1.25],
+    hangarEast: [vec(121, 13, 14), vec(146, 6, 12), 8, 1.25],
+    hangarService: [vec(109, 6, -29), vec(118.5, 16, -40), 9, 1.3],
+  } satisfies Record<string, [Vec3, Vec3, number, number]>
+  /**
+   * The ground rises to meet each ramp's foot and shoulders up along its sides while the slab runs low, so a pilot
+   * rolls onto a ramp, or slides off one, with no lip, and no slab edge stands proud of the grass.
+   */
+  const feet = Object.values(landings).flatMap(([a, b, width]) => {
+    const [foot, head] = Math.abs(a.y - natural(a.x, a.z)) <= Math.abs(b.y - natural(b.x, b.z)) ? [a, b] : [b, a]
+    if (Math.abs(foot.y - natural(foot.x, foot.z)) > 2.5) return []
+    const run = hypot2(head.x - foot.x, head.z - foot.z)
+    return [{ foot, head, run, ux: (head.x - foot.x) / run, uz: (head.z - foot.z) / run, half: width / 2 }]
+  })
+  const landed = (x: number, z: number, height: number) => {
+    for (const { foot, head, run, ux, uz, half } of feet) {
+      const along = (x - foot.x) * ux + (z - foot.z) * uz
+      if (along < -8 || along > run) continue
+      const across = Math.abs((x - foot.x) * uz - (z - foot.z) * ux)
+      if (across > half + 6) continue
+      const top = lerp(foot.y, head.y, clamp(along / run, 0, 1)) - 0.05
+      if (height >= top) continue
+      const reach = (across <= half ? 1 : 1 - smooth((across - half) / 6)) * (along >= 0 ? 1 : 1 - smooth(-along / 8))
+      height = lerp(height, top, reach * (1 - smooth((top - height - 0.5) / 3)))
+    }
+    return height
+  }
 
   const cols = Math.round(half * 2 / cell)
   const columnX = (col: number) => (col / cols - 0.5) * half * 2 + shift
@@ -879,10 +942,8 @@ function build(): ParadisoBuild {
   for (let col = 0; col <= cols; col++) {
     for (let row = 0; row <= cols; row++) {
       const x = columnX(col), z = rowZ(row), index = row + col * (cols + 1)
-      opens[index] = open(x, z)
-      if (x > -59 && x < -3 && Math.abs(z - exchange.z) < 26) {
-        opens[index] = Math.min(opens[index], exchangeGrade(x, z))
-      }
+      opens[index] = natural(x, z)
+      if (opens[index] > beyond) opens[index] = landed(x, z, opens[index])
       grounds[index] = opens[index] <= beyond ? beyond : carved(x, z, opens[index])
     }
   }
@@ -946,23 +1007,39 @@ function build(): ParadisoBuild {
   // tunnel opens into a room, its last fill reaches a little inside as the doorway's header.
   const coveredTunnel: { shape: Tunnel; a: Vec3; b: Vec3 }[] = []
   for (const shape of tunnels) {
-    const centerline = railPath(shape.path, { spacing: 5 })
+    const centerline = railPath(shape.path, { spacing: 4 })
     const width = shape.half + 2.5
     const topAt = (x: number, z: number, ceiling: number) => Math.min(openAt(x, z), underCut(x, z, shape, ceiling))
     const deepEnough = ({ x, y, z }: Vec3) => topAt(x, z, y + shape.height) >= y + shape.height + 1.5
     for (let i = 0; i < centerline.length - 1; i++) {
       const a = centerline[i], b = centerline[i + 1]
       if (!deepEnough(a) || !deepEnough(b)) continue
+      // Inside an open cavern the tunnel is only a ledge: no roof hangs over it, past a short header at the mouth.
+      if (shape.region === 'underground' && openRoomAt(a.x, a.z, 3) && openRoomAt(b.x, b.z, 3)) continue
       const dx = b.x - a.x, dz = b.z - a.z, size = hypot2(dx, dz) || 1
       // Overlap the next fill a little along the tunnel so no seam opens on a bend.
-      const ux = dx / size, uz = dz / size, sx = -uz * width, sz = ux * width
+      const ux = dx / size, uz = dz / size, nx = -uz, nz = ux
       const a0 = vec(a.x - ux * 0.8, a.y + shape.height, a.z - uz * 0.8), b0 = vec(b.x + ux * 0.8, b.y + shape.height, b.z + uz * 0.8)
-      const corners = [vec(a0.x + sx, a0.y, a0.z + sz), vec(a0.x - sx, a0.y, a0.z - sz), vec(b0.x - sx, b0.y, b0.z - sz), vec(b0.x + sx, b0.y, b0.z + sz)]
-      // A hair under the ground, so the ground covers the fill's edges where it curves between the fill's corners.
-      const tops = [...corners, a0, b0].map(({ x, y, z }) => vec(x, Math.max(y + 0.3, topAt(x, z, y) - 0.15), z))
-      const cover = fill([...corners, ...tops])
-      add(shape.region, cover)
-      groundCover.add(cover)
+      for (let lane = 0; lane < fillLanes; lane++) {
+        const near = -width + 2 * width * lane / fillLanes, far = -width + 2 * width * (lane + 1) / fillLanes
+        const corners = ([[a0, near], [a0, far], [b0, far], [b0, near]] as const).map(([end, across]) =>
+          vec(end.x + nx * across, end.y, end.z + nz * across))
+        // A hair under the ground at each corner, then lowered until no part of the top pokes through a dip between them.
+        let tops = corners.map(({ x, y, z }) => Math.max(y + 0.3, topAt(x, z, y) - 0.15))
+        let poke = 0
+        for (let i = 0; i <= 4; i++) {
+          for (let j = 0; j <= 4; j++) {
+            const u = i / 4, v = j / 4
+            const x = lerp(lerp(corners[0].x, corners[1].x, v), lerp(corners[3].x, corners[2].x, v), u)
+            const z = lerp(lerp(corners[0].z, corners[1].z, v), lerp(corners[3].z, corners[2].z, v), u)
+            poke = Math.max(poke, hullTop(tops, u, v) - (topAt(x, z, a0.y) - 0.08))
+          }
+        }
+        tops = tops.map((top, k) => Math.max(corners[k].y + 0.3, top - poke))
+        const cover = fill([...corners, ...corners.map(({ x, z }, k) => vec(x, tops[k], z))])
+        add(shape.region, cover)
+        groundCover.add(cover)
+      }
       coveredTunnel.push({ shape, a, b })
     }
   }
@@ -997,6 +1074,21 @@ function build(): ParadisoBuild {
   })
   solids.push(...rimSkirt(rimBand))
   const at = (x: number, z: number, lift = 0) => vec(x, surfaceAt(x, z) + lift, z)
+  /** The lowest ground under a round footprint, so anything standing on a slope meets the ground all round. */
+  const footing = (x: number, z: number, r: number) => {
+    let low = surfaceAt(x, z)
+    for (let i = 0; i < 12; i++) {
+      const { cos, sin } = turnOf(i / 12 * Math.PI * 2)
+      for (const k of [0.5, 1]) low = Math.min(low, surfaceAt(x + cos * r * k, z + sin * r * k))
+    }
+    return low
+  }
+  /** The lowest ground under a rectangle `wx` by `wz`. */
+  const rectFooting = (x: number, z: number, wx: number, wz: number) => {
+    let low = Infinity
+    for (const sx of [-0.5, -0.25, 0, 0.25, 0.5]) for (const sz of [-0.5, -0.25, 0, 0.25, 0.5]) low = Math.min(low, surfaceAt(x + sx * wx, z + sz * wz))
+    return low
+  }
   /** A box standing on the ground at (x, z), `height` tall. */
   const standing = (x: number, z: number, width: number, height: number, depth: number, tone: StageTone = 'facade', base = surfaceAt(x, z)) =>
     block(x, base + height / 2, z, width, height, depth, tone)
@@ -1008,7 +1100,7 @@ function build(): ParadisoBuild {
   const shop = (model: string, x: number, z: number, width: number, depth: number, roof: number, yaw = 0) => {
     const turned = Math.abs(Math.sin(yaw)) > 0.7
     const wx = turned ? depth : width, wz = turned ? width : depth
-    const base = Math.min(...[-1, 1].flatMap(sx => [-1, 1].map(sz => surfaceAt(x + sx * wx / 2, z + sz * wz / 2)))) - 0.6
+    const base = rectFooting(x, z, wx, wz) - 0.6
     const body = block(x, (base + roof) / 2, z, wx, roof - base, wz, 'facade')
     add('sunburst', body)
     dress(model, vec(x, base, z), { x: width, y: roof - base + 0.7, z: depth }, yaw, body)
@@ -1021,7 +1113,7 @@ function build(): ParadisoBuild {
   const house = (model: string, x: number, z: number, width: number, depth: number, height: number, yaw = 0) => {
     const turned = Math.abs(Math.sin(yaw)) > 0.7
     const wx = turned ? depth : width, wz = turned ? width : depth
-    const base = Math.min(...[-1, 1].flatMap(sx => [-1, 1].map(sz => surfaceAt(x + sx * wx / 2, z + sz * wz / 2)))) - 0.6
+    const base = rectFooting(x, z, wx, wz) - 0.6
     const eave = base + height * 0.55, ridge = base + height - 0.4
     const body = block(x, (base + eave) / 2, z, wx, eave - base, wz, 'facade')
     const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => vec(x + sx * wx / 2, eave, z + sz * wz / 2))
@@ -1069,65 +1161,65 @@ function build(): ParadisoBuild {
     const x1 = room.id === 'cloudport-station' ? 161 : room.x1
     add(room.region, deck((room.x0 + x1) / 2, room.floor, (room.z0 + room.z1) / 2, x1 - room.x0, room.z1 - room.z0, 1.2, 'floor'))
   }
+  /**
+   * Tunnel decks, cut into runs. Where a tunnel reaches into an open cavern its deck narrows to a bridge's width, so
+   * the cavern stays a chasm crossed on narrow spans rather than a wide floor.
+   */
+  const decks: { path: Vec3[]; half: number; region: RegionId }[] = []
   for (const shape of tunnels) {
     if (shape.trough) continue
-    add(shape.region, curvedRoad(shape.path, shape.half * 2 - 1, { thickness: 1.2, openEnd: 'both', spacing: 3, tone: 'floor' }))
+    const centerline = railPath(shape.path, { spacing: 2 })
+    const narrow = centerline.map(point => shape.region === 'underground' && Boolean(openRoomAt(point.x, point.z, 1)))
+    // A stub of a few points takes its neighbors' width, so no run is too short to stand on.
+    for (let start = 0; start < narrow.length;) {
+      let end = start
+      while (end + 1 < narrow.length && narrow[end + 1] === narrow[start]) end++
+      if (end - start < 3 && (start > 0 || end < narrow.length - 1)) narrow.fill(!narrow[start], start, end + 1)
+      start = end + 1
+    }
+    let run: Vec3[] = []
+    const close = (thin: boolean) => {
+      if (run.length > 1) decks.push({ path: run, half: thin ? bridgeHalf : shape.half - 0.5, region: shape.region })
+    }
+    for (const [index, point] of centerline.entries()) {
+      if (index > 0 && narrow[index] !== narrow[index - 1]) {
+        close(narrow[index - 1])
+        run = [run[run.length - 1]]
+      }
+      run.push(point)
+    }
+    close(narrow[narrow.length - 1])
   }
-  const [concourse, grotto, station] = rooms
+  for (const deck of decks) {
+    add(deck.region, curvedRoad(deck.path, deck.half * 2, { thickness: 1.2, openEnd: 'both', spacing: 3, tone: 'floor' }))
+  }
+  const [, grotto, station] = rooms
   // The east face of the Concourse is open for the length of the plaza. Its west ramp joins the Bloom cut.
   add('underground',
     block(2, 3.5, 38, 2, 13, 2, 'wall'),
     block(-10, 3.5, 38, 2, 13, 2, 'wall'),
-    beam(vec(7, concourse.floor, 40), vec(13, 2, 53), 7, 1.2, 'ramp'),
+    beam(...landings.concourse, 'ramp'),
   )
-  /** Open caverns' floor is gone: what stood on it now rises from below the island's underside. */
-  const abyss = paradisoUnderside - 2
-  const rising = (x: number, z: number, width: number, height: number, depth: number, tone: StageTone, base: number) =>
-    standing(x, z, width, height + base - abyss, depth, tone, abyss)
-  for (const [x, z, height] of [[-109, 27, 7], [-90, 48, 11]]) {
-    add('underground', rising(x, z, 3, height, 3, 'oxide', grotto.floor))
-  }
   add('underground', beam(vec(-120, grotto.floor, 29), vec(-120, 4, 65), 9, 1.2, 'ramp'))
   add('cloudport',
     standing(124, 0, 36, 1.4, 5, 'deck', station.floor),
     beam(vec(135, station.floor, -16), vec(102, station.roof, -16), 7, 1.2, 'ramp'),
   )
-  // Landmarks leave the center aisles clear for running, slides and bouncing projectiles.
-  add('underground',
-    rising(-97, -54, 7, 19, 7, 'oxide', -24),
-    rising(-77, -52, 8, 15, 8, 'steel', -24),
-    rising(-93, -37, 12, 7, 4, 'ledge', -24),
-    deck(-88, -11, -51, 24, 6, 1.4, 'steel'),
-    rising(-34, -91, 15, 7, 6, 'ledge', -25),
-    rising(-17, -95, 18, 8, 5, 'oxide', -25),
-    rising(-6, -74, 9, 4, 4, 'ledge', -25),
-    deck(-18, -12, -88, 40, 6, 1.4, 'steel'),
-    rising(62, -43, 8, 13, 7, 'steel', -22),
-    rising(79, -58, 6, 17, 10, 'oxide', -22),
-    rising(89, -47, 5, 7, 9, 'ledge', -22),
-    deck(76, -8, -50, 33, 6, 1.4, 'steel'),
-    ...rockBands(-40, 89, 15, 13, 0.4, [
-      { y: abyss, scale: 1.1, drift: 0 }, { y: -20, scale: 0.9, drift: 0.5 },
-      { y: -12, scale: 0.53, drift: 1.6 }, { y: -5, scale: 0.25, drift: 2.8 },
-    ], ['cliff', 'ledge', 'cliff']),
-    rising(-27, 95, 12, 5, 4, 'ledge', -27),
-    deck(-43, -19, 95, 26, 6, 1.2, 'steel'),
-    rising(62, 72, 7, 5, 6, 'ledge', -23),
-    rising(72, 57, 5, 9, 4, 'oxide', -23),
-    deck(65, -13, 70, 18, 6, 1.4, 'steel'),
-  )
   // Bridges: each flat walk across an open cavern is a narrow deck over the drop.
-  const openRoom = ({ x, z }: Point) => rooms.find(room => room.open && x > room.x0 && x < room.x1 && z > room.z0 && z < room.z1)
-  const bridges = roomWalks.filter(walk => walk.every(point => point.y === walk[0].y) && walk.some(point => openRoom(point)))
+  const bridges = roomWalks.filter(walk => walk.every(point => point.y === walk[0].y) && walk.some(point => openRoomAt(point.x, point.z)))
   for (const walk of bridges) {
-    add('underground', curvedRoad(walk, 5, { thickness: 1.2, openEnd: 'both', spacing: 3, tone: 'floor' }))
+    add('underground', curvedRoad(walk, bridgeHalf * 2, { thickness: 1.2, openEnd: 'both', spacing: 3, tone: 'floor' }))
   }
-  // A glowing crystal on a pillar in each cavern, the big one in the Grotto.
-  for (const { x, z, top, size, r } of [
-    { x: -110, z: 46, top: -22, size: 22, r: 4.5 }, { x: -72, z: -34, top: -30, size: 12, r: 3 },
-    { x: -8, z: -95, top: -31, size: 13, r: 3 }, { x: 91, z: -59, top: -28, size: 12, r: 3 },
-    { x: -16, z: 97, top: -33, size: 13, r: 3 },
+  /** Open caverns' floor is gone: the abyss below them opens through the island's underside. */
+  const abyss = paradisoUnderside - 2
+  // A glowing crystal in each cavern, deep in the chasm under the crossings: light from below, nothing in the way.
+  // The big one is in the Grotto.
+  for (const { x, z, floor, size, r } of [
+    { x: -110, z: 46, floor: grotto.floor, size: 22, r: 4.5 }, { x: -72, z: -34, floor: -24, size: 13, r: 3 },
+    { x: -8, z: -95, floor: -25, size: 14, r: 3 }, { x: 91, z: -59, floor: -22, size: 13, r: 3 },
+    { x: -16, z: 97, floor: -27, size: 14, r: 3 },
   ]) {
+    const top = floor - 10 - size * 0.8
     const rock = column(x, z, abyss, top, r * 1.3, r, 'cliff', 10)
     const shard = column(x, z, top, top + size * 0.8, r * 1.2, r * 0.5, 'deck', 8)
     add('underground', rock, shard)
@@ -1160,7 +1252,7 @@ function build(): ParadisoBuild {
 
   /** A round pier from the ground up to `top`, under a bridge or a deck. */
   const pier = (x: number, z: number, top: number, radius = 1.8, tone: StageTone = 'wall') =>
-    column(x, z, surfaceAt(x, z) - 1, top, radius * 1.2, radius, tone, 12)
+    column(x, z, footing(x, z, radius * 1.2) - 1, top, radius * 1.2, radius, tone, 12)
   /** Piers under a slab running from `from` to `to` along its top, wherever the drop beneath is worth one. */
   const piersUnder = (from: Vec3, to: Vec3, thickness: number, at: readonly number[], offset: Point = p(0, 0)) =>
     at.flatMap(t => {
@@ -1179,7 +1271,7 @@ function build(): ParadisoBuild {
   shop('hall-a', -25, -42, 16, 10, 27)
   shop('shop-d', 19, -42, 13, 10, 33)
   {
-    const base = surfaceAt(-1, -41) - 1
+    const base = footing(-1, -41, 7) - 1
     const legs = column(-1, -41, base, 26, 2.2, 1.7, 'steel')
     const tank = loft([{ outline: circle(-1, -41, 4.6, 20), y: 25.4 }, { outline: circle(-1, -41, 6.5, 20), y: 27 },
       { outline: circle(-1, -41, 6.5, 20), y: 30 }], 'deck')
@@ -1190,35 +1282,17 @@ function build(): ParadisoBuild {
     vec(17.5, 33, -36.4)], 7, { thickness: 1.2, tone: 'ramp', openEnd: 'both', bank: [0, 0.06, 0.1, 0.1, 0.06, 0] })
   add('sunburst', windUp, ...trestle(windUp, 8, surfaceAt, { minimum: 2 }))
 
-  // Meridian Spire: a striped mast with round pads stepping round it, each on an arm, from the west roof up to a
-  // round deck. A turbine on the deck's rim throws toward the Garden over two stepping-stone islets.
-  // The mast is a red-and-white lattice tower over a plain column, the Sunburst fan turning at its top. Grassy hex
-  // blocks float round it as the steps, with no arms: toy platforms.
-  const mastBase = surfaceAt(spire.x, spire.z) - 1
+  // Meridian Spire: a red-and-white lattice mast over a plain column, the Sunburst fan turning at its top. Nothing
+  // floats round it: the Garden is reached by the silo's plume or the plaza cannon.
+  const mastBase = footing(spire.x, spire.z, 5.5) - 1
   const mast = column(spire.x, spire.z, mastBase, spire.top, 3.2, 2.2, 'wall')
   add('sunburst', mast)
   dress('mast', vec(spire.x, mastBase, spire.z), { x: 11, y: spire.top + 4 - mastBase, z: 11 }, 0, mast)
   dressing.push({ model: 'sunburst', at: vec(spire.x, spire.top - 11, spire.z + 3.5), yaw: 0, size: { y: 24 }, glow: true })
-  /** A floating grass block: its flat top at `top`, hexagonal, `r` to its corners. */
-  const hexPad = (region: RegionId, x: number, z: number, top: number, r: number, depth: number, model = 'pad-hex', yaw = 0) => {
-    const solid = pad(inset => circle(x, z, r * 0.88 - inset, 12, yaw), top, Math.min(depth, 2), 'deck')
-    add(region, solid)
-    dress(model, vec(x, top - depth, z), { x: r * 2, y: depth, z: r * 1.74 }, yaw, solid)
-  }
-  const stepsUp = 7, firstRoof = 27
-  for (let k = 0; k < stepsUp - 1; k++) {
-    const y = firstRoof + (spire.deck - firstRoof) * (k + 1) / stepsUp
-    const { cos, sin } = turnOf(-Math.PI / 2 + k * Math.PI / 4)
-    hexPad('sunburst', spire.x + cos * 13, spire.z + sin * 13, y, 4.6, 2.4, 'pad-hex', k * 0.7)
-  }
-  hexPad('sunburst', spire.x, spire.z, spire.deck, 10.5, 4, 'pad-hex-tall')
-  gadgets.push(turbine('spire-turbine', vec(-21.6, 74.6, -21), vec(-20, 5, 58), 38))
-  for (const { x, z, top, r } of spireIslets) hexPad('garden', x, z, top, r + 0.6, 5, 'pad-hex-tall', x)
 
   // Exchange floors open east-west at both bridge level and the level below. The long sides supply
   // wall-kick faces, with balcony landings and a roof slope for approaches from Bloom.
   const { x, z, width, depth, lower, middle, crossing, roof } = exchange
-  const west = x - width / 2, east = x + width / 2
   add('sunburst',
     ...[lower, middle, crossing, roof].map(y => deck(x, y, z, width, depth, 1.25)),
     ...[z - depth / 2 + 1, z + depth / 2 - 1].map(side => {
@@ -1228,15 +1302,15 @@ function build(): ParadisoBuild {
       return wall
     }),
     deck(-3, middle, 11, 9, 12, 1.2),
-    beam(vec(-51, 7, 6), vec(west + 1, middle, 6), 9, 1.25, 'ramp'),
+    beam(...landings.exchangeWest, 'ramp'),
     deck(-8, lower, 21, 12, 8, 1.1),
     deck(-16, 6, 25, 10, 8, 1.1),
-    beam(vec(-47, 18, -19), vec(west + 1, roof, -1), 10, 1.25, 'ramp'),
-    beam(vec(west + 1, crossing, 15), vec(-56, 13, 15), 7, 1.2, 'ramp'),
-    beam(vec(east - 1, crossing, 8), vec(39, 12, 8), 11, 1.4, 'deck'),
-    beam(vec(0, middle, 14), vec(7, 4, 19), 6, 1.2, 'ramp'),
+    beam(...landings.exchangeRoof, 'ramp'),
+    beam(...landings.exchangeBloom, 'ramp'),
+    beam(...landings.exchangeEast, 'deck'),
+    beam(...landings.exchangeLow, 'ramp'),
     beam(vec(-15, 6, 27), vec(-11, plaza.y, 34), 6, 1.2, 'ramp'),
-    beam(vec(-11, plaza.y, 40), vec(-25, 9, 45), 8, 1.2, 'ramp'),
+    beam(...landings.plazaWest, 'ramp'),
   )
   // Houses on the town's southern and eastern edges.
   house('house-a', -14, 64, 15, 13, 13, Math.PI)
@@ -1248,15 +1322,17 @@ function build(): ParadisoBuild {
   shop('shop-g', 52, 19, 12, 11, 18, -Math.PI / 2)
   // Gate legs frame the east approach. Both its roof and the side ledge are in jumping reach.
   add('sunburst',
-    standing(41, 20, 4, 8, 10, 'facade', 10),
-    standing(55, 20, 4, 8, 10, 'facade', 10),
+    ...[41, 55].map(legX => {
+      const base = rectFooting(legX, 20, 4, 10) - 0.5
+      return block(legX, (base + 18) / 2, 20, 4, 18 - base, 10, 'facade')
+    }),
     deck(48, 20, 20, 19, 12, 2),
     deck(40, 15, 28, 9, 9, 1.2),
   )
 
   // Sunset Avenue crosses the open channel on piers and runs down onto the ground on its east side. The stunt rail
   // underneath stands on posts outside the channel.
-  const avenue = [vec(10, plaza.y, 47), vec(56, 12, 47)] as const, avenueDown = [vec(55, 12, 47), vec(82, 0, 36)] as const
+  const avenue = [vec(10, plaza.y, 47), vec(56, 12, 47)] as const, avenueDown = [landings.avenueDown[0], landings.avenueDown[1]] as const
   add('sunburst',
     deck(0, plaza.y, 46, 25, 8, 1.5),
     beam(...avenue, 12, 1.5, 'deck'),
@@ -1309,7 +1385,9 @@ function build(): ParadisoBuild {
   // --- The Highlands: the plateau and the Flume. -----------------------------------
   const flume = tunnels.find(shape => shape.id === 'flume')!
   const flumeTrough = halfpipe(flume.path, 8, 3.5, { tone: 'ledge', spacing: 2 })
-  add('highlands', flumeTrough, ...trestle(flumeTrough, 10, surfaceAt, { minimum: 2 }))
+  // No leg stands over a skylight: it would hang through the cavern below into the sky.
+  const flumeLegs = trestle(flumeTrough, 10, surfaceAt, { minimum: 2 }).filter(leg => leg.center.y - leg.size.y / 2 > paradisoUnderside)
+  add('highlands', flumeTrough, ...flumeLegs)
   // A giant water wheel against the cliff beside the falls, turning with the water.
   const wheel = drum(vec(-91, 30, -47), 7.5, 5, 'x', 'wall')
   add('highlands', wheel)
@@ -1317,41 +1395,37 @@ function build(): ParadisoBuild {
 
   // --- Bloom Valley: the windmill on the hill, the lake. ------------------------------------------------------
   // The Big Windmill: a stone tower with a rounded cap, its sails facing east over the valley and turning.
-  const mill = { x: -125, z: 105 }, millBase = surfaceAt(mill.x, mill.z) - 1, millTop = millBase + 25
+  const mill = { x: -125, z: 105 }, millBase = footing(mill.x, mill.z, 5.6) - 1, millTop = millBase + 25
   const millTower = column(mill.x, mill.z, millBase, millTop, 5.6, 3.7, 'facade')
   const millCap = column(mill.x, mill.z, millTop, millTop + 6, 4.6, 0.4, 'oxide')
   add('bloom', millTower, millCap)
   dress('windmill', vec(mill.x, millBase, mill.z), { y: 38 }, Math.PI / 2, millTower, millCap)
 
-  // Sunset Arch frames one side of the mouth. The northwest bank is the wide floor exit, with an
-  // opposing slope around the east rim and only a few pillars between fights.
-  const archPoints = Array.from({ length: 13 }, (_, i) => {
-    const { cos, sin } = yawBasis(i / 24 * Math.PI * 2)
-    return vec(arch.x + cos * arch.span, 1 + arch.crown * sin, arch.z)
-  })
-  for (let i = 1; i < archPoints.length; i++) add('ruins', beam(archPoints[i - 1], archPoints[i], 5, 4, 'cliff'))
+  // The ravine's mouth stays open: the northwest bank is the wide floor exit, with an opposing slope around the east
+  // rim and only a few pillars between fights.
   // A broken colonnade round the Colosseum's south rim, clear of the west exit and the gorge.
   for (const [angle, height] of [[0.9, 10], [1.3, 6], [1.7, 11], [2.1, 7], [2.5, 9]]) {
     const { cos, sin } = turnOf(angle)
-    const cx = colosseum.x + cos * 34.5, cz = colosseum.z + sin * 34.5, base = surfaceAt(cx, cz) - 1
+    const cx = colosseum.x + cos * 34.5, cz = colosseum.z + sin * 34.5, base = footing(cx, cz, 2.2) - 1
     add('ruins', column(cx, cz, base, base + height, 2.2, 1.9, 'cliff', 12))
   }
   for (const { x, z, height, width, depth, turn } of sunsetSpires) {
-    const base = surfaceAt(x, z) - 4
+    // The top stays where it was; the foot reaches down to the lowest ground under it, so no side hangs off a slope.
+    const top = surfaceAt(x, z) - 4 + height, base = footing(x, z, Math.max(width, depth) * 0.66) - 2, rise = top - base
     add('ruins', ...rockBands(x, z, width, depth, turn, [
       { y: base, scale: 1.32, drift: 0 },
-      { y: base + height * 0.32, scale: 1, drift: -0.5 },
-      { y: base + height * 0.43, scale: 0.84, drift: 0 },
-      { y: base + height * 0.72, scale: 0.66, drift: 1 },
-      { y: base + height * 0.8, scale: 0.56, drift: 1.4 },
-      { y: base + height, scale: 0.41, drift: 1.8 },
+      { y: base + rise * 0.32, scale: 1, drift: -0.5 },
+      { y: base + rise * 0.43, scale: 0.84, drift: 0 },
+      { y: base + rise * 0.72, scale: 0.66, drift: 1 },
+      { y: base + rise * 0.8, scale: 0.56, drift: 1.4 },
+      { y: top, scale: 0.41, drift: 1.8 },
     ], ['cliff', 'ledge', 'wall', 'ledge', 'cliff']))
   }
   // Two hoodoo perches flank the mouth: the east one catches the arch turbine's throw.
   for (const { x, z, top, width, depth, turn } of [
     { x: 69, z: 90, top: 5, width: 13, depth: 11, turn: 0.7 }, { x: 35, z: 81, top: 3, width: 11, depth: 9, turn: 2.1 },
   ]) {
-    const base = surfaceAt(x, z) - 3, height = top - base
+    const base = footing(x, z, Math.max(width, depth) * 0.58) - 2, height = top - base
     add('ruins', ...rockBands(x, z, width, depth, turn, [
       { y: base, scale: 1.15, drift: 0 }, { y: base + height * 0.45, scale: 0.86, drift: 0.4 },
       { y: top - 1.6, scale: 0.9, drift: 0.6 }, { y: top, scale: 1, drift: 0.6 },
@@ -1359,7 +1433,7 @@ function build(): ParadisoBuild {
   }
   // The giant cactus: a silhouette against the sky over the south rim.
   {
-    const base = surfaceAt(72, 164) - 1
+    const base = footing(72, 164, 3.4) - 1
     const stem = column(72, 164, base, base + 30, 3.4, 2.8, 'wall')
     add('ruins', stem)
     dress('cactus', vec(72, base, 164), { y: 34 }, 0.4, stem)
@@ -1372,25 +1446,36 @@ function build(): ParadisoBuild {
   // Cloudport: barrel-roofed hangars the east bank rides onto, the mushroom control tower, and helipads stepping up
   // along the crane pier.
   const apron = 6
-  const hangar = (cx: number, cz: number, w: number, d: number, eave: number) => [
-    standing(cx, cz - d / 2, w, eave - apron, 2, 'wall', apron),
-    standing(cx, cz + d / 2, w, eave - apron, 2, 'wall', apron),
-    barrel(cx, cz, w + 2, d + 2, eave, 4, 'steel'),
-  ]
+  /** A hangar: one solid body from the ground to just inside its barrel roof's flat underside, so nothing shows between. */
+  const hangar = (cx: number, cz: number, w: number, d: number, eave: number) => {
+    const base = rectFooting(cx, cz, w, d) - 0.5, top = eave - 1.3
+    return [block(cx, (base + top) / 2, cz, w, top - base, d, 'wall'), barrel(cx, cz, w + 2, d + 2, eave, 4, 'steel')]
+  }
+  /** Where the rim crosses the line at `z`, heading east: piers start there, so they never lie flat on the apron. */
+  const rimEast = (z: number) => {
+    let x = 120
+    while (inside(islandRim, p(x, z))) x += 0.25
+    return x
+  }
+  /** A pier at the apron's height from just inside the rim out to `outer`, `depth` across. */
+  const jetty = (z: number, outer: number, depth: number) => {
+    const inner = rimEast(z) - 1.5
+    return deck((inner + outer) / 2, apron, z, outer - inner, depth, 1.5)
+  }
   add('cloudport',
     ...hangar(107, 14, 26, 17, 13),
     ...hangar(132, -40, 25, 18, 16),
-    beam(vec(73, 8, 8), vec(93, 13, 14), 10, 1.25, 'ramp'),
-    beam(vec(121, 13, 14), vec(146, apron, 12), 8, 1.25, 'ramp'),
-    beam(vec(109, apron, -29), vec(118.5, 16, -40), 9, 1.3, 'ramp'),
-    column(101, -48, apron - 1, 29.4, 4.4, 3.4, 'facade'),
+    beam(...landings.hangarWest, 'ramp'),
+    beam(...landings.hangarEast, 'ramp'),
+    beam(...landings.hangarService, 'ramp'),
+    column(101, -48, footing(101, -48, 4.4) - 1, 29.4, 4.4, 3.4, 'facade'),
     loft([{ outline: circle(101, -48, 5.5, 20), y: 28.4 }, { outline: circle(101, -48, 9.5, 20), y: 30.2 },
       { outline: circle(101, -48, 9.5, 20), y: 31 }], 'deck'),
     ...[[150, -37, 19, 6], [166, -42, 23, 5.5], [184, -39, 27, 6]].flatMap(([x, z, top, r]) => [
       column(x, z, apron - 0.5, top - 1, 1.5, 1.2, 'steel', 12), disc(x, z, top, r, 'deck', 1.4),
     ]),
-    deck(176, apron, -4, 56, 12, 1.5),
-    deck(169, apron, -40, 42, 12, 1.5),
+    jetty(-4, 204, 12),
+    jetty(-40, 190, 12),
   )
   // The blimp, moored off the control tower, high over the apron.
   const blimpHull = ellipsoid(vec(116, 45, -66), 38, 6.5, 'deck')
@@ -1419,11 +1504,11 @@ function build(): ParadisoBuild {
     vec(-46, -27, 77), vec(-42, -27, 78), vec(-38, -27, 77), vec(-34, -27, 78), vec(-30, -27, 79), vec(-20, -25, -80),
   ]
   // A pad under every site in an open cavern that no bridge or tunnel deck already carries.
-  const carried = (point: Vec3) => [...bridges, ...tunnels.filter(shape => !shape.trough).map(shape => shape.path)].some(path =>
-    path.some(({ y }) => Math.abs(y - point.y) < 1.5) && distanceToPath(path, point.x, point.z) < 2.6)
+  const carried = (point: Vec3) => [...bridges.map(path => ({ path, half: bridgeHalf })), ...decks].some(({ path, half }) =>
+    path.some(({ y }) => Math.abs(y - point.y) < 1.5) && distanceToPath(path, point.x, point.z) < half - 0.5)
   const clusters: Vec3[][] = []
   for (const site of caveSites) {
-    if (!openRoom(site) || carried(site)) continue
+    if (!openRoomAt(site.x, site.z) || carried(site)) continue
     const near = clusters.find(group => group.some(other => Math.hypot(other.x - site.x, other.z - site.z) < 9 && other.y === site.y))
     if (near) near.push(site)
     else clusters.push([site])
@@ -1491,7 +1576,7 @@ function build(): ParadisoBuild {
         stationary: { spawn, yaw: spawnYaw },
         crossing: { spawn: vec(-15, exchange.crossing + 0.018, exchange.z), yaw: facing(vec(-15, exchange.crossing, exchange.z), 38, exchange.z) },
         cover: { spawn: vec(1, -2.982, 33), yaw: facing(vec(1, -3, 33), 20, 33) },
-        aerial: { spawn: vec(spire.x, spire.deck + 0.018, spire.z + 6), yaw: facing(vec(spire.x, spire.deck, spire.z + 6), garden.x, garden.z) },
+        aerial: { spawn: vec(garden.x, garden.top + 0.018, garden.z), yaw: facing(vec(garden.x, garden.top, garden.z), plaza.x, plaza.z) },
       },
       excursions: {
         'Underground Switchyard': { spawn: vec(-20, -24.982, -80), yaw: facing(vec(-20, -25, -80), 9, -83) },

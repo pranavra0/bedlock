@@ -51,6 +51,8 @@ const paradisoShots: Record<string, { eye: V; focus: V }> = {
   switchyard: { eye: [0, -12, -70], focus: [-30, -28, -88] },
   'machine-hall': { eye: [58, -12, -38], focus: [85, -26, -55] },
   cistern: { eye: [-18, -4, 72], focus: [-44, -34, 90] },
+  rift: { eye: [-80, -8, -30], focus: [-30, -24, -80] },
+  'grotto-wide': { eye: [-84, -4, 20], focus: [-125, -24, 60] },
   underground: { eye: [0, -40, 260], focus: [0, -20, 0] },
 }
 
