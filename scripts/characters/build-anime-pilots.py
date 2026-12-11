@@ -1,4 +1,4 @@
-"""Build the anime pilot bodies and the hair library from the VRoid CC0 samples.
+"""Build the anime pilot bodies from the VRoid CC0 samples.
 
     git show deb76be:public/models/pilot.glb > /tmp/rig.glb
     python3 scripts/characters/build-anime-pilots.py <vroid dir> /tmp/rig.glb public/models
@@ -8,7 +8,8 @@ ASSETS.md). The rig is the Quaternius Universal Base Characters pilot whose
 skeleton and clips the game is written against; commit deb76be is the last
 one where public/models/pilot.glb was that rig.
 
-Writes pilot.glb (body A, with the clips), pilot-b.glb (body B) and hair.glb.
+Writes pilot.glb (body A, with the clips) and pilot-b.glb (body B). The hair
+library is sculpted against these heads by build-hair.py; run it afterwards.
 
 Bodies. Each VRoid base body is turned to face +Z, scaled to pilot height and
 posed so its limb bones point the way the rig's do. The rig's bone names,
@@ -18,10 +19,6 @@ anime proportions stay. Clothes, hair and the painted eyes, brows and mouth
 are dropped; the game layers its own clothes and draws the face. Face and
 body share one material on a 2:1 atlas whose alpha marks the base layer
 (underwear and socks, 128) apart from skin (255) for recolouring.
-
-Hair. Each sample's hair (and its back-hair cap) becomes a rigid mesh in the
-head bone's frame, fitted to body A's head. Textures become greyscale shading
-so the game can dye it; `_TIP` is 0 at the scalp and 1 at the ends.
 """
 import io
 import os
@@ -44,20 +41,6 @@ BODIES = {
     'pilot': {'source': 'Base_Female.vrm', 'height': 1.70, 'bust': 0.32},
     'pilot-b': {'source': 'Base_Male.vrm', 'height': 1.80},
 }
-
-# Hair styles: id -> source sample.
-HAIR = {
-    'bob': 'AvatarSample_D.vrm',
-    'pixie': 'AvatarSample_D_Darkness.vrm',
-    'fluffy': 'AvatarSample_E.vrm',
-    'tufts': 'AvatarSample_F.vrm',
-    'flowing': 'AvatarSample_G.vrm',
-    'twintails': 'HairSample_Female.vrm',
-    'messy': 'HairSample_Male.vrm',
-    'swept': 'Sakurada Fumiriya.vrm',
-    'hime': 'Sendagaya Shino.vrm',
-}
-
 
 def bone_map():
     mapping = {'root': 'Root', 'pelvis': 'J_Bip_C_Hips', 'spine_01': 'J_Bip_C_Spine', 'spine_02': 'J_Bip_C_Chest',
@@ -412,78 +395,5 @@ def add_clips(writer, node_of, globals_, rig_rest, posed):
         J['animations'].append({'name': animation['name'], 'channels': channels, 'samplers': samplers})
 
 
-# Hair ---------------------------------------------------------------------
-
-def build_hair(fit):
-    writer = Writer()
-    J = writer.json
-    textures = {}
-    roots = []
-    for style, source in HAIR.items():
-        vrm = Gltf(os.path.join(source_dir, source))
-        head = vrm.world(vrm.node('J_Bip_C_Head'))[:3, 3]
-        scale = fit['faceWidth'] / face_width(vrm)
-        parts = [gather(vrm, 'Hair001', lambda name: True), gather(vrm, 'Body', lambda name: 'HAIR' in name)]
-        by_material = {}
-        for part in parts:
-            if part is None:
-                continue
-            p = (part['position'] - head) @ TURN.T * scale
-            n = part['normal'] @ TURN.T
-            for name, tris, material in part['groups']:
-                by_material.setdefault(material, []).append((p, n, part['uv'], tris))
-        primitives = []
-        all_points = np.concatenate([g[0] for groups in by_material.values() for g in groups])
-        crown = np.array([0, all_points[:, 1].max() - 0.09, 0])
-        reach = np.linalg.norm(all_points - crown, axis=1).max()
-        for material, groups in sorted(by_material.items()):
-            ps, ns, uvs, tris, base = [], [], [], [], 0
-            for p, n, uv, t in groups:
-                used = np.unique(t)
-                remap = np.full(len(p), -1)
-                remap[used] = np.arange(len(used)) + base
-                ps.append(p[used]); ns.append(n[used]); uvs.append(uv[used]); tris.append(remap[t])
-                base += len(used)
-            p, n, uv, t = (np.concatenate(x) for x in (ps, ns, uvs, tris))
-            n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
-            distance = np.linalg.norm(p - crown, axis=1)
-            tip = np.clip((distance - 0.12) / max(reach - 0.12, 0.02), 0, 1).astype(np.float32)
-            info = vrm.json['materials'][material]
-            source_tex = info['pbrMetallicRoughness']['baseColorTexture']['index']
-            key = (source, source_tex)
-            if key not in textures:
-                image = Image.open(io.BytesIO(vrm.texture_image(material))).convert('RGBA')
-                image = image.resize((512, 512), Image.LANCZOS)
-                rgba = np.asarray(image, dtype=float)
-                lum = rgba[..., :3] @ np.array([0.299, 0.587, 0.114])
-                opaque = rgba[..., 3] > 128
-                level = np.percentile(lum[opaque], 85) if opaque.any() else 255
-                grey = np.clip(lum / max(level, 1) * 255, 0, 255)
-                out = np.dstack([grey, grey, grey, rgba[..., 3]]).astype(np.uint8)
-                textures[key] = writer.texture(png(Image.fromarray(out, 'RGBA')), f'{style}-{len(textures)}')
-            back = 'HairBack' in info['name']
-            J['materials'].append({'name': f'Hair_{style}', 'alphaMode': 'MASK', 'alphaCutoff': 0.5,
-                                   'doubleSided': not back,
-                                   'pbrMetallicRoughness': {'baseColorTexture': {'index': textures[key]},
-                                                            'metallicFactor': 0, 'roughnessFactor': 1}})
-            primitives.append({'attributes': {
-                'POSITION': writer.accessor(p.astype(np.float32), 34962, minmax=True),
-                'NORMAL': writer.accessor(n.astype(np.float32), 34962),
-                'TEXCOORD_0': writer.accessor(uv.astype(np.float32), 34962),
-                '_TIP': writer.accessor(tip, 34962)},
-                'indices': writer.accessor(t.astype(np.uint32).ravel(), 34963),
-                'material': len(J['materials']) - 1})
-        J['meshes'].append({'name': f'hair_{style}', 'primitives': primitives})
-        J['nodes'].append({'name': f'hair_{style}', 'mesh': len(J['meshes']) - 1})
-        roots.append(len(J['nodes']) - 1)
-        print('hair', style, sum(J['accessors'][pr['attributes']['POSITION']]['count'] for pr in primitives), 'vertices')
-    J['nodes'].append({'name': 'hair', 'children': roots, 'extras': {'faceWidth': float(fit['faceWidth'])}})
-    J['scenes'] = [{'nodes': [len(J['nodes']) - 1]}]
-    J['scene'] = 0
-    path = os.path.join(out_dir, 'hair.glb')
-    writer.save(path)
-    print('wrote', path, f'{os.path.getsize(path) / 1e6:.1f} MB')
-
-
-fits = {key: build_body(key, spec) for key, spec in BODIES.items()}
-build_hair(fits['pilot'])
+for key, spec in BODIES.items():
+    build_body(key, spec)

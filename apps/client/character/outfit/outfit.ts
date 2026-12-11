@@ -8,8 +8,9 @@ import {
 } from './accessories'
 import { Anatomy, pilotBody } from './anatomy'
 import { FaceDriver, faceMesh, type Expression } from './face'
-import { buildShell, buildSkirt, fitOf, garmentPaint, garmentRecipe, layerOf, type ShellRecipe } from './garments'
+import { buildShell, buildSkirt, fitOf, garmentPaint, garmentRecipe, layerOf } from './garments'
 import { buildHair } from './hair'
+import { buildTrackBoots } from './track-boot'
 import { Stance } from './stance'
 import { disposeTree } from './paint'
 import { Harness } from './harness'
@@ -116,6 +117,7 @@ export class Outfit {
       const recipe = recipes[slot]
       if (!worn || !recipe) continue
       const colors = tints(slot)
+      if (worn.id === 'relay-boots') this.add(buildTrackBoots(this.anatomy, colors), this.pilot)
       const paint = garmentPaint(worn.id, colors)
       for (const shell of recipe.shells) this.add(buildShell(this.anatomy, shell, paint, layerOf[slot]), this.pilot)
       if (recipe.skirt) {
@@ -335,13 +337,13 @@ function layered(items: Appearance['items']) {
     shell.thickness = Math.max(shell.thickness, under.thickness + 0.006)
     shell.smooth = Math.max(shell.smooth ?? 0, under.smooth ?? 0)
   }
-  const rim = recipes.shoes?.shells[0]?.rim
+  const rim = recipes.shoes?.tuckAt ?? recipes.shoes?.shells[0]?.rim
   if (rim !== undefined) {
     for (const shell of recipes.bottoms?.shells ?? []) {
       if (shell.inseam !== undefined && shell.inseam > rim + 0.06) shell.inseam = rim + 0.06
     }
   }
-  return recipes as Partial<Record<ClothingSlot, { shells: ShellRecipe[]; skirt?: ReturnType<typeof garmentRecipe>['skirt'] }>>
+  return recipes
 }
 
 function faceStyle(appearance: Appearance) {

@@ -6,12 +6,14 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { companionOutline, pilotFinish, pilotOutline, type ActorOutline } from '../character/lighting'
 import { PilotSkinMaterial } from '../character/outfit/skin'
+import { applyPilotProportions } from '../character/pilot-proportions'
 import { CelMaterial } from '../environment/materials'
 import type { PilotWeapon } from '../../../packages/content/weapons/pilot'
 import { batchPaintedPanels } from './paint-batches'
 
 const loader = new GLTFLoader()
 const models = new Map<string, GLTF>()
+const clipHips = new Vector3()
 const filenames = ['pilot', 'pilot-b', 'hair', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'capsule', 'health',
   'support', 'supply-dropship', 'rigs', 'flamingo', 'crates']
 const combatModels = new Set(['pilot', 'pilot-b', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'rigs', 'flamingo'])
@@ -22,6 +24,9 @@ const outlineMaterials = new Map<CelMaterial, ActorOutline>()
 export async function loadModels(names: readonly string[] = filenames) {
   await Promise.all(names.map(async name => {
     const asset = await loader.loadAsync(import.meta.env.BASE_URL + 'models/' + name + '.glb')
+    const body = name === 'pilot' ? 'a' : name === 'pilot-b' ? 'b' : undefined
+    if (body === 'a') clipHips.copy(asset.scene.getObjectByName('pelvis')!.position)
+    if (body) applyPilotProportions(asset.scene, body)
     const finish = combatModels.has(name) ? 'gear' : sceneryRim.get(name) ?? 1
     const palette = new Map<MeshStandardMaterial, CelMaterial | MeshBasicMaterial>()
     const panels: Mesh<BufferGeometry, CelMaterial>[] = []
@@ -35,7 +40,6 @@ export async function loadModels(names: readonly string[] = filenames) {
             palette.set(source, material)
             return material
           }
-          const body = name === 'pilot' || name === 'pilot-b'
           const surface = body ? pilotFinish(source) : finish
           const parameters = {
             name: source.name, color: source.color, map: source.map, vertexColors: source.vertexColors, side: source.side,
@@ -67,6 +71,9 @@ export async function loadModels(names: readonly string[] = filenames) {
 }
 
 export const animationClips = (name: 'pilot' | 'drone' | 'flamingo') => models.get(name)!.animations
+
+/** The pelvis offset used by the pilot clips before the display bodies are fitted. */
+export const pilotClipHips = () => clipHips
 
 /** A loaded model's own scene, shared: read from it, never add it to the world. */
 export const modelScene = (name: string) => models.get(name)!.scene

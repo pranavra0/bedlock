@@ -1,9 +1,9 @@
 import {
-  callsignLength, cleanCallsign, randomAppearance, validateAppearance, type Appearance,
+  apexRelay, callsignLength, cleanCallsign, randomAppearance, validateAppearance, type Appearance,
 } from '../../packages/content/cosmetics/appearance'
 import {
-  browLabels, browShapes, cosmeticById, cosmetics, eyeLabels, eyeShapes, faceMarks, fitNamesOf, fitRange, gearSlots, hairLabels,
-  hairStyles, markLabels, slotLabels, type CosmeticItem, type GearSlot,
+  browLabels, browShapes, cosmeticById, eyeLabels, eyeShapes, faceMarks, fitNamesOf, fitRange, gearSlots, hairLabels,
+  hairStyles, markLabels, slotLabels, wardrobe, type CosmeticItem, type GearSlot,
 } from '../../packages/content/cosmetics/catalog'
 import { dyes, eyeColors, skinTones } from '../../packages/content/cosmetics/palette'
 import { element } from './ui'
@@ -40,6 +40,7 @@ export class PilotEditor {
 
   constructor(private appearance: Appearance, private readonly changed: (appearance: Appearance) => void,
     private readonly focused: (focus: EditorFocus) => void) {
+    element('pilot-relay').onclick = () => this.commit(apexRelay(this.appearance))
     element('pilot-random').onclick = () => {
       this.commit(randomAppearance(Math.floor(Math.random() * 2 ** 31), this.appearance.callsign))
     }
@@ -55,12 +56,21 @@ export class PilotEditor {
   private commit(next: Appearance, rerender = true) {
     this.appearance = validateAppearance(next)
     this.changed(this.appearance)
+    if (!this.visibleCategories().some(entry => entry.id === this.category)) {
+      this.category = 'identity'
+      this.focused('body')
+    }
     this.renderList()
     if (rerender) this.renderOptions()
   }
 
+  private visibleCategories() {
+    return categories.filter(({ id }) => id === 'identity' || id === 'face' || id === 'hair'
+      || this.appearance.items[id] || wardrobe.some(item => item.slot === id))
+  }
+
   private renderList() {
-    const buttons = categories.map(({ id, label }) => {
+    const buttons = this.visibleCategories().map(({ id, label }) => {
       const button = document.createElement('button')
       button.type = 'button'
       button.className = 'slot-button'
@@ -128,12 +138,15 @@ export class PilotEditor {
       case 'hair':
         sections.push(this.tiles('Style', hairStyles.map(id => [id, hairLabels[id]]), a.hair, hair => set({ hair: hair as Appearance['hair'] })))
         sections.push(this.swatches('Colour', dyes, a.hairColor, hairColor => set({ hairColor })))
-        sections.push(this.swatches('Tips and shine', dyes, a.hairTip, hairTip => set({ hairTip })))
+        sections.push(this.swatches('Tips', dyes, a.hairTip, hairTip => set({ hairTip })))
         break
       default: {
         const slot = this.category
         const worn = a.items[slot]
-        const choices: [string, string][] = [['', 'None'], ...cosmetics.filter(item => item.slot === slot).map(item => [item.id, item.label] as [string, string])]
+        const options = wardrobe.filter(item => item.slot === slot)
+        const current = worn && cosmeticById.get(worn.id)
+        if (current && !options.includes(current)) options.push(current)
+        const choices: [string, string][] = [['', 'None'], ...options.map(item => [item.id, item.label] as [string, string])]
         sections.push(this.tiles('Item', choices, worn?.id ?? '', id => this.wear(slot, id), true))
         if (worn) {
           const item = cosmeticById.get(worn.id)!
@@ -143,7 +156,7 @@ export class PilotEditor {
             sections.push(this.swatches(names[channel], dyes, worn.tints[channel], dye => {
               const tints = [...worn.tints]
               tints[channel] = dye
-              this.commit({ ...a, items: { ...a.items, [slot]: { id: worn.id, tints } } })
+              this.commit({ ...a, items: { ...a.items, [slot]: { ...worn, tints } } })
             }))
           })
         }

@@ -10,8 +10,11 @@ export type BodyId = typeof bodies[number]
 export const eyeShapes = ['sparkle', 'round', 'sharp', 'sleepy', 'star', 'cat'] as const
 export const browShapes = ['soft', 'bold', 'angry', 'thin'] as const
 export const faceMarks = ['none', 'blush', 'freckles', 'bandage', 'whiskers', 'stripe', 'heart'] as const
-/** Authored styles in public/models/hair.glb; see scripts/characters/build-anime-pilots.py. */
-export const hairStyles = ['messy', 'swept', 'bob', 'pixie', 'fluffy', 'tufts', 'twintails', 'flowing', 'hime'] as const
+/**
+ * Sculpted styles in public/models/hair.glb; see scripts/characters/build-hair.py. A retired style ID in a saved
+ * appearance falls back to the default style.
+ */
+export const hairStyles = ['bob', 'swept', 'ponytail'] as const
 
 export type EyeShape = typeof eyeShapes[number]
 export type BrowShape = typeof browShapes[number]
@@ -66,6 +69,7 @@ const skirt = { length: ['Length', 'Mini', 'Midi'], taper: ['Shape', 'Pencil', '
 const height = (low: string, high: string): FitNames => ['Height', low, high]
 
 export const cosmetics: readonly CosmeticItem[] = [
+  item('headwear', 'relay-clip', 'Relay radio clip', [7, 0, 5]),
   item('headwear', 'cat-ears', 'Cat ears', [4, 13]),
   item('headwear', 'fox-ears', 'Fox ears', [10, 0]),
   item('headwear', 'bunny-ears', 'Bunny ears', [0, 14]),
@@ -81,6 +85,7 @@ export const cosmetics: readonly CosmeticItem[] = [
   item('faceAccessory', 'mask', 'Cloth mask', [5, 0]),
   item('faceAccessory', 'kitsune', 'Kitsune mask', [0, 7]),
 
+  item('top', 'relay-crop', 'Relay race crop', [0, 5, 7], { fit: ['length'] }),
   item('top', 'tee', 'Tee', [0, 7], { fit: top }),
   item('top', 'crop', 'Crop top', [13, 0], { fit: top }),
   item('top', 'tank', 'Tank', [4, 0], { fit: ['fit', 'length'] }),
@@ -94,18 +99,21 @@ export const cosmetics: readonly CosmeticItem[] = [
   item('outerwear', 'longcoat', 'Long coat', [4, 7], { fit: top, fitNames: outer }),
   item('outerwear', 'haori', 'Haori', [15, 0], { fit: top, fitNames: outer }),
 
+  item('bottoms', 'relay-shorts', 'Relay sprint shorts', [7, 5, 0], { fit: ['length', 'rise'] }),
   item('bottoms', 'shorts', 'Shorts', [3, 0], { fit: ['fit', 'length', 'rise'] }),
   item('bottoms', 'pleated', 'Pleated skirt', [21, 0], { fit: ['length', 'taper', 'rise'], fitNames: skirt }),
   item('bottoms', 'cargo', 'Cargo pants', [30, 5], { fit: ['fit', 'taper', 'length', 'rise'] }),
   item('bottoms', 'joggers', 'Joggers', [4, 0], { fit: ['fit', 'taper', 'length', 'rise'] }),
   item('bottoms', 'wide', 'Wide-leg pants', [5], { fit: ['fit', 'taper', 'length', 'rise'] }),
 
+  item('legwear', 'relay-stockings', 'Relay race thigh-highs', [5, 7, 0]),
   item('legwear', 'socks', 'Socks', [0, 6], { fit: ['length'], fitNames: { length: height('Ankle', 'Knee') } }),
   item('legwear', 'thigh-highs', 'Thigh-highs', [5, 0], { fit: ['length'], fitNames: { length: height('Over-knee', 'High thigh') } }),
   item('legwear', 'striped', 'Striped thigh-highs', [0, 19], { fit: ['length'], fitNames: { length: height('Over-knee', 'High thigh') } }),
   item('legwear', 'tights', 'Tights', [5]),
   item('legwear', 'leg-warmers', 'Leg warmers', [13, 0], { fit: ['fit', 'length'], fitNames: { fit: ['Slouch', 'Neat', 'Slouchy'], length: height('Low', 'Knee') } }),
 
+  item('shoes', 'relay-boots', 'Relay track boots', [0, 5, 7]),
   item('shoes', 'sneakers', 'Sneakers', [0, 6], { fit: ['sole', 'length'], fitNames: { length: ['Cut', 'Low', 'High-top'] } }),
   item('shoes', 'platforms', 'Platforms', [5, 19], { fit: ['sole', 'length'], fitNames: { length: ['Cut', 'Low', 'Ankle'] } }),
   item('shoes', 'boots', 'Combat boots', [5, 2], { fit: ['sole', 'length'], fitNames: { length: ['Shaft', 'Ankle', 'Knee'] } }),
@@ -132,6 +140,15 @@ export const fitNamesOf = (item: CosmeticItem, axis: FitAxis) => item.fitNames?.
 
 export const cosmeticById: ReadonlyMap<string, CosmeticItem> = new Map(cosmetics.map(entry => [entry.id, entry]))
 
+/** The live wardrobe. The full catalog also resolves previously saved pieces. */
+const wardrobeIds = new Set([
+  'relay-clip', 'headband', 'visor', 'round-glasses',
+  'relay-crop', 'tank', 'turtleneck', 'relay-shorts', 'joggers',
+  'relay-stockings', 'socks', 'tights', 'relay-boots', 'sneakers',
+  'tassel', 'star', 'propeller', 'bowtie',
+])
+export const wardrobe = cosmetics.filter(item => wardrobeIds.has(item.id))
+
 export const slotLabels: Record<GearSlot, string> = {
   headwear: 'Headwear', faceAccessory: 'Face gear', top: 'Top', outerwear: 'Outerwear', bottoms: 'Bottoms',
   legwear: 'Legwear', shoes: 'Shoes', back: 'Back', charm: 'Katana charm', gunbot: 'Gunbot',
@@ -144,7 +161,4 @@ export const browLabels: Record<BrowShape, string> = { soft: 'Soft', bold: 'Bold
 export const markLabels: Record<FaceMark, string> = {
   none: 'None', blush: 'Blush', freckles: 'Freckles', bandage: 'Bandage', whiskers: 'Whiskers', stripe: 'War paint', heart: 'Heart',
 }
-export const hairLabels: Record<HairStyle, string> = {
-  messy: 'Messy', swept: 'Swept', bob: 'Bob', pixie: 'Pixie', fluffy: 'Fluffy', tufts: 'Tufts', twintails: 'Twin tails',
-  flowing: 'Flowing', hime: 'Hime cut',
-}
+export const hairLabels: Record<HairStyle, string> = { bob: 'Bob', swept: 'Swept', ponytail: 'Ponytail' }

@@ -12,7 +12,8 @@ const skyColor = /* glsl */ `
     vec3 horizon = horizonColor(ray);
     vec3 hue = mix(horizon, uZenith, smoothstep(-.045, .51, ray.y));
     float solarVeil = smoothstep(.72, .995, dot(ray, uSun));
-    hue = mix(hue, uSkyWarm, .23 * solarVeil);
+    // Lifted as it warms, so the glow around the sun stays luminous instead of greying.
+    hue = mix(hue, uSkyWarm, .23 * solarVeil) + solarVeil * vec3(.05, .035, 0.0);
     return mix(hue, uBelow, smoothstep(.05, .64, -ray.y));
   }
 `
@@ -49,7 +50,7 @@ const sunShafts = /* glsl */ `
       + .45 * (1.0 - smoothstep(0.0, .061, radius));
     float scatter = (glow + beams) * smoothstep(0.0, .13, ray.y);
     vec3 light = mix(uCloudLight, vec3(1.0), .42);
-    return mix(sky, light, scatter);
+    return mix(sky, light, scatter) + scatter * (1.0 - scatter) * vec3(.10, .075, .015);
   }
 `
 

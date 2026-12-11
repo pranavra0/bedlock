@@ -15,7 +15,7 @@ import { pilotMovement } from '../../packages/shared/movement/pilot'
 import { titanMovement } from '../../packages/content/mechs/titan'
 import { CelMaterial } from './environment/materials'
 import { boostWake, SmokeWake } from './rocket-wake-view'
-import { animationClips, model, modelScene, weaponLength, weaponModel } from './assets/models'
+import { animationClips, model, pilotClipHips, weaponLength, weaponModel } from './assets/models'
 import { ContactHold, impactFeedback, type ContactPose } from './impact-feedback'
 import { Outfit } from './character/outfit/outfit'
 import { RigView } from './rig-view'
@@ -365,8 +365,8 @@ export class Runner {
 
     const clips = animationClips('pilot')
     const idleTracks = clips.find(clip => clip.name === names.idle)!.tracks
-    // The clips are authored on body A; pelvis travel follows this body's own hips.
-    const clipHips = modelScene('pilot').getObjectByName('pelvis')!.position
+    // Retarget pelvis travel from the clip's bind pose to the fitted body's hips.
+    const clipHips = pilotClipHips()
     const hips = this.pilot.getObjectByName('pelvis')!.position.clone()
     const hipScale = hips.z / clipHips.z
     // The source character faces +Z. Simulation yaw zero faces -Z.

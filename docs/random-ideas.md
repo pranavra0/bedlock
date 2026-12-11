@@ -1,0 +1,1 @@
+- lipo clinic that removes all ur weight, occurs at random near building? POI 

@@ -28,7 +28,12 @@ export const palette = {
   cliffCool: 0x7f8aa0,
   /** Shadowed ground keeps its hue and turns toward sky blue, never grey. */
   groundShade: 0x5c78b8,
+  /** Light falling into shadow: blue sky from above, warm ground bounce from below. Multipliers, not paints. */
+  skyFill: 0xa4b4ff,
+  bounceFill: 0xe0b0a0,
   rim: 0xddecf2,
+  /** The cool back rim that cuts actors out of the shadow side. */
+  skyRim: 0xb7e4ff,
   sun: 0xffd3a1,
   skyZenith: 0x1f63d8,
   skyHorizon: 0x8fc4ec,
@@ -62,7 +67,7 @@ export const style = {
     direction: [Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)] as const, threshold: 0.27 },
   shadow: { tint: 0.33, resolution: 2048, span: 154, bias: 0.0008 },
   rim: { threshold: 0.23, strength: 0.91 },
-  fog: { density: 0.0034, baseHeight: -4, falloff: 0.048, near: 55, max: 0.66, sunWarmth: 0.47, actorDensity: 0.0009 },
+  fog: { density: 0.0034, baseHeight: -4, falloff: 0.048, near: 55, max: 0.58, sunWarmth: 0.47, actorDensity: 0.0009 },
 } as const
 
 export const quality = {

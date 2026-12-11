@@ -1,7 +1,8 @@
-import { Group, Matrix4, Mesh, Quaternion, Vector3 } from 'three'
+import { Color, Group, Matrix4, Mesh, Quaternion, Vector3 } from 'three'
 import type { Dressing } from '../../../packages/content/maps/paradiso/island'
 import { sceneryModel, type SceneryModel, type SceneryPiece } from '../assets/scenery'
 import { architectureGeometry } from './index-architecture'
+import { illustratedKind } from './illustrated-materials'
 import type { EnvironmentKit } from './kit'
 import { surfaceAppearance, type EnvironmentMaterials, type Finish } from './materials'
 
@@ -34,7 +35,37 @@ export function placement(model: SceneryModel, { at, yaw, size }: Dressing) {
     .multiply(base)
 }
 
-const finishOf = (dressing: Dressing): Finish => dressing.glow ? 'toyGlow' : 'toy'
+const sceneryFinishes: Readonly<Record<string, Finish>> = {
+  watertower: 'paintedToy', mast: 'metalToy', streetlight: 'metalToy',
+  rocket: 'paintedToy', blimp: 'paintedToy', lighthouse: 'paintedToy',
+}
+const finishOf = (dressing: Dressing): Finish => dressing.glow ? 'toyGlow' : sceneryFinishes[dressing.model] ?? 'toy'
+
+// These are the town asset recipe's glass, tomato and sunflower swatches. It bakes per-face shade
+// by scaling all three channels together, so the pigment still identifies the material.
+const glassPaint = new Color(0x9fd3ee)
+const roofPaints = [new Color(0xe5533d), new Color(0xf6c33a)]
+const townKinds = new WeakMap<SceneryPiece, Uint8Array>()
+
+function matchesPaint(r: number, g: number, b: number, paint: Color) {
+  const shade = g / paint.g
+  return shade > .4 && Math.abs(r - Math.min(1, paint.r * shade)) < .004
+    && Math.abs(b - Math.min(1, paint.b * shade)) < .004
+}
+
+function townMaterialKinds(piece: SceneryPiece) {
+  const cached = townKinds.get(piece)
+  if (cached) return cached
+  const { colors } = piece
+  const kinds = new Uint8Array(colors.length / 9)
+  for (let i = 0; i < colors.length; i += 9) {
+    const r = colors[i], g = colors[i + 1], b = colors[i + 2]
+    kinds[i / 9] = matchesPaint(r, g, b, glassPaint) ? illustratedKind.glass
+      : roofPaints.some(paint => matchesPaint(r, g, b, paint)) ? illustratedKind.enamel : illustratedKind.concrete
+  }
+  townKinds.set(piece, kinds)
+  return kinds
+}
 
 /** Bakes every dressing's still pieces into the kit. Returns the turning ones, for `addSceneryMotion` after the bake. */
 export function addScenery(kit: EnvironmentKit, dressing: readonly Dressing[], parent?: Matrix4) {
@@ -47,7 +78,8 @@ export function addScenery(kit: EnvironmentKit, dressing: readonly Dressing[], p
     const still = [...(model.body ? [model.body] : []), ...[...model.parts].filter(([name]) => !motion[name]).map(([, piece]) => piece)]
     for (const piece of still) {
       const at = transform.clone().multiply(new Matrix4().makeTranslation(piece.pivot.x, piece.pivot.y, piece.pivot.z))
-      kit.colored(finishOf(item), piece.positions, piece.normals, piece.colors, at)
+      const kinds = !item.glow && /^(shop|hall|house)-/.test(item.model) ? townMaterialKinds(piece) : undefined
+      kit.colored(finishOf(item), piece.positions, piece.normals, piece.colors, at, kinds)
     }
     if ([...model.parts.keys()].some(name => motion[name])) moving.push({ dressing: item, model, transform })
   }

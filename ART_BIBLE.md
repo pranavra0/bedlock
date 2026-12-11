@@ -16,8 +16,13 @@ The world is large, calm and legible. Players, pickups and combat cues are the l
 
 ## Rendering
 
-- Crisp cel shading: two diffuse tones with a hard boundary, cool shadows and a narrow directional rim on actors.
-- Selective ink outlines. Heavier on actors and key silhouettes, lighter or absent on distant architecture. Contact and airborne shadows stay soft and establish position.
+- Visual hierarchy: soft, colorful painted environment; crisp, ink-outlined characters and equipment; extravagant graphic combat effects.
+- Crisp cel shading: two diffuse tones with a hard boundary. Shadows are chromatic, never grey: they keep the paint's hue, cool under the sky fill (`skyFill`) and warm slightly where they face down (`bounceFill`). Lit faces step brighter as they turn toward the sun, so planes separate. Saturation boosts use vibrance, so pastels gain hue while vivid paint holds.
+- Pilot skin uses warm light and rose-toned shadows. Matte cloth keeps a firm shadow edge with sky fill on upturned folds. The sculpted hair carries angular painted shine bands, while hardware catches small, sharp glints.
+- Actors get a narrow sun rim and a cool sky rim (`skyRim`) on upturned shadow edges. Both rims pick up the underlying pigment, with quieter edges on skin and fabric.
+- Ink outlines are inverted hulls in CSS pixels. The body contour uses warm sepia, and outfit ink takes its hue from the dye over a deep violet base. The line holds full weight to about 7 m, tapers to about 60% by 36 m and drops out at 60 m. Distant architecture stays lighter or unlined. Contact and airborne shadows stay soft and establish position.
+- Haze is a slightly richer horizon blue, so distance turns blue rather than milky. Blends between blue and peach are lifted so they glow instead of greying.
+- Grade inside the material shaders, not in a full-screen pass. Patch badges, the HUD and other sprites must keep their exact look.
 - Separate foreground, middle distance and distant ruins with illustrated clouds, light haze and value steps. Haze fades distance but must never wash out nearby enemies or landing surfaces.
 - Keep post-processing light. Avoid muddy realism, neon cyberpunk and heavy bloom or blur.
 - Use one shared procedural grain source for architecture. Let large stains, seams and fine aggregate read at different distances. Blend projection axes on sloped stone where the tier has room. Keep moving modules' paint attached to the module.
@@ -68,4 +73,5 @@ Expressive effects driven by actual motion are the signature. The game should lo
 - Development server: `?lookdev=ground&quality=medium`; other fixed views are `ramp`, `high`, `down`, `mech`. Add `&light=soft` or `&graybox` to compare lighting or collision geometry. `?graybox` alone enables playable graybox.
 - `?quality=medium` or `?quality=low`: lower render cost.
 - Development comparisons: add `&finish=classic` to isolate the previous material treatment, or `&aa=smaa` to try screen-space antialiasing. Match the camera and quality tier between captures.
+- `npx tsx scripts/look-shots.ts <out dir> [shot ...]` captures character lookdev and gameplay-distance arena views with draw counts, for before-and-after comparisons.
 - Compare the same gameplay viewpoints before and after visual changes. Check ground and aerial routes, bot navigation, Titan clearance, silhouettes and frame time.

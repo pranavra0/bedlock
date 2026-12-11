@@ -15,9 +15,9 @@ class ArchitectureBatch {
   private readonly parts: ArchitecturePart[] = []
   private count = 0
 
-  add(finish: Finish, positions: readonly number[], normals?: number[], colors?: number[]) {
+  add(finish: Finish, positions: readonly number[], normals?: number[], colors?: number[], kinds?: ArrayLike<number>) {
     const { color, kind, rim } = surfaceAppearance(finish)
-    this.parts.push({ positions, normals, colors, paint: [color.r, color.g, color.b, kind, rim] })
+    this.parts.push({ positions, normals, colors, kinds, paint: [color.r, color.g, color.b, kind, rim] })
     this.count += positions.length / 3
   }
 
@@ -129,7 +129,8 @@ export class EnvironmentKit {
    * A scenery model's triangles, placed by `transform`, keeping their own per-vertex colors. They cast the baked
    * shadow like the rest of the architecture.
    */
-  colored(finish: Finish, positions: ArrayLike<number>, normals: ArrayLike<number>, colors: ArrayLike<number>, transform: Matrix4) {
+  colored(finish: Finish, positions: ArrayLike<number>, normals: ArrayLike<number>, colors: ArrayLike<number>,
+    transform: Matrix4, kinds?: ArrayLike<number>) {
     transform = this.transform.clone().multiply(transform)
     const point = new Vector3()
     const normalMatrix = new Matrix3().getNormalMatrix(transform)
@@ -141,7 +142,7 @@ export class EnvironmentKit {
       point.set(normals[i], normals[i + 1], normals[i + 2]).applyMatrix3(normalMatrix).normalize()
       turned[i] = point.x; turned[i + 1] = point.y; turned[i + 2] = point.z
     }
-    this.arena.add(finish, placed, turned, Array.from(colors))
+    this.arena.add(finish, placed, turned, Array.from(colors), kinds)
     for (const position of placed) this.shadow.push(position)
   }
 

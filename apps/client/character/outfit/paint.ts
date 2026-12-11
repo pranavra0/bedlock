@@ -1,5 +1,5 @@
 import {
-  Color, DoubleSide, LOD, Mesh, Object3D, SkinnedMesh, Vector4, type BufferGeometry, type Material, type MeshToonMaterialParameters,
+  Color, DoubleSide, LOD, Mesh, Object3D, SkinnedMesh, Vector2, Vector4, type BufferGeometry, type Material, type MeshToonMaterialParameters,
 } from 'three'
 import { CelMaterial } from '../../environment/materials'
 import { outfitOutline, type CharacterFinish } from '../lighting'
@@ -14,6 +14,7 @@ export interface GarmentPaint {
   trim?: number
   /** Width of the contrasting band along the garment's edge, in metres. */
   trimWidth?: number
+  panel?: number
   stripe?: number
   /** Stripes per metre of height; 0 for none. */
   stripeFrequency?: number
@@ -21,6 +22,8 @@ export interface GarmentPaint {
   stripeDuty?: number
   /** Bind-space height below which the trim colour is painted, for footwear soles. */
   soleLine?: number
+  /** Lower edge of a waistband in bind-space height. */
+  waistbandLine?: number
 }
 
 /**
@@ -30,8 +33,11 @@ export interface GarmentPaint {
  * changing the cut or the dyed trim.
  */
 export class GarmentMaterial extends CelMaterial {
+  readonly panel = { value: new Color() }
+  readonly panelEnabled = { value: 0 }
   readonly trim = { value: new Color() }
   readonly stripe = { value: new Color() }
+  readonly waistband = { value: new Vector2() }
   readonly bands = { value: new Vector4() }
 
   constructor(paint: GarmentPaint) {
@@ -41,6 +47,9 @@ export class GarmentMaterial extends CelMaterial {
 
   setPaint(paint: GarmentPaint) {
     this.color.set(paint.base)
+    this.waistband.value.set(paint.waistbandLine ?? 9, Number(paint.waistbandLine !== undefined))
+    this.panel.value.set(paint.panel ?? paint.base)
+    this.panelEnabled.value = Number(paint.panel !== undefined)
     this.trim.value.set(paint.trim ?? paint.base)
     this.stripe.value.set(paint.stripe ?? paint.trim ?? paint.base)
     this.bands.value.set(paint.trim === undefined ? 0 : paint.trimWidth ?? 0.018, paint.stripeFrequency ?? 0, paint.stripeDuty ?? 0.5,
@@ -49,18 +58,25 @@ export class GarmentMaterial extends CelMaterial {
 
   override onBeforeCompile(shader: Parameters<CelMaterial['onBeforeCompile']>[0]) {
     super.onBeforeCompile(shader)
+    shader.uniforms.uPanel = this.panel
+    shader.uniforms.uPanelEnabled = this.panelEnabled
     shader.uniforms.uTrim = this.trim
     shader.uniforms.uStripe = this.stripe
+    shader.uniforms.uWaistband = this.waistband
     shader.uniforms.uBands = this.bands
-    shader.vertexShader = 'attribute vec3 garment;\nvarying vec3 vGarment;\n' + shader.vertexShader
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGarment = garment;')
-    shader.fragmentShader = 'uniform vec3 uTrim, uStripe;\nuniform vec4 uBands;\nvarying vec3 vGarment;\n' + shader.fragmentShader
+    shader.vertexShader = 'attribute vec3 garment;\nattribute float dyePanel;\nvarying vec3 vGarment;\nvarying float vDyePanel;\n' + shader.vertexShader
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGarment = garment;\nvDyePanel = dyePanel;')
+    shader.fragmentShader = 'uniform vec3 uTrim, uStripe, uPanel;\nuniform vec4 uBands;\nuniform vec2 uWaistband;\nuniform float uPanelEnabled;\nvarying vec3 vGarment;\nvarying float vDyePanel;\n' + shader.fragmentShader
       .replace('#include <color_fragment>', /* glsl */ `
         #include <color_fragment>
         float edgeAA = max(0.0001, fwidth(vGarment.x) * 0.6);
         float heightAA = max(0.0001, fwidth(vGarment.y) * 0.6);
         float joinAA = max(0.0001, fwidth(vGarment.z) * 0.6);
         if (vGarment.x < 0.0) discard;
+        if (uPanelEnabled > 0.0) {
+          float panelAA = max(0.0001, fwidth(vDyePanel) * 0.65);
+          diffuseColor.rgb = mix(diffuseColor.rgb, uPanel, smoothstep(-panelAA, panelAA, vDyePanel));
+        }
         if (uBands.y > 0.0) {
           float stripeDist = abs(fract(vGarment.y * uBands.y) - 0.5);
           float stripeAA = min(0.5, heightAA * uBands.y);
@@ -69,7 +85,8 @@ export class GarmentMaterial extends CelMaterial {
         }
         float trim = uBands.x > 0.0 ? 1.0 - smoothstep(uBands.x - edgeAA, uBands.x + edgeAA, vGarment.x) : 0.0;
         float tread = 1.0 - smoothstep(uBands.w - heightAA, uBands.w + heightAA, vGarment.y);
-        diffuseColor.rgb = mix(diffuseColor.rgb, uTrim, max(trim, tread));
+        float waist = uWaistband.y * smoothstep(uWaistband.x - heightAA, uWaistband.x + heightAA, vGarment.y);
+        diffuseColor.rgb = mix(diffuseColor.rgb, uTrim, max(max(trim, tread), waist));
         float join = 1.0 - smoothstep(0.002 - joinAA, 0.014 + joinAA, vGarment.z);
         float soleJoin = 1.0 - smoothstep(0.001 - heightAA, 0.008 + heightAA, abs(vGarment.y - uBands.w));
         float contact = max(0.46 * max(join, soleJoin), gl_FrontFacing ? 0.0 : 0.30);
@@ -82,17 +99,20 @@ export class GarmentMaterial extends CelMaterial {
   override clone() {
     const copy = new GarmentMaterial({ base: 0 })
     copy.copy(this)
+    copy.panel.value.copy(this.panel.value)
+    copy.panelEnabled.value = this.panelEnabled.value
     copy.trim.value.copy(this.trim.value)
     copy.stripe.value.copy(this.stripe.value)
+    copy.waistband.value.copy(this.waistband.value)
     copy.bands.value.copy(this.bands.value)
     return copy as this
   }
 }
 
-/** Adds the pilot's ink line to a generated mesh, skinned or rigid. */
-export function inked<T extends Mesh>(mesh: T, clip = false, cloth = clip) {
+/** Adds the pilot's ink line to a generated mesh, skinned or rigid. `welded` is an attribute of smooth normals for the hull. */
+export function inked<T extends Mesh>(mesh: T, clip = false, cloth = clip, welded?: string) {
   const fill = (mesh.material as CelMaterial).color
-  const { material, range } = outfitOutline(fill, clip, cloth)
+  const { material, range } = outfitOutline(fill, clip, cloth, welded)
   const outline = (mesh as unknown as SkinnedMesh).isSkinnedMesh
     ? new SkinnedMesh(mesh.geometry, material)
     : new Mesh(mesh.geometry, material)

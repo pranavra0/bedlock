@@ -1,4 +1,4 @@
-import { BufferGeometry, Float32BufferAttribute, Matrix4, Quaternion, Euler, Vector3, type BufferAttribute } from 'three'
+import { BufferGeometry, Float32BufferAttribute, Matrix4, Mesh, Quaternion, Euler, Vector3, type BufferAttribute } from 'three'
 import { paradisoDocument } from '../../../packages/content/maps/edited-paradiso'
 import { collisionSolid, decodeSolid, documentSolids, documentTraversal, type HullData, type SolidData, type WorldDocument, type WorldObject } from '../../../packages/content/maps/world-document'
 import { distanceToPath } from '../../../packages/content/maps/landforms'
@@ -6,7 +6,7 @@ import { paradisoUnderside, rounded } from '../../../packages/content/maps/parad
 import { regions, type PlanPoint, type RegionId } from '../../../packages/content/maps/paradiso/plan'
 import { type Vec3 } from '../../../packages/shared/movement/math'
 import { heightfieldMesh, heightIndex } from '../../../packages/shared/physics/heightfield'
-import type { StageBox, StageHeightfield, StageSolid } from '../../../packages/shared/physics/stage'
+import type { StageBox, StageHeightfield, StageHull, StageSolid } from '../../../packages/shared/physics/stage'
 import { addStageSolid } from './architecture'
 import type { EnvironmentKit } from './kit'
 import type { Finish } from './materials'
@@ -67,11 +67,27 @@ export function drawWorldObject(kit: EnvironmentKit, object: WorldObject, docume
   kit.withTransform(matrix, () => {
     if (visual.style === 'ground' && 'heights' in solid) addGround(kit, solid, true, document.landscape)
     else if (visual.style === 'cover') addCover(kit, solid, document.landscape.surface)
-    else if (visual.style === 'water' && 'vertices' in solid) kit.hull('water', solid)
+    else if (visual.style === 'water' && 'vertices' in solid) addWater(kit, solid, object.id === 'water/mirror-lake')
     else addStageSolid(kit, solid, visual.style === 'standard' ? 'standard' : 'plain',
       visual.style === 'standard' ? undefined : paint(solid, object.region as RegionId), visual.smooth)
   })
   return []
+}
+
+function addWater(kit: EnvironmentKit, { vertices, faces }: StageHull, lake: boolean) {
+  const geometry = new BufferGeometry().setIndex([...faces])
+    .setAttribute('position', new Float32BufferAttribute(vertices.flatMap(({ x, y, z }) => [x, y, z]), 3))
+  geometry.computeVertexNormals()
+  if (lake) {
+    geometry.computeBoundingBox()
+    const bounds = geometry.boundingBox!
+    const center = bounds.getCenter(new Vector3())
+    const size = bounds.getSize(new Vector3())
+    geometry.setAttribute('uv', new Float32BufferAttribute(vertices.flatMap(({ x, z }) => [
+      2 * (x - center.x) / (size.x || 1), 2 * (z - center.z) / (size.z || 1),
+    ]), 2))
+  }
+  kit.mesh(lake ? 'lakeWater' : 'inlandWater', new Mesh(geometry))
 }
 
 /** Structural steel and oxide keep their own finishes; everything else takes its region's colors. */

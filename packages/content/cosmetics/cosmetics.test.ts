@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
-  appearanceKey, callsignLength, cleanCallsign, decodeAppearance, defaultAppearance, encodeAppearance, randomAppearance,
+  apexRelay, appearanceKey, callsignLength, cleanCallsign, decodeAppearance, defaultAppearance, encodeAppearance, randomAppearance,
   validateAppearance,
 } from './appearance'
-import { browShapes, cosmeticById, cosmetics, eyeShapes, faceMarks, fitAxes, gearSlots, hairStyles } from './catalog'
+import { browShapes, cosmetics, eyeShapes, faceMarks, fitAxes, gearSlots, hairStyles, wardrobe } from './catalog'
 import { dyes } from './palette'
 import { naturalHair, styleKits } from './styles'
 
@@ -30,6 +30,18 @@ describe('cosmetic catalog', () => {
 
   it('offers something for every slot', () => {
     for (const slot of gearSlots) expect(cosmetics.some(item => item.slot === slot)).toBe(true)
+  })
+})
+
+describe('Apex Relay', () => {
+  it('applies the matching kit and round-trips while retaining pilot identity', () => {
+    const pilot = { ...defaultAppearance, callsign: 'Arc', body: 'b' as const, skin: 5, hair: 'swept' as const }
+    const kit = apexRelay({ ...pilot, items: { outerwear: { id: 'hoodie', tints: [0, 0] } } })
+    expect(kit).toMatchObject({ callsign: 'Arc', body: 'b', skin: 5, hair: 'swept' })
+    expect(Object.values(kit.items).map(item => item.id)).toEqual([
+      'relay-crop', 'relay-shorts', 'relay-stockings', 'relay-boots', 'relay-clip',
+    ])
+    expect(decodeAppearance(encodeAppearance(kit))).toEqual(kit)
   })
 })
 
@@ -117,7 +129,7 @@ describe('style kits', () => {
   it('only name real items in their own slots and real swatches', () => {
     for (const kit of styleKits) {
       for (const [slot, ids] of Object.entries(kit.slots)) {
-        for (const id of ids ?? []) if (id) expect(cosmeticById.get(id)?.slot, `${kit.id} ${id}`).toBe(slot)
+        for (const id of ids ?? []) if (id) expect(wardrobe.find(item => item.id === id)?.slot, `${kit.id} ${id}`).toBe(slot)
       }
       for (const dye of [...kit.neutrals, ...kit.accents, ...kit.hairDyes, ...naturalHair]) expect(dye).toBeLessThan(dyes.length)
       for (const hair of kit.hair) expect(hairStyles).toContain(hair)

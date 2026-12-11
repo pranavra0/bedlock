@@ -2,6 +2,7 @@ import {
   BoxGeometry, BufferGeometry, CatmullRomCurve3, Color, ConeGeometry, CylinderGeometry, DoubleSide, ExtrudeGeometry,
   Float32BufferAttribute, Group, LatheGeometry, MathUtils, Mesh, Shape, SphereGeometry, TorusGeometry, Vector2, Vector3, type Object3D,
 } from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { HeadShape } from './anatomy'
 import type { HairCrown } from './hair'
 import { cel, inked } from './paint'
@@ -143,6 +144,32 @@ export function buildHeadwear(frame: Object3D, head: HeadShape, hair: HairCrown,
     hair.tuck(0.024, radius.y * 0.86, radius.x * 1.04, radius.z * 1.16, 0)
   }
   switch (id) {
+    case 'relay-clip': {
+      const mount = headwearMount(head, hair, -radius.x * 0.79, radius.z * 0.31)
+      const parts: BufferGeometry[] = []
+      // Two rear-swept fins share the same beveled radio housing.
+      const fin = (points: [number, number][], color: number, depth: number) => {
+        const shape = new Shape(points.map(([x, y]) => new Vector2(x, y)))
+        const geometry = new ExtrudeGeometry(shape, {
+          depth, bevelSize: 0.002, bevelThickness: 0.002, bevelSegments: 1,
+        })
+        const swatch = new Color(color)
+        const rgb = new Float32Array(geometry.getAttribute('position').count * 3)
+        for (let i = 0; i < rgb.length; i += 3) swatch.toArray(rgb, i)
+        geometry.setAttribute('color', new Float32BufferAttribute(rgb, 3))
+        parts.push(geometry)
+      }
+      const housing = colors[2] ?? primary
+      fin([[0.023, -0.024], [-0.015, -0.026], [-0.068, 0.069], [-0.037, 0.067], [0.034, -0.006]], housing, 0.016)
+      fin([[0.017, -0.012], [-0.011, -0.014], [-0.081, 0.090], [-0.060, 0.086]], primary, 0.021)
+      fin([[0.012, -0.016], [-0.005, -0.020], [-0.048, 0.028], [-0.032, 0.024]], second, 0.025)
+      const clip = new Mesh(mergeGeometries(parts), cel(housing, 'gear', { vertexColors: true }))
+      for (const part of parts) part.dispose()
+      inked(clip)
+      clip.material.color.set(0xffffff)
+      root.add(at(clip, mount.add(new Vector3(-0.015, -0.016, 0.005)), [-0.20, -0.77, 0.07]))
+      break
+    }
     case 'cat-ears':
     case 'fox-ears': {
       const fox = id === 'fox-ears'

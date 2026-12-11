@@ -178,6 +178,7 @@
   font-size: .9rem;
   text-align: left;
 }
+.outfit-actions { display: flex; flex-wrap: wrap; gap: .25rem .8rem; }
 .option-tile:hover { background: transparent; color: var(--paper); }
 .option-tile[aria-pressed="true"] { color: var(--paper); text-decoration: underline; text-decoration-color: var(--rust); text-underline-offset: .3em; }
 .tile-chips { display: flex; flex: none; }

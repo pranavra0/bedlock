@@ -1,6 +1,7 @@
 import { BufferAttribute, BufferGeometry } from 'three'
+import { illustratedKind } from './illustrated-materials'
 
-const stride = 11
+const stride = 12
 
 export interface ArchitecturePart {
   positions: readonly number[]
@@ -8,6 +9,8 @@ export interface ArchitecturePart {
   paint: readonly [number, number, number, number, number]
   /** Per-vertex colors, three per position, in place of the paint's color. */
   colors?: readonly number[]
+  /** A finish kind per triangle for scenery with several painted materials. */
+  kinds?: ArrayLike<number>
 }
 
 /** Build the exact vertex records while retaining the authored triangle order. */
@@ -20,7 +23,17 @@ export function architectureGeometry(parts: readonly ArchitecturePart[], count: 
   let corner = 0
   let vertices = 0
 
-  for (const { positions, normals, paint, colors } of parts) {
+  for (const { positions, normals, paint, colors, kinds } of parts) {
+    let base = Infinity, top = -Infinity
+    // The vertical wash uses the bounds of each placed part, including mixed-material models.
+    if (kinds || paint[3] === illustratedKind.concrete
+      || (paint[3] >= illustratedKind.enamel && paint[3] !== illustratedKind.water)) {
+      for (let i = 1; i < positions.length; i += 3) {
+        base = Math.min(base, positions[i])
+        top = Math.max(top, positions[i])
+      }
+    }
+    const height = top - base
     const { fround } = Math
     for (let i = 0; i < positions.length; i += 9) {
       // Three computes flat normals from float32 positions, stores the cross
@@ -40,7 +53,10 @@ export function architectureGeometry(parts: readonly ArchitecturePart[], count: 
         storage[scratch + 3] = normals ? normals[j] : nx * scale
         storage[scratch + 4] = normals ? normals[j + 1] : ny * scale
         storage[scratch + 5] = normals ? normals[j + 2] : nz * scale
-        for (let k = 0; k < paint.length; k++) storage[scratch + 6 + k] = colors && k < 3 ? colors[j + k] : paint[k]
+        for (let k = 0; k < 3; k++) storage[scratch + 6 + k] = colors ? colors[j + k] : paint[k]
+        storage[scratch + 9] = kinds ? kinds[i / 9] : paint[3]
+        storage[scratch + 10] = paint[4]
+        storage[scratch + 11] = height > .1 ? (positions[j + 1] - base) / height : .5
         let hash = 0x811c9dc5
         for (let component = 0; component < stride; component++) {
           hash = Math.imul(hash ^ packed[scratch + component], 0x01000193)
@@ -64,7 +80,7 @@ export function architectureGeometry(parts: readonly ArchitecturePart[], count: 
   // BufferAttribute uses sequential IDs. InterleavedBuffer creates UUIDs
   // from Math.random, which would shift the game's presentation draws.
   for (const [name, offset, size] of [
-    ['position', 0, 3], ['color', 6, 3], ['finishStyle', 9, 2], ['normal', 3, 3],
+    ['position', 0, 3], ['color', 6, 3], ['finishStyle', 9, 3], ['normal', 3, 3],
   ] as const) {
     const values = new Uint32Array(vertices * size)
     for (let index = 0; index < vertices; index++) {

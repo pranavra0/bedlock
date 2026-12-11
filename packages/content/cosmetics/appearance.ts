@@ -37,14 +37,23 @@ export interface Appearance {
 
 export const callsignLength = 16
 
-export const defaultAppearance: Appearance = {
-  callsign: '', body: 'a', skin: 1, base: 4, eyes: 'sparkle', eyeColor: 1, brows: 'soft', marks: 'blush',
-  hair: 'twintails', hairColor: 19, hairTip: 13,
-  items: {
-    top: { id: 'crop', tints: [0, 6] }, outerwear: { id: 'hoodie', tints: [21, 0] },
-    bottoms: { id: 'pleated', tints: [5, 0] }, legwear: { id: 'striped', tints: [0, 19] },
-    shoes: { id: 'platforms', tints: [5, 19] }, headwear: { id: 'cat-ears', tints: [5, 13] },
-  },
+export const defaultAppearance: Appearance = apexRelay({
+  callsign: '', body: 'a', skin: 1, base: 5, eyes: 'sharp', eyeColor: 1, brows: 'soft', marks: 'blush',
+  hair: 'ponytail', hairColor: 5, hairTip: 7, items: {},
+})
+
+/** Apply the coordinated Apex Relay kit while retaining the pilot's identity. */
+export function apexRelay(appearance: Appearance): Appearance {
+  return {
+    ...appearance, base: 5,
+    items: {
+      top: { id: 'relay-crop', tints: [0, 5, 7] },
+      bottoms: { id: 'relay-shorts', tints: [7, 5, 0] },
+      legwear: { id: 'relay-stockings', tints: [5, 7, 0] },
+      shoes: { id: 'relay-boots', tints: [0, 5, 7] },
+      headwear: { id: 'relay-clip', tints: [7, 0, 5] },
+    },
+  }
 }
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)

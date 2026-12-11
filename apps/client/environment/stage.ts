@@ -1,5 +1,5 @@
 import {
-  DepthTexture, FogExp2, Group, Matrix4, MeshDepthMaterial, OrthographicCamera, RedFormat,
+  Color, DepthTexture, FogExp2, Group, Matrix4, MeshDepthMaterial, OrthographicCamera, RedFormat,
   Scene, UnsignedIntType, Vector3, WebGLRenderTarget, type Camera, type WebGLRenderer,
 } from 'three'
 import { addAtmosphere } from './atmosphere'
@@ -59,6 +59,9 @@ export function makeStage(canvas: HTMLCanvasElement, build: StageBuild,
   const shadowColor = materials.lighting.uGroundShade.value.clone()
   const meteorSun = sunColor.clone().setHex(0xff7343)
   const meteorShadow = shadowColor.clone().setHex(0x592538)
+  const fills = [materials.lighting.uSkyFill.value, materials.lighting.uBounceFill.value]
+  const fillColors = fills.map(fill => fill.clone())
+  const meteorFills = [new Color(0xc87890), new Color(0xff9a78)]
   finish?.(root, materials)
 
   return {
@@ -77,6 +80,7 @@ export function makeStage(canvas: HTMLCanvasElement, build: StageBuild,
       atmosphere.meteorTint(amount)
       materials.lighting.uSunTint.value.copy(sunColor).lerp(meteorSun, amount)
       materials.lighting.uGroundShade.value.copy(shadowColor).lerp(meteorShadow, amount)
+      fills.forEach((fill, index) => fill.copy(fillColors[index]).lerp(meteorFills[index], amount))
     },
     resize(width: number, height: number) {
       game.resize(width, height)

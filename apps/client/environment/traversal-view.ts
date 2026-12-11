@@ -14,7 +14,7 @@ import type { EnvironmentMaterials, Finish } from './materials'
  */
 const railLook: Record<RailKind, { tube: Finish; sleeper: Finish }> = {
   express: { tube: 'railRed', sleeper: 'railWhite' },
-  urban: { tube: 'steel', sleeper: 'railWhite' },
+  urban: { tube: 'railSteel', sleeper: 'railWhite' },
   subway: { tube: 'steel', sleeper: 'railGold' },
   sky: { tube: 'railWhite', sleeper: 'railGold' },
   stunt: { tube: 'railYellow', sleeper: 'railRed' },

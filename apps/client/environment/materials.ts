@@ -8,6 +8,7 @@ import { characterLightingGLSL, characterUniforms, type CharacterFinish } from '
 import { explosionLightingGLSL, explosionLightUniforms } from '../explosion-lighting'
 import { palette, style, type Quality } from './palette'
 import { makeSurfaceNoise, paintNoiseGLSL } from './noise'
+import { illustratedKind, illustratedMaterialsGLSL } from './illustrated-materials'
 
 export const staticShadowLayer = 1
 
@@ -58,9 +59,9 @@ const surfaces = {
   highlands0: regionPlane('highlands', 0), highlands1: regionPlane('highlands', 3), highlands2: regionPlane('highlands', 1),
   bloom0: regionPlane('bloom', 3), bloom1: regionPlane('bloom', 2), bloom2: regionPlane('bloom', 1),
   ruins0: regionPlane('ruins', 0), ruins1: regionPlane('ruins', 1), ruins2: regionPlane('ruins', 3),
-  sandstone: { color: 0xc38156, kind: 13 },
-  sandstoneBand: { color: 0xeaad77, kind: 13 },
-  sandstoneDark: { color: 0xae6d4c, kind: 13 },
+  sandstone: { color: 0xc38156, kind: illustratedKind.sandstone },
+  sandstoneBand: { color: 0xeaad77, kind: illustratedKind.sandstone },
+  sandstoneDark: { color: 0xae6d4c, kind: illustratedKind.sandstone },
   cloudport0: regionPlane('cloudport', 0), cloudport1: regionPlane('cloudport', 1), cloudport2: regionPlane('cloudport', 2),
   underground0: regionPlane('underground', 1), underground1: regionPlane('underground', 2), underground2: regionPlane('underground', 0),
   tunnelBlue: { color: 0x70b7de, kind: 15 },
@@ -79,34 +80,39 @@ const surfaces = {
   recess: { color: 0x283741, kind: 0 },
   hazard: { color: palette.hazard, rim: 0.16, kind: 4 },
   plainFacade: { color: palette.facade, kind: 11 },
-  plainOxide: { color: palette.hazard, rim: 0.16, kind: 11 },
-  plainSteel: { color: palette.steel, rim: 0.26, kind: 11 },
+  plainOxide: { color: palette.hazard, rim: 0.16, kind: illustratedKind.enamel },
+  plainSteel: { color: palette.steel, rim: 0.26, kind: illustratedKind.metal },
   plainRamp: { color: palette.roof, kind: 11 },
   plainRoadConcrete: { color: palette.roadConcrete, kind: 11 },
   lane: { color: palette.lane, kind: 6 },
   terrain: { color: palette.terrainGrass, kind: 12 },
-  // Scenery models: their colors come per vertex, recolored to the region palettes when they were built.
+  // Scenery models supply their own paint colors.
   toy: { color: 0xffffff, kind: 0 },
+  paintedToy: { color: 0xffffff, kind: illustratedKind.enamel },
+  metalToy: { color: 0xffffff, kind: illustratedKind.metal },
   // The toy town's decks and bridges in cream concrete, its ramps in road blue-gray.
   townDeck: { color: 0xeadfc8, kind: 11 },
   townRamp: { color: 0x8e97aa, kind: 11 },
   // The caverns: warm-lit floors and teal stone.
   caveFloor: { color: 0xffd9a8, kind: 11 },
-  caveStone: { color: 0x5cc4bf, kind: 11 },
+  caveStone: { color: 0x5cc4bf, kind: illustratedKind.stone },
   toyGlow: { color: 0xffffff, kind: 15 },
   // Paradiso's ground: the color carries zone weights per vertex (desert, paving, cool rock), not a paint.
   islandGround: { color: 0xffffff, kind: 16 },
   cliff: { color: palette.cliffWarm, kind: 13 },
   stone: { color: palette.rock, kind: 14 },
   water: { color: 0x698f9a, kind: 7 },
+  inlandWater: { color: 0x329bb2, kind: illustratedKind.water },
+  lakeWater: { color: 0x329bb2, kind: illustratedKind.lake },
   cascade: { color: 0xcdddcf, kind: 8 },
   ridge: { color: 0x778e99, kind: 5 },
   leaf: { color: 0xffffff, rim: 0.22, kind: 9 },
   // Traversal infrastructure shares white, red and gold, so it never takes a pickup's or ability's hue.
-  railRed: { color: 0xd8443c, rim: 0.2, kind: 4 },
-  railWhite: { color: 0xf2efe6, kind: 0 },
-  railGold: { color: 0xe8b84a, rim: 0.2, kind: 4 },
-  railYellow: { color: 0xf2cf3a, rim: 0.2, kind: 4 },
+  railRed: { color: 0xd8443c, rim: 0.2, kind: illustratedKind.enamel },
+  railWhite: { color: 0xf2efe6, kind: illustratedKind.enamel },
+  railSteel: { color: palette.steel, rim: 0.26, kind: illustratedKind.metal },
+  railGold: { color: 0xe8b84a, rim: 0.2, kind: illustratedKind.metal },
+  railYellow: { color: 0xf2cf3a, rim: 0.2, kind: illustratedKind.enamel },
 } satisfies Record<string, { color: number; kind: number; rim?: number }>
 
 export type Finish = keyof typeof surfaces
@@ -250,8 +256,28 @@ export const atmosphereGLSL = /* glsl */ `
     return square * square * glance;
   }
 
+  /** Linear-light saturation around Rec. 709 luminance. */
+  vec3 chroma(vec3 color, float amount) {
+    float luma = dot(color, vec3(.2126, .7152, .0722));
+    return max(vec3(0.0), mix(vec3(luma), color, amount));
+  }
+
+  /** Saturation that favors muted colors, so pastels gain hue while already-vivid paint holds. */
+  vec3 vibrance(vec3 color, float amount) {
+    float high = max(color.r, max(color.g, color.b));
+    float low = min(color.r, min(color.g, color.b));
+    return chroma(color, 1.0 + amount * (1.0 - (high - low) / max(high, 1e-4)));
+  }
+
   vec3 horizonColor(vec3 ray) {
-    return mix(uSkyHorizon, uSkyWarm, sunward(ray) * uSunWarmth);
+    // Blue and peach cancel to grey when mixed directly. Lift the middle of the blend so the sun side glows instead.
+    float warm = sunward(ray) * uSunWarmth;
+    return mix(uSkyHorizon, uSkyWarm, warm) + warm * (1.0 - warm) * vec3(.16, .11, .02);
+  }
+
+  /** Distant haze: the horizon color held slightly richer, so distance turns blue rather than milky. */
+  vec3 hazeColor(vec3 ray) {
+    return chroma(horizonColor(ray), 1.18);
   }
 
   float veil(vec3 start, vec3 end, float distanceToEye) {
@@ -287,6 +313,8 @@ const lighting = {
   /** How dark the drifting cloud shadows are. Zero turns them off. */
   uCloudShade: { value: 0 },
   uGroundShade: { value: new Color(palette.groundShade) },
+  uSkyFill: { value: new Color(palette.skyFill) },
+  uBounceFill: { value: new Color(palette.bounceFill) },
   uSalvagePlane: { value: new Vector4() },
   uSalvageSine: { value: 0 },
   uSalvageActive: { value: 0 },
@@ -305,7 +333,7 @@ export const lightingGLSL = /* glsl */ `
   ${explosionLightingGLSL}
   uniform vec3 uShadowTint, uSunTint, uRimTint;
   uniform float uThreshold, uRimWidth, uRimStrength, uRimScale, uShade, uShadowBias, uShadowTexel, uCloudShade;
-  uniform vec3 uGroundShade;
+  uniform vec3 uGroundShade, uSkyFill, uBounceFill;
   uniform sampler2D uSunDepth;
   uniform mat4 uSunMatrix;
   uniform vec4 uSalvagePlane;
@@ -376,27 +404,46 @@ export const lightingGLSL = /* glsl */ `
     float lit = smoothstep(uThreshold - aa, uThreshold + aa, incidence);
     if (lit > 0.0) lit *= castLight(world, normal, incidence) * salvageLight(world) * cloudLight(world);
     float crest = smoothstep(.74 - aa, .74 + aa, incidence) * step(.999, lit);
-    vec3 shade = mix(paint * vec3(.66, .62, .80), uGroundShade * (.55 + .45 * dot(paint, vec3(.33))), .16) * .84;
-    shade = mix(vec3(dot(shade, vec3(.333))), shade, 1.55);
-    vec3 sun = paint * mix(vec3(1.04), uSunTint * 1.04, .33) + uSunTint * .012;
+    vec3 shade = mix(paint * vec3(.62, .63, .9), uGroundShade * (.55 + .45 * dot(paint, vec3(.33))), .15) * .9;
+    shade = vibrance(chroma(shade, 1.45), .9);
+    vec3 sun = vibrance(paint, .25) * mix(vec3(1.06), uSunTint * 1.08, .36) + uSunTint * .014;
     sun = mix(sun, sun * vec3(1.14, 1.12, .92) + uSunTint * .03, crest);
     return mix(shade, sun, lit);
   }
 
-  vec3 cel(vec3 paint, vec3 world, vec3 normal, vec3 eye, float rimScale) {
-    float incidence = dot(normal, uSun);
+  /**
+   * Painted architecture: the lit side takes the warm sun and steps brighter on faces turned to it, so planes
+   * separate. The shadow side keeps the paint's hue, cooled by the sky above and warmed by bounce below,
+   * with a richer core band where the light turns away.
+   */
+  float surfaceDaylight(vec3 world, vec3 normal, float incidence) {
     float aa = clamp(fwidth(incidence), 0.012, 0.09);
     float lit = smoothstep(uThreshold - aa, uThreshold + aa, incidence);
     if (lit > 0.0) lit *= castLight(world, normal, incidence) * salvageLight(world) * cloudLight(world);
-    vec3 shadow = mix(paint * vec3(0.24, 0.29, 0.43), uShadowTint, uShade);
-    vec3 sun = paint * mix(vec3(1.04), uSunTint * 1.04, 0.29) + uSunTint * 0.009;
+    return lit;
+  }
+
+  vec3 celWithDaylight(vec3 paint, vec3 normal, vec3 eye, float rimScale, float incidence, float lit) {
+    vec3 fill = mix(uBounceFill, uSkyFill, smoothstep(-.9, .3, normal.y));
+    vec3 shadow = vibrance(vibrance(paint, .4) * fill, .6) * .55 + uShadowTint * .012;
+    float core = smoothstep(uThreshold - .45, uThreshold - .05, incidence) * (1.0 - lit);
+    shadow = mix(shadow, vibrance(shadow, 1.2) * vec3(1.0, .9, 1.04), core * .5);
+    // The soft review light keeps its flatter, tinted shadow.
+    shadow = mix(shadow, mix(paint * vec3(0.24, 0.29, 0.43), uShadowTint, uShade), max(0.0, uShade - .33) * 2.0);
+    float face = smoothstep(uThreshold, .95, incidence);
+    vec3 sun = vibrance(paint, .3) * mix(vec3(1.0), uSunTint, .3) * mix(.95, 1.1, face) + uSunTint * 0.01;
     float edge = abs(dot(normal, eye));
     float rim = (1.0 - smoothstep(uRimWidth * 0.62, uRimWidth, edge)) * smoothstep(0.17, 0.66, incidence);
     return mix(mix(shadow, sun, lit), uRimTint, rim * uRimStrength * rimScale);
   }
 
+  vec3 cel(vec3 paint, vec3 world, vec3 normal, vec3 eye, float rimScale) {
+    float incidence = dot(normal, uSun);
+    return celWithDaylight(paint, normal, eye, rimScale, incidence, surfaceDaylight(world, normal, incidence));
+  }
+
   vec3 aerial(vec3 paint, vec3 world, vec3 ray, float distanceToEye) {
-    return mix(paint, horizonColor(ray), veil(cameraPosition, world, distanceToEye));
+    return mix(paint, hazeColor(ray), veil(cameraPosition, world, distanceToEye));
   }
 `
 
@@ -426,7 +473,8 @@ export class CelMaterial extends MeshToonMaterial {
         vec3 worldNormal = normalize(toWorld * normal);
         vec3 blast = explosionLight(world, worldNormal, diffuseColor.rgb);
         ${actor ? /* glsl */ `
-          vec3 outgoingLight = mix(${this.finish === 'cloth' ? 'shadeCloth' : 'shadeActor'}(diffuseColor.rgb, worldNormal, -ray) + totalEmissiveRadiance + blast,
+          vec3 actorShade = ${this.finish === 'cloth' ? 'shadeCloth' : 'shadeActor'}(diffuseColor.rgb, worldNormal, -ray);
+          vec3 outgoingLight = mix(actorShade + totalEmissiveRadiance + blast,
             horizonColor(ray), 0.16 * veil(cameraPosition, world, distanceToEye));
           outgoingLight = mix(outgoingLight, vec3(1.0), uDamageFlash);
         ` : /* glsl */ `
@@ -517,6 +565,9 @@ export class EnvironmentMaterials {
 
 const vertexShader = /* glsl */ `
   varying vec3 vWorld, vNormal;
+  #if SURFACE_KIND == ${illustratedKind.lake}
+    varying vec2 vLakePoint;
+  #endif
   #if LAYERED == 1
     varying vec3 vSurfacePoint, vSurfaceNormal;
   #endif
@@ -525,11 +576,14 @@ const vertexShader = /* glsl */ `
   #endif
 
   #if BATCHED == 1
-    attribute vec2 finishStyle;
-    varying vec2 vFinishStyle;
+    attribute vec3 finishStyle;
+    varying vec3 vFinishStyle;
   #endif
 
   void main() {
+    #if SURFACE_KIND == ${illustratedKind.lake}
+      vLakePoint = uv;
+    #endif
     #if BATCHED == 1
       vFinishStyle = finishStyle;
     #endif
@@ -563,6 +617,9 @@ const vertexShader = /* glsl */ `
 
 const fragmentShader = /* glsl */ `
   ${lightingGLSL}
+  #if LAYERED == 1
+    ${illustratedMaterialsGLSL}
+  #endif
   ${paintNoiseGLSL}
   uniform vec3 uColor;
   uniform sampler2D uSurfaceNoise;
@@ -573,6 +630,9 @@ const fragmentShader = /* glsl */ `
   ${groundGLSL}
   ${islandGLSL}
   varying vec3 vWorld, vNormal;
+  #if SURFACE_KIND == ${illustratedKind.lake}
+    varying vec2 vLakePoint;
+  #endif
   #if LAYERED == 1
     varying vec3 vSurfacePoint, vSurfaceNormal;
   #endif
@@ -581,7 +641,7 @@ const fragmentShader = /* glsl */ `
   #endif
 
   #if BATCHED == 1
-    varying vec2 vFinishStyle;
+    varying vec3 vFinishStyle;
   #endif
 
   #if LAYERED == 1
@@ -633,9 +693,11 @@ const fragmentShader = /* glsl */ `
     #if BATCHED == 1
       int kind = int(vFinishStyle.x + .5);
       float rimScale = vFinishStyle.y;
+      float height = vFinishStyle.z;
     #else
       const int kind = SURFACE_KIND;
       float rimScale = uRimScale;
+      const float height = .5;
     #endif
     vec3 paint = uColor;
     #ifdef USE_COLOR
@@ -744,7 +806,7 @@ const fragmentShader = /* glsl */ `
       paint = mix(bare, turf, grass) * (1.0 - lip * .22);
     } else if (kind == 16) {
       paint = islandGround(paint, vWorld.xz, normal, vWorld.y, 1.0 - smoothstep(18.0, 64.0, distanceToEye));
-    } else if (kind == 13) {
+    } else if (kind == 13 || kind == ${illustratedKind.sandstone}) {
       // Island cliffs: tilted sandstone beds over cool rock, streaked by runoff.
       float across = abs(normal.z) > .71 ? vWorld.x : vWorld.z;
       float warp = surfaceNoise(vec2(across * .035, vWorld.y * .03));
@@ -768,11 +830,13 @@ const fragmentShader = /* glsl */ `
       float tone = surfaceNoise(vWorld.xz * .9 + vWorld.y * .7);
       paint *= mix(vec3(.88, .92, 1.02), vec3(1.08, 1.0, .9), smoothstep(.3, .7, tone));
       paint = mix(paint, grassDeep * 1.1, smoothstep(.72, .92, normal.y) * smoothstep(.45, .6, tone) * .8);
-    } else if (kind == 11) {
+    #if LAYERED == 0
+    } else if (kind == ${illustratedKind.concrete}) {
       float across = abs(normal.z) > .71 ? vWorld.x : vWorld.z;
       vec2 p = abs(normal.y) < .74 ? vec2(across, vWorld.y) : vWorld.xz;
       float weathering = surfaceNoise(p * vec2(.17, .10));
       paint *= .94 + .12 * smoothstep(.25, .75, weathering);
+    #endif
     } else if (kind == 5) {
       float geology = surfaceNoise(vWorld.xz * .051 + vec2(vWorld.y * .024, 0.0));
       float scree = smoothstep(.48, .61, geology) * smoothstep(.31, .69, normal.y);
@@ -814,8 +878,22 @@ const fragmentShader = /* glsl */ `
       paint += vec3(.14, .19, .16) * strokes * (1.0 - smoothstep(42.0, 139.0, distanceToEye));
       gl_FragColor = vec4(aerial(paint, vWorld, -eye, distanceToEye), 1.0);
     #else
-      vec3 lit = kind == 15 ? paint : (kind >= 12 && kind <= 14 || kind == 16 ? celGround(paint, vWorld, normal) : cel(paint, vWorld, normal, eye, rimScale))
-        + explosionLight(vWorld, normal, paint);
+      vec3 lit;
+      #if LAYERED == 1 && SURFACE_KIND == ${illustratedKind.lake}
+        float shore = smoothstep(.44, .92, length(vLakePoint) + .045 * sin(vWorld.x * .48 + vWorld.z * .36));
+        lit = illustratedWater(paint, vWorld, normal, eye, distanceToEye, shore);
+      #else
+        #if LAYERED == 1
+          if (kind == ${illustratedKind.water}) lit = illustratedWater(paint, vWorld, normal, eye, distanceToEye, 0.0);
+          else if (kind == ${illustratedKind.concrete} || kind >= ${illustratedKind.enamel}) {
+            lit = illustratedSolid(kind, paint, vWorld, normal, eye, height, rimScale, distanceToEye);
+          } else
+        #endif
+        if (kind == 15) lit = paint;
+        else if (kind >= 12 && kind <= 14 || kind == 16 || kind == ${illustratedKind.sandstone}) lit = celGround(paint, vWorld, normal);
+        else lit = cel(paint, vWorld, normal, eye, rimScale);
+      #endif
+      lit += explosionLight(vWorld, normal, paint);
       gl_FragColor = vec4(aerial(lit, vWorld, -eye, distanceToEye), 1.0);
     #endif
     #include <colorspace_fragment>

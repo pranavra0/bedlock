@@ -12,7 +12,7 @@ import { makeGameRenderer } from '../game-renderer'
 import { Runner } from '../rendering'
 import { isRig, type Rig } from '../../../packages/content/rigs/pilot'
 import { characterLooks, setCharacterLook, type CharacterLook, type CharacterLookName } from './lighting'
-import { decodeAppearance, defaultAppearance, randomAppearance, type Appearance } from '../../../packages/content/cosmetics/appearance'
+import { apexRelay, decodeAppearance, defaultAppearance, randomAppearance, type Appearance } from '../../../packages/content/cosmetics/appearance'
 import { expressions, type Expression } from './outfit/face'
 import { hairStyles, type HairStyle } from '../../../packages/content/cosmetics/catalog'
 
@@ -20,6 +20,7 @@ const cameraViews = {
   front: [0, 1.14, -3.65], rear: [0, 1.14, 3.65], side: [-3.65, 1.14, 0],
   'three-quarter': [-1.94, 1.18, -3.12], gameplay: [0.66, 1.68, 3.45],
   face: [0, 1.62, -1.05], 'face-side': [-0.78, 1.62, -0.72], 'face-rear': [0.55, 1.75, 0.95],
+  'face-profile': [-1.15, 1.6, 0], 'face-back': [0, 1.66, 1.15],
   feet: [-0.55, 0.45, -1.15], waist: [-0.9, 1.0, -1.9],
 } as const
 
@@ -116,16 +117,22 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
   let showCompanion = view === 'gameplay'
   let runner: Runner
   let age = 0
-  // ?outfit=<encoded appearance>, ?seed=<n> for a random one, ?body=a|b, ?hair=<style>, ?bare=1 for no gear,
+  // ?outfit=<encoded appearance>, ?seed=<n> for a random one, ?body=a|b, ?hair=<style>, ?dye=<hair>,<tips>, ?bare=1 for no gear,
   // ?expression=<name>, ?grid=<count> for a line-up.
   const seed = query.get('seed')
   const outfitQuery = query.get('outfit')
   let appearance: Appearance = outfitQuery ? decodeAppearance(outfitQuery) : seed ? randomAppearance(Number(seed)) : defaultAppearance
+  if (query.get('kit') === 'apex-relay' && !outfitQuery) {
+    appearance = apexRelay({ ...appearance, hairColor: 5, hairTip: 7 })
+  }
   const bodyQuery = query.get('body')
   if (bodyQuery === 'a' || bodyQuery === 'b') appearance = { ...appearance, body: bodyQuery }
   const hairQuery = query.get('hair')
   if (hairQuery && (hairStyles as readonly string[]).includes(hairQuery)) appearance = { ...appearance, hair: hairQuery as HairStyle }
   if (query.get('bare') === '1') appearance = { ...appearance, items: {} }
+  // ?dye=<hair>,<tips> as dye indices.
+  const [hairDye, tipDye] = query.get('dye')?.split(',').map(Number) ?? []
+  if (Number.isInteger(hairDye)) appearance = { ...appearance, hairColor: hairDye, hairTip: Number.isInteger(tipDye) ? tipDye : hairDye }
   const expressionQuery = query.get('expression') as Expression | null
   const held = expressionQuery && (expressions as readonly string[]).includes(expressionQuery) ? expressionQuery : undefined
   // ?rig=kite|anchor|tether|comet straps a flight rig on.
@@ -340,6 +347,16 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
     const frames = motion === 'fuel' ? 90 : motion === 'heavy' ? 20
       : motion === 'jump' || motion === 'slash' || motion === 'slashAlt' || motion === 'land' || motion === 'impact' ? 11 : 36
     for (let i = 1; i < frames; i++) step(1 / 60)
+    // Frame-by-frame stepping for temporal-stability captures (scripts/look-shots.ts).
+    window.bedlockLookdev = {
+      advance(seconds, orbitDegrees) {
+        if (seconds > 0) step(seconds)
+        if (orbitDegrees) camera.position.sub(orbit.target)
+          .applyAxisAngle(camera.up, orbitDegrees * Math.PI / 180).add(orbit.target)
+        orbit.update()
+        display.render(scene, camera)
+      },
+    }
   }
 
   let last = performance.now()
@@ -355,4 +372,10 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
     display.render(scene, camera)
     if (!document.body.dataset.ready) document.body.dataset.ready = 'true'
   })
+}
+
+declare global {
+  interface Window {
+    bedlockLookdev?: { advance(seconds: number, orbitDegrees?: number): void }
+  }
 }

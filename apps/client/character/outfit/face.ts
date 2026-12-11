@@ -51,14 +51,36 @@ export function faceCard(anatomy: Anatomy): FaceCard {
   const low = bottom - (span - height) / 2
   const columns = 28
   const rows = 28
+  // The skin is sampled at twice the card's resolution. Each card vertex rises to the highest skin within half a
+  // cell, so the flat card never dips under a lid or eye corner between its vertices and lets the skin cut into
+  // the drawing. A rise bigger than a crease, such as next to the nose tip, keeps the vertex's own depth.
+  const fine = (column: number, row: number) => {
+    const x = left + span * column / (columns * 2)
+    const y = low + span * row / (rows * 2)
+    return head.frontAt(x, y)
+  }
+  const skin = new Map<number, number | undefined>()
+  const skinAt = (column: number, row: number) => {
+    const key = row * (columns * 2 + 3) + column
+    if (!skin.has(key)) skin.set(key, fine(column, row))
+    return skin.get(key)
+  }
   const hits: (Vector3 | undefined)[] = []
   for (let row = 0; row <= rows; row++) {
     for (let column = 0; column <= columns; column++) {
       const x = left + span * column / columns
       const y = low + span * row / rows
       if (y < bottom || y > top || Math.abs(x - head.center.x) > halfWidth) { hits.push(undefined); continue }
-      const z = head.frontAt(x, y)
-      hits.push(z === undefined ? undefined : new Vector3(x, y, z))
+      const z = skinAt(column * 2, row * 2)
+      if (z === undefined) { hits.push(undefined); continue }
+      let envelope = z
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const near = skinAt(column * 2 + dx, row * 2 + dy)
+          if (near !== undefined && near - z < 0.004) envelope = Math.max(envelope, near)
+        }
+      }
+      hits.push(new Vector3(x, y, envelope))
     }
   }
   // A hair off the skin so the drawing never z-fights it.
