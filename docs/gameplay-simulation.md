@@ -195,7 +195,7 @@ Bots (`packages/shared/match/bot.ts`) value loot by kind, pick a slot by range a
 
 An `ArenaMap` in `packages/content/maps/` bundles everything a match reads about its arena: the stage solids and their template, bounds and `contains`, seats, mech and assault spawns, supply sites, the bot patrol, practice starts and targets, optional failures and salvage, and `routes(world)`. `createCombatWorld(map)` keeps it as `world.map`, and match, bot, loot, fracture and salvage code read it there. `routes` must return the same array while the topology holds, because bots replan when its identity changes. Sluice chooses among route variants by fracture and salvage state. Dunes has one graph.
 
-`arenaMaps` lists the maps and `defaultMapId` names the default, which is Dunes. The Movement Lab (`lab.ts`, `?map=lab`) is a 640-unit test ground for traversal infrastructure, with timed courses drawn by the client's `LabTimer`. A room takes `{ map }` as a create option and the matchmaker filters on it. The server tells each client its map before the first snapshot, and a client on the wrong map reloads onto the right one. Locally, `?map=sluice` picks Sluice. `createMatch` defaults to Sluice, so the parity trace and the fracture tests keep their arena.
+`arenaMaps` lists the maps and `defaultMapId` names the default, which is Dunes. A room takes `{ map }` as a create option and the matchmaker filters on it. The server tells each client its map before the first snapshot, and a client on the wrong map reloads onto the right one. Locally, `?map=sluice` picks Sluice. `createMatch` defaults to Sluice, so the parity trace and the fracture tests keep their arena.
 
 Three solids join boxes, hulls and roads:
 
@@ -237,7 +237,7 @@ For a new mechanic, add the smallest component that describes its data, install 
 - `abilities.test.ts` covers each ability (including charges and the Boombox crescendo), the blade, dash and recovery.
 - `pilot.test.ts` covers magazines, reloads, slots, slide fire and the gunbot fire lock.
 - `movement/terrain.test.ts` and `movement/sweep.test.ts` cover walking, sliding and riding on heightfields and sweeps.
-- `movement/traversal.test.ts` catches, rides, replays and hops off the lab's express loop, and steps on a launch pad.
+- `movement/traversal.test.ts` catches, rides, replays and hops off a synthetic express loop, and steps on a launch pad.
 - `rig.test.ts` hooks an unfamiliar body with the Tether and replays the line from a snapshot.
 - `ground.test.ts` checks the Keel skate against a standard run, the cheaper ground dash, Lift, Thrust and Turn read through the skate, Stride capped by the rig and restored from a snapshot, and Drone's fire rate and magazine.
 - `patches.test.ts` checks that Edge lands a heavy that misses without it, that a heavy reports its launch and that Weight changes how hard it hits and how far it throws, that Lift follows the rig's mechanic and its cap, and that the patched profile survives a snapshot restore over a rig.

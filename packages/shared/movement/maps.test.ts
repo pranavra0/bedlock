@@ -38,6 +38,12 @@ it.each(mapIds)('uses the shared flight model for practice, rigs, upgrades and r
     // An elevated pass catches world-height restrictions that low practice spawns miss.
     // Every rig uses the same motor while retaining its own propulsion and patch tuning.
     const sky = vec(map.practice.spawn.x, 120, map.practice.spawn.z)
+    // Free fall must use current gravity on every map.
+    resetMovement(pilot.movement, sky)
+    for (let i = 0; i < 12; i++) stepPilot(pilot, idle)
+    expect(pilot.movement.velocity.y).toBeCloseTo(-pilotMovement.gravity * 12 / 60, 9)
+    expect(pilot.movement.position.y).toBeCloseTo(sky.y - pilotMovement.gravity * 78 / (60 * 60), 6)
+
     for (const rig of [undefined, ...rigIds]) {
       equipRig(pilot, rig)
       resetMovement(pilot.movement, sky)

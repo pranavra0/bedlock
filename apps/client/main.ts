@@ -73,7 +73,6 @@ import { createMenuCamera, MenuStage } from './menu-stage'
 import { PilotEditor, type EditorFocus } from './pilot-editor'
 import { loadAppearance, loadLastMatch, saveAppearance, saveLastMatch } from './profile'
 import { appearanceForId } from '../../packages/content/cosmetics/appearance'
-import { LabTimer } from './lab-timer'
 import './style.css'
 import './menu.css'
 
@@ -153,8 +152,6 @@ async function start() {
   }
   const rangeTuning = { ...pilotMovement, rocket: { ...pilotMovement.rocket } }
   const range = spawnPilot(rangeWorld, map.practice.spawn, { pilotTuning: rangeTuning })
-  // Maps with timed courses (the movement lab) show a speed and course readout in practice.
-  const labTimer = map.traversal?.courses?.length ? new LabTimer(map.traversal.courses) : undefined
   let arena = range
   let connection: MatchConnection | undefined
   let appearance = loadAppearance()
@@ -250,15 +247,6 @@ async function start() {
   const joinLabel = element('join-match-label')
   const practiceButton = element<HTMLButtonElement>('practice')
   const practiceBattle = element<HTMLButtonElement>('practice-battle')
-  // The movement lab is its own map: the button reloads onto it, and in the lab offers the way back.
-  const openLab = element<HTMLButtonElement>('open-lab')
-  text(openLab, map.id === 'lab' ? 'Leave the lab' : 'Movement Lab')
-  openLab.onclick = () => {
-    const next = new URL(location.href)
-    if (map.id === 'lab') next.searchParams.delete('map')
-    else next.searchParams.set('map', 'lab')
-    location.href = next.href
-  }
   // Paradiso's blockout, the same way: its own map, reached from the home menu.
   const openIsland = element<HTMLButtonElement>('open-island')
   text(openIsland, map.id === 'paradiso' ? 'Leave Paradiso' : 'Paradiso')
@@ -659,7 +647,7 @@ async function start() {
     element('round-lobby').hidden = ready.hidden = !online
     element('invite-field').hidden = true
     invite.textContent = 'Invite'
-    join.hidden = practiceButton.hidden = openLab.hidden = openIsland.hidden = Boolean(connection) || practice
+    join.hidden = practiceButton.hidden = openIsland.hidden = Boolean(connection) || practice
     practiceBattle.disabled = online || joiningRoom
     element('experimental-settings').hidden = online
     element('practice-settings').hidden = !practice
@@ -672,7 +660,7 @@ async function start() {
     netStatus.hidden = !online
     text(playLabel, connection || practice ? 'Resume' : 'Solo')
     play.hidden = online
-    play.disabled = join.disabled = practiceButton.disabled = openLab.disabled = openIsland.disabled = false
+    play.disabled = join.disabled = practiceButton.disabled = openIsland.disabled = false
   }
 
   function syncLobby(state: FfaState, players: OperatorState[]) {
@@ -919,7 +907,6 @@ async function start() {
   element('refill-practice-loadout').onclick = () => { applyPracticeLoadout(); if (practice) hud.update() }
   const resetRange = () => {
     resetPractice(range, practiceChoice())
-    labTimer?.reset()
     input.clear()
     input.yaw = range.look.aim.yaw
     input.pitch = range.look.aim.pitch
@@ -1046,6 +1033,12 @@ async function start() {
       input.bind(action, code => { update(code); saveCasting() })
     }
   }
+  for (const [id, value] of [
+    ['pilot-gravity', pilotMovement.gravity], ['pilot-thrust', pilotMovement.rocket.acceleration],
+  ] as const) {
+    const control = element<HTMLInputElement>(id)
+    control.defaultValue = control.value = String(value)
+  }
   slider('pilot-gravity', value => {
     rangeTuning.gravity = value
     rangeTuning.jumpHeight = pilotMovement.jumpHeight
@@ -1063,7 +1056,9 @@ async function start() {
   }
   persistControls('bedlock-player-settings', playerSliders, () => applySliders(playerSliders))
 
-  const devPreferences = persistControls('bedlock-developer-settings', [practiceSide, ...tuning, telemetry, routes], () => {
+  // Practice overrides are session-only; each load starts from shared content defaults.
+  applySliders(tuning)
+  const devPreferences = persistControls('bedlock-developer-settings-v2', [practiceSide, telemetry, routes], () => {
     applySliders(tuning)
     syncDebug()
   })
@@ -1087,6 +1082,7 @@ async function start() {
     speed.value = '1'
     debug.checked = false
     updateSettings()
+    for (const control of tuning) control.value = control.defaultValue
     devPreferences.reset()
     practicePreferences.reset()
     if (practice) element<HTMLButtonElement>('reset-build').click()
@@ -1150,14 +1146,10 @@ async function start() {
       edge = false
       if (connection) connection.step(command, engaged && !watching)
       else {
-        const from = { ...arena.movement.position }
         stepPilot(arena, command)
         if (practice && arena === range) {
           keepRangePrism()
           touchRangeRigs()
-          const { x, z } = range.movement.velocity
-          const finished = labTimer?.step(from, range.movement.position, Math.hypot(x, z), rangeWorld.tick)
-          if (finished) hud.showNotice(finished, performance.now())
         }
       }
       current.copy(arena.movement.position)
@@ -1312,15 +1304,6 @@ async function start() {
     hud.animate(now, camera.view.fov, canvas.clientHeight, input.aiming, weapon)
     if (now - lastHud > 42) {
       hud.update()
-      const labReadout = element('lab-readout')
-      labReadout.hidden = !labTimer || !practice
-      if (labTimer && practice) {
-        const { x, z } = range.movement.velocity
-        const { peak, course } = labTimer.readout(rangeWorld.tick)
-        text(element('lab-speed'), Math.hypot(x, z).toFixed(1))
-        text(element('lab-peak'), peak)
-        text(element('lab-course'), course)
-      }
       hud.nearbyPickup(fieldState?.pickups ?? [])
       if (connection && !connection.isSolo) {
         text(element('network-population'), live ? 'Match in progress' : `${connection.operators.length} / 8 · Round ${state?.round ?? 1}`)

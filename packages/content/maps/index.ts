@@ -1,6 +1,5 @@
 import type { ArenaMap, MapId } from './arena'
 import { dunesMap } from './dunes'
-import { labMap } from './lab'
 import { editedParadisoMap } from './edited-paradiso'
 import { sluiceMap } from './sluice'
 
@@ -10,7 +9,6 @@ export { isMapId, mapIds, type ArenaMap, type MapId } from './arena'
 export const arenaMaps: Readonly<Record<MapId, ArenaMap>> = {
   sluice: sluiceMap,
   get dunes() { return dunesMap() },
-  lab: labMap,
   get paradiso() { return editedParadisoMap() },
 }
 

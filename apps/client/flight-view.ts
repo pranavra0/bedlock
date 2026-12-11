@@ -272,13 +272,11 @@ export class FlightView {
       }
       if (!item) {
         if (pickup.kind === 'patch') {
-          // A patch is its badge: upright, facing the camera, standing over its ground mark.
+          // A patch is its badge: upright and facing the camera above the ground.
           const down = Boolean(pickup.down)
           const root = new Group()
-          const mark = new Mesh(ring, patchMaterial(pickup)!)
-          mark.scale.setScalar(1.5)
           const badge = new Sprite(badgeMaterial(pickup.patch, down))
-          root.add(mark, badge)
+          root.add(badge)
           item = { root, model: new Group(), badge }
           this.loot.set(pickup.id, item)
           this.scene.add(root)

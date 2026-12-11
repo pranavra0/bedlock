@@ -33,12 +33,6 @@
         </dl>
       </aside>
 
-      <aside id="lab-readout" class="panel lab-readout" aria-label="Movement lab readout" hidden>
-        <span class="speed"><span id="lab-speed">0.0</span> <small>u/s</small></span>
-        <span>Peak <b id="lab-peak">0.0</b></span>
-        <span id="lab-course"></span>
-      </aside>
-
       <aside id="bot-debug" class="panel" aria-label="Bot debug" hidden>
         <div><strong>Bots</strong> <span id="debug-match"></span></div>
         <table>
@@ -65,7 +59,6 @@
           <button id="open-play" class="command" type="button">Play</button>
           <button id="open-pilot" class="command" type="button">Pilot</button>
           <button id="practice" type="button" class="command" disabled>Practice</button>
-          <button id="open-lab" type="button" class="command" disabled>Movement Lab</button>
           <button id="open-island" type="button" class="command" disabled>Paradiso</button>
           <button id="home-settings" class="command" type="button">Settings</button>
           <p class="pilot-line"><span id="home-callsign">Unnamed pilot</span> <span id="home-last"></span></p>
@@ -152,10 +145,11 @@
           </fieldset>
           <fieldset id="pilot-tuning">
             <legend>Movement · practice</legend>
-            <label for="pilot-gravity">Gravity <output id="pilot-gravity-value" for="pilot-gravity">25 m/s²</output></label>
-            <input id="pilot-gravity" type="range" min="8" max="40" step="1" value="25" />
-            <label for="pilot-thrust">Boost acceleration <output id="pilot-thrust-value" for="pilot-thrust">54 m/s²</output></label>
-            <input id="pilot-thrust" type="range" min="26" max="90" step="1" value="54" />
+            <label for="pilot-gravity">Gravity <output id="pilot-gravity-value" for="pilot-gravity"></output></label>
+            <input id="pilot-gravity" type="range" min="8" max="40" step="1" />
+            <label for="pilot-thrust">Boost acceleration <output id="pilot-thrust-value" for="pilot-thrust"></output></label>
+            <input id="pilot-thrust" type="range" min="26" max="90" step="1" />
+            <p>Defaults match every map. Tuning changes last for this session.</p>
           </fieldset>
           <fieldset id="practice-settings">
             <legend>Practice</legend>

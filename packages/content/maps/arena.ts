@@ -17,7 +17,7 @@ export interface FieldEventSite {
   dodgeball?: { direction: Vec3 }
 }
 
-export const mapIds = ['sluice', 'dunes', 'lab', 'paradiso'] as const
+export const mapIds = ['sluice', 'dunes', 'paradiso'] as const
 export type MapId = typeof mapIds[number]
 
 export interface Seat { spawn: Vec3; yaw: number }
