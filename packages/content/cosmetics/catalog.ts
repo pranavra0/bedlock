@@ -54,8 +54,6 @@ export interface CosmeticItem {
   readonly fitNames?: Partial<Record<FitAxis, FitNames>>
   /** Other slots this item fills; they must be empty. */
   readonly occupies?: readonly GearSlot[]
-  /** Headwear that covers the crown grows to fit over the hair. */
-  readonly hair?: 'free' | 'capped'
 }
 
 /** Defaults are dye indices into `dyes`. */
@@ -72,8 +70,8 @@ export const cosmetics: readonly CosmeticItem[] = [
   item('headwear', 'fox-ears', 'Fox ears', [10, 0]),
   item('headwear', 'bunny-ears', 'Bunny ears', [0, 14]),
   item('headwear', 'big-bow', 'Big bow', [6]),
-  item('headwear', 'beanie', 'Beanie', [22, 0], { hair: 'capped' }),
-  item('headwear', 'cap', 'Backwards cap', [7, 0], { hair: 'capped' }),
+  item('headwear', 'beanie', 'Beanie', [22, 0]),
+  item('headwear', 'cap', 'Backwards cap', [7, 0]),
   item('headwear', 'horns', 'Horns', [5, 8]),
   item('headwear', 'headband', 'Ribbon headband', [7, 0]),
 

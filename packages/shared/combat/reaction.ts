@@ -6,15 +6,21 @@ import { cut } from '../physics/stage'
 import { chestPoint } from './aim'
 import { interruptSword, type Pilot } from './combatant'
 import type { Impulse, ImpulseCause, SubmittedImpulse } from './components'
-import { dashMotion, pendingLanding, landingImpact } from './effects'
+import { pendingLanding, landingImpact } from './effects'
 import { emitCombat } from './events'
 import { beginRecovery, dashState, healthImpulseMultiplier } from './recovery'
 import { activeModifiers, cancelActionMotion, sweepingStrike } from './operator-actions'
-import { isDead } from './rules'
+import { isDead, ticks } from './rules'
 import { endHang } from './air-melee'
 import { sumImpulses } from './spatial'
+import { launchCapScale } from './patches'
 
 export function guarding(entity: Pilot) { return !isDead(entity.vitals) && entity.world.tick < entity.defense.guard.until }
+
+/** Shots are only caught in the opening of the parry window. */
+export function catchingShots(entity: Pilot) {
+  return guarding(entity) && entity.world.tick < entity.defense.guard.until - ticks(parryTuning.active) + ticks(parryTuning.bullets)
+}
 
 export function recovering(entity: Pilot) { return entity.world.tick < entity.defense.recovery.until }
 
@@ -56,7 +62,7 @@ export function receiveImpulses(entity: Pilot, contributions: readonly Submitted
   const mass = entity.movement.tuning.mass
   const resisted = strong && tick < state.resistUntil
   const resistance = strongExternal ? activeModifiers(entity)?.strongImpulseResistance ?? 1 : 1
-  const magnitude = Math.min(launchTuning.maximumImpulse - state.impulseUsed,
+  const magnitude = Math.min(launchTuning.maximumImpulse * launchCapScale(entity, contributions) - state.impulseUsed,
     length(push) / mass * resistance * (resisted ? launchTuning.repeatedScale : 1))
   if (magnitude <= cut) return
   const direction = unit(push)
@@ -70,7 +76,6 @@ export function receiveImpulses(entity: Pilot, contributions: readonly Submitted
   if (accepted) {
     const dash = dashState(entity)
     if (dash) delete dash.commitment
-    entity.world.entities.remove(entity.id, dashMotion)
     cancelPlunge(entity.movement)
     cancelActionMotion(entity)
     entity.world.entities.remove(entity.id, landingImpact)

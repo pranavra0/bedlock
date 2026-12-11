@@ -59,7 +59,7 @@ it('rides a boost up the heightfield at ramp speed', () => {
   const along = length(reject(pilot.velocity, pilot.surfaceNormal))
   expect(length(flat(pilot.velocity))).toBeGreaterThan(21)
   expect(along).toBeGreaterThan(23)
-  expect(along).toBeLessThan(32)
+  expect(along).toBeLessThan(pilot.tuning.rocket.rampSpeed / pilot.surfaceNormal.y + 1)
 })
 
 it('starts a downhill slide at the lower entry speed and keeps it across seams', () => {

@@ -3,8 +3,8 @@ export interface ExplosionDefinition {
   radius: number
   impulse: number
   terrainStress: number
-  cue: 'launcher' | 'seismic' | 'cataclysm' | 'overdrive' | 'orbital'
-  delivery?: 'weapon' | 'melee' | 'ability'
+  cue: 'launcher' | 'seismic' | 'cataclysm' | 'overdrive' | 'orbital' | 'goose'
+  delivery?: 'weapon' | 'melee' | 'ability' | 'environment'
   selfScale?: number
   operatorsOnly?: boolean
   damageFloor?: number
@@ -39,6 +39,8 @@ export interface FlightDefinition {
     pushLift?: number }
   launch?: { strength: number; lift: number }
   blast?: ExplosionDefinition
+  /** Ignores actor interception and redirect surfaces; terrain alone ends the flight. */
+  terrainOnly?: boolean
   /** Scripted paths and shots that should retain their authored trajectory can opt out. */
   fixedTrajectory?: boolean
   swordDeflectable?: true

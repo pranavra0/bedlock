@@ -1,3 +1,4 @@
+import { patchTotal } from '../patches/pilot'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { ffaRules } from '../match/ffa'
@@ -87,6 +88,6 @@ it('sends seeded bots on Dunes to supply capsules and into fights', () => {
     }
   }
   const bots = operators(match).filter(pilot => pilot.id.startsWith('bot-'))
-  expect(bots.some(bot => bot.progress.chips > 0)).toBe(true)
+  expect(bots.some(bot => patchTotal(bot.patches) > 0)).toBe(true)
   expect(hits.size).toBeGreaterThan(2)
 }, 60_000)

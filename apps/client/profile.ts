@@ -17,12 +17,12 @@ export function saveAppearance(appearance: Appearance) {
   try { localStorage.setItem(appearanceKey, JSON.stringify(appearance)) } catch { /* Keep it for this session. */ }
 }
 
-export interface LastMatch { place: number; pilots: number; chips: number; kills: number; deaths: number; at: number }
+export interface LastMatch { place: number; pilots: number; patches: number; kills: number; deaths: number; at: number }
 
 export function loadLastMatch(): LastMatch | undefined {
   try {
     const saved = JSON.parse(localStorage.getItem(lastMatchKey) ?? 'null')
-    if (saved && [saved.place, saved.pilots, saved.chips, saved.kills, saved.deaths, saved.at].every(Number.isFinite)) return saved
+    if (saved && [saved.place, saved.pilots, saved.patches, saved.kills, saved.deaths, saved.at].every(Number.isFinite)) return saved
   } catch { /* No record. */ }
   return undefined
 }

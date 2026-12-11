@@ -1,6 +1,6 @@
+import { fireRateScale, impactScale, magazineSize, reachScale } from './patches'
 import { emitCombat } from './events'
 import { sweepingStrike } from './operator-actions'
-import { dashOf } from './effects'
 import { stressTerrain } from './fracture'
 import { cut, hasClearPath, distanceToTerrain } from '../physics/stage'
 import { chestPoint, aimPose, directionOf } from './aim'
@@ -14,16 +14,17 @@ import { applyDamage } from './damage'
 import { swordMomentum, swordTuning, swordVolume, pilotWeapons, swordLungeTuning, heavyLaunch, weaponSwitchSeconds, type LauncherProjectileModel, type PilotWeapon } from '../../content/weapons/pilot'
 import { actionPolicy, attacksBlocked, heavyPhase } from './action-policy'
 import { guidanceTarget, hurtbox } from './components'
-import { parryTuning, pilotAttackMovement, pilotSpike, swordDeflection } from '../../content/combat/pilot'
+import { heavyCharge, heavyFuelCharge, parryTuning, pilotAttackMovement, pilotSpike, swordDeflection } from '../../content/combat/pilot'
 import { activeSlot, activeWeapon as armedWeapon, dropSelected, droneMuzzle, unlimitedReserve } from './pilot'
 import { commandDrone, droneOf } from './drone'
 import { pierceDamage, piercePush } from './projectiles'
 import { TICK } from '../movement/tuning'
+import { spendFuel } from '../movement/locomotion'
 import type { FlightDefinition } from '../../content/weapons/projectiles'
 import { dashState, startMovementCommitment } from './recovery'
 import { guarding } from './reaction'
 import type { CombatInput } from './combat-input'
-import { impulseBody, swordResponse } from './spatial'
+import { bladeBat, impulseBody, swordResponse } from './spatial'
 import { body, contactSphere, lifetime, motion, sphere, transform } from './components'
 import { flight } from './flight-components'
 import { compareEntities } from '../ecs/world'
@@ -72,7 +73,7 @@ export function prepareParry(entity: Pilot) {
   const now = entity.world.tick
   // A heavy that shows its preparation can only be cancelled by a dash feint, never by a free parry.
   if (now < Math.max(entity.defense.guard.readyAt, entity.defense.attackLockUntil) || knockedDown(entity) || showingHeavyWindup(entity)
-    || entity.swordControl.swordSwing || dashOf(entity)
+    || entity.swordControl.swordSwing
     || entity.movement.rocket.plunge > 0) return
   entity.swordControl.meleeSince = entity.swordControl.meleeBufferedUntil = entity.weaponControl.fireBufferedUntil = 0
   const until = now + ticks(parryTuning.active)
@@ -126,7 +127,7 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
   }
   if (!input.melee) entity.swordControl.meleeConsumed = false
   if (input.meleePressed) entity.swordControl.meleeBufferedUntil = entity.world.tick + ticks(swordTuning.buffer)
-  if (attacksBlocked(entity) || dashOf(entity) || entity.world.tick < entity.swordControl.meleeAt || m.rocket.plunge > 0 || m.rocket.recovery > 0) return
+  if (attacksBlocked(entity) || entity.world.tick < entity.swordControl.meleeAt || m.rocket.plunge > 0 || m.rocket.recovery > 0) return
   if (!entity.swordControl.meleeSince) {
     if (entity.swordControl.meleeBufferedUntil < entity.world.tick && !(input.melee && !entity.swordControl.meleeConsumed)) return
     entity.swordControl.meleeBufferedUntil = 0
@@ -145,6 +146,22 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
     startMovementCommitment(entity, 'heavy', activeAt + ticks(swordTuning.heavyActive) + pilotAttackMovement.heavyRecoveryTicks)
   }
   if (heavy && held < ticks(swordTuning.heavyWindup)) return
+  let fuelCharge = entity.swordControl.fuelCharge ?? 0
+  if (heavy && input.melee && m.rocket.fuel > 0) {
+    const capacity = entity.baseline.movement.rocket.capacity
+    const perTick = capacity * heavyFuelCharge.fuelPerSecond * TICK
+    const cost = m.rocket.fuel <= perTick + 1e-8 ? m.rocket.fuel : perTick
+    spendFuel(m, cost)
+    fuelCharge += cost / capacity
+    if (m.rocket.fuel > 0) {
+      entity.swordControl.fuelCharge = fuelCharge
+      if (dash?.commitment?.kind === 'heavy') dash.commitment.until++
+      const stored = entity.defense.stored
+      if (stored && now < stored.until) stored.until = Math.max(stored.until, now + 1 + ticks(heavyCharge.slack))
+      return
+    }
+  }
+  delete entity.swordControl.fuelCharge
   const { yaw, pitch } = entity.look.aim
   const windupEnd = entity.swordControl.meleeSince + ticks(swordTuning.lightWindup)
   entity.swordControl.meleeSince = 0
@@ -159,6 +176,7 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
   entity.swordControl.swordSwing = {
     start, direction: lunge ? lunge.direction : aimed, struck: [],
     ...(heavy && { heavy, actionId: dash?.commitment?.id, launch: directionOf(yaw, pitch) }),
+    ...(fuelCharge > 0 && { fuelCharge }),
     ...(spent > 0 && { momentum: momentumFraction(spent) }),
     ...(lunge && { lunge: { target: lunge.id, direction: lunge.direction, travelFrom: now + ticks(swordLungeTuning.ignition),
       guideUntil: now + ticks(swordLungeTuning.ignition) + Math.round((lunge.ticks - ticks(swordLungeTuning.ignition)) * swordLungeTuning.guidance),
@@ -187,7 +205,7 @@ export function lungeTarget(entity: Pilot) {
   const held = storedSpeed(entity)
   const approach = momentumFraction(Math.max(dot(m.velocity, aim), held))
   const t = swordLungeTuning
-  const close = swordVolume.light.reach + 0.4
+  const close = swordVolume.light.reach * reachScale(entity) + 0.4
   const punish = entity.defense.punish && tick < entity.defense.punish.until ? entity.defense.punish.target : undefined
   const candidates = bladeTargets(entity)
   // Anyone in front who will be inside reach when a light lands gets an ordinary strike,
@@ -269,7 +287,8 @@ export function swordLunge(entity: Pilot, swing: SwordSwing) {
   if (swing.lunge || elapsed >= (heavy ? swordTuning.heavyLungeTicks : swordTuning.lungeTicks)) return
   const { lungeBonus } = heavy ? swordMomentum.heavy : swordMomentum.light
   const distance = (heavy ? swordTuning.heavyLunge : swordTuning.lunge) * (motor.grounded || heavy ? 1 : 0.72)
-  return scale(direction, distance * (1 + (swing.momentum ?? 0) * lungeBonus))
+  const extra = (swing.fuelCharge ?? 0) * heavyFuelCharge.distancePerTank / swordTuning.heavyLungeTicks
+  return scale(direction, distance * (1 + (swing.momentum ?? 0) * lungeBonus) + extra)
 }
 
 /** Rotates a unit vector toward another by at most `limit` radians. */
@@ -295,7 +314,7 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput) {
     if (pending === slot && sliding && pending.ammo > 0) pending.reloadAt = 0
     else if (now >= pending.reloadAt) {
       const unlimited = unlimitedReserve(pending.weapon)
-      const rounds = Math.min(pilotWeapons[pending.weapon].magazine - pending.ammo, unlimited ? Infinity : pending.reserve)
+      const rounds = Math.min(magazineSize(entity, pilotWeapons[pending.weapon].magazine) - pending.ammo, unlimited ? Infinity : pending.reserve)
       pending.ammo += rounds
       if (!unlimited) pending.reserve -= rounds
       pending.reloadAt = 0
@@ -325,10 +344,12 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput) {
   const hasReserve = unlimitedReserve(slot.weapon) || slot.reserve > 0
   const wantsReload = input.reload || firing && slot.ammo === 0
   // The gunbot reloads on the shoulder, so a reload can't start while it is away.
-  if (wantsReload && canShoot(entity) && (!sliding || slot.ammo === 0) && slot.ammo < weapon.magazine && !slot.reloadAt && hasReserve) startReload()
+  if (wantsReload && canShoot(entity) && (!sliding || slot.ammo === 0) && slot.ammo < magazineSize(entity, weapon.magazine) && !slot.reloadAt && hasReserve) startReload()
   if (!firing || slot.ammo === 0 || slot.reloadAt || now < Math.max(control.fireAt, arsenal.switchUntil) || !canShoot(entity)) return
   if (!sliding) slot.ammo--
-  control.fireAt = now + ticks(1 / weapon.rate)
+  // Drone patches shorten the interval by a fraction of a tick, so held fire chains from the last shot's due tick.
+  const interval = ticks(1 / weapon.rate) / fireRateScale(entity)
+  control.fireAt = (control.fireAt > now - 1 ? control.fireAt : now) + interval
   control.fireBufferedUntil = 0
   pilotFire(entity)
   if (slot.ammo === 0 && hasReserve) startReload()
@@ -395,7 +416,7 @@ export function collectMelee(entity: Pilot, starts?: ReadonlyMap<string, Vec3>) 
   const origin = chestPoint(m)
   const originBefore = plus(origin, minus(starts?.get(entity.id) ?? m.position, m.position))
   const shape = swing.heavy ? swordVolume.heavy : swordVolume.light
-  const base = { ...shape, halfHeight: m.grounded ? shape.halfHeight : shape.airHalfHeight }
+  const base = { ...shape, reach: shape.reach * reachScale(entity), halfHeight: m.grounded ? shape.halfHeight : shape.airHalfHeight }
   const { punish } = entity.defense
   const punishing = punish && tick < punish.until ? punish.target : undefined
   const volumeOf = (id: string) => id === punishing ? { ...base, reach: base.reach + parryTuning.punishReach } : base
@@ -433,7 +454,7 @@ export function collectMelee(entity: Pilot, starts?: ReadonlyMap<string, Vec3>) 
     const response = entities.get(id, body)
     const flying = entities.get(id, flight)
     if (id === entity.id || swing.struck.includes(id) || (entities.get(id, lifetime)?.until ?? Infinity) <= tick
-      || response?.available?.(entity.id) === false || !response && !flying) continue
+      || response?.available?.(entity.id) === false || !response && !flying && !entities.get(id, bladeBat)) continue
     const radius = entities.get(id, contactSphere)?.radius ?? entities.get(id, sphere)?.radius ?? 0.3
     // A flight is caught anywhere along the step it is about to take, so fast bolts can't skip the blade.
     const velocity = flying ? entities.get(id, motion)?.velocity : undefined
@@ -491,7 +512,7 @@ export function resolveMelee({ entity, swing, origin, contacts, physical, direct
         : unit(plus(away, vec(0, 0.17)))
     const { impulseBonus } = swing.heavy ? swordMomentum.heavy : swordMomentum.light
     const push = (spiking ? pilotSpike.push : launches ? swordTuning.heavyPush : swordTuning.lightPush)
-      * (1 + (swing.momentum ?? 0) * impulseBonus)
+      * (1 + (swing.momentum ?? 0) * impulseBonus) * impactScale(entity)
     if (!physical.has(target.id)) impulseBody(entity.world, target.id, {
       vector: scale(launch, push),
       strong: launches, cause: { kind: 'actor', source: entity.id },
@@ -499,6 +520,7 @@ export function resolveMelee({ entity, swing, origin, contacts, physical, direct
     if (!damage || target.kind !== 'pilot' || target.role !== 'pilot') continue
     // Air melee: a launch ends the exchange, any other hit on an airborne pilot holds it.
     if (spiking) spike(target)
+    if (launches) entity.world.policy.knocked?.(entity.id, target.id, spiking ? 'spike' : 'launch', launch)
     if (launches) {
       endHang(target)
       // The punisher keeps its footing in the air; a heavy's attacker is free to chase.
@@ -513,8 +535,12 @@ export function resolveMelee({ entity, swing, origin, contacts, physical, direct
     if (!swing.struck.includes(id)) swing.struck.push(id)
     if (response.lastHitAt === world.tick) continue
     const isFlight = Boolean(world.entities.get(id, flight))
-    const aimed = isFlight ? batDirection(entity, point) : direction
-    if (isFlight) {
+    const bat = world.entities.get(id, bladeBat)
+    const aimed = isFlight || bat && !swing.heavy ? batDirection(entity, point) : direction
+    if (bat) {
+      // A batted object leaves along the aim: a light toward the crosshair, a heavy along the swing.
+      bat.batted(entity.id, swing.heavy ? scale(aimed, bat.heavy) : plus(scale(aimed, bat.light), vec(0, bat.lift)))
+    } else if (isFlight) {
       if (!deflectFlight(world, id, entity.id, aimed, point)) continue
     } else {
       const reactions = world.entities.get(id, bladeReactions)
@@ -523,7 +549,7 @@ export function resolveMelee({ entity, swing, origin, contacts, physical, direct
         strong: false, cause: { kind: 'actor', source: entity.id } })
     }
     response.lastHitAt = world.tick
-    emitCombat(entity, { type: 'impact', point, ...(isFlight && { deflection: { direction: aimed, heavy: Boolean(swing.heavy) } }) })
+    emitCombat(entity, { type: 'impact', point, ...((isFlight || bat) && { deflection: { direction: aimed, heavy: Boolean(swing.heavy) } }) })
   }
 }
 
@@ -577,6 +603,7 @@ export function deflectMelee(attacker: Pilot | Dummy, defender: Pilot, origin: V
   })
   emitCombat(defender, { type: 'parry', point, source: defender.id, attacker: attacker.id,
     attackerRevision: attacker.kind === 'pilot' ? attacker.life.revision : undefined, heavy, direction })
+  defender.world.policy.parried?.(defender.id, attacker.id)
 }
 
 /** Clamps the attacker's aim into a cone around the default launch line. */

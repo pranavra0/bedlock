@@ -17,6 +17,9 @@ import { type AbilityState, freshAbilities } from './abilities'
 import { installTitanActions, restoreActions } from './operator-actions'
 import { cancelStrike } from './practice-targets'
 import { resetDrone } from './drone'
+import { freshRig, type RigState } from './rig'
+import { noPatches, type PatchCounts } from '../../content/patches/pilot'
+import { effectivePatches, patchedMovement } from './patches'
 
 export interface PilotOptions {
   id?: string
@@ -34,6 +37,8 @@ export interface SwordSwing {
   struck: string[]
   heavy?: boolean
   momentum?: number
+  /** Fraction of a base fuel tank spent on this heavy. */
+  fuelCharge?: number
   /** The heavy's camera aim at release. The launch follows it within a cone. */
   launch?: Vec3
   /**
@@ -72,6 +77,7 @@ export interface SwordControl {
   meleeBufferedUntil: number
   swordSwing?: SwordSwing
   meleeSince: number
+  fuelCharge?: number
   meleeConsumed: boolean
 }
 
@@ -109,6 +115,10 @@ export interface Pilot {
   readonly swordControl: SwordControl
   readonly defense: Defense
   readonly abilities: AbilityState
+  /** The flight rig and its mechanic's state. See `rig.ts`. */
+  readonly rig: RigState
+  /** Stackable stat patches. See `patches.ts`. */
+  readonly patches: PatchCounts
   role: 'pilot' | 'mech'
 }
 
@@ -125,6 +135,8 @@ export function createPilot(world: CombatWorld, position: Vec3, options: PilotOp
     vitals: createVitals(baseline.health), baseline,
     weaponSeed: seed, role: 'pilot',
     abilities: freshAbilities(),
+    rig: freshRig(),
+    patches: noPatches(),
     look: { aim: { yaw, pitch, ads: false, shoulder: 1 }, aimRig: createAimRig(), recoil: 0, stride: 0 },
     life: { kills: 0, deaths: 0, revision: 0, spawnProtectedUntil: 0, impactAt: 0 },
     weaponControl: { fireAt: 0, fireBufferedUntil: 0, shots: 0, projectileSequence: 0, arsenal: freshArsenal() },
@@ -147,6 +159,7 @@ export function clearAbilityEffects(entity: Pilot) {
   cancelPlunge(entity.movement)
   if (dashState(entity)) entity.world.entities.set(entity.id, dashControl, { readyAt: 0 })
   Object.assign(entity.defense, freshDefense())
+  delete entity.rig.tether
 }
 
 export function resetForPhase(entity: Pilot) {
@@ -186,13 +199,13 @@ export function setRole(entity: Pilot, role: 'pilot' | 'mech') {
   applyRoleProfile(entity)
 }
 
-/** Restores the role's movement profile and, for pilots, the baseline health ceiling. */
+/** Restores the role's movement profile (a pilot's follows its rig and patches) and, for pilots, the health ceiling. */
 export function applyRoleProfile(entity: Pilot) {
   if (entity.role === 'mech') {
     setMovementProfile(entity.movement, mechMovement)
     return
   }
-  setMovementProfile(entity.movement, entity.baseline.movement)
+  setMovementProfile(entity.movement, patchedMovement(entity.baseline.movement, entity.rig.id, effectivePatches(entity)))
   entity.vitals.max = entity.baseline.health
   entity.vitals.value = Math.min(entity.vitals.max, entity.vitals.value)
 }
@@ -206,6 +219,7 @@ export function setAim(entity: Pilot, aim: AimInput) {
 export function clearBufferedInput(entity: Pilot) {
   entity.swordControl.meleeSince = entity.swordControl.meleeBufferedUntil = entity.weaponControl.fireBufferedUntil = 0
   entity.swordControl.meleeConsumed = false
+  delete entity.swordControl.fuelCharge
   entity.swordControl.swordSwing = undefined
 }
 
@@ -214,6 +228,7 @@ export function interruptSword(entity: Pilot) {
   if (swordControl.meleeSince) swordControl.meleeConsumed = true
   if (swordControl.meleeSince || swordControl.swordSwing) swordControl.meleeBufferedUntil = 0
   swordControl.meleeSince = 0
+  delete swordControl.fuelCharge
   swordControl.swordSwing = undefined
   const dash = dashState(entity)
   if (dash?.commitment?.kind === 'heavy') delete dash.commitment
@@ -230,7 +245,6 @@ export function respawn(entity: Pilot) {
   resetAim(entity.look.aimRig, entity.look.aim.shoulder)
   for (const slot of entity.weaponControl.arsenal.slots) slot.reloadAt = 0
   entity.weaponControl.arsenal.switchUntil = 0
-  entity.world.policy.refillEquipment?.(entity.id)
   entity.life.spawnProtectedUntil = entity.world.tick + ticks(entity.world.policy.spawnProtection?.(entity.id) ?? 0.8)
   entity.life.killer = undefined
   resetActionTimers(entity)

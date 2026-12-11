@@ -1,5 +1,5 @@
 import { emitCombat, abilityCue } from './events'
-import { displacementDistance, type MovementMotor, impulseMovement } from '../movement/motor'
+import { type MovementMotor, impulseMovement } from '../movement/motor'
 import { spendFuel, stepMovement, type MovementBurst, type MovementInput } from '../movement/locomotion'
 import { plungeLanding, cancelPlunge } from '../movement/plunge'
 import { meteorPlan } from './meteor'
@@ -9,27 +9,30 @@ import { chestPoint, directionOf, stepAim, validateAim, facingOf } from './aim'
 import { isDead, ticks, combatTuning as t } from './rules'
 import { type Pilot, interruptSword, respawn } from './combatant'
 import type { ArenaInput, CombatInput } from './combat-input'
-import { fallDeathY, TICK } from '../movement/tuning'
+import { TICK } from '../movement/tuning'
 import { prepareParry, prepareSword, resolvePilotCombat, swordLunge } from './weapons'
 import { scale, unit, flat, length, plus, vec, type Vec3, minus, dot, reject } from '../movement/math'
-import { cut } from '../physics/stage'
+import { cut, fallDeathOf } from '../physics/stage'
 import { launchSteering, recovering } from './reaction'
-import { launchTuning, pilotDash, pilotLaunch } from '../../content/combat/pilot'
+import { launchTuning, pilotLaunch } from '../../content/combat/pilot'
+import { dashSpeed, dashTuning, fireTether, releaseTether, rigTuning, tetherRope } from './rig'
 import { swordTuning } from '../../content/weapons/pilot'
 import { actionPolicy, heavyPhase } from './action-policy'
 import { dashState, type DashControl } from './recovery'
 import { applyDamage } from './damage'
 import { meteorDamage } from './abilities'
 import { resolveLanding } from './casting'
-import { dashOf, dashMotion, landingImpact, setLanding } from './effects'
+import { landingImpact, setLanding } from './effects'
 import { loadout, practiceMotor, swordControl, weaponControl } from './components'
 import { activeModifiers, aimedPounce, cancelActionMotion, held, sweepingStrike, thrown, transforming } from './operator-actions'
 import { landPounce, prepareActions } from './action-motion'
 import { stepThrownMotor } from '../movement/titan-motor'
 import { airMeleeCues, canGetUp, dashOutOfReactions, hangMotion, knockedDown, settleAirReactions } from './air-melee'
 import { strikeLunge } from './sweeping-strike'
-import { airTurnScale, chargeMotion, spendStored } from './air-duel'
+import { airTurnScale, chargeMotion, holdHoverSpeed, spendStored } from './air-duel'
 import { impulseBody, redirectContact, redirectedVelocity, takeForce, useRedirect } from './spatial'
+import { pilotingDrone, rollingWith } from './drone'
+import { catchRail, settleTraversal, stepRail, touchGadgets, type TraversalCue } from '../movement/traversal'
 
 export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean }) {
   const { world, id } = entity
@@ -48,7 +51,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const flung = world.entities.get(id, thrown)
   if (flung) {
     if (stepThrownMotor(m, flung.profile.restitution, flung.profile.stopSpeed)) world.entities.remove(id, thrown)
-    if (m.position.y < fallDeathY && !world.prediction) applyDamage(world, { source: flung.thrower, target: id, amount: entity.vitals.max,
+    if (m.position.y < fallDeathOf(m.physics.world) && !world.prediction) applyDamage(world, { source: flung.thrower, target: id, amount: entity.vitals.max,
       delivery: 'environment', unarmored: true })
     return false
   }
@@ -56,6 +59,15 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   if (transforming(entity)) input = { ...input, active: false,
     movement: { ...input.movement, wish: vec(), jump: false, jumpHeld: false, crouch: false, boost: false, boostPressed: false },
     combat: { fire: false, melee: false, meleePressed: false } }
+  // Flying a Wild Goose, the pilot has let go of its body: it drifts and falls but does nothing.
+  if (entity.role === 'pilot' && pilotingDrone(entity)) input = { ...input,
+    movement: { ...input.movement, wish: vec(), jump: false, jumpHeld: false, crouch: false, boost: false, boostPressed: false },
+    combat: { ...input.combat, melee: false, meleePressed: false, parryPressed: false, dashPressed: false } }
+  // Inside a Big Wheel the blade is put away and the jets are off; the wheel rolls where the camera looks.
+  const wheel = entity.role === 'pilot' ? rollingWith(entity) : undefined
+  if (wheel) input = { ...input,
+    movement: { ...input.movement, crouch: false, boost: false, boostPressed: false },
+    combat: { ...input.combat, melee: false, meleePressed: false, parryPressed: false } }
 
   const { combat } = input
   const sword = world.entities.get(id, swordControl)
@@ -73,24 +85,8 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const modifiers = activeModifiers(entity)
   if (strike || pounce || modifiers || combat.roarPressed) prepareActions(entity, combat, input.active !== false)
   const requests = prepareMovementRequests(entity, movement, combat, input.active !== false)
-  const dash = dashOf(entity)
   const swing = sword?.swordSwing
-  let lunge = (swing && swordLunge(entity, swing)) ?? strikeLunge(entity)
-  if (dash) {
-    const steer = length(movement.wish) ? movement.wish : dash.direction
-    dash.direction = unit(plus(dash.direction, scale(steer, 0.035)))
-    const distance = Math.min(dash.distance, dash.speed * TICK)
-    const available = displacementDistance(m, dash.direction, distance)
-    lunge = scale(dash.direction, available)
-    dash.distance -= available
-    movement.boost = false
-    if (available < distance - cut || dash.distance < cut || world.tick >= dash.until) {
-      world.entities.remove(id, dashMotion)
-      if (available >= distance - cut) impulseBody(world, id, {
-        vector: scale(dash.direction, dash.exitSpeed), strong: false, cause: { kind: 'actor', source: id },
-      })
-    }
-  }
+  const lunge = (swing && swordLunge(entity, swing)) ?? strikeLunge(entity)
   const facing = movement.facing
   // Hold the world-space target between aim changes so the moving camera cannot push it ahead of the dive.
   const aimChanged = aim.yaw !== previousAim.yaw || aim.pitch !== previousAim.pitch
@@ -109,14 +105,40 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const downed = sword && knockedDown(entity)
   const step = downed ? { ...movement, wish: vec(), jump: false, jumpHeld: false, crouch: false, boost: false } : movement
   const gravityScale = sword ? Math.min(hangMotion(entity), chargeMotion(entity)) : 1
-  const fallSpeed = stepMovement(m, step, lunge, steering * (policy?.thrust ?? 1), steering, impulse,
+  const rig = entity.role === 'pilot' ? rigTuning(entity) : undefined
+  const rope = downed ? undefined : tetherRope(entity)
+  if (sword) holdHoverSpeed(entity, rig?.hoverHold, step)
+  // Map infrastructure: a rail replaces the motor step while it's ridden. A dash, hit, line, wheel or plunge lets go.
+  const network = world.map?.traversal
+  const cues: TraversalCue[] = []
+  const fueledStrike = lunge && swing?.fuelCharge
+  const rail = network ? stepRail(m, network, step, {
+    release: Boolean(impulse || requests?.burst || fueledStrike || rope || wheel || downed || m.rocket.plunge > 0 || m.mantle),
+    jetsBlocked: policy?.jetsCut }, cues) : 'off'
+  const fallSpeed = rail === 'riding' ? undefined : stepMovement(m, rail === 'hopped' ? { ...step, jump: false } : step, lunge,
+    steering * (policy?.thrust ?? 1), steering, impulse,
     { acceleration: activeModifiers(entity)?.acceleration, lateral: policy?.lateral, boostBlocked: policy?.jetsCut,
-      gravityScale, turnScale: sword ? airTurnScale(entity) : undefined, ...requests })
+      gravityScale, turnScale: sword ? airTurnScale(entity) : undefined,
+      glide: gravityScale === 1 && m.traversal.carry <= 0 ? rig?.glide : undefined,
+      rope, skate: rig?.skate, roll: wheel?.roll, ...requests })
+  if (network) {
+    if (rail === 'off' && !rope && !wheel) catchRail(m, network, cues)
+    touchGadgets(m, network, before, cues)
+    for (const { kind, point } of cues) {
+      if (kind === 'launch' || kind === 'cannon') {
+        cancelPlunge(m)
+        cancelActionMotion(entity)
+        m.rocket.recovery = 0
+      }
+      emitCombat(entity, { type: 'traverse', kind, point })
+    }
+  }
+  settleTraversal(m)
   if (sword) settleAirReactions(entity)
   if (grounded && !m.grounded && m.mode === 'Jump' && entity.role === 'mech') {
     emitCombat(entity, { type: 'action', action: 'leap', phase: 'active', point: m.position, actionId: combat.actionSequence || world.tick })
   }
-  if (m.position.y < fallDeathY) {
+  if (m.position.y < fallDeathOf(m.physics.world)) {
     if (!world.prediction || entity.role === 'pilot') applyDamage(world, { source: 'fall', target: id, amount: entity.vitals.max,
       delivery: 'environment', unarmored: true })
     return false
@@ -146,7 +168,7 @@ function prepareMovementRequests(entity: Pilot, movement: MovementInput, combat:
   if (dash.commitment && tick >= dash.commitment.until) delete dash.commitment
   if (!active) return
   const m = entity.movement
-  const mobile = !dashOf(entity) && !m.mantle
+  const mobile = !m.mantle
     && m.rocket.plunge <= 0 && m.rocket.recovery === 0
   // The Titan has no sword actions; only its launch recovery limits the dash.
   const allowed = entity.world.entities.get(entity.id, swordControl) ? actionPolicy(entity).dash : !recovering(entity)
@@ -174,11 +196,19 @@ function prepareDash(entity: Pilot, dash: DashControl, movement: MovementInput, 
   if (!Number.isFinite(magnitude) || magnitude <= cut) return
   // Redirecting out of a launch costs more fuel than an ordinary dash. Getting up from a knockdown costs the usual.
   const gettingUp = canGetUp(entity)
-  const cost = pilotDash.fuelFraction * (recovering(entity) && !gettingUp ? pilotLaunch.dashFuelScale : 1)
+  const tuning = dashTuning(entity)
+  // Tether: a press while the line is out lets go with a slingshot. It costs no fuel.
+  if (entity.rig.tether) {
+    releaseTether(entity, true)
+    dash.readyAt = tick + tuning.rearmTicks
+    return
+  }
+  const cost = tuning.fuelFraction * (recovering(entity) && !gettingUp ? pilotLaunch.dashFuelScale : 1)
+    * (m.grounded ? tuning.groundFuel : 1)
   if (!spendFuel(m, entity.baseline.movement.rocket.capacity * cost)) return
   dashOutOfReactions(entity)
 
-  dash.readyAt = tick + pilotDash.rearmTicks
+  dash.readyAt = tick + tuning.rearmTicks
   const sword = entity.world.entities.get(entity.id, swordControl)
   // A dash during lunge travel cancels the lunge without the whiff lock.
   const swing = sword?.swordSwing
@@ -189,9 +219,11 @@ function prepareDash(entity: Pilot, dash: DashControl, movement: MovementInput, 
     sword.meleeAt = Math.max(sword.meleeAt, tick + ticks(swordTuning.feintLock))
     emitCombat(entity, { type: 'telegraph', from: chestPoint(m), source: entity.id, attack: 'feint' })
   }
+  // Tether: the press fires the line instead, when it finds something to hook. Getting up from a knockdown always dashes.
+  if (!gettingUp && entity.role === 'pilot' && fireTether(entity)) return
   emitCombat(entity, { type: 'dash', point: chestPoint(m), direction, actionId: sequence })
-  const speed = Math.max(pilotDash.burstSpeed, spendStored(entity))
-  return { direction, speed, opposingRetention: pilotDash.opposingRetention }
+  const speed = Math.max(dashSpeed(entity) + (m.grounded ? tuning.groundSpeed : 0), spendStored(entity))
+  return { direction, speed, opposingRetention: tuning.opposingRetention }
 }
 
 export function resolvePilot(entity: Pilot, combat: CombatInput) {
@@ -232,14 +264,13 @@ function tryBouncePad(entity: Pilot, before: Vec3) {
   cancelPlunge(movement)
   cancelActionMotion(entity)
   movement.rocket.recovery = 0
-  entity.world.entities.remove(entity.id, dashMotion)
   movement.velocity = redirectedVelocity(movement.velocity, contact.surface, mass)
   if (movement.velocity.y > 0) {
     const lift = movement.velocity.y
     movement.velocity.y = 0
     impulseMovement(movement, vec(0, lift))
   }
-  abilityCue(entity, contact.surface.cue, 'bounce', contact.point, {
+  if (contact.surface.cue) abilityCue(entity, contact.surface.cue, 'bounce', contact.point, {
     to: plus(contact.point, scale(contact.surface.direction, 1.8)),
   })
   return contact

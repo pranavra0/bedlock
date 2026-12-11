@@ -8,6 +8,9 @@ export const pilotDash = {
   fuelFraction: 0.16,
   rearmTicks: 9,
   opposingRetention: 0.25,
+  /** A grounded dash adds this speed, and costs this share of the usual fuel. */
+  groundSpeed: 0,
+  groundFuel: 1,
 }
 
 /**
@@ -26,6 +29,14 @@ export const heavyCharge = {
   slack: 0.1,
 }
 
+/** Holding through the normal heavy windup buys more travel with thrust fuel. */
+export const heavyFuelCharge = {
+  /** Fraction of the base tank spent per second. */
+  fuelPerSecond: 0.86,
+  /** Extra travel per base tank spent. */
+  distancePerTank: 14,
+}
+
 /** A heavy or lunge that misses keeps its speed: no whiff slowdown, and air turns run `turnScale` faster for `duration`. */
 export const whiffCarry = {
   duration: 0.4,
@@ -33,23 +44,28 @@ export const whiffCarry = {
 }
 
 /**
- * Parry catches any melee hit inside a short window, and bullets caught in it fly back at the shooter.
+ * Parry, Deadlock-style: a long melee window, a crushing stun for the parried attacker and a harsh price for a whiff.
+ * Bullets caught early in the window fly back at the shooter.
  * Success staggers the attacker, stops it nearly dead and hands its closing speed to the defender,
  * held for the next heavy, lunge or dash. It also marks the attacker for the defender's punish.
  */
 export const parryTuning = {
-  active: 0.15,
-  cooldown: 1.7,
+  /** Melee hits are parried for this long after the press. */
+  active: 0.75,
+  /** Shots are only caught and returned in the opening of the window. */
+  bullets: 0.2,
+  /** A whiffed parry's cooldown from the press. */
+  cooldown: 5,
   /** A successful parry refunds the cooldown down to this delay from the press. */
   repeatDelay: 0.3,
   /**
    * A parry that catches nothing leaves the pilot open: blade and dash locked, thrust reduced like a parry.
    * Any melee hit on an open pilot is a punish. Gunfire still works.
    */
-  open: 0.6,
+  open: 1,
   successRecovery: 0.05,
-  /** Attacker stagger: blade, drone fire, dash, parry and jets locked, steering reduced. */
-  stagger: 0.8,
+  /** Attacker stun: blade, drone fire, dash, parry and jets locked, steering reduced. The defender's guaranteed punish. */
+  stagger: 2.75,
   staggerSteering: 0.35,
   /** The parried attacker keeps this share of its velocity, then a small `shove` along its approach keeps them apart. */
   attackerKeep: 0.1,

@@ -2,11 +2,12 @@ import type { FlightDefinition } from '../../content/weapons/projectiles'
 import type { LauncherProjectileModel } from '../../content/weapons/pilot'
 import { component, type Entity } from '../ecs/world'
 import type { Vec3 } from '../movement/math'
+import type { MeteorSize } from '../../content/match/meteor'
 import type { ProjectileAbility } from './abilities'
 import { ownership } from './components'
 import type { CombatWorld } from './world'
 
-export type FlightStyle = { kind: 'ability'; ability: ProjectileAbility } | { kind: 'launcher'; model?: LauncherProjectileModel }
+export type FlightStyle = { kind: 'meteor'; size: MeteorSize } | { kind: 'ability'; ability: ProjectileAbility } | { kind: 'launcher'; model?: LauncherProjectileModel }
 
 export interface Flight {
   style: FlightStyle
@@ -16,7 +17,7 @@ export interface Flight {
   detonateOnExpiry?: true
   discontinuity?: { index: number; point: Vec3; distance: number }
 }
-export type Collider = Pick<FlightDefinition, 'radius' | 'arenaBounded'>
+export type Collider = Pick<FlightDefinition, 'radius' | 'arenaBounded' | 'terrainOnly'>
 export type Trajectory = Pick<FlightDefinition, 'gravity' | 'range' | 'fixedTrajectory' | 'speed'>
 interface Contacts { struck: Entity[]; hit?: boolean; near?: boolean }
 export const flight = component<Flight>('flight')

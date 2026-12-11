@@ -5,6 +5,7 @@ import {
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { companionOutline, pilotFinish, pilotOutline, type ActorOutline } from '../character/lighting'
+import { PilotSkinMaterial } from '../character/outfit/skin'
 import { CelMaterial } from '../environment/materials'
 import type { PilotWeapon } from '../../../packages/content/weapons/pilot'
 import { batchPaintedPanels } from './paint-batches'
@@ -12,8 +13,8 @@ import { batchPaintedPanels } from './paint-batches'
 const loader = new GLTFLoader()
 const models = new Map<string, GLTF>()
 const filenames = ['pilot', 'pilot-b', 'hair', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'capsule', 'health',
-  'support', 'supply-dropship']
-const combatModels = new Set(['pilot', 'pilot-b', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher'])
+  'support', 'supply-dropship', 'rigs', 'flamingo', 'crates']
+const combatModels = new Set(['pilot', 'pilot-b', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'rigs', 'flamingo'])
 const sceneryRim = new Map([['support', 0.18], ['supply-dropship', 0.63]])
 
 const outlineMaterials = new Map<CelMaterial, ActorOutline>()
@@ -36,11 +37,12 @@ export async function loadModels(names: readonly string[] = filenames) {
           }
           const body = name === 'pilot' || name === 'pilot-b'
           const surface = body ? pilotFinish(source) : finish
-          material = new CelMaterial({
+          const parameters = {
             name: source.name, color: source.color, map: source.map, vertexColors: source.vertexColors, side: source.side,
             transparent: source.transparent, alphaTest: source.alphaTest, opacity: source.opacity,
             emissive: source.emissive, emissiveIntensity: source.emissiveIntensity, emissiveMap: source.emissiveMap,
-          }, surface)
+          }
+          material = surface === 'skin' ? new PilotSkinMaterial(parameters) : new CelMaterial(parameters, surface)
           const outline = body && typeof surface !== 'number' ? pilotOutline(surface, source)
             : name === 'drone' ? companionOutline(source) : undefined
           if (outline) outlineMaterials.set(material, outline)
@@ -64,7 +66,7 @@ export async function loadModels(names: readonly string[] = filenames) {
   }))
 }
 
-export const animationClips = (name: 'pilot' | 'drone') => models.get(name)!.animations
+export const animationClips = (name: 'pilot' | 'drone' | 'flamingo') => models.get(name)!.animations
 
 /** A loaded model's own scene, shared: read from it, never add it to the world. */
 export const modelScene = (name: string) => models.get(name)!.scene

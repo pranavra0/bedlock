@@ -1,9 +1,10 @@
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import { minus, type Vec3 } from '../../packages/shared/movement/math'
-import type { Quality } from './environment/palette'
+import { palette, type Quality } from './environment/palette'
 
 export type ExplosionKind = 'ballistic' | 'launcher' | 'seismic' | 'cataclysm' | 'overdrive'
-  | 'meteor' | 'capsuleLand' | 'capsuleBreak' | 'collapseGround' | 'collapse' | 'baffle' | 'orbital' | 'orbitalRing'
+  | 'meteor' | 'capsuleLand' | 'capsuleBreak' | 'collapseGround' | 'collapse' | 'baffle' | 'orbital' | 'orbitalRing' | 'goose'
+  | 'meteorSmall' | 'meteorLarge' | 'meteorGiant' | 'meteorRim'
 
 export interface ExplosionPreset {
   priority: number
@@ -14,6 +15,7 @@ export interface ExplosionPreset {
   spread: number
   smoke: number
   smokeTime: number
+  smokeDelay?: number
   fire: number
   fireTime: number
   heat: number
@@ -25,6 +27,9 @@ export interface ExplosionPreset {
   waves: number
   waveRadius: number
   waveTime: number
+  pressure?: number
+  feathers?: number
+  tint?: number
   light: number
   lightRange: number
   shake: number
@@ -48,6 +53,10 @@ export const explosionPresets = {
   // so the radius shows in the wave rather than in a fireball that hides the target.
   launcher: { ...rocket, referenceRadius: 8.5, size: 1.25, fire: 7, fireTime: 0.26, smoke: 11, smokeTime: 1.3,
     sparks: 24, trails: 9, waves: 2, waveRadius: 8.5, waveTime: 0.32, light: 0.62, lightRange: 10, shake: 0.55 },
+  goose: { ...rocket, priority: 4, referenceRadius: 7.5, size: 2.35, lift: 1.15, spread: 1.2, tint: palette.goosePink,
+    fire: 13, fireTime: 0.68, smoke: 11, smokeTime: 1.55, smokeDelay: .24, trails: 11, trailLength: 1.34, debris: 0, sparks: 38,
+    pressure: 2, feathers: 28, waves: 2, waveRadius: 9.8, waveTime: 0.53, light: 1.7, lightRange: 17, shake: 1.15,
+    sound: 0.85, pitch: 0.88 },
   seismic: { ...rocket, size: 0.85, smoke: 5, fire: 3, waveRadius: 5,
     waveTime: 0.34, light: 0.45, shake: 0.38, sound: 0.58, pitch: 0.93 },
   cataclysm: { ...rocket, priority: 4, size: 1.65, referenceRadius: 9, surface: true, lift: 0.55, spread: 1.42,
@@ -95,17 +104,44 @@ export const explosionPresets = {
     smoke: 12, smokeTime: 2.6, fire: 9, fireTime: 0.6, heat: 1, dust: 0.6, trails: 6, trailLength: 1.6,
     debris: 12, sparks: 24, waves: 1, waveRadius: 8, waveTime: 0.5, light: 0.5, lightRange: 14, shake: 0.4,
     sound: 0.35, pitch: 0.8 },
+  // Meteor strikes: ground bursts that throw rock and dirt more than flame. Each reference radius is its blast radius,
+  // so the dust ring lands on the warning circle. The giant adds rim bursts and a late ground heave.
+  meteorSmall: { ...rocket, priority: 4, size: 2.1, referenceRadius: 5.5, surface: true, lift: 1.15, spread: 1.25,
+    smoke: 14, smokeTime: 2.2, fire: 9, fireTime: 0.42, heat: 0.9, dust: 0.75, trails: 9, trailLength: 1.4,
+    debris: 24, sparks: 22, waves: 2, waveRadius: 5.5, waveTime: 0.42, light: 0.8, lightRange: 14, shake: 0,
+    sound: 0.72, pitch: 0.82 },
+  meteorLarge: { ...rocket, priority: 5, size: 3.3, referenceRadius: 9, surface: true, lift: 1.3, spread: 1.4,
+    smoke: 22, smokeTime: 3, fire: 15, fireTime: 0.62, heat: 1, dust: 0.8, trails: 14, trailLength: 1.9,
+    debris: 34, sparks: 34, waves: 2, waveRadius: 9, waveTime: 0.55, light: 1, lightRange: 26, shake: 0,
+    sound: 0.9, pitch: 0.66 },
+  meteorRim: { ...rocket, priority: 5, size: 2.4, referenceRadius: 7, surface: true, lift: 1.6, spread: 1.1,
+    smoke: 10, smokeTime: 3.2, fire: 8, fireTime: 0.7, heat: 1, dust: 0.85, trails: 5, trailLength: 1.6,
+    debris: 14, sparks: 16, waves: 1, waveRadius: 7, waveTime: 0.5, light: 0.4, lightRange: 14, shake: 0,
+    sound: 0.3, pitch: 0.7 },
+  meteorGiant: { ...rocket, priority: 6, size: 7, referenceRadius: 18, surface: true, lift: 1.7, spread: 1.6,
+    smoke: 36, smokeTime: 5.5, fire: 30, fireTime: 1.4, heat: 1, dust: 0.9, trails: 22, trailLength: 3,
+    debris: 50, sparks: 70, waves: 3, waveRadius: 34, waveTime: 1.25, light: 1, lightRange: 70, shake: 0,
+    sound: 1, pitch: 0.45,
+    echoes: [
+      { kind: 'meteorRim', delay: 0.12, offset: { x: 13, y: 0.5, z: 2 } },
+      { kind: 'meteorRim', delay: 0.17, offset: { x: -7, y: 0.5, z: 11 } },
+      { kind: 'meteorRim', delay: 0.22, offset: { x: -10, y: 0.5, z: -8 } },
+      { kind: 'meteorRim', delay: 0.27, offset: { x: 5, y: 0.5, z: -13 } },
+      { kind: 'meteorRim', delay: 0.33, offset: { x: 11, y: 0.5, z: 9 } },
+      { kind: 'meteorRim', delay: 0.4, offset: { x: -14, y: 0.5, z: 1 } },
+      { kind: 'meteorLarge', delay: 0.62, offset: { x: 0, y: 1, z: 0 } },
+    ] },
 } satisfies Record<ExplosionKind, ExplosionPreset>
 
 export const explosionQuality = {
   low: { density: 0.46, distant: 34, smokeDetail: 1, trailSegments: 7, lights: 1,
-    pool: { smoke: 54, fire: 28, trail: 32, debris: 55, spark: 78, wave: 14 } },
+    pool: { smoke: 54, fire: 28, trail: 32, debris: 55, spark: 78, wave: 14, pressure: 5, feather: 34 } },
   medium: { density: 0.74, distant: 45, smokeDetail: 1, trailSegments: 11, lights: 2,
-    pool: { smoke: 112, fire: 62, trail: 66, debris: 100, spark: 156, wave: 23 } },
+    pool: { smoke: 112, fire: 62, trail: 66, debris: 100, spark: 156, wave: 23, pressure: 7, feather: 58 } },
   high: { density: 1, distant: 58, smokeDetail: 2, trailSegments: 15, lights: 3,
-    pool: { smoke: 184, fire: 100, trail: 105, debris: 178, spark: 244, wave: 32 } },
+    pool: { smoke: 184, fire: 100, trail: 105, debris: 178, spark: 244, wave: 32, pressure: 9, feather: 84 } },
 } satisfies Record<Quality, { density: number; distant: number; smokeDetail: number; trailSegments: number;
-  lights: number; pool: Record<'smoke' | 'fire' | 'trail' | 'debris' | 'spark' | 'wave', number> }>
+  lights: number; pool: Record<'smoke' | 'fire' | 'trail' | 'debris' | 'spark' | 'wave' | 'pressure' | 'feather', number> }>
 
 export interface ExplosionCue {
   kind: ExplosionKind

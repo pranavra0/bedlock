@@ -55,6 +55,10 @@ export function makeStage(canvas: HTMLCanvasElement, build: StageBuild,
     shadowCaster.material.dispose()
   }
   const atmosphere = addAtmosphere(scene, materials)
+  const sunColor = materials.lighting.uSunTint.value.clone()
+  const shadowColor = materials.lighting.uGroundShade.value.clone()
+  const meteorSun = sunColor.clone().setHex(0xff7343)
+  const meteorShadow = shadowColor.clone().setHex(0x592538)
   finish?.(root, materials)
 
   return {
@@ -62,6 +66,11 @@ export function makeStage(canvas: HTMLCanvasElement, build: StageBuild,
     renderer,
     materials,
     tier,
+    meteorTint(amount: number) {
+      atmosphere.meteorTint(amount)
+      materials.lighting.uSunTint.value.copy(sunColor).lerp(meteorSun, amount)
+      materials.lighting.uGroundShade.value.copy(shadowColor).lerp(meteorShadow, amount)
+    },
     resize(width: number, height: number) {
       game.resize(width, height)
       ink?.resize(width, height)

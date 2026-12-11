@@ -1,10 +1,13 @@
+import { advanceMeteorEvent, awardMeteorImpacts, clearMeteorEvent } from './meteor-event'
 import { getOperator, operators, pickups, clearPickupsAndSupplies, showdown } from './world'
 import { freshFractures, syncFractures } from '../combat/fracture'
 import { isDead, ticks } from '../combat/rules'
 import { removePilot } from '../combat/world'
 import { type Match, joinMatch } from './world'
 import { beginBoss, deployMech, resolveBossResult, driveBossBots } from './boss'
-import { advanceSupplies, supplyStates, collectLoot, distance, streakPayout } from './loot'
+import { advanceSupplies, supplyStates, collectLoot, distance, flyLoot, placeStartingAbilities, placeStartingRigs, hasBounty } from './loot'
+import { advanceFieldLoot, beginFieldLoot } from './field-loot'
+import { patchTotal } from '../../content/patches/pilot'
 import { botCommand } from './bot'
 import { queueInput } from './commands'
 import { encodeInput } from './protocol'
@@ -18,6 +21,7 @@ import { hasClearPath } from '../physics/stage'
 import { inHole } from '../physics/holes'
 import { cutHoles } from '../combat/orbital'
 import { prismState, resetPrism } from './prism'
+import { advanceFieldEvents } from './field-events'
 
 export function setReady(match: Match, id: string, ready: boolean) {
   if (match.solo || !getOperator(match, id) || match.status !== 'lobby' && match.status !== 'finished') return
@@ -34,7 +38,10 @@ export function prepareRoundTick(match: Match, tick: number) {
   if (match.status === 'transition' && tick >= match.endAt) beginBoss(match, tick)
   if (match.status === 'boss' && tick >= match.endAt) resolveBossResult(match, tick)
   if (!canPlay(match)) return
+  advanceMeteorEvent(match, tick)
   advanceSupplies(match, tick)
+  advanceFieldLoot(match, tick)
+  advanceFieldEvents(match, tick)
   if (showdown(match)) {
     driveBossBots(match, tick)
     return
@@ -47,7 +54,7 @@ export function prepareRoundTick(match: Match, tick: number) {
     const { id, brain: bot, lastSequence } = arena
     if (!bot || isDead(arena.vitals)) continue
     queueInput(match, id, encodeInput(lastSequence + 1, 0, botCommand(bot, arena, tick, rivals, fieldLoot, supplies,
-      { canCollectChips: arena.progress.chips < match.rules.chipCap, armor: arena.armor, prism }), true, arena.life.revision))
+      { armor: arena.armor, prism }), true, arena.life.revision))
   }
 }
 
@@ -58,18 +65,20 @@ export function finishRoundTick(match: Match) {
       arena.progress.lastGround = arena.movement.position
     }
   }
+  awardMeteorImpacts(match)
+  flyLoot(match)
   collectLoot(match)
   if (match.status === 'boss') resolveBossResult(match)
   else if (match.status === 'live' && match.tick >= match.endAt) select(match)
 }
 
-/** Orders pilots by upgrade chips, then kills, deaths and the seeded seat order. */
+/** Orders pilots by patches carried, then kills, deaths and the seeded seat order. */
 export function ranking(match: Match): Rank[] {
-  return operators(match).sort((a, b) => b.progress.chips - a.progress.chips
+  return operators(match).sort((a, b) => patchTotal(b.patches) - patchTotal(a.patches)
     || b.life.kills - a.life.kills || a.life.deaths - b.life.deaths
     || match.tieOrder.indexOf(a.seat) - match.tieOrder.indexOf(b.seat))
-    .map(arena => ({ id: arena.id, chips: arena.progress.chips, kills: arena.life.kills, deaths: arena.life.deaths,
-      streak: arena.progress.streak, bounty: streakPayout(match, arena.progress.streak) }))
+    .map(arena => ({ id: arena.id, patches: patchTotal(arena.patches), kills: arena.life.kills, deaths: arena.life.deaths,
+      streak: arena.progress.streak, bounty: hasBounty(match, arena) }))
 }
 
 /**
@@ -77,6 +86,7 @@ export function ranking(match: Match): Rank[] {
  * their place, gear and loot, and keeps playing through the transformation.
  */
 export function select(match: Match) {
+  clearMeteorEvent(match)
   match.status = 'transition'
   match.endAt = match.tick + ticks(match.rules.transition)
   transformCandidate(match)
@@ -100,6 +110,7 @@ export function chooseCandidate(match: Match) {
 /** Ends the round, leaving results up until a rematch. */
 export function closeRound(match: Match, result: MatchResult, tick = match.tick) {
   if (match.status === 'finished') return
+  clearMeteorEvent(match)
   match.status = 'finished'
   match.endAt = tick + ticks(match.rules.resultDuration)
   match.result = result
@@ -133,6 +144,8 @@ export function checkVotes(match: Match) {
 export function beginRound(match: Match, tick = match.tick) {
   syncFractures(match, freshFractures(match))
   cutHoles(match, [])
+  clearMeteorEvent(match)
+  match.meteorStarted = false
   resetPrism(match, tick)
   match.votes.clear()
   clearPickupsAndSupplies(match)
@@ -146,6 +159,9 @@ export function beginRound(match: Match, tick = match.tick) {
   match.status = 'live'
   match.endAt = tick + ticks(match.rules.duration)
   match.supplyAt = tick + ticks(match.rules.supplyInterval)
+  placeStartingRigs(match)
+  placeStartingAbilities(match)
+  beginFieldLoot(match, tick)
 }
 
 /** The seat farthest from danger. In the showdown the Titan is the only danger. */

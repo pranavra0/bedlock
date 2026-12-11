@@ -39,7 +39,7 @@ export function detonate(world: CombatWorld, source: Entity, cause: ImpulseCause
     const floor = blast.damageFloor ?? 0
     const damage = blast.damage * (floor + contact.strength * (1 - floor)) * (self ? selfScale ?? 1 : 1)
     const accepted = applyDamage(world, { source, target: target.id, point: center, direction: unit(minus(center, point)),
-      amount: damage, delivery: blast.delivery ?? 'weapon' })
+      amount: damage, delivery: blast.delivery ?? 'weapon', ...(blast.delivery === 'environment' && { unarmored: true }) })
     if (accepted) options?.damaged?.push(target.id)
   }
 

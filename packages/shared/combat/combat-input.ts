@@ -18,6 +18,8 @@ export interface CombatInput {
   dashPressed?: boolean
   /** E sends the gunbot to perform the equipped ability, or recalls it. */
   deployPressed?: boolean
+  /** Hold forward to accelerate a guided form. */
+  forwardHeld?: boolean
   reload?: boolean
   /** Selects a weapon slot directly. */
   selectSlot?: number
@@ -48,7 +50,10 @@ export type CombatEvent =
   | { type: 'lunge'; from: Vec3; direction: Vec3; source: string; target: string; travel: number }
   | { type: 'drone'; phase: 'deploy' | 'recall' | 'dock' | 'destroyed' | 'reboot'; source: string; point: Vec3; ability?: Ability }
   | { type: 'dash'; point: Vec3; direction: Vec3; actionId: number }
+  | { type: 'tether'; point: Vec3; to: Vec3; phase: 'hook' | 'release' | 'slingshot' }
   | { type: 'launch'; point: Vec3; target: string; direction: Vec3 }
+  /** Map infrastructure: a rail caught, hopped off or left, or a pad, ring, cannon or stream that fired. */
+  | { type: 'traverse'; kind: import('../movement/traversal').TraversalCue['kind']; point: Vec3 }
   | { type: 'hurt'; from: Vec3; amount: number }
   | { type: 'telegraph'; from: Vec3; source: string; attack: 'rifle' | 'melee' | 'heavy' | 'commit' | 'feint' | 'guard' | 'whiff'
       | 'hang' | 'spike' | 'tech' | 'open' | 'knockdown' }

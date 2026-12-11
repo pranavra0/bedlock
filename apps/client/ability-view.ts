@@ -13,7 +13,8 @@ import { ticks } from '../../packages/shared/combat/rules'
 import { distanceToTerrain, hasClearPath, stageSurface } from '../../packages/shared/physics/stage'
 import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { AbilityBatch, abilityInk, effectPlane, makeAbilityMaterial, type AbilityInk } from './ability-material'
-import type { Quality } from './environment/palette'
+import { GunbotForms } from './gunbot-forms'
+import { palette, type Quality } from './environment/palette'
 
 const up = vec(0, 1)
 const down = vec(0, -1)
@@ -38,6 +39,7 @@ export class AbilityView {
   private readonly rings
   private readonly pulses
   private readonly ends: number[] = []
+  private readonly forms: GunbotForms
   private readonly direction = new Vector3()
   private readonly point = new Vector3()
   private readonly axis = new Vector3()
@@ -53,6 +55,7 @@ export class AbilityView {
     this.panels = new AbilityBatch(160, material)
     this.rings = new AbilityBatch(56, material, tier === 'low' ? 24 : 40)
     this.pulses = new AbilityBatch(inkBudget[tier], material)
+    this.forms = new GunbotForms(scene, tier)
     this.footprint.frustumCulled = false
     this.footprint.geometry.setAttribute('position', this.footprintPositions)
     this.clear()
@@ -63,11 +66,15 @@ export class AbilityView {
     return renderer.compileAsync(this.panels.mesh, camera, this.scene)
   }
 
-  update(arena: Pilot, local: PilotViewState, peers: readonly PilotViewState[], elapsed: number, viewTick: number) {
+  update(arena: Pilot, local: PilotViewState, peers: readonly PilotViewState[], elapsed: number, viewTick: number,
+    fieldProjectiles: readonly AbilityProjectile[] = []) {
     this.clock += elapsed
     this.panels.mesh.material.uniforms.clock.value = this.clock
+    this.forms.begin(elapsed)
     this.drawActor(arena, local, arena.world.tick)
     for (const actor of peers) this.drawActor(arena, actor, viewTick)
+    for (const projectile of fieldProjectiles) this.drawProjectile(projectile, viewTick)
+    this.forms.finish()
     this.finishFrame()
     for (let i = this.ends.length - 1; i >= 0; i--) {
       if (this.ends[i] > this.clock) continue
@@ -83,13 +90,15 @@ export class AbilityView {
   clear() {
     this.ends.length = 0
     this.pulses.show(0)
+    this.forms.clear()
     this.finishFrame()
   }
 
   private drawActor(arena: Pilot, actor: PilotViewState, tick: number) {
     for (const projectile of actor.abilities ?? []) this.drawProjectile(projectile, tick)
     for (const pad of actor.pads) this.drawPad(pad, tick)
-    for (const field of actor.fields) this.drawWell(field, field.until - tick)
+    for (const field of actor.fields) this.drawTwister(arena, field, field.until - tick)
+    this.forms.actor(actor)
     if (actor.recovering && length(actor.velocity) > 5) this.drawTrail(actor)
     if (actor.guarding) this.drawGuard(actor)
     if (actor.health > 0) this.drawAirReads(actor)
@@ -100,10 +109,29 @@ export class AbilityView {
 
   /** A halo in the ability's color marks a gunbot that is out, so what it is doing reads at a glance. */
   private drawDrone(drone: NonNullable<PilotViewState['drone']>) {
+    if (drone.phase === 'deployed' && drone.ability === 'goose') {
+      this.drawGooseDraft(drone)
+      return
+    }
     const tint = drone.phase === 'rebooting' || !drone.ability ? color.ink : pilotAbilities[drone.ability].color
     const pulse = drone.phase === 'deployed' ? .62 + Math.sin(this.clock * 5) * .08 : .5
     this.add({ shape: abilityInk.orbit, point: drone.position, axis: up, width: pulse, height: pulse, color: tint,
       opacity: drone.phase === 'rebooting' ? .45 : .85 }, true)
+  }
+
+  private drawGooseDraft({ position, facing, speed }: NonNullable<PilotViewState['drone']>) {
+    const { cruiseSpeed, topSpeed } = pilotAbilities.goose
+    const boost = MathUtils.clamp(((speed ?? cruiseSpeed) - cruiseSpeed) / (topSpeed - cruiseSpeed), 0, 1)
+    if (boost <= .05) return
+    const right = unit(vec(facing.z, 0, -facing.x))
+    for (const side of [-1, 1]) for (let i = 0; i < 3; i++) {
+      const age = (this.clock * 4.2 + i / 3 + side * .12) % 1
+      this.point.copy(position).addScaledVector(facing, 1.2 - age * 5).addScaledVector(right, side * (1.6 + age * 1.75))
+      this.point.y += i * .25 - .23
+      this.add({ shape: abilityInk.ribbon, point: this.point, axis: facing, width: .13, height: 1.1 + boost * 1.3,
+        color: i === 2 ? palette.gooseGold : palette.gooseCream, opacity: Math.sin(age * Math.PI) * boost,
+        phase: i, plane: effectPlane.ribbon })
+    }
   }
 
   private drawProjectile(projectile: Omit<AbilityProjectile, 'struck'>, tick: number) {
@@ -139,28 +167,29 @@ export class AbilityView {
     }
   }
 
-  private drawWell({ point, radius, cue }: GravityField, left: number) {
-    const { color } = pilotAbilities[cue]
+  /** Twister's debris: streaks that spiral up the funnel, and a dust ring where it scrapes the ground. */
+  private drawTwister(arena: Pilot, { point, radius, cue }: GravityField, left: number) {
+    const { below, above } = pilotAbilities.twister
     const time = this.clock
     const fade = MathUtils.clamp(left / ticks(.34), 0, 1)
-    const direction = this.direction.set(Math.cos(time * .8), .24, Math.sin(time * .8)).normalize()
-    const boundary = .52 + fade * .48
-    this.add({ shape: abilityInk.orbit, point, axis: up, width: radius, height: radius, color, opacity: .72 * boundary }, true)
-    this.add({ shape: abilityInk.orbit, point, axis: direction, width: radius, height: radius,
-      color, opacity: .67 * boundary, phase: 2 }, true)
-    const detail = this.tier === 'low' ? 3 : 6
+    const tint = pilotAbilities[cue].color
+    const detail = this.tier === 'low' ? 5 : 10
     for (let i = 0; i < detail; i++) {
-      const pull = (time * .78 + i / detail) % 1
-      const a = i * 2.4 + time * 2.9 + pull * 1.4
-      const reach = (.86 - .80 * pull) * radius
-      this.point.set(Math.cos(a) * reach, Math.sin(a * 1.7 + i) * reach * .54, Math.sin(a) * reach).add(point)
-      this.axis.copy(point).sub(this.point).normalize()
-      const opacity = Math.sin(pull * Math.PI) * fade
-      this.add({ shape: abilityInk.ribbon, point: this.point, axis: this.axis, width: .13 + pull * .12,
-        height: .54 + pull * .57, color, opacity, phase: i, plane: effectPlane.ribbon })
+      const climb = (time * .9 + i / detail) % 1
+      const a = i * 2.4 + time * 7 + climb * 3
+      const reach = (.35 + .65 * climb) * radius * .8
+      this.point.set(Math.cos(a) * reach, -below + (below + above) * climb, Math.sin(a) * reach).add(point)
+      this.axis.set(-Math.sin(a), .35, Math.cos(a)).normalize()
+      const opacity = Math.sin(climb * Math.PI) * fade
+      this.add({ shape: abilityInk.ribbon, point: this.point, axis: this.axis, width: .14 + climb * .1,
+        height: .6 + climb * .7, color: i % 3 ? tint : 0xffffff, opacity, phase: i, plane: effectPlane.ribbon })
     }
-    this.add({ shape: abilityInk.flare, point, axis: up, width: .61 + Math.sin(time * 11) * .12, height: .77,
-      color, opacity: .96 * fade, plane: effectPlane.billboard })
+    const ground = stageSurface(arena.world.terrain, point, down, below + 1.5, false)
+    if (ground) {
+      this.point.set(point.x, point.y - ground.timeOfImpact + .06, point.z)
+      this.add({ shape: abilityInk.orbit, point: this.point, axis: up, width: radius * .7, height: radius * .7,
+        color: color.dust, opacity: .5 * fade, phase: time * 3 }, true)
+    }
   }
 
   private drawMeteor(actor: PilotViewState) {
@@ -219,7 +248,7 @@ export class AbilityView {
   }
 
   private drawPad(pad: BouncePad, tick: number) {
-    const { color } = pilotAbilities[pad.cue]
+    const color = pad.cue ? pilotAbilities[pad.cue].color : 0x96ef96
     const { radius } = pad
     const opacity = .55 + .45 * MathUtils.clamp((pad.until - tick) / ticks(.9), 0, 1)
     this.add({ shape: abilityInk.pad, point: pad.point, axis: pad.normal, width: radius, height: radius,
@@ -263,32 +292,33 @@ export class AbilityView {
     const tint = pilotAbilities[ability].color
     const direction = to ? unit(minus(to, point)) : up
     switch (ability) {
-      case 'gravity':
+      case 'twister':
         if (cue === 'cast') {
-          this.light(point, tint, .31, 8.6)
-          this.pulse({ shape: abilityInk.ripple, point, axis: up, width: 1.52, height: 1.52,
-            color: tint, opacity: .85, life: .56, growth: 5.7 })
+          this.light(point, tint, .3, 7)
+          this.pulse({ shape: abilityInk.ripple, point, axis: up, width: 1.4, height: 1.4,
+            color: tint, opacity: .85, life: .5, growth: 4.2 })
+          this.streak(point, direction, tint, 4.5, .35)
         }
         break
-      case 'rift':
-        if (cue === 'cast' && to) {
-          const distance = length(minus(to, point))
-          this.pulse({ shape: abilityInk.rift, point: plus(point, scale(direction, distance * .5)), axis: direction,
-            width: .57, height: distance * .5, color: tint, opacity: .91, plane: effectPlane.ribbon,
-            life: .43, growth: .92, phase: 3.8 })
-          this.pulse({ shape: abilityInk.ribbon, point: plus(point, scale(direction, distance * .34)), axis: direction,
-            width: .94, height: distance * .34, color: color.recovery, opacity: .41, plane: effectPlane.ribbon,
-            life: .61, growth: .93, phase: 7.2 })
-          this.flash(point, tint, .76)
+      case 'wheel':
+        if (cue === 'cast') {
+          this.flash(point, tint, 1.3)
+          this.pulse({ shape: abilityInk.ripple, point: plus(point, vec(0, -.8)), axis: up, width: 1.2, height: 1.2,
+            color: color.dust, opacity: .8, life: .45, growth: 3.2 })
+        } else if (cue === 'impact') {
+          this.shockContact(arena, point, tint)
+          this.streak(point, direction, color.hot, 3.4, .3)
+          this.light(point, tint, .35, 6)
         }
         break
-      case 'bouncePad':
-        if (cue === 'bounce') {
-          this.light(plus(point, scale(direction, .57)), tint, .30, 5.3)
-          this.streak(point, direction, tint, 2.95, .46)
-          this.pulse({ shape: abilityInk.pressure, point, axis: direction, width: .71, height: .71, color: tint,
-            opacity: .88, life: .44, growth: 1.84, drift: scale(direction, 1.65) })
+      case 'goose':
+        if (cue === 'cast') {
+          this.flash(point, palette.gooseCream, 1.65)
+          this.streak(point, direction, palette.goosePink, 3.1, .32)
         }
+        break
+      case 'boombox':
+        if (cue === 'cast' && to) this.shout(point, direction, length(minus(to, point)), tint)
         break
       case 'dodgeball':
         if (cue === 'bounce') this.shockContact(arena, point, tint)
@@ -298,6 +328,20 @@ export class AbilityView {
         if (cue === 'impact' && event.radius && to) this.meteorScars(arena, point, direction)
         break
     }
+  }
+
+  /** Boombox: rings of noise roll down the aim, wider and fainter as they go. */
+  private shout(point: Vec3, axis: Vec3, range: number, tint: number) {
+    const { halfAngle } = pilotAbilities.boombox
+    this.light(point, tint, .45, 7)
+    for (let i = 0; i < 5; i++) {
+      const distance = range * (.15 + i * .2)
+      const width = Math.max(.4, Math.tan(halfAngle) * distance * .9)
+      this.pulse({ shape: abilityInk.ripple, point: plus(point, scale(axis, distance * .35)), axis, width: width * .4, height: width * .4,
+        color: i % 2 ? 0xffffff : tint, opacity: .9 - i * .12, life: .38 + i * .06, growth: 2.4, drift: scale(axis, distance * 1.4),
+        phase: i * 1.7 })
+    }
+    this.pulse({ shape: abilityInk.pressure, point, axis, width: .9, height: .9, color: tint, opacity: .9, life: .3, growth: 2.6 })
   }
 
   private streak(point: Vec3, axis: Vec3, tint: number, reach: number, life: number) {

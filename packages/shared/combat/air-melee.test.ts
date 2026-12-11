@@ -60,7 +60,8 @@ function spikeFrom(height: number) {
   const attacker = scene.make('attacker', vec(0, height, 0))
   const victim = scene.make('victim', vec(0, height, -2.2), Math.PI)
   scene.step({ attacker: { combat: { melee: true, meleePressed: true }, aim: down } })
-  scene.step({ attacker: { combat: { melee: true }, aim: down } }, ticks(swordTuning.heavyWindup))
+  scene.step({ attacker: { combat: { melee: true }, aim: down } }, ticks(swordTuning.heavyWindup) - 1)
+  scene.step({ attacker: { aim: down } })
   expect(spiked(victim)).toBe(true)
   return { ...scene, attacker, victim }
 }
@@ -216,7 +217,8 @@ it('holds, spikes, pins and pops a hovering body the way it does an airborne pil
   attacker.movement.position = vec(body.pose.position.x, body.pose.position.y - 0.4, body.pose.position.z + 1.9)
   attacker.movement.velocity = vec()
   scene.step({ attacker: { combat: { melee: true, meleePressed: true }, aim: down } })
-  scene.step({ attacker: { combat: { melee: true }, aim: down } }, ticks(swordTuning.heavyWindup))
+  scene.step({ attacker: { combat: { melee: true }, aim: down } }, ticks(swordTuning.heavyWindup) - 1)
+  scene.step({ attacker: { aim: down } })
   expect(bladeHold(body.reactions, scene.world.tick)).toBe('spiked')
   scene.step({}, 120)
   expect(bladeHold(body.reactions, scene.world.tick)).toBe('down')
@@ -227,7 +229,8 @@ it('holds, spikes, pins and pops a hovering body the way it does an airborne pil
   // A heavy on the pinned body pops it back up.
   scene.make('hitter', vec(pinned.x, 0, pinned.z + 2.2))
   scene.step({ hitter: { combat: { melee: true, meleePressed: true } } })
-  scene.step({ hitter: { combat: { melee: true } } }, ticks(swordTuning.heavyWindup) + 2)
+  scene.step({ hitter: { combat: { melee: true } } }, ticks(swordTuning.heavyWindup) - 1)
+  scene.step({}, 3)
   scene.step({}, 12)
   expect(bladeHold(body.reactions, scene.world.tick)).not.toBe('down')
   expect(body.pose.position.y).toBeGreaterThan(pinned.y + 0.5)

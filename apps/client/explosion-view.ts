@@ -4,13 +4,15 @@ import {
 } from 'three'
 import type { Vec3 } from '../../packages/shared/movement/math'
 import { seededRandom } from '../../packages/shared/match/random'
-import type { Quality } from './environment/palette'
-import { cloudGeometry, explosionMaterial, shardGeometry, trailBatch, waveGeometry } from './explosion-meshes'
+import { palette, type Quality } from './environment/palette'
+import { cloudGeometry, explosionMaterial, featherGeometry, pressureGeometry, shardGeometry, trailBatch, waveGeometry } from './explosion-meshes'
 import { explosionLightUniforms, setExplosionLight } from './explosion-lighting'
 import { explosionPresets, explosionQuality, type ExplosionCue, type ExplosionPreset } from './explosion-presets'
 
 const up = new Vector3(0, 1, 0)
 const tau = 2 * Math.PI
+const untinted = new Color(0xffffff)
+const featherColors = [palette.goosePink, palette.gooseGold, palette.gooseCream, palette.gooseBlush].map(color => new Color(color))
 type Kind = keyof typeof explosionQuality.high.pool
 type Solid = Exclude<Kind, 'trail'>
 type SeededCue = ExplosionCue & { seed: number }
@@ -51,17 +53,20 @@ function particle() {
     starts: 0, ends: 0, priority: 0,
     origin: new Vector3(), velocity: new Vector3(), spin: new Vector3(),
     phase: 0, size: 0, heat: 0, dust: 0, width: 0, length: 0, floor: -Infinity,
+    tint: untinted, tintAmount: 0,
   }
 }
 
 function batch(kind: Solid, shape: BufferGeometry, capacity: number) {
   const effect = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(DynamicDrawUsage)
+  const tint = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(DynamicDrawUsage)
   shape.setAttribute('effect', effect)
+  shape.setAttribute('effectTint', tint)
   const mesh = new InstancedMesh(shape, explosionMaterial(kind), capacity)
   mesh.instanceMatrix.setUsage(DynamicDrawUsage)
   mesh.frustumCulled = false
   mesh.count = 0
-  return { mesh, effect }
+  return { mesh, effect, tint }
 }
 
 function seedAt(point: Vec3, eventKey: string) {
@@ -100,11 +105,13 @@ export class ExplosionView {
     this.pools = {
       smoke: new Pool(pool.smoke, particle), fire: new Pool(pool.fire, particle), trail: new Pool(pool.trail, particle),
       debris: new Pool(pool.debris, particle), spark: new Pool(pool.spark, particle), wave: new Pool(pool.wave, particle),
+      pressure: new Pool(pool.pressure, particle), feather: new Pool(pool.feather, particle),
     }
     this.solids = {
-      smoke: batch('smoke', cloudGeometry(smokeDetail), pool.smoke), fire: batch('fire', cloudGeometry(1, true), pool.fire),
+      smoke: batch('smoke', cloudGeometry(smokeDetail), pool.smoke), fire: batch('fire', cloudGeometry(2, true), pool.fire),
       debris: batch('debris', shardGeometry(), pool.debris), spark: batch('spark', shardGeometry(), pool.spark),
       wave: batch('wave', waveGeometry(trailSegments * 4), pool.wave),
+      pressure: batch('pressure', pressureGeometry(), pool.pressure), feather: batch('feather', featherGeometry(), pool.feather),
     }
     this.trails = trailBatch(trailSegments, pool.trail)
     for (const item of [this.trails.head, this.trails.velocity, this.trails.curve, this.trails.shape]) item.setUsage(DynamicDrawUsage)
@@ -149,11 +156,13 @@ export class ExplosionView {
     const floor = hasSurface && this.normal.y > 0.65 ? point.y : -Infinity
     const counts: Record<Kind, number> = {
       smoke: preset.smoke, fire: preset.fire, trail: preset.trails, debris: preset.debris, spark: preset.sparks, wave: preset.waves,
+      pressure: preset.pressure ?? 0, feather: preset.feathers ?? 0,
     }
+    const tint = preset.tint === undefined ? untinted : new Color(preset.tint)
     let layer = 0
     for (const kind of Object.keys(counts) as Kind[]) {
       const random = seededRandom(seed ^ Math.imul(++layer, 0x9e3779b9))
-      const count = Math.ceil(counts[kind] * (kind === 'wave' ? Math.max(density, 0.52) : density))
+      const count = Math.ceil(counts[kind] * (kind === 'pressure' ? 1 : kind === 'wave' ? Math.max(density, 0.52) : density))
       const heading = random() * tau
       for (let i = 0; i < count; i++) {
         const p = this.pools[kind].take(this.time, preset.priority)
@@ -165,13 +174,15 @@ export class ExplosionView {
         p.phase = random() * tau
         p.heat = preset.heat
         p.dust = preset.dust
+        p.tint = tint
+        p.tintAmount = preset.tint === undefined ? 0 : .66
         p.floor = floor
         p.starts = time
         p.origin.copy(this.emission)
         p.spin.set(random() - 0.5, random() - 0.5, random() - 0.5)
         switch (kind) {
           case 'smoke':
-            p.starts += i < 3 ? i * 0.011 : 0.03 + random() * 0.145
+            p.starts += (preset.smokeDelay ?? 0) + (i < 3 ? i * 0.011 : 0.03 + random() * 0.145)
             p.ends = p.starts + preset.smokeTime * (0.67 + random() * 0.49)
             p.size = size * (i < 3 ? 0.79 + random() * 0.24 : 0.39 + random() * 0.48)
             p.width = 0.78 + random() * 0.45
@@ -217,6 +228,23 @@ export class ExplosionView {
             p.velocity.copy(this.normal)
             if (!hasSurface && i) p.velocity.set(Math.cos(angle) * .74, .68, Math.sin(angle) * .74).normalize()
             break
+          case 'pressure':
+            p.starts += i * .115
+            p.ends = p.starts + preset.waveTime * (1 + i * .22)
+            p.origin.copy(point)
+            p.size = preset.waveRadius * scale * (1 + i * .13)
+            p.width = 1 - i * .34
+            break
+          case 'feather':
+            p.starts += .04 + random() * .14
+            p.ends = p.starts + 1 + random() * .95
+            p.tint = featherColors[i % featherColors.length]
+            p.size = .25 + random() * .44
+            p.width = random() * tau
+            p.origin.addScaledVector(this.offset, .4 + random() * .9)
+            p.velocity.copy(this.offset).multiplyScalar(8 + random() * 12)
+            p.velocity.y += 3.5 + random() * 5.5
+            break
         }
       }
     }
@@ -231,7 +259,7 @@ export class ExplosionView {
       feedback.nextEcho = 0
       feedback.light = preset.light * Math.sqrt(scale)
       feedback.lightRange = preset.lightRange
-      feedback.tint = undefined
+      feedback.tint = preset.tint
       feedback.shake = preset.shake * Math.sqrt(scale)
     }
   }
@@ -240,7 +268,7 @@ export class ExplosionView {
     this.time += elapsed
     this.updateFeedback(camera.position)
     for (const kind of Object.keys(this.solids) as Solid[]) {
-      const { mesh, effect } = this.solids[kind]
+      const { mesh, effect, tint } = this.solids[kind]
       let count = 0
       for (const p of this.pools[kind].items) {
         const age = this.time - p.starts
@@ -261,6 +289,7 @@ export class ExplosionView {
             rotation.setFromEuler(angles.set(p.phase * 1.8 + age * p.spin.x, p.phase + age * p.spin.y * 2.1, p.phase * 0.74))
             heat *= 1 - MathUtils.smoothstep(age, 0.11, 0.44)
             alpha = 1 - MathUtils.smoothstep(progress, 0.69, 1) * 0.99
+            if (p.tintAmount) alpha *= MathUtils.smoothstep(age, 0, .16) * .83
             break
           }
           case 'fire': {
@@ -277,6 +306,26 @@ export class ExplosionView {
             size.set(radius, radius * (0.91 - progress * 0.54), radius)
             rotation.setFromUnitVectors(up, p.velocity).multiply(this.alignment.setFromAxisAngle(up, p.phase))
             alpha = (1 - progress) * (1 - progress) * 0.78
+            break
+          }
+          case 'pressure': {
+            size.setScalar(p.size * (.12 + .88 * (1 - (1 - progress) ** 2.7)))
+            rotation.identity()
+            heat = progress
+            alpha = p.width * (1 - progress) ** 1.65
+            break
+          }
+          case 'feather': {
+            const flutter = Math.sin(age * 13 + p.phase)
+            const glide = age / (1 + age * 1.6)
+            position.addScaledVector(p.velocity, glide)
+            position.x += Math.sin(p.phase + age * 7) * age * .65
+            position.y -= age * age * 2.1 - flutter * age * .24
+            if (position.y < p.floor) alpha *= Math.exp((position.y - p.floor) * 3.2)
+            size.setScalar(p.size)
+            rotation.setFromEuler(angles.set(age * p.spin.x * 9 + flutter * .65,
+              p.width + age * p.spin.y * 8, p.phase + Math.sin(age * 8 + p.width) * 1.2))
+            heat = Math.max(0, 1 - age * 2.8)
             break
           }
           default: {
@@ -300,13 +349,15 @@ export class ExplosionView {
           }
         }
         mesh.setMatrixAt(count, this.matrix.compose(position, rotation, size))
-        effect.setXYZW(count++, alpha, heat, p.dust, p.phase)
+        effect.setXYZW(count, alpha, heat, p.dust, p.phase)
+        tint.setXYZW(count++, p.tint.r, p.tint.g, p.tint.b, p.tintAmount)
       }
       mesh.count = count
       if (count > 0) {
         mesh.instanceMatrix.addUpdateRange(0, count * 16)
         effect.addUpdateRange(0, count * 4)
-        mesh.instanceMatrix.needsUpdate = effect.needsUpdate = true
+        tint.addUpdateRange(0, count * 4)
+        mesh.instanceMatrix.needsUpdate = effect.needsUpdate = tint.needsUpdate = true
       }
     }
     const { mesh, head, velocity, curve, shape } = this.trails

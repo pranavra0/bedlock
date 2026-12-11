@@ -14,6 +14,7 @@ import { exposed, hanging, knockedDown } from './air-melee'
 import { activeWeapon, chargingMelee } from './weapons'
 import { droneOf, type DronePhase } from './drone'
 import type { Ability } from '../../content/abilities/pilot'
+import type { Rig } from '../../content/rigs/pilot'
 import { ownedSpatial, radialForce, redirectSurface } from './spatial'
 import { projectileGroups, type AbilityProjectile, type ProjectileFlight } from './projectiles'
 
@@ -29,7 +30,7 @@ export interface PilotViewState {
   /** Normal of the wall just pushed off, for a moment after a wall jump, so clients can play the push-off. */
   wallKick?: Vec3
   aim: AimInput
-  meleeWindup?: { from: number; heavy: boolean }
+  meleeWindup?: { from: number; heavy: boolean; fuelCharge?: number }
   /** A sword lunge on its way: its line, and whether it is still igniting in place. */
   lunge?: { direction: Vec3; igniting: boolean }
   boost: Vec3
@@ -54,6 +55,9 @@ export interface PilotViewState {
   landing?: LandingPreview
   warps?: number
   standingHeight?: number
+  /** The flight rig, for its silhouette, and the Tether line's far end while one is out. */
+  rig?: Rig
+  tether?: Vec3
   /** Held at a Titan's hands, or flying after a throw. */
   carried?: boolean
   thrown?: boolean
@@ -83,6 +87,8 @@ export interface DroneView {
   position: Vec3
   facing: Vec3
   health: number
+  /** Forward speed for the guided form's flight animation and wake. */
+  speed?: number
 }
 
 function wallView({ movement: m }: Pilot): Pick<PilotViewState, 'wall' | 'wallKick'> {
@@ -125,10 +131,11 @@ export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'a
     direction: slash?.direction ?? (pounce?.flight && unit(minus(pounce.flight.target, arena.movement.position))),
   } : undefined
   const swing = arena.swordControl.swordSwing
+  const { fuelCharge } = arena.swordControl
   const meleeWindup = slash && strike && tick < slash.start
     ? { from: slash.start - ticks(strike.profile.windup), heavy: true }
     : isDead(arena.vitals) || arena.role !== 'pilot' ? undefined
-    : chargingMelee(arena) ? { from: arena.swordControl.meleeSince, heavy: true }
+    : chargingMelee(arena) ? { from: arena.swordControl.meleeSince, heavy: true, ...(fuelCharge && { fuelCharge }) }
       : swing && !swing.lunge && arena.world.tick < swing.start ? { from: swing.start - ticks(swordTuning.lightWindup), heavy: false }
         : undefined
   const lunge = swing?.lunge && tick < swing.start && arena.role === 'pilot'
@@ -137,9 +144,12 @@ export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'a
     ...(arena.role === 'mech' && { standingHeight: arena.movement.tuning.standingHeight, titan }),
     id: arena.id, position: arena.movement.position, velocity: arena.movement.velocity,
     height: arena.movement.height, grounded: arena.movement.grounded,
-    ...(arena.movement.sliding && { sliding: true }),
+    // A rail rider takes the slide pose.
+    ...((arena.movement.sliding || arena.movement.traversal.ride) && { sliding: true }),
     ...wallView(arena),
     aim: arena.look.aim, meleeWindup, ...(lunge && { lunge }),
+    ...(arena.role === 'pilot' && arena.rig.id && { rig: arena.rig.id }),
+    ...(arena.rig.tether && { tether: arena.rig.tether.anchor }),
     boost: arena.movement.rocket.direction, plunging: arena.movement.rocket.plunge > 0,
     health: arena.vitals.value, maxHealth: arena.vitals.max, revision: arena.life.revision,
     weapon: activeWeapon(arena), role: arena.role,
@@ -159,7 +169,8 @@ function droneView(arena: Pilot): DroneView | undefined {
   const state = droneOf(arena)
   if (!state || arena.role !== 'pilot') return
   return { phase: state.phase, ...(state.ability && { ability: state.ability }), position: state.pose.position,
-    facing: state.facing, health: state.vitals.value }
+    facing: state.facing, health: state.vitals.value,
+    ...(state.phase === 'deployed' && state.ability === 'goose' && { speed: length(state.motion.velocity) }) }
 }
 
 export function pilotView(arena: Pilot): PilotViewState {
@@ -170,12 +181,12 @@ export function pilotView(arena: Pilot): PilotViewState {
     ...pilotPoseView(arena), rockets: launcher, abilities: ability,
     pads: pad.map(([, surface, , pose, life]) => ({ source: arena.id, point: pose.position, until: life.until,
       radius: surface.radius, cue: surface.cue, normal: surface.normal, direction: surface.direction })),
-    fields: field.map(([, force, , pose, life]) => ({ point: pose.position, until: life.until, radius: force.radius, cue: force.cue ?? 'gravity' })),
+    fields: field.map(([, force, , pose, life]) => ({ point: pose.position, until: life.until, radius: force.radius, cue: force.cue ?? 'twister' })),
   }
 }
 
 /** Project the shared entity stream into the actor-based renderer. */
-export function spatialView(id: string, rows: readonly EntitySnapshot[]) {
+export function spatialView(id: string | undefined, rows: readonly EntitySnapshot[]) {
   const rockets: ProjectileFlight[] = []
   const abilities: AbilityProjectile[] = []
   const fields: GravityField[] = []
@@ -186,16 +197,16 @@ export function spatialView(id: string, rows: readonly EntitySnapshot[]) {
     if (row.flight) {
       const { style, ...state } = row.flight
       const view: ProjectileFlight = {
-        ...state, id: row.id, position: point, owner: row.ownership.credit, velocity: row.motion?.velocity,
+        ...state, id: row.id, position: point, owner: row.ownership?.credit, velocity: row.motion?.velocity,
         until: row.lifetime?.until,
       }
       if (style.kind === 'ability') abilities.push({ ...view, ability: style.ability })
-      else rockets.push(style.model ? { ...view, model: style.model } : view)
+      else if (style.kind === 'launcher') rockets.push(style.model ? { ...view, model: style.model } : view)
     }
     const until = row.lifetime?.until
     if (until === undefined) continue
-    if (row.radialForce) fields.push({ point, until, cue: row.radialForce.cue ?? 'gravity', radius: row.radialForce.radius })
-    if (row.redirectSurface) pads.push({ point, source: id, until, ...row.redirectSurface })
+    if (row.radialForce) fields.push({ point, until, cue: row.radialForce.cue ?? 'twister', radius: row.radialForce.radius })
+    if (row.redirectSurface && id !== undefined) pads.push({ point, source: id, until, ...row.redirectSurface })
   }
   return { rockets, abilities, fields, pads }
 }

@@ -1,4 +1,5 @@
 import { droneTuning } from '../../packages/content/drone/gunbot'
+import { patchBadgeUrl } from './patch-badges'
 import { droneOf } from '../../packages/shared/combat/drone'
 import { ffaRules } from '../../packages/content/match/ffa'
 import { isDead, seconds } from '../../packages/shared/combat/rules'
@@ -10,14 +11,15 @@ import { respawnRemaining, type Pilot } from '../../packages/shared/combat/comba
 import { unlimitedReserve } from '../../packages/shared/combat/pilot'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
-import { fieldWeapons, pilotWeapons, weaponSlots } from '../../packages/content/weapons/pilot'
-import { abilityIds, pilotAbilities } from '../../packages/content/abilities/pilot'
+import { pilotWeapons, weaponSlots } from '../../packages/content/weapons/pilot'
+import { pilotAbilities } from '../../packages/content/abilities/pilot'
+import { pilotRigs } from '../../packages/content/rigs/pilot'
+import { patchCap, patchIds, patchSummary, pilotPatches } from '../../packages/content/patches/pilot'
+import { burstCharge } from '../../packages/shared/combat/rig'
 import type { BotReport, FfaState, Loot, Rank } from '../../packages/shared/match/ffa'
-import type { DeathStoreState } from './connection'
 import { dot, flat, length, minus, plus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
-import type { OperatorState, ShopFailure, ShopItem, ShopReply } from '../../packages/shared/match/protocol'
+import type { OperatorState } from '../../packages/shared/match/protocol'
 import { pilotName, pilots } from './pilots'
-import { clipPath, symbolShapes, weaponShapes } from './silhouettes'
 import { confirmationKind, impactFeedback, type ConfirmationKind } from './impact-feedback'
 
 /** The Titan's four actions: Smash, Pounce with its charge pips, Throw while holding someone, and the Roar meter. */
@@ -66,6 +68,9 @@ export class Hud {
   private readonly frameCounter = element('frame-counter')
   private readonly scope = element('sniper-scope')
   private readonly aimHud = element('aim-hud')
+  private readonly gooseHud = element('goose-hud')
+  private readonly gooseTime = element('goose-time')
+  private readonly gooseBoost = element('goose-boost')
   private readonly cues = element('combat-cues')
   private readonly warning = element('pilot-warning')
   private readonly fuel = element('fuel')
@@ -99,23 +104,27 @@ export class Hud {
   private mech = false
   private streak = 0
   private active = false
+  private flying = false
   private frameSampleAt = 0
   private frameCount = 0
 
   constructor(private arena: Pilot) {}
 
-  visible(active: boolean, mech = false) {
+  visible(active: boolean, mech = false, flying = false, aftermath = false) {
     this.active = active
     this.mech = mech
-    this.reticle.hidden = !active
+    this.flying = flying
+    this.reticle.hidden = !active || aftermath
     this.reticle.classList.toggle('titan', mech)
+    this.reticle.classList.toggle('goose', flying)
     this.scope.hidden = !active
-    this.aimHud.hidden = !active
+    this.aimHud.hidden = !active || flying || aftermath
     this.cues.hidden = !active
-    this.fuel.hidden = !active
+    this.fuel.hidden = !active || flying || aftermath
     this.playerHud.hidden = !active
-    this.abilityHud.hidden = !active || mech
-    element('pilot-combat-hud').hidden = mech
+    this.abilityHud.hidden = !active || mech || flying || aftermath
+    this.gooseHud.hidden = !active || !flying
+    element('pilot-combat-hud').hidden = mech || flying
     element('titan-combat-hud').hidden = !mech
   }
 
@@ -133,6 +142,32 @@ export class Hud {
   parryKey = 'F'
 
   /** Names the weapon or ability underfoot, and how to take it. */
+  private patchSignature = ''
+
+  /** One colored entry per patch kind carried: its name and count, marked when it is at the cap. */
+  private showPatches(a: Pilot) {
+    const signature = a.rig.id + '/' + patchIds.map(id => a.patches[id]).join('/')
+    if (signature === this.patchSignature) return
+    this.patchSignature = signature
+    const carried = patchIds.filter(id => a.patches[id] !== 0)
+    element('patch-card').hidden = !carried.length
+    element('patch-list').replaceChildren(...carried.map(id => {
+      const { name, color } = pilotPatches[id]
+      const count = a.patches[id]
+      const cap = patchCap(a.rig.id, id)
+      const entry = document.createElement('span')
+      // Down-patches show red, below zero.
+      entry.style.color = count < 0 ? '#ff5a5a' : '#' + color.toString(16).padStart(6, '0')
+      const badge = document.createElement('img')
+      badge.className = 'patch-badge'
+      badge.src = patchBadgeUrl(id, count < 0)
+      badge.alt = ''
+      entry.append(badge, name + ' ' + (count < 0 ? '−' + -count : count + '/' + cap) + (count >= cap ? ' max' : ''))
+      entry.title = patchSummary(id)
+      return entry
+    }))
+  }
+
   nearbyPickup(pickups: readonly Loot[]) {
     const arena = this.arena
     const nearby = !this.abilityHud.hidden && pickups.find(pickup => (pickup.kind === 'weapon' || pickup.kind === 'ability')
@@ -148,7 +183,8 @@ export class Hud {
     } else if (nearby.kind === 'ability') {
       const ability = pilotAbilities[nearby.ability]
       const docked = droneOf(arena)?.phase === 'docked'
-      text(this.pickup, ability.name + (docked ? '' : ' · recall gunbot'))
+      const same = arena.abilities.equipped === nearby.ability
+      text(this.pickup, ability.name + ' ' + '•'.repeat(nearby.charges) + (same ? ' +charges' : docked ? '' : ' · recall gunbot'))
     }
   }
 
@@ -178,7 +214,7 @@ export class Hud {
       const row = this.rows.rows[index]
       const seat = players.find(player => player.id === rank.id)!.seat
       row.style.setProperty('--operator', '#' + pilots[seat].color.toString(16))
-      const values = [pilotName(seat, rank.id, self), rank.chips, rank.streak, rank.kills, rank.deaths, Math.round(damage?.[rank.id] ?? 0)]
+      const values = [pilotName(seat, rank.id, self), rank.patches, rank.streak, rank.kills, rank.deaths, Math.round(damage?.[rank.id] ?? 0)]
       values.forEach((value, column) => text(row.cells[column], String(value)))
       row.cells[5].hidden = !damage
     }
@@ -197,7 +233,7 @@ export class Hud {
     text(element('selection-name'), candidate ? `${candidate} ${candidate === 'You' ? 'become' : 'becomes'} the Titan` : '')
     if (!rank) return
     const armor = players.find(player => player.id === this.arena.id)?.armor ?? 0
-    text(element('pilot-rank'), `${index + 1} / ${state.ranking.length} · ${rank.chips}`)
+    text(element('pilot-rank'), `${index + 1} / ${state.ranking.length} · ${rank.patches}`)
     if (rank.streak > this.streak && rank.streak >= 2) this.showNotice(streakCallouts[Math.min(rank.streak, 6)] + ' ×' + rank.streak, performance.now())
     this.streak = rank.streak
     element('armor-count').hidden = armor <= 0
@@ -255,8 +291,9 @@ export class Hud {
   }
 
   animate(now: number, fov: number, height: number, ads: boolean, weapon: string) {
+    ads = ads && !this.flying && !this.reticle.hidden
     const offset = weaponSpread(this.arena) * height * 0.5 / Math.tan(fov * Math.PI / 360)
-    this.reticle.style.setProperty('--spread', Math.max(4, offset).toFixed(1) + 'px')
+    this.reticle.style.setProperty('--spread', this.flying ? '8px' : Math.max(4, offset).toFixed(1) + 'px')
     this.reticle.classList.toggle('ads', ads && !this.mech)
     const scope = this.active && !this.mech && ads && weapon === 'sniper'
     const irons = this.active && !this.mech && ads && !scope
@@ -279,6 +316,12 @@ export class Hud {
     const slot = arsenal.slots[arsenal.selected]
     const weapon = pilotWeapons[activeWeapon(a)]
     const drone = droneOf(a)
+    if (drone?.phase === 'deployed' && drone.ability === 'goose') {
+      const remaining = Math.max(0, seconds(drone.recallAt - a.world.tick))
+      text(this.gooseTime, remaining.toFixed(1) + 's')
+      this.gooseTime.classList.toggle('low', remaining < 1.5)
+      this.gooseBoost.classList.toggle('boosting', length(drone.motion.velocity) > pilotAbilities.goose.cruiseSpeed + 2)
+    }
     const docked = drone?.phase === 'docked'
     const reloading = reloadRemaining(a)
     const reboot = drone?.phase === 'rebooting' ? Math.max(0, seconds(drone.rebootAt - a.world.tick)) : 0
@@ -304,7 +347,8 @@ export class Hud {
       : hanging(a) ? 'Hanging' : a.world.tick < a.defense.guard.attackAt ? 'Parry recovery'
       : recovering(a) ? 'Recovering' : a.world.tick < a.defense.attackLockUntil ? 'Attack recovery'
       : reboot ? 'Gunbot rebooting · ' + reboot.toFixed(1) + ' s'
-      : showingHeavyWindup(a) ? 'Heavy melee charge'
+      : a.swordControl.fuelCharge ? 'Heavy melee · release to strike'
+      : showingHeavyWindup(a) ? 'Heavy melee charge · hold to spend thrust fuel'
         : drone && !docked ? 'E · Recall the gunbot to shoot'
         : reloading > 0 ? 'Reloading · ' + reloading.toFixed(1) + ' s'
         : slot && slot.ammo === 0 ? 'R · Reload'
@@ -322,14 +366,30 @@ export class Hud {
       text(name, pilotWeapons[held.weapon].name)
       text(key, String(index + 1))
     }
-    const equipped = a.abilities.equipped
+    // The last charge unequips the ability, but the card stays while the gunbot is still out performing it.
+    const equipped = a.abilities.equipped ?? (drone?.phase === 'deployed' ? drone.ability : undefined)
     const ability = equipped && pilotAbilities[equipped]
     this.droneCard.hidden = !ability
     this.droneCard.classList.toggle('away', Boolean(drone && !docked))
     this.droneCard.style.setProperty('--ability-color', ability ? '#' + ability.color.toString(16).padStart(6, '0') : '')
-    text(element('drone-ability'), ability ? ability.name : 'No ability')
+    // Charges read as pips after the name.
+    text(element('drone-ability'), ability ? ability.name + ' ' + '•'.repeat(a.abilities.charges) : 'No ability')
+    const performing = drone?.phase === 'deployed' ? drone.ability : undefined
     text(element('drone-action'), !ability ? 'No ability' : docked ? 'Deploy'
-      : drone?.phase === 'rebooting' ? 'Rebooting' : drone?.phase === 'recalling' ? 'Returning' : 'Recall')
+      : drone?.phase === 'rebooting' ? 'Rebooting' : drone?.phase === 'recalling' ? 'Returning'
+        : performing === 'goose' ? 'Detonate' : performing === 'wheel' ? 'Bail out' : performing === 'boombox' ? 'Blasting' : 'Recall')
+    const rig = a.rig.id && pilotRigs[a.rig.id]
+    const rigCard = element('rig-card')
+    rigCard.hidden = !rig
+    if (rig) {
+      rigCard.style.setProperty('--ability-color', '#' + rig.color.toString(16).padStart(6, '0'))
+      text(element('rig-name'), rig.symbol + ' ' + rig.name)
+      const charge = rig.burst ? burstCharge(a) : undefined
+      const state = element('rig-state')
+      state.hidden = charge === undefined && !a.rig.tether
+      text(state, a.rig.tether ? 'Line out · dash to slingshot' : charge === undefined ? '' : charge >= 1 ? 'Burst ready' : 'Burst ' + Math.round(charge * 100) + '%')
+    }
+    this.showPatches(a)
 
     if (element('telemetry').hidden) return
     const { x, y, z } = m.velocity
@@ -347,115 +407,6 @@ export class Hud {
     text(element('debug-cast-redirects'), String(stats.nearMisses))
     text(element('debug-cast-travel'), `${stats.travel.toFixed(1)} m`)
     text(element('debug-fuel'), Math.round(rocket.fuel) + ' / ' + m.tuning.rocket.capacity)
-  }
-}
-
-const shopFeedback: Record<ShopFailure, string> = {
-  invalid: 'That item is unavailable.', closed: 'The store has closed.', stale: 'The order is out of date.',
-  late: 'The purchase window has ended.', funds: 'You need more credits.',
-  timeout: 'No reply received.', disconnected: 'Connection lost.',
-}
-
-const itemName = (item: ShopItem) => item.kind === 'weapon' ? pilotWeapons[item.weapon].name : pilotAbilities[item.ability].name
-const itemPrice = (item: ShopItem) => item.kind === 'weapon' ? pilotWeapons[item.weapon].price : pilotAbilities[item.ability].price
-
-/** The between-life store: weapons and gunbot abilities, handed over on respawn. */
-export class DeathShop {
-  private readonly overlay = element('respawn')
-  private readonly panel = element('death-store')
-  private readonly catalog = element('shop-catalog')
-  private readonly feedback = element('shop-feedback')
-  private readonly inventory = element('shop-inventory')
-  private readonly items: { item: ShopItem; button: HTMLButtonElement }[] = []
-  private state?: DeathStoreState
-  private pending = false
-
-  constructor(private readonly buy: (item: ShopItem) => Promise<ShopReply | undefined>) {
-    const catalog: ShopItem[] = [
-      ...fieldWeapons.map(weapon => ({ kind: 'weapon' as const, weapon })),
-      ...abilityIds.map(ability => ({ kind: 'ability' as const, ability })),
-    ]
-    for (const item of catalog) {
-      const button = document.createElement('button')
-      button.type = 'button'
-      button.className = 'shop-card'
-      button.innerHTML = '<strong></strong><small></small><span class="shop-price"></span>'
-      if (item.kind === 'weapon') {
-        const { magazine, reserve } = pilotWeapons[item.weapon]
-        button.style.setProperty('--shape', clipPath(weaponShapes[item.weapon]))
-        text(button.querySelector('small')!, `Weapon · ${magazine} rounds + ${reserve} spare magazines`)
-      } else {
-        const { color, symbol, description } = pilotAbilities[item.ability]
-        button.style.setProperty('--card-accent', '#' + color.toString(16).padStart(6, '0'))
-        button.style.setProperty('--shape', clipPath(symbolShapes.ability))
-        button.style.setProperty('--shape-w', '1.68rem')
-        text(button.querySelector('small')!, symbol + ' Gunbot ability · ' + description)
-      }
-      text(button.querySelector('strong')!, itemName(item))
-      text(button.querySelector('.shop-price')!, itemPrice(item) + ' cr')
-      button.onclick = () => { void this.purchase(item, button) }
-      this.catalog.append(button)
-      this.items.push({ item, button })
-    }
-  }
-
-  update(state?: DeathStoreState, killer?: string) {
-    const previous = this.state
-    this.state = state
-    this.panel.hidden = !state
-    this.overlay.classList.toggle('armory-open', Boolean(state))
-    text(element('death-credits'), state ? state.credits + ' cr' : '')
-    if (!state || previous?.revision !== state.revision) {
-      this.pending = false
-      text(this.feedback, state && state.closesAt === undefined ? 'The round ends before your next respawn.' : '')
-    }
-    if (!state) return
-    this.overlay.hidden = false
-    text(element('death-title'), 'Store')
-    const remaining = seconds((state.closesAt ?? state.roundEndsAt) - state.tick).toFixed(1)
-    const countdown = (state.closesAt === undefined ? 'Titan selection in ' : 'Respawn in ') + remaining + ' s'
-    text(element('respawn-time'), countdown + (killer ? ' · ' + killer : ''))
-    if (previous?.revision !== state.revision || previous.nextLife.length !== state.nextLife.length) {
-      this.inventory.replaceChildren(...state.nextLife.map(item => {
-        const entry = document.createElement('li')
-        entry.textContent = itemName(item)
-        return entry
-      }))
-    }
-    this.refreshButtons()
-    if (previous?.revision !== state.revision) this.focusOrder()
-  }
-
-  private focusOrder(preferred?: HTMLButtonElement) {
-    const first = this.catalog.querySelector<HTMLButtonElement>('button:enabled')
-    const target = preferred && !preferred.disabled ? preferred : first ?? this.overlay
-    target.focus()
-  }
-
-  private refreshButtons() {
-    if (!this.state) return
-    const { credits, tick, closesAt } = this.state
-    const closed = this.pending || tick + 1 >= (closesAt ?? 0)
-    for (const { item, button } of this.items) {
-      const affordable = credits >= itemPrice(item)
-      button.dataset.affordable = String(affordable)
-      button.disabled = !affordable || closed
-    }
-  }
-
-  private async purchase(item: ShopItem, button: HTMLButtonElement) {
-    const revision = this.state?.revision
-    if (revision === undefined || this.pending || button.disabled) return
-    const keyboardFocus = document.activeElement === button
-    this.pending = true
-    text(this.feedback, 'Placing order…')
-    this.refreshButtons()
-    const reply = await this.buy(item)
-    if (this.state?.revision !== revision) return
-    this.pending = false
-    text(this.feedback, reply?.ok ? itemName(item) + ' ready for your next life.' : shopFeedback[reply?.reason ?? 'closed'])
-    this.refreshButtons()
-    if (keyboardFocus && (document.activeElement === document.body || document.activeElement === button)) this.focusOrder(button)
   }
 }
 

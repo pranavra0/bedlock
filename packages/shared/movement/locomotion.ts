@@ -16,6 +16,11 @@ import {
 import { TICK } from './tuning'
 import { advancePlunge, cancelPlunge } from './plunge'
 import RAPIER from '@dimforge/rapier3d-compat'
+import type { GlideTuning, SkateTuning } from '../../content/rigs/pilot'
+import type { RollTuning } from '../../content/abilities/pilot'
+
+/** A line pulling the pilot toward `anchor`: closing speed is held at `reel` or more, the rest of the velocity swings free. */
+export interface MovementRope { anchor: Vec3; reel: number }
 
 export interface MovementInput {
   wish: Vec3
@@ -48,7 +53,8 @@ export interface MovementBurst {
 
 export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?: Vec3, thrustScale = 1, steering = 1, externalImpulse?: Vec3,
   options?: { airJump?: { lift: number; push: number }; acceleration?: number; plungeAffected?: boolean;
-    boostBlocked?: boolean; burst?: MovementBurst; lateral?: number; gravityScale?: number; turnScale?: number }) {
+    boostBlocked?: boolean; burst?: MovementBurst; lateral?: number; gravityScale?: number; turnScale?: number
+    glide?: GlideTuning; rope?: MovementRope; skate?: SkateTuning; roll?: RollTuning }) {
   input = validatedInput(input)
   const tuning = motor.tuning.rocket
   const rocket = motor.rocket
@@ -67,7 +73,8 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     advanceMantle(motor, before, input)
     return
   }
-  const crouching = tuning.slide && input.crouch
+  const roll = options?.roll
+  const crouching = tuning.slide && input.crouch && !roll
   const canSlide = crouching && !diving && rocket.recovery === 0
   if (!diving) updateCrouch(motor, crouching || motor.tuning.crouchWithoutSlide && input.crouch)
   motor.sliding = canSlide && shouldSlide(motor)
@@ -84,16 +91,19 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
   }
 
   if (!input.boost) rocket.depleted = false
-  const fuelPerTick = tuning.consumption * TICK
-  rocket.boosting = Boolean(input.boost && !options?.boostBlocked
-    && thrustScale > 0 && !motor.sliding && !rocket.depleted && !diving && rocket.recovery === 0
-    && spendFuel(motor, fuelPerTick))
-  rocket.direction = vec()
   const hasWish = length(input.wish) > 0
   const steer = hasWish ? input.wish : input.facing
   const tangent = unit(reject(steer, motor.surfaceNormal))
   const pitch = input.pitch ?? 0
   const ridingRamp = motor.grounded && hasWish && tangent.y > 0.08 && pitch < 0.45
+  // Without hover (Kite), boost with no direction held pushes along the facing.
+  const hovering = !hasWish && !ridingRamp && tuning.aimedFlight && tuning.hover
+  const fuelPerTick = tuning.consumption * TICK * (hovering ? tuning.hoverFuel : 1)
+  rocket.boosting = Boolean(input.boost && !options?.boostBlocked && !roll
+    && thrustScale > 0 && !motor.sliding && !rocket.depleted && !diving && rocket.recovery === 0
+    && spendFuel(motor, fuelPerTick))
+  rocket.direction = vec()
+  let gravityScale = options?.gravityScale ?? 1
   if (rocket.boosting) {
     rocket.depleted = !canSpendFuel(motor, fuelPerTick)
     const lateral = options?.lateral ?? 1
@@ -101,14 +111,32 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     const planarSpeed = length(planar)
     // 0 in slow, precise flight; 1 at cruising speed, where the trajectory carries and turns take time.
     const fast = smoothstep(8, tuning.softSpeed + 6, planarSpeed)
-    if (!motor.grounded && hasWish) {
+    if (!motor.grounded && (hasWish || !tuning.hover)) {
       steerBoostInAir(motor, flat(steer), (tuning.airTurnRate + (tuning.fastTurnRate - tuning.airTurnRate) * fast) * thrustScale * lateral * (options?.turnScale ?? 1))
     }
     let applied: Vec3
-    if (!hasWish && !ridingRamp && tuning.aimedFlight) {
+    if (tuning.aimedFlight && tuning.verticalResponse > 0 && !ridingRamp) {
+      // Jets counter gravity with bounded force, never by setting velocity. Arresting a fall
+      // spends the same thrust budget as accelerating horizontally; heavy builds recover slower.
+      const tilt = Math.sign(pitch) * Math.max(0, Math.abs(pitch) - tuning.hoverDeadzone)
+      let climb = tuning.hoverClimb * Math.max(-1, Math.min(1, tuning.hoverBias + tilt * 1.2))
+      if (motor.grounded || motor.airMode === 'Launch') climb = Math.max(tuning.takeoffClimb, climb)
+      const budget = tuning.acceleration * thrustScale
+      const vertical = Math.max(0, Math.min(budget,
+        motor.tuning.gravity * gravityScale + (climb - motor.velocity.y) * tuning.verticalResponse))
+      const horizontalBudget = Math.sqrt(Math.max(0, budget * budget - vertical * vertical))
+      const heading = unit(flat(steer))
+      const along = dot(planar, heading)
+      const drive = Math.max(0, Math.min(1, (tuning.softSpeed - along) / 5))
+      const horizontal = hovering
+        ? planarSpeed > 1e-6 ? scale(planar, -Math.min(planarSpeed / TICK, tuning.hoverDrag * thrustScale, horizontalBudget) / planarSpeed) : vec()
+        : scale(heading, horizontalBudget * drive)
+      applied = shapeThrust(scale(plus(horizontal, vec(0, vertical)), TICK), planar, planarSpeed, fast, lateral, tuning)
+    } else if (hovering) {
       // Boost with no direction hovers: pitch sets the climb, and drag bleeds horizontal speed.
-      const climb = tuning.hoverClimb * Math.max(-1, Math.min(1, 0.2 + pitch * 1.2))
-      const needed = (climb - motor.velocity.y) / TICK + (motor.grounded ? 0 : motor.tuning.gravity * (options?.gravityScale ?? 1))
+      const tilt = Math.sign(pitch) * Math.max(0, Math.abs(pitch) - tuning.hoverDeadzone)
+      const climb = tuning.hoverClimb * Math.max(-1, Math.min(1, tuning.hoverBias + tilt * 1.2))
+      const needed = (climb - motor.velocity.y) / TICK + (motor.grounded ? 0 : motor.tuning.gravity * gravityScale)
       const vertical = Math.max(0, Math.min(tuning.acceleration * thrustScale, needed)) * TICK
       const drag = planarSpeed > 1e-6 ? scale(planar, -Math.min(planarSpeed, tuning.hoverDrag * thrustScale * TICK) / planarSpeed) : vec()
       applied = plus(drag, vec(0, vertical))
@@ -119,7 +147,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
       const direction = ridingRamp ? tangent : unit(plus(steer, vec(0, climb)))
       const horizontal = flat(direction)
       const along = dot(flat(motor.velocity), unit(horizontal))
-      const driveSpeed = ridingRamp && tuning.aimedFlight ? 24 : tuning.softSpeed
+      const driveSpeed = ridingRamp && tuning.aimedFlight ? tuning.rampSpeed : tuning.softSpeed
       const drive = Math.max(0, Math.min(1, (driveSpeed - along) / 5))
       const diveDrive = tuning.aimedFlight && direction.y < 0 ? Math.min(1.38, drive + -direction.y * 0.55) : drive
       const ceiling = tuning.aimedFlight && direction.y > 0 ? Math.max(0, 1 - Math.max(0, motor.position.y - 49) / 24) : 1
@@ -130,6 +158,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     rocket.direction = unit(applied)
     motor.velocity = plus(motor.velocity, applied)
     if (motor.grounded && !ridingRamp && motor.velocity.y > 0.08) {
+      if (tuning.verticalResponse > 0) motor.airMode = 'Launch'
       motor.grounded = false
       motor.coyoteTime = 0
     }
@@ -139,8 +168,13 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
       const rate = motor.grounded ? tuning.groundRefuel : tuning.airRefuel
       rocket.fuel = Math.min(tuning.capacity, rocket.fuel + rate * TICK)
     }
-    if (!diving) {
-      if (motor.grounded) accelerateOnGround(motor, input.wish, steering, options?.acceleration)
+    if (roll && !diving) {
+      if (motor.grounded) rollOnGround(motor, input, roll, steering)
+      else steerBoostInAir(motor, input.facing, roll.airTurnRate * steering)
+    } else if (!diving) {
+      const glide = options?.glide
+      if (motor.grounded) accelerateOnGround(motor, input.wish, steering, options?.acceleration, options?.skate)
+      else if (glide && length(flat(motor.velocity)) >= glide.minimumSpeed) gravityScale *= glideInAir(motor, input.wish, pitch, steering, glide)
       else accelerateInAir(motor, scale(input.wish, steering), options?.acceleration)
     }
   }
@@ -149,22 +183,39 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
   if (diving) {
     if (!motor.grounded) advancePlunge(motor, options?.plungeAffected ? externalImpulse : undefined)
   } else {
+    // Authored launches keep their solved ballistic route; gliders author their own resistance.
+    // Ordinary air resistance acts before new instantaneous impulses, preserving their full release.
+    if (!motor.grounded && motor.traversal.carry <= 0 && !(options?.glide && length(flat(motor.velocity)) >= options.glide.minimumSpeed)) {
+      const speed = length(flat(motor.velocity))
+      const drag = 1 / (1 + motor.tuning.airDrag * speed * TICK)
+      motor.velocity = { x: motor.velocity.x * drag, y: motor.velocity.y, z: motor.velocity.z * drag }
+    }
     // Apply after locomotion so ground friction and jet steering leave the new burst intact.
     if (burst) {
       const opposing = Math.min(0, dot(motor.velocity, burst.direction))
       motor.velocity = plus(motor.velocity, scale(burst.direction, burst.speed - opposing * (1 - burst.opposingRetention)))
     }
     if (externalImpulse) impulseMovement(motor, externalImpulse)
-    if (!motor.grounded) motor.velocity = plus(motor.velocity, vec(0, -motor.tuning.gravity * (options?.gravityScale ?? 1) * TICK))
-    capSpeed(motor, tuning.maxSpeed)
+    if (!motor.grounded) {
+      motor.velocity = plus(motor.velocity, vec(0, -motor.tuning.gravity * gravityScale * TICK))
+    }
+    if (options?.rope) reelIn(motor, options.rope)
+    // Rails, rings and cannons may leave the pilot faster than its jets go; that excess drains over time.
+    const topSpeed = Math.max(tuning.maxSpeed, motor.traversal.overspeed, motor.traversal.carry > 0 ? length(motor.velocity) : 0)
+    capSpeed(motor, topSpeed)
     const travel = scale(motor.velocity, TICK)
     const downSpeed = -motor.velocity.y
+    const moving = motor.velocity
     slideAgainstTerrain(motor, lunge ? plus(travel, lunge) : travel, motor.grounded, motor.grounded || motor.velocity.y <= 0)
+    if (roll) bounceOffWalls(motor, moving, roll)
     if (motor.grounded) landingSpeed = downSpeed
-    capSpeed(motor, tuning.maxSpeed)
+    capSpeed(motor, topSpeed)
   }
   motor.sliding = canSlide && !rocket.boosting && shouldSlide(motor)
-  if (!motor.grounded && motor.coyoteTime > 0 && motor.velocity.y > 0 && rocket.boosting) motor.airMode = 'Launch'
+  // Finish the existing powered launch only after lift has established, rather than
+  // switching to level control a few millimeters off the floor. Releasing jets cancels it.
+  if (tuning.verticalResponse > 0 && motor.airMode === 'Launch'
+    && (!rocket.boosting || motor.grounded || motor.velocity.y >= tuning.takeoffClimb * 0.8)) motor.airMode = 'Airborne'
   if (diving && motor.grounded) {
     motor.plunged = true
     motor.plungeDrop = Math.max(0, (rocket.plungeStartY ?? motor.position.y) - motor.position.y)
@@ -173,6 +224,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     rocket.recovery = tuning.recoverySeconds
   }
   motor.acceleration = scale(minus(motor.velocity, before), 1 / TICK)
+  motor.acceleration.y += 0 // JSON replay normalizes signed zero.
   motor.mode = rocket.plunge > 0 ? 'Plunge' : rocket.boosting ? 'Boost' : motor.grounded ? groundMode(motor) : motor.airMode
   return diving && motor.plunged ? motor.plungeImpactSpeed : landingSpeed
 }
@@ -195,6 +247,41 @@ function shapeThrust(thrust: Vec3, planar: Vec3, speed: number, fast: number, la
   const forward = along < 0 ? Math.max(along * tuning.brake, -speed) : along
   const side = (1 + (tuning.fastLateral - 1) * fast) * lateral
   return plus(plus(scale(heading, forward), scale(across, side)), vec(0, thrust.y))
+}
+
+/**
+ * Kite's glide, off the jets at speed. WASD turns the velocity without bleeding it. Level, gravity is light and
+ * falling speed turns into forward speed (pulling out of a dive); pitched below `divePitch`, the pilot dives at
+ * full gravity. Returns the gravity scale.
+ */
+function glideInAir(motor: MovementMotor, wish: Vec3, pitch: number, steering: number, glide: GlideTuning) {
+  if (length(wish) > 0) steerBoostInAir(motor, wish, glide.turnRate * steering)
+  if (pitch < glide.divePitch) return 1
+  const falling = -motor.velocity.y
+  if (falling > 0) {
+    const heading = unit(flat(motor.velocity))
+    const transfer = falling * Math.min(1, glide.diveGain * TICK)
+    motor.velocity = plus(plus(motor.velocity, vec(0, transfer)), scale(heading, transfer))
+  }
+  const horizontal = flat(motor.velocity)
+  const speed = length(horizontal)
+  const bled = Math.max(glide.minimumSpeed, speed - glide.drag * TICK)
+  if (speed > bled) motor.velocity = { ...scale(horizontal, bled / speed), y: motor.velocity.y }
+  return glide.gravity
+}
+
+function reelIn(motor: MovementMotor, rope: MovementRope) {
+  const offset = minus(rope.anchor, motorCenter(motor))
+  const distance = length(offset)
+  if (distance < 1e-3) return
+  const toward = scale(offset, 1 / distance)
+  const closing = dot(motor.velocity, toward)
+  if (closing >= rope.reel) return
+  motor.velocity = plus(motor.velocity, scale(toward, rope.reel - closing))
+  if (motor.grounded && motor.velocity.y > 0.08) {
+    motor.grounded = false
+    motor.coyoteTime = 0
+  }
 }
 
 function capSpeed(motor: MovementMotor, cap: number) {
@@ -259,7 +346,7 @@ function shouldSlide(motor: MovementMotor) {
   return speed >= (movingDownhill ? t.slideDownhillStartSpeed : t.slideStartSpeed)
 }
 
-function accelerateOnGround(motor: MovementMotor, wish: Vec3, steering = 1, acceleration = 1) {
+function accelerateOnGround(motor: MovementMotor, wish: Vec3, steering = 1, acceleration = 1, skate?: SkateTuning) {
   const t = motor.tuning
   const tangent = unit(reject(wish, motor.surfaceNormal))
   const carried = reject(motor.velocity, motor.surfaceNormal)
@@ -271,10 +358,59 @@ function accelerateOnGround(motor: MovementMotor, wish: Vec3, steering = 1, acce
     motor.velocity = plus(scale(steered, speed), downhill)
     return
   }
-  const speed = motor.height === t.standingHeight ? t.runSpeed : t.crouchSpeed
+  const standing = motor.height === t.standingHeight
+  if (skate && standing && length(tangent) > 0) {
+    // Keel: faster than a run with WASD along the run, the speed carries and WASD steers it.
+    const carriedSpeed = length(carried)
+    const heading = carriedSpeed > 1e-6 ? scale(carried, 1 / carriedSpeed) : tangent
+    if (carriedSpeed > t.runSpeed && dot(heading, tangent) > 0.3) {
+      const kept = Math.max(t.runSpeed, carriedSpeed - skate.bleed * TICK)
+      motor.velocity = scale(turnToward(heading, tangent, skate.turnRate * steering * TICK), kept)
+      return
+    }
+  }
+  const speed = standing ? t.runSpeed : t.crouchSpeed
   const difference = minus(scale(tangent, speed), carried)
   const rate = length(wish) ? t.groundAcceleration * acceleration : t.groundFriction
   motor.velocity = plus(carried, scale(unit(difference), Math.min(length(difference), rate * TICK * steering)))
+}
+
+/**
+ * Big Wheel on the ground: forward only. The heading turns toward the camera's at `turnRate`, the wheel drives up
+ * to `topSpeed`, rolls faster downhill and slower uphill, and S brakes it.
+ */
+function rollOnGround(motor: MovementMotor, input: MovementInput, roll: RollTuning, steering: number) {
+  const carried = reject(motor.velocity, motor.surfaceNormal)
+  const current = length(carried)
+  const ahead = unit(reject(input.facing, motor.surfaceNormal))
+  const heading = current > 1 ? scale(carried, 1 / current) : ahead
+  const turned = turnToward(heading, ahead, roll.turnRate * steering * TICK)
+  const slope = dot(reject(down, motor.surfaceNormal), turned) * motor.tuning.gravity * roll.downhill * TICK
+  const braking = dot(input.wish, input.facing) < -0.5
+  let speed = current + slope
+  if (braking) speed -= roll.brake * TICK
+  else if (speed < roll.topSpeed) speed = Math.min(roll.topSpeed, speed + roll.acceleration * steering * TICK)
+  else speed = Math.max(roll.topSpeed, speed - roll.overspeedDrag * TICK)
+  motor.velocity = scale(turned, Math.max(0, speed))
+}
+
+/** A wheel hitting a wall hard comes back off it instead of stopping. */
+function bounceOffWalls(motor: MovementMotor, before: Vec3, roll: RollTuning) {
+  const lost = minus(before, motor.velocity)
+  const horizontal = flat(lost)
+  // Floors and ramps take speed out vertically; only a wall's push is mostly sideways.
+  if (length(horizontal) < roll.minimumBounce || Math.abs(lost.y) > length(horizontal)) return
+  motor.velocity = minus(motor.velocity, scale(horizontal, roll.bounce))
+}
+
+/** `from` turned toward `to` by at most `angle` radians, in the plane they share. Both are unit vectors. */
+export function turnToward(from: Vec3, to: Vec3, angle: number) {
+  const cosine = Math.max(-1, Math.min(1, dot(from, to)))
+  const between = Math.acos(cosine)
+  if (between <= angle) return to
+  const across = unit(minus(to, scale(from, cosine)))
+  if (length(across) < 1e-6) return from
+  return unit(plus(scale(from, Math.cos(angle)), scale(across, Math.sin(angle))))
 }
 
 function accelerateInAir(motor: MovementMotor, wish: Vec3, acceleration = 1) {
@@ -282,7 +418,7 @@ function accelerateInAir(motor: MovementMotor, wish: Vec3, acceleration = 1) {
   const horizontal = flat(motor.velocity)
   const added = Math.min(t.airAcceleration * acceleration * TICK, Math.max(0, t.airSpeed - dot(horizontal, wish)))
   const next = plus(horizontal, scale(wish, added))
-  const limit = Math.max(t.airSpeed, Math.min(t.airMomentumLimit, length(horizontal)))
+  const limit = Math.max(t.airSpeed, Math.min(Math.max(t.airMomentumLimit, motor.traversal.overspeed), length(horizontal)))
   const speed = length(next)
   motor.velocity = { ...scale(next, speed > limit ? limit / speed : 1), y: motor.velocity.y }
 }

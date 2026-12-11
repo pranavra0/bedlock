@@ -6,10 +6,10 @@ import { syncSalvage } from '../../packages/shared/combat/salvage'
 import { freshFractures, syncFractures } from '../../packages/shared/combat/fracture'
 import { cutHoles } from '../../packages/shared/combat/orbital'
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
-import { isDead, clamp, ticks } from '../../packages/shared/combat/rules'
+import { isDead, clamp } from '../../packages/shared/combat/rules'
 import { createMatch, disposeMatch, startPracticeBattle, startSolo, stepMatch, type Match } from '../../packages/shared/match/world'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
-import { queueInput, queuePurchase } from '../../packages/shared/match/commands'
+import { queueInput } from '../../packages/shared/match/commands'
 import type { Pilot } from '../../packages/shared/combat/combatant'
 import { restorePilot } from '../../packages/shared/combat/combat-snapshot'
 import type { ArenaInput, CombatEvent, CombatEventRecord } from '../../packages/shared/combat/combat-input'
@@ -19,8 +19,8 @@ import { readProfiles } from '../../packages/shared/match/profiles'
 import { Vector3 } from 'three'
 import { captureEntityPresentation, interpolateEntities } from './entity-presentation'
 import { isMapId, type ArenaMap, type MapId } from '../../packages/content/maps'
-import { FFA_ROOM, shopDeadline, type SoloOptions, type RoundStatus } from '../../packages/shared/match/ffa'
-import { length, minus, plus, scale, vec } from '../../packages/shared/movement/math'
+import { FFA_ROOM, type SoloOptions, type RoundStatus } from '../../packages/shared/match/ffa'
+import { length, minus, plus, scale, unit, vec } from '../../packages/shared/movement/math'
 import { TICK } from '../../packages/shared/movement/tuning'
 import {
   decodeInput,
@@ -31,24 +31,11 @@ import {
   type InputCommand,
   type OperatorState,
   type MatchSnapshot,
-  type ShopFailure,
-  type ShopItem,
-  type ShopReply,
 } from '../../packages/shared/match/protocol'
 
 export type EventPhase = 'predicted' | 'confirmed' | 'remote'
 
-export type PresentedMatch = Pick<MatchSnapshot, 'tick' | 'operators' | 'ffa' | 'credits' | 'nextLife' | 'progression' | 'holes'>
-
-/** The between-life store, open while the local pilot is dead in the FFA. */
-export interface DeathStoreState {
-  revision: number
-  tick: number
-  roundEndsAt: number
-  closesAt?: number
-  credits: number
-  nextLife: readonly ShopItem[]
-}
+export type PresentedMatch = Pick<MatchSnapshot, 'tick' | 'operators' | 'ffa' | 'progression' | 'holes'>
 
 interface InterpolationFrame extends Pick<MatchSnapshot, 'tick' | 'operators'> {
   entities: ReturnType<typeof captureEntityPresentation>
@@ -97,9 +84,6 @@ export class MatchConnection {
   private viewTick = 0
   get presentationTick() { return this.viewTick }
   private sequence = 0
-  private shopSequence = 0
-  private purchases = new Map<number, { revision: number; finish: (reply: ShopReply) => void }>()
-  private confirmedLife?: Pick<MatchSnapshot['self'], 'life' | 'vitals' | 'role'>
   private lastPingAt = -Infinity
   private leaving = false
   private startupTimer?: number
@@ -118,14 +102,6 @@ export class MatchConnection {
   get ffa() { return this.snapshot?.ffa }
   /** Shafts burned through the arena this round. */
   get holes() { return this.snapshot?.holes ?? [] }
-  get deathStore(): DeathStoreState | undefined {
-    const state = this.confirmedLife
-    const snapshot = this.snapshot
-    if (this.leaving || !state || snapshot?.ffa.status !== 'live' || state.role !== 'pilot' || !isDead(state.vitals)) return
-    const { credits, nextLife, tick } = snapshot
-    const roundEndsAt = tick + ticks(snapshot.ffa.remaining)
-    return { revision: state.life.revision, tick, roundEndsAt, closesAt: shopDeadline(state.vitals.respawnAt, roundEndsAt), credits, nextLife }
-  }
 
   private constructor(private readonly handlers: Handlers, readonly map: ArenaMap, private readonly room?: Room,
     private readonly now = () => performance.now()) {
@@ -140,14 +116,12 @@ export class MatchConnection {
       this.handlers.wrongMap?.(id)
     })
     room.onMessage<MatchSnapshot>('snapshot', snapshot => this.receive(snapshot))
-    room.onMessage<ShopReply>('purchase', reply => this.finishPurchase(reply))
     room.onMessage('profiles', (table: unknown) => {
       this.profiles = readProfiles(table)
       this.handlers.profiles?.()
     })
     room.onLeave(() => {
       this.leaving = true
-      this.cancelPurchases('disconnected')
       window.clearTimeout(this.startupTimer)
       this.handlers.closed()
       if (this.arena) disposeCombatWorld(this.arena.world)
@@ -215,7 +189,6 @@ export class MatchConnection {
 
   leave() {
     this.leaving = true
-    this.cancelPurchases('closed')
     if (this.room) return this.room.leave()
     if (this.local) disposeMatch(this.local)
     this.local = undefined
@@ -249,42 +222,6 @@ export class MatchConnection {
     }
   }
 
-  /** Orders an item for the next life. Resolves with the server's reply, or a local failure. */
-  shop(item: ShopItem): Promise<ShopReply> {
-    const store = this.deathStore
-    const revision = store?.revision ?? -1
-    const id = ++this.shopSequence
-    if (!store || this.leaving) return Promise.resolve({ id, revision, ok: false, reason: 'closed' })
-    const request = { id, revision, ...item }
-    return new Promise(resolve => {
-      const timeout = window.setTimeout(() => this.finishPurchase({ id, revision, ok: false, reason: 'timeout' }), 3000)
-      this.purchases.set(id, { revision, finish: reply => {
-        window.clearTimeout(timeout)
-        this.purchases.delete(id)
-        resolve(reply)
-      } })
-      if (this.local) {
-        const reply = queuePurchase(this.local, this.id, request)
-        if (reply) this.finishPurchase(reply)
-      } else {
-        try {
-          this.room?.send('shop', request)
-        } catch {
-          this.finishPurchase({ id, revision, ok: false, reason: 'disconnected' })
-        }
-      }
-    })
-  }
-
-  private finishPurchase(reply: ShopReply) {
-    const pending = this.purchases.get(reply.id)
-    if (pending?.revision === reply.revision) pending.finish(reply)
-  }
-
-  private cancelPurchases(reason: ShopFailure) {
-    for (const [id, { revision, finish }] of this.purchases) finish({ id, revision, ok: false, reason })
-  }
-
   applyCorrection(position: Vector3, elapsed: number) {
     this.correction.multiplyScalar(Math.exp(-elapsed * 18))
     if (this.correction.lengthSq() < 0.000001) this.correction.set(0, 0, 0)
@@ -313,11 +250,22 @@ export class MatchConnection {
     }
   }
 
-  remoteOperators(): (OperatorState & PilotViewState)[] {
+  private presentationFrames() {
     const next = this.frames.findIndex(frame => frame.tick > this.viewTick)
     const left = next === -1 ? this.frames.at(-1) : this.frames[next - 1]
     const right = this.frames[next]
     const fraction = left && right ? (this.viewTick - left.tick) / (right.tick - left.tick) : 0
+    return { left, right, fraction }
+  }
+
+  fieldProjectiles() {
+    const { left, right, fraction } = this.presentationFrames()
+    const rows = interpolateEntities(left?.entities.fieldFlights ?? [], right?.entities.byId, fraction)
+    return spatialView(undefined, rows).abilities
+  }
+
+  remoteOperators(): (OperatorState & PilotViewState)[] {
+    const { left, right, fraction } = this.presentationFrames()
     return this.operators.filter(live => live.id !== this.id).map(live => {
       const a = left?.operators.find(operator => operator.id === live.id)
       const b = right?.operators.find(operator => operator.id === live.id)
@@ -328,8 +276,14 @@ export class MatchConnection {
       const turn = b.aim.yaw - a.aim.yaw
       const yaw = a.aim.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * fraction
       const pitch = a.aim.pitch + (b.aim.pitch - a.aim.pitch) * fraction
+      const from = a.drone, to = b.drone
+      const drone = from?.speed !== undefined && to?.speed !== undefined ? { ...from,
+        position: plus(from.position, scale(minus(to.position, from.position), fraction)),
+        facing: unit(plus(from.facing, scale(minus(to.facing, from.facing), fraction))),
+        speed: from.speed + (to.speed - from.speed) * fraction,
+      } : from
       return {
-        ...a, ...spatial,
+        ...a, ...spatial, drone,
         position: a.warps === b.warps ? plus(a.position, scale(minus(b.position, a.position), fraction)) : a.position,
         velocity: plus(a.velocity, scale(minus(b.velocity, a.velocity), fraction)),
         aim: { ...a.aim, yaw, pitch },
@@ -346,13 +300,8 @@ export class MatchConnection {
       this.predictedCues.clear()
       this.viewTick = 0
     }
-    const previousStore = this.deathStore
-    const { tick, operators, ffa, progression, credits, nextLife, holes } = snapshot
-    const presentation = this.snapshot = { tick, operators, ffa, progression, credits, nextLife, holes }
-    const { life, vitals, role } = snapshot.self
-    this.confirmedLife = { life, vitals, role }
-    for (const reply of snapshot.shop) this.finishPurchase(reply)
-    if (previousStore && previousStore.revision !== this.deathStore?.revision) this.cancelPurchases('closed')
+    const { tick, operators, ffa, progression, holes } = snapshot
+    const presentation = this.snapshot = { tick, operators, ffa, progression, holes }
     this.receivedAt = this.now()
     this.frames.push({ tick, operators, entities: captureEntityPresentation(snapshot.entities) })
     if (this.frames.length > 12) this.frames.shift()

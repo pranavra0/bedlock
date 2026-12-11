@@ -324,7 +324,7 @@ it('fills the Roar meter from hostile damage, then cuts the jets of nearby pilot
 it('grounds a pilot under a Skyhook field with a Roar: no jets until the lock ends', () => {
   const { world, titan, step, addPilot, at } = setup()
   const flier = addPilot('flier', vec(6, 6, 0))
-  spawnForceField(world, 'skyhook', vec(6, 9, 0), 400, { radius: 8, strength: 40, cue: 'gravity' })
+  spawnForceField(world, 'skyhook', vec(6, 9, 0), 400, { radius: 8, strength: 40 })
   at.energy().value = 100
   step({ roarPressed: true })
   step({}, ticks(titanRoar.windup), {}, {}, [flier])

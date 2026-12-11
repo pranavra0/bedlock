@@ -10,12 +10,17 @@ import { ContactAnchor, ContactHold, impactFeedback } from './impact-feedback'
 import { glanceYaw } from './look-back'
 
 const up = new Vector3(0, 1, 0)
+const gooseImpactHold = .64
 
 export class FollowCamera {
   readonly view = new PerspectiveCamera(70, 1, 0.09, 300)
   fov = 70
   private readonly lookAt = new Vector3()
   private readonly cameraForward = new Vector3()
+  private readonly chaseAnchor = new Vector3(1e6, 0, 0)
+  private gooseHold = 0
+  private gooseBurst = false
+  private readonly gooseImpactEye = new Vector3()
   private readonly contactHold = new ContactHold()
   private readonly contactAnchor = new ContactAnchor()
   private baseFov = this.fov
@@ -58,6 +63,52 @@ export class FollowCamera {
     if (strength * duration < this.shakeStrength * this.shakeFor) return
     this.shakeStrength = strength
     this.shakeFor = this.shakeDuration = duration
+  }
+
+  /** Frame the goose below the steering point and retain the mouse's full response. */
+  chase(point: Vec3, aim: Vec3, arena: Pilot, elapsed: number, boost: number, reduced: boolean) {
+    if (this.gooseHold <= 0 || this.gooseBurst || this.chaseAnchor.distanceToSquared(point) > 36) this.chaseAnchor.copy(point)
+    else this.chaseAnchor.lerp(point, 1 - Math.exp(-elapsed * 30))
+    this.dashKick = this.shakeFor = 0
+    this.gooseHold = .47
+    this.gooseBurst = false
+    const back = unit(vec(-aim.x, Math.max(-.34, -aim.y * .75 + .25), -aim.z))
+    const anchor = this.chaseAnchor
+    const available = cameraDistance(arena.movement, anchor, back, 4.2 + boost * .9)
+    this.view.position.copy(plus(anchor, scale(back, available)))
+    this.view.lookAt(this.lookAt.copy(anchor).addScaledVector(aim, 15).addScaledVector(up, .28))
+    this.fovToward(this.fov + (reduced ? 0 : boost * 9), elapsed)
+  }
+
+  gooseImpact(point: Vec3) {
+    if (this.gooseHold <= 0) return
+    this.chaseAnchor.copy(point)
+    this.gooseImpactEye.copy(this.view.position)
+    this.gooseHold = gooseImpactHold
+    this.gooseBurst = true
+  }
+
+  gooseAftermath(arena: Pilot, elapsed: number, recalling: boolean, reduced: boolean) {
+    if ((!recalling && !this.gooseBurst) || this.gooseHold <= 0) {
+      this.clearChase()
+      return false
+    }
+    this.gooseHold = Math.max(0, this.gooseHold - elapsed)
+    if (this.gooseBurst) {
+      const age = gooseImpactHold - this.gooseHold
+      const backwards = this.cameraForward.copy(this.gooseImpactEye).sub(this.chaseAnchor).normalize()
+      const pullback = reduced ? 0 : 4.7 * (1 - Math.exp(-age * 18))
+      const room = cameraDistance(arena.movement, this.gooseImpactEye, backwards, pullback)
+      this.view.position.copy(this.gooseImpactEye).addScaledVector(backwards, room)
+      this.view.lookAt(this.chaseAnchor)
+      this.fovToward(this.fov + (reduced ? 0 : 11 * this.gooseHold / gooseImpactHold), elapsed)
+    }
+    return true
+  }
+
+  clearChase() {
+    this.gooseHold = 0
+    this.gooseBurst = false
   }
 
   spectate(operator: Pick<OperatorState, 'position' | 'height' | 'aim' | 'role'>, arena: Pilot, elapsed: number, ragdoll?: Vec3) {

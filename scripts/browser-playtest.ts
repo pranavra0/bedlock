@@ -32,7 +32,7 @@ class TestRoom extends PilotRoom {
 
   protected override createMatch() {
     testRound = createMatch({ ...ffaRules, countdown: 1, duration: 120, supplyInterval: 7,
-      supplyDescent: 1.2, supplyHealth: 25, supplyChipsMin: 4, supplyChipsMax: 4 }, undefined, 1, 47, 'sluice')
+      supplyDescent: 1.2, supplyHealth: 25, supplyPatchesMin: 4, supplyPatchesMax: 4 }, undefined, 1, 47, 'sluice')
     return testRound
   }
 
@@ -225,7 +225,7 @@ try {
   await waitText(page, '#pilot-time', '0:3')
   await page.keyboard.down('Tab')
   try {
-    await page.getByRole('columnheader', { name: 'Chips' }).waitFor()
+    await page.getByRole('columnheader', { name: 'Patches' }).waitFor()
     assert.equal(await page.locator('#match-score tbody th').filter({ hasText: '· Bot' }).count(), 7)
   } finally { await page.keyboard.up('Tab') }
   await page.keyboard.press('F2')
@@ -296,12 +296,12 @@ try {
   await unlocked(page)
   await page.locator('#open-developer').click()
   await page.locator('#practice-weapon').selectOption('shotgun')
-  await page.locator('#practice-ability').selectOption('gravity')
+  await page.locator('#practice-ability').selectOption('twister')
   await page.locator('#reset-range').click()
   await page.locator('#menu-back').click()
   await page.locator('#play').click()
   await locked(page)
-  await waitText(page, '#drone-ability', pilotAbilities.gravity.name)
+  await waitText(page, '#drone-ability', pilotAbilities.twister.name)
   await waitText(page, '#pilot-weapon', pilotWeapons.shotgun.name)
   await page.keyboard.press('e')
   await waitText(page, '#drone-action', 'Recall')
@@ -315,7 +315,7 @@ try {
   await unlocked(page)
   await page.locator('#open-developer').click()
 
-  // Give the sword drill its own stationary target. The previous shockwave can move it.
+  // Give the sword drill its own stationary target. The Twister can move it.
   await page.locator('#reset-range').click()
   await page.locator('#menu-back').click()
   await page.locator('#play').click()
@@ -358,7 +358,11 @@ try {
   await page.keyboard.down('q')
   try {
     await waitText(page, '#weapon-state', 'Heavy melee charge')
-    await page.waitForFunction(() => document.querySelector('#weapon-state')?.textContent === '')
+    const fuel = await page.locator('#fuel-fill').evaluate(node => (node as HTMLMeterElement).value)
+    await waitText(page, '#weapon-state', 'release to strike')
+    await page.waitForFunction(before => (document.querySelector('#fuel-fill') as HTMLMeterElement).value < before, fuel)
+    await page.keyboard.up('q')
+    await page.waitForFunction(() => !document.querySelector('#weapon-state')?.textContent?.includes('Heavy melee'))
     await capture(page, 'heavy-melee')
   } finally { await page.keyboard.up('q') }
   await unlocked(page)
@@ -486,7 +490,8 @@ try {
   const percentile = (value: number[], p: number) => value.sort((a, b) => a - b)[Math.round((value.length - 1) * p)]
   const peak = Math.max(...frames.map(frame => frame.calls))
   assert.ok(frames.length >= 8, 'Expected a sample of rendered frames')
-  assert.ok(peak > 25 && peak < 200, 'Unexpected draw-call count: ' + peak)
+  // Eight dressed pilots cost about 20 draws each (layered garments, props, hair, gear) plus the scene and effects.
+  assert.ok(peak > 25 && peak < 330, 'Unexpected draw-call count: ' + peak)
   console.log(`Eight-pilot profile (${size.width}×${size.height} ${quality}, ${frames.length} frames). WebGL draws p50 ${percentile(frames.map(f => f.calls), 0.5)}, peak ${peak}. Frame time p50 ${percentile(frames.map(f => f.ms), 0.5).toFixed(1)} ms, p95 ${percentile(frames.map(f => f.ms), 0.95).toFixed(1)} ms.`)
   clearInterval(drive)
   drive = undefined
@@ -511,16 +516,16 @@ try {
   const broken = await until(() => {
     const frame = supplier.snapshot
     if (frame && !frame.ffa.supplies.some(item => item.id === supply.id)
-      && frame.ffa.pickups.some(item => item.kind === 'chip')) return frame
+      && frame.ffa.pickups.some(item => item.kind === 'patch' && !item.down)) return frame
     return undefined
   }).finally(() => clearInterval(shoot))
-  const chip = broken.ffa.pickups.find(item => item.kind === 'chip')!
+  const patch = broken.ffa.pickups.find(item => item.kind === 'patch' && !item.down)!
   const duplicate = await until(() => peers[1].received.get(broken.tick))
   assert.deepEqual(broken.ffa, duplicate.ffa)
   assert.deepEqual(broken.operators, duplicate.operators)
-  placeAt(browserId, chip.position)
+  placeAt(browserId, patch.position)
   await waitText(page, '#pilot-rank', '/')
-  const progressed = await until(() => supplier.snapshot?.ffa.ranking.find(row => row.id === browserId && row.chips > 0))
+  const progressed = await until(() => supplier.snapshot?.ffa.ranking.find(row => row.id === browserId && row.patches > 0))
   assert.equal(progressed.id, browserId)
   testRound.endAt = Math.min(testRound.endAt, testRound.tick + 120)
   await until(() => testRound.status === 'boss', 24000)
@@ -532,7 +537,7 @@ try {
   const rematch = await until(() => supplier.snapshot?.ffa.round === 2 && supplier.snapshot)
   assert.equal(rematch.self.abilities.equipped, undefined)
   assert.equal(rematch.ffa.candidate, null)
-  assert.ok(rematch.ffa.ranking.every(row => !row.chips && !row.kills && !row.deaths))
+  assert.ok(rematch.ffa.ranking.every(row => !row.patches && !row.kills && !row.deaths))
   assert.deepEqual(errors, [])
   console.log(`Chromium plus seven Colyseus peers passed at ${rtt} ms simulated RTT. Gunbot deploy and recall, parry, weapon drops, respawn, Titan result and rematch agreed.`)
 } finally {

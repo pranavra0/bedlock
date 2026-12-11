@@ -140,9 +140,15 @@ export function addAtmosphere(scene: Scene, materials: EnvironmentMaterials) {
   clouds.frustumCulled = false
   sky.add(clouds)
   scene.add(sky)
+  const tintKeys = ['uZenith', 'uBelow', 'uCloud', 'uCloudLight', 'uSkyHorizon', 'uSkyWarm'] as const
+  const normalColors = tintKeys.map(key => uniforms[key].value.clone())
+  const meteorColors = [0x260504, 0x46100b, 0x42100c, 0xbc5140, 0x8c2717, 0xff7946].map(value => new Color(value))
   const viewClip = new Matrix4()
   const frustum = new Frustum()
   return {
+    meteorTint(amount: number) {
+      tintKeys.forEach((key, index) => uniforms[key].value.copy(normalColors[index]).lerp(meteorColors[index], amount))
+    },
     update(camera: Camera) {
       sky.position.copy(camera.position)
       camera.updateWorldMatrix(true, false)

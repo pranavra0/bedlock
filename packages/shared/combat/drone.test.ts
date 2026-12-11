@@ -7,7 +7,6 @@ import type { Pilot } from './combatant'
 import { aimPose, chestPoint } from './aim'
 import { pilotView } from './presentation'
 import { applyDamage } from './damage'
-import { impulseBody } from './spatial'
 import { setPracticeLoadout, type PracticeLoadout } from './practice'
 import { droneId, droneOf } from './drone'
 import { canShoot } from './weapons'
@@ -29,13 +28,15 @@ type Controls = { [K in keyof ArenaInput]?: Partial<ArenaInput[K]> }
 
 // Abilities the content never ships, built from existing forms under new ids.
 const abilities = pilotAbilities as unknown as Record<string, unknown>
-const testAbility = 'test-lift' as Ability
-abilities[testAbility] = { name: 'Test lift', symbol: '?', description: '', color: 0xffffff, price: 1,
-  kind: 'pad', radius: 1, duration: 4, reuse: 0.5, speed: 12 }
-// A gunbot that only hovers, so a test can push it around without its form acting on anyone.
+const testAbility = 'test-gust' as Ability
+abilities[testAbility] = { name: 'Test gust', symbol: '?', description: '', color: 0xffffff, charges: 1,
+  kind: 'vortex', speed: 12, out: 0.4, returnSpeed: 20, homing: 6, duration: 3, radius: 2, below: 1, above: 2,
+  swirl: 3, lift: 2, ring: 0.5, grip: 2, damage: 0, rehit: 1 }
+// A gunbot that only hovers where it is thrown, so a test can push it around without its form acting on anyone.
 const inertAbility = 'test-inert' as Ability
-abilities[inertAbility] = { name: 'Test inert', symbol: '?', description: '', color: 0xffffff, price: 1,
-  kind: 'field', radius: 0.2, duration: 30, strength: 0 }
+abilities[inertAbility] = { name: 'Test inert', symbol: '?', description: '', color: 0xffffff, charges: 1,
+  kind: 'vortex', speed: 0, out: 30, returnSpeed: 20, homing: 4, duration: 30, radius: 0.01, below: 0, above: 0,
+  swirl: 0, lift: 0, ring: 0, grip: 0, damage: 0, rehit: 1 }
 
 beforeAll(async () => { await RAPIER.init() })
 afterEach(() => { for (const arena of arenas.splice(0)) disposeCombatWorld(arena.world) })
@@ -96,56 +97,30 @@ it('runs an ability id the content never ships through its deployed form and rec
   expect(events()).toContainEqual(expect.objectContaining({ type: 'shot', weapon: 'smg' }))
   step({}, ticks(1 / pilotWeapons.smg.rate) + 1)
   deploy(pilot, testAbility, { pitch: -1 }, { weapon: 'smg' })
-  const pad = pilotView(pilot).pads[0]
-  expect(pad).toMatchObject({ cue: testAbility })
-  expect(pad.normal.y).toBeGreaterThan(0.9)
+  expect(pilotView(pilot).fields[0]).toMatchObject({ cue: testAbility })
   expect(canShoot(pilot)).toBe(false)
   const shots = () => events().filter(event => event.type === 'shot' && event.source === pilot.id).length
   const before = shots()
   step({ pilot: { combat: { fire: true } } }, 6)
   expect(shots()).toBe(before)
   step({ pilot: { combat: { deployPressed: true } } })
-  expect(pilotView(pilot).pads).toHaveLength(0)
+  expect(pilotView(pilot).fields).toHaveLength(0)
   for (let tick = 0; tick < 120 && !canShoot(pilot); tick++) step()
   expect(canShoot(pilot)).toBe(true)
   expect(pilot.abilities.equipped).toBe(testAbility)
 })
 
-it('redirects a drone knocked into a rival pad, but not off the pad it is holding', () => {
-  const { make, step, deploy, events, world } = stage()
-  const padder = make('padder', vec(6, 0, 0))
-  const owner = make('owner', vec(-6, 0, 0))
-  const pad = deploy(padder, 'bouncePad', { pitch: -1.1 })
-  const padPoint = pad.pose.position
-  const drone = deploy(owner, inertAbility, { pitch: 0.2 })
-  drone.pose.position = plus(padPoint, vec(0, 1.6, 0))
-  drone.motion.velocity = vec()
-  impulseBody(world, droneId(owner.id), { vector: vec(0, -12, 0), strong: true, cause: { kind: 'actor', source: padder.id } })
-  expect(drone.motion.velocity.y).toBeLessThan(-15)
-  for (let tick = 0; tick < 12 && drone.motion.velocity.y < 0; tick++) step()
-  expect(drone.motion.velocity.y).toBeGreaterThan(5)
-  expect(events()).toContainEqual(expect.objectContaining({ type: 'ability', ability: 'bouncePad', cue: 'bounce', source: owner.id }))
-
-  // The pad drone itself ignores its own pad when knocked through it.
-  const before = pad.pose.position
-  impulseBody(world, droneId(padder.id), { vector: vec(0, -4, 0), strong: true, cause: { kind: 'actor', source: owner.id } })
-  step()
-  expect(pad.motion.velocity.y).toBeLessThanOrEqual(0)
-  expect(pad.pose.position.y).toBeLessThanOrEqual(before.y)
-})
-
-it('pulls a rival drone into a Skyhook field', () => {
+it('carries a rival drone around a Twister funnel', () => {
   const { make, step, deploy } = stage()
-  const hooker = make('hooker', vec(0, 0, 4))
+  const thrower = make('thrower', vec(0, 0, 4))
   const rival = make('rival', vec(6, 0, 4))
-  const field = deploy(hooker, 'gravity', { pitch: -0.15 })
-  const center = field.pose.position
+  const twister = deploy(thrower, 'twister', { pitch: 0 })
   const drone = deploy(rival, inertAbility, { pitch: 0.2 })
-  drone.pose.position = plus(center, vec(3, 0.5, 0))
+  step()
+  drone.pose.position = plus(twister.pose.position, vec(2, 0.5, 0))
   drone.motion.velocity = vec()
-  const start = length(minus(drone.pose.position, center))
-  step({}, 20)
-  expect(length(minus(drone.pose.position, center))).toBeLessThan(start - 0.3)
+  step({}, 4)
+  expect(length(drone.motion.velocity)).toBeGreaterThan(1)
 })
 
 it('lets a blade bat a deployed gunbot and damage it', () => {
@@ -172,6 +147,7 @@ it('reboots a gunbot destroyed while recalling, keeps its ability equipped, and 
   const pilot = make('pilot', vec())
   const rival = make('rival', vec(8, 0, 0))
   const drone = deploy(pilot, inertAbility, { pitch: -0.3 })
+  drone.pose.position = plus(drone.pose.position, vec(0, 0, -6))
   step({ pilot: { combat: { deployPressed: true } } })
   expect(drone.phase).toBe('recalling')
   step()

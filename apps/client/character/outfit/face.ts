@@ -35,7 +35,6 @@ export function faceCard(anatomy: Anatomy): FaceCard {
   const cached = cards.get(anatomy.body.geometry)
   if (cached) return cached
   const { head } = anatomy
-  const triangles = headTriangles(anatomy)
   const eyes = head.eyes.length === 2 ? head.eyes : [
     { center: new Vector3(head.center.x - head.radius.x * 0.4, head.center.y - head.radius.y * 0.45, head.front), size: new Vector3(0.015, 0.01, 0.01) },
     { center: new Vector3(head.center.x + head.radius.x * 0.4, head.center.y - head.radius.y * 0.45, head.front), size: new Vector3(0.015, 0.01, 0.01) },
@@ -53,13 +52,13 @@ export function faceCard(anatomy: Anatomy): FaceCard {
   const columns = 28
   const rows = 28
   const hits: (Vector3 | undefined)[] = []
-  const ray = new Vector3(0, 0, -1)
   for (let row = 0; row <= rows; row++) {
     for (let column = 0; column <= columns; column++) {
       const x = left + span * column / columns
       const y = low + span * row / rows
       if (y < bottom || y > top || Math.abs(x - head.center.x) > halfWidth) { hits.push(undefined); continue }
-      hits.push(cast(triangles, new Vector3(x, y, head.front + 0.2), ray))
+      const z = head.frontAt(x, y)
+      hits.push(z === undefined ? undefined : new Vector3(x, y, z))
     }
   }
   // A hair off the skin so the drawing never z-fights it.
@@ -207,50 +206,6 @@ export class FaceDriver {
 }
 
 const rank = (expression: Expression) => ({ neutral: 0, blink: 0, happy: 1, smug: 1, fierce: 2, squint: 3, shock: 4, ko: 5 })[expression]
-
-function headTriangles(anatomy: Anatomy) {
-  const geometry = anatomy.body.geometry
-  const index = geometry.getIndex()!
-  const result: number[] = []
-  const p = anatomy.positions
-  for (let face = 0; face < index.count; face += 3) {
-    const a = index.getX(face)
-    const b = index.getX(face + 1)
-    const c = index.getX(face + 2)
-    if (anatomy.dominant(a) !== 'head' && anatomy.dominant(b) !== 'head' && anatomy.dominant(c) !== 'head') continue
-    result.push(p[a * 3], p[a * 3 + 1], p[a * 3 + 2], p[b * 3], p[b * 3 + 1], p[b * 3 + 2], p[c * 3], p[c * 3 + 1], p[c * 3 + 2])
-  }
-  return new Float32Array(result)
-}
-
-/** Nearest ray hit against a triangle soup (Möller–Trumbore). */
-function cast(triangles: Float32Array, origin: Vector3, direction: Vector3) {
-  let best = Infinity
-  const e1 = new Vector3()
-  const e2 = new Vector3()
-  const h = new Vector3()
-  const s = new Vector3()
-  const q = new Vector3()
-  const a = new Vector3()
-  for (let at = 0; at < triangles.length; at += 9) {
-    a.fromArray(triangles, at)
-    e1.fromArray(triangles, at + 3).sub(a)
-    e2.fromArray(triangles, at + 6).sub(a)
-    h.crossVectors(direction, e2)
-    const det = e1.dot(h)
-    if (Math.abs(det) < 1e-9) continue
-    const inverse = 1 / det
-    s.subVectors(origin, a)
-    const u = s.dot(h) * inverse
-    if (u < 0 || u > 1) continue
-    q.crossVectors(s, e1)
-    const v = direction.dot(q) * inverse
-    if (v < 0 || u + v > 1) continue
-    const t = e2.dot(q) * inverse
-    if (t > 0 && t < best) best = t
-  }
-  return best === Infinity ? undefined : origin.clone().addScaledVector(direction, best)
-}
 
 // Drawing. Each eye is drawn in a unit box: x from inner (-1) to outer (+1)
 // corner, y down from -1 at the top of the lash line to +1 at the lower lid.

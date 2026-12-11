@@ -2,10 +2,13 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { heavyCharge, parryTuning, pilotDash, whiffCarry } from '../../content/combat/pilot'
 import { swordTuning } from '../../content/weapons/pilot'
+import { syncCollider } from '../movement/motor'
 import { length, vec, type Vec3 } from '../movement/math'
 import type { StageBox } from '../physics/stage'
 import { actionPolicy } from './action-policy'
 import { storedSpeed, whiffCarrying } from './air-duel'
+import { pilotRigs } from '../../content/rigs/pilot'
+import { equipRig } from './rig'
 import type { ArenaInput } from './combat-input'
 import type { Pilot } from './combatant'
 import { operatorMotor } from './components'
@@ -46,6 +49,7 @@ function stage() {
 function flying(pilot: Pilot, velocity: Vec3) {
   pilot.movement.position = vec(pilot.movement.position.x, 20, pilot.movement.position.z)
   pilot.movement.grounded = false
+  syncCollider(pilot.movement)
   pilot.movement.velocity = velocity
   pilot.life.spawnProtectedUntil = 0
 }
@@ -71,7 +75,9 @@ it('stops an airborne heavy while it charges and throws the held speed along the
   // Charging hangs in place: no fall, no drift.
   expect(Math.abs(pilot.movement.position.y - height)).toBeLessThan(0.3)
   expect(length(pilot.movement.velocity)).toBeLessThan(1)
-  step({ pilot: { combat: { melee: true } } }, 2)
+  step({ pilot: { combat: { melee: true } } }, ticks(0.6))
+  expect(storedSpeed(pilot)).toBeGreaterThan(speed * heavyCharge.store * 0.9)
+  step()
   expect(storedSpeed(pilot)).toBe(0)
   // Released along the strike (yaw 0 faces -z), not along the old heading.
   expect(-pilot.movement.velocity.z).toBeGreaterThan(speed * heavyCharge.store * 0.8)
@@ -146,10 +152,54 @@ it('keeps speed and sharpens turns after a whiffed heavy', () => {
   const pilot = make('pilot', vec())
   step({}, 3)
   step({ pilot: { combat: { melee: true, meleePressed: true } } })
-  step({ pilot: { combat: { melee: true } } }, ticks(swordTuning.heavyWindup) + ticks(swordTuning.heavyActive) + 1)
+  step({ pilot: { combat: { melee: true } } }, ticks(swordTuning.heavyWindup) - 1)
+  step({}, ticks(swordTuning.heavyActive) + 2)
   expect(whiffCarrying(pilot)).toBe(true)
   expect(actionPolicy(pilot).thrust).toBe(1)
   expect(actionPolicy(pilot).dash).toBe(false)
   step({}, ticks(whiffCarry.duration))
   expect(whiffCarrying(pilot)).toBe(false)
+})
+
+it('holds altitude in an Anchor hover at an ordinary downward camera tilt, and keeps the speed the hover stopped', () => {
+  const { make, step } = stage()
+  const pilot = make('pilot', vec())
+  step()
+  equipRig(pilot, 'anchor')
+  flying(pilot, vec(0, 0, -30))
+  const height = pilot.movement.position.y
+  const hover: Controls = { movement: { boost: true }, aim: { pitch: -0.25 } }
+  step({ pilot: hover }, ticks(0.8))
+  expect(Math.abs(pilot.movement.position.y - height)).toBeLessThan(0.3)
+  expect(length(pilot.movement.velocity)).toBeLessThan(1)
+  const held = storedSpeed(pilot)
+  expect(held).toBeGreaterThan(30 * pilotRigs.anchor.hoverHold!.store * 0.9)
+  // The dart out leaves at the held speed, not the Anchor's short dash.
+  step({ pilot: { ...hover, combat: { dashPressed: true } } })
+  expect(storedSpeed(pilot)).toBe(0)
+  expect(length(pilot.movement.velocity)).toBeGreaterThan(held - 1)
+})
+
+it('throws an Anchor out of its hover along a heavy, even when the hold would lapse during the charge', () => {
+  const { make, step } = stage()
+  const pilot = make('pilot', vec())
+  step()
+  equipRig(pilot, 'anchor')
+  flying(pilot, vec(0, 0, -30))
+  const hover: Controls = { movement: { boost: true } }
+  // Hover until the charge would outlast the hold, then swing.
+  const lead = ticks(pilotRigs.anchor.hoverHold!.seconds) - ticks(swordTuning.heavyCue) - 2
+  step({ pilot: hover }, lead)
+  holdHeavy(step, 'pilot', ticks(swordTuning.heavyWindup), hover)
+  step({ pilot: hover })
+  expect(-pilot.movement.velocity.z).toBeGreaterThan(30 * pilotRigs.anchor.hoverHold!.store * 0.8)
+})
+
+it('holds nothing in an ordinary hover', () => {
+  const { make, step } = stage()
+  const pilot = make('pilot', vec())
+  step()
+  flying(pilot, vec(0, 0, -30))
+  step({ pilot: { movement: { boost: true } } }, 20)
+  expect(storedSpeed(pilot)).toBe(0)
 })

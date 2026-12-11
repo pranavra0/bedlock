@@ -2,7 +2,7 @@ import { pilotAbilities } from '../../content/abilities/pilot'
 import { down, rayTerrain } from '../movement/motor'
 import { dot, flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { plungeLanding } from '../movement/plunge'
-import { fallDeathY } from '../movement/tuning'
+import { fallDeathOf } from '../physics/stage'
 import { aimPose, facingOf, type AimInput } from './aim'
 import type { LandingPreview } from './abilities'
 import type { Pilot } from './combatant'
@@ -25,6 +25,7 @@ export function meteorPlan(entity: Pilot, aim: AimInput) {
   const aimed = plus(origin, scale(direction, distance))
   const offset = flat(minus(aimed, position))
   const horizontal = scale(unit(offset), Math.min(length(offset), tuning.range))
+  const fallDeathY = fallDeathOf(m.physics.world)
   const depth = Math.max(0, position.y + collisionMargin - fallDeathY)
   const under = (across: Vec3) => {
     const probe = plus(plus(position, across), vec(0, collisionMargin))

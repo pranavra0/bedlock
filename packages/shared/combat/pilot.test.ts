@@ -187,12 +187,12 @@ it('keeps fire cadence during a grounded slide without spending rounds', () => {
 
 it('cannot shoot or reload while the gunbot is away, and shoots again once it docks', () => {
   const { arena, events, step } = pilot(vec(40, 0, -8))
-  setPracticeLoadout(arena, { ability: 'gravity' })
+  setPracticeLoadout(arena, { ability: 'twister' })
   const drone = droneOf(arena)!
   step({ deployPressed: true })
-  expect(drone.phase).toBe('deploying')
+  expect(drone.phase).toBe('deployed')
   expect(canShoot(arena)).toBe(false)
-  step({ fire: true }, 60)
+  step({ fire: true }, 30)
   expect(drone.phase).toBe('deployed')
   expect(events().filter(event => event.type === 'shot')).toHaveLength(0)
   activeSlot(arena.weaponControl.arsenal)!.ammo = 3
@@ -210,7 +210,7 @@ it('cannot shoot or reload while the gunbot is away, and shoots again once it do
 
 it('replays a deploy and recall identically from a snapshot', () => {
   const { arena, step } = pilot(vec(40, 0, -8))
-  setPracticeLoadout(arena, { ability: 'gravity' })
+  setPracticeLoadout(arena, { ability: 'wheel' })
   step({ deployPressed: true })
   step({}, 5)
   const before = JSON.parse(JSON.stringify(snapshotPilot(arena)))
@@ -244,9 +244,9 @@ it('sweeps the sword and hits each victim once with a tap or a charged strike', 
   expect(heavy.events()).toContainEqual(expect.objectContaining({ type: 'telegraph', attack: 'heavy' }))
   expect(heavy.events()).not.toContainEqual(expect.objectContaining({ type: 'melee' }))
   expect(heavy.arena.world.entities.get('target', practiceMotor)!.vitals.value).toBe(100)
-  heavy.step({ melee: true })
+  heavy.step()
   expect(heavy.arena.movement.position.z).toBeLessThan(-0.35)
-  heavy.step({ melee: true }, 68)
+  heavy.step({}, 68)
   expect(heavy.events().filter(event => event.type === 'melee' && event.heavy)).toHaveLength(1)
   expect(heavy.arena.world.entities.get('target', practiceMotor)!.vitals.value).toBe(100 - swordTuning.heavyDamage)
 })
@@ -361,7 +361,8 @@ it('charges a deliberately held lunge after slash recovery, even if the tap buff
   step({ meleePressed: true })
   step({}, 2)
   step({ meleePressed: true, melee: true })
-  step({ melee: true }, ticks(swordTuning.repeat + swordTuning.heavyWindup))
+  step({ melee: true }, ticks(swordTuning.repeat + swordTuning.heavyCue))
+  step({}, ticks(swordTuning.heavyWindup))
   expect(events().filter(event => event.type === 'melee' && event.heavy)).toHaveLength(1)
   expect(events().filter(event => event.type === 'telegraph' && event.attack === 'heavy')).toHaveLength(1)
 })

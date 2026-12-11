@@ -93,7 +93,17 @@ kbd {
 .speed dd { color: var(--accent); font-size: 1.125rem; }
 .speed small { color: var(--muted); }
 
-#game:has(.launch:not([hidden])) :is(.combat-hud, #combat-cues, .telemetry, .scoreboard) {
+/* The movement lab's speed and course clock, top center. */
+.lab-readout {
+  position: absolute; z-index: 2; top: 1rem; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: baseline; gap: 1rem; padding: .45rem .9rem; font: .8125rem var(--ui); color: var(--paper);
+  pointer-events: none;
+}
+.lab-readout .speed { color: var(--accent); font-size: 1.125rem; }
+.lab-readout small, .lab-readout span { color: var(--muted); }
+.lab-readout b, .lab-readout #lab-course { color: var(--paper); font-weight: 600; }
+
+#game:has(.launch:not([hidden])) :is(.combat-hud, #combat-cues, .telemetry, .scoreboard, .lab-readout) {
   display: none;
 }
 .combat-hud {
@@ -193,6 +203,25 @@ kbd {
 #pilot-weapon { font-size: .7rem; letter-spacing: .1em; text-transform: uppercase; opacity: .7; }
 #weapon-state { margin-top: .15rem; font-size: .75rem; color: var(--hud-warning); }
 #weapon-state:empty { display: none; }
+#goose-hud {
+  position: absolute;
+  bottom: var(--edge);
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  gap: .3rem .9rem;
+  width: max-content;
+  max-width: calc(100% - 2 * var(--edge));
+  font-size: .75rem;
+}
+#goose-hud .hud-label { color: #ffd5e5; }
+#goose-time { padding-left: .3rem; color: var(--paper); font-variant-numeric: tabular-nums; }
+#goose-time.low { color: var(--hud-warning); }
+#goose-hud kbd { display: inline-block; width: 1.2rem; margin-right: .2rem; text-align: center; border: 1px solid var(--line); }
+#goose-boost.boosting kbd { color: #251428; background: #ffb3cf; }
 
 #combat-cues {
   position: absolute;
@@ -229,6 +258,8 @@ kbd {
   text-shadow: var(--hud-shadow);
 }
 #pilot-phase:empty { display: none; }
+#pilot-event { color: var(--sun); text-transform: uppercase; letter-spacing: .06em; }
+#pilot-event:empty { display: none; }
 #pilot-time { font-size: clamp(1.25rem, 2.4vw, 1.75rem); font-weight: 700; }
 [data-mode="ffa"] .telemetry { top: 4.25rem; }
 [data-mode="ffa"] .scoreboard { width: min(25rem, calc(100% - 2rem)); }
@@ -259,9 +290,13 @@ kbd {
 #equipment-stack li.empty { color: var(--hud-warning); }
 #equipment-stack li.away { opacity: .35; }
 #equipment-stack li[hidden] { display: none; }
+#rig-name::first-letter { color: var(--ability-color); -webkit-text-stroke: 1.25px #050507; }
 #equipment-stack kbd { padding: 0; background: none; border: 0; box-shadow: none; color: inherit; opacity: .7; font-size: .7rem; }
 #drone-card { --card-accent: var(--ability-color, var(--paper)); }
 #drone-card strong { color: var(--card-accent); }
+#patch-card #patch-list { display: flex; gap: .55rem; }
+#patch-card #patch-list span { display: inline-flex; align-items: center; gap: .25rem; }
+.patch-badge { width: 1.6em; height: 1.6em; }
 #barrage-card { opacity: 1; align-items: center; }
 #barrage-card strong { color: #ff5a44; }
 #barrage-card .titan-pips i { border-color: #ff5a44; }
@@ -304,6 +339,7 @@ kbd {
 .reticle.blocked::after { content: ''; position: absolute; left: -7px; top: 9px; width: 14px; height: 2px;
   background: #ff9a6a; box-shadow: 0 0 2px #191d1e; transform: rotate(-35deg); }
 .reticle.titan > b { background: #ffca87; }
+.reticle.goose > i { background: #ffc1db; }
 .reticle > i:nth-child(1) { width: 1px; height: 5px; left: -.5px; bottom: var(--spread); }
 .reticle > i:nth-child(2) { width: 1px; height: 5px; left: -.5px; top: var(--spread); }
 .reticle > i:nth-child(3) { height: 1px; width: 5px; top: -.5px; right: var(--spread); }
@@ -400,7 +436,7 @@ kbd {
 #easy-cast-prompt.invalid b { border-style: dashed; }
 #easy-cast-prompt.invalid kbd { color: #ffb3a7; border-color: #ffb3a7; }
 
-#game.wide-shot :is(#hurt, #respawn:not(.armory-open)) {
+#game.wide-shot :is(#hurt, #respawn) {
   visibility: hidden;
 }
 
@@ -416,35 +452,6 @@ kbd {
   padding: .85rem 1.15rem;
   text-align: center;
 }
-.respawn.armory-open {
-  top: 50%; z-index: 12; display: flex; flex-direction: column; overflow: hidden;
-  width: min(52rem, calc(100% - 2rem)); text-align: left;
-}
-#death-credits { float: right; color: var(--sun); font: 600 1rem var(--ui); }
-#death-store { display: flex; flex-direction: column; min-height: 0; }
-#shop-catalog {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem;
-  margin: .5rem -.25rem; padding: .25rem; overflow: auto;
-}
-.shop-card {
-  display: grid; align-content: start; gap: .2rem;
-  min-width: 0; padding: .4rem .55rem; text-align: left;
-  color: var(--paper); background: #ffffff0d; border: 1px solid var(--line);
-  
-}
-.shop-card:is(:hover, :focus-visible):enabled { background: #ffffff1f; }
-.shop-card::before { content: ''; display: block; width: var(--shape-w, 4.2rem); height: 1.68rem; margin-bottom: .1rem; background: var(--card-accent, var(--paper)); clip-path: var(--shape, none); }
-.shop-card:not([style*="--shape"])::before { display: none; }
-.shop-card strong { color: var(--paper); font-size: .9rem; }
-.shop-card span, .shop-card small { font: .71rem/1.2 var(--ui); }
-.shop-card small { color: var(--muted); }
-.shop-card .shop-price { color: var(--sun); font-weight: 600; font-size: .85rem; }
-.shop-card[data-affordable="false"] { opacity: .55; filter: grayscale(.6); }
-#shop-orders { display: flex; gap: .75rem; font: .75rem/1.3 var(--ui); }
-#shop-inventory { display: flex; gap: 1.8rem; padding-left: 1.3rem; margin: 0; overflow: auto; white-space: nowrap; }
-#shop-feedback { min-height: 1em; color: var(--pink); font-weight: 600; }
-@media (max-width: 650px) { #shop-catalog { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-
 /* Titan reveal and results, drawn as title and rank cards. */
 
 #match-score tbody tr:first-child { color: var(--sun); }
@@ -454,3 +461,4 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   #player-hud.critical { animation: none; }
 }
+

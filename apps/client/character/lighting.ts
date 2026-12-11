@@ -69,13 +69,14 @@ const finishes = {
     light: [1.20, 1.15, 1.07], lift: [0.025, 0.023, 0.020], response: [0, 0.015, 0.84, 0.20], spec: [0.965, 0.10, 0] },
 }
 
-export type CharacterFinish = keyof typeof finishes
+export type CharacterFinish = keyof typeof finishes | 'cloth'
 
 export function pilotFinish(material: MeshStandardMaterial): CharacterFinish {
   return material.name === 'Pilot_Body' ? 'skin' : 'faceDetail'
 }
 
 export function characterUniforms(finish: CharacterFinish) {
+  if (finish === 'cloth') return pilotLighting
   const { shadow, base, light, lift, response, spec } = finishes[finish]
   return {
     ...(finish === 'gear' ? companionLighting : pilotLighting),
@@ -93,6 +94,13 @@ export const characterLightingGLSL = /* glsl */ `
   uniform vec3 uFinishShadow, uFinishBase, uFinishLight, uFinishLift, uFinishSpec;
   uniform vec4 uActorBands, uFinishResponse;
   uniform float uActorSpecular, uDamageFlash;
+
+  float actorRim(vec3 normal, vec3 eye, float width) {
+    float edge = abs(dot(normal, eye));
+    float edgeAA = clamp(0.5 * fwidth(edge), 0.006, 0.07);
+    return (1.0 - smoothstep(width - edgeAA, width + edgeAA, edge))
+      * smoothstep(0.34, 0.56, dot(normal, uActorRim));
+  }
 
   vec3 shadeActor(vec3 paint, vec3 normal, vec3 eye) {
     float incidence = dot(normal, uActorKey);
@@ -116,11 +124,20 @@ export const characterLightingGLSL = /* glsl */ `
     vec3 specularTint = mix(vec3(1.0, 0.86, 0.75), paint * vec3(1.12, 1.02, 0.98), step(0.5, uFinishSpec.z));
     light += specularTint * spec * uFinishSpec.y * uActorSpecular;
 
-    float edge = abs(dot(normal, eye));
-    float edgeAA = clamp(0.5 * fwidth(edge), 0.006, 0.07);
-    float rim = 1.0 - smoothstep(uFinishResponse.w - edgeAA, uFinishResponse.w + edgeAA, edge);
-    rim *= smoothstep(0.34, 0.56, dot(normal, uActorRim));
+    float rim = actorRim(normal, eye, uFinishResponse.w);
     return mix(mix(shadow, light, lit), uActorRimTint, rim * uActorBands.w * uFinishResponse.z);
+  }
+
+  vec3 shadeCloth(vec3 paint, vec3 normal, vec3 eye) {
+    float key = dot(normal, uActorKey);
+    // Sky light keeps upward folds readable on the side turned away from the sun.
+    float incidence = max(key, 0.78 * normal.y + 0.37 * key);
+    float aa = clamp(0.5 * fwidth(incidence), 0.003, 0.055) + uActorBands.z * 0.7;
+    float edgeAt = uActorBands.x - 0.10;
+    float lit = smoothstep(edgeAt - aa, edgeAt + aa, incidence);
+    vec3 shadow = paint * vec3(0.78, 0.68, 0.76) * (uActorBands.y + 0.37) + vec3(0.010, 0.012, 0.020);
+    vec3 light = paint * vec3(1.04, 1.01, 0.99) + vec3(0.018, 0.024, 0.032);
+    return mix(mix(shadow, light, lit), uActorRimTint, actorRim(normal, eye, 0.18) * uActorBands.w * 0.18);
   }
 `
 
@@ -138,8 +155,9 @@ export function companionOutline(source: MeshStandardMaterial) {
  * Ink for generated outfit pieces. `clip` outlines only the part of a garment
  * shell its coverage keeps, matching the garment's own discard.
  */
-export function outfitOutline(fill: Color, clip = false) {
-  const outline = actorOutline(inkFrom(fill), 1.32, 9, 29, outlineStrength)
+export function outfitOutline(fill: Color, clip: boolean, cloth: boolean) {
+  const inkColor = cloth ? fill.clone().multiplyScalar(0.48).lerp(inkViolet, 0.24) : inkFrom(fill)
+  const outline = actorOutline(inkColor, cloth ? 0.80 : 1.32, 9, 29, outlineStrength)
   const ink = outline.material.onBeforeCompile
   outline.material.onBeforeCompile = (shader, renderer) => {
     ink(shader, renderer)
@@ -147,7 +165,7 @@ export function outfitOutline(fill: Color, clip = false) {
     shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>',
       '#ifndef USE_SKINNING\nvec3 transformedNormal = normalMatrix * vec3(normal);\n#endif\n#include <project_vertex>')
     if (!clip) return
-    shader.vertexShader = 'attribute vec2 garment;\nvarying float vGarment;\n' + shader.vertexShader
+    shader.vertexShader = 'attribute vec3 garment;\nvarying float vGarment;\n' + shader.vertexShader
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGarment = garment.x;')
     shader.fragmentShader = 'varying float vGarment;\n' + shader.fragmentShader
       .replace('void main() {', 'void main() { if (vGarment < 0.0) discard;')

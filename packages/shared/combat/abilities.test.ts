@@ -1,4 +1,5 @@
-import { dashOf, landingOf } from './effects'
+import { landingOf } from './effects'
+import { equipAbility } from './abilities'
 import { pilotView } from './presentation'
 import { clearFlights } from './flight-components'
 import { flightViews } from './projectiles'
@@ -7,7 +8,8 @@ import { operatorMotor } from './components'
 import { disposeCombatWorld, createCombatWorld, spawnPilot, stepCombat, stepPilot } from './world'
 import { impulseMovement, resetMovement } from '../movement/motor'
 import { meteorPlan } from './meteor'
-import { droneOf } from './drone'
+import { dockedMuzzle, droneOf } from './drone'
+import { addPropHurtbox, sphereShape } from './hitboxes'
 import { aimPose } from './aim'
 import { decodeInput, encodeInput } from '../match/protocol'
 import { canShoot } from './weapons'
@@ -21,12 +23,12 @@ import { afterEach, beforeAll, expect, it } from 'vitest'
 import { pilotAbilities, type Ability } from '../../content/abilities/pilot'
 import { dot, flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { stageSurface, type StageBox } from '../physics/stage'
-import { ticks } from './rules'
+import { createVitals, ticks } from './rules'
 import { TICK } from '../movement/tuning'
 import { swordMomentum, swordTuning } from '../../content/weapons/pilot'
 import { parryTuning, pilotDash } from '../../content/combat/pilot'
 import { dashState } from './recovery'
-import { impulseBody, queueImpulse } from './spatial'
+import { addBody, impulseBody, queueImpulse } from './spatial'
 
 const arenas: Pilot[] = []
 const floor: StageBox = { center: vec(0, -0.5), size: vec(150, 1, 150), tone: 'floor' }
@@ -124,21 +126,28 @@ it('launches enemies with a giant dodgeball that survives repeated bounces and s
   expect(flightViews(caster.world, caster.id)).toHaveLength(0)
 })
 
-it('holds a Skyhook field at the drone that pulls its pilot and a grounded pilot until recalled', () => {
-  const { make, step, deploy } = stage()
+it('throws a Twister that carries a rival up its funnel, spares its thrower and flies home', () => {
+  const { make, step, events } = stage()
   const caster = make('caster', vec())
-  const enemy = make('enemy', vec(0, 0, -6))
+  const enemy = make('enemy', vec(0, 0, -7))
   step({}, 90)
-  deploy(caster, 'gravity', { pitch: -0.27 })
-  const field = pilotView(caster).fields[0]
-  expect(field.point.z).toBeLessThan(-1.5)
-  expect(field.point.z).toBeGreaterThan(-14)
-  step({}, 36)
-  expect(caster.movement.position.z).toBeLessThan(-0.02)
-  expect(enemy.movement.position.z).toBeGreaterThan(-6.1)
-  expect(Math.abs(enemy.movement.position.z + 6)).toBeGreaterThan(0.01)
-  step({ caster: { combat: { deployPressed: true } } })
+  setPracticeLoadout(caster, { ability: 'twister' })
+  step({ caster: { combat: { deployPressed: true }, aim: { pitch: -0.05 } } })
+  const drone = droneOf(caster)!
+  expect(drone).toMatchObject({ phase: 'deployed', ability: 'twister' })
+  expect(pilotView(caster).fields).toHaveLength(1)
+  let lifted = 0
+  for (let tick = 0; tick < 70; tick++) {
+    step()
+    lifted = Math.max(lifted, enemy.movement.position.y)
+  }
+  expect(lifted).toBeGreaterThan(1)
+  expect(enemy.vitals.value).toBeLessThan(100)
+  expect(caster.movement.position.y).toBeLessThan(0.1)
+  for (let tick = 0; tick < 300 && drone.phase !== 'docked'; tick++) step()
+  expect(drone.phase).toBe('docked')
   expect(pilotView(caster).fields).toHaveLength(0)
+  expect(events()).toContainEqual(expect.objectContaining({ type: 'ability', ability: 'twister', cue: 'cast' }))
 })
 
 it('damages visible enemies when a Meteor dive lands', () => {
@@ -296,7 +305,7 @@ it('parries simultaneous air heavies from the front and rear and staggers both a
   step({ first: heavy(a, true), second: heavy(b, true) })
   step({ first: heavy(a), second: heavy(b) }, ticks(swordTuning.heavyWindup) - 2)
   step({ guard: { combat: { parryPressed: true } }, first: heavy(a), second: heavy(b) })
-  step({ first: heavy(a), second: heavy(b) })
+  step({ first: { aim: heavy(a).aim }, second: { aim: heavy(b).aim } })
   expect(defender.vitals.value).toBe(100)
   expect(events().filter(event => event.type === 'parry')).toHaveLength(2)
   const pressed = defender.world.tick - 1
@@ -343,7 +352,8 @@ it('resolves both captured sword contacts even when one launch stops the other s
   const hold = { combat: { melee: true } }
   step({ heavy: hold }, ticks(swordTuning.heavyWindup) - ticks(swordTuning.lightWindup))
   step({ heavy: hold, light: { combat: { meleePressed: true } } })
-  step({ heavy: hold }, ticks(swordTuning.lightWindup))
+  step({ heavy: hold }, ticks(swordTuning.lightWindup) - 1)
+  step()
   expect(light.vitals.value).toBe(100 - swordTuning.heavyDamage)
   expect(heavy.vitals.value).toBe(100 - swordTuning.damage)
   expect(light.swordControl.swordSwing).toBeUndefined()
@@ -354,7 +364,7 @@ it('stops a parried heavy from hitting on later active ticks and delays its gunf
   const a = make('a', vec())
   const b = make('b', vec(0, 0, -3.6))
   step({ a: { combat: { melee: true, meleePressed: true } } }, ticks(swordTuning.heavyWindup))
-  step({ a: { combat: { melee: true, fire: true } }, b: { combat: { parryPressed: true } } })
+  step({ a: { combat: { fire: true } }, b: { combat: { parryPressed: true } } })
   const shots = () => a.world.events.filter(({ event }) => event.type === 'shot' && event.source === 'a')
   expect(snapshotPilot(a).swordControl.swordSwing).toBeUndefined()
   expect(shots()).toHaveLength(0)
@@ -388,21 +398,22 @@ it('limits total displacement impulse and preserves the first recovery window ne
   expect(d.movement.position.x).toBeGreaterThan(0)
 })
 
-it('flattens the gunbot into a Courtesy Launch pad on a floor, redirects a second pilot, and folds on recall', () => {
-  const { make, step, deploy, events } = stage()
-  const caster = make('caster', vec())
-  const rider = make('rider', vec(20, 0, 0))
+it('rolls a Big Wheel where the camera looks, puts the blade away, runs a rival over and bails out on E', () => {
+  const { make, step, events } = stage()
+  const pilot = make('pilot', vec())
+  const enemy = make('enemy', vec(0, 0, -14))
   step({}, 60)
-  deploy(caster, 'bouncePad', { pitch: -1.1 })
-  const pad = pilotView(caster).pads[0]
-  expect(pad.normal.y).toBeGreaterThan(0.9)
-  resetMovement(rider.movement, vec(pad.point.x, 1.6, pad.point.z))
-  impulseMovement(rider.movement, vec(0, -16))
-  step({}, 7)
-  expect(rider.movement.velocity.y).toBeGreaterThan(10)
-  expect(events().filter(event => event.type === 'ability' && event.ability === 'bouncePad' && event.cue === 'bounce')).toHaveLength(1)
-  step({ caster: { combat: { deployPressed: true } } })
-  expect(pilotView(caster).pads).toHaveLength(0)
+  setPracticeLoadout(pilot, { ability: 'wheel' })
+  step({ pilot: { combat: { deployPressed: true } } })
+  const drone = droneOf(pilot)!
+  expect(drone).toMatchObject({ phase: 'deployed', ability: 'wheel' })
+  for (let tick = 0; tick < 120 && enemy.vitals.value === 100; tick++) step({ pilot: { combat: { meleePressed: true, melee: true } } })
+  expect(enemy.vitals.value).toBeLessThan(100)
+  expect(length(enemy.movement.velocity)).toBeGreaterThan(8)
+  expect(events().some(event => event.type === 'melee' || event.type === 'shot')).toBe(false)
+  expect(events()).toContainEqual(expect.objectContaining({ type: 'ability', ability: 'wheel', cue: 'impact' }))
+  step({ pilot: { combat: { deployPressed: true } } })
+  expect(drone.phase).toBe('recalling')
 })
 
 it('commits an unobstructed aerial heavy lunge over the same distance as on the ground', () => {
@@ -412,7 +423,8 @@ it('commits an unobstructed aerial heavy lunge over the same distance as on the 
   const charge = { combat: { meleePressed: true, melee: true } }
   const hold = { combat: { melee: true } }
   step({ ground: charge, air: charge })
-  step({ ground: hold, air: hold }, ticks(swordTuning.heavyWindup) + 17)
+  step({ ground: hold, air: hold }, ticks(swordTuning.heavyWindup) + 20)
+  step({}, 17)
   expect(ground.movement.position.z).toBeLessThan(-4)
   expect(air.movement.position.z).toBeCloseTo(ground.movement.position.z, 1)
 })
@@ -435,7 +447,7 @@ it.each([
   pilot.movement.velocity = velocity
   step()
   expect(pilot.swordControl.swordSwing?.momentum).toBeCloseTo(momentum)
-  expect(pilot.movement.velocity.z).toBeCloseTo(velocity.z)
+  expect(pilot.movement.velocity.z).toBeCloseTo(velocity.z / (1 + pilot.movement.tuning.airDrag * Math.abs(velocity.z) * TICK))
   expect(before.z - pilot.movement.position.z + pilot.movement.velocity.z * TICK)
     .toBeCloseTo(swordTuning.lunge * 0.72 * (1 + momentum * swordMomentum.light.lungeBonus))
 })
@@ -458,8 +470,7 @@ it('captures approach speed at heavy activation and replays the lunge across sna
   const expected = Math.min(1, Math.max(0, (dot(direction, velocity) - swordMomentum.minimumSpeed)
     / (swordMomentum.fullBonusSpeed - swordMomentum.minimumSpeed)))
   expect(expected).toBeGreaterThan(0)
-  const release = { aim: { ...idle.aim, pitch }, movement: idle.movement,
-    combat: { ...idle.combat, melee: true } }
+  const release = { ...idle, aim: { ...idle.aim, pitch } }
   const before = pilot.movement.position
   stepPilot(pilot, release)
   stepPilot(copy, release)
@@ -590,7 +601,7 @@ it('parries simultaneous swings and holds dash until the commitment ends', () =>
   step({ first: heavy, second: heavy }, ticks(swordTuning.heavyWindup) - 3)
   step({ pilot: { combat: { dashPressed: true }, movement: { wish: vec(0, 0, 1) } }, first: heavy, second: heavy })
   step({ pilot: { combat: { parryPressed: true }, movement: { boost: true } }, first: heavy, second: heavy })
-  step({ pilot: { movement: { boost: true } }, first: heavy, second: heavy })
+  step({ pilot: { movement: { boost: true } } })
   expect(events().filter(event => event.type === 'parry')).toHaveLength(2)
   const dash = dashState(pilot)!
   expect(dash.commitment?.kind).toBe('parry')
@@ -619,7 +630,7 @@ it('releases dash when parry movement recovery ends and blocks it when another g
     step({ attacker: { combat: { melee: true, meleePressed: true } } })
     step({ attacker: heavy }, ticks(swordTuning.heavyWindup) - 2)
     step({ pilot: { combat: { parryPressed: true } }, attacker: heavy })
-    step({ attacker: heavy })
+    step()
     expect(events().some(event => event.type === 'parry')).toBe(true)
     const dash = dashState(pilot)!
     expect(dash.commitment?.kind).toBe('parry')
@@ -680,26 +691,105 @@ it('keeps launch steering recovery when Shift is pressed during a launch', () =>
   expect(events().some(event => event.type === 'dash')).toBe(false)
 })
 
-it('sends the pilot through a Wrong Way cut while the gunbot waits at the cast point and holds fire', () => {
+it('flies a Wild Goose toward the crosshair while the body stands idle, explodes on a rival and spends its only charge', () => {
   const { make, step, events } = stage()
   const pilot = make('pilot', vec())
-  step({}, 30)
-  setPracticeLoadout(pilot, { ability: 'rift' })
-  const start = { ...pilot.movement.position }
+  const enemy = make('enemy', vec(6, 0, -22))
+  step({}, 60)
+  equipAbility(pilot.abilities, 'goose')
   step({ pilot: { combat: { deployPressed: true } } })
   const drone = droneOf(pilot)!
-  expect(drone).toMatchObject({ phase: 'deployed', ability: 'rift' })
-  expect(dashOf(pilot)).toBeDefined()
-  const waiting = { ...drone.pose.position }
-  step({ pilot: { combat: { fire: true } } }, ticks(pilotAbilities.rift.duration) + 1)
-  expect(start.z - pilot.movement.position.z).toBeGreaterThan(pilotAbilities.rift.range * 0.8)
-  expect(length(minus(drone.pose.position, waiting))).toBeLessThan(0.5)
-  expect(events().some(event => event.type === 'shot')).toBe(false)
-  expect(events()).toContainEqual(expect.objectContaining({ type: 'ability', ability: 'rift', cue: 'cast' }))
-  for (let tick = 0; tick < 240 && drone.phase !== 'docked'; tick++) step()
-  expect(drone.phase).toBe('docked')
-  expect(canShoot(pilot)).toBe(true)
-  expect(pilot.abilities.equipped).toBe('rift')
+  expect(drone).toMatchObject({ phase: 'deployed', ability: 'goose' })
+  expect(pilot.abilities.equipped).toBeUndefined()
+  const body = { ...pilot.movement.position }
+  for (let tick = 0; tick < 240 && drone.phase === 'deployed'; tick++) {
+    const toward = unit(minus(plus(enemy.movement.position, vec(0, 1.2)), drone.pose.position))
+    step({ pilot: { aim: { yaw: Math.atan2(-toward.x, -toward.z), pitch: Math.asin(toward.y) },
+      movement: { wish: vec(0, 0, -1), jump: true }, combat: { meleePressed: true, melee: true } } })
+  }
+  expect(drone.phase).toBe('recalling')
+  expect(enemy.vitals.value).toBeLessThan(100)
+  expect(length(flat(minus(pilot.movement.position, body)))).toBeLessThan(0.1)
+  expect(events()).toContainEqual(expect.objectContaining({ type: 'ability', ability: 'goose', cue: 'impact' }))
+})
+
+it('cruises, boosts with held forward through the wire input, and turns back when forward is released', () => {
+  const { make, step, deploy, events } = stage()
+  const pilot = make('pilot', vec())
+  const drone = deploy(pilot, 'goose')
+  const { cruiseSpeed, topSpeed } = pilotAbilities.goose
+  step({}, 30)
+  expect(length(drone.motion.velocity)).toBeCloseTo(cruiseSpeed)
+  const command = { ...idle, combat: { ...idle.combat, forwardHeld: true } }
+  const held = decodeInput(encodeInput(1, 0, command, true, 0), true)
+  expect(held.combat.forwardHeld).toBe(true)
+  expect(decodeInput(encodeInput(1, 0, command, false, 0), true).combat.forwardHeld).toBe(false)
+  step({ pilot: held }, 36)
+  expect(length(drone.motion.velocity)).toBeCloseTo(topSpeed)
+  const snapshot = snapshotPilot(pilot)
+  const tick = pilot.world.tick
+  const reverse = { pilot: { aim: { yaw: Math.PI } } }
+  step(reverse, 46)
+  expect(length(drone.motion.velocity)).toBeCloseTo(cruiseSpeed)
+  expect(drone.facing.z).toBeCloseTo(1)
+  const end = snapshotPilot(pilot).drone
+  restorePilot(pilot, snapshot)
+  pilot.world.tick = tick
+  step(reverse, 46)
+  expect(snapshotPilot(pilot).drone).toEqual(end)
+  step({ pilot: { combat: { deployPressed: true } } })
+  expect(drone.phase).toBe('recalling')
+  expect(events().filter(event => event.type === 'area' && event.blast === 'goose')).toHaveLength(1)
+})
+
+it('triggers the Goose on a prop hurtbox only once it can reach the target through cover', () => {
+  const partition: StageBox = { center: vec(0, 2, -2.5), size: vec(.2, 4, 5), tone: 'wall' }
+  const { make, step, deploy, events } = stage([floor, partition])
+  const pilot = make('pilot', vec())
+  const world = pilot.world
+  const id = world.entities.create('test prop')
+  const muzzle = dockedMuzzle(pilot)
+  const pose = { position: vec(-.58, muzzle.y, -2.4) }
+  addBody(world, id, pose, { velocity: vec() }, { mass: 1 })
+  const vitals = createVitals(100)
+  addPropHurtbox(world, id, [{ center: vec(), shape: sphereShape(.25) }], vitals)
+  const drone = deploy(pilot, 'goose')
+  step({}, 8)
+  expect(drone.phase).toBe('deployed')
+  expect(vitals.value).toBe(100)
+  pose.position = plus(drone.pose.position, vec(0, 0, -1.1))
+  step()
+  expect(drone.phase).toBe('recalling')
+  expect(vitals.value).toBeLessThan(100)
+  expect(events().filter(event => event.type === 'area' && event.blast === 'goose')).toHaveLength(1)
+})
+
+it('blasts a cone with the Boombox, louder each charge, and refills the set in practice', () => {
+  const { make, step } = stage()
+  const pilot = make('pilot', vec())
+  const front = make('front', vec(0, 0, -5))
+  const behind = make('behind', vec(0, 0, 5))
+  step({}, 60)
+  setPracticeLoadout(pilot, { ability: 'boombox' })
+  const shout = () => {
+    step({ pilot: { combat: { deployPressed: true } } })
+    for (let tick = 0; tick < 60 && droneOf(pilot)!.phase !== 'docked'; tick++) step()
+    expect(droneOf(pilot)!.phase).toBe('docked')
+  }
+  step({ pilot: { combat: { deployPressed: true } } })
+  step({}, 2)
+  expect(front.vitals.value).toBeLessThan(100)
+  expect(front.movement.velocity.z).toBeLessThan(-5)
+  expect(behind.vitals.value).toBe(100)
+  expect(pilot.abilities.charges).toBe(2)
+  const first = 100 - front.vitals.value
+  for (let tick = 0; tick < 60 && droneOf(pilot)!.phase !== 'docked'; tick++) step()
+  const before = front.vitals.value
+  resetMovement(front.movement, vec(0, 0.018, -5))
+  shout()
+  expect(before - front.vitals.value).toBeGreaterThan(first)
+  shout()
+  expect(pilot.abilities).toMatchObject({ equipped: 'boombox', charges: 3 })
 })
 
 it('rejects a deploy with no ability equipped without sending the gunbot', () => {

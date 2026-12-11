@@ -11,7 +11,7 @@ it('holds detached render state in row order and steps across deflection discont
     { id: 'field', ownership: owner, transform: { position: vec(1) }, lifetime: { until: 100 },
       radialForce: { radius: 5, strength: 2 } },
     { id: 'pad', ownership: owner, transform: { position: vec(2) }, lifetime: { until: 100 },
-      redirectSurface: { direction: vec(0, 1), normal: vec(0, 1), radius: 2, speed: 5, reuse: 2, cue: 'bouncePad' } },
+      redirectSurface: { direction: vec(0, 1), normal: vec(0, 1), radius: 2, speed: 5, reuse: 2 } },
     ...['reflected', 'moving'].map((id): EntitySnapshot => ({
       id, ownership: owner, transform: { position: vec(0, 2) }, motion: { velocity: vec(10) },
       flight: { style: { kind: 'launcher' }, distance: 0, direction: vec(1) },
@@ -42,4 +42,14 @@ it('preserves a projectile expiry tick in remote presentation', () => {
     lifetime: { until: 540 }, flight: { style: { kind: 'ability', ability: 'dodgeball' }, direction: vec(1), distance: 0 } }]
   const captured = captureEntityPresentation(rows)
   expect(spatialView('pilot', captured.byOwner.get('pilot')!).abilities[0].until).toBe(540)
+})
+
+it('keeps a field projectile visible before and after pilot deflection', () => {
+  const ball: EntitySnapshot = { id: 'field-ball', ownership: {}, transform: { position: vec() },
+    flight: { style: { kind: 'ability', ability: 'dodgeball' }, direction: vec(1), distance: 0 } }
+  const start = captureEntityPresentation([ball])
+  const after = captureEntityPresentation([{ ...ball, ownership: { credit: 'pilot' } }])
+  expect(spatialView(undefined, start.fieldFlights).abilities).toContainEqual(expect.objectContaining({ id: ball.id }))
+  expect(spatialView(undefined, after.fieldFlights).abilities).toContainEqual(expect.objectContaining({ id: ball.id, owner: 'pilot' }))
+  expect(after.byOwner.has('pilot')).toBe(false)
 })

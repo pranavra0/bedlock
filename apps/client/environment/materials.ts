@@ -1,4 +1,5 @@
 import { salvageDeck } from '../../../packages/content/maps/salvage'
+import { regions, type RegionId } from '../../../packages/content/maps/paradiso/plan'
 import type { SalvagePose } from '../../../packages/shared/combat/salvage'
 import {
   Color, DoubleSide, FrontSide, Matrix4, MeshToonMaterial, ShaderMaterial, Vector3, Vector4, type DepthTexture, type MeshToonMaterialParameters,
@@ -48,7 +49,23 @@ export const holeGLSL = /* glsl */ `
   bool burnedAway(vec3 world) { return burnedAwayBesides(world, vec2(1e9)); }
 `
 
+/** One of a Paradiso region's broad plane colors from the world plan, in the plain painted finish. */
+const regionPlane = (id: RegionId, index: number) => ({ color: regions.find(region => region.id === id)!.palette.planes[index], kind: 11 })
+
 const surfaces = {
+  sunburst0: regionPlane('sunburst', 0), sunburst1: regionPlane('sunburst', 1), sunburst2: regionPlane('sunburst', 2),
+  peak0: regionPlane('peak', 0), peak1: regionPlane('peak', 1), peak2: regionPlane('peak', 3),
+  highlands0: regionPlane('highlands', 0), highlands1: regionPlane('highlands', 3), highlands2: regionPlane('highlands', 1),
+  bloom0: regionPlane('bloom', 3), bloom1: regionPlane('bloom', 2), bloom2: regionPlane('bloom', 1),
+  ruins0: regionPlane('ruins', 0), ruins1: regionPlane('ruins', 1), ruins2: regionPlane('ruins', 3),
+  sandstone: { color: 0xc38156, kind: 13 },
+  sandstoneBand: { color: 0xeaad77, kind: 13 },
+  sandstoneDark: { color: 0xae6d4c, kind: 13 },
+  cloudport0: regionPlane('cloudport', 0), cloudport1: regionPlane('cloudport', 1), cloudport2: regionPlane('cloudport', 2),
+  underground0: regionPlane('underground', 1), underground1: regionPlane('underground', 2), underground2: regionPlane('underground', 0),
+  tunnelBlue: { color: 0x70b7de, kind: 15 },
+  tunnelAmber: { color: 0xf2bb72, kind: 15 },
+  garden0: regionPlane('garden', 0), garden1: regionPlane('garden', 1), garden2: regionPlane('garden', 2),
   pavement: { color: palette.pavement, kind: 1 },
   asphalt: { color: palette.asphalt, kind: 10 },
   roadConcrete: { color: palette.roadConcrete, kind: 3 },
@@ -68,12 +85,28 @@ const surfaces = {
   plainRoadConcrete: { color: palette.roadConcrete, kind: 11 },
   lane: { color: palette.lane, kind: 6 },
   terrain: { color: palette.terrainGrass, kind: 12 },
+  // Scenery models: their colors come per vertex, recolored to the region palettes when they were built.
+  toy: { color: 0xffffff, kind: 0 },
+  // The toy town's decks and bridges in cream concrete, its ramps in road blue-gray.
+  townDeck: { color: 0xeadfc8, kind: 11 },
+  townRamp: { color: 0x8e97aa, kind: 11 },
+  // The caverns: warm-lit floors and teal stone.
+  caveFloor: { color: 0xffd9a8, kind: 11 },
+  caveStone: { color: 0x5cc4bf, kind: 11 },
+  toyGlow: { color: 0xffffff, kind: 15 },
+  // Paradiso's ground: the color carries zone weights per vertex (desert, paving, cool rock), not a paint.
+  islandGround: { color: 0xffffff, kind: 16 },
   cliff: { color: palette.cliffWarm, kind: 13 },
   stone: { color: palette.rock, kind: 14 },
   water: { color: 0x698f9a, kind: 7 },
   cascade: { color: 0xcdddcf, kind: 8 },
   ridge: { color: 0x778e99, kind: 5 },
   leaf: { color: 0xffffff, rim: 0.22, kind: 9 },
+  // Traversal infrastructure shares white, red and gold, so it never takes a pickup's or ability's hue.
+  railRed: { color: 0xd8443c, rim: 0.2, kind: 4 },
+  railWhite: { color: 0xf2efe6, kind: 0 },
+  railGold: { color: 0xe8b84a, rim: 0.2, kind: 4 },
+  railYellow: { color: 0xf2cf3a, rim: 0.2, kind: 4 },
 } satisfies Record<string, { color: number; kind: number; rim?: number }>
 
 export type Finish = keyof typeof surfaces
@@ -148,6 +181,61 @@ export const groundGLSL = /* glsl */ `
     float stone = smoothstep(.70, .54, up + (wash - .5) * .10);
     float strata = surfaceNoise(vec2(p.x + p.y, height * 3.1) * vec2(.06, 1.0));
     return mix(sand, groundRock * (.86 + .2 * strata), stone);
+  }
+`
+
+/**
+ * Paradiso's zones over the Dunes ground: a toy desert of peach sand and banded coral rock, cream town paving, and
+ * the cooler rock of the Peak and the Highlands. Needs groundGLSL in scope.
+ */
+export const islandGLSL = /* glsl */ `
+  const vec3 desertSand = vec3(${glslColor(0xf2c58e)});
+  const vec3 desertWarm = vec3(${glslColor(0xe9a96e)});
+  const vec3 desertBandA = vec3(${glslColor(0xe08a64)});
+  const vec3 desertBandB = vec3(${glslColor(0xf4c48e)});
+  const vec3 desertBandC = vec3(${glslColor(0xcf7a5c)});
+  const vec3 pavingCream = vec3(${glslColor(0xf1e2c4)});
+  const vec3 pavingWarm = vec3(${glslColor(0xeacb9f)});
+  const vec3 pavingJoint = vec3(${glslColor(0xc9b38c)});
+  const vec3 coolRock = vec3(${glslColor(0x9fa3b0)});
+
+  vec3 desertGround(vec2 p, float up, float height, float close) {
+    float wash = surfaceNoise(p * .07 + 2.0);
+    vec3 sand = mix(desertSand, desertWarm, step(.62, wash) * .55 + step(height, -6.0) * .25);
+    float drift = dot(p, vec2(.83, .55)) * 2.1 + surfaceNoise(p * .23) * 3.4;
+    sand *= 1.0 - smoothstep(.55, .95, sin(drift * 3.14159)) * .06 * close;
+    float steep = smoothstep(.80, .62, up + (wash - .5) * .08);
+    float y = height + surfaceNoise(p * .05) * 3.0;
+    float tone = hash21(vec2(floor(y / 2.6), 7.0));
+    vec3 band = tone < .34 ? desertBandA : tone < .67 ? desertBandB : desertBandC;
+    band *= 1.0 - (1.0 - smoothstep(.0, .08, fract(y / 2.6))) * .12;
+    return mix(sand, band, steep);
+  }
+
+  vec3 paving(vec2 p, float close) {
+    vec2 tile = p / 3.0;
+    vec2 f = abs(fract(tile) - .5);
+    float joint = smoothstep(.465, .49, max(f.x, f.y)) * close;
+    vec3 stone = mix(pavingCream, pavingWarm, step(.72, hash21(floor(tile))) * .6);
+    return mix(stone, pavingJoint, joint * .7);
+  }
+
+  /** Zones: x desert, y paving, z cool rock. */
+  vec3 islandGround(vec3 zone, vec2 p, vec3 normal, float height, float close) {
+    float wash = surfaceNoise(p * .031 + 11.0);
+    float margin = grassMargin(p, normal.y);
+    float edge = clamp(fwidth(margin) * .9, .004, .04);
+    float grass = smoothstep(-edge, edge, margin);
+    float lip = grass * (1.0 - smoothstep(.0, .022 + edge, margin));
+    vec3 bare = bareGround(p, normal.y, height);
+    float stone = smoothstep(.72, .54, normal.y + (wash - .5) * .10);
+    float strata = surfaceNoise(vec2(p.x + p.y, height * .7) * vec2(.05, 1.0));
+    bare = mix(bare, coolRock * (.92 + .1 * strata), zone.z * stone * .8);
+    vec3 green = mix(bare, meadow(p, height), grass) * (1.0 - lip * .22);
+    float desert = smoothstep(.40, .60, zone.x + (wash - .5) * .35);
+    vec3 paint = mix(green, desertGround(p, normal.y, height, close), desert);
+    float paved = smoothstep(.45, .55, zone.y) * smoothstep(.86, .93, normal.y);
+    return mix(paint, paving(p, close), paved);
   }
 `
 
@@ -338,7 +426,7 @@ export class CelMaterial extends MeshToonMaterial {
         vec3 worldNormal = normalize(toWorld * normal);
         vec3 blast = explosionLight(world, worldNormal, diffuseColor.rgb);
         ${actor ? /* glsl */ `
-          vec3 outgoingLight = mix(shadeActor(diffuseColor.rgb, worldNormal, -ray) + totalEmissiveRadiance + blast,
+          vec3 outgoingLight = mix(${this.finish === 'cloth' ? 'shadeCloth' : 'shadeActor'}(diffuseColor.rgb, worldNormal, -ray) + totalEmissiveRadiance + blast,
             horizonColor(ray), 0.16 * veil(cameraPosition, world, distanceToEye));
           outgoingLight = mix(outgoingLight, vec3(1.0), uDamageFlash);
         ` : /* glsl */ `
@@ -349,6 +437,7 @@ export class CelMaterial extends MeshToonMaterial {
   }
 
   override customProgramCacheKey(): string {
+    if (this.finish === 'cloth') return 'cel-cloth'
     return typeof this.finish !== 'number' ? 'cel-actor' : 'cel-world'
   }
 
@@ -482,6 +571,7 @@ const fragmentShader = /* glsl */ `
     return texture2D(uSurfaceNoise, (p + .5) / 32.0).r;
   }
   ${groundGLSL}
+  ${islandGLSL}
   varying vec3 vWorld, vNormal;
   #if LAYERED == 1
     varying vec3 vSurfacePoint, vSurfaceNormal;
@@ -652,6 +742,8 @@ const fragmentShader = /* glsl */ `
         }
       #endif
       paint = mix(bare, turf, grass) * (1.0 - lip * .22);
+    } else if (kind == 16) {
+      paint = islandGround(paint, vWorld.xz, normal, vWorld.y, 1.0 - smoothstep(18.0, 64.0, distanceToEye));
     } else if (kind == 13) {
       // Island cliffs: tilted sandstone beds over cool rock, streaked by runoff.
       float across = abs(normal.z) > .71 ? vWorld.x : vWorld.z;
@@ -722,7 +814,7 @@ const fragmentShader = /* glsl */ `
       paint += vec3(.14, .19, .16) * strokes * (1.0 - smoothstep(42.0, 139.0, distanceToEye));
       gl_FragColor = vec4(aerial(paint, vWorld, -eye, distanceToEye), 1.0);
     #else
-      vec3 lit = (kind >= 12 && kind <= 14 ? celGround(paint, vWorld, normal) : cel(paint, vWorld, normal, eye, rimScale))
+      vec3 lit = kind == 15 ? paint : (kind >= 12 && kind <= 14 || kind == 16 ? celGround(paint, vWorld, normal) : cel(paint, vWorld, normal, eye, rimScale))
         + explosionLight(vWorld, normal, paint);
       gl_FragColor = vec4(aerial(lit, vWorld, -eye, distanceToEye), 1.0);
     #endif

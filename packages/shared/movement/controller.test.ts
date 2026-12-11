@@ -19,7 +19,8 @@ const worlds: RAPIER.World[] = []
 beforeAll(async () => { await RAPIER.init() })
 afterEach(() => { worlds.splice(0).forEach(world => world.free()) })
 
-const mantleMovement = { ...pilotMovement, rocket: { ...pilotMovement.rocket, mantle: true } }
+// Legacy optional mantle fixture: keep its authored approach timing independent of pilot gravity.
+const mantleMovement = { ...pilotMovement, gravity: 12, rocket: { ...pilotMovement.rocket, mantle: true } }
 
 function setup(boxes = [floor], start = vec(0, 0.035, 0), tuning = pilotMovement) {
   const world = createStage(boxes)

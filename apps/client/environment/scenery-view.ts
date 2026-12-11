@@ -1,0 +1,103 @@
+import { Group, Matrix4, Mesh, Quaternion, Vector3 } from 'three'
+import type { Dressing } from '../../../packages/content/maps/paradiso/island'
+import { sceneryModel, type SceneryModel, type SceneryPiece } from '../assets/scenery'
+import { architectureGeometry } from './index-architecture'
+import type { EnvironmentKit } from './kit'
+import { surfaceAppearance, type EnvironmentMaterials, type Finish } from './materials'
+
+/**
+ * How a model's turning parts move, by model and part: a spin about one of the part's own axes, in radians per
+ * second, or a cabin that hangs level as its wheel turns. Parts not listed here are baked in place.
+ */
+type Motion = { spin: 'x' | 'y' | 'z'; rate: number } | { hang: string } | { bob: number; sway: number }
+const motions: Record<string, Record<string, Motion>> = {
+  sunburst: { fan: { spin: 'z', rate: -0.45 } },
+  windmill: { sails: { spin: 'z', rate: -0.6 } },
+  watermill: { wheel: { spin: 'x', rate: 0.7 } },
+  ferris: { wheel: { spin: 'z', rate: 0.12 }, ...Object.fromEntries(Array.from({ length: 12 }, (_, k) => ['cabin' + k, { hang: 'wheel' }])) },
+  blimp: { hull: { bob: 0.9, sway: 0.06 } },
+  'flag-giant': {},
+}
+
+/** The transform that stands a model at its dressing, fitted to the dressing's size. */
+function placement(model: SceneryModel, { at, yaw, size }: Dressing) {
+  const extent = model.bounds.getSize(new Vector3())
+  const given = (['x', 'y', 'z'] as const).filter(axis => size[axis] !== undefined)
+  const scales = given.map(axis => size[axis]! / (extent[axis] || 1))
+  const uniform = scales.reduce((sum, scale) => sum + scale, 0) / (scales.length || 1)
+  const scale = new Vector3(size.x !== undefined ? size.x / (extent.x || 1) : uniform,
+    size.y !== undefined ? size.y / (extent.y || 1) : uniform, size.z !== undefined ? size.z / (extent.z || 1) : uniform)
+  // The middle of the bounds' base stands at the dressing: a model kept only for its turning parts sits above its origin.
+  const { min, max } = model.bounds
+  const base = new Matrix4().makeTranslation(-(min.x + max.x) / 2, -min.y, -(min.z + max.z) / 2)
+  return new Matrix4().compose(new Vector3(at.x, at.y, at.z), new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), yaw), scale)
+    .multiply(base)
+}
+
+const finishOf = (dressing: Dressing): Finish => dressing.glow ? 'toyGlow' : 'toy'
+
+/** Bakes every dressing's still pieces into the kit. Returns the turning ones, for `addSceneryMotion` after the bake. */
+export function addScenery(kit: EnvironmentKit, dressing: readonly Dressing[]) {
+  const moving: { dressing: Dressing; model: SceneryModel; transform: Matrix4 }[] = []
+  for (const item of dressing) {
+    const model = sceneryModel(item.model)
+    if (!model) continue
+    const transform = placement(model, item)
+    const motion = motions[item.model] ?? {}
+    const still = [...(model.body ? [model.body] : []), ...[...model.parts].filter(([name]) => !motion[name]).map(([, piece]) => piece)]
+    for (const piece of still) {
+      const at = transform.clone().multiply(new Matrix4().makeTranslation(piece.pivot.x, piece.pivot.y, piece.pivot.z))
+      kit.colored(finishOf(item), piece.positions, piece.normals, piece.colors, at)
+    }
+    if ([...model.parts.keys()].some(name => motion[name])) moving.push({ dressing: item, model, transform })
+  }
+  return moving
+}
+
+function partMesh(piece: SceneryPiece, finish: Finish, materials: EnvironmentMaterials) {
+  const { color, kind, rim } = surfaceAppearance(finish)
+  const geometry = architectureGeometry([{
+    positions: Array.from(piece.positions), normals: Array.from(piece.normals), colors: Array.from(piece.colors),
+    paint: [color.r, color.g, color.b, kind, rim],
+  }], piece.positions.length / 3)
+  return new Mesh(geometry, materials.get('architecture'))
+}
+
+/** The turning parts, as meshes that move every frame. Dressing only: none of them carries collision. */
+export function addSceneryMotion(root: Group, materials: EnvironmentMaterials, moving: ReturnType<typeof addScenery>) {
+  for (const { dressing, model, transform } of moving) {
+    const mount = new Group()
+    mount.name = 'Scenery ' + dressing.model
+    transform.decompose(mount.position, mount.quaternion, mount.scale)
+    const motion = motions[dressing.model]
+    const meshes = new Map<string, Mesh>()
+    for (const [name, piece] of model.parts) {
+      if (!motion[name]) continue
+      const mesh = partMesh(piece, finishOf(dressing), materials)
+      mesh.position.copy(piece.pivot)
+      meshes.set(name, mesh)
+      mount.add(mesh)
+    }
+    const phase = (dressing.at.x * 0.37 + dressing.at.z * 0.11) % 6.28
+    for (const [name, mesh] of meshes) {
+      const move = motion[name]
+      const rest = mesh.position.clone()
+      if ('spin' in move) {
+        mesh.onBeforeRender = () => { mesh.rotation[move.spin] = (performance.now() / 1000 * move.rate + phase) % (Math.PI * 2) }
+      } else if ('hang' in move) {
+        const wheel = meshes.get(move.hang)!
+        const center = wheel.position, offset = rest.clone().sub(center)
+        mesh.onBeforeRender = () => {
+          mesh.position.copy(offset).applyAxisAngle(new Vector3(0, 0, 1), wheel.rotation.z).add(center)
+        }
+      } else {
+        mesh.onBeforeRender = () => {
+          const t = performance.now() / 1000 + phase
+          mesh.position.set(rest.x, rest.y + Math.sin(t * 0.5) * move.bob * (1 / mount.scale.y), rest.z)
+          mesh.rotation.set(Math.sin(t * 0.3) * move.sway * 0.3, Math.sin(t * 0.21) * move.sway, 0)
+        }
+      }
+    }
+    root.add(mount)
+  }
+}

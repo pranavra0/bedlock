@@ -1,5 +1,8 @@
+import type { MeteorSequence } from './meteor-event'
 import type { Ability } from '../../content/abilities/pilot'
 import type { PilotWeapon } from '../../content/weapons/pilot'
+import type { Rig } from '../../content/rigs/pilot'
+import type { Patch } from '../../content/patches/pilot'
 import type { Vec3 } from '../movement/math'
 
 export const FFA_ROOM = 'bedlock_ffa'
@@ -10,11 +13,6 @@ export const botDifficulties = ['Easy', 'Normal', 'Hard'] as const
 export type BotDifficulty = typeof botDifficulties[number]
 export type BotMeleeStyle = 'off' | 'light' | 'mixed'
 export interface SoloOptions { seed: number; bots: number; difficulty: BotDifficulty; botMelee?: BotMeleeStyle }
-
-/** The store closes when the dead pilot respawns, or at the end of the FFA phase. */
-export function shopDeadline(respawnAt: number, roundEnd: number) {
-  return respawnAt > 0 && respawnAt <= roundEnd ? respawnAt : undefined
-}
 
 export interface BotReport {
   seat: number
@@ -30,12 +28,20 @@ export interface BotReport {
 /** A dropped weapon keeps the rounds it had. */
 export type LootContents =
   | { kind: 'weapon'; weapon: PilotWeapon; ammo: number; reserve: number }
-  | { kind: 'ability'; ability: Ability }
-  | { kind: 'chip' | 'health' | 'armor' | 'ammo' | 'credits'; amount: number }
+  /** An ability with the uses it has left. */
+  | { kind: 'ability'; ability: Ability; charges: number }
+  | { kind: 'rig'; rig: Rig }
+  /** A red `down` patch takes one away. */
+  | { kind: 'patch'; patch: Patch; down?: true }
+  | { kind: 'health' | 'armor' | 'ammo'; amount: number }
 export type Loot = { id: number; position: Vec3 } & LootContents
+
+export type CrateSize = 'small' | 'big'
 
 export interface SupplyState {
   id: string
+  /** A map crate (`field-loot.ts`), not a dropped capsule. */
+  crate?: CrateSize
   position: Vec3
   height: number
   health: number
@@ -65,11 +71,12 @@ export interface StrikeState { id: string; owner: string; position: Vec3; radius
 
 export interface Rank {
   id: string
-  chips: number
+  /** Patches carried, which rank the FFA. */
+  patches: number
   kills: number
   deaths: number
   streak: number
-  bounty: number
+  bounty: boolean
 }
 
 export interface MatchResult {
@@ -80,6 +87,7 @@ export interface MatchResult {
 }
 
 export interface FfaState {
+  meteor?: MeteorSequence
   round: number
   status: RoundStatus
   remaining: number
@@ -101,6 +109,11 @@ export interface FfaState {
 export type ProgressEvent =
   | ({ type: 'pickup'; position: Vec3 } & LootContents)
   | { type: 'supplyArrival' | 'supplyBreak' | 'bounty'; position: Vec3 }
+  /** The pilot lost a patch to a hit or a death. */
+  | { type: 'spill'; patch: Patch; position: Vec3 }
+  /** A parry took a patch from the attacker (`stolen` on the parrier's side, `spill` on the attacker's). */
+  | { type: 'steal'; patch: Patch; position: Vec3 }
   | { type: 'selection' }
   | { type: 'prismArrival'; position: Vec3 }
   | { type: 'prismBreak'; position: Vec3; owner: string }
+  | { type: 'fieldEvent'; position: Vec3; name: string; warning: boolean }

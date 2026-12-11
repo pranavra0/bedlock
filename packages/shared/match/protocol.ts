@@ -8,8 +8,8 @@ import { facingOf, validateAim, type AimInput } from '../combat/aim'
 import { clamp, ticks } from '../combat/rules'
 import type { FfaState, ProgressEvent } from './ffa'
 import { vec } from '../movement/math'
-import { isWeapon, weaponSlots, type PilotWeapon } from '../../content/weapons/pilot'
-import { isAbility, type Ability } from '../../content/abilities/pilot'
+import { weaponSlots } from '../../content/weapons/pilot'
+import type { PatchCounts } from '../../content/patches/pilot'
 
 export const SNAPSHOT_INTERVAL = 3
 export const INTERPOLATION_TICKS = ticks(0.1)
@@ -36,9 +36,9 @@ const button = {
   parryPressed: 1 << 11,
   deployPressed: 1 << 12, reload: 1 << 13, cycleWeapon: 1 << 14, dropWeapon: 1 << 15, crouch: 1 << 16,
   fireHeld: 1 << 19, pounceHeld: 1 << 20, roarPressed: 1 << 22,
-  boostPressed: 1 << 24, dashPressed: 1 << 25,
+  boostPressed: 1 << 24, dashPressed: 1 << 25, forwardHeld: 1 << 26,
 }
-const maxButtons = (1 << 26) - 1
+const maxButtons = (1 << 27) - 1
 
 export function encodeInput(sequence: number, viewTick: number, input: ArenaInput, active: boolean, revision: number): InputCommand {
   const { movement, combat, aim } = input
@@ -47,7 +47,7 @@ export function encodeInput(sequence: number, viewTick: number, input: ArenaInpu
     buttons = button.active
     const flags = { ...movement, ...combat, ads: aim.ads }
     for (const key of ['jump', 'jumpHeld', 'ads', 'fire', 'melee', 'meleePressed',
-      'boost', 'boostPressed', 'crouch', 'deployPressed', 'parryPressed', 'dashPressed', 'reload', 'cycleWeapon', 'dropWeapon', 'fireHeld', 'pounceHeld', 'roarPressed', 'strikePressed'] as const) {
+      'boost', 'boostPressed', 'crouch', 'deployPressed', 'parryPressed', 'dashPressed', 'reload', 'cycleWeapon', 'dropWeapon', 'fireHeld', 'pounceHeld', 'roarPressed', 'strikePressed', 'forwardHeld'] as const) {
       if (flags[key]) buttons |= button[key]
     }
   }
@@ -90,6 +90,7 @@ export function decodeInput(command: InputCommand, hold = false): ArenaInput & {
       meleePressed: edge(button.meleePressed),
       parryPressed: edge(button.parryPressed), dashPressed: edge(button.dashPressed), deployPressed: edge(button.deployPressed),
       strikePressed: edge(button.strikePressed),
+      forwardHeld: pressed(button.forwardHeld),
       reload: edge(button.reload), cycleWeapon: edge(button.cycleWeapon), dropWeapon: edge(button.dropWeapon),
       selectSlot: active && !hold ? command.selectSlot : undefined,
     },
@@ -104,31 +105,12 @@ export function idleInput(aim: Pick<AimInput, 'yaw' | 'pitch' | 'shoulder'>, rev
 
 export type OperatorState = Omit<PilotViewState, 'rockets' | 'abilities' | 'pads' | 'fields'> & {
   seat: number
-  /** Upgrade chips, which raise maximum health and rank the FFA. */
-  chips: number
+  /** Patches carried. Their total ranks the FFA. */
+  patches: PatchCounts
   armor: number
   spawnProtectedUntil?: number
   /** Orbital strikes left, while the pilot holds a barrage. */
   barrage?: number
-}
-
-/** The between-life store sells weapons and abilities, handed over on respawn. */
-export type ShopItem = { kind: 'weapon'; weapon: PilotWeapon } | { kind: 'ability'; ability: Ability }
-export type ShopRequest = { id: number; revision: number } & ShopItem
-export type ShopFailure = 'invalid' | 'closed' | 'stale' | 'late' | 'funds' | 'timeout' | 'disconnected'
-export type ShopReply = { id: number; revision: number } & ({ ok: true } | { ok: false; reason: ShopFailure })
-
-export function validateShop(value: unknown): ShopRequest | undefined {
-  const receipt = shopReceipt(value)
-  if (!receipt || !record(value)) return
-  if (value.kind === 'weapon' && isWeapon(value.weapon) && value.weapon !== 'pistol') return { ...receipt, kind: 'weapon', weapon: value.weapon }
-  if (value.kind === 'ability' && isAbility(value.ability)) return { ...receipt, kind: 'ability', ability: value.ability }
-  return undefined
-}
-
-export function shopReceipt(value: unknown) {
-  if (!record(value) || !integer(value.id) || value.id < 1 || !integer(value.revision) || value.revision < 0) return
-  return { id: value.id, revision: value.revision }
 }
 
 export interface MatchSnapshot {
@@ -140,9 +122,6 @@ export interface MatchSnapshot {
   fractures?: FractureState[]
   holes: TerrainHole[]
   events: CombatEventRecord[]
-  credits: number
-  nextLife: ShopItem[]
-  shop: ShopReply[]
   progression: ProgressEvent[]
   ffa: FfaState
 }

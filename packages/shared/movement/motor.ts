@@ -4,6 +4,7 @@ import { pilotMovement } from './pilot'
 import { characterGroups, terrainQueries } from '../physics/stage'
 import { castStageShape, stageRays } from '../physics/stage-queries'
 import { TICK } from './tuning'
+import type { TraversalState } from './traversal'
 
 export const down = vec(0, -1, 0)
 
@@ -12,7 +13,7 @@ export const up = vec(0, 1, 0)
 const cameraProbe = new RAPIER.Ball(0.20)
 
 export type MovementMode = 'Idle' | 'Run' | 'Crouch' | 'Slide' | 'Jump' | 'Wall jump'
-  | 'Mantle' | 'Airborne' | 'Launch' | 'Boost' | 'Plunge'
+  | 'Mantle' | 'Airborne' | 'Launch' | 'Boost' | 'Plunge' | 'Grind'
 
 interface RocketState {
   fuel: number
@@ -44,6 +45,8 @@ export interface MovementState {
   lastWall: number | null
   lastWallNormal: Vec3 | null
   rocket: RocketState
+  /** Rails, pads and other map infrastructure. See `traversal.ts`. */
+  traversal: TraversalState
   mantle: null | {
     start: Vec3
     midpoint: Vec3
@@ -78,7 +81,7 @@ export function createMotor(world: RAPIER.World, spawn: Vec3, tuning = pilotMove
   const motor: MovementMotor = {
     position: { ...spawn }, velocity: vec(), acceleration: vec(), grounded: false, surfaceNormal: up,
     height: tuning.standingHeight, jumpBuffer: 0, coyoteTime: 0, wallKick: 0, sliding: false, mode: 'Idle', airMode: 'Airborne',
-    lastWall: null, lastWallNormal: null, rocket: fullRocket(tuning), mantle: null,
+    lastWall: null, lastWallNormal: null, rocket: fullRocket(tuning), traversal: freshTraversal(), mantle: null,
     tuning, plunged: false, plungeDrop: 0, plungeImpactSpeed: 0,
     physics: {
       world, solver, standing,
@@ -96,9 +99,19 @@ export function disposeMotor(motor: MovementMotor) {
   motor.physics.world.removeCollider(motor.physics.collider, true)
 }
 
+/**
+ * Switches the motor's tuning. A profile with the same body (a pilot changing rigs) keeps the motor's state;
+ * a different body (the Titan) rebuilds the collider and resets movement.
+ */
 export function setMovementProfile(motor: MovementMotor, tuning: typeof pilotMovement) {
   if (motor.tuning === tuning) return
+  const previous = motor.tuning
   motor.tuning = tuning
+  if (previous.radius === tuning.radius && previous.standingHeight === tuning.standingHeight
+    && previous.crouchingHeight === tuning.crouchingHeight && previous.maxSlope === tuning.maxSlope) {
+    motor.rocket.fuel = Math.min(motor.rocket.fuel, tuning.rocket.capacity)
+    return
+  }
   motor.physics.walkableNormal = Math.cos(tuning.maxSlope)
   motor.physics.standing = new RAPIER.Capsule(tuning.standingHeight / 2 - tuning.radius, tuning.radius)
   motor.physics.crouching = new RAPIER.Capsule(tuning.crouchingHeight / 2 - tuning.radius, tuning.radius)
@@ -122,6 +135,7 @@ export function resetMovement(motor: MovementMotor, spawn: Vec3) {
   motor.mantle = null
   motor.mode = 'Idle'
   motor.rocket = fullRocket(motor.tuning)
+  motor.traversal = freshTraversal()
   motor.plunged = false
   motor.plungeDrop = motor.plungeImpactSpeed = 0
   clearWallContact(motor)
@@ -148,6 +162,8 @@ export function displacementContact(motor: MovementMotor, direction: Vec3, range
   return sweepTerrain(motor, center, direction, shape, range)
 }
 
+const freshTraversal = (): TraversalState => ({ inside: [], overspeed: 0, carry: 0 })
+
 function fullRocket(tuning: typeof pilotMovement): RocketState {
   return { fuel: tuning.rocket.capacity, refuelIn: 0, boosting: false, direction: vec(), depleted: false,
     plunge: 0, recovery: 0 }
@@ -170,7 +186,7 @@ export function restoreMovement(motor: MovementMotor, state: MovementState) {
   setHeight(motor, height)
   Object.assign(motor, copy, {
     height, jumpBuffer: Math.max(0, state.jumpBuffer), coyoteTime: Math.max(0, state.coyoteTime), wallKick: Math.max(0, state.wallKick ?? 0),
-    plunged: false, plungeDrop: 0, plungeImpactSpeed: 0,
+    plunged: false, plungeDrop: 0, plungeImpactSpeed: 0, traversal: copy.traversal ?? freshTraversal(),
   })
   syncCollider(motor)
 }

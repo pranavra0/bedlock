@@ -23,11 +23,16 @@ import {
 } from 'three'
 import { pilotWeapons } from '../../packages/content/weapons/pilot'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
+import { pilotPatches, type Patch } from '../../packages/content/patches/pilot'
+import { patchBadgeTexture } from './patch-badges'
+import { pilotRigs, type Rig } from '../../packages/content/rigs/pilot'
 import type { ProjectileFlight } from '../../packages/shared/combat/projectiles'
 import type { Vec3 } from '../../packages/shared/movement/math'
 import type { BotReport, Loot, SupplyDelivery, SupplyState } from '../../packages/shared/match/ffa'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
-import { DropshipView, supplyCapsuleModel } from './dropship-view'
+import { DropshipView, crateModel, supplyCapsuleModel } from './dropship-view'
+import { RigPickupView } from './rig-view'
+import { rigBadgeMaterial } from './rig-badges'
 import { cutoutMaterial, symbolShapes, weaponShapes } from './silhouettes'
 import { SmokeWake } from './rocket-wake-view'
 import { palette, type Quality } from './environment/palette'
@@ -56,17 +61,28 @@ const muzzleMerge = 14
 /** Where an actor's gun is drawn, and the scale it is drawn at. */
 export type MuzzleOf = (actor: string) => { point: Vec3; scale: number } | undefined
 const rocketTrail = new MeshBasicMaterial({ color: palette.rocketExhaust, transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false })
-const chip = new OctahedronGeometry(0.20)
+const patchShape = new OctahedronGeometry(0.24)
+/** A down-patch is a red arrow pointing at the floor. */
+const downShape = new ConeGeometry(0.24, 0.46, 4).rotateX(Math.PI)
+const downMaterial = new MeshBasicMaterial({ color: 0xe0383a })
 const cutoutPlane = new PlaneGeometry(1, 1)
 const supplyShape = new BoxGeometry(0.24, 0.24, 0.24)
 const colors: Record<Loot['kind'], MeshBasicMaterial> = {
-  chip: new MeshBasicMaterial({ color: 0x77cbe6 }),
+  patch: new MeshBasicMaterial({ color: 0x77cbe6 }),
   weapon: new MeshBasicMaterial({ color: 0xddaa7e }),
   ability: new MeshBasicMaterial({ color: 0xddaa7e }),
   health: new MeshBasicMaterial({ color: 0x8be08f }),
   armor: new MeshBasicMaterial({ color: 0xb9c4cc }),
   ammo: new MeshBasicMaterial({ color: 0xe8c86a }),
-  credits: new MeshBasicMaterial({ color: 0xf2b84b }),
+  rig: new MeshBasicMaterial({ color: 0xc78cff }),
+}
+const patchMaterials = new Map<string, MeshBasicMaterial>()
+/** A patch is a small jewel in its stat's color. */
+const patchMaterial = (pickup: Loot) => {
+  if (pickup.kind !== 'patch') return undefined
+  let material = patchMaterials.get(pickup.patch)
+  if (!material) patchMaterials.set(pickup.patch, material = new MeshBasicMaterial({ color: pilotPatches[pickup.patch].color }))
+  return material
 }
 const cutouts = new Map<string, MeshBasicMaterial>()
 const cutout = (key: string, make: () => MeshBasicMaterial) => {
@@ -95,7 +111,11 @@ function lootTag(pickup: Loot) {
   if (pickup.kind === 'weapon') return pickupTag(pilotWeapons[pickup.weapon].name, 0x231d3d, '')
   if (pickup.kind === 'ability') {
     const { name, color, symbol } = pilotAbilities[pickup.ability]
-    return pickupTag(name, color, symbol)
+    return pickupTag(name + ' ' + '•'.repeat(pickup.charges), color, symbol)
+  }
+  if (pickup.kind === 'rig') {
+    const { name, color, symbol } = pilotRigs[pickup.rig]
+    return pickupTag(name + ' rig', color, symbol)
   }
   return undefined
 }
@@ -115,17 +135,32 @@ function pickupTag(name: string, color: number, symbol: string) {
   ctx.roundRect(16, 17, 360, 66, 10)
   ctx.fill()
   ctx.fillStyle = '#fff4dc'
-  ctx.strokeStyle = '#231d3d'
-  ctx.lineWidth = 6
+  ctx.strokeStyle = '#08080c'
+  ctx.lineWidth = 7
   ctx.beginPath()
   ctx.roundRect(8, 9, 360, 66, 10)
   ctx.fill()
   ctx.stroke()
   ctx.fillStyle = '#231d3d'
   ctx.font = '600 41px system-ui, sans-serif'
-  ctx.textAlign = 'center'
+  ctx.textAlign = 'left'
   ctx.textBaseline = 'middle'
-  ctx.fillText((symbol ? symbol + '  ' : '') + name, 188, 43, 330)
+  const label = (symbol ? symbol + '  ' : '') + name
+  const labelX = 188 - ctx.measureText(label).width / 2
+  if (symbol) {
+    const symbolWidth = ctx.measureText(symbol).width
+    ctx.lineJoin = 'round'
+    ctx.lineWidth = 8
+    ctx.strokeStyle = '#08080c'
+    ctx.strokeText(symbol, labelX, 43)
+    ctx.fillStyle = '#' + color.toString(16).padStart(6, '0')
+    ctx.fillText(symbol, labelX, 43)
+    ctx.fillStyle = '#231d3d'
+    ctx.fillText('  ' + name, labelX + symbolWidth, 43, 330)
+  } else {
+    ctx.textAlign = 'center'
+    ctx.fillText(label, 188, 43, 330)
+  }
   const map = new CanvasTexture(canvas)
   map.colorSpace = SRGBColorSpace
   const item = { jewel: new MeshBasicMaterial({ color }), label: new SpriteMaterial({ map, depthWrite: false }) }
@@ -133,8 +168,27 @@ function pickupTag(name: string, color: number, symbol: string) {
   return item
 }
 
+/** Badge size in world units, and the share of the view's height a nearby badge never shrinks below (about 38 px at 1080p). */
+const badgeSize = 1.5
+const badgeScreenFloor = 0.035
+/** The screen-size floor holds through the flyby decision range and fades out beyond it. */
+const badgeBoostRange = { full: 110, gone: 190 }
+
+const badgeMaterials = new Map<string, SpriteMaterial>()
+function badgeMaterial(patch: Patch, down: boolean) {
+  const key = patch + (down ? '-' : '+')
+  let material = badgeMaterials.get(key)
+  if (!material) badgeMaterials.set(key, material = new SpriteMaterial({ map: patchBadgeTexture(patch, down), alphaTest: 0.5 }))
+  return material
+}
 export class FlightView {
-  private readonly loot = new Map<number, { root: Group; model: Group }>()
+  private readonly loot = new Map<number, { root: Group; model: Group; badge?: Sprite; rig?: RigPickupView }>()
+  private readonly rigTransitions: RigPickupView[] = []
+  private readonly rigDropLandings: { rig: Rig; position: Vector3; age: number }[] = []
+  /** The camera's world position, for keeping patch badges a readable size on screen. */
+  readonly eye = new Vector3()
+  /** Height of the view at one unit's distance: 2 tan(fov / 2). */
+  viewHeight = 1.25
   private readonly capsules = new Map<string, { root: Group; shell: Group; marker: Group; health: Mesh }>()
   private readonly ships = new Map<string, DropshipView>()
   private readonly projectiles: { root: Group; body: Mesh; ink: Mesh; exhaust: Mesh; streaks: Mesh[] }[] = []
@@ -146,6 +200,7 @@ export class FlightView {
   private readonly seen = new Set<string>()
   private readonly up = new Vector3(0, 1, 0)
   private readonly direction = new Vector3()
+  private readonly toward = new Vector3()
   private readonly route = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0xe5c58b }))
   private lastRoutes?: readonly BotReport[]
 
@@ -193,21 +248,63 @@ export class FlightView {
 
   update(pickups: readonly Loot[], supplies: readonly SupplyState[], actors: readonly PilotViewState[],
     now: number, elapsed: number, camera: Scene['quaternion'], muzzleOf?: MuzzleOf) {
+    for (const landing of this.rigDropLandings) landing.age += elapsed
+    for (let index = this.rigDropLandings.length - 1; index >= 0; index--) {
+      if (this.rigDropLandings[index].age < 0.42) continue
+      this.rigDropLandings.splice(index, 1)
+    }
     const visiblePickups = new Set(pickups.map(pickup => pickup.id))
     for (const [id, item] of this.loot) {
       if (visiblePickups.has(id)) continue
       item.root.removeFromParent()
+      item.rig?.dispose()
       this.loot.delete(id)
     }
     for (const pickup of pickups) {
       let item = this.loot.get(pickup.id)
+      if (pickup.kind === 'rig' && this.rigDropLandings.some(landing => landing.rig === pickup.rig && landing.age < 0.42
+        && Math.hypot(landing.position.x - pickup.position.x, landing.position.y - pickup.position.y,
+          landing.position.z - pickup.position.z) < 0.08)) {
+        item?.rig?.dispose()
+        item?.root.removeFromParent()
+        this.loot.delete(pickup.id)
+        continue
+      }
+      if (!item) {
+        if (pickup.kind === 'patch') {
+          // A patch is its badge: upright, facing the camera, standing over its ground mark.
+          const down = Boolean(pickup.down)
+          const root = new Group()
+          const mark = new Mesh(ring, patchMaterial(pickup)!)
+          mark.scale.setScalar(1.5)
+          const badge = new Sprite(badgeMaterial(pickup.patch, down))
+          root.add(mark, badge)
+          item = { root, model: new Group(), badge }
+          this.loot.set(pickup.id, item)
+          this.scene.add(root)
+        }
+      }
+      if (!item && pickup.kind === 'rig') {
+        const visual = new RigPickupView(pickup.rig, pickup.id)
+        const labelMaterial = lootTag(pickup)!
+        const label = new Sprite(labelMaterial.label)
+        label.scale.set(2.5, 0.58, 1)
+        visual.setLabel(label)
+        const badge = new Sprite(rigBadgeMaterial(pickup.rig))
+        visual.root.add(badge)
+        item = { root: visual.root, model: visual.display, rig: visual, badge }
+        this.loot.set(pickup.id, item)
+        this.scene.add(visual.root)
+      }
       if (!item) {
         const root = new Group()
         const labelMaterial = lootTag(pickup)
-        const material = labelMaterial?.jewel ?? colors[pickup.kind]
+        const material = labelMaterial?.jewel ?? patchMaterial(pickup) ?? colors[pickup.kind]
         const base = new Mesh(ring, material)
         const flat = lootCutout(pickup)
-        const display = new Mesh(flat ? cutoutPlane : pickup.kind === 'chip' ? chip : supplyShape, flat?.material ?? material)
+        const down = pickup.kind === 'patch' && pickup.down
+        const display = new Mesh(flat ? cutoutPlane : down ? downShape : pickup.kind === 'patch' ? patchShape : supplyShape,
+          flat?.material ?? (down ? downMaterial : material))
         if (flat) display.scale.set(flat.width, flat.height, 1)
         const pivot = new Group()
         pivot.add(display)
@@ -223,10 +320,32 @@ export class FlightView {
         this.scene.add(root)
       }
       item.root.position.copy(pickup.position)
-      item.root.position.y -= 0.088
+      item.root.position.y -= pickup.kind === 'rig' ? 0.02 : 0.088
+      if (item.rig) {
+        item.rig.update(elapsed)
+        const range = this.eye.distanceTo(item.root.position)
+        const forward = this.direction.set(0, 0, -1).applyQuaternion(camera)
+        const toward = this.toward.subVectors(item.root.position, this.eye)
+        const directlyLooking = range < 90 && range > 0 && forward.dot(toward.normalize()) > 0.992
+        item.rig.labelVisible(range <= 14 || directlyLooking)
+      }
+      if (item.badge) {
+        const range = this.eye.distanceTo(item.root.position)
+        const boost = 1 - MathUtils.smoothstep(range, badgeBoostRange.full, badgeBoostRange.gone)
+        const scale = Math.max(badgeSize, range * this.viewHeight * badgeScreenFloor * boost)
+        item.badge.scale.setScalar(scale)
+        item.badge.position.y = (item.rig ? 1.85 : 0.25) + scale / 2
+        continue
+      }
       item.model.position.y = 0.48 + Math.sin(now * 0.003 + pickup.id) * 0.065
       // Sway instead of spinning, so a flat cutout is never edge-on.
       item.model.rotation.y = Math.sin(now * 0.0016 + pickup.id) * 0.9
+    }
+    for (let index = this.rigTransitions.length - 1; index >= 0; index--) {
+      const transition = this.rigTransitions[index]
+      if (transition.update(elapsed)) continue
+      transition.dispose()
+      this.rigTransitions.splice(index, 1)
     }
     for (const [id, item] of this.capsules) {
       if (supplies.some(supply => supply.id === id)) continue
@@ -238,19 +357,25 @@ export class FlightView {
       if (!item) {
         const root = new Group()
         const modelPivot = new Group()
-        modelPivot.add(supplyCapsuleModel())
+        modelPivot.add(supply.crate ? crateModel(supply.crate) : supplyCapsuleModel())
         const marker = new Group()
         const track = new Mesh(healthRail, rangeMaterial)
         const health = new Mesh(healthRail, capsuleMaterial)
         health.position.z = 0.01
-        marker.position.y = 1.52
+        marker.position.y = supply.crate === 'big' ? 3.7 : 1.52
         marker.add(track, health)
+        // A small crate bursts in one hit or one pass, so it needs no health bar or landing pad.
+        marker.visible = supply.crate !== 'small'
         root.position.copy(supply.position)
         root.position.y -= supply.height
         modelPivot.position.y = supply.height
-        const pad = new Mesh(ring, capsuleMaterial)
-        pad.scale.setScalar(1.6)
-        root.add(pad, modelPivot)
+        if (supply.crate) modelPivot.rotation.y = (supply.position.x * 7.3 + supply.position.z * 3.1) % (Math.PI * 2)
+        else {
+          const pad = new Mesh(ring, capsuleMaterial)
+          pad.scale.setScalar(1.6)
+          root.add(pad)
+        }
+        root.add(modelPivot)
         modelPivot.add(marker)
         this.scene.add(root)
         item = { root, shell: modelPivot, marker, health }
@@ -324,6 +449,24 @@ export class FlightView {
     this.wake.update(elapsed)
     for (const id of this.launches.keys()) if (!this.seen.has(id)) this.launches.delete(id)
     for (let index = count; index < this.projectiles.length; index++) this.projectiles[index].root.visible = false
+  }
+
+  /** Starts the view-only fold-in and, on a swap, pops the worn rig toward its replacement pickup. */
+  collectRig(rig: Rig, position: Vec3, previous: Rig | undefined, target: () => Vector3) {
+    const incoming = new RigPickupView(rig, this.time + position.x * 0.13 + position.z * 0.07)
+    incoming.root.position.set(position.x, position.y - 0.02, position.z)
+    incoming.collect(target)
+    this.rigTransitions.push(incoming)
+    this.scene.add(incoming.root)
+    if (previous && previous !== rig) {
+      const dropped = new RigPickupView(previous, this.time + position.z * 0.11)
+      const from = target().clone()
+      const to = new Vector3(position.x, position.y - 0.02, position.z)
+      dropped.popOff(from, to)
+      this.rigTransitions.push(dropped)
+      this.rigDropLandings.push({ rig: previous, position: to.clone(), age: 0 })
+      this.scene.add(dropped.root)
+    }
   }
 
   /** Clears smoke wakes on a match reset or arena switch. */

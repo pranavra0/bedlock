@@ -261,8 +261,9 @@ function random(seed: number) {
   }
 }
 
+/** `allow` keeps clumps and stones off ground that isn't meadow, given the ground's height and upright there. */
 export function addMeadow(root: Object3D, materials: EnvironmentMaterials, field: StageHeightfield,
-  solids: readonly StageSolid[], tier: Quality) {
+  solids: readonly StageSolid[], tier: Quality, allow?: (x: number, z: number, y: number, up: number) => boolean) {
   const { spacing, reach } = tiers[tier]
   const ground = groundOf(field, solids)
   const noise = surfaceNoiseSampler(materials.atmosphere.uSurfaceNoise.value)
@@ -282,6 +283,7 @@ export function addMeadow(root: Object3D, materials: EnvironmentMaterials, field
       if (ground.blocked(x, z)) continue
       const normal = ground.normal(x, z)
       const y = ground.height(x, z)
+      if (allow && !allow(x, z, y, normal.y)) continue
       const edge = margin(x, z, normal.y)
       if (edge < .004) {
         // Bare ground: a few stones, more on steep or low sand.

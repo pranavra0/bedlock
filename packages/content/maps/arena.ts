@@ -2,12 +2,22 @@ import type RAPIER from '@dimforge/rapier3d-compat'
 import type { TargetDefinition } from '../../shared/combat/practice-targets'
 import type { CombatWorld } from '../../shared/combat/world'
 import type { Vec3 } from '../../shared/movement/math'
+import type { Rig } from '../rigs/pilot'
+import type { Patch } from '../patches/pilot'
 import type { StageSolid } from '../../shared/physics/stage'
 import type { Breakable } from './failures'
 import type { NavigationNode } from './navigation'
 import type { SalvageSite } from './salvage'
+import type { TraversalNetwork } from '../traversal/network'
 
-export const mapIds = ['sluice', 'dunes'] as const
+export interface FieldEventSite {
+  name: string
+  position: Vec3
+  patches: readonly Vec3[]
+  dodgeball?: { direction: Vec3 }
+}
+
+export const mapIds = ['sluice', 'dunes', 'lab', 'paradiso'] as const
 export type MapId = typeof mapIds[number]
 
 export interface Seat { spawn: Vec3; yaw: number }
@@ -32,16 +42,47 @@ export interface ArenaMap {
   mechSpawn: Vec3
   assaultSpawns: readonly Vec3[]
   supplies: readonly Vec3[]
+  /** Authored map loot: trails, rig stands, ability sites and crates. Without it rigs and abilities start at supply sites. */
+  loot?: LootLayout
+  /** Each beat chooses one site from the round seed. Times are fractions of the scramble. */
+  fieldEvents?: readonly { at: number; sites: readonly FieldEventSite[] }[]
+  meteorSites?: readonly { name: string; position: Vec3 }[]
   patrol: readonly Vec3[]
   /** Array index is the wire ID. Empty when the map has nothing breakable. */
   failures: readonly Breakable[]
   salvage?: SalvageSite
   /** The navigation graph for the current terrain. Return the same array while the topology holds. */
   routes(world: CombatWorld): readonly NavigationNode[]
+  /** Rails, pads, rings, cannons and air streams. See `packages/content/traversal/network.ts`. */
+  traversal?: TraversalNetwork
   /** Bots may take straight shortcuts up and down slopes that keep floor support. */
   slopedShortcuts?: boolean
-  practice: { spawn: Vec3; starts: PracticeStarts; targets: readonly TargetDefinition[] }
+  /** `rigs`: practice rig stands, each placed where its rig has something to fly at. A point above its ground. */
+  practice: {
+    spawn: Vec3; starts: PracticeStarts; targets: readonly TargetDefinition[]; rigs: readonly RigStand[]
+    excursions?: Readonly<Record<string, Seat>>
+  }
 }
+
+/**
+ * Where map loot can appear (docs/patch-and-loot-plan.md, `ffaRules.fieldLoot`). Points are a little above the
+ * floor they stand on; placement grounds them and skips any that find no floor.
+ */
+export interface LootLayout {
+  /** Short patch chains along routes. `favor` biases their kinds toward what the route suits. */
+  trails: readonly LootTrail[]
+  /** Each rig starts at one stand that suits it, chosen per round. A stand restocks one of its rigs. */
+  rigStands: readonly { position: Vec3; rigs: readonly Rig[] }[]
+  /** Abilities stand at a few of these at a time, moving to another site when one is taken. */
+  abilitySites: readonly Vec3[]
+  /** Breakable crates appear at these. */
+  crates: readonly Vec3[]
+}
+
+export interface LootTrail { name: string; points: readonly Vec3[]; favor?: readonly Patch[] }
+
+/** A practice rig stand. It never runs out: flying into it installs the rig. */
+export interface RigStand { rig: Rig; position: Vec3 }
 
 export function isMapId(value: unknown): value is MapId {
   return typeof value === 'string' && (mapIds as readonly string[]).includes(value)

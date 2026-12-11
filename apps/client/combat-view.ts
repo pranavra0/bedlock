@@ -293,6 +293,11 @@ export class CombatView {
       case 'launch':
         this.pulse().line(event.point, plus(event.point, scale(event.direction, 1.75)), 0xf0ba83, 0.11, 0.19)
         break
+      case 'tether':
+        // The line snapping out to its hook, and a burst where the slingshot lets go.
+        if (event.phase === 'hook') this.pulse().line(event.point, event.to, 0xc78cff, 0.05, 0.12)
+        else if (event.phase === 'slingshot') this.pulse().hitStar(event.point, 0xc78cff, 0.9, 0.14)
+        break
       case 'telegraph': {
         // Sword reads, at chest height: commit snaps a hot star, a feint breaks into a cool scatter,
         // a guard rings a pale halo and a whiff collapses into a small gray puff.
@@ -349,10 +354,6 @@ export class CombatView {
       if (ability === 'meteor' && to) this.pulse().shockwave(point, to, 0xffad69, 0.38)
     } else if (cue === 'impact') {
       this.pulse().hitStar(point, color, 0.47, 0.18)
-    } else if (ability === 'rift' && to) {
-      this.pulse().line(point, to, color, 0.2, 0.18, 0.56)
-      this.pulse().hitStar(point, color, 1.7, 0.32)
-      this.pulse().hitStar(to, 0xffdbfb, 1.4, 0.23)
     } else if (ability === 'meteor') {
       this.pulse().hitStar(point, color, 0.9, 0.25)
     } else {

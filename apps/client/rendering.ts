@@ -1,6 +1,6 @@
 import { PilotBody } from './character/pilot-body'
 import { FootPlant } from './character/foot-plant'
-import { WallReach } from './character/wall-reach'
+import { WallReach, type WallSurfaceAt } from './character/wall-reach'
 import { Ragdoll } from './character/ragdoll'
 import type { RagdollWorld } from './character/ragdoll-world'
 import {
@@ -12,11 +12,19 @@ import { permanentWeapon, swordTuning, type PilotWeapon } from '../../packages/c
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import type { Vec3 } from '../../packages/shared/movement/math'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
+import { titanMovement } from '../../packages/content/mechs/titan'
 import { CelMaterial } from './environment/materials'
 import { boostWake, SmokeWake } from './rocket-wake-view'
 import { animationClips, model, modelScene, weaponLength, weaponModel } from './assets/models'
 import { ContactAnchor, ContactHold, impactFeedback, type ContactPose } from './impact-feedback'
 import { Outfit } from './character/outfit/outfit'
+import { RigView } from './rig-view'
+import { patchIds, pilotPatches, spillable, type PatchCounts } from '../../packages/content/patches/pilot'
+
+/** A pilot carrying this many patches glows faintly. */
+const patchGlowAt = 16
+const downPatchColor = 0xff5a5a
+import type { Rig } from '../../packages/content/rigs/pilot'
 import { defaultAppearance, type Appearance } from '../../packages/content/cosmetics/appearance'
 
 const names = {
@@ -127,6 +135,8 @@ interface Pose {
   guarding?: boolean
   exposed?: boolean
   knockedDown?: boolean
+  /** The far end of a Tether line while one is out. */
+  tether?: Vec3
 }
 
 class BladeTrail {
@@ -211,12 +221,13 @@ class BoostCloudTrail {
 }
 
 /** Where a deployed or rebooting drone is, from the simulation. */
-export interface DroneAway { position: Vec3; facing: Vec3; phase: string }
+export interface DroneAway { position: Vec3; facing: Vec3; phase: string; ability?: string }
 
 export class Runner {
   private readonly body = new PilotBody()
   private rigScale = 1
   private readonly lean = new Group()
+  private readonly rig: RigView
   private readonly pilot: Object3D
   private readonly mixer: AnimationMixer
   private readonly outfit: Outfit
@@ -288,6 +299,10 @@ export class Runner {
   private dronePlaced = false
   private droneBounce = 0
   private droneBounceVelocity = 0
+  private readonly previousVelocity = new Vector3()
+  private readonly feltAcceleration = new Vector3()
+  private readonly motionDelta = new Vector3()
+  private motionSampled = false
   private grounded?: boolean
   private ragdoll?: Ragdoll
   private side = false
@@ -305,13 +320,13 @@ export class Runner {
     depthWrite: false })
 
   constructor(scene: Scene, private readonly ragdollWorld: RagdollWorld,
-    private readonly companion = true, showBoostClouds = true, appearance: Appearance = defaultAppearance) {
+    private readonly companion = true, showBoostClouds = true, appearance: Appearance = defaultAppearance, wallSurface?: WallSurfaceAt) {
     this.bodyId = appearance.body
     this.pilot = model(appearance.body === 'b' ? 'pilot-b' : 'pilot', true)
     this.mixer = new AnimationMixer(this.pilot)
     this.footPlant = new FootPlant(this.pilot, [['thigh_l', 'calf_l', 'foot_l'], ['thigh_r', 'calf_r', 'foot_r']])
     this.wallReach = new WallReach(this.pilot, [['upperarm_l', 'lowerarm_l', 'hand_l'], ['upperarm_r', 'lowerarm_r', 'hand_r']],
-      [['thigh_l', 'calf_l', 'foot_l'], ['thigh_r', 'calf_r', 'foot_r']])
+      [['thigh_l', 'calf_l', 'foot_l'], ['thigh_r', 'calf_r', 'foot_r']], wallSurface)
     this.jetMaterial.onBeforeCompile = shader => {
       shader.uniforms.jetTime = this.jetClock
       shader.vertexShader = 'varying float vJetDistance;\n' + shader.vertexShader.replace('#include <begin_vertex>',
@@ -343,9 +358,6 @@ export class Runner {
     katana.position.y -= (bounds.min.y + (bounds.max.y - bounds.min.y) * 0.13) * bladeScale
     this.blade.add(katana)
     this.sheath.add(katana.clone(true))
-    this.sheath.position.set(0.19, 0.08, -0.12)
-    this.sheath.rotation.set(-0.18, 0.12, 2.58)
-    this.pilot.getObjectByName('spine_03')!.add(this.sheath)
     this.blade.position.y = 0.07
     this.blade.rotation.set(0.26, 0, -1.38)
     this.pilot.getObjectByName('hand_r')!.add(this.blade)
@@ -423,6 +435,20 @@ export class Runner {
     scene.add(this.shadow, this.body)
     this.setWeapon(permanentWeapon)
     this.outfit = new Outfit(this.pilot, appearance, { gunbot: this.droneModel, katanas: [this.blade, this.sheath] })
+    this.hangSheath()
+    this.rig = new RigView(this.outfit.rigMount, scene, color => this.outfit.wearRig(color))
+  }
+
+  /** The idle katana floats off the right hip, hilt forward and up, blade sweeping back past the seat. */
+  private hangSheath() {
+    const { anatomy } = this.outfit
+    const right = Math.sign(anatomy.bindPosition('thigh_r').x) || -1
+    const height = anatomy.bindPosition('pelvis').y + 0.03
+    const girth = anatomy.girth(height, 0.03, 16)
+    const side = girth.radius[right < 0 ? 12 : 4]
+    const hip = new Vector3(girth.center.x + right * (side + 0.07), height, girth.center.z + 0.02)
+    anatomy.frame('pelvis', hip).add(this.sheath)
+    this.sheath.quaternion.setFromUnitVectors(up, new Vector3(right * 0.12, -0.55, -1).normalize())
   }
 
   /**
@@ -480,6 +506,7 @@ export class Runner {
     this.dashDirection.copy(direction)
     this.dashFor = 0.12
     this.dashStrength = 1.15
+    this.rig.dash()
   }
 
   holdContact(duration: number, pose: ContactPose, position?: Vec3) {
@@ -502,6 +529,7 @@ export class Runner {
     this.ragdoll?.dispose()
     this.ragdoll = undefined
     this.footPlant.restore()
+    this.wallReach.reset()
     this.outfit.unpose()
     if (this.posed) {
       this.head.quaternion.copy(this.headPose)
@@ -510,6 +538,9 @@ export class Runner {
     this.mixer.stopAllAction()
     this.motion = this.gesture = undefined
     this.grounded = undefined
+    this.motionSampled = false
+    this.feltAcceleration.set(0, 0, 0)
+    this.kicked = false
     this.gestureFor = this.blendFor = this.trailFor = this.recoil = this.yawOffset = this.hipYaw = this.slideIntro = 0
     this.contactHold.clear()
     this.contactAnchor.clear()
@@ -586,6 +617,7 @@ export class Runner {
     this.drone.visible = this.shadow.visible = this.blade.visible = this.sheath.visible = false
     this.bladeCharge.root.visible = false
     this.nozzles.forEach(nozzle => { nozzle.visible = false })
+    this.rig.idle()
     this.trail.idle()
     this.boostTrail?.clear()
   }
@@ -596,7 +628,7 @@ export class Runner {
   }
 
   private animate(position: Vec3, pose: Pose, yaw: number, direction: Vec3, elapsed: number, alive: boolean,
-    away: DroneAway | undefined, windup?: { age: number; heavy: boolean; duration?: number }, ground?: Vec3, aiming = false,
+    away: DroneAway | undefined, windup?: { age: number; heavy: boolean; duration?: number; fuelCharge?: number }, ground?: Vec3, aiming = false,
     groundAt?: (position: Vec3) => Vec3 | undefined, titan?: PilotViewState['titan']) {
     this.body.invalidatePose()
     this.damageFlashFor = Math.max(0, this.damageFlashFor - elapsed)
@@ -652,6 +684,20 @@ export class Runner {
     this.dashFor = Math.max(0, this.dashFor - elapsed)
     const thrust = dashing ? this.dashDirection : boost
     const speed = Math.hypot(velocity.x, velocity.z)
+    // Read changing velocity rather than camera direction: lean into turns and brace against braking.
+    if (this.motionSampled && elapsed > 0 && !contact.held) {
+      const response = 1 - Math.exp(-12 * elapsed)
+      this.feltAcceleration.lerp(this.motionDelta.set(
+        MathUtils.clamp((velocity.x - this.previousVelocity.x) / elapsed, -70, 70),
+        MathUtils.clamp((velocity.y - this.previousVelocity.y) / elapsed, -70, 70),
+        MathUtils.clamp((velocity.z - this.previousVelocity.z) / elapsed, -70, 70)), response)
+    }
+    this.previousVelocity.copy(velocity)
+    this.motionSampled = true
+    const forceForward = -this.feltAcceleration.x * Math.sin(yaw) - this.feltAcceleration.z * Math.cos(yaw)
+    const forceSide = this.feltAcceleration.x * Math.cos(yaw) - this.feltAcceleration.z * Math.sin(yaw)
+    const jetLoad = MathUtils.clamp(Math.hypot(this.feltAcceleration.x,
+      this.feltAcceleration.y + (giant ? 48 : pilotMovement.gravity), this.feltAcceleration.z) / pilotMovement.rocket.acceleration, 0.3, 1.4)
     this.facing.set(-Math.sin(yaw), 0, -Math.cos(yaw))
     this.localVelocity.copy(velocity).applyAxisAngle(up, -yaw)
     if (!this.posed || !contact.held || contact.sample && contact.sample !== 'current') {
@@ -673,7 +719,7 @@ export class Runner {
       if (committed && !this.committed) this.commitFlash = 0.2
       this.committed = committed
       this.commitFlash = Math.max(0, this.commitFlash - elapsed)
-      if (landed && this.verticalSpeed < -2.8) this.compression = Math.min(0.22, -this.verticalSpeed * 0.0075)
+      if (landed && this.verticalSpeed < -2.8) this.compression = Math.min(0.28, -this.verticalSpeed * 0.012)
       this.verticalSpeed = velocity.y
       this.compression = MathUtils.damp(this.compression, 0, 13, poseElapsed)
       this.impactRecoil = MathUtils.damp(this.impactRecoil, 0, 18, poseElapsed)
@@ -687,10 +733,6 @@ export class Runner {
       // A wall jump replays the jump start once. Clients without physics read the cue from the snapshot.
       const pushingOff = Boolean(wallKick) && !this.kicked
       this.kicked = Boolean(wallKick)
-      // Tilt away from a wall while airborne beside it, so the planted foot and hand carry the pose.
-      const wallNormal = !grounded && !plunging ? wall?.normal : undefined
-      if (wallNormal) this.wallLocal.set(-wallNormal.x, 0, -wallNormal.z).applyAxisAngle(up, -yaw)
-      const wallLean = wallNormal ? 1 : 0
       const carried = pose.carried || pose.thrown
       const motion: Motion = contactMotion ?? (plunging ? 'plunge' : carried ? 'tuck'
         : titan?.phase === 'pounce' ? velocity.y > 0 ? 'jump' : 'tuck'
@@ -702,22 +744,37 @@ export class Runner {
               : landed || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
               : pushingOff ? 'jump' : crouching || dashing || boosting && speed > 23 ? 'tuck' : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air')
       const sword = swordPose(motion)
+      const braceInAir = alive && !grounded && !carried && !dashing && (motion === 'air' || motion === 'jump')
+        && (!titan?.phase || titan.phase === 'recovery')
+      const braceWall = braceInAir && !wallKick ? wall : undefined
+      let wallLean = 0
+      if (braceWall) {
+        this.wallWorld.set(-braceWall.normal.x, 0, -braceWall.normal.z)
+        const radius = titan ? titanMovement.radius : pilotMovement.radius
+        this.wallDistance = radius + braceWall.gap
+        this.wallLocal.copy(this.wallWorld).applyAxisAngle(up, -yaw)
+        wallLean = (1 - MathUtils.smoothstep(braceWall.gap / this.rigScale, 0.12, 0.35))
+          * MathUtils.smoothstep(this.wallWorld.dot(this.facing), -0.55, -0.1)
+      }
       if (plunging && this.motion !== 'plunge') this.trailFor = 0.22
       const targetRate = MathUtils.clamp(speed / (4.9 * this.rigScale), 0.42, 1.65) * (reverse ? -1 : 1)
       this.strideRate = MathUtils.damp(this.strideRate, targetRate, 15, poseElapsed)
-      this.play(motion, Boolean(contactMotion))
+      this.play(motion, Boolean(contactMotion) || pushingOff && motion === 'jump' && this.motion === 'jump')
       this.grounded = grounded
       this.yawOffset = MathUtils.damp(this.yawOffset, motion === 'run' ? travelTurn : 0, 12, poseElapsed)
       this.hipYaw = MathUtils.damp(this.hipYaw, motion === 'run' ? -travelTurn * 0.55 : 0, 12, poseElapsed)
       this.body.rotation.y = yaw + this.yawOffset
       const localThrustZ = -thrust.x * Math.sin(yaw) - thrust.z * Math.cos(yaw)
-      const airPitch = !grounded ? MathUtils.clamp(-velocity.y * 0.014 - localThrustZ * 0.14, -0.24, 0.27) : 0
+      const airPitch = !grounded ? MathUtils.clamp(-velocity.y * 0.014 - localThrustZ * 0.14 - forceForward * 0.004, -0.24, 0.27) : 0
+      const airLean = MathUtils.lerp(airPitch + MathUtils.clamp(this.localVelocity.z * 0.006, -0.055, 0.055),
+        -this.wallLocal.z * 0.035, wallLean)
+      const strafeLean = MathUtils.clamp(-this.localVelocity.x * 0.008 - forceSide * 0.009, boosting ? -0.42 : -0.20,
+        boosting ? 0.42 : 0.20)
       this.lean.rotation.x = MathUtils.damp(this.lean.rotation.x, alive
-        ? titan?.phase === 'aim' ? -0.24 : titan?.phase === 'roar' ? 0.22 : plunging ? -0.31 : !grounded ? airPitch + MathUtils.clamp(this.localVelocity.z * 0.006, -0.055, 0.055) - this.wallLocal.z * 0.16 * wallLean
+        ? titan?.phase === 'aim' ? -0.24 : titan?.phase === 'roar' ? 0.22 : plunging ? -0.31 : !grounded ? airLean
           : MathUtils.clamp(this.localVelocity.z * 0.014, -0.13, 0.13) : 0, 9, poseElapsed)
       this.lean.rotation.z = MathUtils.damp(this.lean.rotation.z,
-        alive ? MathUtils.clamp(-this.localVelocity.x * (boosting ? 0.035 : 0.013), boosting ? -0.42 : -0.20,
-          boosting ? 0.42 : 0.20) + this.wallLocal.x * 0.2 * wallLean : 0, 10, poseElapsed)
+        alive ? MathUtils.lerp(strafeLean, this.wallLocal.x * 0.035, wallLean) : 0, 10, poseElapsed)
 
       // Procedural aim is applied after mixer sampling and removed before it samples again.
       const aimPitch = alive && !plunging && !sword ? Math.asin(direction.y) : 0
@@ -766,21 +823,17 @@ export class Runner {
         this.footPlant.apply(groundAt, position.y, 0.32 * this.rigScale, (this.compression + crouchOffset) * this.rigScale,
           1 - MathUtils.smoothstep(speed, 0.9, 2.5), this.rigScale)
       }
-      // Airborne beside a wall, the nearest hand goes to its face.
-      const clinging = alive && !grounded && !plunging && !sword && !wallKick && wall
-      if (clinging) {
-        // Keep the last wall while the reach fades out so the hand leaves along the wall instead of dropping to the feet.
-        this.wallWorld.set(-wall.normal.x, 0, -wall.normal.z)
-        this.wallDistance = (pilotMovement.radius + wall.gap) * this.rigScale
-      }
-      this.wallReach.apply(poseElapsed, Boolean(clinging), this.body.position, this.wallWorld, this.wallDistance, height, this.facing)
+      if (braceInAir) this.wallReach.apply(poseElapsed, Boolean(braceWall), this.body.position,
+        this.wallWorld, this.wallDistance, this.rigScale, this.facing)
+      else this.wallReach.reset()
       this.blade.visible = giant || Boolean(sword) || motion === 'plunge'
       if (heavyCharge || titan && (titan.roar > 0 || titan.roarWindup || titan.energy >= 100)) {
-        this.bladeCharge.update(this.time, heavyCharge ? Math.min(1.6, chargeProgress + (committed ? 0.25 : 0) + this.commitFlash * 4)
+        this.bladeCharge.update(this.time, heavyCharge ? Math.min(1.6, chargeProgress + (committed ? 0.25 : 0) + (preparing?.fuelCharge ?? 0) + this.commitFlash * 4)
           : titan?.roar ? 1 : 0.65, committed)
       }
       else this.bladeCharge.root.visible = false
       this.sheath.visible = !this.blade.visible
+      this.sheath.position.y = Math.sin(this.time * 2.4) * 0.012
     }
     if (!alive && !contact.held) {
       this.startRagdoll(velocity)
@@ -790,13 +843,14 @@ export class Runner {
     if (this.trailFor > 0) {
       if (!contact.held || contact.sample) this.trail.sample(this.blade, 0.93, this.trailFor)
     } else this.trail.idle()
+    this.rig.update(elapsed, { grounded, velocity, boosting, tether: alive ? pose.tether : undefined })
     for (const [index, nozzle] of this.nozzles.entries()) {
-      nozzle.visible = boosting || dashing
+      nozzle.visible = boosting || dashing && !this.rig.burstExhaust
       if (!nozzle.visible) continue
       this.feet[index].localToWorld(nozzle.position.set(0, 0.075, 0))
       this.exhaust.copy(thrust).normalize()
       nozzle.quaternion.setFromUnitVectors(up, this.exhaust)
-      const length = dashing ? this.dashStrength * (0.34 + this.dashFor * 4) : 0.45 + 0.14 * Math.sin(this.time * 70 + index * 2.5)
+      const length = dashing ? this.dashStrength * (0.34 + this.dashFor * 4) : 0.22 + jetLoad * 0.35 + 0.08 * Math.sin(this.time * 70 + index * 2.5)
       const width = dashing ? 0.052 * this.dashStrength : 0.043
       nozzle.scale.set(width, length, width)
     }
@@ -823,8 +877,10 @@ export class Runner {
     if (away) {
       // The simulated drone is out: follow its position and leave the gun behind.
       this.tool.visible = false
-      this.droneModel.visible = true
-      this.droneModel.scale.setScalar(0.37)
+      // These forms carry their own silhouettes. Show the gunbot again on the trip home.
+      const performing = away.phase === 'deployed' ? away.ability : undefined
+      this.droneModel.visible = performing !== 'wheel' && performing !== 'goose'
+      this.droneModel.scale.setScalar(performing === 'boombox' ? 0.45 : 0.37)
       this.barrel.set(away.position.x, away.position.y, away.position.z)
       if (!this.dronePlaced || this.drone.position.distanceToSquared(this.barrel) > 64) this.drone.position.copy(this.barrel)
       else this.drone.position.lerp(this.barrel, 1 - Math.exp(-elapsed * 30))
@@ -924,9 +980,26 @@ export class Runner {
     else if (motion === 'jump' || motion === 'land') action.setEffectiveTimeScale(duration / 0.22)
   }
 
+  /** Shows the rig on the pilot's back, or none. */
+  setRig(rig: Rig | undefined) { this.rig.set(rig) }
+  prepareRigPickup(rig: Rig) { this.rig.preparePickup(rig) }
+  get currentRig() { return this.rig.current }
+  rigMountPosition(target: Vector3) { return this.rig.mountPosition(target) }
+
+  /** Shows the patches carried as tiles on the harness: one per patch, red for a down-patch. A big pile glows. */
+  setPatches(patches: PatchCounts | undefined) {
+    const colors: number[] = []
+    for (const id of patchIds) {
+      const count = patches?.[id] ?? 0
+      for (let index = 0; index < Math.abs(count); index++) colors.push(count < 0 ? downPatchColor : pilotPatches[id].color)
+    }
+    this.outfit.wearPatches(colors, Boolean(patches) && spillable(patches!) >= patchGlowAt)
+  }
+
   visible(value: boolean) {
     this.body.visible = value
     if (value) return
+    this.rig.idle()
     this.drone.visible = this.shadow.visible = false
     this.nozzles.forEach(nozzle => { nozzle.visible = false })
     this.trail.idle()
@@ -936,6 +1009,7 @@ export class Runner {
   dispose() {
     this.ragdoll?.dispose()
     this.ragdoll = undefined
+    this.rig.dispose()
     this.outfit.dispose()
     this.mixer.uncacheRoot(this.pilot)
     this.droneMixer.uncacheRoot(this.droneModel)

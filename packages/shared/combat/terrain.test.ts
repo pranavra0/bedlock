@@ -52,7 +52,7 @@ it('pulls a jumping pilot over a heightfield crest with a Skyhook field without 
   const pilot = spawnPilot(world, vec(0, ridge(0, 3) + 0.3, 3))
   for (let tick = 0; tick < 20; tick++) stepPilot(pilot, idle)
   expect(pilot.movement.grounded).toBe(true)
-  const { strength, radius } = pilotAbilities.gravity
+  const { strength, radius } = { strength: 64, radius: 10 }
   // The hovering gunbot holds the field past the crest. Fields need a clear line to the body.
   spawnForceField(world, 'hook', vec(0, 4.2, -2.5), world.tick + ticks(3), { strength, radius })
   stepPilot(pilot, { ...idle, movement: { ...idle.movement, jump: true } })

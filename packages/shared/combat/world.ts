@@ -23,6 +23,7 @@ import { compareEntities, Entities } from '../ecs/world'
 import { contactGeometry, dashControl, defense, destroyOwned, health, hurtbox, life, loadout, look, motionController, operatorMotor, swordControl, weaponControl } from './components'
 import { clearEffects } from './effects'
 import { advanceDrones, installDrone, removeDrone } from './drone'
+import { collectRams, resolveRams } from './wheel'
 import { accumulateFields, addBody, advanceFreeBodies, expireSpatial, resolveSpatialImpulses } from './spatial'
 import { advanceHover, advanceStrikes, openPendingHoles, resolveBarrage } from './orbital'
 import type { TerrainHole } from '../physics/holes'
@@ -31,7 +32,6 @@ export interface CombatPolicy {
   allowsDamage(source: string, target: string): boolean
   allowsInfluence?(source: string, target: string): boolean
   respawn(id: string): { spawn: Vec3; yaw: number } | undefined
-  refillEquipment?(id: string): void
   respawnTime(id: string): number
   /** Seconds of protection after a respawn. */
   spawnProtection?(id: string): number
@@ -39,6 +39,10 @@ export interface CombatPolicy {
   /** Ticks between what the shooter saw and the present, for advancing new bolts. */
   latency?(source: string): number
   damaged(damage: Damage, amount: number): void
+  /** A blade launch (`launch`) or spike landed on a surviving pilot, along `direction`. Called after its damage. */
+  knocked?(source: string, target: string, kind: 'launch' | 'spike', direction: Vec3): void
+  /** A parry caught `attacker`'s swing. */
+  parried?(defender: string, attacker: string): void
   /** A pilot dropped a weapon. The match places it as loot. */
   dropWeapon?(owner: string, slot: import('./pilot').WeaponSlot): void
   killed(target: CombatTarget, damage: Damage): void
@@ -183,6 +187,7 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
   })
   const pounces = starts && ready.some(({ pilot }) => world.entities.get(pilot.id, aimedPounce)) ? ready.map(({ pilot }) => collectPounce(pilot, starts.get(pilot.id) ?? pilot.movement.position, starts)) : undefined
   const throws = collectThrown(world)
+  const rams = collectRams(world, ready.map(({ pilot }) => pilot), starts)
   for (const contact of melee) {
     if (!contact) continue
     if ('profile' in contact) resolveSweepingStrike(contact)
@@ -190,10 +195,11 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
   }
   for (const contact of pounces ?? []) if (contact) resolvePounce(contact)
   resolveThrown(world, throws)
+  resolveRams(world, rams)
   for (const { pilot } of ready) resolveActionImpacts(pilot)
   for (const { pilot, input } of ready) resolvePilot(pilot, input.combat)
   for (const { pilot, input } of ready) resolveBarrage(pilot, input.combat)
-  advanceDrones(world)
+  advanceDrones(world, ready)
   advanceStrikes(world)
 
   // Spawns from actions above participate in flight this tick. Fields start at the next sample.

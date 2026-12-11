@@ -7,7 +7,18 @@ import { body, contactSphere, force, lifetime, motion, motionController, ownersh
 import { clamp } from './rules'
 import type { CombatWorld } from './world'
 
-export interface RadialForce { radius: number; strength: number; cue?: Ability }
+export interface RadialForce {
+  radius: number
+  strength: number
+  cue?: Ability
+  /**
+   * A travelling funnel instead of a pull: bodies within `radius` of its axis, from `below` to `above`, are steered
+   * toward its `velocity` plus a `swirl` around the axis and a `lift`, pulled in to `ring`. `grip` is the share of the
+   * difference closed per second (divided by mass). It spares the bodies of its own source.
+   */
+  vortex?: Vortex
+}
+export interface Vortex { below: number; above: number; swirl: number; lift: number; ring: number; grip: number; velocity: Vec3 }
 export interface RedirectSurface {
   normal: Vec3
   direction: Vec3
@@ -15,13 +26,19 @@ export interface RedirectSurface {
   speed: number
   reuse: number
   rechargeAirJump?: boolean
-  cue: Ability
+  cue?: Ability
 }
 
 export const radialForce = component<RadialForce>('radial force')
 export const redirectSurface = component<RedirectSurface>('redirect surface')
 export const surfaceContacts = component<Map<Entity, number>>('surface contact cooldown')
 export const swordResponse = component<{ lastHitAt?: number }>('sword response')
+/**
+ * A loose object the blade bats rather than pushes: a light sends it toward the batter's crosshair at `light`
+ * (plus `lift` upward), a heavy along the swing at `heavy`. The owner of the object applies the new velocity.
+ */
+export interface BladeBat { light: number; heavy: number; lift: number; batted(striker: Entity, velocity: Vec3): void }
+export const bladeBat = component<BladeBat>('blade bat')
 export const replica = component<true>('snapshot replica')
 export const effectSlot = component<{ key: string }>('effect slot')
 const pendingImpulse = component<SubmittedImpulse[]>('pending spatial impulse')
@@ -64,10 +81,16 @@ export function clearSpatial(world: CombatWorld, source: Entity) {
 export function accumulateFields(world: CombatWorld) {
   const fields = world.entities.query(radialForce, transform, lifetime, ownership)
   if (!fields.length) return
-  for (const [, response, pose, accumulated] of world.entities.query(body, transform, force)) {
+  for (const [id, response, pose, accumulated] of world.entities.query(body, transform, force)) {
     const center = response.center?.() ?? pose.position
     let delta = vec()
     for (const [, field, source, life, owner] of fields) {
+      if (field.vortex) {
+        if (life.until <= world.tick || id === owner.origin || world.entities.get(id, ownership)?.origin === owner.origin
+          || response.available?.(owner.credit ?? '') === false) continue
+        delta = plus(delta, vortexPull(field, field.vortex, source.position, center, world.entities.get(id, motion)?.velocity ?? vec()))
+        continue
+      }
       const offset = minus(source.position, center)
       const distance = length(offset)
       if (life.until <= world.tick || distance >= field.radius || response.available?.(owner.credit ?? '') === false
@@ -76,6 +99,20 @@ export function accumulateFields(world: CombatWorld) {
     }
     accumulated.delta = scale(delta, 1 / (response.mass ?? 1))
   }
+}
+
+/** The velocity change a funnel asks of a body at `center` this tick (before mass). */
+function vortexPull(field: RadialForce, vortex: Vortex, axis: Vec3, center: Vec3, velocity: Vec3) {
+  const offset = minus(center, axis)
+  const across = vec(offset.x, 0, offset.z)
+  const r = length(across)
+  if (offset.y < -vortex.below || offset.y > vortex.above || r >= field.radius) return vec()
+  const outward = r > cut ? scale(across, 1 / r) : vec(1, 0, 0)
+  const tangent = vec(-outward.z, 0, outward.x)
+  // Climb to near the top of the funnel and hold there; spin around the axis at the ring.
+  const climb = clamp((vortex.above * 0.6 - offset.y) / 1.5, -1, 1) * vortex.lift
+  const target = plus(plus(vortex.velocity, scale(tangent, vortex.swirl)), plus(scale(outward, (vortex.ring - r) * 3), vec(0, climb)))
+  return scale(minus(target, velocity), Math.min(1, vortex.grip * TICK))
 }
 
 export function takeForce(world: CombatWorld, id: Entity, limit = Infinity) {
