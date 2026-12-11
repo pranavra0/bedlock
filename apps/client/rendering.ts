@@ -962,6 +962,9 @@ export class Runner {
 
   /** Shows the rig on the pilot's back, or none. */
   setRig(rig: Rig | undefined) { this.rig.set(rig) }
+  prepareRigPickup(rig: Rig) { this.rig.preparePickup(rig) }
+  get currentRig() { return this.rig.current }
+  rigMountPosition(target: Vector3) { return this.rig.mountPosition(target) }
 
   /** Shows the patches carried as tiles on the harness: one per patch, red for a down-patch. A big pile glows. */
   setPatches(patches: PatchCounts | undefined) {

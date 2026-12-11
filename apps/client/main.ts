@@ -136,6 +136,10 @@ async function start() {
   function touchRangeRigs() {
     const rig = touchRigStands(range, rigStands)
     if (!rig) return
+    const stand = rigStands.find(item => item.rig === rig)
+    const target = new Vector3()
+    field.collectRig(rig, stand?.position ?? range.movement.position, undefined, () => ownView.rigMountPosition(target))
+    ownView.prepareRigPickup(rig)
     syncPracticeLoadout()
     hud.showNotice(pilotRigs[rig].name + ' rig · ' + pilotRigs[rig].description, performance.now())
     audio.progression({ type: 'pickup', kind: 'rig', rig, position: range.movement.position }, arena.movement.position, input.facing())
@@ -748,6 +752,11 @@ async function start() {
           point: landed ? event.position : plus(event.position, vec(0, 0.56)) }, `${snapshot.tick}/supply`)
       }
       const listener = spectating?.position ?? arena.movement.position
+      if (event.type === 'pickup' && event.kind === 'rig') {
+        const target = new Vector3()
+        field.collectRig(event.rig, event.position, ownView.currentRig, () => ownView.rigMountPosition(target))
+        ownView.prepareRigPickup(event.rig)
+      }
       if (event.type === 'prismArrival') {
         orbital.arrive(event.position)
         audio.prismArrival(event.position, listener, input.facing())

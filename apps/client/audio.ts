@@ -785,7 +785,12 @@ export class GameAudio {
       case 'fieldEvent': this.play('supply', event.position, listener, facing, event.warning ? 0.32 : 0.52, 0.85,
         { range: 500, falloff: 0.005 }); break
       case 'supplyArrival': this.play('supply', event.position, listener, facing, 0.42, 1, { range: 300, falloff: 0.02 }); break
-      case 'pickup': this.pickup(event.kind, event.kind === 'patch' && event.down); break
+      case 'pickup':
+        if (event.kind === 'rig') {
+          this.playTones([['square', 190, 88, 0.105], ['triangle', 390, 980, 0.15, 0.035],
+            ['sine', 760, 1240, 0.11, 0.105]], event.position, listener, facing, 0.48, 110, 0.006, 4800)
+        } else this.pickup(event.kind, event.kind === 'patch' && event.down)
+        break
       case 'steal': this.pickup('patch'); break
       case 'bounty': this.play('bounty', event.position, listener, facing, 0.4, 1, { range: 260, falloff: 0.02 }); break
     }

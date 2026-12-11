@@ -14,6 +14,7 @@ import { Runner } from './rendering'
 import type { RagdollWorld } from './character/ragdoll-world'
 import type { WallSurfaceAt } from './character/wall-reach'
 import type { Appearance } from '../../packages/content/cosmetics/appearance'
+import type { Rig } from '../../packages/content/rigs/pilot'
 
 interface LocalPose {
   yaw: number
@@ -48,6 +49,10 @@ export class PilotView {
   }
 
   get ragdollPosition() { return this.runner.ragdollPosition }
+  get currentRig() { return this.runner.currentRig }
+
+  prepareRigPickup(rig: Rig) { this.runner.prepareRigPickup(rig) }
+  rigMountPosition(target: Vector3) { return this.runner.rigMountPosition(target) }
 
   shotOrigin(target: Vector3) { return this.runner.shotOrigin(target) }
 

@@ -1,6 +1,6 @@
 import {
-  AdditiveBlending, BufferAttribute, CircleGeometry, Color, ConeGeometry, CylinderGeometry, DoubleSide, MathUtils, Mesh, MeshBasicMaterial,
-  Vector3, type BufferGeometry, type Material, type Object3D,
+  AdditiveBlending, Box3, BufferAttribute, CircleGeometry, Color, ConeGeometry, CylinderGeometry, DataTexture, DoubleSide, Group,
+  MathUtils, Mesh, MeshBasicMaterial, RingGeometry, Vector3, type BufferGeometry, type Material, type Object3D,
 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { pilotRigs, type Rig } from '../../packages/content/rigs/pilot'
@@ -54,6 +54,315 @@ function template(rig: Rig) {
   }
   templates.set(rig, root)
   return root
+}
+
+const pickupShadowPixels = new Uint8Array(32 * 32 * 4)
+for (let index = 0; index < 32 * 32; index++) {
+  const radius = Math.hypot((index % 32 - 15.5) / 15.5, (Math.floor(index / 32) - 15.5) / 15.5)
+  pickupShadowPixels.set([255, 255, 255, Math.round(255 * (1 - MathUtils.smoothstep(radius, 0.2, 1)))], index * 4)
+}
+const pickupShadowMap = new DataTexture(pickupShadowPixels, 32, 32)
+pickupShadowMap.needsUpdate = true
+const pickupShadowShape = new CircleGeometry(0.86, 32).rotateX(-Math.PI / 2)
+const pickupRingShape = new RingGeometry(0.78, 0.805, 48).rotateX(-Math.PI / 2)
+const pickupRingMaterials = new Map<Rig, MeshBasicMaterial>()
+const pickupSparkShape = new ConeGeometry(0.055, 0.18, 4)
+const pickupBurstShape = new RingGeometry(0.1, 0.16, 24).rotateX(-Math.PI / 2)
+const pickupScale = 1.72
+
+function pickupRingMaterial(rig: Rig) {
+  let material = pickupRingMaterials.get(rig)
+  if (!material) pickupRingMaterials.set(rig, material = new MeshBasicMaterial({ color: pilotRigs[rig].color, transparent: true,
+    opacity: 0.76, depthWrite: false }))
+  return material
+}
+
+function kiteTailRibbons(model: Object3D, nodes: Map<string, Object3D>) {
+  const anchor = nodes.get('kite_tail')
+  if (!anchor) return []
+  return [0xff7a6b, 0xffd23f].map((color, index) => {
+    const side = index ? -1 : 1
+    const rest = Array.from({ length: 8 }, (_, step) => new Vector3(side * (0.02 + step * 0.012), -step * 0.075, step * -0.02))
+    const chain = new SpringChain(anchor, { rest, stiffness: [0.16, 0.02], damping: 0.9, weight: 0.4 })
+    const mesh = new ChainRibbon(chain, rest.map((_, step) => 0.05 - step * 0.004), new Vector3(1, 0, 0), anchor,
+      cel(color, 'suit', { side: DoubleSide }))
+    model.add(mesh)
+    chain.reset()
+    return { chain, mesh }
+  })
+}
+
+/** A world rig uses the same GLB, moving nodes, cel paint and inked template as the worn rig. */
+export class RigPickupView {
+  readonly root = new Group()
+  readonly display = new Group()
+  private readonly model: Object3D
+  private readonly nodes = new Map<string, Object3D>()
+  private readonly shadow: Mesh<CircleGeometry, MeshBasicMaterial>
+  private readonly blurs: Mesh<CircleGeometry, MeshBasicMaterial>[] = []
+  private readonly chains: { chain: SpringChain; mesh: ChainRibbon }[] = []
+  private readonly burst: Group
+  private readonly burstMaterial: MeshBasicMaterial
+  private flame?: Mesh<BufferGeometry, MeshBasicMaterial>
+  private time = 0
+  private motion: 'idle' | 'collect' | 'drop' = 'idle'
+  private motionAge = 0
+  private readonly start = new Vector3()
+  private readonly finish = new Vector3()
+  private readonly control = new Vector3()
+  private readonly destination = new Vector3()
+  private readonly rest = new Vector3()
+  private target?: () => Vector3
+  private readonly seed: number
+  private label?: Object3D
+  private frameElapsed = 0
+  private drumSpeed = 0
+
+  constructor(readonly rig: Rig, seed = 0) {
+    this.seed = seed
+    this.root.name = `rig-pickup:${rig}`
+    this.shadow = new Mesh(pickupShadowShape, new MeshBasicMaterial({ color: 0x172131, map: pickupShadowMap,
+      transparent: true, opacity: 0.3, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }))
+    this.shadow.position.y = 0.025
+    this.shadow.scale.set(1, 1, 0.78)
+    const ring = new Mesh(pickupRingShape, pickupRingMaterial(rig))
+    ring.position.y = 0.035
+    ring.renderOrder = 1
+    this.root.add(this.shadow, ring, this.display)
+
+    this.model = template(rig).clone(true)
+    this.model.scale.setScalar(pickupScale)
+    this.model.traverse(node => { if (node.name) this.nodes.set(node.name, node) })
+    const bounds = new Box3().setFromObject(this.model)
+    this.model.position.y -= bounds.min.y
+    this.model.position.y += 0.06
+    this.display.add(this.model)
+
+    if (rig === 'kite') this.chains = kiteTailRibbons(this.model, this.nodes)
+    if (rig === 'anchor') {
+      for (const tag of ['l', 'r']) {
+        const blur = new Mesh(blurShape, new MeshBasicMaterial({ color: 0xa8ffe0, transparent: true, opacity: 0,
+          depthWrite: false, side: DoubleSide }))
+        blur.visible = false
+        this.nodes.get(`anchor_wing_${tag}`)?.add(blur)
+        this.blurs.push(blur)
+      }
+    }
+    if (rig === 'comet') {
+      this.rest.copy(this.nodes.get('comet_body')!.position)
+      const material = flameMaterial.clone()
+      this.flame = new Mesh(flameShape, material)
+      this.flame.visible = false
+      this.nodes.get('comet_flame_mount')!.add(this.flame)
+    }
+    this.burstMaterial = new MeshBasicMaterial({ color: pilotRigs[rig].color, transparent: true, opacity: 0,
+      depthWrite: false, toneMapped: false })
+    this.burst = new Group()
+    this.burst.visible = false
+    for (let index = 0; index < 6; index++) {
+      const spark = new Mesh(pickupSparkShape, this.burstMaterial)
+      spark.position.set(Math.cos(index * Math.PI / 3) * 0.28, 0.18, Math.sin(index * Math.PI / 3) * 0.28)
+      spark.rotation.z = index * Math.PI / 3
+      this.burst.add(spark)
+    }
+    const ringBurst = new Mesh(pickupBurstShape, this.burstMaterial)
+    ringBurst.position.y = 0.2
+    this.burst.add(ringBurst)
+    this.root.add(this.burst)
+  }
+
+  setLabel(label: Object3D) {
+    this.label = label
+    label.position.set(0, 1.65, 0)
+    this.root.add(label)
+  }
+
+  labelVisible(visible: boolean) {
+    if (this.label) this.label.visible = visible
+  }
+
+  collect(target: () => Vector3) {
+    this.motion = 'collect'
+    this.motionAge = 0
+    this.start.copy(this.root.position)
+    this.target = target
+    this.shadow.visible = false
+    this.display.rotation.set(0, 0, 0)
+    this.burst.visible = true
+  }
+
+  popOff(from: Vector3, to: Vector3) {
+    this.motion = 'drop'
+    this.motionAge = 0
+    this.start.copy(from)
+    this.finish.copy(to)
+    this.control.copy(from).lerp(to, 0.5).add(new Vector3(0, 0.8, 0.2))
+    this.root.position.copy(from)
+    this.display.scale.setScalar(0.72)
+    this.shadow.visible = false
+  }
+
+  /** Returns false when a short collect or pop-off animation has finished. */
+  update(elapsed: number) {
+    this.frameElapsed = elapsed
+    this.time += elapsed
+    if (this.motion === 'idle') this.idle(elapsed)
+    else if (this.motion === 'collect') this.collecting()
+    else this.dropping(elapsed)
+    for (const { chain, mesh } of this.chains) {
+      chain.update(elapsed)
+      mesh.refresh()
+    }
+    return this.motion === 'idle' || this.motionAge < (this.motion === 'collect' ? 0.38 : 0.42)
+  }
+
+  private idle(elapsed: number) {
+    this.display.position.y = 0.15 + Math.sin(this.time * 2.4 + this.seed) * 0.045
+    this.display.rotation.y = Math.sin(this.time * 0.72 + this.seed * 0.17) * 0.18
+    this.shadow.material.opacity = 0.28 - Math.sin(this.time * 2.4 + this.seed) * 0.035
+    switch (this.rig) {
+      case 'kite': {
+        for (let rib = 0; rib < 5; rib++) {
+          const angle = (158 + rib * 3) * deg + Math.sin(this.time * 7.5 + rib * 0.8) * 0.045
+          this.nodes.get(`kite_rib_l${rib}`)!.rotation.z = -MathUtils.lerp(angle, (44 + rib * 26) * deg, 0.82)
+          this.nodes.get(`kite_rib_r${rib}`)!.rotation.z = MathUtils.lerp(angle, (44 + rib * 26) * deg, 0.82)
+        }
+        break
+      }
+      case 'anchor': {
+        const flap = Math.sin(this.time * 46 + this.seed) * 0.78
+        for (const [index, tag] of (['l', 'r'] as const).entries()) {
+          const side = index === 0 ? 1 : -1
+          this.nodes.get(`anchor_wing_${tag}`)!.rotation.z = side * 0.95
+          this.nodes.get(`anchor_flap_${tag}`)!.rotation.x = flap
+          this.blurs[index].visible = true
+          this.blurs[index].material.opacity = 0.2 + Math.abs(flap) * 0.16
+        }
+        this.nodes.get('anchor_tail')!.rotation.x = Math.sin(this.time * 3.1 + this.seed) * 0.1
+        this.nodes.get('anchor_head')!.rotation.z = Math.sin(this.time * 1.7 + this.seed) * 0.1
+        break
+      }
+      case 'tether': {
+        const pulse = Math.max(0, Math.sin(this.time * 0.72 + this.seed))
+        const spin = pulse > 0.94 ? -19 : 0
+        this.drumSpeed = MathUtils.damp(this.drumSpeed, spin, 4, elapsed)
+        const drum = this.nodes.get('tether_drum')!
+        drum.rotation.x += this.drumSpeed * elapsed
+        const hook = this.nodes.get('tether_hook')!
+        hook.rotation.x = Math.sin(this.time * 1.4 + this.seed) * 0.16
+        hook.rotation.z = Math.sin(this.time * 1.1 + this.seed) * 0.1
+        break
+      }
+      case 'comet': {
+        const pulse = 0.9 + Math.sin(this.time * 5.5 + this.seed) * 0.14
+        this.nodes.get('comet_glow')!.scale.set(pulse, 0.8 + pulse * 0.4, pulse)
+        const body = this.nodes.get('comet_body')!
+        const shake = 0.008 + Math.max(0, Math.sin(this.time * 1.8 + this.seed)) * 0.012
+        body.position.copy(this.rest).add(scratch.set(Math.sin(this.time * 69) * shake, Math.cos(this.time * 53) * shake, 0))
+        const exhaust = (this.time + this.seed * 0.2) % 2.7
+        this.flame!.visible = exhaust < 0.12
+        if (this.flame!.visible) {
+          const flicker = 0.75 + Math.sin(this.time * 70) * 0.2
+          this.flame!.scale.set(0.045, 0.22 * flicker, 0.045)
+        }
+        break
+      }
+      case 'keel':
+        this.nodes.get('keel_fin')!.rotation.z = Math.sin(this.time * 2.2 + this.seed) * 0.16
+        for (const tag of ['l', 'r']) this.nodes.get(`keel_wheel_${tag}`)!.rotation.x += 1.25 * elapsed
+        break
+    }
+  }
+
+  private collecting() {
+    this.motionAge += this.frameElapsed
+    const t = this.motionAge
+    const progress = MathUtils.clamp((t - 0.075) / 0.265, 0, 1)
+    const eased = MathUtils.smoothstep(progress, 0, 1)
+    this.destination.copy(this.target!())
+    this.destination.y -= 0.12
+    this.root.position.lerpVectors(this.start, this.destination, eased)
+    this.root.position.y += Math.sin(eased * Math.PI) * 0.72
+    this.display.position.y = 0.13 + (1 - eased) * 0.06
+    this.display.rotation.set(eased * 0.3, eased * Math.PI * 1.15, -eased * 0.18)
+    const collapse = MathUtils.smoothstep(t, 0.01, 0.12)
+    this.display.scale.setScalar(1 - collapse * 0.6)
+    this.animateFold(collapse)
+    const burst = MathUtils.smoothstep(t, 0.27, 0.38)
+    this.burst.position.copy(this.destination).sub(this.root.position)
+    this.burst.scale.setScalar(0.25 + burst * 2.6)
+    this.burstMaterial.opacity = (1 - burst) * 0.82
+    this.burst.visible = t > 0.27 && t < 0.4
+  }
+
+  private dropping(elapsed: number) {
+    this.motionAge += elapsed
+    const t = MathUtils.clamp(this.motionAge / 0.42, 0, 1)
+    const u = 1 - t
+    this.root.position.set(u * u * this.start.x + 2 * u * t * this.control.x + t * t * this.finish.x,
+      u * u * this.start.y + 2 * u * t * this.control.y + t * t * this.finish.y,
+      u * u * this.start.z + 2 * u * t * this.control.z + t * t * this.finish.z)
+    this.display.scale.setScalar(MathUtils.lerp(0.72, 1, MathUtils.smoothstep(t, 0, 0.75)))
+    this.display.rotation.z = Math.sin(Math.PI * t) * 0.34
+    this.display.position.y = MathUtils.lerp(0.12, 0.15, MathUtils.smoothstep(t, 0.4, 1))
+    this.animateFold(1 - MathUtils.smoothstep(t, 0.1, 0.82))
+    this.shadow.visible = t > 0.86
+  }
+
+  private animateFold(fold: number) {
+    switch (this.rig) {
+      case 'kite':
+        for (let rib = 0; rib < 5; rib++) {
+          const open = (44 + rib * 26) * deg
+          const closed = (158 + rib * 3) * deg
+          const angle = MathUtils.lerp(open, closed, fold)
+          this.nodes.get(`kite_rib_l${rib}`)!.rotation.z = -angle
+          this.nodes.get(`kite_rib_r${rib}`)!.rotation.z = angle
+        }
+        break
+      case 'anchor':
+        for (const [index, tag] of (['l', 'r'] as const).entries()) {
+          const side = index === 0 ? 1 : -1
+          this.nodes.get(`anchor_wing_${tag}`)!.rotation.z = side * MathUtils.lerp(0.95, 0.08, fold)
+          this.nodes.get(`anchor_flap_${tag}`)!.rotation.x = Math.sin(this.time * 46) * 0.78 * (1 - fold)
+          this.blurs[index].visible = fold < 0.9
+          this.blurs[index].material.opacity = 0.35 * (1 - fold)
+        }
+        break
+      case 'tether':
+        this.nodes.get('tether_drum')!.rotation.x += (1 - fold) * this.frameElapsed * 8
+        this.nodes.get('tether_hook')!.rotation.z = MathUtils.lerp(Math.sin(this.time * 1.1) * 0.1, 0, fold)
+        this.nodes.get('tether_hook')!.rotation.x = MathUtils.lerp(Math.sin(this.time * 1.4) * 0.16, -0.35, fold)
+        break
+      case 'comet': {
+        const glow = this.nodes.get('comet_glow')!
+        const pulse = MathUtils.lerp(0.92 + Math.sin(this.time * 5.5) * 0.12, 0.25, fold)
+        glow.scale.set(pulse, 0.8 + pulse * 0.4, pulse)
+        const body = this.nodes.get('comet_body')!
+        const shake = MathUtils.lerp(0.015, 0, fold)
+        body.position.copy(this.rest).add(scratch.set(Math.sin(this.time * 69) * shake, Math.cos(this.time * 53) * shake, 0))
+        this.flame!.visible = false
+        break
+      }
+      case 'keel':
+        this.nodes.get('keel_fin')!.rotation.z = MathUtils.lerp(Math.sin(this.time * 2.2) * 0.16, 0, fold)
+        for (const tag of ['l', 'r']) this.nodes.get(`keel_wheel_${tag}`)!.rotation.x += (1 - fold) * this.frameElapsed * 1.25
+        break
+    }
+  }
+
+  dispose() {
+    for (const { mesh } of this.chains) {
+      mesh.geometry.dispose()
+      mesh.material.dispose()
+      mesh.removeFromParent()
+    }
+    for (const blur of this.blurs) blur.material.dispose()
+    this.flame?.material.dispose()
+    this.shadow.material.dispose()
+    this.burstMaterial.dispose()
+    this.root.removeFromParent()
+  }
 }
 
 export interface RigMotion {
@@ -115,10 +424,22 @@ export class RigView {
   private lean = 0
   private heading?: number
   private roll = 0
+  private equipAge = Infinity
+  private equipIntro = false
 
   constructor(private readonly mount: Object3D, private readonly world: Object3D, private readonly wear: (color: number | undefined) => void) {}
 
   get current() { return this.rig }
+
+  mountPosition(target: Vector3) {
+    this.mount.updateWorldMatrix(true, false)
+    return this.mount.getWorldPosition(target)
+  }
+
+  /** The snapshot equips immediately; this only prepares a short visual snap onto the harness. */
+  preparePickup(rig: Rig) { this.equipIntro = true; this.equipAge = 0; this.equipTarget = rig }
+
+  private equipTarget?: Rig
 
   /** Comet's burst comes out of the rocket instead of the boots. */
   get burstExhaust() { return this.rig === 'comet' }
@@ -133,6 +454,11 @@ export class RigView {
     this.model = model
     model.traverse(node => { if (node.name) this.nodes.set(node.name, node) })
     this.mount.add(model)
+    const intro = this.equipIntro && this.equipTarget === rig
+    this.equipIntro = false
+    this.equipTarget = undefined
+    this.equipAge = intro ? 0 : Infinity
+    if (intro) model.scale.setScalar(0.58)
     this.fan = this.hover = this.spread = this.lean = this.roll = 0
     this.heading = undefined
     this.sinceDash = Infinity
@@ -273,20 +599,17 @@ export class RigView {
       chain.update(elapsed)
       mesh.refresh()
     }
+    if (this.equipAge < 0.22) {
+      this.equipAge += elapsed
+      const t = MathUtils.clamp(this.equipAge / 0.22, 0, 1)
+      const snap = t < 0.7 ? MathUtils.lerp(0.58, 1.14, MathUtils.smoothstep(t, 0, 0.7))
+        : MathUtils.lerp(1.14, 1, MathUtils.smoothstep(t, 0.7, 1))
+      this.model!.scale.setScalar(snap)
+    } else if (this.model) this.model.scale.setScalar(1)
   }
 
   private kiteTails() {
-    const anchor = this.nodes.get('kite_tail')!
-    for (const [index, color] of [0xff7a6b, 0xffd23f].entries()) {
-      const side = index ? -1 : 1
-      const rest = Array.from({ length: 8 }, (_, step) => new Vector3(side * (0.02 + step * 0.012), -step * 0.075, step * -0.02))
-      const chain = new SpringChain(anchor, { rest, stiffness: [0.16, 0.02], damping: 0.9, weight: 0.4 })
-      const mesh = new ChainRibbon(chain, rest.map((_, step) => 0.05 - step * 0.004), new Vector3(1, 0, 0), anchor,
-        cel(color, 'suit', { side: DoubleSide }))
-      this.model!.add(mesh)
-      chain.reset()
-      this.chains.push({ chain, mesh })
-    }
+    this.chains = kiteTailRibbons(this.model!, this.nodes)
   }
 
   private drawLine(end: Vec3 | undefined) {
@@ -319,6 +642,7 @@ export class RigView {
     this.hook = this.rope = this.flame = undefined
     this.model?.removeFromParent()
     this.model = undefined
+    this.equipAge = Infinity
     this.nodes.clear()
     this.lineOut = false
   }
