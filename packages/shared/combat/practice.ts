@@ -20,7 +20,7 @@ import { applyDamage } from './damage'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { traceShot, castPlayer } from './hitboxes'
 import { destroyOwned, operatorMotor, practiceMotor, transform } from './components'
-import { barrage, cutHoles, grantPower, groundUnder, orbitalStrike, prize, spawnPrism } from './orbital'
+import { barrage, cutHoles, grantPower, groundUnder, orbitalStrike, prize, resetPowers, spawnPrism } from './orbital'
 import { type Patch, patchIds } from '../../content/patches/pilot'
 import { addPatches } from './patches'
 import { prismRules } from '../../content/match/prism'
@@ -98,6 +98,7 @@ export function resetRange(entity: Pilot, loadout = practiceLoadout(entity)) {
   for (const [id] of entity.world.entities.query(prize)) entity.world.entities.destroy(id)
   for (const [id] of entity.world.entities.query(orbitalStrike)) entity.world.entities.destroy(id)
   entity.world.entities.remove(entity.id, barrage)
+  resetPowers(entity.world)
   cutHoles(entity.world, [])
 }
 

@@ -57,7 +57,7 @@ function buildSnapshots(match: Match, ffa: FfaState, roster: ReturnType<typeof o
     const held = match.entities.get(id, barrage)
     const percent = match.entities.get(id, damagePercent)
     return { id, seat: pilot.seat, ...view, patches: { ...pilot.patches }, armor: pilot.armor.value,
-      ...(held && { barrage: held.charges }),
+      ...(held && { barrage: held.charges, power: held.power }),
       ...(percent && { percent: Math.round(percent.value) }),
       ...(pilot.life.spawnProtectedUntil > match.tick && { spawnProtectedUntil: pilot.life.spawnProtectedUntil }) }
   })

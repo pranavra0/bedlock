@@ -1,7 +1,10 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
-import { createMatch, disposeMatch, getOperator, joinMatch, stepMatch, type Match } from '../../packages/shared/match/world'
+import { createMatch, disposeMatch, getOperator, pickups, joinMatch, stepMatch, type Match } from '../../packages/shared/match/world'
 import { beginRound } from '../../packages/shared/match/round'
+import { spawnPickup } from '../../packages/shared/match/loot'
+import { radialForce } from '../../packages/shared/combat/spatial'
+import { lifetime } from '../../packages/shared/combat/components'
 import { prismState } from '../../packages/shared/match/prism'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
 import { queueInput } from '../../packages/shared/match/commands'
@@ -77,6 +80,7 @@ it('keeps a Prism hovering off the practice start and arms the pilot who breaks 
     stepCombat(world, [])
     expect(keepPracticePrism(world, pilot.spawn.position)).toBeTruthy()
     expect(prismState(world)!.id).not.toBe(prism.id)
+    expect(prismState(world)!.power).toBe('blackHole')
     resetRange(pilot)
     expect(world.entities.get(pilot.id, barrage)).toBeUndefined()
     expect(prismState(world)).toBeUndefined()
@@ -87,7 +91,7 @@ it('burns a shaft through the island where a strike lands and kills the pilot un
   const session = dunesMatch()
   const caller = getOperator(session, 'a')!
   const victim = getOperator(session, 'b')!
-  session.entities.set('a', barrage, { charges: 3, readyAt: 0 })
+  session.entities.set('a', barrage, { power: 'orbital', charges: 3, readyAt: 0 })
   resetMovement(caller.movement, vec(60, (groundUnder(session, 60, -10) ?? 0) + 0.05, -10))
   stepMatch(session)
   press(session, 'a', { strikePressed: true })
@@ -128,4 +132,29 @@ it('cuts a round footprint out of a box and keeps the rest', () => {
   expect(covers(8, 8)).toBe(true)
   expect(covers(0, 6)).toBe(true)
   expect(covers(-9, 0)).toBe(true)
+})
+
+it('casts a single Black Hole that sweeps pilots and loose loot into orbit and ejects both', () => {
+  const session = dunesMatch()
+  const caster = getOperator(session, 'a')!
+  const victim = getOperator(session, 'b')!
+  session.entities.set('a', barrage, { power: 'blackHole', charges: 1, readyAt: 0 })
+  resetMovement(caster.movement, vec(0, 35, 30))
+  stepMatch(session)
+  press(session, 'a', { strikePressed: true }, 0)
+  stepMatch(session)
+  expect(session.entities.get('a', barrage)).toBeUndefined()
+  const [[, field, life]] = session.entities.query(radialForce, lifetime)
+  const { end, arrives } = field.orbit!
+  while (session.tick < arrives + ticks(2)) stepMatch(session)
+  resetMovement(victim.movement, vec(end.x + 10, end.y, end.z))
+  victim.life.spawnProtectedUntil = 0
+  const id = spawnPickup(session, vec(end.x - 10, end.y, end.z), { kind: 'ability', ability: 'magnet', charges: 1 })
+  const item = pickups(session).find(p => p.id === id)!
+  stepMatch(session)
+  expect(victim.movement.velocity.x).toBeLessThan(0)
+  expect(item.velocity!.x).toBeGreaterThan(0)
+  while (session.tick < life.until - 1) stepMatch(session)
+  expect(victim.movement.velocity.y).toBeGreaterThan(25)
+  expect(item.velocity!.y).toBeGreaterThan(25)
 })

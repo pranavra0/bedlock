@@ -206,7 +206,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   let strikePressed = false
   if (held && enemy && reactionReady && tick >= held.readyAt && tick >= bot.strikeReadyAt) {
     const mark = enemy.movement
-    strikeAim = plus(mark.position, scale(flat(mark.velocity), orbitalBarrage.delay * 0.45 * bot.skill.lead))
+    strikeAim = plus(mark.position, scale(flat(mark.velocity), (held.power === 'blackHole' ? 0.4 : orbitalBarrage.delay * 0.45) * bot.skill.lead))
     bot.strikeAim ??= tick
     if (tick - bot.strikeAim > 20) {
       strikePressed = true

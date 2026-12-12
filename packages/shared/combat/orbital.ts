@@ -4,16 +4,16 @@ import { dot, length, minus, plus, reject, scale, unit, vec, type Vec3 } from '.
 import { TICK } from '../movement/tuning'
 import { stageSurface, sweepStage } from '../physics/stage'
 import { carveStage, inHole, sameHoles, type TerrainHole } from '../physics/holes'
-import { orbitalBarrage, powers, prismRules, type PowerId } from '../../content/match/prism'
+import { blackHole, orbitalBarrage, powerRotation, powers, prismRules, type PowerId } from '../../content/match/prism'
 import { aimPose, chestPoint } from './aim'
 import { bladeHold, bladeReactions, dampHeldBody, landSpiked } from './air-melee'
 import type { Pilot } from './combatant'
 import type { CombatInput } from './combat-input'
-import { body, contactSphere, motion, motionController, operatorMotor, ownership, transform } from './components'
+import { body, contactSphere, lifetime, motion, motionController, operatorMotor, ownership, transform } from './components'
 import { detonate } from './impacts'
 import { addPropHurtbox, sphereShape } from './hitboxes'
 import { createVitals, isDead, ticks } from './rules'
-import { addBody, queueImpulse, swordResponse, takeForce } from './spatial'
+import { addBody, radialForce, queueImpulse, swordResponse, takeForce } from './spatial'
 import type { CombatWorld } from './world'
 
 /**
@@ -34,9 +34,9 @@ export interface Hover {
 }
 export const hover = component<Hover>('hovering drift')
 
-/** Orbital strikes a pilot holds. Each press of the strike key spends one. */
-export interface Barrage { charges: number; readyAt: number }
-export const barrage = component<Barrage>('orbital barrage')
+/** Prism power a pilot holds. Each press of the strike key spends one. */
+export interface HeldPower { power: PowerId; charges: number; readyAt: number }
+export const barrage = component<HeldPower>('held prism power')
 
 /** A called strike waiting to land on its marked point. */
 export interface OrbitalStrike { calledAt: number; impactAt: number }
@@ -49,7 +49,7 @@ const prismShape = new RAPIER.Ball(prismRules.radius)
 
 /** A Prism at `position`, moving at `velocity` and drifting first toward `goal`. Its last hit wins `power`. */
 export function spawnPrism(world: CombatWorld, id: Entity, seed: number, position: Vec3, goal: Vec3,
-  velocity = vec(), power: PowerId = 'orbital') {
+  velocity = vec(), power: PowerId = powerRotation[world.prismIndex++ % powerRotation.length]) {
   world.entities.create(id)
   addBody(world, id, { position }, { velocity }, { mass: prismRules.mass })
   world.entities.set(id, motionController, 'hover')
@@ -63,9 +63,9 @@ export function spawnPrism(world: CombatWorld, id: Entity, seed: number, positio
   return target
 }
 
-/** Hands a power to a pilot: Orbital Barrage arms its charges. */
+/** A new prize replaces any remaining charges from the previous one. */
 export function grantPower(world: CombatWorld, id: Entity, power: PowerId) {
-  world.entities.set(id, barrage, { charges: powers[power].charges, readyAt: world.tick + ticks(0.3) })
+  world.entities.set(id, barrage, { power, charges: powers[power].charges, readyAt: world.tick + ticks(0.3) })
 }
 
 /** A deterministic value in [0, 1) for a seed and a salt. */
@@ -172,21 +172,58 @@ export function strikeTarget(entity: Pilot) {
   return point
 }
 
-/** Spends a charge on the crosshair point. The server alone calls strikes. */
+/** Every prize needs an activation. Failed targeting leaves the charge intact. */
+const activatePower = { orbital: callStrike, blackHole: launchSingularity } satisfies Record<PowerId, (pilot: Pilot) => boolean>
+
 export function resolveBarrage(entity: Pilot, input: CombatInput) {
   const { world } = entity
   if (!input.strikePressed || world.prediction || isDead(entity.vitals)) return
   const state = world.entities.get(entity.id, barrage)
   if (!state || world.tick < state.readyAt || state.charges <= 0) return
-  const point = strikeTarget(entity)
-  if (!point) return
+  if (!activatePower[state.power](entity)) return
   state.charges--
-  state.readyAt = world.tick + ticks(orbitalBarrage.cooldown)
+  state.readyAt = world.tick + ticks(powers[state.power].cooldown)
+  if (!state.charges) world.entities.remove(entity.id, barrage)
+}
+
+function callStrike(entity: Pilot) {
+  const { world } = entity
+  const point = strikeTarget(entity)
+  if (!point) return false
   const id = world.entities.create(`strike-${entity.id}-${world.tick}`)
   world.entities.set(id, transform, { position: point })
   world.entities.set(id, ownership, { origin: entity.id, credit: entity.id, lifecycle: entity.id })
   world.entities.set(id, orbitalStrike, { calledAt: world.tick, impactAt: world.tick + ticks(orbitalBarrage.delay) })
-  if (!state.charges) world.entities.remove(entity.id, barrage)
+  return true
+}
+
+function launchSingularity(entity: Pilot) {
+  const { world, movement, look } = entity
+  const view = aimPose(look.aimRig, movement, movement.position, look.aim, look.recoil)
+  const start = chestPoint(movement)
+  const hit = stageSurface(world.terrain, view.origin, view.direction, blackHole.range + 6, true)
+  const target = plus(view.origin, scale(view.direction, hit?.timeOfImpact ?? blackHole.range + 6))
+  const direction = unit(minus(target, start))
+  const wall = stageSurface(world.terrain, start, direction, blackHole.range, true)
+  const distance = wall ? Math.max(0, wall.timeOfImpact - blackHole.clearance) : blackHole.range
+  const end = plus(start, scale(direction, distance))
+  const arrives = world.tick + ticks(distance / blackHole.speed)
+  const { initialRadius, radius, growth, grip, speedIn, swirl, ring, eject, lift } = blackHole
+  // Independent of equipment slots so respawning the caster cannot cancel a pending release.
+  const id = world.entities.create(`orbit-${entity.id}-${world.tick}`)
+  world.entities.set(id, transform, { position: start })
+  world.entities.set(id, ownership, { origin: entity.id, credit: entity.id })
+  world.entities.set(id, lifetime, { until: arrives + ticks(blackHole.duration) + 1 })
+  world.entities.set(id, radialForce, {
+    radius: initialRadius, strength: 0,
+    orbit: { start, end, cast: world.tick, arrives, initialRadius, radius, growth: ticks(growth), grip, speedIn, swirl, ring, eject, lift },
+  })
+  return true
+}
+
+export function resetPowers(world: CombatWorld) {
+  world.prismIndex = 0
+  for (const [id, field] of world.entities.query(radialForce)) if (field.orbit) world.entities.destroy(id)
 }
 
 const coreBlast = {

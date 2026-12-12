@@ -1,6 +1,6 @@
 import { orbitalBarrage, prismRules } from '../../content/match/prism'
 import { health, motion, ownership, transform } from '../combat/components'
-import { barrage, grantPower, groundUnder, orbitalStrike, prize, spawnPrism } from '../combat/orbital'
+import { barrage, grantPower, groundUnder, orbitalStrike, prize, resetPowers, spawnPrism } from '../combat/orbital'
 import { isDead, seconds } from '../combat/rules'
 import { bladeHold, bladeReactions } from '../combat/air-melee'
 import type { CombatWorld } from '../combat/world'
@@ -32,14 +32,14 @@ export function claimPrize(match: Match, id: string, source: string) {
   const winner = getOperator(match, source)
   if (!winner || isDead(winner.vitals)) return
   grantPower(match, winner.id, power)
-  match.notices.push({ event: { type: 'prismBreak', position: { ...position }, owner: winner.id } })
+  match.notices.push({ event: { type: 'prismBreak', power, position: { ...position }, owner: winner.id } })
 }
 
 export function prismState(match: CombatWorld): PrismState | undefined {
-  for (const [id, , pose, speed, vitals] of match.entities.query(prize, transform, motion, health)) {
+  for (const [id, power, pose, speed, vitals] of match.entities.query(prize, transform, motion, health)) {
     const reactions = match.entities.get(id, bladeReactions)
     const hold = reactions ? bladeHold(reactions, match.tick) : 'free'
-    return { id, position: { ...pose.position }, velocity: { ...speed.velocity }, health: vitals.value, maxHealth: vitals.max,
+    return { id, power, position: { ...pose.position }, velocity: { ...speed.velocity }, health: vitals.value, maxHealth: vitals.max,
       ...(hold !== 'free' && hold !== 'carry' && { hold }) }
   }
   return undefined
@@ -67,6 +67,7 @@ export function dropIntoHoles(match: Match) {
 
 /** A new round or the final: no Prism, no strikes in the air, no barrages held. */
 export function resetPrism(match: Match) {
+  resetPowers(match)
   for (const [id] of match.entities.query(prize)) match.entities.destroy(id)
   for (const [id] of match.entities.query(orbitalStrike)) match.entities.destroy(id)
   for (const [id] of match.entities.query(barrage)) match.entities.remove(id, barrage)

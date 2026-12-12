@@ -11,6 +11,7 @@ export interface RadialForce {
   radius: number
   strength: number
   cue?: Ability
+  orbit?: Orbit
   lootPull?: { speed: number; grip: number }
   /**
    * A travelling funnel instead of a pull: bodies within `radius` of its axis, from `below` to `above`, are steered
@@ -19,6 +20,22 @@ export interface RadialForce {
    */
   vortex?: Vortex
 }
+/** A spherical vortex that travels, grows and releases everything on its last active tick. */
+export interface Orbit {
+  start: Vec3; end: Vec3; cast: number; arrives: number
+  initialRadius: number; radius: number; growth: number
+  speedIn: number; grip: number; swirl: number; ring: number; eject: number; lift: number
+}
+
+export function orbitSample(orbit: Orbit, tick: number) {
+  const travel = clamp((tick - orbit.cast) / Math.max(1, orbit.arrives - orbit.cast), 0, 1)
+  const growth = clamp((tick - orbit.arrives) / orbit.growth, 0, 1)
+  return {
+    position: plus(orbit.start, scale(minus(orbit.end, orbit.start), travel)),
+    radius: orbit.initialRadius + (orbit.radius - orbit.initialRadius) * growth,
+  }
+}
+
 export interface Vortex { below: number; above: number; swirl: number; lift: number; ring: number; grip: number; velocity: Vec3 }
 export interface RedirectSurface {
   normal: Vec3
@@ -81,10 +98,27 @@ export function clearSpatial(world: CombatWorld, source: Entity) {
 export function accumulateFields(world: CombatWorld) {
   const fields = world.entities.query(radialForce, transform, lifetime, ownership)
   if (!fields.length) return
+  for (const [, field, pose] of fields) if (field.orbit) {
+    const sample = orbitSample(field.orbit, world.tick)
+    pose.position = sample.position
+    field.radius = sample.radius
+  }
   for (const [id, response, pose, accumulated] of world.entities.query(body, transform, force)) {
     const center = response.center?.() ?? pose.position
     let delta = vec()
     for (const [, field, source, life, owner] of fields) {
+      if (field.orbit) {
+        if (life.until <= world.tick || id === owner.origin || response.available?.(owner.credit ?? '') === false) continue
+        const offset = minus(center, source.position)
+        if (length(offset) >= field.radius) continue
+        if (world.tick === life.until - 1) {
+          queueImpulse(world, id, { vector: orbitRelease(field.orbit, offset), strong: true, launchLimit: field.orbit.eject,
+            cause: { kind: 'actor', source: owner.credit ?? '' } })
+        } else {
+          delta = plus(delta, orbitPull(field.orbit, offset, world.entities.get(id, motion)?.velocity ?? vec()))
+        }
+        continue
+      }
       if (field.lootPull) continue
       if (field.vortex) {
         if (life.until <= world.tick || id === owner.origin || world.entities.get(id, ownership)?.origin === owner.origin
@@ -105,15 +139,35 @@ export function accumulateFields(world: CombatWorld) {
 /** The velocity change a funnel asks of a body at `center` this tick (before mass). */
 function vortexPull(field: RadialForce, vortex: Vortex, axis: Vec3, center: Vec3, velocity: Vec3) {
   const offset = minus(center, axis)
-  const across = vec(offset.x, 0, offset.z)
-  const r = length(across)
+  const { r, outward, tangent } = orbitAxes(offset)
   if (offset.y < -vortex.below || offset.y > vortex.above || r >= field.radius) return vec()
-  const outward = r > cut ? scale(across, 1 / r) : vec(1, 0, 0)
-  const tangent = vec(-outward.z, 0, outward.x)
   // Climb to near the top of the funnel and hold there; spin around the axis at the ring.
   const climb = clamp((vortex.above * 0.6 - offset.y) / 1.5, -1, 1) * vortex.lift
   const target = plus(plus(vortex.velocity, scale(tangent, vortex.swirl)), plus(scale(outward, (vortex.ring - r) * 3), vec(0, climb)))
-  return scale(minus(target, velocity), Math.min(1, vortex.grip * TICK))
+  return steer(target, velocity, vortex.grip)
+}
+
+function orbitAxes(offset: Vec3) {
+  const across = vec(offset.x, 0, offset.z)
+  const r = length(across)
+  const outward = r > cut ? scale(across, 1 / r) : vec(1, 0, 0)
+  return { r, outward, tangent: vec(-outward.z, 0, outward.x) }
+}
+
+export function steer(target: Vec3, velocity: Vec3, grip: number) {
+  return scale(minus(target, velocity), Math.min(1, grip * TICK))
+}
+
+export function orbitPull(orbit: Orbit, offset: Vec3, velocity: Vec3) {
+  const { outward, tangent } = orbitAxes(offset)
+  const inward = minus(scale(outward, orbit.ring), offset)
+  const pull = scale(inward, Math.min(orbit.grip, orbit.speedIn / Math.max(cut, length(inward))))
+  return steer(plus(pull, scale(tangent, orbit.swirl)), velocity, orbit.grip)
+}
+
+export function orbitRelease(orbit: Orbit, offset: Vec3) {
+  const { outward } = orbitAxes(offset)
+  return scale(unit(plus(outward, vec(0, orbit.lift + Math.max(0, unit(offset).y)))), orbit.eject)
 }
 
 export function takeForce(world: CombatWorld, id: Entity, limit = Infinity) {

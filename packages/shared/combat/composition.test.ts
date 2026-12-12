@@ -12,7 +12,8 @@ import { TICK } from '../movement/tuning'
 import { type StageBox } from '../physics/stage'
 import { contactSphere, health, lifetime, motion, ownership, transform } from './components'
 import { createCombatWorld, disposeCombatWorld, removePilot, spawnPilot, stepCombat, stepPilot, type CombatWorld } from './world'
-import { addBody, bladeBat, impulseBody, queueImpulse, resolveSpatialImpulses, spawnForceField, swordResponse, spawnRedirectSurface } from './spatial'
+import { grantPower } from './orbital'
+import { radialForce, addBody, bladeBat, impulseBody, queueImpulse, resolveSpatialImpulses, spawnForceField, swordResponse, spawnRedirectSurface } from './spatial'
 import { flight } from './flight-components'
 import { launchFlight, spawnFlight } from './projectiles'
 import { restoreCombatEntities, snapshotCombatEntities } from './entity-snapshot'
@@ -698,4 +699,37 @@ it('replays a wall run interrupted by an independent pull field', () => {
   }
   expect(local.movement.mode).not.toBe('Wall run')
   expect(local.movement.velocity.x).toBeLessThan(-1)
+})
+
+it('replays an expanding orbit, pulling unfamiliar bodies by mass and releasing them with flights', () => {
+  const world = arena()
+  const pilot = spawnPilot(world, vec(0, 10), { id: 'caster' })
+  grantPower(world, pilot.id, 'blackHole')
+  for (let i = 0; i < 20; i++) stepPilot(pilot, idle)
+  stepPilot(pilot, { ...idle, combat: { ...idle.combat, strikePressed: true } })
+  const [[id, field, life]] = world.entities.query(radialForce, lifetime)
+  const orbit = field.orbit!
+  expect(orbit.end.z).toBeLessThan(orbit.start.z - 30)
+  const light = testBody(world, 'kite', plus(orbit.end, vec(12)))
+  const heavy = testBody(world, 'anvil', plus(orbit.end, vec(12)), 2)
+  while (field.radius <= 12 && world.tick < life.until) stepCombat(world, [])
+  expect(light.velocity.x).toBeLessThan(0)
+  expect(light.velocity.z).toBeGreaterThan(0)
+  expect(length(heavy.velocity)).toBeCloseTo(length(light.velocity) / 2)
+  const replay = arena({ prediction: true })
+  replay.tick = world.tick
+  restoreCombatEntities(replay, snapshotCombatEntities(world))
+  while (world.tick < life.until - 2) {
+    stepCombat(world, [])
+    stepCombat(replay, [])
+  }
+  expect(replay.entities.get('kite', transform)).toEqual(world.entities.get('kite', transform))
+  spawnFlight(world, 'comet', plus(orbit.end, vec(5)), forward, { ...launcherFlight, speed: 1 }, { kind: 'launcher' })
+  stepCombat(world, [])
+  stepCombat(replay, [])
+  expect(replay.entities.get('kite', motion)).toEqual(light)
+  expect(light.velocity.y).toBeGreaterThan(30)
+  expect(world.entities.get('comet', motion)!.velocity.x).toBeGreaterThan(40)
+  stepCombat(world, [])
+  expect(world.entities.has(id)).toBe(false)
 })

@@ -28,6 +28,8 @@ export const motion = component<Motion>('velocity')
 export type ImpulseCause = { kind: 'actor'; source: Entity } | { kind: 'environment' }
 
 export interface Impulse {
+  /** Optional higher motor budget for a large launch, still shared across the tick. */
+  launchLimit?: number
   vector: Vec3
   strong: boolean
   cause: ImpulseCause

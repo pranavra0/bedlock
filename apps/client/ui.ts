@@ -1,3 +1,4 @@
+import { powers, type PowerId } from '../../packages/content/match/prism'
 import { finals } from '../../packages/content/match/finals'
 import { damagePercent } from '../../packages/shared/combat/percent'
 import { courseVenues } from '../../packages/content/maps/courses'
@@ -252,15 +253,23 @@ export class Hud {
     }
   }
 
-  private barrageShown = -1
+  private barrageShown = ''
 
-  /** The orbital strikes left, as pips on their own equipment card. Hidden without a barrage. */
-  barrage(charges: number) {
-    if (charges === this.barrageShown) return
-    this.barrageShown = charges
+  /** Show the held Prism power with one pip per charge. */
+  barrage(charges: number, power: PowerId = 'orbital') {
+    const key = power + charges
+    if (key === this.barrageShown) return
+    this.barrageShown = key
     const card = element('barrage-card')
     card.hidden = charges <= 0
-    card.querySelectorAll('i').forEach((pip, index) => { pip.dataset.full = String(index < charges) })
+    card.querySelector('strong')!.textContent = powers[power].card
+    card.style.setProperty('--power', powers[power].color)
+    const pips = card.querySelector('.charge-pips')!
+    pips.replaceChildren(...Array.from({ length: powers[power].charges }, (_, i) => {
+      const pip = document.createElement('i')
+      pip.dataset.full = String(i < charges)
+      return pip
+    }))
   }
 
   showNotice(value: string, now: number) {

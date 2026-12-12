@@ -65,7 +65,7 @@ export interface SupplyDelivery {
 }
 
 /** The Prism in the air, for every client to draw and chase. */
-export interface PrismState { id: string; position: Vec3; velocity: Vec3; health: number; maxHealth: number
+export interface PrismState { power: import('../../content/match/prism').PowerId; id: string; position: Vec3; velocity: Vec3; health: number; maxHealth: number
   /** How the blade is holding it: frozen in a combo, spiked downward, or pinned to the ground. */
   hold?: 'hang' | 'spiked' | 'down' }
 
@@ -145,5 +145,5 @@ export type ProgressEvent =
   /** A parry took a patch from the attacker (`stolen` on the parrier's side, `spill` on the attacker's). */
   | { type: 'steal'; patch: Patch; position: Vec3 }
   | { type: 'prismArrival'; position: Vec3 }
-  | { type: 'prismBreak'; position: Vec3; owner: string }
+  | { type: 'prismBreak'; power: PrismState['power']; position: Vec3; owner: string }
   | { type: 'fieldEvent'; position: Vec3; name: string; warning: boolean; seconds?: number }

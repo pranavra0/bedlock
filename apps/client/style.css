@@ -284,9 +284,9 @@ kbd {
 #patch-card #patch-list span { display: inline-flex; align-items: center; gap: .25rem; }
 .patch-badge { width: 1.6em; height: 1.6em; }
 #barrage-card { opacity: 1; align-items: center; }
-#barrage-card strong { color: #ff5a44; }
-#barrage-card .charge-pips i { border-color: #ff5a44; }
-#barrage-card .charge-pips i[data-full="true"] { background: #ff5a44; }
+#barrage-card strong { color: var(--power, #ff5a44); }
+#barrage-card .charge-pips i { border-color: var(--power, #ff5a44); }
+#barrage-card .charge-pips i[data-full="true"] { background: var(--power, #ff5a44); }
 @media (max-width: 900px) {
   #ability-hud .ability-prompts { justify-items: start; }
 }

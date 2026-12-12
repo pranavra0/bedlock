@@ -59,7 +59,8 @@ export function receiveImpulses(entity: Pilot, contributions: readonly Submitted
   const push = sumImpulses(contributions)
   const mass = entity.movement.tuning.mass
   const resisted = strong && tick < state.resistUntil
-  const cap = launchTuning.maximumImpulse * launchCapScale(entity, contributions) * percentImpulseScale(entity.world, entity.id)
+  const limit = contributions.reduce((max, impulse) => Math.max(max, impulse.launchLimit ?? 0), launchTuning.maximumImpulse)
+  const cap = limit * launchCapScale(entity, contributions) * percentImpulseScale(entity.world, entity.id)
   const magnitude = Math.min(cap - state.impulseUsed,
     length(push) / mass * (resisted ? launchTuning.repeatedScale : 1))
   if (magnitude <= cut) return

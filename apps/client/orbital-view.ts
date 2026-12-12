@@ -9,7 +9,7 @@ import type { ArenaMap } from '../../packages/content/maps'
 import { stageSurface, type StageHeightfield } from '../../packages/shared/physics/stage'
 import { sampleHeightfield } from '../../packages/shared/physics/heightfield'
 import { length, minus, vec, type Vec3 } from '../../packages/shared/movement/math'
-import { orbitalBarrage, prismRules } from '../../packages/content/match/prism'
+import { orbitalBarrage, powers, prismRules } from '../../packages/content/match/prism'
 import type { Sparkles } from './sparkles'
 import { Glitter, glitzHues } from './glitter'
 import { holeGLSL, holeUniforms } from './environment/materials'
@@ -58,7 +58,7 @@ const prismVertex = /* glsl */ `
     float morph = wave(n * 1.7 + uTime * .25) * (.1 + uHurt * .1) + sin(uTime * 2.3 + n.y * 4.0) * .035;
     vec3 p = position * (1.0 + morph);
     vLocal = n;
-    vNormal = normalize(normalMatrix * n);
+    vNormal = normalize(normalMatrix * normal);
     vec4 view = modelViewMatrix * vec4(p, 1.0);
     vView = -view.xyz;
     gl_Position = projectionMatrix * view;
@@ -145,6 +145,10 @@ const pillarFragment = /* glsl */ `
 
 class PrismView {
   readonly group = new Group()
+  private readonly shapes = {
+    sphere: new IcosahedronGeometry(prismRules.radius, 5),
+    torus: new TorusGeometry(prismRules.radius * .78, prismRules.radius * .32, 32, 96),
+  }
   private readonly body: Mesh
   private readonly shell: Mesh
   private readonly halo: Mesh
@@ -161,7 +165,7 @@ class PrismView {
 
   constructor(scene: Scene, private readonly sparkles: Sparkles) {
     const radius = prismRules.radius
-    this.body = new Mesh(new IcosahedronGeometry(radius, 5), new ShaderMaterial({
+    this.body = new Mesh(this.shapes.sphere, new ShaderMaterial({
       uniforms: this.uniforms, vertexShader: prismVertex, fragmentShader: prismFragment, toneMapped: false }))
     this.shell = new Mesh(new IcosahedronGeometry(radius * 1.35, 4), additive(shellFragment, prismVertex, this.uniforms))
     this.halo = new Mesh(new PlaneGeometry(1, 1), additive(haloFragment, uvVertex, this.uniforms))
@@ -213,6 +217,10 @@ class PrismView {
     this.health = state.health
     this.uniforms.uFlash.value = Math.max(0, this.uniforms.uFlash.value - elapsed * 5)
     const pulse = 1 + Math.sin(time * (3 + hurt * 9)) * (0.03 + hurt * 0.05) + this.uniforms.uFlash.value * 0.18
+    const shape = powers[state.power].shape
+    this.body.geometry = this.shapes[shape]
+    this.body.quaternion.copy(camera.quaternion)
+    this.body.rotateY(Math.sin(time * 2) * 0.55)
     this.body.scale.setScalar(pulse)
     this.halo.quaternion.copy(camera.quaternion)
     this.halo.scale.setScalar(prismRules.radius * (10 + Math.sin(time * 1.7) * 1.2))

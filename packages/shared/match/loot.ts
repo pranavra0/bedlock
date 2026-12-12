@@ -5,7 +5,7 @@ import { vec, type Vec3, dot, length, minus, plus, scale, unit } from '../moveme
 import { TICK } from '../movement/tuning'
 import { delivery, deliveries, pickup as pickupComponent, pickups, supply as supplyComponent, type FieldLoot, type Match, type Operator } from './world'
 import { contactSphere, health, hurtbox, lifetime, ownership, transform } from '../combat/components'
-import { bladeBat, radialForce, swordResponse } from '../combat/spatial'
+import { bladeBat, orbitPull, orbitRelease, steer, radialForce, swordResponse } from '../combat/spatial'
 import { abilityCue } from '../combat/events'
 import { addAmmo, addWeapon, freshArsenal, unlimitedReserve, freshSlot, type WeaponSlot } from '../combat/pilot'
 import { droneOf } from '../combat/drone'
@@ -171,7 +171,9 @@ function shedOverflow(match: Match, arena: Operator) {
  */
 export function flyLoot(match: Match) {
   const paths = new Map<number, { from: Vec3; to: Vec3; attractedBy?: { pilot: Operator; cue?: Ability } }>()
-  const fields = match.entities.query(radialForce, transform, lifetime, ownership)
+  const sources = match.entities.query(radialForce, transform, lifetime, ownership)
+  const orbits = sources.filter(([, field, , life]) => field.orbit && life.until > match.tick)
+  const fields = sources
     .flatMap(([, field, pose, life, owner]) => {
       if (!field.lootPull || life.until <= match.tick || owner.origin === undefined) return []
       const pilot = getOperator(match, owner.origin)
@@ -197,8 +199,18 @@ export function flyLoot(match: Match) {
         const target = plus(scale(offset, Math.min(speed / Math.max(closest, cut), grip)), vec(0, patchSpill.gravity / grip))
         const current = loot.velocity ?? vec()
         loot.position = point
-        loot.velocity = plus(current, scale(minus(target, current), Math.min(1, grip * TICK)))
+        loot.velocity = plus(current, steer(target, current, grip))
       } else attractedBy = undefined
+    }
+    for (const [, field, pose, life] of orbits) {
+      const point = loot.velocity ? loot.position : plus(loot.position, vec(0, patchSpill.bat.height))
+      const offset = minus(point, pose.position)
+      if (length(offset) >= field.radius || !field.orbit) continue
+      const velocity = loot.velocity ?? vec()
+      loot.position = point
+      loot.velocity = plus(velocity, life.until === match.tick + 1
+        ? orbitRelease(field.orbit, offset) : orbitPull(field.orbit, offset, velocity))
+      attractedBy = undefined
     }
     const velocity = loot.velocity
     if (!velocity) continue

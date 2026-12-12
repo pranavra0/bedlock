@@ -169,7 +169,7 @@ export function pilotView(arena: Pilot): PilotViewState {
       placeableView(id, state, pose.position, arena.world.entities.get(id, sphere)?.radius, life.until) ?? []),
     pads: pad.map(([, surface, , pose, life]) => ({ source: arena.id, point: pose.position, until: life.until,
       radius: surface.radius, cue: surface.cue, normal: surface.normal, direction: surface.direction })),
-    fields: field.map(([, force, , pose, life]) => ({ point: pose.position, until: life.until, radius: force.radius, cue: force.cue ?? 'twister' })),
+    fields: field.filter(([, force]) => !force.orbit).map(([, force, , pose, life]) => ({ point: pose.position, until: life.until, radius: force.radius, cue: force.cue ?? 'twister' })),
   }
 }
 
@@ -212,7 +212,7 @@ export function spatialView(id: string | undefined, rows: readonly SpatialRow[])
     const until = row.lifetime?.until
     if (until === undefined) continue
     if (row.slickSurface) slicks.push(slickView(row.slickSurface, point, until))
-    if (row.radialForce) fields.push({ point, until, cue: row.radialForce.cue ?? 'twister', radius: row.radialForce.radius })
+    if (row.radialForce && !row.radialForce.orbit) fields.push({ point, until, cue: row.radialForce.cue ?? 'twister', radius: row.radialForce.radius })
     if (row.redirectSurface && id !== undefined) pads.push({ point, source: id, until, ...row.redirectSurface })
     if (row.placeable) {
       const placed = placeableView(row.id, row.placeable, point, row.sphere?.radius, until)

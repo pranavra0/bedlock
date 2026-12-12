@@ -42,7 +42,7 @@ function prismBlade() {
 
 export type BladeReactionTuning = ReturnType<typeof prismBlade>
 
-export type PowerId = 'orbital'
+export type PowerId = keyof typeof powers
 
 /**
  * Orbital Barrage: three strikes the holder aims with the crosshair and calls with T anywhere it can see.
@@ -50,7 +50,7 @@ export type PowerId = 'orbital'
  * kills; the edge throws pilots outward.
  */
 export const orbitalBarrage = {
-  name: 'Orbital Barrage',
+  name: 'Orbital Barrage', card: 'Orbital', shape: 'sphere' as const, color: '#ff5a44',
   charges: 3,
   /** Seconds between calls. */
   cooldown: 0.6,
@@ -66,4 +66,12 @@ export const orbitalBarrage = {
   holeLimit: 32,
 }
 
-export const powers = { orbital: orbitalBarrage } satisfies Record<PowerId, { name: string; charges: number }>
+export const blackHole = {
+  name: 'Black Hole', card: 'Black Hole', shape: 'torus' as const, color: '#c48aff', charges: 1, cooldown: 0,
+  speed: 54, range: 42, clearance: 2.5,
+  duration: 5, growth: 3.6, initialRadius: 4, radius: 40,
+  grip: 10, speedIn: 45, swirl: 23, ring: 3, eject: 78, lift: 0.72,
+}
+
+export const powers = { orbital: orbitalBarrage, blackHole }
+export const powerRotation = Object.keys(powers) as PowerId[]

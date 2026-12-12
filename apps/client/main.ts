@@ -55,6 +55,8 @@ import { ExplosionView } from './explosion-view'
 import { Sparkles } from './sparkles'
 import { OrbitalView } from './orbital-view'
 import { setHoles } from './environment/materials'
+import { powers } from '../../packages/content/match/prism'
+import { SingularityView } from './singularity-view'
 import { barrage, solidGround, strikeTarget } from '../../packages/shared/combat/orbital'
 import { sameHoles, type TerrainHole } from '../../packages/shared/physics/holes'
 import { arenaScenes } from './environment/arenas'
@@ -132,7 +134,10 @@ async function start() {
       orbital.shatter(broke)
       explosions.flash(broke, 0xffffff, 4, 18)
       audio.prismBreak(broke, arena.movement.position, input.facing(), damage.source === range.id)
-      if (damage.source === range.id) hud.showNotice('Orbital Barrage · T to strike', performance.now())
+      if (damage.source === range.id) {
+        const held = rangeWorld.entities.get(range.id, barrage)
+        if (held) hud.showNotice(powers[held.power].name + ' · Press T', performance.now())
+      }
     },
   } })
   /** The range keeps a Prism hovering off its start; a fresh one appears as soon as the last breaks. */
@@ -243,6 +248,11 @@ async function start() {
   })
   const sparkles = new Sparkles(scene, 10000)
   const anime = new AnimeImpact(scene, canvas)
+  const singularities = new SingularityView(scene, sparkles, (point, release) => {
+    const listener = spectating?.position ?? arena.movement.position
+    if (release) audio.orbitalBlast(point, listener, false)
+    else audio.singularity(point, listener, input.facing())
+  })
   const orbital = new OrbitalView(scene, sparkles, map, () => arena.world.terrain, {
     descent: (point, impactIn) => audio.orbitalDrop(point, spectating?.position ?? arena.movement.position, impactIn),
     boom: (point, first) => audio.orbitalBlast(point, spectating?.position ?? arena.movement.position, first),
@@ -721,6 +731,7 @@ async function start() {
     explosions.clear()
     anime.clear()
     orbital.clear()
+    singularities.clear()
     field.clearWake()
     toys.clear()
     lastEmoteAt = -Infinity
@@ -792,8 +803,8 @@ async function start() {
     if (event.type === 'fieldEvent') return event.name + (event.warning ? ` in ${Math.round(event.seconds ?? 5)} seconds` : ' is live')
     if (event.type === 'spill') return pilotPatches[event.patch].name + ' patch knocked out'
     if (event.type === 'steal') return 'Stole ' + patchSummary(event.patch, false, arena.rig.id)
-    if (event.type === 'prismBreak') return event.owner === arena.id ? 'Orbital Barrage · T to strike'
-      : (playerLabel(event.owner) ?? 'A pilot') + ' holds the barrage'
+    if (event.type === 'prismBreak') return event.owner === arena.id ? powers[event.power].name + ' · Press T'
+      : (playerLabel(event.owner) ?? 'A pilot') + ' holds ' + powers[event.power].name
     if (event.type !== 'pickup') return
     switch (event.kind) {
       case 'patch': return patchSummary(event.patch, event.down, arena.rig.id)
@@ -830,6 +841,7 @@ async function start() {
       explosions.clear()
       anime.clear()
       orbital.clear()
+      singularities.clear()
       field.clearWake()
       toys.clear()
       lastEmoteAt = -Infinity
@@ -993,6 +1005,7 @@ async function start() {
     explosions.clear()
     anime.clear()
     orbital.clear()
+    singularities.clear()
     field.clearWake()
     toys.clear()
     lastEmoteAt = -Infinity
@@ -1335,14 +1348,17 @@ async function start() {
     }
     ragdollWorld.carve(map.solids, shownHoles)
     const presented = connection?.operators ?? []
-    const charges = (ranged ? rangeWorld.entities.get(range.id, barrage)?.charges
-      : presented.find(actor => actor.id === arena.id)?.barrage) ?? 0
+    const held = ranged ? rangeWorld.entities.get(range.id, barrage) : undefined
+    const self = presented.find(actor => actor.id === arena.id)
+    const charges = (held?.charges ?? self?.barrage) ?? 0
+    const power = held?.power ?? self?.power
+    singularities.update(arena.world, elapsed, camera.view)
     const holders = [...(charges && alive ? [rendered] : []),
       ...remote.filter(actor => actor.barrage && actor.health > 0).map(actor => actor.position)]
     const aiming = charges > 0 && alive && engaged && !spectating && !review && !shot?.eye
     orbital.update({ prism: ranged ? prismState(rangeWorld) : connection?.ffa?.prism,
       strikes: ranged ? strikeStates(rangeWorld) : connection?.ffa?.strikes ?? [], holes: shownHoles, holders,
-      preview: aiming ? strikeTarget(arena) : undefined }, elapsed, camera.view)
+      preview: aiming && power === 'orbital' ? strikeTarget(arena) : undefined }, elapsed, camera.view)
     stage.meteorTint(meteors.update(connection?.ffa?.meteor, viewTick, elapsed, camera.view))
     stage.fieldFog(connection?.ffa?.fog, viewTick)
     finalView.update(connection?.ffa?.final, connection?.ffa?.status === 'final', arena.id)
@@ -1351,7 +1367,7 @@ async function start() {
     speedLines.update(!spectating && !review && !flying && !aftermath ? camera.speedFeel : 0, elapsed, camera.view, arena.movement.velocity)
     sparkles.update(elapsed)
     anime.update(elapsed, camera.view, [{ ...local, id: arena.id, position: rendered }, ...remote])
-    hud.barrage((connection || ranged) && alive ? charges : 0)
+    hud.barrage((connection || ranged) && alive ? charges : 0, power)
     const fieldState = connection?.ffa
     field.deliveries(fieldState?.deliveries ?? [], now,
       review || connection?.isSolo && !simulate ? 0 : elapsed * (connection?.speed ?? 1), elapsed)

@@ -112,8 +112,9 @@ export type OperatorState = Omit<PilotViewState, 'rockets' | 'abilities' | 'pads
   patches: PatchCounts
   armor: number
   spawnProtectedUntil?: number
-  /** Orbital strikes left, while the pilot holds a barrage. */
+  /** Remaining charges and identity of the held Prism power. */
   barrage?: number
+  power?: import('../../content/match/prism').PowerId
   /** Sumo percent, while the percent damage model is installed. */
   percent?: number
 }

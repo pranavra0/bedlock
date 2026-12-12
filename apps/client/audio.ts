@@ -763,6 +763,12 @@ export class GameAudio {
     this.play('meteor', point, listener, { x: 0, y: 0, z: 1 }, tuning[0], tuning[1], { range: tuning[2], jitter: 0.08 })
   }
 
+  singularity(point: Vec3, listener: Vec3, facing: Vec3) {
+    const arena = { range: 600, falloff: 0.008 }
+    this.play('prism-arrival', point, listener, facing, 0.65, 0.56, arena)
+    this.play('twister', point, listener, facing, 0.55, 0.62, arena)
+  }
+
   orbitalDrop(point: Vec3, listener: Vec3, impactIn: number) {
     const context = this.context
     const buffer = this.cinematic?.drop
