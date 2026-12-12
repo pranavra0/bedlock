@@ -3,8 +3,7 @@ import { pilotDash } from '../combat/pilot'
 
 /**
  * Rigs: a flight capability installed on the pilot. A pilot carries one at a time, finds them on the map and in
- * supply drops, and drops it on death. No rig means the standard flight model. A rig adds no buttons: it changes
- * what jets and dash are good for.
+ * supply drops, and drops it on death. No rig means the standard flight model.
  *
  * - `rocket` overrides the motor's flight tuning, and `ground` its running and sliding.
  * - `dash` overrides `pilotDash`.
@@ -79,21 +78,18 @@ export interface BurstTuning {
   charge: number
 }
 
-/** Tether: the dash fires a line along the aim. It hooks a pilot or terrain and reels the pilot in, swinging. */
+/** Tether's terrain grapple pulls toward the anchor while preserving sideways motion. */
 export interface TetherTuning {
   range: number
   terrainReach?: number
   terrainCone?: number
-  /** A pilot within this angle of the aim (radians) is hooked ahead of terrain. */
-  cone: number
-  /** The line closes at least this fast; sideways speed and gravity are left alone, so the pilot swings. */
   reel: number
+  pull: number
   duration: number
-  /** A hooked pilot is yanked toward the tether's owner at this speed. */
-  yank: number
-  /** On release the pilot's speed is multiplied by this. */
+  rearm: number
+  /** Release adds a capped kick based on tangential swing speed. */
   slingshot: number
-  /** Hooked to a pilot, the line lets go this close. */
+  releaseKick: number
   releaseDistance: number
 }
 
@@ -127,10 +123,11 @@ export const pilotRigs: Record<Rig, RigTuning> = {
   },
   tether: {
     name: 'Tether', symbol: '⥉', color: 0xc78cff,
-    description: 'Dash fires a line: swing off terrain, or yank a pilot in. Dash again to slingshot.',
+    description: 'Hold grapple to hook into terrain and swing. Let go to slingshot.',
     rocket: {},
     dash: { burstSpeed: 15 },
-    tether: { range: 34, cone: 0.14, reel: 11, duration: 2.2, yank: 13, slingshot: 1.2, releaseDistance: 3.2 },
+    tether: { range: 42, terrainCone: 0.14, reel: 19, pull: 86, duration: 2.2, rearm: 0.34,
+      slingshot: 1.2, releaseKick: 6, releaseDistance: 2.8 },
   },
   comet: {
     name: 'Comet', symbol: '☄', color: 0xff6f61,

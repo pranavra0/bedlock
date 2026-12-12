@@ -217,3 +217,18 @@ it('sends direct slot selection once and cycles weapons on X or the wheel', () =
   expect(decodeInput(sample()).combat.cycleWeapon).toBe(true)
   expect(validateInput({ ...selected, selectSlot: 2 })).toBeUndefined()
 })
+
+it('keeps grapple held across network input gaps and preserves an existing V dash binding', () => {
+  input.restoreBindings('KeyF', 'KeyV')
+  const sample = () => validateInput(encodeInput(1, 0, {
+    movement: input.sample(), aim: input.sampleAim(), combat: input.sampleCombat(),
+  }, true, 4))!
+  expect(input.grappleCode).toBe('KeyB')
+  key('KeyB')
+  key('KeyV')
+  const packet = sample()
+  expect(decodeInput(packet).combat).toMatchObject({ grapplePressed: true, grappleHeld: true, dashPressed: true })
+  expect(decodeInput(packet, true).combat).toMatchObject({ grapplePressed: false, grappleHeld: true, dashPressed: false })
+  key('KeyB', false)
+  expect(decodeInput(sample()).combat).toMatchObject({ grapplePressed: false, grappleHeld: false, dashPressed: false })
+})

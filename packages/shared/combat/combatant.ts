@@ -168,6 +168,7 @@ export function clearAbilityEffects(entity: Pilot) {
   if (dashState(entity)) entity.world.entities.set(entity.id, dashControl, { readyAt: 0 })
   Object.assign(entity.defense, freshDefense())
   delete entity.rig.tether
+  delete entity.rig.tetherReadyAt
 }
 
 export function resetForPhase(entity: Pilot) {

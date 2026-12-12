@@ -3,6 +3,8 @@ import { finalIds, finals, type FinalId } from '../../packages/content/match/fin
 import { formOf } from '../../packages/content/weapons/pilot'
 import { patchCap, patchIds, spillable } from '../../packages/content/patches/pilot'
 import { rigIds } from '../../packages/content/rigs/pilot'
+import { addPatches } from '../../packages/shared/combat/patches'
+import { equipRig } from '../../packages/shared/combat/rig'
 import { lifetime } from '../../packages/shared/combat/components'
 import { ticks } from '../../packages/shared/combat/rules'
 import { createBot } from '../../packages/shared/match/bot'
@@ -13,8 +15,12 @@ import { createMatch, disposeMatch, getOperator, joinMatch, operators, pickup, s
 
 export type BalanceMatch = ReturnType<typeof runMatch>
 
-/** Runs one seeded match, forcing `final` by zeroing the other finals' weights. */
-export function runMatch(seed: number, difficulty: BotDifficulty, round = 1, final: FinalId = 'sumo') {
+/**
+ * Runs one seeded match, forcing `final` by zeroing the other finals' weights. With `deal`, the tick before the final
+ * every pilot is given a rig in rotation (no rig counts as one), so each rig plays each final on comparable builds.
+ * Patches over the dealt rig's caps are dropped without spilling.
+ */
+export function runMatch(seed: number, difficulty: BotDifficulty, round = 1, final: FinalId = 'sumo', deal = false) {
   const spills: Record<SpillVerb, number> = {
     damage: 0, launch: 0, spike: 0, parry: 0, death: 0, 'bounty death': 0, 'rig overflow': 0,
   }
@@ -57,6 +63,7 @@ export function runMatch(seed: number, difficulty: BotDifficulty, round = 1, fin
         }
       }
       const nextId = match.nextId
+      if (deal && live && match.tick + 1 === scrambleEnd) dealRigs()
       stepMatch(match)
       if (match.nextId !== nextId) nextExpiry = match.tick + 1
       if (live) {
@@ -86,6 +93,17 @@ export function runMatch(seed: number, difficulty: BotDifficulty, round = 1, fin
     if (!reveal || !builds || !match.result) throw new Error(`Seed ${seed} did not finish the full match.`)
     return { seed, round, final, samples, reveal, builds, leaderTicks, liveDamage, damage, spills, stolen, pickCounts, rigPicks, expired,
       result: match.result }
+
+    function dealRigs() {
+      const options = [undefined, ...rigIds]
+      roster.forEach((pilot, seat) => {
+        equipRig(pilot, options[(seat + seed + round) % options.length])
+        for (const kind of patchIds) {
+          const over = pilot.patches[kind] - patchCap(pilot.rig.id, kind)
+          if (over > 0) addPatches(pilot, kind, -over)
+        }
+      })
+    }
 
     function captureBuilds() {
       return roster.map(pilot => ({

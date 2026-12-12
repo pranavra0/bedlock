@@ -43,6 +43,7 @@ const bounce = (node: HTMLElement, value: string, strength = 1.28) => {
 const streakCallouts: Record<number, string> = { 2: 'DOUBLE', 3: 'TRIPLE', 4: 'RAMPAGE', 5: 'UNSTOPPABLE', 6: 'LEGENDARY' }
 
 export class Hud {
+  grappleKey = 'V'
   private readonly reticle = element('reticle')
   private readonly frameCounter = element('frame-counter')
   private readonly scope = element('sniper-scope')
@@ -368,8 +369,10 @@ export class Hud {
       text(element('rig-name'), rig.symbol + ' ' + rig.name)
       const charge = rig.burst ? burstCharge(a) : undefined
       const state = element('rig-state')
-      state.hidden = charge === undefined && !a.rig.tether
-      text(state, a.rig.tether ? 'Line out · dash to slingshot' : charge === undefined ? '' : charge >= 1 ? 'Burst ready' : 'Burst ' + Math.round(charge * 100) + '%')
+      state.hidden = charge === undefined && !rig.tether
+      text(state, rig.tether ? a.rig.tether ? 'Release ' + this.grappleKey + ' to swing out'
+        : a.world.tick < (a.rig.tetherReadyAt ?? 0) ? 'Rewinding line' : 'Hold ' + this.grappleKey + ' to grapple'
+        : charge === undefined ? '' : charge >= 1 ? 'Burst ready' : 'Burst ' + Math.round(charge * 100) + '%')
     }
     this.showPatches(a)
 

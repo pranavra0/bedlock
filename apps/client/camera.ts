@@ -1,5 +1,7 @@
 import { cameraDistance } from '../../packages/shared/movement/motor'
 import { aimPose, facingOf } from '../../packages/shared/combat/aim'
+import { combatTargets, traceShot } from '../../packages/shared/combat/hitboxes'
+import { currentWeapon } from '../../packages/shared/combat/weapons'
 import type { Pilot } from '../../packages/shared/combat/combatant'
 import { MathUtils, PerspectiveCamera, Vector3 } from 'three'
 import { length, type Vec3, plus, scale, unit, vec } from '../../packages/shared/movement/math'
@@ -32,6 +34,15 @@ export class FollowCamera {
   speedFeel = 0
   private bank = 0
   private boom = 0
+  private readonly framing = new Vector3()
+  private readonly offset = new Vector3()
+  private readonly side = new Vector3()
+  private readonly swing = new Vector3()
+  private motion?: { grounded: boolean; sliding: boolean; vertical: number; wallKick: boolean; tether: boolean }
+  private takeoff = 0
+  private landing = 0
+  private roomFraction = 1
+  private shotKick = 0
   private shakeFor = 0
   private shakeDuration = 1
   private shakeStrength = 0
@@ -51,6 +62,18 @@ export class FollowCamera {
   }
 
   dash() { this.dashKick = 7 }
+
+  weaponKick(weapon: PilotWeapon) {
+    if (weapon === 'shotgun' || weapon === 'launcher') this.shotKick = weapon === 'launcher' ? 1 : 0.65
+  }
+
+  clearMotion() {
+    this.motion = undefined
+    this.takeoff = this.landing = this.dashKick = this.bank = this.boom = this.speedFeel = 0
+    this.framing.set(0, 0, 0)
+    this.shotKick = 0
+    this.roomFraction = 1
+  }
 
   /** A huge blast nearby: the view punches wide. */
   blast(strength: number) { this.dashKick = Math.max(this.dashKick, 10 * strength) }
@@ -152,36 +175,79 @@ export class FollowCamera {
       this.impactDirection.multiplyScalar(Math.exp(-elapsed * impactFeedback.recoveryRate))
     }
     this.dashKick = MathUtils.damp(this.dashKick, 0, 14, elapsed)
+    this.shotKick *= Math.exp(-elapsed * 17)
     this.shakeFor = Math.max(0, this.shakeFor - elapsed)
     const aim = aimPose(arena.look.aimRig, m, position, input.sampleAim(), arena.look.recoil)
     this.cameraForward.set(aim.direction.x, aim.direction.y, aim.direction.z)
-    const closer = cameraDistance(arena.movement, aim.origin, this.cameraForward, 0.55 * (1 - arena.look.aimRig.ads))
     const ads = arena.look.aimRig.ads
     const speed = length(m.velocity)
-    // Speed reads in two stages: a cruise ramp, then an overdrive band only big Thrust builds reach.
-    const rush = MathUtils.smoothstep(speed, 10, 50) * (1 - ads)
-    const overdrive = MathUtils.smoothstep(speed, 50, 95) * (1 - ads)
-    this.speedFeel = Math.min(1, rush * 0.55 + overdrive * 0.45)
-    this.boom = MathUtils.damp(this.boom, rush * 1.6 + overdrive * 0.9, 6, elapsed)
-    const behind = unit(scale(aim.direction, -1))
-    const setback = this.boom > 0.01 ? cameraDistance(m, aim.origin, behind, this.boom) : 0
-    this.view.position.copy(aim.origin).addScaledVector(this.cameraForward, closer - setback)
+    const planar = Math.hypot(m.velocity.x, m.velocity.z)
+    const show = reduced ? 0 : (1 - ads) ** 3
+    const rush = MathUtils.smoothstep(speed, 10, 50)
+    const overdrive = MathUtils.smoothstep(speed, 50, 95)
+    const slide = m.grounded && m.sliding ? MathUtils.smoothstep(planar, 4, 18) : 0
+    const wallKick = m.wallKick > 0
+    const line = arena.rig.tether
+    const last = this.motion
+    if (last && !last.grounded && m.grounded) this.landing = MathUtils.smoothstep(-last.vertical, 3, 19)
+    if (last && (!last.wallKick && wallKick || last.sliding && !m.grounded || last.tether && !line && !m.grounded)) this.takeoff = 1
+    this.motion = { grounded: m.grounded, sliding: m.grounded && m.sliding, vertical: m.velocity.y, wallKick, tether: Boolean(line) }
+    this.landing *= Math.exp(-elapsed * 12)
+    this.takeoff *= Math.exp(-elapsed * 6)
+
+    this.side.set(Math.cos(input.yaw), 0, -Math.sin(input.yaw))
+    const lateral = this.side.dot(m.velocity)
+    const sideForce = this.side.dot(m.acceleration)
+    const bankNormal = m.grounded && m.sliding ? this.side.dot(m.surfaceNormal) : 0
+    const awayFromWall = wallKick && m.lastWallNormal ? this.side.dot(m.lastWallNormal) : 0
+    this.swing.set(0, 0, 0)
+    if (line) this.swing.copy(line.anchor).sub(position).normalize()
+    const swingSide = this.side.dot(this.swing)
+    const dash = this.dashKick / 7
+
+    this.speedFeel = Math.min(1, (rush * 0.55 + overdrive * 0.45 + dash * 0.36 + slide * 0.15) * show)
+    this.boom = MathUtils.damp(this.boom,
+      rush * 1.15 + overdrive * 0.9 + slide * 0.56 + dash * 0.75 + this.takeoff * 0.72 + (line ? 0.62 : 0), 8, elapsed)
+    const sideOffset = MathUtils.clamp(-lateral * 0.021 + bankNormal * 0.7 + awayFromWall * 0.36 - swingSide * 0.83, -1.05, 1.05)
+    const heightOffset = -slide * 0.44 - this.landing * 0.25 - this.swing.y * 0.28 + this.takeoff * 0.15
+    this.framing.lerp(this.offset.copy(this.side).multiplyScalar(sideOffset).addScaledVector(up, heightOffset),
+      1 - Math.exp(-elapsed * 9))
+    this.offset.copy(this.framing).multiplyScalar(show)
+      .addScaledVector(this.cameraForward, (0.48 - this.boom - this.shotKick * 0.42) * show)
+    const distance = this.offset.length()
+    this.view.position.copy(aim.origin)
+    this.lookAt.copy(aim.origin).add(this.cameraForward)
+    if (distance > 0.001) {
+      const target = traceShot(arena, aim.origin, aim.direction, currentWeapon(arena).range, combatTargets(arena))
+      const clearance = this.swing.copy(target.point).sub(aim.origin).length()
+      this.offset.multiplyScalar(1 / distance)
+      const forward = this.offset.dot(this.cameraForward)
+      const room = forward > 0 ? Math.min(distance, Math.max(0, clearance - 0.25) / forward) : distance
+      if (clearance > 0.25) {
+        const fraction = room > 0 ? cameraDistance(m, aim.origin, this.offset, room) / distance : 0
+        this.roomFraction = Math.min(fraction, MathUtils.damp(this.roomFraction, fraction, 13, elapsed))
+        this.view.position.addScaledVector(this.offset, this.roomFraction * distance)
+        // Converge on the gunbot's intended point after moving off the aim ray.
+        this.lookAt.copy(target.point)
+      }
+    }
     if (this.impactDirection.lengthSq() > 0) this.view.position.addScaledVector(this.impactDirection,
       contact.held ? -0.018 * this.impactKick : -0.008 * this.impactKick)
-    this.applyShake(0.3 * (1 - ads))
-    this.view.lookAt(this.lookAt.copy(aim.origin).add(this.cameraForward))
+    this.applyShake(0.3 * show)
+    this.view.lookAt(this.lookAt)
     // Look-back: a short glance toward the pilot just passed. The aim stays where it was.
-    if (glance && ads < 0.05) {
+    if (glance && ads < 0.05 && !reduced) {
       const from = { x: this.view.position.x, y: this.view.position.y, z: this.view.position.z }
       const yaw = glanceYaw(from, unit(vec(aim.direction.x, 0, aim.direction.z)), glance.point, glance.weight)
       if (yaw) this.view.rotateOnWorldAxis(up, yaw)
     }
-    const lateral = m.velocity.x * Math.cos(input.yaw) - m.velocity.z * Math.sin(input.yaw)
-    this.bank = MathUtils.damp(this.bank, reduced ? 0 : MathUtils.clamp(lateral * 0.002, -0.035, 0.035) * rush, 6, elapsed)
-    this.view.rotateZ(this.bank)
-    const boost = reduced ? 0 : rush * 13 + overdrive * 9
+    const roll = MathUtils.clamp(lateral * 0.0013 * rush + sideForce * 0.00045 - bankNormal * 0.2
+      - awayFromWall * 0.04 + swingSide * 0.045, -0.095, 0.095)
+    this.bank = MathUtils.damp(this.bank, roll, 8, elapsed)
+    this.view.rotateZ(this.bank * show)
+    const boost = rush * 9 + overdrive * 7 + slide * 2 + this.takeoff * 3 + (line ? 3.5 : 0)
     const aimedFov = weapon === 'sniper' ? 22 : 52
-    this.fovToward(this.fov + boost * (1 - ads) + this.dashKick * (1 - ads * 0.75)
+    this.fovToward(this.fov + (boost + this.dashKick + this.shotKick * 2) * show
       + (aimedFov - this.fov) * ads, elapsed, this.impactKick * (1 - ads))
     return aim.direction
   }

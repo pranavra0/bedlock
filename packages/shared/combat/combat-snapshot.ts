@@ -72,6 +72,8 @@ export function restorePilot(entity: Pilot, snapshot: ArenaState) {
   applyRoleProfile(entity)
   if (rig?.tether) entity.rig.tether = rig.tether
   else delete entity.rig.tether
+  if (rig?.tetherReadyAt !== undefined) entity.rig.tetherReadyAt = rig.tetherReadyAt
+  else delete entity.rig.tetherReadyAt
   entity.world.entities.set(entity.id, dashControl, dash ?? { readyAt: 0 })
   if (percent) entity.world.entities.set(entity.id, damagePercent, percent)
   else entity.world.entities.remove(entity.id, damagePercent)

@@ -116,7 +116,8 @@ export function patchedRig(rig: Rig | undefined, counts: MovementPatches, base =
     patched.tether = { ...tether,
       range: tether.range + lift * t.lift.range, duration: tether.duration + lift * t.lift.duration,
       reel: tether.reel + thrust * t.thrust.reel, slingshot: tether.slingshot + thrust * t.thrust.slingshot,
-      terrainReach: turn * t.turn.terrainReach, terrainCone: Math.max(0, turn * t.turn.terrainCone) }
+      terrainReach: (tether.terrainReach ?? 0) + turn * t.turn.terrainReach,
+      terrainCone: Math.max(0, (tether.terrainCone ?? 0) + turn * t.turn.terrainCone) }
   }
   if (patched && skate) {
     const k = m.skate

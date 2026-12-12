@@ -15,6 +15,8 @@ const { values } = parseArgs({ options: {
   jobs: { type: 'string', default: '4' },
   out: { type: 'string' },
   finals: { type: 'string', default: finalIds.join(',') },
+  /** Deal every pilot a rig in rotation before the final, so the rig matrix compares rigs on equal samples. */
+  deal: { type: 'boolean', default: false },
 } })
 
 const seeds = values.seeds!.split(',').map(seed => /^\d+$/.test(seed) ? Number(seed) : NaN)
@@ -29,7 +31,7 @@ if (seeds.some(seed => !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
 
 const forced = values.finals!.split(',') as FinalId[]
 if (forced.some(final => !finalIds.includes(final))) throw new Error(`Finals are ${finalIds.join(', ')}.`)
-const requests = forced.flatMap(final => seeds.flatMap(seed => Array.from({ length: count }, (_, index) => ({ seed, round: index + 1, difficulty, final }))))
+const requests = forced.flatMap(final => seeds.flatMap(seed => Array.from({ length: count }, (_, index) => ({ seed, round: index + 1, difficulty, final, deal: values.deal! }))))
 const results: BalanceMatch[] = []
 const workers = Array.from({ length: Math.min(jobs, requests.length) }, () =>
   fork(new URL('./worker.ts', import.meta.url), [], { serialization: 'advanced' }))
@@ -56,7 +58,7 @@ try {
   for (const worker of workers) worker.kill()
 }
 
-const report = balanceReport(results, difficulty)
+const report = balanceReport(results, difficulty, values.deal)
 if (values.out) {
   await mkdir(dirname(values.out), { recursive: true })
   await writeFile(values.out, report)

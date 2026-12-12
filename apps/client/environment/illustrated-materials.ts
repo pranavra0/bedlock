@@ -4,9 +4,7 @@ export const illustratedKind = {
   glass: 18,
   metal: 19,
   stone: 20,
-  water: 21,
   sandstone: 22,
-  lake: 23,
 } as const
 
 const { concrete, enamel, glass, stone, sandstone } = illustratedKind
@@ -63,22 +61,5 @@ export const illustratedMaterialsGLSL = /* glsl */ `
     base *= mix(vec3(.70, .81, .98), vec3(.98, 1.04, 1.09), smoothstep(-.48, .20, reflection.y));
     base = mix(base, mix(paint, sky, .65), (.06 + .26 * strip + .08 * glancing) * (.65 + .35 * sun));
     return mix(base, uSunTint, .24 * glint);
-  }
-
-  vec3 illustratedWater(vec3 paint, vec3 world, vec3 normal, vec3 eye, float distanceToEye, float shore) {
-    vec2 p = world.xz;
-    float skyAngle = 1.0 - clamp(abs(dot(normal, eye)), 0.0, 1.0);
-    float mirror = .16 + .48 * skyAngle * skyAngle;
-    float sun = castLight(world, normal, max(.1, dot(normal, uSun))) * cloudLight(world);
-    float t = uTime * .65;
-    float flow = sin(p.y * 1.55 - t + 1.65 * sin(p.x * .25 + p.y * .18));
-    float breaks = sin(p.x * 1.04 - p.y * .31) + .57 * sin(p.x * 2.29 + p.y * .41 - t * .42);
-    float wake = smoothstep(.86, .99 + fwidth(flow), flow) * smoothstep(.15, .94, breaks);
-    float detail = 1.0 - smoothstep(26.0, 95.0, distanceToEye);
-    vec3 depth = mix(paint * vec3(.43, .75, .91), paint * vec3(.78, .94, 1.02), sun);
-    depth = mix(depth, mix(paint * vec3(.70, .96, .91), paint * vec3(1.45, 1.34, 1.04), sun), shore);
-    vec3 sky = mix(uSkyHorizon, horizonColor(-eye), .30);
-    vec3 body = mix(depth, sky, mirror * (.62 + .38 * sun));
-    return mix(body, mix(sky, uRimTint, .22), wake * detail * (.14 + .20 * sun));
   }
 `

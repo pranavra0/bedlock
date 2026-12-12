@@ -6,7 +6,7 @@ import type { ArenaInput } from './combat-input'
 import { restorePilot, snapshotPilot } from './combat-snapshot'
 import { health, motion } from './components'
 import { addBody } from './spatial'
-import { equipRig } from './rig'
+import { equipRig, tetherAnchor } from './rig'
 import { createVitals } from './rules'
 import { createCombatWorld, disposeCombatWorld, spawnPilot, stepCombat } from './world'
 
@@ -21,30 +21,48 @@ const input = (dash = false): ArenaInput => ({
 beforeAll(async () => { await RAPIER.init() })
 afterEach(() => { for (const world of worlds.splice(0)) disposeCombatWorld(world) })
 
-it('hooks an unfamiliar living body with the Tether, yanks it, and replays the line from a snapshot', () => {
-  const world = createCombatWorld([floor], { authoritative: true })
+it('swings past an unfamiliar damageable body, dashes independently and replays a grapple release', () => {
+  const wall: StageBox = { center: vec(3, 8, -23), size: vec(5, 10, 1), tone: 'wall' }
+  const world = createCombatWorld([floor, wall], { authoritative: true })
   worlds.push(world)
-  const pilot = spawnPilot(world, vec(0, 0.02, 0), { id: 'pilot' })
+  const pilot = spawnPilot(world, vec(0, 4, 0), { id: 'pilot' })
   equipRig(pilot, 'tether')
-  // A floating crate with health and a body: no pilot or dummy code knows about it.
-  const crate = { velocity: vec() }
+  pilot.movement.velocity = vec(14, 0, 0)
+  const fuel = pilot.movement.rocket.fuel
+  // A body under the crosshair is never a terrain anchor.
   world.entities.create('crate')
-  addBody(world, 'crate', { position: vec(0, 1.3, -14) }, crate, { mass: 1 })
+  addBody(world, 'crate', { position: vec(0, 5.3, -14) }, { velocity: vec() }, { mass: 1 })
   world.entities.set('crate', health, createVitals(30))
+  const aim = { ...input().aim, yaw: -0.019 }
+  const command = (grapplePressed: boolean, grappleHeld: boolean, dash = false): ArenaInput => ({
+    ...input(dash), aim, combat: { ...input(dash).combat, grapplePressed, grappleHeld },
+  })
+  const step = (value: ArenaInput) => stepCombat(world, [{ pilot, input: value }], true, false)
 
-  stepCombat(world, [{ pilot, input: input(true) }], true, false)
-  expect(pilot.rig.tether?.target).toBe('crate')
-  expect(world.entities.get('crate', motion)!.velocity.z).toBeGreaterThan(5)
+  const anchor = tetherAnchor(pilot, aim)
+  expect(anchor?.z).toBeCloseTo(-22.5, 1)
+  step(command(true, true))
+  expect(pilot.rig.tether?.anchor).toEqual(anchor)
+  expect(world.entities.get('crate', motion)!.velocity).toEqual(vec())
+  expect(pilot.movement.velocity.x).toBeGreaterThan(13)
+  expect(pilot.movement.rocket.fuel).toBe(fuel)
+
+  for (let tick = 0; tick < 10; tick++) step(command(false, true))
+  expect(pilot.movement.velocity.z).toBeLessThan(-8)
+  step(command(false, true, true))
+  expect(world.events.some(({ event }) => event.type === 'dash')).toBe(true)
+  expect(pilot.rig.tether).toBeDefined()
+  expect(pilot.movement.rocket.fuel).toBeLessThan(fuel)
 
   const saved = snapshotPilot(pilot)
-  for (let tick = 0; tick < 10; tick++) stepCombat(world, [{ pilot, input: input() }], true, false)
-  expect(pilot.movement.velocity.z).toBeLessThan(-5)
-  const reeled = pilot.movement.position.z
-
+  step(command(false, false))
+  const released = snapshotPilot(pilot)
+  expect(released.rig.tether).toBeUndefined()
+  expect(released.rig.tetherReadyAt).toBeGreaterThan(world.tick)
+  expect(tetherAnchor(pilot, aim)).toBeUndefined()
   restorePilot(pilot, saved)
-  expect(pilot.rig.tether?.target).toBe('crate')
-  expect(pilot.movement.tuning.rocket).toMatchObject({ hover: true })
-  expect(reeled).toBeLessThan(-0.5)
+  step(command(false, false))
+  expect(snapshotPilot(pilot)).toEqual(released)
 })
 
 it('lets an Anchor hover in place without fuel while its tank stays a budget of darts', () => {

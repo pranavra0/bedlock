@@ -1,12 +1,12 @@
-import { BufferGeometry, Float32BufferAttribute, Matrix4, Mesh, Quaternion, Euler, Vector3, type BufferAttribute } from 'three'
+import { Box3, BufferGeometry, Float32BufferAttribute, Matrix4, Quaternion, Euler, Vector3, type BufferAttribute } from 'three'
 import { paradisoDocument } from '../../../packages/content/maps/edited-paradiso'
 import { collisionSolid, decodeSolid, documentSolids, documentTraversal, type HullData, type SolidData, type WorldDocument, type WorldObject } from '../../../packages/content/maps/world-document'
 import { distanceToPath } from '../../../packages/content/maps/landforms'
 import { paradisoUnderside, rounded } from '../../../packages/content/maps/paradiso/island'
 import { regions, type PlanPoint, type RegionId } from '../../../packages/content/maps/paradiso/plan'
 import { type Vec3 } from '../../../packages/shared/movement/math'
-import { heightfieldMesh, heightIndex } from '../../../packages/shared/physics/heightfield'
-import type { StageBox, StageHeightfield, StageHull, StageSolid } from '../../../packages/shared/physics/stage'
+import { heightfieldMesh, heightIndex, sampleHeightfield } from '../../../packages/shared/physics/heightfield'
+import type { StageBox, StageHeightfield, StageSolid } from '../../../packages/shared/physics/stage'
 import { addStageSolid } from './architecture'
 import type { EnvironmentKit } from './kit'
 import type { Finish } from './materials'
@@ -14,6 +14,7 @@ import { addMeadow } from './meadow'
 import { addScenery, addSceneryMotion } from './scenery-view'
 import type { StageBuild } from './stage'
 import { addTraversal, addTraversalStreams } from './traversal-view'
+import { meshShore, type WaterShape } from './water'
 
 /**
  * Paradiso: Dunes' painted meadow carried across the island, blending into a toy desert in the Ruins, cream paving in
@@ -33,16 +34,22 @@ export function paradisoStage(dressed: boolean): StageBuild {
       if (!dressed) return
       addSceneryMotion(root, materials, moving)
       materials.setCloudShade(0.28)
+      const bed = waterBed(document)
       addMeadow(root, materials, decodeSolid(document.landscape.surface) as StageHeightfield,
         [...documentSolids({ ...document,objects:document.objects.filter(o => !o.visual || !('solid' in o.visual) || o.visual.style !== 'cover') }).filter(s => !('heights' in s)),
           ...document.objects.flatMap(o => o.visual && 'solid' in o.visual && o.visual.style === 'standard' && 'path' in o.visual.solid ? [decodeSolid(o.visual.solid)] : [])], tier, (x, z, y, up) => {
-          if (y < paradisoUnderside + 5) return false
+          if (y < paradisoUnderside + 5 || bed(x, z, y) > .35) return false
           const [desert, paved] = zones(x, z)
           return desert < .3 && !(paved > .5 && up > .9)
         })
     }
   }
 }
+
+const objectMatrix = ({ transform: t, pivot }: WorldObject) =>
+  new Matrix4().compose(new Vector3(t.position.x, t.position.y, t.position.z),
+    new Quaternion().setFromEuler(new Euler(t.rotation.x, t.rotation.y, t.rotation.z)), new Vector3(t.scale.x, t.scale.y, t.scale.z))
+    .multiply(new Matrix4().makeTranslation(-pivot.x, -pivot.y, -pivot.z))
 
 /** Same authored materials in the game and editor. The editor gives each call its own selectable group. */
 export function drawWorldObject(kit: EnvironmentKit, object: WorldObject, document: WorldDocument, dressed = true) {
@@ -52,42 +59,71 @@ export function drawWorldObject(kit: EnvironmentKit, object: WorldObject, docume
   }
   const visual = object.visual
   if (!visual) return []
+  const matrix = objectMatrix(object)
   if ('model' in visual) {
-    const t = object.transform
-    const matrix = new Matrix4().compose(new Vector3(t.position.x,t.position.y,t.position.z),
-      new Quaternion().setFromEuler(new Euler(t.rotation.x,t.rotation.y,t.rotation.z)), new Vector3(t.scale.x,t.scale.y,t.scale.z))
-      .multiply(new Matrix4().makeTranslation(-object.pivot.x,-object.pivot.y,-object.pivot.z))
     return addScenery(kit, [visual.model], matrix)
   }
-  const t = object.transform
-  const matrix = new Matrix4().compose(new Vector3(t.position.x,t.position.y,t.position.z),
-    new Quaternion().setFromEuler(new Euler(t.rotation.x,t.rotation.y,t.rotation.z)),new Vector3(t.scale.x,t.scale.y,t.scale.z))
-    .multiply(new Matrix4().makeTranslation(-object.pivot.x,-object.pivot.y,-object.pivot.z))
   const solid = decodeSolid(visual.solid)
   kit.withTransform(matrix, () => {
-    if (visual.style === 'ground' && 'heights' in solid) addGround(kit, solid, true, document.landscape)
+    if (visual.style === 'ground' && 'heights' in solid) addGround(kit, solid, true, document.landscape, waterBed(document))
     else if (visual.style === 'cover') addCover(kit, solid, document.landscape.surface)
-    else if (visual.style === 'water' && 'vertices' in solid) addWater(kit, solid, object.id === 'water/mirror-lake')
+    else if (visual.style === 'water' && 'vertices' in solid) addIslandWater(kit, solid, document, matrix)
     else addStageSolid(kit, solid, visual.style === 'standard' ? 'standard' : 'plain',
       visual.style === 'standard' ? undefined : paint(solid, object.region as RegionId), visual.smooth)
   })
   return []
 }
 
-function addWater(kit: EnvironmentKit, { vertices, faces }: StageHull, lake: boolean) {
-  const geometry = new BufferGeometry().setIndex([...faces])
-    .setAttribute('position', new Float32BufferAttribute(vertices.flatMap(({ x, y, z }) => [x, y, z]), 3))
-  geometry.computeVertexNormals()
-  if (lake) {
-    geometry.computeBoundingBox()
-    const bounds = geometry.boundingBox!
-    const center = bounds.getCenter(new Vector3())
-    const size = bounds.getSize(new Vector3())
-    geometry.setAttribute('uv', new Float32BufferAttribute(vertices.flatMap(({ x, z }) => [
-      2 * (x - center.x) / (size.x || 1), 2 * (z - center.z) / (size.z || 1),
-    ]), 2))
+const levelPool = (vertices: readonly Vec3[]) => vertices.length > 0
+  && vertices.every(point => Math.abs(point.y - vertices[0].y) <= .06)
+
+function addIslandWater(kit: EnvironmentKit, surface: WaterShape, document: WorldDocument, placement: Matrix4) {
+  if (!levelPool(surface.vertices)) {
+    kit.water(surface, { channel: true, depth: .5 })
+    return
   }
-  kit.mesh(lake ? 'lakeWater' : 'inlandWater', new Mesh(geometry))
+  const terrain = document.objects.find(object => object.visual && 'solid' in object.visual && object.visual.style === 'ground')?.visual
+  const bed = decodeSolid(terrain && 'solid' in terrain ? terrain.solid : document.landscape.surface)
+  const placed = new Vector3()
+  kit.water(surface, {
+    depth: point => {
+      placed.copy(point).applyMatrix4(placement)
+      const height = 'heights' in bed ? sampleHeightfield(bed, placed.x, placed.z) : undefined
+      return height === undefined ? 1.5 : Math.min(3.5, placed.y - height)
+    },
+  })
+}
+
+/** Sand extends a little beyond a pool's open edge to paint a continuous beach and bed. */
+function waterBed(document: WorldDocument) {
+  const beach = 2.1
+  const pools = document.objects.flatMap(object => {
+    const visual = object.visual
+    if (!visual || !('solid' in visual) || visual.style !== 'water' || !('vertices' in visual.solid)
+      || !levelPool(visual.solid.vertices)) return []
+    const matrix = objectMatrix(object)
+    const vertices = visual.solid.vertices.map(point => new Vector3().copy(point).applyMatrix4(matrix))
+    if (!levelPool(vertices)) return []
+    const outline = meshShore({ vertices, faces: visual.solid.faces })
+    const { min, max } = new Box3().setFromPoints(vertices).expandByScalar(beach)
+    return [{ outline, y: vertices[0].y, min, max }]
+  })
+  return (x: number, z: number, y: number) => {
+    let weight = 0
+    for (const pool of pools) {
+      if (y > pool.y + 1.2 || y < pool.y - 5 || x < pool.min.x || x > pool.max.x || z < pool.min.z || z > pool.max.z) continue
+      let inside = false, nearest = beach
+      for (const [a, b] of pool.outline) {
+        const dx = b.x - a.x, dz = b.z - a.z
+        const along = Math.min(1, Math.max(0, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)))
+        nearest = Math.min(nearest, Math.hypot(x - a.x - dx * along, z - a.z - dz * along))
+        if ((a.z > z) !== (b.z > z) && x < a.x + dx * (z - a.z) / dz) inside = !inside
+      }
+      const sand = (inside ? 1 : ease(1 - nearest / beach)) * ease((pool.y + 1.2 - y) / 1.2)
+      weight = Math.max(weight, sand)
+    }
+    return weight
+  }
 }
 
 /** Structural steel and oxide keep their own finishes; everything else takes its region's colors. */
@@ -156,7 +192,8 @@ const tintsOf = (vertices: readonly Vec3[]) => vertices.map(({ x, z }) => zones(
  * The heightfield inside the rim. Its stepped edge is covered by the rim band, the ground rolled smoothly over the lip
  * down to the cliff skirt.
  */
-function addGround(kit: EnvironmentKit, field: StageHeightfield, dressed: boolean, landscape: Pick<WorldDocument['landscape'], 'rimBand' | 'outline' | 'surface'>) {
+function addGround(kit: EnvironmentKit, field: StageHeightfield, dressed: boolean, landscape: Pick<WorldDocument['landscape'], 'rimBand' | 'outline' | 'surface'>,
+  bed: ReturnType<typeof waterBed>) {
   const { rimBand, outline } = landscape
   const surface = decodeSolid(landscape.surface) as StageHeightfield
   const mesh = heightfieldMesh(field)
@@ -215,7 +252,13 @@ function addGround(kit: EnvironmentKit, field: StageHeightfield, dressed: boolea
         if (n) normals.setXYZ(k, n.x, n.y, n.z)
       }
     }
-    kit.hull('islandGround', { vertices: shape, faces }, undefined, normals, tintsOf(shape))
+    const tints = shape.map(({ x, y, z }) => {
+      const tint = zones(x, z)
+      const sand = bed(x, z, y)
+      if (sand > 0) tint[0] = -sand
+      return tint
+    })
+    kit.hull('islandGround', { vertices: shape, faces }, undefined, normals, tints)
   }
 }
 

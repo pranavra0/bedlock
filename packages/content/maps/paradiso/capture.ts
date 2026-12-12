@@ -443,14 +443,41 @@ function waterObject(id: string, name: string, region: string, solid: HullData):
   const pivot = solidPivot(solid)
   return { id, name, region, pivot, transform: identity(pivot), visual: { solid, style: 'water' }, collisions: [] }
 }
+/** Fit the pool to the bowl while keeping its authored limit where the bank falls away. */
+function mirrorLakeSurface(lake: WaterLayout['lake'], ground: StageHeightfield): HullData {
+  const center = { x: lake.x, y: lake.water, z: lake.z }
+  const count = 72
+  const ring = Array.from({ length: count }, (_, i) => {
+    const angle = i / count * Math.PI * 2
+    const dx = Math.cos(angle), dz = Math.sin(angle)
+    const limit = lake.radius - 4 + .35 * Math.sin(angle * 5) + .22 * Math.cos(angle * 9)
+    const point = (r: number) => ({ x: lake.x + r * dx, y: lake.water, z: lake.z + r * dz })
+    const atBank = (r: number) => {
+      const p = point(r)
+      return (sampleHeightfield(ground, p.x, p.z) ?? -Infinity) > lake.water
+    }
+    for (let r = .5; r <= limit; r += .5) {
+      if (!atBank(r)) continue
+      let wet = r - .5, dry = r
+      for (let j = 0; j < 6; j++) {
+        const middle = (wet + dry) / 2
+        if (atBank(middle)) dry = middle
+        else wet = middle
+      }
+      // Run a little under the bank so the two meshes meet between samples.
+      return point(Math.min(limit, dry + .10))
+    }
+    return point(limit)
+  })
+  const vertices = [center, ...ring]
+  return { vertices, faces: upward(vertices, ring.map((_, i) => [0, i + 1, (i + 1) % count + 1])), tone: 'floor' }
+}
+
 function waterObjects(doc: WorldDocument, { lake }: WaterLayout): WorldObject[] {
   const objects: WorldObject[] = []
-  const ring = Array.from({ length: 24 }, (_, i) => {
-    const a = i / 24 * Math.PI * 2
-    return { x: lake.x + Math.cos(a) * (lake.radius - 4), y: lake.water, z: lake.z + Math.sin(a) * (lake.radius - 4) }
-  })
-  objects.push(waterObject('water/mirror-lake', 'Mirror Lake', 'bloom', {
-    vertices: ring, faces: upward(ring, ring.slice(2).map((_, i) => [0, i + 1, i + 2] as const)), tone: 'floor' }))
+  const ground = (groundOf(doc)!.visual as { solid: Grid }).solid
+  objects.push(waterObject('water/mirror-lake', 'Mirror Lake', 'bloom',
+    mirrorLakeSurface(lake, { ...ground, heights: Float32Array.from(ground.heights) })))
   // The Flume's water rides its trough's own curve.
   const trough = doc.objects.find(o => o.region === 'highlands' && o.visual && 'solid' in o.visual && 'path' in o.visual.solid
     && o.visual.solid.profile === 'halfpipe')

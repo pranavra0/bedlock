@@ -20,7 +20,7 @@ import type { GlideTuning, SkateTuning } from '../../content/rigs/pilot'
 import type { RollTuning } from '../../content/abilities/pilot'
 
 /** A line pulling the pilot toward `anchor`: closing speed is held at `reel` or more, the rest of the velocity swings free. */
-export interface MovementRope { anchor: Vec3; reel: number }
+export interface MovementRope { anchor: Vec3; reel: number; acceleration: number }
 
 export interface MovementInput {
   wish: Vec3
@@ -77,10 +77,15 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
   const roll = options?.roll
   const crouching = tuning.slide && input.crouch && !roll
   const canSlide = crouching && !diving && rocket.recovery === 0
-  if (!diving) updateCrouch(motor, crouching || motor.tuning.crouchWithoutSlide && input.crouch)
+  const approachingSlide = canSlide && slideApproach(motor, input.wish)
+  if (!diving) updateCrouch(motor, crouching && !approachingSlide || motor.tuning.crouchWithoutSlide && input.crouch)
   motor.sliding = canSlide && shouldSlide(motor)
   if (!diving && rocket.recovery === 0 && motor.jumpBuffer > 0) {
-    if (motor.coyoteTime > 0) jumpWithSpeed(motor, motor.tuning.jumpHeight, 'Jump')
+    if (motor.coyoteTime > 0) {
+      const lift = motor.sliding ? Math.max(0, Math.min(motor.velocity.y, motor.tuning.slideJumpLift)) : 0
+      jumpWithSpeed(motor, motor.tuning.jumpHeight, 'Jump')
+      motor.velocity.y += lift
+    }
     else if (input.jump && options?.airJump) {
       const horizontal = plus(flat(motor.velocity), scale(input.wish, options.airJump.push))
       const speed = length(horizontal)
@@ -284,7 +289,7 @@ function reelIn(motor: MovementMotor, rope: MovementRope) {
   const toward = scale(offset, 1 / distance)
   const closing = dot(motor.velocity, toward)
   if (closing >= rope.reel) return
-  motor.velocity = plus(motor.velocity, scale(toward, rope.reel - closing))
+  motor.velocity = plus(motor.velocity, scale(toward, Math.min(rope.reel - closing, rope.acceleration * TICK)))
   if (motor.grounded && motor.velocity.y > 0.08) {
     motor.grounded = false
     motor.coyoteTime = 0
@@ -353,15 +358,29 @@ function shouldSlide(motor: MovementMotor) {
   return speed >= (motor.sliding ? Math.min(entry, t.slideEndSpeed) : entry)
 }
 
+/** Let a nearly ready run carry into a held slide instead of braking into a crouch. */
+function slideApproach(motor: MovementMotor, wish: Vec3) {
+  const t = motor.tuning
+  if (!motor.grounded || motor.sliding || motor.height !== t.standingHeight || shouldSlide(motor)) return false
+  const along = dot(reject(motor.velocity, motor.surfaceNormal), unit(reject(wish, motor.surfaceNormal)))
+  return along > t.crouchSpeed && t.runSpeed >= t.slideStartSpeed
+    && t.slideStartSpeed - along <= t.groundAcceleration * t.slideApproachSeconds
+}
+
 function accelerateOnGround(motor: MovementMotor, wish: Vec3, steering = 1, acceleration = 1, skate?: SkateTuning) {
   const t = motor.tuning
   const tangent = unit(reject(wish, motor.surfaceNormal))
   const carried = reject(motor.velocity, motor.surfaceNormal)
   if (motor.sliding) {
     const downhill = scale(reject(down, motor.surfaceNormal), t.gravity * TICK)
-    const speed = Math.max(0, length(carried) - t.slideFriction * TICK)
+    const heading = unit(carried)
+    const braking = smoothstep(0.55, 0.95, -dot(heading, tangent)) * t.slideBrake
+    const speed = Math.max(0, length(carried) - (t.slideFriction + braking) * TICK)
     // Steering rotates the carried velocity and cannot add speed on flat ground.
-    const steered = unit(plus(scale(unit(carried), speed), scale(tangent, t.slideSteer * steering * TICK)))
+    const bank = (1 - motor.surfaceNormal.y) * t.slideBankTurn
+    const steered = length(tangent) > 0 && speed > 0
+      ? turnToward(heading, tangent, (t.slideSteer / Math.max(1, speed) + bank) * steering * TICK)
+      : heading
     motor.velocity = plus(scale(steered, speed), downhill)
     return
   }
@@ -446,12 +465,12 @@ function wallProbeDirections(heading: Vec3) {
 }
 
 /** Closest wall a wall jump could use from here, or null. Shared by the jump itself and by presentation. */
-export function probeWall(motor: MovementMotor, heading: Vec3) {
+export function probeWall(motor: MovementMotor, heading: Vec3, reach = motor.tuning.wallReach) {
   if (!length(heading)) return null
   let closest: RAPIER.ColliderShapeCastHit | null = null
   let direction = heading
   for (const approach of wallProbeDirections(unit(heading))) {
-    const hit = sweepTerrain(motor, plus(motorCenter(motor), vec(0, motor.tuning.collisionMargin * 2)), approach, motor.height === motor.tuning.standingHeight ? motor.physics.standing : motor.physics.crouching, motor.tuning.wallReach)
+    const hit = sweepTerrain(motor, plus(motorCenter(motor), vec(0, motor.tuning.collisionMargin * 2)), approach, motor.height === motor.tuning.standingHeight ? motor.physics.standing : motor.physics.crouching, reach)
     if (!hit || Math.abs(hit.normal1.y) > motor.tuning.wallNormalY) continue
     if (motor.lastWall === hit.collider.handle && motor.lastWallNormal
       && dot(motor.lastWallNormal, hit.normal1) > motor.tuning.wallRepeatDot) continue
@@ -461,15 +480,19 @@ export function probeWall(motor: MovementMotor, heading: Vec3) {
 }
 
 function tryWallJump(motor: MovementMotor, input: MovementInput) {
-  const probe = probeWall(motor, length(input.wish) ? input.wish : input.facing)
+  const probe = probeWall(motor, length(input.wish) ? input.wish : input.facing, motor.tuning.wallReach + motor.tuning.wallKickReach)
   if (!probe) return false
   const closest = probe.hit
 
   const normal = unit(flat(closest.normal1))
   motor.lastWall = closest.collider.handle
   motor.lastWallNormal = normal
-  motor.velocity = plus(reject(flat(motor.velocity), normal), scale(normal, motor.tuning.wallPush))
-  jumpWithSpeed(motor, motor.tuning.wallJumpHeight, 'Wall jump')
+  const along = reject(flat(motor.velocity), normal)
+  const glance = smoothstep(motor.tuning.wallGlanceSpeed, motor.tuning.wallGlanceSpeed + 7, length(along))
+  const push = motor.tuning.wallPush + (motor.tuning.wallGlancePush - motor.tuning.wallPush) * glance
+  const height = motor.tuning.wallJumpHeight + (motor.tuning.wallGlanceHeight - motor.tuning.wallJumpHeight) * glance
+  motor.velocity = plus(along, scale(normal, push))
+  jumpWithSpeed(motor, height, 'Wall jump')
   motor.wallKick = motor.tuning.wallKickCue
   return true
 }

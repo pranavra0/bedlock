@@ -316,6 +316,12 @@ kbd {
 #practice-abilities label:not(.check) { justify-content: space-between; }
 
 .reticle { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; --spread: 8px; }
+.grapple-marker { position: absolute; width: 22px; height: 22px; color: #f6deff; pointer-events: none;
+  transform: translate(-50%, -50%); filter: drop-shadow(1px 2px 0 #2d1648); }
+.grapple-marker::before { content: ''; position: absolute; inset: 3px; border: 2px solid #e3b4ff;
+  border-radius: 4px; transform: rotate(45deg); background: #7439a34a; }
+.grapple-marker kbd { position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
+  padding: 1px 5px; border: 1px solid #a56be2; border-radius: 4px; background: #311b50; color: inherit; }
 .reticle > i, .reticle > b { position: absolute; background: #f7fafa; box-shadow: 0 0 2px #191d1e; }
 .reticle.blocked > i { background: #ff9a6a; }
 .reticle.blocked::after { content: ''; position: absolute; left: -7px; top: 9px; width: 14px; height: 2px;

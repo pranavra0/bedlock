@@ -7,6 +7,7 @@ import { EnvironmentKit } from './kit'
 import { EnvironmentMaterials, staticShadowLayer } from './materials'
 import { makeGameRenderer } from '../game-renderer'
 import { palette, readQuality, style, type Quality } from './palette'
+import { WaterView } from './water-view'
 
 function bakeSun(renderer: WebGLRenderer, scene: Scene, materials: EnvironmentMaterials, center: Vector3, span: number, resolution: number) {
   const camera = new OrthographicCamera(-span / 2, span / 2, span / 2, -span / 2, 1, span * 175 / 116)
@@ -63,12 +64,15 @@ export function makeStage(canvas: HTMLCanvasElement, build: StageBuild,
   const fillColors = fills.map(fill => fill.clone())
   const meteorFills = [new Color(0xc87890), new Color(0xff9a78)]
   finish?.(root, materials)
+  const waterMeshes = kit.waterMeshes.filter(mesh => mesh.parent)
+  const water = waterMeshes.length ? new WaterView(root, waterMeshes, materials) : undefined
 
   return {
     scene,
     renderer,
     materials,
     tier,
+    water,
     refreshShadows() {
       sunlight.target.dispose()
       sunlight.depth.dispose()
@@ -85,10 +89,12 @@ export function makeStage(canvas: HTMLCanvasElement, build: StageBuild,
     resize(width: number, height: number) {
       game.resize(width, height)
       ink?.resize(width, height)
+      water?.resize(height * renderer.getPixelRatio())
     },
     render(camera: Camera, seconds: number) {
       atmosphere.update(camera)
       materials.atmosphere.uTime.value = seconds
+      water?.camera(camera)
       game.render(scene, camera)
     },
   }

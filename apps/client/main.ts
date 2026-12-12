@@ -18,7 +18,8 @@ import { stepPilot, createCombatWorld, practicePolicy, spawnPilot } from '../../
 import { isDead, clamp } from '../../packages/shared/combat/rules'
 import { pilotView } from '../../packages/shared/combat/presentation'
 import { clearBufferedInput, type Pilot } from '../../packages/shared/combat/combatant'
-import { groundPosition, stageSurface } from '../../packages/shared/physics/stage'
+import { groundPosition, hasClearPath, stageSurface } from '../../packages/shared/physics/stage'
+import { tetherAnchor } from '../../packages/shared/combat/rig'
 import { claimPracticePrize, keepPracticePrism, placeRigStands, practiceLoadout, refillPracticeVitals, resetRange as resetPractice, setPracticeLoadout,
   touchRigStands,
   type PracticeLoadout } from '../../packages/shared/combat/practice'
@@ -164,6 +165,8 @@ async function start() {
   const field = new FlightView(scene, stage.tier)
   const audio = new GameAudio()
   const camera = new FollowCamera()
+  const grappleMarker = element('grapple-marker')
+  const grappleProjection = new Vector3()
   const speedLines = new SpeedLines(canvas)
   const finalView = new FinalView(scene, map)
   if (arenaScene.farPlane) {
@@ -542,6 +545,7 @@ async function start() {
       current.copy(previous)
       ownView.resetPose()
       camera.clearImpact()
+      camera.clearMotion()
     }
     if (own && sourceIsSelf && (phase !== 'confirmed' || event.type === 'melee')) ownView.attack(event)
     if (own && event.type === 'dash') {
@@ -550,6 +554,7 @@ async function start() {
     }
     if (own && event.type === 'hurt') ownView.hurt(0.035, 0.65)
     const feel = input.locked && !spectating
+    if (own && feel && event.type === 'shot' && phase !== 'confirmed') camera.weaponKick(event.weapon)
     if (own && feel && phase !== 'confirmed' && event.type === 'melee' && event.charge) camera.blast(event.charge * 0.38)
     // A rocket that meets an airborne pilot directly gets its own bright pop and chime for the shooter.
     if (event.type === 'area' && event.airshot && own) {
@@ -818,7 +823,8 @@ async function start() {
     snapshot: receive,
     event(event, phase, owner, tick, revision) {
       const played = handleEvent(event, capture ? captureNow : performance.now(), phase, owner, tick, revision)
-      if (played && capture && (phase !== 'predicted' || event.type === 'ability' || event.type === 'melee' || event.type === 'dash')) captureEvents.push(event)
+      if (played && capture && (phase !== 'predicted' || event.type === 'ability' || event.type === 'melee'
+        || event.type === 'dash' || event.type === 'maneuver' || event.type === 'tether')) captureEvents.push(event)
     },
     closed() { exit(true) },
     wrongMap(id) {
@@ -988,17 +994,17 @@ async function start() {
   const castSettingsKey = 'bedlock-casting'
   try {
     const saved = JSON.parse(localStorage.getItem(castSettingsKey) ?? '{}')
-    input.restoreBindings(saved.parry, saved.dash)
+    input.restoreBindings(saved.parry, saved.dash, saved.grapple)
   } catch { /* Use defaults when settings cannot be read. */ }
   function saveCasting() {
     try {
       localStorage.setItem(castSettingsKey, JSON.stringify({
-        parry: input.parryCode, dash: input.dashCode,
+        parry: input.parryCode, dash: input.dashCode, grapple: input.grappleCode,
       }))
     } catch { /* The bindings still apply to this session. */ }
   }
   for (const [action, control, hint] of [
-    ['parryCode', 'bind-parry', 'parry-key'], ['dashCode', 'bind-dash', 'dash-key'],
+    ['parryCode', 'bind-parry', 'parry-key'], ['dashCode', 'bind-dash', 'dash-key'], ['grappleCode', 'bind-grapple', 'grapple-key'],
   ] as const) {
     const button = element<HTMLButtonElement>(control)
     const update = (code: string | undefined) => {
@@ -1007,6 +1013,10 @@ async function start() {
       text(button, label)
       text(element(hint), action === 'dashCode' ? dashHint : label)
       if (action === 'parryCode' && code) hud.parryKey = label
+      if (action === 'grappleCode') {
+        hud.grappleKey = label
+        grappleMarker.querySelector('kbd')!.textContent = label
+      }
     }
     update(input[action])
     button.onclick = () => {
@@ -1120,7 +1130,7 @@ async function start() {
       const command = recorded ? { ...recorded,
         combat: edge ? recorded.combat
           : { ...recorded.combat, deployPressed: false, meleePressed: false,
-            parryPressed: false, dashPressed: false,
+            parryPressed: false, dashPressed: false, grapplePressed: false,
             reload: false, cycleWeapon: false, dropWeapon: false, selectSlot: undefined },
         movement: edge ? recorded.movement : { ...recorded.movement, jump: false, boostPressed: false },
       } : { movement: input.sample(), combat: input.sampleCombat(), aim: input.sampleAim() }
@@ -1159,7 +1169,8 @@ async function start() {
       drone?.phase === 'recalling' && drone.ability === 'goose', false)
     const glance = !spectating && !flying && !aftermath
       ? lookBack.update(rendered, arena.movement.velocity, remote, elapsed) : undefined
-    const aim = flying || aftermath ? directionOf(input.yaw, input.pitch) : camera.update(rendered, arena, input, elapsed, weapon, glance)
+    const aim = flying || aftermath ? directionOf(input.yaw, input.pitch)
+      : camera.update(rendered, arena, input, elapsed, weapon, glance, reducedMotion.matches)
     if (spectating) camera.spectate(spectating, arena, elapsed)
     else if (flying) {
       const { cruiseSpeed, topSpeed } = pilotAbilities.goose
@@ -1182,6 +1193,18 @@ async function start() {
     const local = pilotView(arena)
     local.position = rendered
     const alive = local.health > 0
+    const anchor = engaged && alive && !spectating && !review && !shot?.eye && !flying && !aftermath
+      ? tetherAnchor(arena, input.sampleAim()) : undefined
+    grappleMarker.hidden = true
+    if (anchor && hasClearPath(arena.world.terrain, camera.view.position, anchor)) {
+      camera.view.updateMatrixWorld()
+      const projected = grappleProjection.copy(anchor).project(camera.view)
+      if (projected.z >= -1 && projected.z <= 1 && Math.abs(projected.x) < 0.96 && Math.abs(projected.y) < 0.94) {
+        grappleMarker.style.left = (projected.x + 1) * 50 + '%'
+        grappleMarker.style.top = (1 - projected.y) * 50 + '%'
+        grappleMarker.hidden = false
+      }
+    }
     const viewTick = connection?.presentationTick ?? arena.world.tick
     ownView.update({ ...local, patches: arena.patches }, arena.world.tick, viewElapsed, groundAt, {
       yaw: input.yaw, direction: aim, aiming: input.aiming && !flying && !aftermath, grounded: review?.grounded,
@@ -1201,6 +1224,7 @@ async function start() {
     })
     opponents.update(remote, viewTick, camera.view.quaternion, viewElapsed, groundAt)
     wakes.update([local, ...remote], arena.id, camera.view.position)
+    stage.water?.update(local, remote, now * .001)
     abilityView.update(arena, local, remote, elapsed, viewTick, connection?.fieldProjectiles())
     effects.update(elapsed, camera.view.quaternion, blend)
     explosions.update(elapsed, camera.view)

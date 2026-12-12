@@ -1,21 +1,17 @@
 import type { Rig } from '../../content/rigs/pilot'
-import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
+import { length, minus, plus, reject, scale, unit, vec, type Vec3 } from '../movement/math'
 import { motorCenter } from '../movement/motor'
 import type { MovementRope } from '../movement/locomotion'
-import { distanceToTerrain, hasClearPath } from '../physics/stage'
-import { chestPoint, directionOf } from './aim'
+import { distanceToTerrain } from '../physics/stage'
+import { chestPoint, directionOf, type AimInput } from './aim'
 import type { Pilot } from './combatant'
 import { applyRoleProfile } from './combatant'
 import { rigPatches } from './patches'
 import { holdSpeed } from './air-duel'
 import { recoilRead } from '../../content/weapons/pilot'
-import { body, health, transform } from './components'
 import { emitCombat } from './events'
-import { droneId } from './drone'
 import { recovering } from './reaction'
-import { clamp, isDead, ticks } from './rules'
-import { impulseBody } from './spatial'
-import type { Entity } from '../ecs/world'
+import { clamp, ticks } from './rules'
 
 /**
  * The pilot's rig and the state its mechanic carries. It lives on the pilot, so snapshots and replay carry it.
@@ -26,10 +22,10 @@ export interface RigState {
   /** Tick of the last Comet burst; the next one charges from here. */
   burstAt: number
   tether?: TetherLine
+  tetherReadyAt?: number
 }
 
-/** A Tether line hooked to terrain (`anchor`) or to a body (`target`, whose center moves the anchor). */
-export interface TetherLine { anchor: Vec3; target?: Entity; until: number }
+export interface TetherLine { anchor: Vec3; until: number }
 
 export const freshRig = (id?: Rig): RigState => ({ ...(id && { id }), burstAt: 0 })
 
@@ -48,6 +44,7 @@ export function equipRig(entity: Pilot, rig: Rig | undefined) {
   if (rig) entity.rig.id = rig
   else delete entity.rig.id
   delete entity.rig.tether
+  delete entity.rig.tetherReadyAt
   entity.rig.burstAt = 0
   applyRoleProfile(entity)
 }
@@ -75,99 +72,86 @@ export function dashSpeed(entity: Pilot) {
   return speed
 }
 
-function bodyCenter(entity: Pilot, id: Entity) {
-  const response = entity.world.entities.get(id, body)
-  return response?.center?.() ?? entity.world.entities.get(id, transform)?.position
+/** The same terrain query drives targeting, prediction and the client marker. */
+export function tetherAnchor(entity: Pilot, aim: Pick<AimInput, 'yaw' | 'pitch'> = entity.look.aim): Vec3 | undefined {
+  const tether = rigTuning(entity)?.tether
+  if (!tether || entity.rig.tether || entity.world.tick < (entity.rig.tetherReadyAt ?? 0)) return
+  const origin = chestPoint(entity.movement)
+  const forward = directionOf(aim.yaw, aim.pitch)
+  const right = vec(Math.cos(aim.yaw), 0, -Math.sin(aim.yaw))
+  const up = vec(-right.z * forward.y, right.z * forward.x - right.x * forward.z, right.x * forward.y)
+  const range = tether.range + (tether.terrainReach ?? 0)
+  const cone = tether.terrainCone ?? 0
+
+  const cast = (direction: Vec3) => {
+    const distance = distanceToTerrain(entity.world.terrain, origin, direction, range)
+    return distance >= tether.releaseDistance && distance < range ? distance : undefined
+  }
+  const direct = cast(forward)
+  if (direct !== undefined) return plus(origin, scale(forward, direct))
+  if (cone <= 0) return
+
+  // Prefer the smallest aim correction. Among equally close directions, take the nearer surface.
+  for (const radius of [cone * 0.5, cone]) {
+    let nearest = range
+    let anchor: Vec3 | undefined
+    for (let spoke = 0; spoke < 8; spoke++) {
+      const angle = spoke * Math.PI / 4
+      const offset = plus(scale(right, Math.cos(angle) * radius), scale(up, Math.sin(angle) * radius))
+      const direction = unit(plus(forward, offset))
+      const distance = cast(direction)
+      if (distance === undefined || distance >= nearest) continue
+      nearest = distance
+      anchor = plus(origin, scale(direction, distance))
+    }
+    if (anchor) return anchor
+  }
+  return undefined
 }
 
-function hookable(entity: Pilot, id: Entity) {
-  const { world } = entity
-  if (id === entity.id || id === droneId(entity.id)) return false
-  const vitals = world.entities.get(id, health)
-  const response = world.entities.get(id, body)
-  return Boolean(vitals && response && !isDead(vitals) && response.available?.(entity.id) !== false
-    && (world.policy.allowsInfluence?.(entity.id, id) ?? world.policy.allowsDamage(entity.id, id)))
-}
-
-/**
- * Tether's dash. A live body near the aim line is hooked and yanked toward the pilot; otherwise the line hooks
- * the terrain under the crosshair. Returns false when nothing is in range, so the press dashes instead.
- */
 export function fireTether(entity: Pilot) {
   const tether = rigTuning(entity)?.tether
-  if (!tether) return false
-  const { world } = entity
-  const origin = chestPoint(entity.movement)
-  const aim = directionOf(entity.look.aim.yaw, entity.look.aim.pitch)
-  let best: { id: Entity; center: Vec3; angle: number } | undefined
-  for (const [id] of world.entities.query(body, health)) {
-    if (!hookable(entity, id)) continue
-    const center = bodyCenter(entity, id)
-    if (!center) continue
-    const offset = minus(center, origin)
-    const distance = length(offset)
-    if (distance > tether.range || distance < tether.releaseDistance) continue
-    const angle = Math.acos(clamp(dot(scale(offset, 1 / distance), aim), -1, 1))
-    if (angle > tether.cone || best && angle >= best.angle || !hasClearPath(world.terrain, origin, center)) continue
-    best = { id, center, angle }
-  }
-  const until = world.tick + ticks(tether.duration)
-  if (best) {
-    entity.rig.tether = { anchor: best.center, target: best.id, until }
-    impulseBody(world, best.id, { vector: scale(unit(minus(origin, best.center)), tether.yank), strong: false,
-      cause: { kind: 'actor', source: entity.id } })
-  } else {
-    const range = tether.range + (tether.terrainReach ?? 0)
-    const cone = tether.terrainCone ?? 0
-    const right = vec(Math.cos(entity.look.aim.yaw), 0, -Math.sin(entity.look.aim.yaw))
-    const up = vec(-right.z * aim.y, right.z * aim.x - right.x * aim.z, right.x * aim.y)
-    const offsets = [vec(), scale(right, cone), scale(right, -cone), scale(up, cone), scale(up, -cone)]
-    let anchor: Vec3 | undefined
-    let nearest = range
-    for (const [index, offset] of offsets.entries()) {
-      if (index && !cone) break
-      const direction = unit(plus(aim, offset))
-      const distance = distanceToTerrain(world.terrain, origin, direction, range)
-      if (distance >= nearest - 0.01 || distance < tether.releaseDistance) continue
-      anchor = plus(origin, scale(direction, distance))
-      if (!index) break
-      nearest = distance
-    }
-    if (!anchor) return false
-    entity.rig.tether = { anchor, until }
-  }
-  emitCombat(entity, { type: 'tether', point: origin, to: entity.rig.tether.anchor, phase: 'hook' })
-  return true
+  const anchor = tether && tetherAnchor(entity)
+  if (!tether || !anchor) return
+  entity.rig.tether = { anchor, until: entity.world.tick + ticks(tether.duration) }
+  emitCombat(entity, { type: 'tether', point: chestPoint(entity.movement), to: anchor, phase: 'hook' })
 }
 
-/** Lets go of the line. A deliberate release (or reaching a hooked body) slingshots the pilot along its velocity. */
 export function releaseTether(entity: Pilot, slingshot: boolean) {
   const line = entity.rig.tether
-  const tether = rigTuning(entity)?.tether
   if (!line) return
+  const tether = rigTuning(entity)?.tether
   delete entity.rig.tether
   const m = entity.movement
-  if (slingshot && tether) m.velocity = scale(m.velocity, tether.slingshot)
-  emitCombat(entity, { type: 'tether', point: chestPoint(m), to: line.anchor, phase: slingshot ? 'slingshot' : 'release' })
+  let kicked = false
+  if (tether) {
+    entity.rig.tetherReadyAt = entity.world.tick + ticks(tether.rearm)
+    if (slingshot) {
+      const toward = unit(minus(line.anchor, motorCenter(m)))
+      const swingSpeed = length(reject(m.velocity, toward))
+      const kick = Math.min(tether.releaseKick, swingSpeed * Math.max(0, tether.slingshot - 1))
+      m.velocity = plus(m.velocity, scale(unit(m.velocity), kick))
+      kicked = kick > 0
+    }
+  }
+  emitCombat(entity, { type: 'tether', point: chestPoint(m), to: line.anchor, phase: kicked ? 'slingshot' : 'release' })
 }
 
-/**
- * The line for this tick's motor step, or nothing. A hooked body moves the anchor with it. The line drops when it
- * times out, the pilot is launched, the target dies or goes out of sight, and slingshots when the pilot reaches it.
- */
+/** A line drops on obstruction, expiry or arrival. The player can release early to swing out. */
 export function tetherRope(entity: Pilot): MovementRope | undefined {
   const line = entity.rig.tether
   const tether = rigTuning(entity)?.tether
   if (!line) return
   if (!tether) { delete entity.rig.tether; return }
   const { world } = entity
-  if (world.tick >= line.until || recovering(entity)) { releaseTether(entity, false); return }
   const center = motorCenter(entity.movement)
-  if (line.target !== undefined) {
-    const at = hookable(entity, line.target) ? bodyCenter(entity, line.target) : undefined
-    if (!at || !hasClearPath(world.terrain, center, at)) { releaseTether(entity, false); return }
-    line.anchor = at
+  const offset = minus(line.anchor, center)
+  const distance = length(offset)
+  const clearDistance = Math.max(0, distance - 0.25)
+  if (world.tick >= line.until || recovering(entity) || distance < tether.releaseDistance
+    || distanceToTerrain(world.terrain, center, unit(offset), clearDistance) < clearDistance) {
+    releaseTether(entity, false)
+    return
   }
-  if (length(minus(line.anchor, center)) < tether.releaseDistance) { releaseTether(entity, true); return }
-  return { anchor: line.anchor, reel: tether.reel }
+  return { anchor: line.anchor, reel: tether.reel, acceleration: tether.pull }
 }

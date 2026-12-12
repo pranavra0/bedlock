@@ -44,18 +44,20 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   // Flying a Wild Goose, the pilot has let go of its body: it drifts and falls but does nothing.
   if (pilotingDrone(entity)) input = { ...input,
     movement: { ...input.movement, wish: vec(), jump: false, jumpHeld: false, crouch: false, boost: false, boostPressed: false },
-    combat: { ...input.combat, melee: false, meleePressed: false, parryPressed: false, dashPressed: false } }
+    combat: { ...input.combat, melee: false, meleePressed: false, parryPressed: false, dashPressed: false,
+      grapplePressed: false, grappleHeld: false } }
   // Inside a Big Wheel the blade is put away and the jets are off; the wheel rolls where the camera looks.
   const wheel = rollingWith(entity)
   if (wheel) input = { ...input,
     movement: { ...input.movement, crouch: false, boost: false, boostPressed: false },
-    combat: { ...input.combat, melee: false, meleePressed: false, parryPressed: false } }
+    combat: { ...input.combat, melee: false, meleePressed: false, parryPressed: false, grapplePressed: false, grappleHeld: false } }
 
   const { combat } = input
   const sword = world.entities.get(id, swordControl)
   if (sword) airMeleeCues(entity)
   const grounded = m.grounded
   const mode = m.mode
+  const wallKick = m.wallKick
   const movement = { ...input.movement, facing: facingOf(entity.look.aim.yaw), pitch: entity.look.aim.pitch }
   if (sword) {
     prepareParry(entity, combat.parryPressed)
@@ -84,7 +86,18 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const chargeGravity = sword ? chargeMotion(entity, combat.melee) : 1
   const gravityScale = sword ? Math.min(hangMotion(entity), chargeGravity) : 1
   const rig = rigTuning(entity)
-  const rope = downed ? undefined : tetherRope(entity)
+  const canGrapple = input.active !== false && !wheel && !downed && !pilotingDrone(entity)
+    && !combat.parryPressed && !m.mantle && m.rocket.plunge === 0 && m.rocket.recovery === 0
+    && (policy?.dash ?? true) && !recovering(entity)
+  let rope = tetherRope(entity)
+  if (rope && (!canGrapple || !combat.grappleHeld)) {
+    releaseTether(entity, Boolean(canGrapple))
+    rope = undefined
+  }
+  if (!rope && canGrapple && combat.grapplePressed && combat.grappleHeld) {
+    fireTether(entity)
+    rope = tetherRope(entity)
+  }
   const hoverHold = rig?.hoverHold
   // Map infrastructure: a rail replaces the motor step while it's ridden. A dash, hit, line, wheel or plunge lets go.
   const network = world.map?.traversal
@@ -99,7 +112,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
       gravityScale, turnScale: sword ? airTurnScale(entity) : undefined,
       glide: chargeGravity === 1 && m.traversal.carry <= 0 ? rig?.glide : undefined,
       hoverBrake: sword && hoverHold ? (entry, loss) => holdHoverSpeed(entity, hoverHold, entry, loss) : undefined,
-      rope, skate: rig?.skate, roll: wheel?.roll, ...requests })
+      rope: requests?.burst ? undefined : rope, skate: rig?.skate, roll: wheel?.roll, ...requests })
   if (network) {
     if (rail === 'off' && !rope && !wheel) catchRail(m, network, cues)
     touchGadgets(m, network, before, cues)
@@ -118,7 +131,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
       delivery: 'environment', unarmored: true, lethal: true })
     return false
   }
-  movementEvents(entity, before, grounded, mode)
+  movementEvents(entity, before, grounded, mode, wallKick)
   const redirected = tryBouncePad(entity, before)
   if (!redirected && m.plunged && world.entities.get(id, loadout)) {
     world.entities.set(id, landingImpact, { point: m.position, direction: plungeFacing, damage: meteorDamage(m.plungeDrop) })
@@ -187,16 +200,6 @@ function prepareDash(entity: Pilot, dash: DashControl, movement: MovementInput, 
   const gettingUp = canGetUp(entity)
   const teching = recovering(entity) || entity.defense.spikeUntil !== undefined && tick < entity.defense.spikeUntil
   const tuning = dashTuning(entity)
-  // Tether: a press while the line is out lets go with a slingshot. It costs no fuel.
-  if (entity.rig.tether && !teching) {
-    releaseTether(entity, true)
-    dash.readyAt = tick + tuning.rearmTicks
-    delete dash.bufferedUntil
-    delete dash.bufferedWish
-    delete dash.bufferedFacing
-    delete dash.bufferedActionId
-    return
-  }
   const cost = tuning.fuelFraction * (recovering(entity) && !gettingUp ? pilotLaunch.dashFuelScale : 1)
     * (m.grounded ? tuning.groundFuel : 1)
   if (!spendFuel(m, entity.baseline.movement.rocket.capacity * cost)) return
@@ -220,8 +223,6 @@ function prepareDash(entity: Pilot, dash: DashControl, movement: MovementInput, 
     sword.meleeAt = Math.max(sword.meleeAt, tick + ticks(swordTuning.feintLock))
     emitCombat(entity, { type: 'telegraph', from: chestPoint(m), source: entity.id, attack: 'feint' })
   }
-  // Tether: the press fires the line instead, when it finds something to hook. Getting up from a knockdown always dashes.
-  if (!gettingUp && !teching && fireTether(entity)) return
   emitCombat(entity, { type: 'dash', point: chestPoint(m), direction, actionId: sequence })
   const speed = dashSpeed(entity) + (m.grounded ? tuning.groundSpeed : 0)
   return { direction, speed, opposingRetention: tuning.opposingRetention, minimumSpeed: Math.max(chargeSpeed, spendStored(entity)) }
@@ -238,10 +239,19 @@ export function resolvePilot(entity: Pilot, combat: CombatInput) {
   }
 }
 
-function movementEvents(entity: Pilot, before: Vec3, grounded: boolean, mode: MovementMotor['mode']) {
-  const { position, grounded: onGround, mode: current } = entity.movement
+function movementEvents(entity: Pilot, before: Vec3, grounded: boolean, mode: MovementMotor['mode'], previousWallKick: number) {
+  const m = entity.movement
+  const { position, grounded: onGround, mode: current } = m
   if (current === 'Boost' && current !== mode) emitCombat(entity, { type: 'boost', point: position })
   if (onGround && !grounded) emitCombat(entity, { type: 'land', point: position })
+  if (m.wallKick > previousWallKick && m.lastWallNormal) {
+    const normal = m.lastWallNormal
+    const point = plus(chestPoint(m), scale(normal, -(m.tuning.radius + m.tuning.wallReach * 0.55)))
+    emitCombat(entity, { type: 'maneuver', kind: 'wall-kick', point, normal, direction: unit(m.velocity), speed: length(m.velocity) })
+  } else if (m.sliding && mode !== 'Slide') {
+    emitCombat(entity, { type: 'maneuver', kind: 'slide', point: position, normal: m.surfaceNormal,
+      direction: unit(m.velocity), speed: length(m.velocity) })
+  }
   if (onGround && (current === 'Run' || current === 'Crouch')) {
     entity.look.stride += length(flat(minus(position, before)))
     if (entity.look.stride >= 2.15) {

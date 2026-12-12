@@ -558,6 +558,7 @@ export class Runner {
     this.dashFor = 0
     this.lean.position.y = 0
     this.lean.rotation.set(0, 0, 0, 'YXZ')
+    this.lean.scale.setScalar(1)
     this.bladeCharge.root.visible = false
     this.trail.idle()
     this.boostTrail?.clear()
@@ -705,6 +706,9 @@ export class Runner {
       this.compression = MathUtils.damp(this.compression, 0, 13, poseElapsed)
       this.impactRecoil = MathUtils.damp(this.impactRecoil, 0, 18, poseElapsed)
       this.lean.position.y = grounded ? -this.compression - (downed ? 0.28 : 0) : 0
+      const squash = grounded ? Math.min(0.095, this.compression * 0.36) : 0
+      const stretch = !grounded && (dashing || wallKick || pose.tether) ? 0.055 : 0
+      this.lean.scale.set(1 + squash * 0.58 - stretch * 0.38, 1 - squash + stretch, 1 + squash * 0.58 - stretch * 0.38)
       // Slides enter with the authored drop, then hold the loop. Anything else resets the intro.
       if (!grounded || !sliding) this.slideIntro = 0
       else if (this.motion !== 'slide' && this.motion !== 'slideStart') this.slideIntro = slideIntroSeconds
@@ -720,7 +724,8 @@ export class Runner {
             : guardStance ? 'slashAlt'
             : grounded ? sliding ? slideMotion : crouching ? 'crouch'
               : landed || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
-              : pushingOff ? 'jump' : crouching || dashing || braking > 0.45 || boosting && speed > 23 ? 'tuck' : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air')
+              : pushingOff ? 'jump' : crouching || dashing || braking > 0.45 || boosting && speed > 23 || pose.tether && speed > 10
+                ? 'tuck' : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air')
       const sword = swordPose(motion)
       const braceInAir = alive && !grounded && !dashing && (motion === 'air' || motion === 'jump')
       const braceWall = braceInAir && !wallKick ? wall : undefined
@@ -744,8 +749,8 @@ export class Runner {
       const airPitch = !grounded ? MathUtils.clamp(-velocity.y * 0.014 - localThrustZ * 0.14 - forceForward * 0.004, -0.24, 0.27) : 0
       const airLean = MathUtils.lerp(airPitch - braking * 0.17 + MathUtils.clamp(this.localVelocity.z * 0.006, -0.055, 0.055),
         -this.wallLocal.z * 0.035, wallLean)
-      const strafeLean = MathUtils.clamp(-this.localVelocity.x * 0.008 - forceSide * 0.009, boosting ? -0.42 : -0.20,
-        boosting ? 0.42 : 0.20)
+      const leanLimit = boosting ? 0.42 : sliding ? 0.32 : 0.20
+      const strafeLean = MathUtils.clamp(-this.localVelocity.x * 0.008 - forceSide * 0.009, -leanLimit, leanLimit)
       this.lean.rotation.x = MathUtils.damp(this.lean.rotation.x, alive
         ? plunging ? -0.31 : !grounded ? airLean
           : MathUtils.clamp(this.localVelocity.z * 0.014, -0.13, 0.13) : 0, 9, poseElapsed)

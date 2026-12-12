@@ -126,8 +126,7 @@ it('reads Lift, Thrust and Turn through the rig, or the standard jets without on
   expect(line.duration).toBeCloseTo(rope.duration + 2 * m.tether.lift.duration, 9)
   expect(line.reel).toBe(rope.reel + 2 * m.tether.thrust.reel)
   expect(line.slingshot).toBeCloseTo(rope.slingshot + 2 * m.tether.thrust.slingshot, 9)
-  expect(line.cone).toBe(rope.cone)
-  expect(line.terrainCone).toBeCloseTo(2 * m.tether.turn.terrainCone, 9)
+  expect(line.terrainCone).toBeCloseTo(rope.terrainCone! + 2 * m.tether.turn.terrainCone, 9)
   expect(pilot.movement.tuning.rocket.maxSpeed).toBeCloseTo(rigMovement('tether').rocket.maxSpeed * headline('thrust', 2), 9)
 
   equipRig(pilot, 'comet')

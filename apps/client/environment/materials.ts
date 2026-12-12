@@ -2,13 +2,14 @@ import { salvageDeck } from '../../../packages/content/maps/salvage'
 import { regions, type RegionId } from '../../../packages/content/maps/paradiso/plan'
 import type { SalvagePose } from '../../../packages/shared/combat/salvage'
 import {
-  Color, DoubleSide, FrontSide, Matrix4, MeshToonMaterial, ShaderMaterial, Vector3, Vector4, type DepthTexture, type MeshToonMaterialParameters,
+  Color, DoubleSide, FrontSide, Matrix4, Mesh, MeshToonMaterial, ShaderMaterial, Vector2, Vector3, Vector4, type DepthTexture, type MeshToonMaterialParameters,
 } from 'three'
 import { characterLightingGLSL, characterUniforms, type CharacterFinish } from '../character/lighting'
 import { explosionLightingGLSL, explosionLightUniforms } from '../explosion-lighting'
 import { palette, style, type Quality } from './palette'
 import { makeSurfaceNoise, paintNoiseGLSL } from './noise'
 import { illustratedKind, illustratedMaterialsGLSL } from './illustrated-materials'
+import { submergedGLSL, waterCausticGLSL, waterGLSL, waterPaint, waterRippleCount, waterSurface, type WaterOptions, type WaterShape } from './water'
 
 export const staticShadowLayer = 1
 
@@ -102,8 +103,6 @@ const surfaces = {
   cliff: { color: palette.cliffWarm, kind: 13 },
   stone: { color: palette.rock, kind: 14 },
   water: { color: 0x698f9a, kind: 7 },
-  inlandWater: { color: 0x329bb2, kind: illustratedKind.water },
-  lakeWater: { color: 0x329bb2, kind: illustratedKind.lake },
   cascade: { color: 0xcdddcf, kind: 8 },
   ridge: { color: 0x778e99, kind: 5 },
   leaf: { color: 0xffffff, rim: 0.22, kind: 9 },
@@ -226,7 +225,7 @@ export const islandGLSL = /* glsl */ `
     return mix(stone, pavingJoint, joint * .7);
   }
 
-  /** Zones: x desert, y paving, z cool rock. */
+  /** Zones: x desert or negative lake bed, y paving, z cool rock. */
   vec3 islandGround(vec3 zone, vec2 p, vec3 normal, float height, float close) {
     float wash = surfaceNoise(p * .031 + 11.0);
     float margin = grassMargin(p, normal.y);
@@ -241,7 +240,17 @@ export const islandGLSL = /* glsl */ `
     float desert = smoothstep(.40, .60, zone.x + (wash - .5) * .35);
     vec3 paint = mix(green, desertGround(p, normal.y, height, close), desert);
     float paved = smoothstep(.45, .55, zone.y) * smoothstep(.86, .93, normal.y);
-    return mix(paint, paving(p, close), paved);
+    paint = mix(paint, paving(p, close), paved);
+    if (zone.x < -.001) {
+      vec3 sand = vec3(${glslColor(palette.waterBedSand)});
+      vec3 gravel = vec3(${glslColor(palette.waterBedStone)});
+      float deposits = surfaceNoise(p * .83);
+      float grit = surfaceNoise(p * 10.0);
+      float pebbles = smoothstep(.67, .81, grit) * smoothstep(.44, .79, deposits) * close;
+      vec3 bed = mix(sand * (.89 + .18 * deposits), gravel, pebbles * .81 + stone * .24);
+      paint = mix(paint, bed, min(1.0, -zone.x));
+    }
+    return paint;
   }
 `
 
@@ -249,6 +258,7 @@ export const atmosphereGLSL = /* glsl */ `
   uniform vec3 uSun, uSkyHorizon, uSkyWarm;
   uniform vec4 uFog;
   uniform float uFogMax, uSunWarmth, uTime;
+  ${submergedGLSL}
 
   float sunward(vec3 ray) {
     float glance = max(0.0, dot(ray.xz, normalize(uSun.xz)));
@@ -297,6 +307,8 @@ const atmosphere = {
   uFog: { value: new Vector4(style.fog.density, style.fog.baseHeight, style.fog.falloff, style.fog.near) },
   uFogMax: { value: style.fog.max },
   uSunWarmth: { value: style.fog.sunWarmth },
+  uWaterCamera: { value: new Vector2() },
+  uWaterHaze: { value: new Color(palette.waterHaze) },
 }
 
 const lighting = {
@@ -325,6 +337,7 @@ const lighting = {
 }
 
 export const lightingGLSL = /* glsl */ `
+  ${waterCausticGLSL}
   #ifndef SHADOW_TAPS
     #define SHADOW_TAPS 4
   #endif
@@ -443,7 +456,12 @@ export const lightingGLSL = /* glsl */ `
   }
 
   vec3 aerial(vec3 paint, vec3 world, vec3 ray, float distanceToEye) {
-    return mix(paint, hazeColor(ray), veil(cameraPosition, world, distanceToEye));
+    if (uWaterCamera.y > 0.0) {
+      float below = cameraPosition.y + uWaterCamera.x - world.y;
+      float reach = smoothstep(.02, .14, below) * (1.0 - smoothstep(.4, 2.8, below));
+      paint *= 1.0 + .36 * waterCaustic(world.xz + world.y * uSun.xz, uTime) * reach * uWaterCamera.y;
+    }
+    return waterVeil(mix(paint, hazeColor(ray), veil(cameraPosition, world, distanceToEye)), ray, distanceToEye);
   }
 `
 
@@ -476,6 +494,7 @@ export class CelMaterial extends MeshToonMaterial {
           vec3 actorShade = ${this.finish === 'cloth' ? 'shadeCloth' : 'shadeActor'}(diffuseColor.rgb, worldNormal, -ray);
           vec3 outgoingLight = mix(actorShade + totalEmissiveRadiance + blast,
             horizonColor(ray), 0.16 * veil(cameraPosition, world, distanceToEye));
+          outgoingLight = waterVeil(outgoingLight, ray, distanceToEye);
           outgoingLight = mix(outgoingLight, vec3(1.0), uDamageFlash);
         ` : /* glsl */ `
           vec3 outgoingLight = aerial(cel(diffuseColor.rgb, world, worldNormal, -ray, uRimScale)
@@ -538,6 +557,39 @@ export class EnvironmentMaterials {
     return material
   }
 
+  water(shape: WaterShape, options: WaterOptions) {
+    const { geometry, field } = waterSurface(shape, options)
+    const material = new ShaderMaterial({
+      toneMapped: false,
+      side: DoubleSide,
+      transparent: true,
+      forceSinglePass: true,
+      depthWrite: false,
+      defines: {
+        SHADOW_TAPS: this.quality === 'low' ? 1 : this.quality === 'medium' ? 2 : 4,
+        ...(field && { WATER_SHORE: 1 }),
+        ...(options.channel && { WATER_CHANNEL: 1 }),
+      },
+      uniforms: {
+        ...this.lighting,
+        uColor: { value: new Color(options.color ?? waterPaint.color) },
+        uWaterBlue: { value: new Color(waterPaint.blue) },
+        uWaterDeep: { value: new Color(palette.waterDeep) },
+        uWaterReflection: { value: new Color(waterPaint.reflection) },
+        uWaterFoam: { value: new Color(waterPaint.foam) },
+        uWaterScale: { value: options.scale ?? 1 },
+        uWaterFlow: { value: new Vector2(...(options.flow ?? (options.channel ? waterPaint.channelFlow : waterPaint.flow))) },
+        uWaterShore: { value: field?.texture },
+        uWaterShoreBounds: { value: field?.bounds },
+        uWaterRipples: { value: Array.from({ length: waterRippleCount }, () => new Vector4()) },
+      },
+      vertexShader: waterVertexShader,
+      fragmentShader: waterFragmentShader,
+    })
+    geometry.addEventListener('dispose', () => material.dispose())
+    return new Mesh(geometry, material)
+  }
+
   setSalvageShadow(pose?: SalvagePose) {
     lighting.uSalvageActive.value = Number(Boolean(pose))
     if (pose) {
@@ -565,9 +617,6 @@ export class EnvironmentMaterials {
 
 const vertexShader = /* glsl */ `
   varying vec3 vWorld, vNormal;
-  #if SURFACE_KIND == ${illustratedKind.lake}
-    varying vec2 vLakePoint;
-  #endif
   #if LAYERED == 1
     varying vec3 vSurfacePoint, vSurfaceNormal;
   #endif
@@ -581,9 +630,6 @@ const vertexShader = /* glsl */ `
   #endif
 
   void main() {
-    #if SURFACE_KIND == ${illustratedKind.lake}
-      vLakePoint = uv;
-    #endif
     #if BATCHED == 1
       vFinishStyle = finishStyle;
     #endif
@@ -630,9 +676,6 @@ const fragmentShader = /* glsl */ `
   ${groundGLSL}
   ${islandGLSL}
   varying vec3 vWorld, vNormal;
-  #if SURFACE_KIND == ${illustratedKind.lake}
-    varying vec2 vLakePoint;
-  #endif
   #if LAYERED == 1
     varying vec3 vSurfacePoint, vSurfaceNormal;
   #endif
@@ -879,23 +922,60 @@ const fragmentShader = /* glsl */ `
       gl_FragColor = vec4(aerial(paint, vWorld, -eye, distanceToEye), 1.0);
     #else
       vec3 lit;
-      #if LAYERED == 1 && SURFACE_KIND == ${illustratedKind.lake}
-        float shore = smoothstep(.44, .92, length(vLakePoint) + .045 * sin(vWorld.x * .48 + vWorld.z * .36));
-        lit = illustratedWater(paint, vWorld, normal, eye, distanceToEye, shore);
-      #else
-        #if LAYERED == 1
-          if (kind == ${illustratedKind.water}) lit = illustratedWater(paint, vWorld, normal, eye, distanceToEye, 0.0);
-          else if (kind == ${illustratedKind.concrete} || kind >= ${illustratedKind.enamel}) {
-            lit = illustratedSolid(kind, paint, vWorld, normal, eye, height, rimScale, distanceToEye);
-          } else
-        #endif
-        if (kind == 15) lit = paint;
-        else if (kind >= 12 && kind <= 14 || kind == 16 || kind == ${illustratedKind.sandstone}) lit = celGround(paint, vWorld, normal);
-        else lit = cel(paint, vWorld, normal, eye, rimScale);
+      #if LAYERED == 1
+        if (kind == ${illustratedKind.concrete} || kind >= ${illustratedKind.enamel}) {
+          lit = illustratedSolid(kind, paint, vWorld, normal, eye, height, rimScale, distanceToEye);
+        } else
       #endif
+      if (kind == 15) lit = paint;
+      else if (kind >= 12 && kind <= 14 || kind == 16 || kind == ${illustratedKind.sandstone}) lit = celGround(paint, vWorld, normal);
+      else lit = cel(paint, vWorld, normal, eye, rimScale);
       lit += explosionLight(vWorld, normal, paint);
       gl_FragColor = vec4(aerial(lit, vWorld, -eye, distanceToEye), 1.0);
     #endif
+    #include <colorspace_fragment>
+  }
+`
+
+const waterVertexShader = /* glsl */ `
+  varying vec3 vWorld, vNormal;
+  varying vec2 vWaterPoint;
+  varying float vWaterDepth;
+  attribute float waterDepth;
+
+  void main() {
+    vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+    vNormal = transpose(mat3(viewMatrix)) * normalMatrix * normal;
+    vWaterPoint = position.xz;
+    vWaterDepth = waterDepth;
+    gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
+  }
+`
+
+const waterFragmentShader = /* glsl */ `
+  ${lightingGLSL}
+  uniform vec3 uColor;
+  uniform sampler2D uSurfaceNoise;
+  varying vec3 vWorld, vNormal;
+  varying vec2 vWaterPoint;
+  varying float vWaterDepth;
+
+  float surfaceNoise(vec2 p) {
+    return texture2D(uSurfaceNoise, (p + .5) / 32.0).r;
+  }
+
+  ${waterGLSL}
+
+  void main() {
+    if (burnedAway(vWorld)) discard;
+    vec3 toEye = cameraPosition - vWorld;
+    float distanceToEye = length(toEye);
+    vec3 eye = toEye / max(distanceToEye, .001);
+    vec3 normal = normalize(vNormal);
+    vec4 water = paintedWater(uColor, vWorld, normal, eye, vWaterPoint, vWaterDepth);
+    water.rgb += explosionLight(vWorld, normal, uColor);
+    gl_FragColor = vec4(waterVeil(mix(water.rgb, hazeColor(-eye), veil(cameraPosition, vWorld, distanceToEye)),
+      -eye, distanceToEye), water.a);
     #include <colorspace_fragment>
   }
 `

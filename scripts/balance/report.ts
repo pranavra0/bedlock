@@ -13,7 +13,7 @@ const table = (columns: string[], rows: (string | number)[][]) =>
   [columns, columns.map(() => '---'), ...rows].map(row => `| ${row.join(' | ')} |`).join('\n')
 const rigs = ['standard', ...rigIds] as const
 
-export function balanceReport(matches: BalanceMatch[], difficulty: BotDifficulty) {
+export function balanceReport(matches: BalanceMatch[], difficulty: BotDifficulty, dealt = false) {
   const played = finalIds.filter(final => matches.some(match => match.final === final))
   const builds = matches.flatMap(match => match.builds)
   const winnerOf = (match: BalanceMatch) => match.builds.find(build => build.id === match.result.winner)
@@ -38,7 +38,7 @@ export function balanceReport(matches: BalanceMatch[], difficulty: BotDifficulty
 
   return [
     '# Finals balance',
-    `${matches.length} seeded matches on Paradiso with eight ${difficulty} bots, ${ffaRules.duration} s scrambles, each final forced in turn. Bots pick rigs and patches at random; they play each final with its course strategy.`,
+    `${matches.length} seeded matches on Paradiso with eight ${difficulty} bots, ${ffaRules.duration} s scrambles, each final forced in turn. Bots pick rigs and patches at random; they play each final with its course strategy.${dealt ? ' Rigs were dealt in rotation the tick before each final, with patches clamped to the dealt rig\'s caps.' : ''}`,
     '## Rig matrix',
     'Win rate: final wins over scramble-end builds flying the rig (no rig is `standard`). Every rig should be best in at least one final and worst in at least one.',
     table(['Rig', ...played.map(final => finals[final].name), 'Best in', 'Worst in'], rigs.map((rig, row) => [

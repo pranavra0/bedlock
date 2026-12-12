@@ -6,6 +6,7 @@ import type { StageHull } from '../../../packages/shared/physics/stage'
 import { staticShadowLayer, surfaceAppearance, type EnvironmentMaterials, type Finish } from './materials'
 import { architectureGeometry, type ArchitecturePart } from './index-architecture'
 import { makeEnvironmentInk, type InkPoint, type InkStroke } from './ink'
+import type { WaterMesh, WaterOptions, WaterShape } from './water'
 
 const box = new BoxGeometry(1, 1, 1)
 type XYZ = readonly [number, number, number]
@@ -42,6 +43,7 @@ function placedTriangles(geometry: BufferGeometry, matrix: Matrix4) {
 
 export class EnvironmentKit {
   private transform = new Matrix4()
+  readonly waterMeshes: WaterMesh[] = []
 
   withTransform(matrix: Matrix4, draw: () => void) {
     const previous = this.transform
@@ -80,6 +82,13 @@ export class EnvironmentKit {
     mesh.material = this.materials.get(finish)
     if (finish === 'leaf') mesh.renderOrder = 2
     if (cast) mesh.layers.enable(staticShadowLayer)
+    this.scene.add(mesh)
+  }
+
+  water(shape: WaterShape, options: WaterOptions = {}) {
+    const mesh = this.materials.water(shape, options)
+    mesh.applyMatrix4(this.transform)
+    this.waterMeshes.push(mesh)
     this.scene.add(mesh)
   }
 

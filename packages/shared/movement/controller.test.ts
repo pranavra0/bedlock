@@ -88,6 +88,17 @@ describe('movement playground', () => {
     else expect(player.velocity.y).toBeLessThan(lift)
   })
 
+  it('keeps a glancing wall kick fast and lower than a head-on climb', () => {
+    const wall: StageBox = { center: vec(1, 5, 0), size: vec(0.4, 10, 35), tone: 'wall' }
+    const player = setup([floor, wall], vec(0, 3, 0), { ...pilotMovement, runSpeed: 9 })
+    player.velocity = vec(0, -2, -18)
+    advance(player, 1, { ...go, jump: true })
+    expect(player.mode).toBe('Wall jump')
+    expect(player.velocity.z).toBeLessThan(-17)
+    expect(player.velocity.x).toBeLessThan(-4)
+    expect(player.velocity.y).toBeLessThan(12)
+  })
+
   it('mantles a clear ledge but cannot mantle through a low ceiling', () => {
     const ledge: StageBox = { center: vec(0, 0.85, -2), size: vec(4, 1.7, 2.4), tone: 'ledge' }
     const ceiling: StageBox = { center: vec(0, 3, -2), size: vec(4, 0.2, 2.4), tone: 'steel' }
@@ -163,6 +174,19 @@ describe('movement playground', () => {
     expect(player.mode).toBe('Crouch')
     expect(slideTicks).toBeGreaterThan(25)
     expect(slideTicks).toBeLessThan(55)
+  })
+
+  it('carries an early crouch into a slide and jumps out with the carried speed', () => {
+    const player = setup()
+    advance(player, 6, go)
+    const entrySpeed = length(player.velocity)
+    expect(entrySpeed).toBeLessThan(player.tuning.slideStartSpeed)
+    advance(player, 4, { ...go, crouch: true })
+    expect(player.mode).toBe('Slide')
+    const exitSpeed = length(flat(player.velocity))
+    advance(player, 1, { ...go, crouch: true, jump: true })
+    expect(player.mode).toBe('Jump')
+    expect(length(flat(player.velocity))).toBeGreaterThan(exitSpeed - 0.1)
   })
 
   it('uses the lower entry speed only when carrying momentum downhill', () => {

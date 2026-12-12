@@ -366,7 +366,16 @@ export class GameAudio {
         this.punch(point, listener, 0.2, 0.12)
         break
       case 'dash': this.dash(point, listener, facing); break
-      case 'tether': if (event.phase !== 'release') this.dash(point, listener, facing); break
+      case 'tether':
+        if (event.phase === 'hook') {
+          this.play('lunge', point, listener, facing, 0.34, 1.35, { range: 55 })
+          this.play('land', event.to, listener, facing, 0.20, 1.72, { range: 45 })
+        } else if (event.phase === 'slingshot') this.play('dash', point, listener, facing, 0.36, 1.4, { range: 62 })
+        break
+      case 'maneuver':
+        this.play(event.kind === 'slide' ? 'lunge' : 'land', point, listener, facing,
+          event.kind === 'slide' ? 0.16 : 0.28, event.kind === 'slide' ? 0.72 : 1.32, { range: 42, jitter: 0.09 })
+        break
       case 'launch': this.dash(point, listener, facing); break
       case 'traverse': this.traverse(event.kind, point, listener, facing); break
       case 'hit':
