@@ -34,7 +34,7 @@ class OpponentView {
     this.pilot.attack(event)
     if (event.type === 'impact' && !event.deflection) this.pilot.hurt(0.06, 0.8)
     if (event.type === 'hit' && event.target === this.id) this.pilot.hurt(event.killed ? 0.14 : event.melee ? event.heavy ? 0.1 : 0.06 : 0.035,
-      MathUtils.clamp((event.strength ?? event.amount) / (event.heavy ? 100 : 75), 0.65, 1))
+      MathUtils.clamp((event.strength ?? event.amount) / (event.heavy ? 100 : 75), 0.65, 1), event.point)
   }
 
   parried() { this.pilot.parried() }

@@ -74,6 +74,13 @@ export function weaponSpread(entity: Pilot) {
   return base + entity.look.recoil * 0.12
 }
 
+export function parryReady(entity: Pilot) {
+  // A heavy that shows its preparation can only be cancelled by a dash feint, never by a free parry.
+  return !(entity.world.tick < Math.max(entity.defense.guard.readyAt, entity.defense.attackLockUntil) || knockedDown(entity) || showingHeavyWindup(entity)
+    || entity.swordControl.swordSwing
+    || entity.movement.rocket.plunge > 0)
+}
+
 export function prepareParry(entity: Pilot, pressed = false) {
   const now = entity.world.tick
   if (pressed) entity.defense.guard.bufferedUntil = now + ticks(parryTuning.buffer)
@@ -82,10 +89,7 @@ export function prepareParry(entity: Pilot, pressed = false) {
     delete entity.defense.guard.bufferedUntil
     return false
   }
-  // A heavy that shows its preparation can only be cancelled by a dash feint, never by a free parry.
-  if (now < Math.max(entity.defense.guard.readyAt, entity.defense.attackLockUntil) || knockedDown(entity) || showingHeavyWindup(entity)
-    || entity.swordControl.swordSwing
-    || entity.movement.rocket.plunge > 0) return false
+  if (!parryReady(entity)) return false
   entity.swordControl.meleeSince = entity.swordControl.meleeBufferedUntil = entity.weaponControl.fireBufferedUntil = 0
   const until = now + ticks(parryTuning.active)
   entity.defense.guard = { until, readyAt: now + ticks(parryTuning.cooldown), attackAt: until, successTick: -1 }

@@ -547,7 +547,7 @@ async function start() {
       camera.clearImpact()
       camera.clearMotion()
     }
-    if (own && sourceIsSelf && (phase !== 'confirmed' || event.type === 'melee')) ownView.attack(event)
+    if (own && sourceIsSelf && (phase !== 'confirmed' || event.type === 'melee' || event.type === 'parry')) ownView.attack(event)
     if (own && event.type === 'dash') {
       ownView.attack(event)
       if (input.locked && !spectating) { camera.dash() }
@@ -582,7 +582,12 @@ async function start() {
         else opponents.parried(event.attacker)
       }
     }
-    if (phase === 'remote') opponents.event(owner, event)
+    // Hits belong to the attacker in the event stream, but the victim wears the ripple.
+    if (event.type === 'hit') {
+      if (phase !== 'predicted' && event.target !== arena.id && sameLife(event.target, event.targetRevision)) {
+        opponents.event(event.target, event)
+      }
+    } else if (phase === 'remote') opponents.event(owner, event)
     const contact = phase === 'predicted' ? undefined : contactFor(event)
     if (contact) {
       const hold = (id: string, pose: ContactPose) => {
@@ -598,7 +603,7 @@ async function start() {
         const duration = event.killed ? 0.14 : event.melee ? event.heavy ? 0.1 : 0.06 : 0.035
         const fullStrength = event.heavy ? 100 : 75
         const strength = Math.max(0.65, Math.min(1, (event.strength ?? event.amount) / fullStrength))
-        ownView.hurt(duration, strength)
+        ownView.hurt(duration, strength, event.point)
       }
       if (contact.target && sameLife(contact.target, contact.targetRevision)) {
         hold(contact.target, event.type === 'hit' && !event.melee && event.delivery === 'weapon' && !event.killed ? 'current' : 'reaction')
@@ -1206,7 +1211,7 @@ async function start() {
       }
     }
     const viewTick = connection?.presentationTick ?? arena.world.tick
-    ownView.update({ ...local, patches: arena.patches }, arena.world.tick, viewElapsed, groundAt, {
+    ownView.update({ ...local, seat: connection?.operators.find(actor => actor.id === arena.id)?.seat, patches: arena.patches }, arena.world.tick, viewElapsed, groundAt, {
       yaw: input.yaw, direction: aim, aiming: input.aiming && !flying && !aftermath, grounded: review?.grounded,
       sights: spectating || review || shot?.eye || flying || aftermath ? undefined : { camera: camera.view, ads: arena.look.aimRig.ads },
     })

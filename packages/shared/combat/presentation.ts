@@ -9,7 +9,7 @@ import type { Pilot } from './combatant'
 import { isDead, ticks } from './rules'
 import { guarding, recovering, staggered } from './reaction'
 import { exposed, hanging, knockedDown } from './air-melee'
-import { activeWeapon, chargingMelee } from './weapons'
+import { activeWeapon, chargingMelee, parryReady } from './weapons'
 import { droneOf, type DronePhase } from './drone'
 import type { Ability } from '../../content/abilities/pilot'
 import type { Rig } from '../../content/rigs/pilot'
@@ -41,6 +41,7 @@ export interface PilotViewState {
   abilities?: readonly Omit<AbilityProjectile, 'struck'>[]
   fields: readonly GravityField[]
   pads: readonly BouncePad[]
+  parryReady?: boolean
   guarding?: boolean
   recovering?: boolean
   staggered?: boolean
@@ -106,7 +107,7 @@ export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'a
     ...(hanging(arena) && { hanging: true }),
     ...(knockedDown(arena) && { knockedDown: true }),
     ...(exposed(arena) && { exposed: true }),
-    guarding: guarding(arena), recovering: recovering(arena),
+    parryReady: parryReady(arena), guarding: guarding(arena), recovering: recovering(arena),
     landing: landingOf(arena), warps: arena.abilities.warps,
   }
 }

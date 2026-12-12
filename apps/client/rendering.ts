@@ -1,3 +1,4 @@
+import { PilotInk } from './character/pilot-ink'
 import { PilotBody } from './character/pilot-body'
 import { FootPlant } from './character/foot-plant'
 import { WallReach, type WallSurfaceAt } from './character/wall-reach'
@@ -18,6 +19,8 @@ import { animationClips, model, pilotClipHips, weaponLength, weaponModel } from 
 import { ContactHold, impactFeedback, type ContactPose } from './impact-feedback'
 import { Outfit } from './character/outfit/outfit'
 import { RigView } from './rig-view'
+import { BoneLayer, PoseStepper, poseAt, poseCadence, poseListDuration, swingPoses, type PoseKey } from './character/poses'
+import { BladeMultiples, PoseSmear } from './character/smear'
 import { headline, patchEffects, patchIds, pilotPatches, spillable, type PatchCounts } from '../../packages/content/patches/pilot'
 
 /** A pilot carrying this many patches glows faintly. */
@@ -35,12 +38,15 @@ const names = {
 type Motion = keyof typeof names
 
 const oneShots = new Set<Motion>(['jump', 'land', 'slideStart', 'slash', 'slashAlt', 'heavy', 'plunge', 'impact'])
-// Clip sample times for the loaded pose, contact, follow-through and recovery.
+// Clip sample times for the loaded pose and the contact. The follow-through is a pose list in `swingPoses`.
 const swordPoses = {
-  slash: { load: 0.20, contact: 0.24, follow: 0.30, end: 0.43, followTime: 0.085, duration: 0.25 },
-  slashAlt: { load: 0.23, contact: 0.39, follow: 0.52, end: 1.07, followTime: 0.085, duration: 0.27 },
-  heavy: { load: 0.33, contact: 0.40, follow: 0.56, end: 1.27, followTime: 0.13, duration: 0.48 },
+  slash: { load: 0.20, contact: 0.24, duration: poseListDuration(swingPoses.slash) },
+  slashAlt: { load: 0.23, contact: 0.39, duration: poseListDuration(swingPoses.slashAlt) },
+  heavy: { load: 0.33, contact: 0.40, duration: poseListDuration(swingPoses.heavy) },
 }
+type Swing = keyof typeof swordPoses
+/** The bones a sword cut may smear: both arms down to the fingertips. */
+const smearArms = /^(clavicle|upperarm|lowerarm|hand|index|middle|ring|pinky|thumb)_/
 const swordPose = (motion?: Motion) => motion === 'slash' || motion === 'slashAlt' || motion === 'heavy' ? swordPoses[motion] : undefined
 const groundedPoseTime = { crouch: 0.27 }
 /** The authored slide drop is 0.83 s. Play it fast so the slide reads as immediate. */
@@ -138,6 +144,13 @@ interface Pose {
   tether?: Vec3
 }
 
+const trailRoot = new Vector3()
+const trailTip = new Vector3()
+const trailFrom = new Vector3()
+const trailTo = new Vector3()
+const trailSweep = new Quaternion()
+const trailTurn = new Quaternion()
+
 class BladeTrail {
   private readonly count = 12
   private readonly points = Array.from({ length: this.count }, () => [new Vector3(), new Vector3()])
@@ -166,12 +179,42 @@ class BladeTrail {
     this.mesh.visible = false
   }
 
-  sample(grip: Object3D, length: number, remaining: number) {
-    const pair = this.points.pop()!
-    grip.localToWorld(pair[0].set(0, 0.17, 0))
-    grip.localToWorld(pair[1].set(0, length, 0))
-    this.points.unshift(pair)
-    this.size = Math.min(this.size + 1, this.count)
+  get started() { return this.size > 0 }
+
+  /**
+   * Adds the blade's place when `fresh` (a new stepped pose), sweeping a couple of in-between edges
+   * across the gap so a held-pose swing still draws an arc rather than a chord. Otherwise it only fades.
+   */
+  sample(grip: Object3D, length: number, remaining: number, fresh = true) {
+    if (fresh) {
+      grip.localToWorld(trailRoot.set(0, 0.17, 0))
+      grip.localToWorld(trailTip.set(0, length, 0))
+      if (this.size > 0) {
+        const [lastRoot, lastTip] = this.points[0]
+        trailFrom.subVectors(lastTip, lastRoot)
+        trailTo.subVectors(trailTip, trailRoot)
+        const fromLength = trailFrom.length()
+        const toLength = trailTo.length()
+        if (fromLength > 1e-4 && toLength > 1e-4) {
+          trailSweep.setFromUnitVectors(trailFrom.divideScalar(fromLength), trailTo.divideScalar(toLength))
+          const between = trailRoot.distanceTo(lastRoot) + trailTip.distanceTo(lastTip) > 0.25 ? 2 : 0
+          for (let index = 1; index <= between; index++) {
+            const t = index / (between + 1)
+            const pair = this.points.pop()!
+            pair[0].lerpVectors(lastRoot, trailRoot, t)
+            trailTurn.identity().slerp(trailSweep, t)
+            pair[1].copy(trailFrom).applyQuaternion(trailTurn).multiplyScalar(MathUtils.lerp(fromLength, toLength, t)).add(pair[0])
+            this.points.unshift(pair)
+            this.size = Math.min(this.size + 1, this.count)
+          }
+        }
+      }
+      const pair = this.points.pop()!
+      pair[0].copy(trailRoot)
+      pair[1].copy(trailTip)
+      this.points.unshift(pair)
+      this.size = Math.min(this.size + 1, this.count)
+    }
     for (let index = 0; index < this.size; index++) {
       const [root, tip] = this.points[index]
       const width = 1 - (index / this.size) * 0.8
@@ -223,6 +266,8 @@ class BoostCloudTrail {
 export interface DroneAway { position: Vec3; facing: Vec3; phase: string; ability?: string }
 
 export class Runner {
+  readonly ink = new PilotInk()
+  installInk() { this.ink.install(this.pilot) }
   private readonly body = new PilotBody()
   private readonly lean = new Group()
   private readonly rig: RigView
@@ -286,6 +331,17 @@ export class Runner {
   private gestureFor = 0
   private trailFor = 0
   private readonly contactHold = new ContactHold()
+  /** Stop-motion posing: when the skeleton is sampled, and what smears across the gaps. */
+  private readonly stepper = new PoseStepper()
+  private readonly boneLayer: BoneLayer
+  private readonly smear: PoseSmear
+  private readonly multiples: BladeMultiples
+  private steppedMotion?: Motion
+  private swingKey = -1
+  private smearPending = false
+  private freshPose = false
+  private smearLimbs?: RegExp
+  private bladeWasDrawn = false
   private swingMotion: 'slash' | 'slashAlt' | 'heavy' = 'slash'
   private recoil = 0
   private recoilPitch = 0
@@ -354,6 +410,7 @@ export class Runner {
     katana.scale.multiplyScalar(bladeScale)
     katana.position.y -= (bounds.min.y + (bounds.max.y - bounds.min.y) * 0.13) * bladeScale
     this.blade.add(katana)
+    this.multiples = new BladeMultiples(scene, this.blade, katana, this.body)
     this.sheath.add(katana.clone(true))
     this.blade.position.y = 0.07
     this.blade.rotation.set(0.26, 0, -1.38)
@@ -434,6 +491,8 @@ export class Runner {
     this.outfit = new Outfit(this.pilot, appearance, { gunbot: this.droneModel, katanas: [this.blade, this.sheath] })
     this.hangSheath()
     this.rig = new RigView(this.outfit.rigMount, scene, color => this.outfit.wearRig(color))
+    this.boneLayer = new BoneLayer(this.pilot)
+    this.smear = new PoseSmear(this.pilot, this.body)
   }
 
   /** The idle katana floats off the right hip, hilt forward and up, blade sweeping back past the seat. */
@@ -487,6 +546,7 @@ export class Runner {
     if (!heavy) this.side = !this.side
     this.gestureFor = swordPoses[this.gesture].duration
     this.trailFor = heavy ? 0.23 : 0.13
+    this.stepper.snap()
     this.outfit.express('fierce', heavy ? 0.7 : 0.4)
     this.trail.idle()
   }
@@ -496,6 +556,7 @@ export class Runner {
     this.trailFor = 0
     this.gesture = 'impact'
     this.gestureFor = 0.23
+    this.stepper.snap()
     this.outfit.express('shock', 0.6)
   }
 
@@ -519,10 +580,12 @@ export class Runner {
     if (this.gestureFor > 0 || this.motion === 'plunge' || this.blendFor > 0) return
     this.gesture = 'impact'
     this.gestureFor = 0.21
+    this.stepper.snap()
   }
 
   resetCombatPose() {
     this.body.invalidatePose()
+    this.ink.reset()
     this.ragdoll?.dispose()
     this.ragdoll = undefined
     this.footPlant.restore()
@@ -533,7 +596,13 @@ export class Runner {
       this.spine.quaternion.copy(this.spinePose)
     }
     this.mixer.stopAllAction()
-    this.motion = this.gesture = undefined
+    this.boneLayer.restore()
+    this.stepper.reset()
+    this.smear.clear()
+    this.multiples.idle()
+    this.smearPending = false
+    this.swingKey = -1
+    this.motion = this.gesture = this.steppedMotion = undefined
     this.grounded = undefined
     this.motionSampled = false
     this.feltAcceleration.set(0, 0, 0)
@@ -601,6 +670,9 @@ export class Runner {
     // ones the ragdoll does not drive. The dead update path never advances it.
     this.ragdoll = new Ragdoll(this.pilot, this.ragdollWorld, velocity)
     this.outfit.knockout()
+    this.smear.clear()
+    this.multiples.idle()
+    this.smearPending = false
     this.drone.visible = this.shadow.visible = this.blade.visible = this.sheath.visible = false
     this.bladeCharge.root.visible = false
     this.nozzles.forEach(nozzle => { nozzle.visible = false })
@@ -759,10 +831,6 @@ export class Runner {
 
       // Procedural aim is applied after mixer sampling and removed before it samples again.
       const aimPitch = alive && !plunging && !sword ? Math.asin(direction.y) : 0
-      if (this.posed) {
-        this.head.quaternion.copy(this.headPose)
-        this.spine.quaternion.copy(this.spinePose)
-      }
       const chargeProgress = heavyCharge && preparing
         ? MathUtils.clamp((preparing.age - swordTuning.heavyCue) / (swordTuning.heavyWindup - swordTuning.heavyCue), 0, 1)
         : 0
@@ -771,6 +839,7 @@ export class Runner {
         action.time = action.getClip().duration * impactFeedback.reactionPose
         action.paused = !contactMotion
       }
+      let swingKey: PoseKey | undefined
       if (sword) {
         const action = this.actions.get(motion)!
         action.paused = true
@@ -782,31 +851,59 @@ export class Runner {
           action.time = heavyCharge ? MathUtils.lerp(0.15, sword.load, MathUtils.smoothstep(chargeProgress, 0, 0.88))
             : sword.load * MathUtils.smoothstep(preparing.age, 0, preparing.duration ?? swordTuning.lightWindup)
         } else {
-          const age = sword.duration - this.gestureFor
-          action.time = age < sword.followTime ? MathUtils.lerp(sword.contact, sword.follow, age / sword.followTime)
-            : MathUtils.lerp(sword.follow, sword.end, MathUtils.smoothstep(age, sword.followTime, sword.duration))
+          // The follow-through is a pose list: each key snaps in and holds, with no in-betweens.
+          const { key, index } = poseAt(swingPoses[motion as Swing], sword.duration - this.gestureFor)
+          action.time = key.at
+          swingKey = key
+          if (index !== this.swingKey) this.stepper.snap()
+          this.swingKey = index
         }
       }
-      this.footPlant.restore()
-      this.wallReach.restore()
-      this.outfit.unpose()
-      this.mixer.update(poseElapsed)
-      this.poise = MathUtils.damp(this.poise, motion === 'idle' && alive ? 1 : 0, 5, poseElapsed)
-      this.outfit.pose(this.poise)
-      this.headPose.copy(this.head.quaternion)
-      this.spinePose.copy(this.spine.quaternion)
-      this.posed = true
-      this.head.rotateX(MathUtils.clamp(aimPitch * 0.35, -0.28, 0.25))
-      this.spine.rotateY(this.hipYaw)
-      if (!sword) this.spine.rotateX(this.impactRecoil)
-      if (alive && groundAt && grounded && speed < 2.5 && !sword) {
-        this.footPlant.apply(groundAt, position.y, 0.32, (this.compression),
-          1 - MathUtils.smoothstep(speed, 0.9, 2.5))
+      if (!swingKey) this.swingKey = -1
+      // A new motion or a held contact pose shows at once; otherwise the pose waits for its beat.
+      if (motion !== this.steppedMotion || contactMotion) this.stepper.snap()
+      const cadence = swingKey ? Infinity
+        : motion === 'idle' || motion === 'crouch' ? poseCadence.idle : poseCadence.move
+      const step = this.stepper.advance(poseElapsed, cadence)
+      if (step !== undefined) {
+        this.steppedMotion = motion
+        this.freshPose = true
+        // Sword cuts smear the arms; locomotion and reactions step clean.
+        this.smearLimbs = sword || motion === 'plunge' ? smearArms : undefined
+        // The skeleton still holds the pose last drawn: remember it, to smear across the jump.
+        this.smearPending = this.posed && alive && Boolean(this.smearLimbs)
+        if (this.smearPending) {
+          this.smear.capture()
+          this.bladeWasDrawn = this.blade.visible
+          if (this.bladeWasDrawn) this.multiples.capture(this.blade)
+        }
+        if (this.posed) {
+          this.head.quaternion.copy(this.headPose)
+          this.spine.quaternion.copy(this.spinePose)
+        }
+        this.boneLayer.restore()
+        this.footPlant.restore()
+        this.wallReach.restore()
+        this.outfit.unpose()
+        this.mixer.update(step)
+        this.poise = MathUtils.damp(this.poise, motion === 'idle' && alive ? 1 : 0, 5, step)
+        this.outfit.pose(this.poise)
+        this.headPose.copy(this.head.quaternion)
+        this.spinePose.copy(this.spine.quaternion)
+        this.posed = true
+        this.head.rotateX(MathUtils.clamp(aimPitch * 0.35, -0.28, 0.25))
+        this.spine.rotateY(this.hipYaw)
+        if (!sword) this.spine.rotateX(this.impactRecoil)
+        if (alive && groundAt && grounded && speed < 2.5 && !sword) {
+          this.footPlant.apply(groundAt, position.y, 0.32, (this.compression),
+            1 - MathUtils.smoothstep(speed, 0.9, 2.5))
+        }
+        if (braceInAir) this.wallReach.apply(step, Boolean(braceWall), this.body.position,
+          this.wallWorld, this.wallDistance, 1, this.facing)
+        else this.wallReach.reset()
+        this.boneLayer.apply(swingKey?.bones)
+        this.blade.visible = Boolean(sword) || motion === 'plunge'
       }
-      if (braceInAir) this.wallReach.apply(poseElapsed, Boolean(braceWall), this.body.position,
-        this.wallWorld, this.wallDistance, 1, this.facing)
-      else this.wallReach.reset()
-      this.blade.visible = Boolean(sword) || motion === 'plunge'
       if (heavyCharge) {
         this.bladeCharge.update(this.time, Math.min(1.6, chargeProgress + (committed ? 0.25 : 0) + (preparing?.fuelCharge ?? 0) + (preparing?.airCharge ?? 0) * 0.55 + this.commitFlash * 4), committed)
       }
@@ -819,8 +916,17 @@ export class Runner {
       return
     }
     this.body.updatePose()
+    const fresh = this.freshPose
+    this.freshPose = false
+    if (this.smearPending) {
+      this.smearPending = false
+      this.smear.measure(this.smearLimbs!)
+      if (this.bladeWasDrawn && this.blade.visible) this.multiples.show(this.blade)
+    }
+    this.smear.update(elapsed)
+    this.multiples.update(elapsed)
     if (this.trailFor > 0) {
-      this.trail.sample(this.blade, 0.93, this.trailFor)
+      this.trail.sample(this.blade, 0.93, this.trailFor, fresh || !this.trail.started)
     } else this.trail.idle()
     this.rig.update(elapsed, { grounded, velocity, boosting, tether: alive ? pose.tether : undefined })
     for (const [index, nozzle] of this.nozzles.entries()) {
@@ -991,6 +1097,7 @@ export class Runner {
   }
 
   dispose() {
+    this.ink.dispose()
     this.ragdoll?.dispose()
     this.ragdoll = undefined
     this.rig.dispose()
@@ -998,6 +1105,7 @@ export class Runner {
     this.mixer.uncacheRoot(this.pilot)
     this.droneMixer.uncacheRoot(this.droneModel)
     this.trail.dispose()
+    this.multiples.dispose()
     this.bladeCharge.dispose()
     this.boostTrail?.dispose()
     for (const root of [this.body, this.drone]) {

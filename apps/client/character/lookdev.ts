@@ -15,6 +15,7 @@ import { characterLooks, setCharacterLook, type CharacterLook, type CharacterLoo
 import { apexRelay, decodeAppearance, defaultAppearance, randomAppearance, type Appearance } from '../../../packages/content/cosmetics/appearance'
 import { expressions, type Expression } from './outfit/face'
 import { hairStyles, type HairStyle } from '../../../packages/content/cosmetics/catalog'
+import { frame, swingPoses } from './poses'
 
 const cameraViews = {
   front: [0, 1.14, -3.65], rear: [0, 1.14, 3.65], side: [-3.65, 1.14, 0],
@@ -137,7 +138,11 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
   const held = expressionQuery && (expressions as readonly string[]).includes(expressionQuery) ? expressionQuery : undefined
   // ?rig=kite|anchor|tether|comet straps a flight rig on.
   const rigQuery = isRig(query.get('rig')) ? query.get('rig') as Rig : undefined
-  const gridCount = Math.min(12, Number(query.get('grid') ?? 0))
+  // ?sheet=slash|slashAlt|heavy lays a pose list out left to right: the loaded pose, then each key.
+  const sheetQuery = query.get('sheet')
+  const sheet = sheetQuery && Object.hasOwn(swingPoses, sheetQuery) ? sheetQuery as keyof typeof swingPoses : undefined
+  if (sheet) playing = false
+  const gridCount = sheet ? swingPoses[sheet].keys.length + 1 : Math.min(12, Number(query.get('grid') ?? 0))
   const lineup: Runner[] = []
   const makeRunner = () => {
     const made = new Runner(scene, ragdollWorld, showCompanion, false, appearance)
@@ -158,6 +163,8 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
   scene.add(wallMesh)
 
   function step(elapsed: number) {
+    // A pose sheet is posed once and held.
+    if (sheet) return
     ragdollWorld.step(elapsed)
     if (age === 0) {
       const animation: PreviewMotion = motions[motion]
@@ -256,12 +263,33 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
 
   await loadModels(['pilot', 'pilot-b', 'hair', 'drone', 'katana', 'rifle', 'rigs'])
   runner = makeRunner()
-  for (let index = 0; index < gridCount; index++) {
+  if (sheet) {
+    const { keys } = swingPoses[sheet]
+    const heavy = sheet === 'heavy'
+    const strikeAt = heavy ? swordTuning.heavyWindup : swordTuning.lightWindup
+    const dt = 1 / 60
+    let keyStart = 0
+    for (let index = 0; index < gridCount; index++) {
+      const pilot = makeRunner()
+      const spot = new Vector3(-(index - (gridCount - 1) / 2) * 1.15, 0, 0)
+      for (let at = dt; at < strikeAt; at += dt) pilot.update(spot, pose, 0, facing, dt, true, undefined, { age: at, heavy })
+      if (index > 0) {
+        pilot.melee(heavy, sheet === 'slashAlt')
+        // Late in the hold, once the smear frame has passed.
+        const until = keyStart + keys[index - 1].hold * frame - 0.004
+        for (let at = 0; at < until; at += dt) pilot.update(spot, pose, 0, facing, Math.min(dt, until - at), true, undefined)
+        keyStart += keys[index - 1].hold * frame
+      }
+      lineup.push(pilot)
+    }
+    runner.visible(false)
+  }
+  for (let index = 0; index < (sheet ? 0 : gridCount); index++) {
     const pilot = new Runner(scene, ragdollWorld, showCompanion, false, randomAppearance(Number(seed ?? 1) * 31 + index + 1))
     if (rigQuery) pilot.setRig(rigQuery)
     lineup.push(pilot)
   }
-  restart()
+  if (!sheet) restart()
   setView(view)
   setCharacterLook(look)
 
@@ -343,7 +371,7 @@ export async function startCharacterLookdev(canvas: HTMLCanvasElement, query: UR
       for (const { key, input, value } of ranges) input.value = value.value = String(look[key])
     }
     syncSliders()
-  } else {
+  } else if (!sheet) {
     const frames = motion === 'fuel' ? 90 : motion === 'heavy' ? 20
       : motion === 'jump' || motion === 'slash' || motion === 'slashAlt' || motion === 'land' || motion === 'impact' ? 11 : 36
     for (let i = 1; i < frames; i++) step(1 / 60)

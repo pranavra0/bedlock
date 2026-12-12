@@ -208,7 +208,7 @@ const skinInk = new Color(0x3b1d2a)
  * Pilot contour weight in CSS pixels at the silhouette, and the distances over which it thins and then
  * drops out. The line stays on at gameplay distance so pilots read as drawn figures against the painted world.
  */
-const contour = { width: 2.75, near: 7, far: 60 }
+const contour = { width: 2.75, near: 7, far: 84 }
 
 export type ActorOutline = { material: MeshBasicMaterial; range: number }
 
@@ -243,6 +243,7 @@ function actorOutline(color: Color, width: number, near: number, far: number, st
         float width = uOutlineWidth.x * uOutlineStrength * mix(1.2, .65, facing) * swell
           * mix(1.0, .58, smoothstep(uOutlineWidth.y, uOutlineWidth.z * .6, distanceToEye))
           * (1.0 - smoothstep(uOutlineWidth.z * .85, uOutlineWidth.z, distanceToEye));
+        // Pilot pressure
         gl_Position.xy -= extrusion * width * 2.0 * gl_Position.w / uOutlineViewport;
       `)
     shader.fragmentShader = 'uniform float uOutlineStrength;\n' + shader.fragmentShader
