@@ -150,7 +150,7 @@ export function paradisoLoot({ roads, at, roomWalks }: {
       { position: at(128, -4, 0.6), opening: 'wheel' },
       { position: at(52, 112, 0.6), opening: 'boombox' },
       { position: at(37, -36, 0.6), opening: 'meteor' },
-      { position: at(74, 84, 0.6) },
+      { position: at(74, 84, 0.6), opening: 'magnet' },
       { position: vec(-3, exchange.middle + 0.6, 11) },
       { position: vec(-84, -23.4, -43) },
       { position: vec(-38, -26.4, 78) },

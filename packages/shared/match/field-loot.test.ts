@@ -3,10 +3,12 @@ import { afterEach, beforeAll, expect, it } from 'vitest'
 import { ffaRules, type FfaRules } from '../../content/match/ffa'
 import { tuneEvents } from '../../content/match/events'
 import { rigIds } from '../../content/rigs/pilot'
+import { equipAbility } from '../combat/abilities'
+import { commandDrone } from '../combat/drone'
 import { ticks } from '../combat/rules'
 import { resetMovement } from '../movement/motor'
-import { length, minus, vec } from '../movement/math'
-import { supplyStates } from './loot'
+import { length, minus, plus, vec } from '../movement/math'
+import { spawnPickup, supplyStates } from './loot'
 import { beginRound } from './round'
 import { createMatch, deliveries, disposeMatch, getOperator, joinMatch, pickup as pickupComponent, pickups, stepMatch, type Match } from './world'
 
@@ -37,7 +39,7 @@ it('stocks trails, one of each rig at a stand that suits it, abilities and crate
       && Math.hypot(stand.position.x - item.position.x, stand.position.z - item.position.z) < 0.01)).toBe(true)
   }
   expect(loot.flatMap(item => item.kind === 'ability' ? [item.ability] : []).sort())
-    .toEqual(['boombox', 'dodgeball', 'meteor', 'twister', 'wheel'])
+    .toEqual(['boombox', 'dodgeball', 'magnet', 'meteor', 'twister', 'wheel'])
   expect(loot).toContainEqual(expect.objectContaining({ kind: 'ability', ability: 'wheel', charges: 2 }))
   const patches = loot.filter(item => item.kind === 'patch')
   expect(patches.length).toBeLessThan(145)
@@ -66,6 +68,33 @@ it('heals an injured pilot at a pack and restocks that same site after a detour'
   expect(pickups(match).filter(item => item.kind === 'health')).toHaveLength(packs.length - 1)
   for (let index = 0; index < 12; index++) stepMatch(match)
   expect(pickups(match)).toContainEqual(expect.objectContaining({ kind: 'health', position: pack.position }))
+})
+
+it('draws eligible pickups through normal loot flight and catches them at the pilot', () => {
+  const match = paradisoRound()
+  const pilot = getOperator(match, 'pilot-a')!
+  const opening = pickups(match).find(item => item.kind === 'ability' && item.ability === 'dodgeball')!
+  match.entities.destroy('pickup-' + opening.id)
+  resetMovement(pilot.movement, opening.position)
+  equipAbility(pilot.abilities, 'magnet')
+  const point = plus(opening.position, vec(4, 0, 0))
+  const patch = spawnPickup(match, point, { kind: 'patch', patch: 'drone' })
+  const armor = spawnPickup(match, plus(point, vec(0, 0, 2)), { kind: 'armor', amount: 10 })
+  const down = spawnPickup(match, plus(point, vec(0, 0, 3)), { kind: 'patch', patch: 'drone', down: true })
+  pilot.armor.value = 0
+  commandDrone(pilot, true)
+  stepMatch(match)
+  const moving = pickups(match).find(item => item.id === patch)!
+  expect(moving.velocity?.x).toBeLessThan(0)
+  expect(moving.position.x).toBeGreaterThan(point.x - 0.5)
+  expect(pickups(match).find(item => item.id === down)?.velocity).toBeUndefined()
+
+  for (let i = 0; i < ticks(1); i++) stepMatch(match)
+  expect(pickups(match).some(item => item.id === patch || item.id === armor)).toBe(false)
+  expect(pilot.armor.value).toBeGreaterThanOrEqual(10)
+  expect(match.events).toContainEqual(expect.objectContaining({
+    owner: pilot.id, event: expect.objectContaining({ type: 'ability', ability: 'magnet', cue: 'collect' }),
+  }))
 })
 
 it('keeps supply planes coming on a stocked map after abandoned pods fill the capsule limit', () => {

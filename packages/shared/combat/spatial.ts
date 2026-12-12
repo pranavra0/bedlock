@@ -11,6 +11,7 @@ export interface RadialForce {
   radius: number
   strength: number
   cue?: Ability
+  lootPull?: { speed: number; grip: number }
   /**
    * A travelling funnel instead of a pull: bodies within `radius` of its axis, from `below` to `above`, are steered
    * toward its `velocity` plus a `swirl` around the axis and a `lift`, pulled in to `ring`. `grip` is the share of the
@@ -84,6 +85,7 @@ export function accumulateFields(world: CombatWorld) {
     const center = response.center?.() ?? pose.position
     let delta = vec()
     for (const [, field, source, life, owner] of fields) {
+      if (field.lootPull) continue
       if (field.vortex) {
         if (life.until <= world.tick || id === owner.origin || world.entities.get(id, ownership)?.origin === owner.origin
           || response.available?.(owner.credit ?? '') === false) continue

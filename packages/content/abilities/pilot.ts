@@ -22,6 +22,7 @@ type Behavior =
   | ({ kind: 'placeable' } & PlaceableTuning)
   | { kind: 'plunge'; range: number; radius: number; waveRange: number; waveHalfAngle: number; hitHeight: number; damage: number; damagePerMeter: number; maxDamage: number; lift: number }
   | ({ kind: 'vortex' } & VortexTuning)
+  | { kind: 'attract'; duration: number; radius: number; speed: number; grip: number }
   | ({ kind: 'roll' } & RollAbility)
   | ({ kind: 'guided' } & GuidedTuning)
   | ({ kind: 'shout' } & ShoutTuning)
@@ -165,6 +166,8 @@ export const pilotAbilities = {
     charges: 2,
     kind: 'placeable', radius: 0.25, speed: 42, deployTime: 0.55, expansion: { radius: 5.5, time: 0.65 }, armedTime: 8, retractTime: 0.3,
     contact: { damage: 34, bounceSpeed: 25, restitution: 0.75, momentumKeep: 0.4, lift: 0.48, rehit: 0.65, selfDamage: true } },
+  magnet: { name: 'Magnet', symbol: '∩', description: 'The gunbot surrounds you with a magnetic field that pulls in nearby loose patches and loot you can collect', color: 0xbd87ff,
+    charges: 2, kind: 'attract', duration: 5, radius: 12, speed: 23, grip: 7 },
 } as const satisfies Record<string, Equipment>
 
 export type Ability = keyof typeof pilotAbilities

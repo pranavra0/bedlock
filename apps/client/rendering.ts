@@ -7,7 +7,8 @@ import { WallReach, type WallSurfaceAt } from './character/wall-reach'
 import { Ragdoll } from './character/ragdoll'
 import type { RagdollWorld } from './character/ragdoll-world'
 import {
-  AnimationClip, AnimationMixer, Box3, BufferAttribute, BufferGeometry, CircleGeometry, Color, ConeGeometry, DataTexture, DoubleSide, Group,
+  AnimationClip, AnimationMixer, Box3, BoxGeometry, BufferAttribute, BufferGeometry, CircleGeometry, Color, ConeGeometry,
+  DataTexture, DoubleSide, ExtrudeGeometry, Group, Shape,
   IcosahedronGeometry, LoopOnce, MathUtils, Mesh, MeshBasicMaterial, Quaternion, Vector3,
   OctahedronGeometry, type AnimationAction, type Camera, type Object3D, type Scene, type SkinnedMesh,
 } from 'three'
@@ -69,6 +70,71 @@ const forward = new Vector3(0, 0, -1)
 const viewmodel = { scale: 0.34, rear: new Vector3(0.078, -0.072, -0.13) }
 const muzzleFlashSeconds = 0.05
 const muzzleSpark = new OctahedronGeometry(1)
+
+function magnetShell() {
+  const profile = new Shape()
+  profile.moveTo(-0.44, 0.38)
+  profile.lineTo(-0.44, 0)
+  profile.bezierCurveTo(-0.44, -0.243, -0.243, -0.44, 0, -0.44)
+  profile.bezierCurveTo(0.243, -0.44, 0.44, -0.243, 0.44, 0)
+  profile.lineTo(0.44, 0.38)
+  profile.lineTo(0.22, 0.38)
+  profile.lineTo(0.22, 0)
+  profile.bezierCurveTo(0.22, -0.122, 0.122, -0.22, 0, -0.22)
+  profile.bezierCurveTo(-0.122, -0.22, -0.22, -0.122, -0.22, 0)
+  profile.lineTo(-0.22, 0.38)
+  profile.closePath()
+  return new ExtrudeGeometry(profile, { depth: 0.16, bevelSize: 0.037, bevelThickness: 0.04, bevelSegments: 3 })
+    .translate(0, 0, -0.08)
+}
+
+class MagnetMetal extends CelMaterial {
+  constructor() { super(undefined, 'armor') }
+
+  override customProgramCacheKey() { return 'cel-magnet-metal' }
+
+  override onBeforeCompile(shader: Parameters<CelMaterial['onBeforeCompile']>[0]) {
+    super.onBeforeCompile(shader)
+    shader.vertexShader = 'varying float magnetHeight;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\nmagnetHeight = position.y;')
+    shader.fragmentShader = 'varying float magnetHeight;\n' + shader.fragmentShader.replace(
+      'vec3 actorShade = shadeActor(diffuseColor.rgb, worldNormal, -ray);', /* glsl */ `
+        float pole = smoothstep(0.19 - fwidth(magnetHeight), 0.19 + fwidth(magnetHeight), magnetHeight);
+        vec3 alloy = mix(vec3(0.55, 0.026, 0.065), vec3(0.60, 0.72, 0.82), pole);
+        vec3 reflected = reflect(ray, worldNormal);
+        float sky = smoothstep(-0.24, 0.12, reflected.y);
+        float silverBand = smoothstep(0.13, 0.26, reflected.y) * (1.0 - smoothstep(0.41, 0.59, reflected.y));
+        float sunDot = max(dot(reflected, uActorKey), 0.0);
+        float glare = smoothstep(0.88, 0.96, sunDot);
+        vec3 actorShade = shadeActor(alloy, worldNormal, -ray) * mix(0.55, 1.2, sky);
+        actorShade += vec3(0.62, 0.79, 1.0) * silverBand * mix(0.30, 0.55, pole)
+          + vec3(1.0, 0.91, 0.76) * glare * 0.57;
+      `)
+  }
+}
+
+const magnetBody = magnetShell()
+const magnetSocket = new BoxGeometry(0.32, 0.22, 0.33)
+const magnetStripe = new BoxGeometry(0.19, 0.035, 0.012)
+const magnetMetal = new MagnetMetal()
+const magnetMount = new CelMaterial({ color: 0x343044 }, 'suit')
+const magnetPolarity = [0x45e8ff, 0xc582ff].map(color =>
+  new CelMaterial({ color, emissive: color, emissiveIntensity: 0.27 }, 'suit'))
+
+function gunbotMagnet() {
+  const root = new Group()
+  const socket = new Mesh(magnetSocket, magnetMount)
+  socket.position.set(0, -0.43, -0.09)
+  root.add(socket, new Mesh(magnetBody, magnetMetal))
+  for (const [index, x] of [-0.33, 0.33].entries()) {
+    const stripe = new Mesh(magnetStripe, magnetPolarity[index])
+    stripe.position.set(x, 0.29, 0.122)
+    root.add(stripe)
+  }
+  root.visible = false
+  return root
+}
+
 const contactShape = new CircleGeometry(0.49, 20)
 contactShape.rotateX(-Math.PI / 2)
 const flameShape = new ConeGeometry(1, 1, 8)
@@ -285,6 +351,7 @@ export class Runner {
   private readonly actions = new Map<Motion, AnimationAction>()
   private readonly drone = new Group()
   private readonly droneModel = model('drone', true)
+  private readonly magnet = gunbotMagnet()
   private readonly droneMixer = new AnimationMixer(this.droneModel)
   private readonly gun = new Group()
   private readonly tool = new Group()
@@ -490,7 +557,7 @@ export class Runner {
     this.droneModel.scale.setScalar(0.37)
     this.droneModel.rotation.y = Math.PI
     this.droneModel.position.set(0, 0.16, 0.2)
-    this.drone.add(this.droneModel, this.gun)
+    this.drone.add(this.droneModel, this.gun, this.magnet)
     this.gun.add(this.tool, this.muzzleFlash)
     this.muzzleFlash.visible = false
     this.muzzleFlash.position.z = -0.05
@@ -1089,6 +1156,7 @@ export class Runner {
     }
 
     this.drone.visible = this.companion
+    this.magnet.visible = away?.phase === 'deployed' && away.ability === 'magnet'
     this.held = false
     this.drone.scale.setScalar(1)
     this.muzzleFlashFor = Math.max(0, this.muzzleFlashFor - elapsed)
@@ -1116,6 +1184,10 @@ export class Runner {
       this.drone.quaternion.slerp(this.targetRotation, 1 - Math.exp(-elapsed * 14))
       const sway = away.phase === 'rebooting' ? 0.07 : 0.03
       this.droneModel.position.y = 0.16 + Math.sin(this.time * (away.phase === 'rebooting' ? 11 : 4.1)) * sway
+      if (this.magnet.visible) {
+        this.magnet.position.set(0, this.droneModel.position.y + 0.58, 0.34)
+        this.magnet.rotation.set(-0.12, Math.sin(this.time * 3) * 0.2, -0.13)
+      }
       this.droneModel.rotation.y = Math.PI
       this.droneSpin = 0
       this.droneModel.rotation.z = away.phase === 'rebooting' ? Math.sin(this.time * 7) * 0.5 : 0

@@ -4,8 +4,9 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { vec, type Vec3, dot, length, minus, plus, scale, unit } from '../movement/math'
 import { TICK } from '../movement/tuning'
 import { delivery, deliveries, pickup as pickupComponent, pickups, supply as supplyComponent, type FieldLoot, type Match, type Operator } from './world'
-import { contactSphere, health, hurtbox, lifetime, transform } from '../combat/components'
-import { bladeBat, swordResponse } from '../combat/spatial'
+import { contactSphere, health, hurtbox, lifetime, ownership, transform } from '../combat/components'
+import { bladeBat, radialForce, swordResponse } from '../combat/spatial'
+import { abilityCue } from '../combat/events'
 import { addAmmo, addWeapon, freshArsenal, unlimitedReserve, freshSlot, type WeaponSlot } from '../combat/pilot'
 import { droneOf } from '../combat/drone'
 import { barrage } from '../combat/orbital'
@@ -169,8 +170,36 @@ function shedOverflow(match: Match, arena: Operator) {
  * into it and it keeps falling; it can't leave the map's bounds sideways.
  */
 export function flyLoot(match: Match) {
-  const paths = new Map<number, { from: Vec3; to: Vec3 }>()
+  const paths = new Map<number, { from: Vec3; to: Vec3; attractedBy?: { pilot: Operator; cue?: Ability } }>()
+  const fields = match.entities.query(radialForce, transform, lifetime, ownership)
+    .flatMap(([, field, pose, life, owner]) => {
+      if (!field.lootPull || life.until <= match.tick || owner.origin === undefined) return []
+      const pilot = getOperator(match, owner.origin)
+      return pilot && !isDead(pilot.vitals) ? [{ field, pose, pilot, pull: field.lootPull }] : []
+    })
   for (const loot of pickups(match)) {
+    let attractedBy: { pilot: Operator; cue?: Ability } | undefined
+    if (fields.length) {
+      const point = loot.velocity ? loot.position : plus(loot.position, vec(0, patchSpill.bat.height))
+      let closest = Infinity
+      let attraction: { offset: Vec3; speed: number; grip: number } | undefined
+      for (const { field, pose, pilot, pull } of fields) {
+        const offset = minus(pose.position, point)
+        const gap = length(offset)
+        if (gap >= field.radius || gap >= closest || !canAttractLoot(match, pilot, loot)
+          || !hasClearPath(match.terrain, pose.position, point)) continue
+        closest = gap
+        attraction = { offset, ...pull }
+        attractedBy = { pilot, cue: field.cue }
+      }
+      if (attraction && (loot.velocity || hasClearPath(match.terrain, loot.position, point))) {
+        const { offset, speed, grip } = attraction
+        const target = plus(scale(offset, Math.min(speed / Math.max(closest, cut), grip)), vec(0, patchSpill.gravity / grip))
+        const current = loot.velocity ?? vec()
+        loot.position = point
+        loot.velocity = plus(current, scale(minus(target, current), Math.min(1, grip * TICK)))
+      } else attractedBy = undefined
+    }
     const velocity = loot.velocity
     if (!velocity) continue
     const from = loot.position
@@ -186,17 +215,38 @@ export function flyLoot(match: Match) {
     if (clear >= travel) {
       loot.position = plus(loot.position, step)
       loot.velocity = next
-      paths.set(loot.id, { from, to: loot.position })
+      paths.set(loot.id, { from, to: loot.position, attractedBy })
       continue
     }
     const at = plus(loot.position, scale(unit(step), Math.max(0, clear - 0.15)))
     const ground = next.y <= 0 ? groundPosition(match.terrain, at, 0.6) : undefined
     loot.position = ground ?? at
-    paths.set(loot.id, { from, to: at })
+    paths.set(loot.id, { from, to: at, attractedBy })
     if (ground || clear < 0.05) delete loot.velocity
     else loot.velocity = vec(0, Math.min(0, next.y), 0)
   }
   return paths
+}
+
+function lootLocked(match: Match, pilot: Operator, loot: FieldLoot) {
+  return loot.heldFrom === pilot.id
+    || loot.batUntil !== undefined && match.tick < loot.batUntil && loot.battedBy !== pilot.id
+}
+
+function canAttractLoot(match: Match, pilot: Operator, loot: FieldLoot) {
+  if (lootLocked(match, pilot, loot) || loot.looseUntil !== undefined && match.tick < loot.looseUntil) return false
+  const slots = pilot.weaponControl.arsenal.slots
+  switch (loot.kind) {
+    case 'patch': return !loot.down && pilot.patches[loot.patch] < patchCap(pilot.rig.id, loot.patch)
+    case 'allPatch': return patchIds.some(patch => pilot.patches[patch] < patchCap(pilot.rig.id, patch))
+    case 'health': return pilot.vitals.value < pilot.vitals.max
+    case 'armor': return pilot.armor.value < pilot.armor.max
+    case 'ammo': return slots.some(slot => !unlimitedReserve(slot.weapon))
+    case 'weapon': return slots.length < weaponSlots || slots.some(slot => slot.weapon === loot.weapon)
+    case 'rig': return pilot.rig.id !== loot.rig
+    case 'ability': return pilot.abilities.equipped === loot.ability
+      && pilot.abilities.charges < pickupCharges(match.map, loot.ability)
+  }
 }
 
 /** Drops the selected weapon at the pilot's feet with the rounds it still has. */
@@ -383,18 +433,19 @@ export function collectLoot(match: Match, starts?: ReturnType<typeof lootCatchSt
     if (pickup.looseUntil !== undefined && match.tick < pickup.looseUntil) continue
     for (let index = 0; index < players.length; index++) {
       const arena = players[(match.tick + index) % players.length]
-      if (isDead(arena.vitals) || pickup.heldFrom === arena.id
-        || pickup.batUntil !== undefined && match.tick < pickup.batUntil && pickup.battedBy !== arena.id) continue
+      if (isDead(arena.vitals) || lootLocked(match, arena, pickup)) continue
+      const path = flights?.get(pickup.id)
       // Loot in flight is caught around the chest.
       const at = pickup.velocity ? plus(arena.movement.position, vec(0, 0.85)) : arena.movement.position
       const near = distance(at, pickup.position) <= match.rules.pickupRadius
         && hasClearPath(match.terrain, plus(at, vec(0, 0.5)), pickup.position)
       if (!near) {
         const start = starts?.get(arena.id)
-        const path = flights?.get(pickup.id)
         if (!path || start?.revision !== arena.life.revision || !crossedLoot(match, start.position, arena.movement.position, path)) continue
       }
       if (grant(match, arena, pickup)) {
+        const pull = path?.attractedBy
+        if (pull?.pilot === arena && pull.cue) abilityCue(arena, pull.cue, 'collect', pickup.position, { to: spillPoint(arena) })
         takePickup(match, pickup, arena.id)
         break
       }

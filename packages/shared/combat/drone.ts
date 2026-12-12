@@ -249,6 +249,9 @@ export function commandDrone(entity: Pilot, pressed: boolean | undefined) {
       state.pose.position = chestPoint(entity.movement)
       abilityCue(entity, ability, 'cast', state.pose.position, { duration: definition.duration })
       break
+    case 'attract':
+      abilityCue(entity, ability, 'cast', chestPoint(entity.movement), { radius: definition.radius })
+      break
     case 'shout': shout(entity, ability, definition, loudness, aim); break
     default:
   }
@@ -276,6 +279,10 @@ function installForm(entity: Pilot, state: DroneState, ability: Ability) {
     const { radius, below, above, swirl, lift, ring, grip } = definition
     state.form = spawnForceField(world, entity.id, state.pose.position, world.tick + formTail, { radius, strength: 0, cue: ability,
       vortex: { below, above, swirl, lift, ring, grip, velocity: state.motion.velocity } }, 'drone')
+  } else if (definition.kind === 'attract') {
+    const { radius, speed, grip } = definition
+    state.form = spawnForceField(world, entity.id, chestPoint(entity.movement), state.recallAt,
+      { radius, strength: 0, cue: ability, lootPull: { speed, grip } }, 'drone')
   } else if (definition.kind === 'projectile') {
     const placed = ballPlacement(entity, state.facing)
     if (!placed) return
@@ -363,6 +370,14 @@ function perform(entity: Pilot, state: DroneState, forwardHeld: boolean) {
       state.pose.position = chestPoint(entity.movement)
       state.motion.velocity = { ...entity.movement.velocity }
       break
+    case 'attract': {
+      const field = state.form === undefined ? undefined : world.entities.get(state.form, transform)
+      if (field) field.position = chestPoint(entity.movement)
+      // The gunbot holds position at the shoulder while powering the field.
+      state.pose.position = dockedMuzzle(entity)
+      state.motion.velocity = vec()
+      break
+    }
     case 'shout':
       state.pose.position = dockedMuzzle(entity)
       state.motion.velocity = vec()

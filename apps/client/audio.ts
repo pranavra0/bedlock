@@ -71,6 +71,7 @@ const gunshots: Record<PilotWeapon, Shot> = {
   launcher: { cue: 'gun-launcher', volume: 0.38 },
 }
 const abilityCasts: Record<Ability, Shot> = {
+  magnet: { cue: 'twister', volume: 0.28 },
   twister: { cue: 'twister', volume: 0.4 },
   wheel: { cue: 'wheel', volume: 0.36 },
   goose: { cue: 'goose', volume: 0.5 },
@@ -422,6 +423,7 @@ export class GameAudio {
 
   private playAbility(event: Extract<CombatEvent, { type: 'ability' }>, listener: Vec3, facing: Vec3) {
     const { ability, cue, point } = event
+    if (cue === 'collect') return
     if (cue === 'bounce') {
       this.play('boing', point, listener, facing, 0.42, 1, { range: 76, jitter: 0.08 })
       return

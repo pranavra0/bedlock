@@ -61,7 +61,7 @@ export type CombatEvent =
   | { type: 'reload'; phase: 'start' | 'finish'; point: Vec3 }
   | { type: 'area'; point: Vec3; radius: number; authoritative?: boolean; airshot?: boolean; direct?: boolean;
       blast?: import('../../content/weapons/projectiles').ExplosionDefinition['cue']; normal?: Vec3 }
-  | { type: 'ability'; ability: Ability; cue: 'cast' | 'impact' | 'bounce';
+  | { type: 'ability'; ability: Ability; cue: 'cast' | 'impact' | 'bounce' | 'collect';
       source: string; point: Vec3; to?: Vec3; radius?: number; duration?: number }
 
 export interface CombatEventRecord { owner: string; tick: number; revision: number; event: CombatEvent }

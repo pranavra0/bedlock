@@ -5,6 +5,7 @@ import {
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import type { BouncePad, GravityField, LandingPreview } from '../../packages/shared/combat/abilities'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
+import { chestPoint } from '../../packages/shared/combat/aim'
 import type { Pilot } from '../../packages/shared/combat/combatant'
 import { meteorOrigin } from '../../packages/shared/combat/meteor'
 import type { PilotViewState, PlaceableView } from '../../packages/shared/combat/presentation'
@@ -104,7 +105,10 @@ export class AbilityView {
     for (const projectile of actor.abilities ?? []) this.drawProjectile(projectile, tick)
     for (const placed of actor.placeables ?? []) this.drawPlaceable(placed, tick)
     for (const pad of actor.pads) this.drawPad(pad, tick)
-    for (const field of actor.fields) this.drawTwister(arena, field, field.until - tick)
+    for (const field of actor.fields) if (field.cue === 'twister') this.drawTwister(arena, field, field.until - tick)
+    if (actor.drone?.phase === 'deployed' && actor.drone.ability === 'magnet' && actor.health > 0) {
+      this.drawMagnet(arena, chestPoint(actor))
+    }
     this.forms.actor(actor)
     if ((actor.recovering || actor.staggered) && length(actor.velocity) > 4) this.drawTrail(actor)
     if (actor.guarding) this.drawGuard(actor)
@@ -148,6 +152,7 @@ export class AbilityView {
       this.drawGooseDraft(drone)
       return
     }
+    if (drone.phase === 'deployed' && drone.ability === 'magnet') return
     const tint = drone.phase === 'rebooting' || !drone.ability ? color.ink : pilotAbilities[drone.ability].color
     const pulse = drone.phase === 'deployed' ? .62 + Math.sin(this.clock * 5) * .08 : .5
     this.add({ shape: abilityInk.orbit, point: drone.position, axis: up, width: pulse, height: pulse, color: tint,
@@ -224,6 +229,38 @@ export class AbilityView {
       this.point.set(point.x, point.y - ground.timeOfImpact + .06, point.z)
       this.add({ shape: abilityInk.orbit, point: this.point, axis: up, width: radius * .7, height: radius * .7,
         color: color.dust, opacity: .5 * fade, phase: time * 3 }, true)
+    }
+  }
+
+  private drawMagnet(arena: Pilot, center: Vec3) {
+    const { radius, color: tint } = pilotAbilities.magnet
+    const cyan = 0x8af6ff
+    const time = this.clock
+    const detail = this.tier === 'low' ? 9 : 18
+    for (let i = 0; i < detail; i++) {
+      const travel = (time * (.65 + (i % 3) * .13) + i * .618) % 1
+      const angle = i * 2.4 - travel * 2.1 + time * .7
+      const reach = .55 + (1 - travel) ** 1.5 * radius * (.55 + (i % 4) * .11)
+      const rise = Math.sin(travel * Math.PI) * (i % 3 - 1) * 3
+      this.point.set(Math.cos(angle) * reach, rise + .15, Math.sin(angle) * reach).add(center)
+      this.axis.copy(center).sub(this.point).normalize()
+      const opacity = Math.sin(travel * Math.PI)
+      this.add({ shape: abilityInk.ribbon, point: this.point, axis: this.axis,
+        width: .11 + travel * .09, height: .52 + reach * .14, color: i % 3 ? tint : cyan,
+        opacity: opacity * .88, phase: i, plane: effectPlane.ribbon })
+      if (i % 3 === 0) this.add({ shape: abilityInk.flare, point: this.point, axis: up, width: .22, height: .22,
+        color: 0xecfaff, opacity, plane: effectPlane.billboard, phase: i })
+    }
+    for (const side of [-1, 1]) {
+      this.axis.set(.48 * side, 1, .3).normalize()
+      this.add({ shape: abilityInk.orbit, point: center, axis: this.axis, width: 1.35, height: 1.35,
+        color: side === 1 ? tint : cyan, opacity: .8, phase: time * side * 8 }, true)
+    }
+    const ground = stageSurface(arena.world.terrain, center, down, 3, false)
+    if (ground) {
+      this.point.copy(center).addScaledVector(down, ground.timeOfImpact - .08)
+      this.add({ shape: abilityInk.orbit, point: this.point, axis: up, width: radius, height: radius,
+        color: tint, opacity: .32, phase: -time * 3 }, true)
     }
   }
 
@@ -351,6 +388,21 @@ export class AbilityView {
     const tint = pilotAbilities[ability].color
     const direction = to ? unit(minus(to, point)) : up
     switch (ability) {
+      case 'magnet':
+        if (cue === 'cast') {
+          this.flash(point, 0xbafaff, 1.55)
+          this.pulse({ shape: abilityInk.pressure, point, axis: up, width: 2.1, height: 2.1,
+            color: tint, opacity: .9, life: .48, growth: 3.9 })
+          this.light(point, tint, .48, 9)
+        } else if (cue === 'collect' && to) {
+          this.flash(to, 0xdafaff, .84)
+          this.pulse({ shape: abilityInk.ribbon, point, axis: direction, width: .16, height: .84,
+            color: tint, opacity: .95, life: .18, growth: .45, plane: effectPlane.ribbon,
+            drift: scale(minus(to, point), 1 / .18) })
+          this.pulse({ shape: abilityInk.ripple, point: to, axis: up, width: .58, height: .58,
+            color: tint, opacity: .85, life: .28, growth: 2.6 })
+        }
+        break
       case 'twister':
         if (cue === 'cast') {
           this.light(point, tint, .3, 7)
