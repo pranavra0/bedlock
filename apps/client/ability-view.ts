@@ -1,13 +1,13 @@
 import {
   BufferAttribute, BufferGeometry, DynamicDrawUsage, LineBasicMaterial, LineSegments, MathUtils,
-  Mesh, ShaderMaterial, Vector3, type Camera, type Scene, type WebGLRenderer,
+  Mesh, ShaderMaterial, Vector3, type Camera, type Object3D, type Scene, type WebGLRenderer,
 } from 'three'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import type { BouncePad, GravityField, LandingPreview } from '../../packages/shared/combat/abilities'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import type { Pilot } from '../../packages/shared/combat/combatant'
 import { meteorOrigin } from '../../packages/shared/combat/meteor'
-import type { PilotViewState } from '../../packages/shared/combat/presentation'
+import type { PilotViewState, PlaceableView } from '../../packages/shared/combat/presentation'
 import type { AbilityProjectile } from '../../packages/shared/combat/projectiles'
 import { ticks } from '../../packages/shared/combat/rules'
 import { distanceToTerrain, hasClearPath, stageSurface } from '../../packages/shared/physics/stage'
@@ -15,6 +15,7 @@ import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../../pac
 import { AbilityBatch, abilityInk, effectPlane, makeAbilityMaterial, type AbilityInk } from './ability-material'
 import { GunbotForms } from './gunbot-forms'
 import { palette, type Quality } from './environment/palette'
+import { model } from './assets/models'
 
 const up = vec(0, 1)
 const down = vec(0, -1)
@@ -31,6 +32,7 @@ type Cue = Extract<CombatEvent, { type: 'ability' }>
 
 export class AbilityView {
   private readonly balls: Mesh[] = []
+  private readonly spikeBalls: { root: Object3D; spikes: number[] }[] = []
   private readonly footprint = new LineSegments(new BufferGeometry(), new LineBasicMaterial({
     color: pilotAbilities.meteor.color, opacity: 0.9, transparent: true, depthWrite: false, toneMapped: false,
   }))
@@ -48,6 +50,7 @@ export class AbilityView {
   private inkCount = 0
   private ringCount = 0
   private ballCount = 0
+  private spikeBallCount = 0
   private landingCount = 0
 
   constructor(private readonly scene: Scene, private readonly dodgeball: Mesh, private readonly tier: Quality,
@@ -99,6 +102,7 @@ export class AbilityView {
 
   private drawActor(arena: Pilot, actor: PilotViewState, tick: number) {
     for (const projectile of actor.abilities ?? []) this.drawProjectile(projectile, tick)
+    for (const placed of actor.placeables ?? []) this.drawPlaceable(placed, tick)
     for (const pad of actor.pads) this.drawPad(pad, tick)
     for (const field of actor.fields) this.drawTwister(arena, field, field.until - tick)
     this.forms.actor(actor)
@@ -111,6 +115,31 @@ export class AbilityView {
     if (actor.landing?.point) this.drawLanding(arena, actor.landing)
     if (actor.plunging && actor.health > 0) this.drawMeteor(actor)
     if (actor.drone && actor.drone.phase !== 'docked' && actor.health > 0) this.drawDrone(actor.drone)
+  }
+
+  private drawPlaceable(placed: PlaceableView, tick: number) {
+    if (placed.cue !== 'spike-ball' || tick >= placed.until) return
+    let ball = this.spikeBalls[this.spikeBallCount]
+    if (!ball) {
+      const root = model('spike-ball')
+      const spikes = root.getObjectByName('Retractable_spikes') as Mesh
+      ball = { root, spikes: spikes.morphTargetInfluences! }
+      this.spikeBalls.push(ball)
+      this.scene.add(root)
+    }
+    this.spikeBallCount++
+    const deployed = MathUtils.smoothstep(tick, placed.thrownAt, placed.armedAt)
+    const retracted = MathUtils.smoothstep(tick, placed.retractAt, placed.until)
+    ball.root.visible = true
+    ball.root.position.copy(placed.point)
+    ball.root.scale.setScalar(placed.radius * (1 - retracted))
+    ball.root.quaternion.setFromAxisAngle(ballSpinAxis, deployed * Math.PI * 1.5)
+    ball.spikes[0] = 1 - deployed * (1 - retracted)
+    if (tick >= placed.armedAt && tick < placed.retractAt) {
+      const halo = placed.radius * 1.06
+      this.add({ shape: abilityInk.orbit, point: placed.point, axis: up, width: halo, height: halo,
+        color: pilotAbilities[placed.cue].color, opacity: 0.36 }, true)
+    }
   }
 
   /** A halo in the ability's color marks a gunbot that is out, so what it is doing reads at a glance. */
@@ -307,13 +336,14 @@ export class AbilityView {
     this.rings.upload(this.ringCount)
     this.rings.show(this.ringCount)
     for (let i = this.ballCount; i < this.balls.length; i++) this.balls[i].visible = false
+    for (let i = this.spikeBallCount; i < this.spikeBalls.length; i++) this.spikeBalls[i].root.visible = false
     this.footprint.visible = this.landingCount > 0
     this.footprint.geometry.setDrawRange(0, this.landingCount)
     if (this.landingCount) {
       this.footprintPositions.addUpdateRange(0, this.landingCount * 3)
       this.footprintPositions.needsUpdate = true
     }
-    this.inkCount = this.ringCount = this.ballCount = this.landingCount = 0
+    this.inkCount = this.ringCount = this.ballCount = this.spikeBallCount = this.landingCount = 0
   }
 
   event(arena: Pilot, event: Cue) {
@@ -352,6 +382,20 @@ export class AbilityView {
       case 'dodgeball':
         if (cue === 'bounce') this.shockContact(arena, point, tint)
         if (cue === 'impact') this.flash(point, tint, 1.11)
+        break
+      case 'spike-ball':
+        if (cue === 'cast') {
+          this.flash(point, tint, 1.2)
+          this.streak(point, direction, tint, 3.1, .26)
+        } else if (cue === 'impact') {
+          this.flash(point, color.hot, 2.2)
+          this.streak(point, direction, tint, 5.4, .38)
+          this.pulse({ shape: abilityInk.pressure, point, axis: direction, width: 1.45, height: 1.45,
+            color: tint, opacity: .92, life: .43, growth: 3.1 })
+          this.pulse({ shape: abilityInk.ripple, point, axis: direction, width: 1.2, height: 1.2,
+            color: color.hot, opacity: .9, life: .28, growth: 2.6, drift: scale(direction, 4) })
+          this.light(point, tint, .58, 10)
+        }
         break
       case 'meteor':
         if (cue === 'impact' && event.radius && to) this.meteorScars(arena, point, direction)

@@ -211,6 +211,18 @@ export function sweepHitboxes(shape: RAPIER.Shape, origin: Vec3, direction: Vec3
   return undefined
 }
 
+/** Point on the first hitbox overlapping a stationary sphere. */
+export function ballOverlapPoint(shape: RAPIER.Ball, origin: Vec3, position: Vec3, parts: readonly Hitbox[]) {
+  for (const part of parts) {
+    const center = plus(position, part.center)
+    if (part.shape instanceof RAPIER.Cuboid
+      && !overlapsBallSweep(origin, origin, shape.radius, center, part.shape.halfExtents)) continue
+    const contact = shape.contactShape(origin, upright, part.shape, center, upright, 0)
+    if (contact && contact.distance <= 0) return contact.point2
+  }
+  return undefined
+}
+
 function overlapsBallSweep(start: Vec3, end: Vec3, radius: number, center: Vec3, half: Vec3) {
   return Math.min(start.x, end.x) <= center.x + half.x + radius && Math.max(start.x, end.x) >= center.x - half.x - radius
     && Math.min(start.y, end.y) <= center.y + half.y + radius && Math.max(start.y, end.y) >= center.y - half.y - radius

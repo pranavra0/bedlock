@@ -3,11 +3,12 @@ import type { Component, Entities, Entity } from '../ecs/world'
 import { body, contactSphere, lifetime, motion, motionController, ownership, sphere, transform } from './components'
 import { contactLaunch, explosion, flight, flightContacts, piercing, restitution, trajectory } from './flight-components'
 import { addBody, effectSlot, radialForce, redirectSurface, replica, surfaceContacts, swordResponse } from './spatial'
+import { placeable } from './placeables'
 import type { CombatWorld } from './world'
 
 const columns = {
   transform, motion, lifetime, ownership, flight, sphere, trajectory, restitution, impactReward,
-  piercing, contactLaunch, explosion, flightContacts, radialForce, redirectSurface, contactSphere, effectSlot, swordResponse,
+  piercing, contactLaunch, explosion, flightContacts, radialForce, redirectSurface, contactSphere, effectSlot, swordResponse, placeable,
 }
 
 type Payload = { [Key in keyof typeof columns]?: typeof columns[Key] extends Component<infer Value> ? Value : never }
@@ -36,7 +37,7 @@ for (const key of Object.keys(columns) as (keyof Payload)[]) codec(key, columns[
 
 function replicatedEntities(world: CombatWorld) {
   return world.entities.query(transform).filter(([id]) =>
-    world.entities.get(id, flight) || world.entities.get(id, radialForce) || world.entities.get(id, redirectSurface)
+    world.entities.get(id, flight) || world.entities.get(id, radialForce) || world.entities.get(id, redirectSurface) || world.entities.get(id, placeable)
     || world.entities.get(id, body) && !world.entities.get(id, motionController))
 }
 

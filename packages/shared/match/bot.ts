@@ -16,7 +16,7 @@ import { arenaMap } from '../combat/world'
 import { pickupCharges } from '../../content/maps/arena'
 import type { NavigationNode } from '../../content/maps/navigation'
 import { pilotWeapons, swordTuning, swordVolume } from '../../content/weapons/pilot'
-import { pilotAbilities } from '../../content/abilities/pilot'
+import { pilotAbilities, type PlaceableTuning } from '../../content/abilities/pilot'
 import { unlimitedReserve } from '../combat/pilot'
 import type { Armor } from '../combat/armor'
 import { droneOf, pilotingDrone } from '../combat/drone'
@@ -424,13 +424,14 @@ function safeLanding(arena: Pilot, wish: Vec3) {
   })
 }
 
-/** Sends the gunbot out when the equipped ability suits the moment. The point is where to aim on the deploy tick. */
+/** Uses the equipped ability when it suits the moment. The point is where to aim on the deploy tick. */
 function chooseDeploy(bot: BotBrain, arena: Pilot, tick: number, enemy?: Pilot, rollRoute?: Vec3): { point?: Vec3 } | undefined {
   const drone = droneOf(arena)
   const ability = arena.abilities.equipped
   const m = arena.movement
   if (!drone || !ability || drone.phase !== 'docked' || m.rocket.plunge > 0 || tick - bot.deployedAt < 180) return
-  const kind = pilotAbilities[ability].kind
+  const definition = pilotAbilities[ability]
+  const { kind } = definition
   const center = torso(m.position, m.height)
   if (!enemy) {
     // Spend the extra charge to reach the next goal while keeping one for the fight there.
@@ -444,6 +445,12 @@ function chooseDeploy(bot: BotBrain, arena: Pilot, tick: number, enemy?: Pilot, 
   const target = torso(enemy.movement.position, enemy.movement.height)
   const distance = range(center, target)
   const level = Math.abs(target.y - center.y)
+  if (kind === 'placeable') {
+    const { speed, deployTime, radius, expansion }: PlaceableTuning = definition
+    const reach = speed * deployTime / 2
+    const tolerance = expansion ? expansion.radius * 0.5 : radius * 2
+    if (Math.abs(distance - reach) < tolerance && level < 1.5) return deployed(target)
+  }
   if (kind === 'vortex' && distance > 5 && distance < 15) return deployed(target)
   if (kind === 'projectile' && distance > 6 && distance < 25) return deployed(target)
   if (kind === 'guided' && distance > 14 && distance < 50) return deployed(target)

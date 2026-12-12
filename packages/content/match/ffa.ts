@@ -62,7 +62,7 @@ export const ffaRules = {
     /** Seconds after a burst before anyone can collect its loot, so it flies out before the smasher sweeps it up. */
     smashCarry: 0.55, burstLoose: 0.3,
     rigRestock: 40, abilityRestock: 12,
-    abilityWeights: { dodgeball: 3, meteor: 3, twister: 3, boombox: 3, wheel: 1.5, goose: 1 } as Record<string, number>,
+    abilityWeights: { dodgeball: 3, meteor: 3, twister: 3, boombox: 3, wheel: 1.5, goose: 1, 'spike-ball': 2 } as Record<string, number>,
   },
   /**
    * The final's draw weights; the balance harness forces one by zeroing the rest.

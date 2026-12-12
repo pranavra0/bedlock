@@ -1,9 +1,9 @@
 import type { ExplosionDefinition, FlightDefinition } from '../weapons/projectiles'
 
 /**
- * Gunbot abilities, after Kirby Air Ride's copy abilities. Pressing E spends a charge
- * and sends the gunbot to perform the ability; the pilot can't fire either weapon until it docks again. An ability
- * comes with `charges` uses and is gone when they run out. Each is selected by its `kind`, so a new ID with an
+ * Pressing E spends a charge. Gunbot abilities deploy the gunbot, which holds fire until it docks again.
+ * Placeables are thrown by the pilot. An ability comes with `charges` uses and is gone when they run out.
+ * Each is selected by its `kind`, so a new ID with an
  * existing kind needs no new code.
  *
  * - `projectile`: the gunbot rides a flight (Dodgeball).
@@ -19,11 +19,23 @@ import type { ExplosionDefinition, FlightDefinition } from '../weapons/projectil
  */
 type Behavior =
   | ({ kind: 'projectile'; placement: 'clearance' } & FlightDefinition)
+  | ({ kind: 'placeable' } & PlaceableTuning)
   | { kind: 'plunge'; range: number; radius: number; waveRange: number; waveHalfAngle: number; hitHeight: number; damage: number; damagePerMeter: number; maxDamage: number; lift: number }
   | ({ kind: 'vortex' } & VortexTuning)
   | ({ kind: 'roll' } & RollAbility)
   | ({ kind: 'guided' } & GuidedTuning)
   | ({ kind: 'shout' } & ShoutTuning)
+
+/** A throw that brakes to a stop and leaves an armed contact hazard suspended in place. */
+export interface PlaceableTuning {
+  radius: number
+  speed: number
+  deployTime: number
+  expansion?: { radius: number; time: number }
+  armedTime: number
+  retractTime: number
+  contact: { damage: number; bounceSpeed: number; restitution: number; momentumKeep: number; lift: number; rehit: number; selfDamage?: boolean }
+}
 
 /** Twister's flight and its funnel. */
 export interface VortexTuning {
@@ -149,6 +161,10 @@ export const pilotAbilities = {
   boombox: { name: 'Boombox', symbol: '♫', description: 'Three blasts from the gunbot speaker, each louder than the last. Blows everyone in front away and shakes patches loose', color: 0xff6fd0,
     charges: 3,
     kind: 'shout', range: 10, halfAngle: 0.8, damage: 8, impulse: 24, edge: 0.45, lift: 0.35, crescendo: 0.3, scatter: 16, duration: 0.55 },
+  'spike-ball': { name: 'Spike Ball', symbol: '✸', description: 'Throw toward the crosshair. The ball swells to fill the space around it and bounces enemies away', color: 0xffad66,
+    charges: 2,
+    kind: 'placeable', radius: 0.25, speed: 42, deployTime: 0.55, expansion: { radius: 5.5, time: 0.65 }, armedTime: 8, retractTime: 0.3,
+    contact: { damage: 34, bounceSpeed: 25, restitution: 0.75, momentumKeep: 0.4, lift: 0.48, rehit: 0.65, selfDamage: true } },
 } as const satisfies Record<string, Equipment>
 
 export type Ability = keyof typeof pilotAbilities

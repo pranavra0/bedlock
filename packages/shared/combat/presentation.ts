@@ -15,6 +15,8 @@ import type { Ability } from '../../content/abilities/pilot'
 import type { Rig } from '../../content/rigs/pilot'
 import { ownedSpatial, radialForce, redirectSurface } from './spatial'
 import { projectileGroups, type AbilityProjectile, type ProjectileFlight } from './projectiles'
+import { placeable } from './placeables'
+import { sphere } from './components'
 
 export interface PilotViewState {
   id: string
@@ -41,6 +43,7 @@ export interface PilotViewState {
   weapon: PilotWeapon
   rockets: readonly ProjectileFlight[]
   abilities?: readonly Omit<AbilityProjectile, 'struck'>[]
+  placeables?: readonly PlaceableView[]
   fields: readonly GravityField[]
   pads: readonly BouncePad[]
   parryReady?: boolean
@@ -57,6 +60,17 @@ export interface PilotViewState {
   /** The flight rig, for its silhouette, and the Tether line's far end while one is out. */
   rig?: Rig
   tether?: Vec3
+}
+
+export interface PlaceableView {
+  id: string
+  cue: Ability
+  point: Vec3
+  radius: number
+  thrownAt: number
+  armedAt: number
+  retractAt: number
+  until: number
 }
 
 /** What remote peers need to render a gunbot. */
@@ -89,7 +103,7 @@ function mantleView({ movement: { mantle } }: Pilot): Pick<PilotViewState, 'mant
   return { mantle: { progress: mantle.elapsed / mantle.duration, direction: length(climb) > 1e-3 ? unit(climb) : vec(0, 0, -1) } }
 }
 
-export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'abilities' | 'pads' | 'fields'> {
+export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'abilities' | 'placeables' | 'pads' | 'fields'> {
   const { tick } = arena.world
   const swing = arena.swordControl.swordSwing
   const { fuelCharge, airCharge } = arena.swordControl
@@ -134,8 +148,11 @@ export function pilotView(arena: Pilot): PilotViewState {
   const { launcher, ability } = projectileGroups(arena)
   const pad = ownedSpatial(arena.world, arena.id, redirectSurface)
   const field = ownedSpatial(arena.world, arena.id, radialForce)
+  const placed = ownedSpatial(arena.world, arena.id, placeable)
   return {
     ...pilotPoseView(arena), rockets: launcher, abilities: ability,
+    placeables: placed.flatMap(([id, state, , pose, life]) =>
+      placeableView(id, state, pose.position, arena.world.entities.get(id, sphere)?.radius, life.until) ?? []),
     pads: pad.map(([, surface, , pose, life]) => ({ source: arena.id, point: pose.position, until: life.until,
       radius: surface.radius, cue: surface.cue, normal: surface.normal, direction: surface.direction })),
     fields: field.map(([, force, , pose, life]) => ({ point: pose.position, until: life.until, radius: force.radius, cue: force.cue ?? 'twister' })),
@@ -143,11 +160,24 @@ export function pilotView(arena: Pilot): PilotViewState {
 }
 
 /** Project the shared entity stream into the actor-based renderer. */
-export function spatialView(id: string | undefined, rows: readonly EntitySnapshot[]) {
+type SpatialRow = Pick<EntitySnapshot, 'id' | 'transform' | 'motion' | 'lifetime' | 'ownership'
+  | 'flight' | 'radialForce' | 'redirectSurface' | 'sphere'> & {
+  placeable?: Pick<NonNullable<EntitySnapshot['placeable']>, 'cue' | 'thrownAt' | 'armedAt' | 'retractAt'>
+}
+
+function placeableView(id: string, state: NonNullable<SpatialRow['placeable']>, point: Vec3,
+  radius: number | undefined, until: number): PlaceableView | undefined {
+  const { cue, thrownAt, armedAt, retractAt } = state
+  if (!cue || radius === undefined) return undefined
+  return { id, cue, point, radius, thrownAt, armedAt, retractAt, until }
+}
+
+export function spatialView(id: string | undefined, rows: readonly SpatialRow[]) {
   const rockets: ProjectileFlight[] = []
   const abilities: AbilityProjectile[] = []
   const fields: GravityField[] = []
   const pads: BouncePad[] = []
+  const placeables: PlaceableView[] = []
   for (const row of rows) {
     if (row.ownership?.origin !== id || !row.transform) continue
     const point = row.transform.position
@@ -164,6 +194,10 @@ export function spatialView(id: string | undefined, rows: readonly EntitySnapsho
     if (until === undefined) continue
     if (row.radialForce) fields.push({ point, until, cue: row.radialForce.cue ?? 'twister', radius: row.radialForce.radius })
     if (row.redirectSurface && id !== undefined) pads.push({ point, source: id, until, ...row.redirectSurface })
+    if (row.placeable) {
+      const placed = placeableView(row.id, row.placeable, point, row.sphere?.radius, until)
+      if (placed) placeables.push(placed)
+    }
   }
-  return { rockets, abilities, fields, pads }
+  return { rockets, abilities, fields, pads, placeables }
 }

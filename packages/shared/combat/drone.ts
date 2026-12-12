@@ -25,6 +25,7 @@ import { applyDamage } from './damage'
 import { detonate } from './impacts'
 import type { CombatTurn, CombatWorld } from './world'
 import { operatorMotor } from './components'
+import { placeableThrow, throwPlaceable } from './placeables'
 
 /**
  * `docked` rides the shoulder and fires the selected weapon. `deployed` performs the ability, `recalling` flies
@@ -188,38 +189,48 @@ function spendCharge(entity: Pilot) {
 }
 
 /**
- * E spends a charge and sends the docked gunbot to perform the equipped ability. E again recalls it early, bails
- * out of a Big Wheel, or pops a Wild Goose where it is.
+ * E spends a charge to throw a placeable or deploy the docked gunbot. While deployed, E can also recall the
+ * gunbot early, bail out of a Big Wheel or pop a Wild Goose.
  */
 export function commandDrone(entity: Pilot, pressed: boolean | undefined) {
   const state = droneOf(entity)
   if (!pressed || !state || isDead(entity.vitals)) return
   const { tick } = entity.world
-  if (state.phase === 'deployed') {
+  const abilities = entity.abilities
+  const ability = abilities.equipped
+  const placeable = ability && pilotAbilities[ability].kind === 'placeable'
+  if (!placeable && state.phase === 'deployed') {
     const definition = state.ability && pilotAbilities[state.ability]
     if (definition?.kind === 'guided') pop(entity, state, definition)
     else if (definition?.kind !== 'shout') recall(entity, state)
     return
   }
-  const abilities = entity.abilities
-  const ability = abilities.equipped
   const reject = (reason: NonNullable<typeof abilities.rejection>['reason']) => {
     abilities.stats.rejected++
     abilities.rejection = { reason, at: tick }
   }
-  if (state.phase !== 'docked') return reject('Gunbot away')
+  if (!placeable && state.phase !== 'docked') return reject('Gunbot away')
   if (!ability) return reject('No ability')
   abilities.stats.attempts++
   const from = dockedMuzzle(entity)
   const aim = directionOf(entity.look.aim.yaw, entity.look.aim.pitch)
   const definition = pilotAbilities[ability]
+  if (definition.kind === 'placeable') {
+    const blocked = activationBlocked(entity, true)
+    if (blocked) return reject(blocked)
+    const shot = placeableThrow(entity, definition)
+    if (!shot) return reject('Blocked by cover')
+    throwPlaceable(entity, shot.point, shot.direction, definition, ability)
+    recordCast(ability)
+    return
+  }
   const plan = definition.kind === 'plunge' ? planPilotAbility(entity, 'meteor') : undefined
   const blocked = plan?.reason ?? activationBlocked(entity, definition.kind === 'roll')
     ?? (definition.kind === 'projectile' && !ballPlacement(entity, aim) ? 'Blocked by cover' : undefined)
   if (blocked) return reject(blocked)
   // A set of shouts grows louder: the charge spent is the shout's place in the set.
   const loudness = 1 + (fullCharges(ability) - abilities.charges) * (definition.kind === 'shout' ? definition.crescendo : 0)
-  spendCharge(entity)
+  recordCast(ability)
   Object.assign(state, { ability, phase: 'deployed', facing: aim, castAt: tick, struck: undefined,
     recallAt: tick + ticks('duration' in definition ? definition.duration ?? 0 : droneTuning.linger) })
   state.pose.position = from
@@ -241,10 +252,14 @@ export function commandDrone(entity: Pilot, pressed: boolean | undefined) {
     case 'shout': shout(entity, ability, definition, loudness, aim); break
     default:
   }
-  abilities.rejection = undefined
-  abilities.stats.casts[ability] = (abilities.stats.casts[ability] ?? 0) + 1
   emitCombat(entity, { type: 'drone', phase: 'deploy', source: entity.id, point: from, ability })
   installForm(entity, state, ability)
+
+  function recordCast(cast: Ability) {
+    spendCharge(entity)
+    abilities.rejection = undefined
+    abilities.stats.casts[cast] = (abilities.stats.casts[cast] ?? 0) + 1
+  }
 }
 
 function recall(entity: Pilot, state: DroneState) {

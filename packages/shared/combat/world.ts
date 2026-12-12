@@ -4,6 +4,7 @@ import { addGuidanceTarget } from './guidance'
 import { disposeMotor } from '../movement/motor'
 import { spawnDummy, stepPracticeTargets, type TargetDefinition } from './practice-targets'
 import { advanceFlights } from './projectiles'
+import { advancePlaceables } from './placeables'
 import { clearBufferedInput, createPilot, type Pilot, type PilotOptions } from './combatant'
 import { prepareCharacterImpulse, receiveImpulses } from './reaction'
 import { movePilot, resolvePilot } from './motion'
@@ -191,6 +192,7 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
   advanceFreeBodies(world)
   advanceHover(world)
   advanceFlights(world)
+  advancePlaceables(world, starts)
   // Late deliveries still share the same character response budget for this tick.
   resolveSpatialImpulses(world)
   expireSpatial(world)

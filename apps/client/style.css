@@ -19,7 +19,6 @@
   --hud-health: var(--paper);
   --hud-warning: var(--sun);
   --hud-track: #0009;
-  --hud-shadow: 0 1px 3px #000c, 0 0 1px #000;
 }
 * { box-sizing: border-box; }
 html, body, #game { width: 100%; height: 100%; margin: 0; overflow: hidden; }
@@ -104,7 +103,6 @@ kbd {
   color: var(--paper);
   font: 600 .875rem/1.15 var(--ui);
   font-variant-numeric: tabular-nums;
-  text-shadow: var(--hud-shadow);
 }
 #frame-counter {
   position: absolute;
@@ -147,7 +145,6 @@ kbd {
   height: .3rem;
   margin: .3rem .1rem 0;
   background: var(--hud-track);
-  border: 1px solid var(--line);
 }
 .vitals-track i, #reload-progress { position: absolute; inset: 0; transform-origin: left; scale: 0 1; }
 #health-fill { background: var(--paper); }
@@ -219,7 +216,6 @@ kbd {
   pointer-events: none;
   color: var(--paper);
   font: 600 .8125rem/1.2 var(--ui);
-  text-shadow: var(--hud-shadow);
   text-align: center;
 }
 #combat-cues > div { padding: .15rem .1rem; color: var(--paper); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
@@ -229,7 +225,8 @@ kbd {
 #pilot-round {
   position: absolute;
   z-index: 2;
-  inset: var(--edge) var(--edge) auto var(--edge);
+  inset: var(--edge) var(--edge) auto;
+  padding-right: calc(50% + 3rem - var(--edge));
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -238,12 +235,18 @@ kbd {
   color: var(--paper);
   font: 600 .8rem/1.15 var(--ui);
   font-variant-numeric: tabular-nums;
-  text-shadow: var(--hud-shadow);
 }
 #pilot-phase:empty { display: none; }
 #pilot-event { color: var(--sun); text-transform: uppercase; letter-spacing: .06em; }
 #pilot-event:empty { display: none; }
-#pilot-time { font-size: clamp(1.25rem, 2.4vw, 1.75rem); font-weight: 700; }
+#pilot-time {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  translate: -50% 0;
+  font-size: clamp(1.25rem, 2.4vw, 1.75rem);
+  font-weight: 700;
+}
 [data-mode="ffa"] .telemetry { top: 4.25rem; }
 [data-mode="ffa"] .scoreboard { width: min(25rem, calc(100% - 2rem)); }
 
@@ -273,7 +276,7 @@ kbd {
 #equipment-stack li.empty { color: var(--hud-warning); }
 #equipment-stack li.away { opacity: .35; }
 #equipment-stack li[hidden] { display: none; }
-#rig-name::first-letter { color: var(--ability-color); -webkit-text-stroke: 1.25px #050507; }
+#rig-name::first-letter { color: var(--ability-color); }
 #equipment-stack kbd { padding: 0; background: none; border: 0; box-shadow: none; color: inherit; opacity: .7; font-size: .7rem; }
 #drone-card { --card-accent: var(--ability-color, var(--paper)); }
 #drone-card strong { color: var(--card-accent); }
@@ -317,9 +320,9 @@ kbd {
 
 .reticle { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; --spread: 8px; }
 .grapple-marker { position: absolute; width: 22px; height: 22px; color: #f6deff; pointer-events: none;
-  transform: translate(-50%, -50%); filter: drop-shadow(1px 2px 0 #2d1648); }
+  transform: translate(-50%, -50%); }
 .grapple-marker::before { content: ''; position: absolute; inset: 3px; border: 2px solid #e3b4ff;
-  border-radius: 4px; transform: rotate(45deg); background: #7439a34a; }
+  border-radius: 4px; transform: rotate(45deg); background: #7439a34a; filter: drop-shadow(1px 2px 0 #2d1648); }
 .grapple-marker kbd { position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
   padding: 1px 5px; border: 1px solid #a56be2; border-radius: 4px; background: #311b50; color: inherit; }
 .reticle > i, .reticle > b { position: absolute; background: #f7fafa; box-shadow: 0 0 2px #191d1e; }
@@ -351,10 +354,11 @@ kbd {
 #hit-marker span:nth-child(4) { left: 7px; top: 9px; rotate: 45deg; }
 #hit-marker.critical { color: #ffcc70; }
 #hit-marker.kill { color: #ff836e; }
-#hit-marker.criticalKill { color: #ffd17b; filter: drop-shadow(0 0 3px #ff774e); }
+#hit-marker.criticalKill { color: #ffd17b; }
+#hit-marker.criticalKill span { filter: drop-shadow(0 0 3px #ff774e); }
 #hit-marker.critical span, #hit-marker.criticalKill span { width: 10px; height: 2px; }
 #hit-marker.kill span { height: 2.5px; }
-#hit-damage { position: absolute; bottom: 12px; left: 23px; font: 700 12px var(--ui); text-shadow: 0 1px 4px #262d2f; }
+#hit-damage { position: absolute; bottom: 12px; left: 23px; font: 700 12px var(--ui); }
 .respawn, .scoreboard {
   position: absolute;
   z-index: 3;

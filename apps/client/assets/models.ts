@@ -15,8 +15,8 @@ const loader = new GLTFLoader()
 const models = new Map<string, GLTF>()
 const clipHips = new Vector3()
 const filenames = ['pilot', 'pilot-b', 'hair', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'capsule', 'health',
-  'support', 'supply-dropship', 'rigs', 'flamingo', 'crates']
-const combatModels = new Set(['pilot', 'pilot-b', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'rigs', 'flamingo'])
+  'support', 'supply-dropship', 'rigs', 'flamingo', 'crates', 'spike-ball']
+const combatModels = new Set(['pilot', 'pilot-b', 'drone', 'katana', 'rifle', 'smg', 'shotgun', 'precision', 'launcher', 'rigs', 'flamingo', 'spike-ball'])
 const sceneryRim = new Map([['support', 0.18], ['supply-dropship', 0.63]])
 
 const outlineMaterials = new Map<CelMaterial, ActorOutline>()

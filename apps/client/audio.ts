@@ -77,12 +77,14 @@ const abilityCasts: Record<Ability, Shot> = {
   boombox: { cue: 'boombox', volume: 0.36 },
   meteor: { cue: 'meteor', volume: 0.36 },
   dodgeball: { cue: 'swing-heavy', volume: 0.32 },
+  'spike-ball': { cue: 'swing-heavy', volume: 0.25 },
 }
 /** Ability-specific layers that play alongside any explosion preset. */
 const abilityImpacts: Partial<Record<Ability, Shot>> = {
   wheel: { cue: 'wheel-ram', volume: 0.55 },
   goose: { cue: 'goose-squawk', volume: 0.78 },
   dodgeball: { cue: 'boing-big', volume: 0.45 },
+  'spike-ball': { cue: 'hit-heavy', volume: 0.7 },
   twister: { cue: 'blast-small', volume: 0.3 },
   boombox: { cue: 'blast-small', volume: 0.3 },
 }

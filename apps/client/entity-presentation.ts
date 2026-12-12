@@ -2,7 +2,9 @@ import type { EntitySnapshot } from '../../packages/shared/combat/entity-snapsho
 import { minus, plus, scale } from '../../packages/shared/movement/math'
 
 export type PresentedEntity = Pick<EntitySnapshot, 'id' | 'transform' | 'motion' | 'lifetime' | 'ownership'
-  | 'flight' | 'radialForce' | 'redirectSurface'>
+  | 'flight' | 'radialForce' | 'redirectSurface' | 'sphere'> & {
+  placeable?: Pick<NonNullable<EntitySnapshot['placeable']>, 'cue' | 'thrownAt' | 'armedAt' | 'retractAt'>
+}
 
 export function captureEntityPresentation(rows: readonly EntitySnapshot[]) {
   const byId = new Map<string, PresentedEntity>()
@@ -11,7 +13,7 @@ export function captureEntityPresentation(rows: readonly EntitySnapshot[]) {
 
   // Detach the rendered fields before the client gives the mutable rows to prediction.
   for (const row of rows) {
-    const { id, transform, motion, lifetime, ownership, flight, radialForce, redirectSurface } = row
+    const { id, transform, motion, lifetime, ownership, flight, radialForce, redirectSurface, sphere, placeable } = row
     if (!transform) continue
     const item: PresentedEntity = {
       id, transform: { position: { ...transform.position } },
@@ -23,6 +25,9 @@ export function captureEntityPresentation(rows: readonly EntitySnapshot[]) {
         ...(flight.discontinuity && { discontinuity: { ...flight.discontinuity, point: { ...flight.discontinuity.point } } }),
       },
       radialForce: radialForce && { ...radialForce },
+      ...(placeable && { sphere: sphere && { ...sphere }, placeable: {
+        cue: placeable.cue, thrownAt: placeable.thrownAt, armedAt: placeable.armedAt, retractAt: placeable.retractAt,
+      } }),
       redirectSurface: redirectSurface && {
         ...redirectSurface, direction: { ...redirectSurface.direction }, normal: { ...redirectSurface.normal },
       },
@@ -47,6 +52,9 @@ export function interpolateEntities(rows: readonly PresentedEntity[], next: Read
     const flight = row.flight && to.flight
       ? { ...row.flight, distance: row.flight.distance + (to.flight.distance - row.flight.distance) * fraction }
       : row.flight
-    return { ...row, transform: { position }, flight }
+    const sphere = row.sphere && to.sphere
+      ? { ...row.sphere, radius: row.sphere.radius + (to.sphere.radius - row.sphere.radius) * fraction }
+      : row.sphere
+    return { ...row, transform: { position }, flight, sphere }
   })
 }

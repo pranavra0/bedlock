@@ -353,12 +353,12 @@ export class Hud {
     const equipped = a.abilities.equipped ?? (drone?.phase === 'deployed' ? drone.ability : undefined)
     const ability = equipped && pilotAbilities[equipped]
     this.droneCard.hidden = !ability
-    this.droneCard.classList.toggle('away', Boolean(drone && !docked))
+    this.droneCard.classList.toggle('away', Boolean(drone && !docked && (!ability || ability.kind !== 'placeable')))
     this.droneCard.style.setProperty('--ability-color', ability ? '#' + ability.color.toString(16).padStart(6, '0') : '')
     // Charges read as pips after the name.
     text(element('drone-ability'), ability ? ability.name + ' ' + '•'.repeat(a.abilities.charges) : 'No ability')
     const performing = drone?.phase === 'deployed' ? drone.ability : undefined
-    text(element('drone-action'), !ability ? 'No ability' : docked ? 'Deploy'
+    text(element('drone-action'), !ability ? 'No ability' : ability.kind === 'placeable' ? 'Throw' : docked ? 'Deploy'
       : drone?.phase === 'rebooting' ? 'Rebooting' : drone?.phase === 'recalling' ? 'Returning'
         : performing === 'goose' ? 'Detonate' : performing === 'wheel' ? 'Bail out' : performing === 'boombox' ? 'Blasting' : 'Recall')
     const rig = a.rig.id && pilotRigs[a.rig.id]
