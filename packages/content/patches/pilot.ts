@@ -28,7 +28,7 @@ export const pilotPatches: Record<Patch, PatchTuning> = {
   edge: { name: 'Edge', symbol: '⟋', color: 0xff8fb1, describe: 'blade reach' },
   weight: { name: 'Weight', symbol: '⬣', color: 0xb9a6ff, describe: 'heavier hits, shorter launches, slower flight' },
   stride: { name: 'Stride', symbol: '⤳', color: 0xe0b36a, describe: 'faster runs, longer slides, cheaper ground dashes' },
-  drone: { name: 'Drone', symbol: '⌖', color: 0x6fa8ff, describe: 'fire rate and magazine size' },
+  drone: { name: 'Drone', symbol: '⌖', color: 0x6fa8ff, describe: 'grows your gun: new forms at 3 and 6' },
 }
 
 /**
@@ -154,9 +154,9 @@ export const movementPatches = {
  * Keel Stride. The air rigs take little Stride.
  */
 export const patchCaps: Record<Rig | 'standard', PatchCounts> = {
-  standard: { lift: 6, thrust: 6, turn: 6, edge: 6, weight: 6, stride: 5, drone: 6 },
+  standard: { lift: 6, thrust: 6, turn: 6, edge: 6, weight: 6, stride: 5, drone: 8 },
   kite: { lift: 8, thrust: 5, turn: 7, edge: 5, weight: 4, stride: 3, drone: 5 },
-  anchor: { lift: 6, thrust: 4, turn: 7, edge: 7, weight: 6, stride: 3, drone: 6 },
+  anchor: { lift: 6, thrust: 4, turn: 7, edge: 7, weight: 6, stride: 3, drone: 8 },
   tether: { lift: 6, thrust: 6, turn: 5, edge: 6, weight: 8, stride: 4, drone: 5 },
   comet: { lift: 7, thrust: 8, turn: 4, edge: 5, weight: 7, stride: 4, drone: 4 },
   keel: { lift: 7, thrust: 7, turn: 6, edge: 6, weight: 6, stride: 8, drone: 6 },

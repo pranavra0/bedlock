@@ -1,4 +1,4 @@
-import type { FinalVenue } from '../match/finals'
+import type { FinalVenue, FinalVenues } from '../match/finals'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import type { TargetDefinition } from '../../shared/combat/practice-targets'
 import type { CombatWorld } from '../../shared/combat/world'
@@ -41,6 +41,8 @@ export interface ArenaMap {
   contains(position: Vec3): boolean
   seats: readonly Seat[]
   rumble: FinalVenue
+  /** Venues for the finals that need more than the Colosseum. A final with no venue here is never drawn. */
+  finals?: FinalVenues
   supplies: readonly Vec3[]
   /** Authored map loot: trails, rig stands, ability sites and crates. Without it rigs and abilities start at supply sites. */
   loot?: LootLayout

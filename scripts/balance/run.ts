@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util'
 import { botDifficulties, type BotDifficulty } from '../../packages/shared/match/ffa'
 import type { BalanceMatch } from './match'
 import { balanceReport } from './report'
+import { finalIds, type FinalId } from '../../packages/content/match/finals'
 import type { MatchRequest } from './worker'
 
 const { values } = parseArgs({ options: {
@@ -13,6 +14,7 @@ const { values } = parseArgs({ options: {
   difficulty: { type: 'string', default: 'Normal' },
   jobs: { type: 'string', default: '4' },
   out: { type: 'string' },
+  finals: { type: 'string', default: finalIds.join(',') },
 } })
 
 const seeds = values.seeds!.split(',').map(seed => /^\d+$/.test(seed) ? Number(seed) : NaN)
@@ -25,7 +27,9 @@ if (seeds.some(seed => !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
   throw new Error('Use unique comma-separated uint32 seeds, positive match and job counts, and Easy, Normal or Hard difficulty.')
 }
 
-const requests = seeds.flatMap(seed => Array.from({ length: count }, (_, index) => ({ seed, round: index + 1, difficulty })))
+const forced = values.finals!.split(',') as FinalId[]
+if (forced.some(final => !finalIds.includes(final))) throw new Error(`Finals are ${finalIds.join(', ')}.`)
+const requests = forced.flatMap(final => seeds.flatMap(seed => Array.from({ length: count }, (_, index) => ({ seed, round: index + 1, difficulty, final }))))
 const results: BalanceMatch[] = []
 const workers = Array.from({ length: Math.min(jobs, requests.length) }, () =>
   fork(new URL('./worker.ts', import.meta.url), [], { serialization: 'advanced' }))
@@ -45,7 +49,7 @@ try {
         })
         worker.send(request satisfies MatchRequest, error => { if (error) reject(error) })
       })
-      process.stderr.write(`Finished seed ${request.seed}, round ${request.round}.\n`)
+      process.stderr.write(`Finished ${request.final}, seed ${request.seed}, round ${request.round}.\n`)
     }
   }))
 } finally {

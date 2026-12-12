@@ -67,13 +67,14 @@ it('matches the practice range trace', () => {
   expect(run.checkpoints).toEqual([
     '0de9f195780689ebba404ead149e5d3a00022a48b25023024b83230c1aab92e3',
     '35356ecc8e682bbf3f58cd7ad968f1ec2e4139985d6eac80cd0b2510db6a585b',
-    'be3626084feb27078bb7d6839e3ea486ed37ad6ae4f849fa937b67909b203b78',
-    'f0febf495c76ef8fc92ef38538ed54f1060d5c2a6a9a1ef313e2a98f41911ffb',
+    '87b7aebc988500546b961b95f7b735f461e1d26c5fc7da9c7310762e545db447',
+    '79f388ab72b604aaeeca9cb5ea0f38d996fc108fb7cc18417babca416f3e33c2',
   ])
 }, 15_000)
 
 it('matches the seeded match trace through the scramble, Rumble and results', () => {
-  const match = createMatch({ ...ffaRules, duration: 10, finalReveal: 2, finalDuration: 4, supplyInterval: 1.3, respawn: 0.5 },
+  const match = createMatch({ ...ffaRules, duration: 10, finalReveal: 2, finalDuration: 4, supplyInterval: 1.3, respawn: 0.5,
+    finalWeights: { rumble: 1, drop: 0, gates: 0, gallery: 0 } },
     { seed: 123, bots: 4, difficulty: 'Hard', botMelee: 'mixed' }, 1, undefined, 'sluice')
   const run = trace()
   try {
@@ -97,6 +98,6 @@ it('matches the seeded match trace through the scramble, Rumble and results', ()
     '20c392ca51dd72efd0609874d9f74b1ce737335d1e0333a14eb1a77acf1d6eb0',
     '3ae397d1b8f6a71fac3410f345a92043ea00d67350a68f7b198a51ad641142f1',
     '2dd5715dd9f214a20cc08d8901b64ab8637ed150e2fd9251d75d835d2f21cb3c',
-    '94ada70d04d4ee040de2831e2ac760d9a1eae4d882707cbc42c13a3a14644a7e',
+    'd713032ec63cddc46dee5cb6a86a990562f045c3113b255cfba8266f29507a00',
   ])
 }, 15_000)

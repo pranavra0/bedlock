@@ -17,7 +17,8 @@ import { seededRandom } from './random'
 import { beginRound, checkVotes, prepareRoundTick, canPlay, finishRoundTick, respawnSite } from './round'
 import { breakSupply, died, dropWeapon, knockPatches, lootCatchStarts, pullPatches, settleFieldLoot, spillOnHit, stealPatch, type SpillVerb } from './loot'
 import { armor, type Armor } from '../combat/armor'
-import { beginFinal, finishFinal, markFinalHit, scoreFinalDeath, scoreFinalKnock } from './final'
+import { beginFinal, breakTarget, finalRespawn, finishFinal, markFinalHit, scoreFinalDeath, scoreFinalKnock } from './final'
+import type { FinalId } from '../../content/match/finals'
 import { component } from '../ecs/world'
 import { advancePrism, claimPrize, dropIntoHoles } from './prism'
 import { prize, solidGround } from '../combat/orbital'
@@ -95,6 +96,13 @@ export interface Match extends CombatWorld {
   prismAt: number
   endAt: number
   revealAt: number
+  /** The round's final, drawn as the round begins and revealed at `revealAt`. */
+  finalId: FinalId
+  /** The last final this room played, which the next draw avoids. */
+  lastFinal?: FinalId
+  finalStart: number
+  /** The tick the Gallery throws its next volley. */
+  galleryAt: number
   finalRanks?: FinalRank[]
   /** Map loot spawner state for the round (`field-loot.ts`), on maps with a loot layout. */
   meteor?: MeteorSequence
@@ -141,7 +149,7 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
       respawn: id => {
         const site = respawnSite(match, id)
         return { ...site, spawn: solidGround(match, site.spawn) }
-      }, respawnTime: () => match.status === 'final' ? rules.finalRespawn : rules.respawn,
+      }, respawnTime: () => match.status === 'final' ? finalRespawn(match) : rules.respawn,
       latency: source => {
         const viewTick = getOperator(match, source)?.lastInput.viewTick ?? 0
         return viewTick ? Math.max(0, Math.min(MAX_REWIND_TICKS, match.tick - viewTick)) : 0
@@ -164,6 +172,7 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
       killed(target, damage) {
         if (match.entities.get(target.id, supply)) breakSupply(match, target.id, damage.source)
         else if (match.entities.get(target.id, prize)) claimPrize(match, target.id, damage.source)
+        else if (breakTarget(match, target.id, damage.source)) return
         else if (getOperator(match, target.id)) {
           if (match.status === 'final') scoreFinalDeath(match, damage)
           else died(match, target.id, damage)
@@ -178,7 +187,7 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
     votes: new Set(), notices: [],
     random,
     tieOrder: map.seats.map((_, index) => index).sort((a, b) => ties[a] - ties[b] || a - b),
-    nextId: 0, supplyAt: 0, prismAt: Infinity, endAt: 0, revealAt: Infinity,
+    nextId: 0, supplyAt: 0, prismAt: Infinity, endAt: 0, revealAt: Infinity, finalId: 'rumble', finalStart: 0, galleryAt: 0,
   }
   return match
 }

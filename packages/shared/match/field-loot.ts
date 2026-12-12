@@ -71,6 +71,12 @@ function weighted<T extends string>(match: Match, items: readonly T[], weights: 
   return items.find(item => (roll -= weights[item] ?? 1) < 0) ?? items[items.length - 1]
 }
 
+function drawWeapon(match: Match) {
+  const weapon = pick(match, fieldWeapons)
+  const stats = pilotWeapons[weapon]
+  return { kind: 'weapon' as const, weapon, ammo: stats.magazine, reserve: stats.reserve * stats.magazine }
+}
+
 function drawAbility(match: Match): LootContents {
   const ability: Ability = weighted(match, abilityIds, match.rules.fieldLoot.abilityWeights)
   return { kind: 'ability', ability, charges: fullCharges(ability) }
@@ -113,6 +119,12 @@ export function beginFieldLoot(match: Match, tick: number) {
   for (let index = 0; index < Math.min(match.rules.startingAbilities, sites.length); index++) {
     const site = sites.splice(Math.floor(match.random() * sites.length), 1)[0]
     stockAbility(match, site)
+  }
+  // Guns lie at a few crate sites from the start, so a gun build can begin right away (docs/match-flow-plan.md §4e).
+  const gunSites = [...layout.crates.keys()]
+  for (let index = 0; index < Math.min(match.rules.fieldLoot.startingWeapons, gunSites.length); index++) {
+    const at = ground(match, layout.crates[gunSites.splice(Math.floor(match.random() * gunSites.length), 1)[0]])
+    if (at) spawnPickup(match, at, drawWeapon(match), undefined, undefined, match.endAt)
   }
   stockTrails(match, tick)
   const { crates, scatter } = match.rules.fieldLoot
@@ -275,13 +287,11 @@ export function burstCrate(match: Match, crate: Supply, carry?: Vec3) {
     contents.push(match.random() < downChance ? { kind: 'patch', patch, down: true } : { kind: 'patch', patch })
   }
   if (big || match.random() < rules.crates.equipmentChance) {
-    if (match.random() < match.rules.supplyAbilityShare) contents.push(drawAbility(match))
-    else {
-      const weapon = pick(match, fieldWeapons)
-      const stats = pilotWeapons[weapon]
-      contents.push({ kind: 'weapon', weapon, ammo: stats.magazine, reserve: stats.reserve * stats.magazine })
-    }
+    const weaponShare = big ? rules.bigCrate.weaponShare : 1 - match.rules.supplyAbilityShare
+    if (match.random() >= weaponShare) contents.push(drawAbility(match))
+    else contents.push({ ...drawWeapon(match), ...(big && match.random() < rules.bigCrate.aheadChance && { form: rules.bigCrate.aheadForm }) })
   }
+  if (match.random() < rules.crates.ammoChance) contents.push({ kind: 'ammo', amount: 1 })
   if (big && match.random() < rules.bigCrate.allPatchChance) contents.push({ kind: 'allPatch' })
   if (big && match.random() < rules.bigCrate.rigChance) contents.push({ kind: 'rig', rig: pick(match, rigIds) })
   if (match.random() < rules.crates.healChance) contents.push({ kind: 'health', amount: match.rules.supplyHeal })

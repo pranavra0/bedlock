@@ -2,7 +2,7 @@
 
 Practice, local matches, authoritative rooms and client replay use the shared 60 Hz combat tick. Match rules prepare commands, supply drops, terrain changes and bot decisions around that tick. The client renders views of the simulated state.
 
-The game this simulates is described in `BEDLOCK_SIDEARMS_CORE_SPEC.md`: two weapon slots with magazines, a blade, a gunbot that either fires the selected weapon or performs one ability, and a free-for-all that ends in a Titan showdown.
+The game this simulates is described in `BEDLOCK_SIDEARMS_CORE_SPEC.md`: two weapon slots with magazines, a blade, a gunbot that either fires the selected weapon or performs one ability, and a free-for-all scramble that ends in a final drawn from several (docs/match-flow-plan.md).
 
 ## Entities and components
 
@@ -37,6 +37,8 @@ A pilot carries up to `weaponSlots` (2) weapons in `weaponControl.arsenal` (`pac
 - `dropWeapon` (G) drops the selected weapon through `policy.dropWeapon`, unless it is the last one carried.
 - R reloads, and an empty magazine reloads on its own.
 - Firing spends one round.
+
+**Weapon forms** (docs/match-flow-plan.md §4). Drone patches grow the held gun: `formOf` gives Form 2 at 3 Drone and Form 3 at 6, and `weaponForms` overrides the weapon's stats and flight at each form (Twin and Ricochet pistol, Hose and Juggle SMG, Double-kick and Slug shotgun, Pin and Rail sniper, Cluster and Salvo launcher). `currentWeapon` and `formedWeapon` return the formed weapon, and a slot found a form ahead (`WeaponSlot.form`) keeps at least that form. A form's `pierce.effect` is applied on the server by `gunHit` (`combat/gun-hits.ts`): a hang on an airborne pilot, a launch like a heavy, or a headshot that plucks a patch; any gun hit on a hanging pilot refreshes the hang. Launches and plucks go through the `knocked` policy, so guns spill patches like the blade, and a rocket's direct hit knocks patches too. Each weapon's `mass` adds to the pilot's body mass while carried (`carriedMass`, read by `patchedMovement`), and `recoilThroughRig` lets Comet recharge its burst and Anchor bank the kick as stored speed. Picking up a weapon already carried refills it and adds `sameWeaponDrone` Drone.
 
 A grounded slide (`movement.grounded && movement.sliding`) fires without spending rounds while the magazine holds any. It also cancels a running reload. Fire and reload are refused while the gunbot is not docked (`canShoot`).
 
@@ -164,28 +166,19 @@ Fights move patches, all in the live FFA only, and a pilot with nothing to spill
 
 Spilled patches are drawn at random weighted by the positive counts (down-patches never spill), leave the victim's chest with a velocity and are held from the victim like a dropped weapon. `flyLoot` flies loose loot under `patchSpill.gravity` and `drag` until it lands on walkable ground; a wall or ceiling stops the motion into it, and it can't leave the map sideways. Loot in flight is caught around the chest. Catching checks the closest approach over the pilot and loot paths with terrain clearance and the usual rotating claim order. Each patch lost sends the victim a `spill` progress event.
 
-## FFA, Titan selection and showdown
+## FFA and finals
 
-A match moves through `lobby`, `countdown`, `live`, `transition`, `boss` and `finished`. `packages/content/match/ffa.ts` holds `ffaRules`. Standard pilots start at 185 HP in FFA and Practice.
+A match moves through `lobby`, `countdown`, `live`, `final` and `finished`. `packages/content/match/ffa.ts` holds `ffaRules`. Standard pilots start at 185 HP in FFA and Practice.
 
 - **Live.** Pilots fight over loot until the clock runs out or fewer than two remain. Supply capsules arrive on a ship, descend, and break into `supplyPatchesMin`–`Max` patches of random kinds (each a down-patch at `supplyDownChance`) and rolled drops: equipment (a field weapon with a full load, or an ability), health, armor and ammo. Unopened dropped capsules expire after `supplyLifetime` so they cannot permanently fill `supplyLimit` and stop the planes; map crates have their own population rules. Weapons only enter the field from supply capsules (and from pilots who drop or die carrying them). Abilities also stand at supply sites from the start of the round (`startingAbilities`).
 - **Map loot and field events.** A map can author a `loot` layout (`LootLayout`: trails, rig stands, ability sites, crate sites); `field-loot.ts` runs it with `ffaRules.fieldLoot` (docs/patch-and-loot-plan.md). Trail patches restock some seconds after leaving their spot and lean toward each trail's favored kinds; each rig starts at one stand that suits it, chosen per round, and a stand restocks one of its rigs once no rig lies on it; abilities stand at a few sites and a taken one returns at another site; loose scatter patches and crates are kept topped up in proportion to the pilots, away from them. A crate is a `supply` with `crate` set: damage breaks it like a capsule, and a pilot passing through it faster than `smashSpeed × impactScale` bursts it (`smashCrates`, before movement). Its loot flies out carrying part of the smasher's velocity and nobody can collect it for `burstLoose`. Crates don't count against `supplyLimit`. Without a layout, rigs and abilities start at supply sites as before. Paradiso derives its layout from its roads, tunnels and cavern bridges (`paradiso/loot.ts`). Paradiso gives each field event a fraction of the live round and chooses its site from the match seed and round. The match announces the site five seconds before dropping patches or launching a neutral, sword-battable flight. Those flights use the existing fight simulation and entity snapshots.
 - **Collection.** `collectLoot` gives loot to the first eligible pilot inside `pickupRadius` with a clear path. A new weapon needs a free slot, and a carried weapon takes the rounds into its reserve. To swap at capacity, drop the selected weapon while standing on the new one. An ability the pilot already carries tops up its charges. A different ability is collected only by a docked gunbot and replaces the equipped one, which drops with its remaining charges. A pilot's own drop stays out of its reach for `dropLockout` and then until it steps away, so a swap never trades back on its own. A patch is collected only below its kind's cap for the pilot's rig, a down-patch only above `-downFloor`, and health and armor stop at full.
 - **Death.** A pilot drops its field weapons that still hold rounds, its ability (with its remaining charges) and its rig, then respawns with the pistol alone. It loses its plating, spills half its patches and sheds its down-patches. Reaching `bountyThreshold` kills in a streak announces a bounty, and a bounty pilot's death spills more. There is no store and no credits.
-- **Selection.** `ranking` orders pilots by patches carried (down-patches count against), then kills, fewer deaths and the seeded seat order. When the clock runs out, `select` picks the top-ranked pilot and `transformCandidate` grows it into the Titan where it stands, using the `titanClearance` search when there is no room. The Titan is rooted and protected through `transition`. Pilots keep playing, but damage between pilots stops. A candidate who leaves during the transition is replaced by the next in the ranking.
-- **Showdown.** `beginBoss` tops up every living pilot (ammo, health, fuel), pushes anyone overlapping the Titan out with a harmless shockwave and starts the `bossDuration` clock. Supply drops and loot continue. Pilots respawn after `bossRespawn` seconds with the pistol, away from the Titan, and keep their patches. The Titan does not respawn. Pilots win by destroying it, and the Titan wins when the clock runs out. Titan health is `bossHealthPerPilot` per pilot, with a floor of `bossHealthFloor`. The result records `{ winner, mech, mechKills, damage }`. A rematch resets the score.
-
-The Titan's kit is tuned in `packages/content/mechs/titan.ts`:
-
-- **Smash.** LMB. A wide unarmored sweep that cuts a survivor's jets and bats deflectable shots back at their shooter. A parry stops it.
-- **Pounce.** Hold RMB to aim at the crosshair; the range grows with the hold. It has two charges. Landing makes a shockwave scaled by fall speed, and pouncing again inside `reboundWindow` keeps the speed. Touching a pilot in flight grabs it.
-- **Grab and throw.** A held pilot is thrown on LMB, or automatically after `duration`. A pounce landing while holding spikes the victim instead. A thrown pilot bounces off walls, and hurts both itself and whoever it hits. Teammates free a held pilot by dealing `rescueDamage` to the Titan.
-- **Jets, dash and wall jump.** The Titan keeps the pilot's dash and jets, and can wall jump. Its jet thrust is scaled up to match its heavier gravity.
-- **Roar.** R, once hostile damage fills the meter. After a short windup it cuts the jets of nearby pilots, pushes them down, refills Pounce charges, and then surges the Titan's acceleration and outgoing impulse for `duration`.
-
-Titan landings and Roar never stress terrain.
-
-Bots (`packages/shared/match/bot.ts`) value loot by kind, pick a slot by range and ammo, and send the gunbot by ability kind.
+- **Finals** (`packages/content/match/finals.ts`, `packages/shared/match/final.ts`, docs/match-flow-plan.md §2). `drawFinal` picks the round's final as the round begins, from its own seeded stream, weighted by `ffaRules.finalWeights`, never the room's previous final while another is available, and only among finals the map has a venue for (`ArenaMap.rumble` for the Colosseum, `ArenaMap.finals` for courses). Snapshots name it from `revealAt` (T−60). When the scramble ends, `beginFinal` clears loot, abilities and events, tops up ammo and respawns everyone at the final's seats; pilots keep rigs and patches. `stepFinal` scores after each tick, and the final's placement is the match result (ties on scramble patches).
+  - **Colosseum Rumble**: launches, spikes and knockouts score, ring-outs over the wall score double for the last hitter.
+  - **Long Drop**: pilots start in the air off the Spire; the score is the flat distance from it, frozen at the first landing. Gates along the line kick a pilot along it. Death (falling off the island) scores nothing, and there is no respawn.
+  - **Gate Run**: each gate in order scores, the course loops, and a pilot respawns at the last gate it passed.
+  - **Gunbot Gallery**: volleys of `galleryTarget` props are thrown across the Colosseum; the pilot whose hit breaks one scores it (gold scores more).
 
 ## Bots
 

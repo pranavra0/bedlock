@@ -1,4 +1,6 @@
 import { ffaRules } from '../../packages/content/match/ffa'
+import { finalIds, finals, type FinalId } from '../../packages/content/match/finals'
+import { formOf } from '../../packages/content/weapons/pilot'
 import { patchCap, patchIds, spillable } from '../../packages/content/patches/pilot'
 import { rigIds } from '../../packages/content/rigs/pilot'
 import { lifetime } from '../../packages/shared/combat/components'
@@ -11,11 +13,14 @@ import { createMatch, disposeMatch, getOperator, joinMatch, operators, pickup, s
 
 export type BalanceMatch = ReturnType<typeof runMatch>
 
-export function runMatch(seed: number, difficulty: BotDifficulty, round = 1) {
+/** Runs one seeded match, forcing `final` by zeroing the other finals' weights. */
+export function runMatch(seed: number, difficulty: BotDifficulty, round = 1, final: FinalId = 'rumble') {
   const spills: Record<SpillVerb, number> = {
     damage: 0, launch: 0, spike: 0, parry: 0, death: 0, 'bounty death': 0, 'rig overflow': 0,
   }
-  const match = createMatch(ffaRules, undefined, round, seed, 'paradiso', verb => {
+  const finalWeights = Object.fromEntries(finalIds.map(id => [id, id === final ? 1 : 0])) as Record<FinalId, number>
+  const damage = { melee: 0, weapon: 0, ability: 0, environment: 0 } as Record<string, number>
+  const match = createMatch({ ...ffaRules, finalWeights }, undefined, round, seed, 'paradiso', verb => {
     if (match.status === 'live') spills[verb]++
   })
   try {
@@ -29,7 +34,8 @@ export function runMatch(seed: number, difficulty: BotDifficulty, round = 1) {
     const roster = operators(match)
     const scrambleEnd = match.endAt
     const revealTick = match.revealAt
-    const timeLimit = scrambleEnd + ticks(ffaRules.finalDuration) + 1
+    if (match.finalId !== final) throw new Error(`Seed ${seed} drew ${match.finalId}, not ${final}.`)
+    const timeLimit = scrambleEnd + ticks(finals[final].duration) + 1
     const samples = []
     const pickCounts = Object.fromEntries(patchIds.map(kind => [kind, 0]))
     const rigPicks = Object.fromEntries(rigIds.map(rig => [rig, 0]))
@@ -61,7 +67,10 @@ export function runMatch(seed: number, difficulty: BotDifficulty, round = 1) {
           if (event.type === 'pickup' && event.kind === 'rig') rigPicks[event.rig]++
         }
         for (const { event } of match.events) {
-          if (event.type === 'hit' && roster.some(pilot => pilot.id === event.target)) liveDamage += event.amount
+          if (event.type === 'hit' && roster.some(pilot => pilot.id === event.target)) {
+            liveDamage += event.amount
+            damage[event.delivery ?? 'weapon'] = (damage[event.delivery ?? 'weapon'] ?? 0) + event.amount
+          }
         }
         if (match.tick === revealTick) reveal = ranking(match)
         if (match.tick > revealTick && reveal && ranking(match)[0].id === reveal[0].id) leaderTicks++
@@ -75,7 +84,7 @@ export function runMatch(seed: number, difficulty: BotDifficulty, round = 1) {
       match.notices.length = 0
     }
     if (!reveal || !builds || !match.result) throw new Error(`Seed ${seed} did not finish the full match.`)
-    return { seed, round, samples, reveal, builds, leaderTicks, liveDamage, spills, stolen, pickCounts, rigPicks, expired,
+    return { seed, round, final, samples, reveal, builds, leaderTicks, liveDamage, damage, spills, stolen, pickCounts, rigPicks, expired,
       result: match.result }
 
     function captureBuilds() {
@@ -83,6 +92,7 @@ export function runMatch(seed: number, difficulty: BotDifficulty, round = 1) {
         id: pilot.id, rig: pilot.rig.id ?? 'standard', patches: { ...pilot.patches }, positive: spillable(pilot.patches),
         capped: patchIds.filter(kind => pilot.patches[kind] >= patchCap(pilot.rig.id, kind)),
         kills: pilot.life.kills, deaths: pilot.life.deaths, recoveries: pilot.brain!.recoveries,
+        weapons: pilot.weaponControl.arsenal.slots.map(slot => slot.weapon), form: formOf(Math.min(pilot.patches.drone, patchCap(pilot.rig.id, 'drone'))),
       }))
     }
   } finally {

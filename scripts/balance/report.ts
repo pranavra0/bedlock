@@ -1,4 +1,5 @@
 import { ffaRules } from '../../packages/content/match/ffa'
+import { finalIds, finals } from '../../packages/content/match/finals'
 import { patchIds } from '../../packages/content/patches/pilot'
 import { rigIds } from '../../packages/content/rigs/pilot'
 import { ticks } from '../../packages/shared/combat/rules'
@@ -6,54 +7,72 @@ import type { BotDifficulty } from '../../packages/shared/match/ffa'
 import type { BalanceMatch } from './match'
 
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0)
-const mean = (values: number[]) => (sum(values) / values.length).toFixed(1)
-const rate = (part: number, total: number) => total ? `${(100 * part / total).toFixed(1)}%` : '—'
+const mean = (values: number[]) => values.length ? (sum(values) / values.length).toFixed(1) : '—'
+const rate = (part: number, total: number) => total ? `${(100 * part / total).toFixed(0)}%` : '—'
 const table = (columns: string[], rows: (string | number)[][]) =>
   [columns, columns.map(() => '---'), ...rows].map(row => `| ${row.join(' | ')} |`).join('\n')
+const rigs = ['standard', ...rigIds] as const
 
 export function balanceReport(matches: BalanceMatch[], difficulty: BotDifficulty) {
+  const played = finalIds.filter(final => matches.some(match => match.final === final))
   const builds = matches.flatMap(match => match.builds)
+  const winnerOf = (match: BalanceMatch) => match.builds.find(build => build.id === match.result.winner)
   const revealWins = matches.filter(match => match.result.winner === match.reveal[0].id)
-  const gaps = matches.map(match => match.reveal[0].patches - match.reveal[1].patches)
   const targetBuilds = builds.filter(build => build.positive >= 25 && build.positive <= 35)
-  const winningBuilds = matches.flatMap(match => match.builds.filter(build => build.id === match.result.winner))
-  const topCaps = (build: typeof builds[number]) => {
-    const top = Math.max(...build.capped.map(kind => build.patches[kind]))
-    return build.capped.filter(kind => build.patches[kind] === top)
-  }
-  const paragraphs = [
-    '# Colosseum Rumble balance',
-    `${matches.length} seeded matches on the checked-in Paradiso map with eight ${difficulty} bots and mixed melee. Each used the stock ${ffaRules.duration} s scramble, ${ffaRules.finalDuration} s Colosseum Rumble. The final is revealed ${ffaRules.finalReveal} s before the scramble ends.`,
-    '## Scramble lead and match outcome',
-    `- The T−60 leader won in **${revealWins.length}/${matches.length}** matches (${rate(revealWins.length, matches.length)}). Its mean lead over second place was **${mean(gaps)} net patches** (range ${Math.min(...gaps)}–${Math.max(...gaps)}). On average it held first place for **${mean(matches.map(match => match.leaderTicks / ticks(1)))} of the final 60 seconds**.`,
-    `- Scramble-end builds averaged **${mean(builds.map(build => build.positive))} positive patches** (range ${Math.min(...builds.map(build => build.positive))}–${Math.max(...builds.map(build => build.positive))}). **${targetBuilds.length}/${builds.length}** reached 25–35 patches, and **${builds.filter(build => build.capped.length).length}/${builds.length}** capped at least one kind.`,
-    table(['Seed', 'Round', 'T−60 leader', 'Net first / second', 'Seconds still first', 'Winner', 'Final score'], matches.map((match, i) => [
-      match.seed, match.round, match.reveal[0].id, `${match.reveal[0].patches} / ${match.reveal[0].patches - gaps[i]}`,
-      (match.leaderTicks / ticks(1)).toFixed(1), match.result.winner ?? '—', match.result.placement[0]?.score ?? 0,
+
+  // Rig matrix: each rig's win rate per final, as wins over the builds that flew it at the scramble's end.
+  const matrix = rigs.map(rig => played.map(final => {
+    const games = matches.filter(match => match.final === final)
+    const flown = games.flatMap(match => match.builds).filter(build => build.rig === rig).length
+    const wins = games.filter(match => winnerOf(match)?.rig === rig).length
+    return { flown, wins, share: flown ? wins / flown : NaN }
+  }))
+  const best = played.map((_, column) => rigs.filter((_, row) => matrix[row][column].flown)
+    .sort((a, b) => matrix[rigs.indexOf(b)][column].share - matrix[rigs.indexOf(a)][column].share))
+  const bestIn = (rig: typeof rigs[number]) => played.filter((_, column) => best[column][0] === rig)
+  const worstIn = (rig: typeof rigs[number]) => played.filter((_, column) => best[column].at(-1) === rig)
+
+  const formsAt = (form: number) => builds.filter(build => build.form >= form).length
+  const gunWinners = matches.filter(match => (winnerOf(match)?.form ?? 1) >= 2).length
+  const damage = (kind: string) => sum(matches.map(match => match.damage[kind] ?? 0))
+
+  return [
+    '# Finals balance',
+    `${matches.length} seeded matches on Paradiso with eight ${difficulty} bots, ${ffaRules.duration} s scrambles, each final forced in turn. Bots pick rigs and patches at random; they play each final with its course strategy.`,
+    '## Rig matrix',
+    'Win rate: final wins over scramble-end builds flying the rig (no rig is `standard`). Every rig should be best in at least one final and worst in at least one.',
+    table(['Rig', ...played.map(final => finals[final].name), 'Best in', 'Worst in'], rigs.map((rig, row) => [
+      rig, ...matrix[row].map(cell => cell.flown ? `${rate(cell.wins, cell.flown)} (${cell.wins}/${cell.flown})` : '—'),
+      bestIn(rig).map(final => finals[final].name).join(', ') || '**none**', worstIn(rig).map(final => finals[final].name).join(', ') || '—',
     ])),
-    '## Patch flow and bot activity',
-    'Spills count patches removed from a build, including direct parry transfers. Expiry counts uncollected loot whose lifetime ended during the scramble. Combat damage counts resolved operator-on-operator damage, including armor.',
-    table(['Seed', 'Round', 'Pilot damage', 'Kills', 'Route recoveries', 'Damage spill', 'Launch', 'Spike', 'Parry', 'Death', 'Bounty death', 'Rig overflow', 'Direct steals', 'Expired +', 'Expired down', 'Expired other'], matches.map(match => [
-      match.seed, match.round, Math.round(match.liveDamage), sum(match.builds.map(build => build.kills)), sum(match.builds.map(build => build.recoveries)),
-      ...Object.values(match.spills), match.stolen, match.expired.positive, match.expired.down, match.expired.other,
-    ])),
-    table(['Kind', 'Positive pickups', 'Positive stacks at the scramble end', 'Capped builds', 'Winners with this top capped kind'], patchIds.map<(string | number)[]>(kind => [
-      kind, sum(matches.map(match => match.pickCounts[kind])), sum(builds.map(build => Math.max(0, build.patches[kind]))),
-      builds.filter(build => build.capped.includes(kind)).length, winningBuilds.filter(build => topCaps(build).includes(kind)).length,
-    ]).concat([['No capped kind', '—', '—', '—', winningBuilds.filter(build => !build.capped.length).length]])),
-    'A winner’s top capped kind is its largest capped stack at the scramble end. Tied kinds each receive credit.',
-    '## Rigs at the scramble end',
-    table(['Rig', 'Pickups', 'Scramble-end builds', 'Build share', 'Final wins'], (['standard', ...rigIds] as const).map(rig => {
-      const withRig = builds.filter(build => build.rig === rig).length
-      return [rig, rig === 'standard' ? '—' : sum(matches.map(match => match.rigPicks[rig])), withRig, rate(withRig, builds.length),
-        winningBuilds.filter(build => build.rig === rig).length]
+    '## Finals',
+    table(['Final', 'Matches', 'Mean winning score', 'T−60 leader won', 'Winners by rig'], played.map(final => {
+      const games = matches.filter(match => match.final === final)
+      const counts = rigs.map(rig => [rig, games.filter(match => winnerOf(match)?.rig === rig).length] as const).filter(([, n]) => n)
+      return [finals[final].name, games.length, mean(games.map(match => match.result.placement[0]?.score ?? 0)),
+        rate(games.filter(match => match.result.winner === match.reveal[0].id).length, games.length),
+        counts.map(([rig, n]) => `${rig} ${n}`).join(', ')]
     })),
-    '## Positive patches by pilot over time',
-    'The tables use seat order and count positive stacks. Final placement uses score, then net scramble stacks.',
-    ...matches.map(match => [
-      `### Seed ${match.seed}, round ${match.round}`,
-      table(['Scramble seconds', ...match.builds.map(build => build.id)], match.samples.map(sample => [sample.seconds, ...sample.totals])),
-    ].join('\n\n')),
-  ]
-  return paragraphs.join('\n\n') + '\n'
+    `- The T−60 leader won **${revealWins.length}/${matches.length}** (${rate(revealWins.length, matches.length)}; target under 40%).`,
+    `- Scramble-end builds averaged **${mean(builds.map(build => build.positive))} positive patches**; **${targetBuilds.length}/${builds.length}** reached 25–35, **${builds.filter(build => build.capped.length).length}/${builds.length}** capped a kind.`,
+    '## Guns',
+    `- Damage between pilots in the scramble: blade **${Math.round(damage('melee'))}**, guns **${Math.round(damage('weapon'))}**, abilities **${Math.round(damage('ability'))}** (${rate(damage('weapon'), damage('melee') + damage('weapon') + damage('ability'))} from guns).`,
+    `- Builds at Form 2 or better: **${formsAt(2)}/${builds.length}**; at Form 3: **${formsAt(3)}/${builds.length}**. Winners at Form 2+: **${gunWinners}/${matches.length}**.`,
+    table(['Weapon carried at scramble end', 'Builds', 'Final wins'], ['pistol', 'smg', 'shotgun', 'sniper', 'launcher'].map(weapon => [
+      weapon, builds.filter(build => build.weapons.includes(weapon as never)).length,
+      matches.filter(match => winnerOf(match)?.weapons.includes(weapon as never)).length,
+    ])),
+    '## Patches',
+    table(['Kind', 'Positive pickups', 'Stacks at scramble end', 'Capped builds'], patchIds.map(kind => [
+      kind, sum(matches.map(match => match.pickCounts[kind])), sum(builds.map(build => Math.max(0, build.patches[kind]))),
+      builds.filter(build => build.capped.includes(kind)).length,
+    ])),
+    table(['Spill verb', 'Patches'], Object.keys(matches[0]?.spills ?? {}).map(verb =>
+      [verb, sum(matches.map(match => match.spills[verb as keyof BalanceMatch['spills']]))])),
+    '## Matches',
+    table(['Final', 'Seed', 'Winner', 'Rig', 'Score', 'T−60 leader', 'Leader still first (s)'], matches.map(match => [
+      finals[match.final].name, match.seed, match.result.winner ?? '—', winnerOf(match)?.rig ?? '—', match.result.placement[0]?.score ?? 0,
+      match.reveal[0].id, (match.leaderTicks / ticks(1)).toFixed(0),
+    ])),
+  ].join('\n\n') + '\n'
 }

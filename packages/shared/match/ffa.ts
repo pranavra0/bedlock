@@ -1,4 +1,4 @@
-import type { rumble } from '../../content/match/finals'
+import type { FinalId } from '../../content/match/finals'
 import type { MeteorSequence } from './meteor-event'
 import type { Ability } from '../../content/abilities/pilot'
 import type { PilotWeapon } from '../../content/weapons/pilot'
@@ -27,7 +27,9 @@ export interface BotReport {
 
 /** A dropped weapon keeps the rounds it had. */
 export type LootContents =
-  | { kind: 'weapon'; weapon: PilotWeapon; ammo: number; reserve: number }
+  | { kind: 'weapon'; weapon: PilotWeapon; ammo: number; reserve: number
+    /** Found a form ahead: it fires at least at this form while carried. */
+    form?: number }
   /** An ability with the uses it has left. */
   | { kind: 'ability'; ability: Ability; charges: number }
   | { kind: 'rig'; rig: Rig }
@@ -85,16 +87,25 @@ export interface Rank {
   peakPatches: number
 }
 
-export interface FinalRank extends Rank { score: number }
+export interface FinalRank extends Rank {
+  score: number
+  /** Gate Run and Long Drop: the next gate. */
+  gate?: number
+  /** Long Drop: landed (or fell), so the score is final. */
+  done?: boolean
+}
 
 export interface MatchResult {
   winner: string | null
   placement: FinalRank[]
+  final?: FinalId
 }
 
 export interface FinalState {
-  id: typeof rumble.id
+  id: FinalId
   ranking: FinalRank[]
+  /** Gunbot Gallery targets in the air. */
+  targets?: { id: string; gold: boolean; position: Vec3; velocity: Vec3 }[]
 }
 
 export interface FfaState {

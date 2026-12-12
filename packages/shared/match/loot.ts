@@ -15,7 +15,8 @@ import { equipAbility } from '../combat/abilities'
 import { rigIds } from '../../content/rigs/pilot'
 import { equipRig } from '../combat/rig'
 import { patchCap, patchIds, patchSpill, spillable, type Patch } from '../../content/patches/pilot'
-import { addPatches } from '../combat/patches'
+import { addPatches, magazineSize } from '../combat/patches'
+import { applyRoleProfile } from '../combat/combatant'
 import { type LootContents, supplyFlight } from './ffa'
 import { groundPosition, canPlace, cut, distanceToTerrain, hasClearPath, sweepStage } from '../physics/stage'
 import { burstCrate } from './field-loot'
@@ -201,7 +202,7 @@ export function flyLoot(match: Match) {
 export function dropWeapon(match: Match, owner: string, slot: WeaponSlot) {
   const pilot = getOperator(match, owner)
   if (!pilot || !canPlay(match)) return
-  scatter(match, pilot, pilot.movement.position, { kind: 'weapon', weapon: slot.weapon, ammo: slot.ammo, reserve: slot.reserve },
+  scatter(match, pilot, pilot.movement.position, { kind: 'weapon', weapon: slot.weapon, ammo: slot.ammo, reserve: slot.reserve, ...(slot.form && { form: slot.form }) },
     { reach: 1.2, heldFrom: owner })
 }
 
@@ -220,7 +221,7 @@ export function died(match: Match, id: string, damage: Damage) {
   const { arsenal } = victim.weaponControl
   for (const slot of arsenal.slots) {
     if (slot.weapon !== 'pistol' && slot.ammo + slot.reserve > 0) {
-      scatter(match, victim, at, { kind: 'weapon', weapon: slot.weapon, ammo: slot.ammo, reserve: slot.reserve })
+      scatter(match, victim, at, { kind: 'weapon', weapon: slot.weapon, ammo: slot.ammo, reserve: slot.reserve, ...(slot.form && { form: slot.form }) })
     }
   }
   victim.weaponControl.arsenal = freshArsenal()
@@ -417,11 +418,18 @@ function crossedLoot(match: Match, from: Vec3, to: Vec3, path: { from: Vec3; to:
 function grant(match: Match, arena: Operator, pickup: FieldLoot) {
   const { arsenal } = arena.weaponControl
   switch (pickup.kind) {
-    case 'weapon':
-      // A carried weapon takes the rounds as reserve. A new one needs a free slot.
-      if (arsenal.slots.length >= weaponSlots && !arsenal.slots.some(slot => slot.weapon === pickup.weapon)) return false
-      addWeapon(arsenal, freshSlot(pickup.weapon, pickup.ammo, pickup.reserve))
+    case 'weapon': {
+      // A carried weapon refills and grows by a Drone patch. A new one needs a free slot.
+      const carried = arsenal.slots.find(slot => slot.weapon === pickup.weapon)
+      if (arsenal.slots.length >= weaponSlots && !carried) return false
+      addWeapon(arsenal, { ...freshSlot(pickup.weapon, pickup.ammo, pickup.reserve), ...(pickup.form && { form: pickup.form }) })
+      if (carried) {
+        carried.ammo = Math.max(carried.ammo, magazineSize(arena, carried.weapon))
+        addPatches(arena, 'drone', match.rules.sameWeaponDrone)
+      }
+      applyRoleProfile(arena)
       return true
+    }
     case 'ability': {
       // The same ability tops its charges up; another one swaps in while the gunbot is home, dropping the old one.
       const { abilities } = arena

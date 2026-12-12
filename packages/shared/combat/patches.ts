@@ -1,6 +1,7 @@
 import { downFloor, headline, movementPatches, noPatches, patchCap, patchCosts, patchEffects, patchHeadlines, patchIds, type Patch, type PatchCounts } from '../../content/patches/pilot'
 import { groundTuningKeys, pilotRigs, rigDash, rigMovement, type GroundTuning, type Rig, type RigTuning } from '../../content/rigs/pilot'
-import { pilotWeapons, type PilotWeapon, type WeaponDefinition } from '../../content/weapons/pilot'
+import { formOf, pilotWeapons, weaponAtForm, type PilotWeapon, type WeaponDefinition } from '../../content/weapons/pilot'
+import type { WeaponSlot } from './pilot'
 import type { pilotDash } from '../../content/combat/pilot'
 import { pilotMovement } from '../movement/pilot'
 import { applyRoleProfile, type Pilot } from './combatant'
@@ -155,11 +156,11 @@ const weighted = new WeakMap<typeof pilotMovement, Map<string, typeof pilotMovem
  * The motor profile: the rig's jets with its movement patches (`patchedRig`), and Weight on the body. The same
  * object for the same rig and counts, so the motor sees no change.
  */
-export function patchedMovement(base: typeof pilotMovement, rig: Rig | undefined, counts: PatchCounts): typeof pilotMovement {
+export function patchedMovement(base: typeof pilotMovement, rig: Rig | undefined, counts: PatchCounts, carried = 0): typeof pilotMovement {
   const { lift, weight, stride } = counts
   let byKey = weighted.get(base)
   if (!byKey) weighted.set(base, byKey = new Map())
-  const key = [rig ?? '', lift, counts.thrust, counts.turn, weight, stride].join('/')
+  const key = [rig ?? '', lift, counts.thrust, counts.turn, weight, stride, carried].join('/')
   let result = byKey.get(key)
   if (!result) {
     const { rocket, ground } = patchedRig(rig, counts, base)
@@ -173,7 +174,8 @@ export function patchedMovement(base: typeof pilotMovement, rig: Rig | undefined
     byKey.set(key, result = {
       ...profile,
       ...ground,
-      mass: profile.mass * Math.max(w.minimumMass, (1 + weight * w.mass) * floaty),
+      // Carried guns add their mass on top (docs/match-flow-plan.md §4d).
+      mass: profile.mass * (Math.max(w.minimumMass, (1 + weight * w.mass) * floaty) + carried),
       rocket: { ...rocket, consumption: rocket.consumption * fuel,
         acceleration: rocket.acceleration * heavy, rampAcceleration: rocket.rampAcceleration * heavy,
         airTurnRate: rocket.airTurnRate * turning, fastTurnRate: rocket.fastTurnRate * turning },
@@ -184,6 +186,13 @@ export function patchedMovement(base: typeof pilotMovement, rig: Rig | undefined
 
 /** Blade reach multiplier. */
 export const reachScale = (entity: Pilot) => headline('edge', effective(entity, 'edge'))
+
+/** The form the pilot's Drone count gives a weapon in a slot, or the form it was found at if that is higher. */
+export const weaponFormOf = (entity: Pilot, slot: WeaponSlot | undefined) =>
+  Math.max(slot?.form ?? 1, formOf(effective(entity, 'drone')))
+
+/** A carried weapon as it fires at the pilot's form. */
+export const formedWeapon = (entity: Pilot, slot: WeaponSlot) => weaponAtForm(slot.weapon, weaponFormOf(entity, slot))
 
 /** Fire rate multiplier. */
 export const fireRateScale = (entity: Pilot) => 1 + effective(entity, 'drone') * patchEffects.drone.rate

@@ -14,6 +14,15 @@ export interface WeaponSlot {
   reserve: number
   /** The tick the running reload finishes, or zero. */
   reloadAt: number
+  /** A weapon found a form ahead keeps at least this form while carried (docs/match-flow-plan.md §4e). */
+  form?: number
+}
+
+/** Share of body mass the carried weapons add. */
+export function carriedMass(arsenal: Arsenal | undefined) {
+  let mass = 0
+  for (const slot of arsenal?.slots ?? []) mass += (pilotWeapons[slot.weapon] as { mass?: number }).mass ?? 0
+  return mass
 }
 
 /** Up to `weaponSlots` weapons. `selected` indexes `slots`. */
@@ -50,6 +59,7 @@ export function activeWeapon(arsenal: Arsenal): PilotWeapon {
 export function addWeapon(arsenal: Arsenal, incoming: WeaponSlot): { replaced?: WeaponSlot } {
   const duplicate = arsenal.slots.find(slot => slot.weapon === incoming.weapon)
   if (duplicate) {
+    if (incoming.form && incoming.form > (duplicate.form ?? 1)) duplicate.form = incoming.form
     if (!unlimitedReserve(duplicate.weapon)) duplicate.reserve += incoming.ammo + incoming.reserve
     return {}
   }

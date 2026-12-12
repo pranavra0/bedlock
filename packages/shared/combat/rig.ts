@@ -7,6 +7,8 @@ import { chestPoint, directionOf } from './aim'
 import type { Pilot } from './combatant'
 import { applyRoleProfile } from './combatant'
 import { rigPatches } from './patches'
+import { holdSpeed } from './air-duel'
+import { recoilRead } from '../../content/weapons/pilot'
 import { body, health, transform } from './components'
 import { emitCombat } from './events'
 import { droneId } from './drone'
@@ -55,6 +57,13 @@ export function burstCharge(entity: Pilot) {
   const burst = rigTuning(entity)?.burst
   if (!burst) return 0
   return clamp((entity.world.tick - entity.rig.burstAt) / ticks(burst.charge), 0, 1)
+}
+
+/** A gun's kick read through the rig: Comet recharges its burst, Anchor in the air banks it for the next dart. */
+export function recoilThroughRig(entity: Pilot, kick: number) {
+  const tuning = rigTuning(entity)
+  if (tuning?.burst) entity.rig.burstAt -= Math.round(ticks(tuning.burst.charge) * kick * recoilRead.burst)
+  if (tuning?.hoverHold && !entity.movement.grounded) holdSpeed(entity, kick * recoilRead.store, recoilRead.storeSeconds)
 }
 
 /** The dash speed. Comet's burst is spent here and starts charging again. */

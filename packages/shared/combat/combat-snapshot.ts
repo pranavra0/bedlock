@@ -60,6 +60,8 @@ export function restorePilot(entity: Pilot, snapshot: ArenaState) {
   entity.rig.burstAt = rig?.burstAt ?? 0
   entity.baseline.health = vitals.max
   Object.assign(entity.vitals, vitals)
+  // The carried guns weigh on the profile too.
+  Object.assign(entity.weaponControl, weaponControl)
   applyRoleProfile(entity)
   if (rig?.tether) entity.rig.tether = rig.tether
   else delete entity.rig.tether
@@ -68,7 +70,6 @@ export function restorePilot(entity: Pilot, snapshot: ArenaState) {
   entity.movement.rocket.fuel = Math.min(entity.movement.tuning.rocket.capacity, entity.movement.rocket.fuel)
   Object.assign(entity.look, look)
   Object.assign(entity.life, life, { killer: life.killer })
-  Object.assign(entity.weaponControl, weaponControl)
   restoreDrone(entity, drone)
   delete entity.swordControl.fuelCharge
   delete entity.swordControl.airCharge

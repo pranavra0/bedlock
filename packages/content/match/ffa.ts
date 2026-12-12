@@ -1,4 +1,4 @@
-import { rumble } from './finals'
+import type { FinalId } from './finals'
 import { pilotHealth } from '../combat/pilot'
 export const ffaRules = {
   duration: 300, countdown: 3, finalReveal: 60, resultDuration: 8,
@@ -20,6 +20,8 @@ export const ffaRules = {
   supplyDownChance: 0.2,
   /** Each capsule also rolls one piece of equipment (weapon or ability) and its survivability drops. */
   supplyEquipmentChance: 0.8, supplyAbilityShare: 0.55,
+  /** Picking up a weapon already carried refills it and adds this many Drone patches: finding the same gun grows it. */
+  sameWeaponDrone: 1,
   /** Abilities standing at supply sites when the round starts (docs/city-trial-spec.md §5). */
   startingAbilities: 3,
   supplyHealChance: 0.4, supplyHeal: 40,
@@ -49,14 +51,23 @@ export const ffaRules = {
     trailRestock: [22, 34], trailFavor: 0.5,
     scatter: { base: 10, perPilot: 3, every: 1, reach: [4, 11], lifetime: 60, clearance: 9 },
     crates: { base: 3, perPilot: 1, every: 2, clearance: 18, spacing: 8, health: 25, smashSpeed: 10,
-      patches: [3, 4], downChance: 0.12, downAfter: 50, equipmentChance: 0.1, healChance: 0.12, armorChance: 0.1 },
-    bigCrate: { chance: 0.12, health: 150, smashSpeed: 22, patches: [7, 10], downChance: 0.2, rigChance: 0.35, allPatchChance: 0.5 },
+      patches: [3, 4], downChance: 0.12, downAfter: 50, equipmentChance: 0.25, healChance: 0.12, armorChance: 0.1, ammoChance: 0.3 },
+    bigCrate: { chance: 0.12, health: 150, smashSpeed: 22, patches: [7, 10], downChance: 0.2, rigChance: 0.35, allPatchChance: 0.5,
+      /** A big crate's weapon may come a form ahead: it fires at `aheadForm` while carried, whatever the Drone count. */
+      weaponShare: 0.6, aheadChance: 0.5, aheadForm: 2 },
+    /** Field weapons lying at crate sites when the round starts, so a gun build can begin right away. */
+    startingWeapons: 4,
     /** Seconds after a burst before anyone can collect its loot, so it flies out before the smasher sweeps it up. */
     smashCarry: 0.55, burstLoose: 0.3,
     rigRestock: 40, abilityRestock: 25,
     abilityWeights: { dodgeball: 3, meteor: 3, twister: 3, boombox: 3, wheel: 1.5, goose: 1 } as Record<string, number>,
   },
-  finalDuration: rumble.duration, finalRespawn: 2,
+  /**
+   * The final's draw weights (docs/match-flow-plan.md §2); the balance harness forces one by zeroing the rest.
+   * `finalDuration` and `finalRespawn` override the drawn final's own when nonzero.
+   */
+  finalWeights: { rumble: 1, drop: 1, gates: 1, gallery: 1 } as Record<FinalId, number>,
+  finalDuration: 0, finalRespawn: 0,
 }
 
 export type FfaRules = typeof ffaRules

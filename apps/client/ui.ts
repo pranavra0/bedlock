@@ -1,10 +1,11 @@
-import { rumble } from '../../packages/content/match/finals'
+import { finals } from '../../packages/content/match/finals'
 import { droneTuning } from '../../packages/content/drone/gunbot'
 import { patchBadgeUrl } from './patch-badges'
 import { droneOf } from '../../packages/shared/combat/drone'
 import { ffaRules } from '../../packages/content/match/ffa'
 import { isDead, seconds } from '../../packages/shared/combat/rules'
-import { activeWeapon, hasSlideAmmo, reloadRemaining, canShoot, muzzleObstruction, showingHeavyWindup, weaponSpread } from '../../packages/shared/combat/weapons'
+import { currentWeapon, hasSlideAmmo, reloadRemaining, canShoot, muzzleObstruction, showingHeavyWindup, weaponSpread } from '../../packages/shared/combat/weapons'
+import { formedWeapon } from '../../packages/shared/combat/patches'
 import { guarding, recovering, staggered } from '../../packages/shared/combat/reaction'
 import { canGetUp, exposed, hanging, knockedDown } from '../../packages/shared/combat/air-melee'
 import { hasClearPath } from '../../packages/shared/physics/stage'
@@ -151,7 +152,7 @@ export class Hud {
     if (nearby.kind === 'weapon') {
       const carried = slots.some(slot => slot.weapon === nearby.weapon)
       const full = slots.length >= weaponSlots
-      text(this.pickup, pilotWeapons[nearby.weapon].name + (carried ? ' +ammo' : full ? ' · G swap' : ''))
+      text(this.pickup, (nearby.form ? `Form ${nearby.form} ` : '') + pilotWeapons[nearby.weapon].name + (carried ? ' +ammo · +Drone' : full ? ' · G swap' : ''))
     } else if (nearby.kind === 'ability') {
       const ability = pilotAbilities[nearby.ability]
       const docked = droneOf(arena)?.phase === 'docked'
@@ -198,14 +199,16 @@ export class Hud {
     const ranked = final ? state.final?.ranking ?? [] : state.ranking
     const index = ranked.findIndex(player => player.id === this.arena.id)
     const rank = ranked[index]
-    text(element('pilot-phase'), final ? rumble.name : '')
-    text(element('final-rules'), final
-      ? `${rumble.points.launch} pt per launch, spike or knockout · ${rumble.points.ringOut} pts per ring-out` : '')
-    text(element('final-reveal'), state.status === 'live' && state.final
-      ? `Final: ${rumble.name} · ${rumble.patches.map(patch => patch[0].toUpperCase() + patch.slice(1)).join(', ')}` : '')
+    const drawn = state.final && finals[state.final.id]
+    const kinds = drawn ? drawn.patches.map(patch => patch[0].toUpperCase() + patch.slice(1)).join(', ') : ''
+    const favored = drawn ? drawn.favors.map(rig => rig === 'standard' ? 'no rig' : pilotRigs[rig].name).join(', ') : ''
+    text(element('pilot-phase'), final && drawn ? drawn.name : '')
+    text(element('final-rules'), final && drawn ? drawn.rules : '')
+    text(element('final-reveal'), state.status === 'live' && drawn ? `Final: ${drawn.name} · ${kinds} · favors ${favored}` : '')
     if (!rank) return
     const armor = players.find(player => player.id === this.arena.id)?.armor ?? 0
-    text(element('pilot-rank'), `${index + 1} / ${ranked.length} · ${'score' in rank ? `${rank.score} pts` : rank.patches}`)
+    const unit = state.final?.id === 'drop' ? ' m' : ' pts'
+    text(element('pilot-rank'), `${index + 1} / ${ranked.length} · ${'score' in rank ? `${rank.score}${unit}` : rank.patches}`)
     if (!final && rank.streak > this.streak && rank.streak >= 2) this.showNotice(streakCallouts[Math.min(rank.streak, 6)] + ' ×' + rank.streak, performance.now())
     this.streak = rank.streak
     element('armor-count').hidden = armor <= 0
@@ -286,7 +289,7 @@ export class Hud {
     const rocket = m.rocket
     const { arsenal } = a.weaponControl
     const slot = arsenal.slots[arsenal.selected]
-    const weapon = pilotWeapons[activeWeapon(a)]
+    const weapon = currentWeapon(a)
     const drone = droneOf(a)
     if (drone?.phase === 'deployed' && drone.ability === 'goose') {
       const remaining = Math.max(0, seconds(drone.recallAt - a.world.tick))
@@ -335,7 +338,7 @@ export class Hud {
       if (!held) continue
       card.classList.toggle('selected', index === arsenal.selected)
       card.classList.toggle('empty', held.ammo === 0 && held.reserve === 0 && !unlimitedReserve(held.weapon))
-      text(name, pilotWeapons[held.weapon].name)
+      text(name, formedWeapon(a, held).name)
       text(key, String(index + 1))
     }
     // The last charge unequips the ability, but the card stays while the gunbot is still out performing it.

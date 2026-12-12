@@ -4,11 +4,11 @@ import { freshFractures, syncFractures } from '../combat/fracture'
 import { isDead, ticks } from '../combat/rules'
 import { removePilot } from '../combat/world'
 import { type Match, joinMatch } from './world'
-import { beginFinal, checkRingOuts, finishFinal } from './final'
+import { beginFinal, clearGallery, drawFinal, finalSeat, galleryTargets, stepFinal } from './final'
 import { advanceSupplies, supplyStates, collectLoot, type lootCatchStarts, distance, flyLoot, placeStartingAbilities, placeStartingRigs, hasBounty } from './loot'
 import { advanceFieldLoot, beginFieldLoot } from './field-loot'
 import { patchTotal } from '../../content/patches/pilot'
-import { botCommand } from './bot'
+import { botCommand, type BotSense } from './bot'
 import { queueInput } from './commands'
 import { encodeInput } from './protocol'
 import type { MatchResult, Rank } from './ffa'
@@ -16,7 +16,7 @@ import { seededRandom } from './random'
 import { flightViews } from '../combat/projectiles'
 import { clearFlights } from '../combat/flight-components'
 import { clearAbilityEffects, clearBufferedInput } from '../combat/combatant'
-import { plus, vec } from '../movement/math'
+import { plus, vec, type Vec3 } from '../movement/math'
 import { hasClearPath } from '../physics/stage'
 import { inHole } from '../physics/holes'
 import { cutHoles } from '../combat/orbital'
@@ -45,21 +45,38 @@ export function prepareRoundTick(match: Match, tick: number) {
   const fieldLoot = pickups(match)
   const supplies = supplyStates(match)
   const prism = prismState(match)
-  const venue = match.status === 'final' ? match.map.rumble : undefined
+  const final = match.status === 'final' ? match.finalId : undefined
+  const venue = final === 'rumble' || final === 'gallery' ? match.map.rumble : undefined
+  const targets = final === 'gallery' ? galleryTargets(match) : []
   for (const arena of rivals) {
     const { id, brain: bot, lastSequence } = arena
     if (!bot || isDead(arena.vitals)) continue
     queueInput(match, id, encodeInput(lastSequence + 1, 0, botCommand(bot, arena, tick, rivals, fieldLoot, supplies,
-      { armor: arena.armor, prism, venue }), true, arena.life.revision))
+      { armor: arena.armor, prism: final === 'gallery' ? nearestTarget(arena.movement.position, targets) : prism, venue,
+        ...finalCourse(match, arena.id) }), true, arena.life.revision))
   }
 }
 
-export function finishRoundTick(match: Match, catchStarts?: ReturnType<typeof lootCatchStarts>) {
-  if (match.status === 'final') {
-    checkRingOuts(match)
-    if (match.tick >= match.endAt) finishFinal(match)
-    return
+/** Bot strategy for the course finals: Long Drop flies straight down the line, Gate Run chases the next gate. */
+function finalCourse(match: Match, id: string): Partial<Pick<BotSense, 'objective' | 'direct' | 'level'>> {
+  if (match.status !== 'final') return {}
+  const venues = match.map.finals
+  if (match.finalId === 'drop' && venues?.drop) return { objective: venues.drop.aim, direct: true, level: true }
+  if (match.finalId === 'gates' && venues?.gates) {
+    const rank = match.finalRanks?.find(rank => rank.id === id)
+    return { objective: venues.gates.gates[rank?.gate ?? 0], direct: true }
   }
+  return {}
+}
+
+function nearestTarget(at: Vec3, targets: ReturnType<typeof galleryTargets>) {
+  let best: (typeof targets)[number] | undefined
+  for (const target of targets) if (!best || distance(at, target.position) < distance(at, best.position)) best = target
+  return best
+}
+
+export function finishRoundTick(match: Match, catchStarts?: ReturnType<typeof lootCatchStarts>) {
+  if (match.status === 'final') return stepFinal(match)
   if (match.status !== 'live') return
   for (const arena of operators(match)) {
     if (!isDead(arena.vitals) && arena.movement.grounded && match.map.contains(arena.movement.position)) {
@@ -88,6 +105,7 @@ export function ranking(match: Match): Rank[] {
 export function closeRound(match: Match, result: MatchResult, tick = match.tick) {
   if (match.status === 'finished') return
   clearMeteorEvent(match)
+  clearGallery(match)
   match.status = 'finished'
   match.endAt = tick + ticks(match.rules.resultDuration)
   match.result = result
@@ -133,6 +151,7 @@ export function beginRound(match: Match, tick = match.tick) {
   match.status = 'live'
   match.endAt = tick + ticks(match.rules.duration)
   match.revealAt = Math.max(tick, match.endAt - ticks(match.rules.finalReveal))
+  match.finalId = drawFinal(match)
   match.supplyAt = tick + ticks(match.rules.supplyInterval)
   placeStartingRigs(match)
   placeStartingAbilities(match)
@@ -142,7 +161,7 @@ export function beginRound(match: Match, tick = match.tick) {
 /** The scramble seat farthest from danger, or the pilot’s assigned final seat. */
 export function respawnSite(match: Match, id: string) {
   const self = getOperator(match, id)!
-  if (match.status === 'final') return match.map.rumble.seats[self.seat]
+  if (match.status === 'final') return finalSeat(match, self)
   const rivals = operators(match).filter(player => player !== self && !isDead(player.vitals))
   const { seats } = match.map
   let best = seats[self.seat]

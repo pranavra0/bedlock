@@ -1,11 +1,12 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import type { BotDifficulty } from '../../packages/shared/match/ffa'
 import { runMatch } from './match'
+import type { FinalId } from '../../packages/content/match/finals'
 
-export interface MatchRequest { seed: number; round: number; difficulty: BotDifficulty }
+export interface MatchRequest { seed: number; round: number; difficulty: BotDifficulty; final: FinalId }
 
 await RAPIER.init()
-process.on('message', ({ seed, round, difficulty }: MatchRequest) => {
-  const result = runMatch(seed, difficulty, round)
+process.on('message', ({ seed, round, difficulty, final }: MatchRequest) => {
+  const result = runMatch(seed, difficulty, round, final)
   process.send!(result)
 })

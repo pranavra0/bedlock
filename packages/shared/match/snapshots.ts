@@ -1,5 +1,4 @@
-import { rumble } from '../../content/match/finals'
-import { finalRanking } from './final'
+import { finalState } from './final'
 import { operators, pickups, deliveries } from './world'
 import { combatEntitySnapshotView, snapshotCombatEntities } from '../combat/entity-snapshot'
 import { pilotPoseView } from '../combat/presentation'
@@ -31,7 +30,7 @@ function captureSnapshots(match: Match, detach: boolean) {
     remaining: match.status === 'lobby' ? 0 : seconds(match.endAt - match.tick),
     ready: [...match.votes], ranking: ranking(match),
     ...((match.status === 'live' && match.tick >= match.revealAt || match.status === 'final' || match.result)
-      && { final: { id: rumble.id, ranking: finalRanking(match) } }),
+      && { final: finalState(match) }),
     ...(match.result && { result: match.result }),
     pickups: pickups(match),
     supplies: supplyStates(match),

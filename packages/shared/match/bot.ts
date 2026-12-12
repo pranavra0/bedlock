@@ -103,8 +103,14 @@ export function createBot(seat: number, seed: number, difficulty: BotDifficulty,
 export interface BotSense {
   venue?: FinalVenue
   armor?: Armor
-  /** The Prism in the air, which every bot wants to break. */
+  /** The Prism in the air, which every bot wants to break (or, in the Gunbot Gallery, the nearest target). */
   prism?: { position: Vec3; velocity: Vec3 }
+  /** A course final's point to reach: it replaces every other goal. */
+  objective?: Vec3
+  /** Fly straight at the objective with no route. */
+  direct?: boolean
+  /** Hold level flight down the line rather than climbing to the objective (Long Drop). */
+  level?: boolean
 }
 
 export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pilot & { seat: number })[], pickups: readonly Loot[], supplies: readonly SupplyState[], sense: BotSense = {}): ArenaInput {
@@ -146,7 +152,8 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   const distance = target ? range(at, target.point) : Infinity
   const style = styles[bot.style]
   let wish = unit(flat(minus(step?.position ?? bot.goal ?? at, at)))
-  const canFight = target?.visible && distance < 49
+  // On a course final bots race and leave the fighting to players.
+  const canFight = target?.visible && distance < 49 && !sense.objective
   const enemy = canFight ? rivals.find(arena => arena.id === target.id) : undefined
   const weapon = activeWeapon(arena)
   const ideal = weapon === 'shotgun' ? Math.min(style.ideal, 7) : weapon === 'launcher' ? Math.max(style.ideal, 10) : style.ideal
@@ -164,7 +171,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   }
   const pathBoost = step?.move === 'launch' || (step?.move === 'ramp' && step.position.y > at.y + 0.4)
   // A clear sightline across Paradiso's ravines is not a walkable fighting lane.
-  if (canFight && m.grounded && !pathBoost && length(wish)
+  if (canFight && m.grounded && !pathBoost && length(wish) && !sense.objective
     && !clearWalk(arena, at, plus(at, scale(wish, 2)))) wish = vec()
   const capsule = bot.supply && supplies.find(supply => supply.id === bot.supply!.id)
   const capsuleCenter = capsule && plus(capsule.position, vec(0, 0.66))
@@ -208,6 +215,19 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   const closing = canFight && bot.intent === 'Pursue' && ideal < 6 && distance > 9 && distance < style.pursue
   const prismAbove = Boolean(chasePrism && prism && prism.position.y - at.y > 1.5)
   let boosting = m.rocket.fuel > bot.skill.fuel && (pathBoost || highPursuit || closing || prismAbove || tick < bot.boostUntil)
+  // Course finals: Long Drop holds level flight down the line; Gate Run climbs to the next gate and flies the gaps.
+  const course = sense.objective && minus(sense.objective, at)
+  const courseFlat = course ? length(flat(course)) : 0
+  if (course && sense.level) {
+    boosting = m.rocket.fuel > bot.skill.fuel && courseFlat > 12
+    wish = courseFlat < 10 ? vec() : unit(flat(course))
+  } else if (course) {
+    if (sense.direct || courseFlat < 16) wish = unit(flat(course))
+    // Stuck under a ledge or against a wall: veer to one side while climbing.
+    if (tick < bot.boostUntil && length(wish)) wish = unit(plus(wish, scale(vec(-wish.z, 0, wish.x), bot.side)))
+    // Climb to the gate and fly the long gaps; a bot stuck against a wall climbs over it.
+    boosting = m.rocket.fuel > bot.skill.fuel && (course.y > -1 || courseFlat > 24 || tick < bot.boostUntil) || boosting && m.rocket.fuel > 4
+  }
   const deploy = chooseDeploy(bot, arena, tick, reactionReady && attackWindow && enemy || undefined)
   const prismAim = shootPrism && prism ? plus(prism.position, scale(prism.velocity,
     prismRange / currentWeapon(arena).flight.speed * bot.skill.lead)) : undefined
@@ -224,7 +244,8 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   const settle = canFight ? 1 + 2.5 * Math.max(0, 1 - (tick - target.first) / Math.max(1, bot.skill.reaction * 1.5)) : 1
   const desiredYaw = length(flat(look)) > 0
     ? Math.atan2(-look.x, -look.z) + (canFight ? bot.aimError * settle + drift : 0) : arena.look.aim.yaw
-  const desiredPitch = flightTarget ? Math.asin(look.y) : highPursuit && !deploy && !strikeAim && !prismAim ? Math.max(0.35, Math.asin(look.y)) : aimAt
+  const desiredPitch = course && !aimAt ? sense.level ? 0 : Math.max(-0.4, Math.min(0.7, Math.atan2(course.y + 1.5, Math.max(1, courseFlat))))
+    : flightTarget ? Math.asin(look.y) : highPursuit && !deploy && !strikeAim && !prismAim ? Math.max(0.35, Math.asin(look.y)) : aimAt
     ? Math.asin(look.y) + bot.pitchError * settle + drift * 0.5 - arena.look.recoil : pathBoost && step.move === 'launch' ? 0.3 : 0
   const { yaw, pitch } = trackAim(bot, arena, desiredYaw, desiredPitch, Boolean(deploy))
   const warning = warnedSpan(arena.world, at)
@@ -459,6 +480,7 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
     const dist = range(at, position)
     if (dist < 110) goals.push({ point: vec(position.x, at.y, position.z), score: 52 - dist * 0.35, intent: 'Prism', id: 'prism' })
   }
+  if (sense.objective) goals.splice(0, goals.length, { point: sense.objective, score: 100, intent: 'Final course' })
   const goalKey = (goal: typeof goals[number]) => goal.id ?? goal.point
   const utility = (goal: typeof goals[number]) => goal.score
     + (goal.id !== undefined && goal.id === bot.objective ? 7 : 0)
@@ -491,6 +513,11 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
     bot.boostUntil = tick + 24
   }
   bot.lastPosition = at
+  if (sense.direct) {
+    bot.route = []
+    bot.goal = goal
+    return
+  }
   if ((stuck || !bot.goal || range(goal, bot.goal) > 3 || !bot.route.length) && range(at, goal) > 2) {
     bot.route = findRoute(arena, at, goal)
     if (bot.route[0] && range(at, bot.route[0].position) < 1.65) bot.route.shift()
@@ -500,7 +527,8 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
 
 function lootValue(arena: Pilot, loot: Loot, { armor }: BotSense) {
   switch (loot.kind) {
-    case 'weapon': return arena.weaponControl.arsenal.slots.length < 2 ? 55 : 14
+    case 'weapon': return arena.weaponControl.arsenal.slots.some(slot => slot.weapon === loot.weapon) ? 45
+      : arena.weaponControl.arsenal.slots.length < 2 ? 55 : 14
     case 'ability': return arena.abilities.equipped ? 10 : 50
     // Any rig beats none; a bot doesn't trade one it already flies.
     case 'rig': return arena.rig.id ? 0 : 48

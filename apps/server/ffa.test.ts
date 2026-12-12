@@ -67,7 +67,7 @@ beforeAll(async () => { await RAPIER.init() })
 afterEach(() => { for (const session of sessions.splice(0)) disposeMatch(session) })
 
 function match(rules: Partial<FfaRules> = {}, ids = ['a', 'b'], onPatchSpill?: (verb: SpillVerb) => void) {
-  const session = testMatch({ ...ffaRules, countdown: 0, ...rules }, undefined, 1, 47, 'sluice', onPatchSpill)
+  const session = testMatch({ ...ffaRules, countdown: 0, finalWeights: { rumble: 1, drop: 0, gates: 0, gallery: 0 }, ...rules }, undefined, 1, 47, 'sluice', onPatchSpill)
   sessions.push(session)
   for (const id of ids) joinMatch(session, id)
   for (const id of ids) setReady(session, id, true)

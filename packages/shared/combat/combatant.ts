@@ -10,7 +10,7 @@ import type { CombatWorld } from './world'
 import { dashControl, destroyOwned, operatorMotor, practiceMotor } from './components'
 import { clearSpatial } from './spatial'
 import { clearEffects } from './effects'
-import { freshArsenal, type Arsenal } from './pilot'
+import { carriedMass, freshArsenal, type Arsenal } from './pilot'
 import { type GuardState, type RecoveryState, dashState, freshGuard, freshRecovery } from './recovery'
 import { type AbilityState, freshAbilities } from './abilities'
 import { cancelStrike } from './practice-targets'
@@ -184,7 +184,8 @@ function resetActionTimers(entity: Pilot) {
 
 /** Restores the movement profile from the rig and patches, and applies the health ceiling. */
 export function applyRoleProfile(entity: Pilot) {
-  setMovementProfile(entity.movement, patchedMovement(entity.baseline.movement, entity.rig.id, effectivePatches(entity)))
+  setMovementProfile(entity.movement, patchedMovement(entity.baseline.movement, entity.rig.id, effectivePatches(entity),
+    carriedMass(entity.weaponControl?.arsenal)))
   entity.vitals.max = entity.baseline.health
   entity.vitals.value = Math.min(entity.vitals.max, entity.vitals.value)
 }

@@ -1,4 +1,6 @@
-import { fireRateScale, impactScale, magazineSize, reachScale } from './patches'
+import { fireRateScale, formedWeapon, impactScale, magazineSize, reachScale } from './patches'
+import { recoilThroughRig } from './rig'
+import { gunHit } from './gun-hits'
 import { emitCombat } from './events'
 import { stressTerrain } from './fracture'
 import { cut, hasClearPath, distanceToTerrain } from '../physics/stage'
@@ -6,11 +8,11 @@ import { chestPoint, aimPose, directionOf } from './aim'
 import { isDead, ticks, seconds, clamp, combatTuning as t } from './rules'
 import { deflectFlight, launchFlight, returnGuardedFlight } from './projectiles'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { interruptSword, type Pilot, type SwordSwing } from './combatant'
+import { applyRoleProfile, interruptSword, type Pilot, type SwordSwing } from './combatant'
 import { canDamage, combatTargets, traceShot, canAffect, strikeOrigin, targetPosition, type CombatTarget, type Hitbox } from './hitboxes'
 import { unit, vec, plus, scale, minus, length, dot, type Vec3, flat } from '../movement/math'
 import { applyDamage } from './damage'
-import { swordMomentum, swordTuning, swordVolume, pilotWeapons, swordLungeTuning, heavyLaunch, weaponSwitchSeconds, type LauncherProjectileModel, type PilotWeapon } from '../../content/weapons/pilot'
+import { swordMomentum, swordTuning, swordVolume, pilotWeapons, swordLungeTuning, heavyLaunch, weaponSwitchSeconds, type LauncherProjectileModel, type PilotWeapon, type WeaponDefinition } from '../../content/weapons/pilot'
 import { actionPolicy, attacksBlocked, heavyPhase } from './action-policy'
 import { guidanceTarget, hurtbox } from './components'
 import { heavyCharge, heavyFuelCharge, parryTuning, pilotAttackMovement, pilotSpike, swordDeflection } from '../../content/combat/pilot'
@@ -35,7 +37,11 @@ import { airChargeSpeed, beginHeavyCharge, extendHeavyHold, holdSpeed, momentumF
 /** The selected weapon. */
 export function activeWeapon(entity: Pilot): PilotWeapon { return armedWeapon(entity.weaponControl.arsenal) }
 
-export function currentWeapon(entity: Pilot) { return pilotWeapons[activeWeapon(entity)] }
+/** The selected weapon as it fires: grown into the pilot's form (docs/match-flow-plan.md §4a). */
+export function currentWeapon(entity: Pilot): WeaponDefinition {
+  const slot = activeSlot(entity.weaponControl.arsenal)
+  return slot ? formedWeapon(entity, slot) : pilotWeapons[activeWeapon(entity)]
+}
 
 /** Only a docked gunbot can fire. */
 export function canShoot(entity: Pilot) { return droneOf(entity)?.phase === 'docked' }
@@ -342,6 +348,7 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput) {
   if (input.dropWeapon) {
     const dropped = dropSelected(arsenal)
     if (dropped) {
+      applyRoleProfile(entity)
       arsenal.switchUntil = now + ticks(weaponSwitchSeconds)
       if (!entity.world.prediction) entity.world.policy.dropWeapon?.(entity.id, dropped)
     }
@@ -349,7 +356,7 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput) {
     return
   }
   if (!slot) return
-  const weapon = pilotWeapons[slot.weapon]
+  const weapon = formedWeapon(entity, slot)
   if (input.fire) control.fireBufferedUntil = now + ticks(0.08)
   const firing = actionPolicy(entity).fire && control.fireBufferedUntil >= now
   const hasReserve = unlimitedReserve(slot.weapon) || slot.reserve > 0
@@ -630,7 +637,7 @@ export function aimedLaunch(away: Vec3, aim: Vec3 | undefined) {
 
 function pilotFire(entity: Pilot) {
   const weaponId = activeWeapon(entity)
-  const weapon = pilotWeapons[weaponId]
+  const weapon = currentWeapon(entity)
   const { from, direction, blocked } = weaponLane(entity, weapon.range)
   const spread = weaponSpread(entity)
   entity.look.recoil = Math.min(t.recoilLimit, entity.look.recoil + weapon.recoil * (entity.look.aim.ads ? 0.68 : 1))
@@ -643,9 +650,12 @@ function pilotFire(entity: Pilot) {
     launchBolt(entity, from, heading, weapon.flight, model)
     if (pellet < 3) emitCombat(entity, { type: 'shot', from, to: plus(from, scale(heading, 0.7)), source: entity.id, surface: false, weapon: weaponId })
   }
-  // The blast shoves the shooter back along the aim.
-  if ('kick' in weapon) impulseBody(entity.world, entity.id, {
-    vector: scale(direction, -weapon.kick), strong: false, cause: { kind: 'actor', source: entity.id } })
+  // The blast shoves the shooter back along the aim, and the rig reads the kick (docs/match-flow-plan.md §4c).
+  if (weapon.kick) {
+    impulseBody(entity.world, entity.id, {
+      vector: scale(direction, -weapon.kick), strong: false, cause: { kind: 'actor', source: entity.id } })
+    recoilThroughRig(entity, weapon.kick)
+  }
 }
 
 /**
@@ -654,7 +664,7 @@ function pilotFire(entity: Pilot) {
  */
 function launchBolt(entity: Pilot, from: Vec3, direction: Vec3, definition: FlightDefinition, model?: LauncherProjectileModel) {
   const { world } = entity
-  const latency = definition.pierce && !world.prediction ? world.policy.latency?.(entity.id) ?? 0 : 0
+  const latency = definition.pierce && !definition.bounce && !world.prediction ? world.policy.latency?.(entity.id) ?? 0 : 0
   const catchUp = Math.min(definition.range ?? Infinity, definition.speed * latency * TICK)
   const style = { kind: 'launcher' as const, ...(model && { model }) }
   if (catchUp > cut) {
@@ -675,6 +685,7 @@ function launchBolt(entity: Pilot, from: Vec3, direction: Vec3, definition: Flig
           ...(trace.headshot && { headshot: true }), point: trace.point })
         if (pierce.push && !isDead(trace.target.vitals)) impulseBody(world, trace.target.id, {
           vector: piercePush(pierce, direction), strong: false, cause: { kind: 'actor', source: entity.id } })
+        gunHit(world, entity.id, trace.target.id, pierce, direction, Boolean(trace.headshot))
       }
       if (pierce.hits <= 1) return
     }

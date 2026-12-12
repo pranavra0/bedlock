@@ -1,4 +1,5 @@
-import { rumble } from '../../packages/content/match/finals'
+import { finals } from '../../packages/content/match/finals'
+import { FinalView } from './final-view'
 import { MeteorView } from './meteor-view'
 import { startMeteorEvent } from '../../packages/shared/match/meteor-event'
 import { practiceMotor } from '../../packages/shared/combat/components'
@@ -163,6 +164,7 @@ async function start() {
   const audio = new GameAudio()
   const camera = new FollowCamera()
   const speedLines = new SpeedLines(canvas)
+  const finalView = new FinalView(scene, map)
   if (arenaScene.farPlane) {
     camera.view.far = arenaScene.farPlane
     camera.view.updateProjectionMatrix()
@@ -689,7 +691,7 @@ async function start() {
     menu.session(finished ? 'results' : !solo && (waiting || counting) ? 'lobby' : 'pause')
     text(restart, finished ? 'Replay' : 'Restart')
     text(element('lobby-status'), counting ? `Round begins in ${Math.ceil(state.remaining)}`
-      : finished ? result?.winner ? `${label(result.winner) ?? result.winner} ${result.winner === arena.id ? 'win' : 'wins'} · ${rumble.name}` : 'Round complete'
+      : finished ? result?.winner ? `${label(result.winner) ?? result.winner} ${result.winner === arena.id ? 'win' : 'wins'} · ${finals[result.final ?? 'rumble'].name}` : 'Round complete'
         : '')
     text(playLabel, solo || entered ? 'Resume' : 'Enter match')
     text(ready, finished ? hasVoted ? 'Cancel rematch vote' : 'Vote rematch' : hasVoted ? 'Cancel ready' : 'Ready')
@@ -1218,6 +1220,7 @@ async function start() {
       strikes: ranged ? strikeStates(rangeWorld) : connection?.ffa?.strikes ?? [], holes: shownHoles, holders,
       preview: aiming ? strikeTarget(arena) : undefined }, elapsed, camera.view)
     stage.meteorTint(meteors.update(connection?.ffa?.meteor, viewTick, elapsed, camera.view))
+    finalView.update(connection?.ffa?.final, connection?.ffa?.status === 'final', arena.id)
     sparkles.resize(canvas.clientHeight, camera.view.fov)
     speedLines.update(!spectating && !review && !flying && !aftermath ? camera.speedFeel : 0, elapsed)
     sparkles.update(elapsed)
