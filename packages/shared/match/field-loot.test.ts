@@ -36,12 +36,36 @@ it('stocks trails, one of each rig at a stand that suits it, abilities and crate
     expect(rigStands.some(stand => item.kind === 'rig' && stand.rigs.includes(item.rig)
       && Math.hypot(stand.position.x - item.position.x, stand.position.z - item.position.z) < 0.01)).toBe(true)
   }
-  expect(loot.filter(item => item.kind === 'ability')).toHaveLength(ffaRules.startingAbilities)
+  expect(loot.flatMap(item => item.kind === 'ability' ? [item.ability] : []).sort())
+    .toEqual(['boombox', 'dodgeball', 'meteor', 'twister', 'wheel'])
+  expect(loot).toContainEqual(expect.objectContaining({ kind: 'ability', ability: 'wheel', charges: 2 }))
   const patches = loot.filter(item => item.kind === 'patch')
-  expect(patches.length).toBeGreaterThan(180)
+  expect(patches.length).toBeLessThan(145)
   expect(patches.some(item => item.kind === 'patch' && item.down)).toBe(false)
   const { crates } = ffaRules.fieldLoot
   expect(supplyStates(match).filter(supply => supply.crate)).toHaveLength(Math.round(crates.base + crates.perPilot * 2))
+})
+
+it('heals an injured pilot at a pack and restocks that same site after a detour', () => {
+  const match = paradisoRound()
+  const pilot = getOperator(match, 'pilot-a')!
+  const healing = match.map.loot!.healing!
+  const packs = pickups(match).filter(item => item.kind === 'health')
+  expect(packs).toHaveLength(healing.sites.length)
+  const pack = packs[0]
+  pilot.vitals.value = 100
+  resetMovement(pilot.movement, pack.position)
+  stepMatch(match)
+  expect(pilot.vitals.value).toBe(100 + healing.amount)
+  expect(pilot.vitals.max).toBe(185)
+
+  resetMovement(pilot.movement, match.map.seats[pilot.seat].spawn)
+  for (let index = 0; index < 6; index++) stepMatch(match)
+  match.tick = ticks(healing.restock) - 1
+  stepMatch(match)
+  expect(pickups(match).filter(item => item.kind === 'health')).toHaveLength(packs.length - 1)
+  for (let index = 0; index < 12; index++) stepMatch(match)
+  expect(pickups(match)).toContainEqual(expect.objectContaining({ kind: 'health', position: pack.position }))
 })
 
 it('keeps supply planes coming on a stocked map after abandoned pods fill the capsule limit', () => {

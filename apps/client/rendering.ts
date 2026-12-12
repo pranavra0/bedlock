@@ -1,3 +1,5 @@
+import { emotePoses, fidgets, hitPose, hitSide, ringOutFlight, ringOutPath, type ActingPose } from './character/acting'
+import type { Emote } from '../../packages/shared/match/emote'
 import { PilotInk } from './character/pilot-ink'
 import { PilotBody } from './character/pilot-body'
 import { FootPlant } from './character/foot-plant'
@@ -144,6 +146,8 @@ interface Pose {
   guarding?: boolean
   exposed?: boolean
   knockedDown?: boolean
+  staggered?: boolean
+  recovering?: boolean
   /** The far end of a Tether line while one is out. */
   tether?: Vec3
 }
@@ -342,11 +346,21 @@ export class Runner {
   private readonly multiples: BladeMultiples
   private steppedMotion?: Motion
   private swingKey = -1
+  private mantleKey = -1
   private smearPending = false
   private freshPose = false
   private smearLimbs?: RegExp
   private bladeWasDrawn = false
   private swingMotion: 'slash' | 'slashAlt' | 'heavy' = 'slash'
+  private idleFor = 0
+  private nextFidget = 2 + Math.random() * 2
+  private acting?: { pose: ActingPose; age: number }
+  private actingKey?: PoseKey
+  private reaction?: { pose: ActingPose; age: number }
+  private exit?: { origin: Vector3; travel: Vector3; age: number; twinkle: (point: Vec3) => void }
+  private readonly exitPivot = new Vector3()
+  private droneSpin = 0
+  private shotAt = -Infinity
   private recoil = 0
   private recoilPitch = 0
   private commitFlash = 0
@@ -532,20 +546,66 @@ export class Runner {
     this.tool.add(weaponModel(id))
   }
 
-  fire() {
-    if (this.ragdoll) return
-    // The gunbot kicks by weapon weight: the launcher and sniper shove it back, the shotgun bucks, the SMG ticks.
-    const kick = this.weapon === 'launcher' ? 0.34 : this.weapon === 'sniper' ? 0.3 : this.weapon === 'shotgun' ? 0.24
-      : this.weapon === 'smg' ? 0.08 : 0.13
+  fire(weapon: PilotWeapon, tick: number) {
+    if (this.ragdoll || this.exit || tick === this.shotAt) return false
+    this.shotAt = tick
+    this.stopActing()
+    const kick = { pistol: 0.21, smg: 0.13, shotgun: 0.56, sniper: 0.41, launcher: 0.51 }[weapon]
     this.recoil = kick
-    this.recoilPitch = kick * (this.weapon === 'launcher' || this.weapon === 'shotgun' ? 1.6 : 1)
+    this.recoilPitch = kick * (weapon === 'launcher' || weapon === 'shotgun' ? 1.15 : 0.65)
+    this.droneBounceVelocity += kick * 3.8
     this.muzzleFlashFor = muzzleFlashSeconds
     this.muzzleFlash.rotation.z = Math.random() * Math.PI
-    this.impactRecoil = this.weapon === 'launcher' || this.weapon === 'sniper' ? 0.12 : 0.046
+    this.impactRecoil = kick * 0.28
+    return true
+  }
+
+  private startActing(pose: ActingPose) {
+    this.acting = { pose, age: 0 }
+    this.stepper.snap()
+    if (pose.face) this.outfit.express(pose.face, poseListDuration(pose))
+  }
+
+  stopActing() {
+    this.idleFor = 0
+    if (!this.acting) return
+    if (this.acting.pose.face) this.outfit.resetFace()
+    this.acting = undefined
+    this.stepper.snap()
+  }
+
+  emote(id: Emote) { this.startActing(emotePoses[id]) }
+
+  pickup() { this.droneSpin = 0.48 }
+
+  ringOut(point: Vec3, velocity: Vec3, stage: Vec3, twinkle: (point: Vec3) => void) {
+    this.ragdoll?.dispose()
+    this.ragdoll = undefined
+    this.stopActing()
+    const origin = new Vector3().copy(point)
+    this.body.position.copy(origin)
+    const travel = ringOutPath(point, velocity, stage)
+    this.exit = { origin, travel, age: 0, twinkle }
+    this.outfit.knockout()
+    this.drone.visible = this.shadow.visible = this.blade.visible = this.sheath.visible = false
+    this.nozzles.forEach(nozzle => { nozzle.visible = false })
+    this.rig.idle()
+    this.trail.idle()
+    this.multiples.idle()
+    this.smear.clear()
+    this.boostTrail?.clear()
+  }
+
+  private rotateAroundChest(pitch: number, roll: number, height: number) {
+    this.lean.rotation.set(pitch, 0, roll, 'YXZ')
+    const center = height * 0.53
+    this.lean.position.copy(this.exitPivot.set(0, center, 0).applyEuler(this.lean.rotation)).negate()
+    this.lean.position.y += center
   }
 
   melee(heavy: boolean, alternate = this.side) {
     if (this.ragdoll) return
+    this.stopActing()
     this.gesture = this.swingMotion = heavy ? 'heavy' : alternate ? 'slashAlt' : 'slash'
     if (!heavy) this.side = !this.side
     this.gestureFor = swordPoses[this.gesture].duration
@@ -557,6 +617,7 @@ export class Runner {
 
   parried() {
     if (this.ragdoll) return
+    this.stopActing()
     this.trailFor = 0
     this.gesture = 'impact'
     this.gestureFor = 0.23
@@ -565,6 +626,7 @@ export class Runner {
   }
 
   dash(direction: Vec3) {
+    this.stopActing()
     this.dashDirection.copy(direction)
     this.dashFor = 0.12
     this.dashStrength = 1.15
@@ -575,8 +637,14 @@ export class Runner {
     if (!this.ragdoll) this.contactHold.request(duration, pose)
   }
 
-  hurt(duration = 0.035, strength = 1, accent?: number, critical = false) {
-    if (this.ragdoll) return
+  hurt(duration = 0.035, strength = 1, accent?: number, critical = false,
+    hit?: { direction: Vec3; yaw?: number; fallback?: boolean }) {
+    if (this.ragdoll || this.exit) return
+    this.stopActing()
+    if (hit && (!hit.fallback || !this.reaction)) {
+      this.reaction = { pose: hitPose(hitSide(hit.direction, hit.yaw ?? this.body.rotation.y)), age: 0 }
+      this.stepper.snap()
+    }
     const frames = duration >= 0.14 ? 4 : duration >= 0.1 ? 3 : critical || duration >= 0.06 ? 2 : 1
     if (accent !== undefined || !this.damageFlashFor) this.damageAccent = accent ?? 0xdd9651
     this.damageFlashFor = Math.max(this.damageFlashFor, frames / 60 + 0.1)
@@ -593,6 +661,9 @@ export class Runner {
     this.ink.reset()
     this.ragdoll?.dispose()
     this.ragdoll = undefined
+    this.exit = this.reaction = this.acting = this.actingKey = undefined
+    this.idleFor = this.droneSpin = this.recoilPitch = 0
+    this.shotAt = -Infinity
     this.footPlant.restore()
     this.wallReach.reset()
     this.outfit.unpose()
@@ -606,7 +677,7 @@ export class Runner {
     this.smear.clear()
     this.multiples.idle()
     this.smearPending = false
-    this.swingKey = -1
+    this.swingKey = this.mantleKey = -1
     this.motion = this.gesture = this.steppedMotion = undefined
     this.grounded = undefined
     this.motionSampled = false
@@ -629,7 +700,7 @@ export class Runner {
     this.droneBounce = this.droneBounceVelocity = 0
     this.compression = this.verticalSpeed = this.impactRecoil = 0
     this.dashFor = 0
-    this.lean.position.y = 0
+    this.lean.position.set(0, 0, 0)
     this.lean.rotation.set(0, 0, 0, 'YXZ')
     this.lean.scale.setScalar(1)
     this.bladeCharge.root.visible = false
@@ -637,8 +708,13 @@ export class Runner {
     this.boostTrail?.clear()
   }
 
-  get ragdollPosition() { return this.ragdoll?.position }
+  get ragdollPosition() { return this.exit ? this.body.position : this.ragdoll?.position }
 
+  /** The world-space breech stays near the gunbot when the ADS gun moves to the camera. */
+  casingOrigin(target: Vector3) {
+    if (!this.dronePlaced || !this.drone.visible) return undefined
+    return target.copy(forward).applyQuaternion(this.hipRotation).multiplyScalar(-0.28).add(this.hipPosition)
+  }
 
   /** The muzzle, and the scale it is drawn at (below 1 when shown as the ADS viewmodel). */
   shotOrigin(target: Vector3) {
@@ -660,7 +736,7 @@ export class Runner {
     this.sightPosition.copy(viewmodel.rear)
     this.sightPosition.z -= weaponLength(this.weapon) * viewmodel.scale
     this.sightPosition.applyMatrix4(camera.matrixWorld)
-    this.drone.position.lerpVectors(this.hipPosition, this.sightPosition, t)
+    this.drone.position.lerp(this.sightPosition, t)
     this.drone.quaternion.slerpQuaternions(this.hipRotation, camera.quaternion, t)
     this.drone.scale.setScalar(scale)
     // The robot itself steps aside; only its gun is raised to the eye. The
@@ -692,8 +768,26 @@ export class Runner {
 
   private animate(position: Vec3, pose: Pose, yaw: number, direction: Vec3, elapsed: number, alive: boolean,
     away: DroneAway | undefined, windup?: { age: number; heavy: boolean; duration?: number; fuelCharge?: number; airCharge?: number }, ground?: Vec3, aiming = false,
-    groundAt?: (position: Vec3) => Vec3 | undefined) {
+    groundAt?: (position: Vec3) => Vec3 | undefined, interrupt = false) {
     this.body.invalidatePose()
+    if (this.exit) {
+      const exit = this.exit
+      if (exit.age >= ringOutFlight) {
+        this.body.visible = false
+        return
+      }
+      exit.age += elapsed
+      const t = Math.min(1, exit.age / ringOutFlight)
+      this.body.position.copy(exit.origin).addScaledVector(exit.travel, t * (0.62 + 0.38 * t))
+      this.rotateAroundChest(t * Math.PI * 4, t * Math.PI * 2, pose.height)
+      this.lean.scale.setScalar(1 - 0.7 * t)
+      this.body.updatePose()
+      if (t === 1) {
+        this.body.visible = false
+        exit.twinkle(this.body.position.clone())
+      }
+      return
+    }
     // Sample before advancing so even a slow frame shows the white silhouette.
     if (this.damageFlashStrength) {
       const white = this.damageFlashFor > 0.100001
@@ -744,6 +838,18 @@ export class Runner {
     this.dashFor = Math.max(0, this.dashFor - elapsed)
     const thrust = dashing ? this.dashDirection : boost
     const speed = Math.hypot(velocity.x, velocity.z)
+    const standingStill = alive && grounded && !crouching && !sliding && !aiming && !windup && !plunging
+      && !boosting && !dashing && !guardStance && !exposedStance && !downed && !pose.staggered && !pose.recovering
+      && !away && !interrupt && speed < 0.5 && !this.gestureFor && !this.reaction
+    if (!standingStill) this.stopActing()
+    else if (!this.acting) {
+      this.idleFor += poseElapsed
+      if (this.idleFor >= this.nextFidget) {
+        this.startActing(fidgets[Math.floor(Math.random() * fidgets.length)])
+        this.nextFidget = 2 + Math.random() * 2
+        this.idleFor = 0
+      }
+    }
     // Read changing velocity rather than camera direction: lean into turns and brace against braking.
     if (this.motionSampled && elapsed > 0) {
       const response = 1 - Math.exp(-12 * elapsed)
@@ -797,7 +903,8 @@ export class Runner {
       // A wall jump replays the jump start once. Clients without physics read the cue from the snapshot.
       const pushingOff = Boolean(wallKick) && !this.kicked
       this.kicked = Boolean(wallKick)
-      const motion: Motion = contactMotion ?? (plunging ? 'plunge' : mantleKey ? mantleKey.clip
+      const acting = this.reaction ?? this.acting
+      const motion: Motion = acting?.pose.clip ?? contactMotion ?? (plunging ? 'plunge' : mantleKey ? mantleKey.clip
         : this.gestureFor && this.gesture ? this.gesture
           : preparing ? heavyCharge ? 'heavy' : this.side ? 'slashAlt' : 'slash'
             : downed ? 'crouch' : exposedStance ? 'impact'
@@ -820,7 +927,7 @@ export class Runner {
       if (plunging && this.motion !== 'plunge') this.trailFor = 0.22
       const targetRate = MathUtils.clamp(speed / (4.9), 0.42, 1.65) * (reverse ? -1 : 1)
       this.strideRate = MathUtils.damp(this.strideRate, targetRate, 15, poseElapsed)
-      this.play(motion, Boolean(contactMotion) || pushingOff && motion === 'jump' && this.motion === 'jump')
+      this.play(motion, Boolean(contactMotion) || Boolean(acting) !== Boolean(this.actingKey) || pushingOff && motion === 'jump' && this.motion === 'jump')
       this.grounded = grounded
       this.yawOffset = MathUtils.damp(this.yawOffset, motion === 'run' ? travelTurn : 0, 12, poseElapsed)
       this.hipYaw = MathUtils.damp(this.hipYaw, motion === 'run' ? -travelTurn * 0.55 : 0, 12, poseElapsed)
@@ -831,6 +938,7 @@ export class Runner {
         -this.wallLocal.z * 0.035, wallLean)
       const leanLimit = boosting ? 0.42 : sliding ? 0.32 : 0.20
       const strafeLean = MathUtils.clamp(-this.localVelocity.x * 0.008 - forceSide * 0.009, -leanLimit, leanLimit)
+      this.lean.position.set(0, 0, 0)
       this.lean.rotation.x = MathUtils.damp(this.lean.rotation.x, alive
         ? plunging ? -0.31 : mantleKey ? mantleLean[mantleKey.clip] : !grounded ? airLean
           : MathUtils.clamp(this.localVelocity.z * 0.014, -0.13, 0.13) : 0, 9, poseElapsed)
@@ -847,6 +955,14 @@ export class Runner {
         action.time = action.getClip().duration * impactFeedback.reactionPose
         action.paused = !contactMotion
       }
+      const actingKey = acting && poseAt(acting.pose, acting.age).key
+      if (actingKey) {
+        const action = this.actions.get(motion)!
+        action.paused = true
+        action.time = actingKey.at
+      }
+      if (actingKey !== this.actingKey) this.stepper.snap()
+      this.actingKey = actingKey
       let swingKey: PoseKey | undefined
       if (sword) {
         const action = this.actions.get(motion)!
@@ -879,7 +995,7 @@ export class Runner {
       // so ground contact flickering on rough terrain can't push the skeleton back to the display rate.
       if (contactMotion || motion !== this.steppedMotion && (sword || motion === 'plunge' || motion === 'impact')) this.stepper.snap()
       else if (motion !== this.steppedMotion) this.stepper.nudge()
-      const cadence = swingKey || mantleKey ? Infinity
+      const cadence = swingKey || mantleKey || actingKey ? Infinity
         : motion === 'idle' || motion === 'crouch' ? poseCadence.idle : poseCadence.move
       const step = this.stepper.advance(poseElapsed, cadence)
       if (step !== undefined) {
@@ -918,7 +1034,7 @@ export class Runner {
         if (braceInAir) this.wallReach.apply(step, Boolean(braceWall), this.body.position,
           this.wallWorld, this.wallDistance, 1, this.facing)
         else this.wallReach.reset()
-        this.boneLayer.apply(swingKey?.bones ?? mantleKey?.bones)
+        this.boneLayer.apply(actingKey?.bones ?? swingKey?.bones ?? mantleKey?.bones)
         this.blade.visible = Boolean(sword) || motion === 'plunge'
       }
       if (heavyCharge) {
@@ -927,6 +1043,14 @@ export class Runner {
       else this.bladeCharge.root.visible = false
       this.sheath.visible = !this.blade.visible
       this.sheath.position.y = Math.sin(this.time * 2.4) * 0.012
+    }
+    if (this.acting) {
+      this.acting.age += poseElapsed
+      if (this.acting.age >= poseListDuration(this.acting.pose)) this.stopActing()
+    }
+    if (this.reaction) {
+      this.reaction.age += poseElapsed
+      if (this.reaction.age >= poseListDuration(this.reaction.pose)) this.reaction = undefined
     }
     if (!alive && !contact.held) {
       this.startRagdoll(velocity)
@@ -992,6 +1116,8 @@ export class Runner {
       this.drone.quaternion.slerp(this.targetRotation, 1 - Math.exp(-elapsed * 14))
       const sway = away.phase === 'rebooting' ? 0.07 : 0.03
       this.droneModel.position.y = 0.16 + Math.sin(this.time * (away.phase === 'rebooting' ? 11 : 4.1)) * sway
+      this.droneModel.rotation.y = Math.PI
+      this.droneSpin = 0
       this.droneModel.rotation.z = away.phase === 'rebooting' ? Math.sin(this.time * 7) * 0.5 : 0
       this.recoil = MathUtils.damp(this.recoil, 0, 20, elapsed)
       this.hipPosition.copy(this.drone.position)
@@ -1038,14 +1164,20 @@ export class Runner {
       this.hipPosition.z = MathUtils.damp(this.hipPosition.z, this.barrel.z, 8.5, elapsed)
     }
     this.hipRotation.slerp(this.targetRotation, this.recoil > 0.05 ? 1 : 1 - Math.exp(-elapsed * 34))
-    this.drone.position.copy(this.hipPosition)
+    this.drone.position.copy(this.hipPosition).addScaledVector(this.aim, -this.recoil * 0.76)
     this.drone.quaternion.copy(this.hipRotation)
     this.droneModel.position.y = 0.16 + Math.sin(this.time * 4.1) * 0.028
     this.droneModel.position.z = 0.2 + this.recoil * 0.25
     this.recoil = MathUtils.damp(this.recoil, 0, this.weapon === 'launcher' || this.weapon === 'sniper' ? 12 : 20, elapsed)
     this.recoilPitch = MathUtils.damp(this.recoilPitch, 0, 14, elapsed)
     this.gun.position.z = this.recoil
+    const shotAge = this.muzzleFlashFor / muzzleFlashSeconds
+    const muzzleStretch = MathUtils.smoothstep(shotAge, 0.4, 1) * 0.44
+    const squash = Math.min(0.33, this.recoil * 0.56) * (1 - shotAge * 0.78)
+    this.tool.scale.set(1 + squash * 0.4, 1 + squash * 0.4, 1 + muzzleStretch - squash)
     this.droneModel.rotation.x = this.recoilPitch
+    this.droneModel.rotation.y = Math.PI + Math.PI * 2 * MathUtils.smoothstep(1 - this.droneSpin / 0.48, 0, 1)
+    this.droneSpin = Math.max(0, this.droneSpin - elapsed)
   }
 
   private play(motion: Motion, snap: boolean) {

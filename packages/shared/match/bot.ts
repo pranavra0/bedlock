@@ -13,6 +13,7 @@ import { canGetUp, exposed, hanging, knockedDown, spiked, techOpensAt } from '..
 import type { ArenaInput } from '../combat/combat-input'
 import type { Pilot } from '../combat/combatant'
 import { arenaMap } from '../combat/world'
+import { pickupCharges } from '../../content/maps/arena'
 import type { NavigationNode } from '../../content/maps/navigation'
 import { pilotWeapons, swordTuning, swordVolume } from '../../content/weapons/pilot'
 import { pilotAbilities } from '../../content/abilities/pilot'
@@ -21,6 +22,7 @@ import type { Armor } from '../combat/armor'
 import { droneOf, pilotingDrone } from '../combat/drone'
 import { rigTuning } from '../combat/rig'
 import type { BotDifficulty, BotMeleeStyle, BotReport, Loot, SupplyState } from './ffa'
+import type { FieldLoot } from './world'
 import { dot, flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { TICK } from '../movement/tuning'
 import { seededRandom } from './random'
@@ -28,7 +30,7 @@ import { clearWalk, findRoute, holedRoutes, type RouteStep } from './navigation'
 import { barrage } from '../combat/orbital'
 import { orbitalBarrage } from '../../content/match/prism'
 
-import { botNavigation, botProfiles as profiles } from '../../content/match/bots'
+import { botFieldLoot, botNavigation, botProfiles as profiles } from '../../content/match/bots'
 
 /** Fighting tendencies. `ideal` is the preferred range, `melee` scales how often the bot reaches for the blade. */
 const styles = {
@@ -104,6 +106,7 @@ export function createBot(seat: number, seed: number, difficulty: BotDifficulty,
 export interface BotSense {
   venue?: FinalVenue
   armor?: Armor
+  fieldLoot?: boolean
   /** The Prism in the air, which every bot wants to break (or, in the Gunbot Gallery, the nearest target). */
   prism?: { position: Vec3; velocity: Vec3 }
   /** A course final's point to reach: it replaces every other goal. */
@@ -119,7 +122,7 @@ export interface BotSense {
   stage?: SumoVenue
 }
 
-export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pilot & { seat: number })[], pickups: readonly Loot[], supplies: readonly SupplyState[], sense: BotSense = {}): ArenaInput {
+export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pilot & { seat: number })[], pickups: readonly FieldLoot[], supplies: readonly SupplyState[], sense: BotSense = {}): ArenaInput {
   const m = arena.movement
   const at = m.position
   const origin = torso(at, m.height)
@@ -242,10 +245,17 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   // Off Sumo's platform: burn back toward the middle, climbing while below the deck.
   const climbBack = Boolean(stage && offStage && at.y < stage.center.y + 3)
   if (stage && offStage) boosting = m.rocket.fuel > 2
-  const deploy = chooseDeploy(bot, arena, tick, reactionReady && attackWindow && enemy || undefined)
+  const drone = droneOf(arena)
+  const rolling = sense.fieldLoot && drone?.phase === 'deployed' && drone.ability && pilotAbilities[drone.ability].kind === 'roll'
+  const rollingToGoal = rolling && !canFight
+  const bail = rollingToGoal && bot.goal && range(at, bot.goal) < botFieldLoot.rollBailDistance
+  const rollRoute = sense.fieldLoot && !canFight && !pathBoost && bot.goal && range(at, bot.goal) > botFieldLoot.rollRouteDistance
+    ? wish : undefined
+  const healing = sense.fieldLoot && bot.intent === 'Collect health'
+  const deploy = chooseDeploy(bot, arena, tick, !healing && reactionReady && attackWindow && enemy || undefined, rollRoute)
   const prismAim = shootPrism && prism ? plus(prism.position, scale(prism.velocity,
     prismRange / currentWeapon(arena).flight.speed * bot.skill.lead)) : undefined
-  const aimAt = deploy?.point ?? strikeAim ?? (shootSupply ? capsuleCenter : prismAim && (!enemy || distance > 14) ? prismAim
+  const aimAt = rollingToGoal ? undefined : deploy?.point ?? strikeAim ?? (shootSupply ? capsuleCenter : prismAim && (!enemy || distance > 14) ? prismAim
     : enemy ? leadAim(bot, arena, enemy) : canFight ? torso(target.point, target.height) : prismAim)
   const camera = aimAt ? aimPose(arena.look.aimRig, m, at, arena.look.aim, arena.look.recoil).origin : origin
   // Flying a Wild Goose, the bot steers it from where the gunbot is.
@@ -307,7 +317,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     movement: { wish, facing: facingOf(yaw), boost: boosting, boostPressed, jump: false, jumpHeld: rebound, crouch: false },
     aim: { yaw, pitch, ads: Boolean(shootSupply || canFight && distance > 14 && bot.style !== 'duelist'), shoulder: 1 },
     combat: { fire: fire && !parry, melee: heavy, meleePressed: melee, parryPressed: parry, dashPressed: evade || Boolean(reflex?.dash) || skate,
-      deployPressed: Boolean(deploy), forwardHeld: Boolean(guided && flightTarget && length(flightTarget) > 14 && dot(look, guided.facing) > .94),
+      deployPressed: Boolean(deploy || bail), forwardHeld: Boolean(guided && flightTarget && length(flightTarget) > 14 && dot(look, guided.facing) > .94),
       strikePressed, ...(selectSlot !== undefined && { selectSlot }) },
   }
 }
@@ -413,14 +423,22 @@ function safeLanding(arena: Pilot, wish: Vec3) {
 }
 
 /** Sends the gunbot out when the equipped ability suits the moment. The point is where to aim on the deploy tick. */
-function chooseDeploy(bot: BotBrain, arena: Pilot, tick: number, enemy?: Pilot): { point?: Vec3 } | undefined {
+function chooseDeploy(bot: BotBrain, arena: Pilot, tick: number, enemy?: Pilot, rollRoute?: Vec3): { point?: Vec3 } | undefined {
   const drone = droneOf(arena)
   const ability = arena.abilities.equipped
   const m = arena.movement
   if (!drone || !ability || drone.phase !== 'docked' || m.rocket.plunge > 0 || tick - bot.deployedAt < 180) return
   const kind = pilotAbilities[ability].kind
   const center = torso(m.position, m.height)
-  if (!enemy) return
+  if (!enemy) {
+    // Spend the extra charge to reach the next goal while keeping one for the fight there.
+    if (kind === 'roll' && arena.abilities.charges > 1 && m.grounded && rollRoute && length(rollRoute)) {
+      const ahead = plus(m.position, scale(rollRoute, botFieldLoot.rollClearDistance))
+      const floor = groundPosition(arena.world.terrain, plus(ahead, vec(0, 2)), 4)
+      if (floor && clearWalk(arena, m.position, floor)) return deployed(torso(floor, m.height))
+    }
+    return
+  }
   const target = torso(enemy.movement.position, enemy.movement.height)
   const distance = range(center, target)
   const level = Math.abs(target.y - center.y)
@@ -438,7 +456,7 @@ function chooseDeploy(bot: BotBrain, arena: Pilot, tick: number, enemy?: Pilot):
   return undefined
 }
 
-function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pilot & { seat: number })[], pickups: readonly Loot[], supplies: readonly SupplyState[], sense: BotSense) {
+function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pilot & { seat: number })[], pickups: readonly FieldLoot[], supplies: readonly SupplyState[], sense: BotSense) {
   const patchRoom = patchIds.some(patch => arena.patches[patch] < patchCap(arena.rig.id, patch))
   const { position: at, height, grounded } = arena.movement
   const from = torso(at, height)
@@ -480,9 +498,12 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
   }
   for (const loot of pickups) {
     const dist = range(at, loot.position)
-    if (dist > 27 || !hasClearPath(arena.world.terrain, from, loot.position)) continue
+    const equipment = sense.fieldLoot && (loot.kind === 'ability' || loot.kind === 'health')
+    if (dist > (equipment ? botFieldLoot.equipmentSight : 27) || sense.fieldLoot && loot.heldFrom === arena.id
+      || !hasClearPath(arena.world.terrain, from, loot.position)) continue
     const value = lootValue(arena, loot, sense)
-    if (value) goals.push({ point: loot.position, score: value - dist * 1.1, intent: 'Collect ' + loot.kind, id: loot.id })
+    const spill = sense.fieldLoot && loot.kind === 'patch' && loot.heldFrom ? botFieldLoot.spillBonus : 0
+    if (value) goals.push({ point: loot.position, score: value + spill - dist * 1.1, intent: 'Collect ' + loot.kind, id: loot.id })
   }
   for (const supply of supplies) {
     const point = minus(supply.position, vec(0, supply.height))
@@ -558,16 +579,27 @@ function preyValue(stage: SumoVenue, rival: Pilot | undefined) {
   return Math.min(1.5, edge) * 14 + Math.min(150, percent) * 0.12
 }
 
-function lootValue(arena: Pilot, loot: Loot, { armor }: BotSense) {
+function lootValue(arena: Pilot, loot: Loot, { armor, fieldLoot }: BotSense) {
   switch (loot.kind) {
     case 'weapon': return arena.weaponControl.arsenal.slots.some(slot => slot.weapon === loot.weapon) ? 45
       : arena.weaponControl.arsenal.slots.length < 2 ? 55 : 14
-    case 'ability': return arena.abilities.equipped ? 10 : 50
+    case 'ability': {
+      const { equipped, charges } = arena.abilities
+      if (!fieldLoot) return equipped ? 10 : 50
+      if (!equipped) return botFieldLoot.unarmedAbility
+      if (equipped === loot.ability && charges >= pickupCharges(arenaMap(arena.world), equipped)) return 0
+      return charges <= 1 ? botFieldLoot.refillAbility : 10
+    }
     // Any rig beats none; a bot doesn't trade one it already flies.
     case 'rig': return arena.rig.id ? 0 : 48
     case 'patch': return !loot.down && arena.patches[loot.patch] < patchCap(arena.rig.id, loot.patch) ? 57 : 0
     case 'allPatch': return patchIds.some(patch => arena.patches[patch] < patchCap(arena.rig.id, patch)) ? 90 : 0
-    case 'health': return arena.vitals.value < arena.vitals.max ? 30 + 40 * (1 - arena.vitals.value / arena.vitals.max) : 0
+    case 'health': {
+      const missing = arena.vitals.max - arena.vitals.value
+      if (!fieldLoot) return missing > 0 ? 30 + 40 * (1 - arena.vitals.value / arena.vitals.max) : 0
+      return missing >= loot.amount * botFieldLoot.healMissingShare
+        ? botFieldLoot.healBase + botFieldLoot.healUrgency * missing / arena.vitals.max : 0
+    }
     case 'armor': return armor && armor.value < armor.max ? 34 : 0
     case 'ammo': return arena.weaponControl.arsenal.slots.some(slot => !unlimitedReserve(slot.weapon)
       && slot.reserve < pilotWeapons[slot.weapon].magazine) ? 30 : 0

@@ -1,3 +1,4 @@
+import type { Emote } from '../../packages/shared/match/emote'
 import type { ContactPose } from './impact-feedback'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import { CircleGeometry, Group, MathUtils, Mesh, MeshBasicMaterial, PlaneGeometry, type Quaternion, type Scene, type Vector3 } from 'three'
@@ -14,7 +15,7 @@ const rail = new PlaneGeometry(0.48, 0.046)
 const backing = new MeshBasicMaterial({ color: 0x303638, polygonOffset: true, polygonOffsetFactor: 1 })
 
 class OpponentView {
-  private readonly pilot: PilotView
+  readonly pilot: PilotView
   private readonly marker = new Group()
   private readonly health: Mesh<PlaneGeometry, MeshBasicMaterial>
   constructor(private readonly id: string, scene: Scene, color: number, ragdollWorld: RagdollWorld, appearance?: Appearance) {
@@ -30,11 +31,12 @@ class OpponentView {
     scene.add(this.marker)
   }
 
-  event(event: CombatEvent, accent?: number) {
-    this.pilot.attack(event)
+  event(event: CombatEvent, tick: number, accent?: number, yaw?: number) {
+    const fired = this.pilot.attack(event, tick)
     if (event.type === 'impact' && !event.deflection) this.pilot.hurt(0.06, 0.8)
     if (event.type === 'hit' && event.target === this.id) this.pilot.hurt(event.killed ? 0.14 : event.melee ? event.heavy ? 0.1 : 0.06 : 0.035,
-      MathUtils.clamp((event.strength ?? event.amount) / (event.heavy ? 100 : 75), 0.65, 1), event.point, accent, event.headshot)
+      MathUtils.clamp((event.strength ?? event.amount) / (event.heavy ? 100 : 75), 0.65, 1), event.point, accent, event.headshot, event.direction && { direction: event.direction, yaw })
+    return fired
   }
 
   parried() { this.pilot.parried() }
@@ -67,9 +69,13 @@ export class OpponentViews {
   constructor(private readonly scene: Scene, private readonly ragdollWorld: RagdollWorld,
     private readonly appearanceOf?: (id: string) => Appearance) {}
 
-  event(id: string, event: CombatEvent, accent?: number) {
-    this.players.get(id)?.event(event, accent)
+  pilot(id: string) { return this.players.get(id)?.pilot }
+
+  event(id: string, event: CombatEvent, tick: number, accent?: number, yaw?: number) {
+    return this.players.get(id)?.event(event, tick, accent, yaw)
   }
+
+  emote(id: string, emote: Emote) { this.pilot(id)?.emote(emote) }
 
   parried(id: string) { this.players.get(id)?.parried() }
   holdContact(id: string, duration: number, pose: ContactPose) {

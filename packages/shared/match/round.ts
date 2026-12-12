@@ -56,6 +56,7 @@ export function prepareRoundTick(match: Match, tick: number) {
     if (!bot || isDead(arena.vitals)) continue
     queueInput(match, id, encodeInput(lastSequence + 1, 0, botCommand(bot, arena, tick, rivals, fieldLoot, supplies,
       { armor: arena.armor, prism: final === 'gallery' ? nearestTarget(arena.movement.position, targets) : prism, venue,
+        fieldLoot: match.status === 'live' && Boolean(match.field),
         ...(stage && { stage, direct: true }),
         ...finalCourse(match, arena.id) }), true, arena.life.revision))
   }

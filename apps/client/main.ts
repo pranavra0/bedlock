@@ -62,7 +62,9 @@ import { reviewView } from './environment/lookdev'
 import { makeStage } from './environment/stage'
 import { palette } from './environment/palette'
 import { FlightView } from './flight-view'
-import { Input } from './input'
+import { Input, emoteCodes } from './input'
+import { canEmote, emoteCooldown, emotes } from '../../packages/shared/match/emote'
+import { ToyEffects } from './toy-effects'
 import { pilots, pilotName, useCallsigns } from './pilots'
 import { PilotView } from './pilot-view'
 import { RagdollWorld } from './character/ragdoll-world'
@@ -149,6 +151,7 @@ async function start() {
     const target = new Vector3()
     field.collectRig(rig, stand?.position ?? range.movement.position, undefined, () => ownView.rigMountPosition(target))
     ownView.prepareRigPickup(rig)
+    ownView.pickup()
     syncPracticeLoadout()
     hud.showNotice(pilotRigs[rig].name + ' rig · ' + pilotRigs[rig].description, performance.now())
     audio.progression({ type: 'pickup', kind: 'rig', rig, position: range.movement.position }, arena.movement.position, input.facing())
@@ -164,6 +167,15 @@ async function start() {
   const hud = new Hud(arena)
   const field = new FlightView(scene, stage.tier)
   const audio = new GameAudio()
+  const toys = new ToyEffects(scene)
+  let lastEmoteAt = -Infinity
+  let relayedEmote = false
+  let interruptEmote = false
+  function stopRelayedEmote() {
+    if (!relayedEmote) return
+    relayedEmote = false
+    if (arena.world.tick < lastEmoteAt + emoteCooldown) connection?.emote('stop')
+  }
   const camera = new FollowCamera()
   const grappleMarker = element('grapple-marker')
   const grappleProjection = new Vector3()
@@ -400,6 +412,7 @@ async function start() {
       play.blur()
       message.hidden = true
     } else {
+      stopRelayedEmote()
       window.removeEventListener('beforeunload', confirmLeave)
       if (forwardKeyLocked) keyboard?.unlock()
       forwardKeyLocked = false
@@ -411,6 +424,16 @@ async function start() {
     }
     hud.showScore(false)
   }, code => {
+    const emote = emotes[emoteCodes.indexOf(code)]
+    if (emote && !watching && !spectating && !input.interruptEmote
+      && canEmote(connection?.ffa?.status ?? (practice ? 'live' : 'lobby'), arena)
+      && arena.world.tick >= lastEmoteAt + emoteCooldown) {
+      lastEmoteAt = arena.world.tick
+      ownView.emote(emote)
+      connection?.emote(emote)
+      relayedEmote = Boolean(connection && !connection.isSolo)
+      audio.toyCue(emote, arena.movement.position, arena.movement.position, input.facing())
+    }
     if (code === 'KeyC') input.shoulder *= -1
     if (code === 'KeyH') {
       telemetry.checked = !telemetry.checked
@@ -526,6 +549,7 @@ async function start() {
 
   function handleEvent(event: CombatEvent, now: number, phase: EventPhase | undefined, owner: string, tick: number, revision: number) {
     const own = owner === arena.id
+    const actor = own ? undefined : connection?.operators.find(actor => actor.id === owner)
     const sourceIsSelf = 'source' in event && event.source === arena.id
     if (phase !== 'predicted' || event.type === 'ability') {
       const cue = combatExplosion(event)
@@ -538,6 +562,7 @@ async function start() {
     if (own && sourceIsSelf && 'source' in event) event = { ...event, source: 'player' }
     if (own && (event.type === 'death' || event.type === 'respawn')) updateCastContext()
     if (own && event.type === 'respawn') {
+      relayedEmote = false
       deathKiller = undefined
       input.yaw = arena.look.aim.yaw
       input.pitch = arena.spawn.pitch
@@ -547,12 +572,30 @@ async function start() {
       camera.clearImpact()
       camera.clearMotion()
     }
-    if (own && sourceIsSelf && (phase !== 'confirmed' || event.type === 'melee' || event.type === 'parry')) ownView.attack(event)
+    let fired = false
+    if (own && sameLife(owner, revision) && (sourceIsSelf || event.type === 'reload'
+      || event.type === 'tether')
+      && (phase !== 'confirmed' || event.type !== 'shot')) fired = ownView.attack(event, tick)
     if (own && event.type === 'dash') {
-      ownView.attack(event)
+      ownView.attack(event, tick)
       if (input.locked && !spectating) { camera.dash(event.direction) }
     }
-    if (own && event.type === 'hurt') ownView.hurt(0.035, 0.65)
+    if (own && event.type === 'hurt') {
+      const { position, height } = arena.movement
+      const direction = minus(plus(position, vec(0, height * 0.55)), event.from)
+      ownView.hurt(0.035, 0.65, undefined, undefined, false, { direction, yaw: input.yaw, fallback: true })
+    }
+    if (event.type === 'death' && sameLife(owner, revision)) {
+      const venue = map.finals?.sumo
+      const state = connection?.ffa
+      const view = own ? ownView : opponents.pilot(owner)
+      if (venue && state?.final?.id === 'sumo' && (state.status === 'final' || state.status === 'finished') && view) {
+        view.ringOut(event.point, actor?.velocity ?? arena.movement.velocity, venue.center, point => {
+          toys.twinkle(point)
+          audio.toyCue('twinkle', point, camera.view.position, input.facing())
+        })
+      }
+    }
     const feel = input.locked && !spectating
     if (own && feel && event.type === 'shot' && phase !== 'confirmed') camera.weaponKick(event.weapon)
     if (own && feel && phase !== 'confirmed' && event.type === 'melee' && event.charge) camera.blast(event.charge * 0.38)
@@ -586,9 +629,15 @@ async function start() {
     // Hits belong to the attacker in the event stream, but the victim wears the ripple.
     if (event.type === 'hit') {
       if (phase !== 'predicted' && event.target !== arena.id && sameLife(event.target, event.targetRevision)) {
-        opponents.event(event.target, event, accent)
+        const victim = connection?.operators.find(actor => actor.id === event.target)
+        opponents.event(event.target, event, tick, accent, victim?.aim.yaw)
       }
-    } else if (phase === 'remote') opponents.event(owner, event)
+      if (phase !== 'predicted' && event.target === arena.id && sameLife(arena.id, event.targetRevision)) {
+        const duration = event.killed ? 0.14 : event.melee ? event.heavy ? 0.1 : 0.06 : 0.035
+        const strength = clamp((event.strength ?? event.amount) / (event.heavy ? 100 : 75), 0.65, 1)
+        ownView.hurt(duration, strength, event.point, accent, event.headshot, event.direction && { direction: event.direction, yaw: input.yaw })
+      }
+    } else if (phase === 'remote') fired = opponents.event(owner, event, tick) ?? false
     const contact = phase === 'predicted' ? undefined : contactFor(event)
     if (contact) {
       const hold = (id: string, pose: ContactPose) => {
@@ -600,12 +649,6 @@ async function start() {
       }
       if (!connection || sameLife(owner, revision)) hold(owner, contact.pose)
       const localVictim = contact.target === arena.id && sameLife(arena.id, contact.targetRevision)
-      if (localVictim && event.type === 'hit') {
-        const duration = event.killed ? 0.14 : event.melee ? event.heavy ? 0.1 : 0.06 : 0.035
-        const fullStrength = event.heavy ? 100 : 75
-        const strength = Math.max(0.65, Math.min(1, (event.strength ?? event.amount) / fullStrength))
-        ownView.hurt(duration, strength, event.point, accent, event.headshot)
-      }
       if (contact.target && sameLife(contact.target, contact.targetRevision)) {
         hold(contact.target, event.type === 'hit' && !event.melee && event.delivery === 'weapon' && !event.killed ? 'current' : 'reaction')
       }
@@ -619,7 +662,13 @@ async function start() {
       ? own && sourceIsSelf ? ownView.shotOrigin(new Vector3())
         : phase === 'remote' ? opponents.shotOrigin(event.source, new Vector3()) : undefined
       : undefined
-    effects.event(event, phase, shotOrigin)
+    if (event.type === 'shot' && fired) {
+      const view = own ? ownView : opponents.pilot(owner)
+      const direction = unit(minus(event.to, event.from))
+      const breech = view?.casingOrigin(new Vector3()) ?? plus(event.from, scale(direction, -0.4))
+      toys.eject(event.weapon, breech, direction, own ? arena.movement.velocity : actor?.velocity)
+    }
+    effects.event(event, phase, shotOrigin, tick)
     if (phase !== 'predicted') {
       const involved = own && sourceIsSelf || 'target' in event && event.target === arena.id
         || event.type === 'parry' && event.attacker === arena.id
@@ -662,6 +711,9 @@ async function start() {
     anime.clear()
     orbital.clear()
     field.clearWake()
+    toys.clear()
+    lastEmoteAt = -Infinity
+    relayedEmote = false
     audio.stopJet()
     fractures?.clearCues()
     hud.setArena(next, Boolean(connection))
@@ -767,8 +819,11 @@ async function start() {
       explosions.clear()
       anime.clear()
       orbital.clear()
-    field.clearWake()
-    audio.stopJet()
+      field.clearWake()
+      toys.clear()
+      lastEmoteAt = -Infinity
+      relayedEmote = false
+      audio.stopJet()
       fractures?.clearCues()
       field.update([], [], [], 0, 0, camera.view.quaternion)
       field.deliveries([], 0, 0, 0)
@@ -778,6 +833,9 @@ async function start() {
     if (debug.checked && state.bots) botTable(state.bots)
     deathKiller = arena.life.killer === 'fall' ? 'Fall' : arena.life.killer === 'ring-out' ? 'Ring-out' : arena.life.killer === 'splat' ? 'Splat' : arena.life.killer === arena.id ? 'Self damage'
       : arena.life.killer ? playerLabel(arena.life.killer) ?? 'Opponent' : undefined
+    for (const { collector, revision } of snapshot.pickupCues ?? []) {
+      if (sameLife(collector, revision)) (collector === arena.id ? ownView : opponents.pilot(collector))?.pickup()
+    }
     for (const event of snapshot.progression) {
       if (event.type === 'supplyArrival' || event.type === 'supplyBreak') {
         const landed = event.type === 'supplyArrival'
@@ -841,6 +899,16 @@ async function start() {
       location.replace(url)
     },
     profiles() { rosterSignature = '' },
+    emote({ id, emote }) {
+      if (emote === 'stop') {
+        opponents.pilot(id)?.stopActing()
+        return
+      }
+      const actor = connection?.operators.find(actor => actor.id === id)
+      if (!actor) return
+      opponents.emote(id, emote)
+      audio.toyCue(emote, actor.position, camera.view.position, input.facing())
+    },
   }
 
   function restartSolo() {
@@ -914,6 +982,9 @@ async function start() {
     anime.clear()
     orbital.clear()
     field.clearWake()
+    toys.clear()
+    lastEmoteAt = -Infinity
+    relayedEmote = false
     audio.stopJet()
     for (const { event, tick, owner, revision } of rangeWorld.events.splice(0)) handleEvent(event, performance.now(), undefined, owner, tick, revision)
     keepRangePrism()
@@ -1124,6 +1195,7 @@ async function start() {
     const dead = isDead(arena.vitals)
     const engaged = input.locked || capture
     const simStart = capture || benchmark ? performance.now() : 0
+    interruptEmote = input.interruptEmote
     let edge = true
     const simulate = connection?.isSolo ? Boolean((live || final) && (engaged || dead))
       : Boolean(connection?.arena || practice && (input.locked || dead || Boolean(benchmark && capture)))
@@ -1140,6 +1212,11 @@ async function start() {
             reload: false, cycleWeapon: false, dropWeapon: false, selectSlot: undefined },
         movement: edge ? recorded.movement : { ...recorded.movement, jump: false, boostPressed: false },
       } : { movement: input.sample(), combat: input.sampleCombat(), aim: input.sampleAim() }
+      interruptEmote ||= Boolean(command.movement.wish.x || command.movement.wish.z || command.movement.jump
+        || command.movement.boost || command.movement.crouch || command.aim.ads || command.combat.fire || command.combat.melee
+        || command.combat.reload || command.combat.dashPressed || command.combat.deployPressed || command.combat.parryPressed
+        || command.combat.grappleHeld || command.combat.strikePressed || command.combat.cycleWeapon
+        || command.combat.dropWeapon || command.combat.selectSlot !== undefined)
       edge = false
       if (connection) connection.step(command, engaged && !watching)
       else {
@@ -1211,9 +1288,10 @@ async function start() {
         grappleMarker.hidden = false
       }
     }
+    if (interruptEmote || !alive || !input.locked) stopRelayedEmote()
     const viewTick = connection?.presentationTick ?? arena.world.tick
     ownView.update({ ...local, seat: connection?.operators.find(actor => actor.id === arena.id)?.seat, patches: arena.patches }, arena.world.tick, viewElapsed, groundAt, {
-      yaw: input.yaw, direction: aim, aiming: input.aiming && !flying && !aftermath, grounded: review?.grounded,
+      yaw: input.yaw, direction: aim, interrupt: interruptEmote, aiming: input.aiming && !flying && !aftermath, grounded: review?.grounded,
       sights: spectating || review || shot?.eye || flying || aftermath ? undefined : { camera: camera.view, ads: arena.look.aimRig.ads },
     })
     const ragdollPosition = ownView.ragdollPosition
@@ -1234,6 +1312,9 @@ async function start() {
     abilityView.update(arena, local, remote, elapsed, viewTick, connection?.fieldProjectiles())
     effects.update(elapsed, camera.view.quaternion, blend)
     explosions.update(elapsed, camera.view)
+    toys.update(elapsed, camera.view.quaternion,
+      (point, heading, range) => stageSurface(arena.world.terrain, point, heading, range, false) ?? undefined,
+      point => audio.toyCue('clink', point, camera.view.position, input.facing()))
     const ranged = practice && !connection
     const holes = connection?.holes ?? (ranged ? rangeWorld.holes : [])
     if (!sameHoles(shownHoles, holes)) {

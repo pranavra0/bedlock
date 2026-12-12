@@ -29,6 +29,27 @@ it('pulses for a ready parry or a rig-specific patch cap', () => {
   expect(ink.border.value).toBeGreaterThan(base)
 })
 
+it('flickers gently at full health and strongly at critical health', () => {
+  const ink = new PilotInk()
+  const sample = (health: number) => {
+    ink.reset()
+    return Array.from({ length: 30 }, () => {
+      ink.update({ ...pose, health }, 0, 1 / 60)
+      return ink.flicker.clone()
+    })
+  }
+  const healthy = sample(100)
+  expect(healthy[0]).not.toEqual(healthy[1])
+  expect(Math.min(...healthy.map(frame => frame.w))).toBeGreaterThan(.87)
+
+  const critical = sample(5)
+  expect(Math.max(...critical.map(frame => Math.hypot(frame.x, frame.y)))).toBeGreaterThan(4)
+  expect(Math.max(...critical.map(frame => frame.z))).toBeGreaterThan(3)
+  expect(Math.min(...critical.map(frame => frame.w))).toBeLessThan(.12)
+  ink.update({ ...pose, health: 0 }, 0, 1 / 60)
+  expect(ink.flicker.toArray()).toEqual([0, 0, 1, 1])
+})
+
 it('isolates shared hull materials and restores them on restyle', () => {
   const source = new MeshBasicMaterial({ name: 'Actor outline' })
   const mesh = new Mesh(undefined, source)
@@ -78,4 +99,5 @@ it('keeps the damaged silhouette without speed trails or flashes in reduced moti
   expect(ink.dashStroke.w).toBe(0)
   expect(ink.hit.w).toBe(1)
   expect(ink.damage.value).toBeGreaterThan(.75)
+  expect(ink.flicker.toArray()).toEqual([0, 0, 1, 1])
 })

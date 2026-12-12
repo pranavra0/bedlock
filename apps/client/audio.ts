@@ -792,6 +792,19 @@ export class GameAudio {
     this.play('prism-arrival', point, listener, facing, 0.36, 1, { range: 400, falloff: 0.02 })
   }
 
+  toyCue(cue: 'twinkle' | 'clink' | 'peace' | 'hairFlip' | 'beckon' | 'salute', point: Vec3, listener: Vec3, facing: Vec3) {
+    const tones: Record<typeof cue, readonly Tone[]> = {
+      twinkle: [['triangle', 880, 1047, 0.16], ['sine', 1568, 1568, 0.28, 0.06], ['sine', 2093, 1976, 0.32, 0.12]],
+      clink: [['triangle', 1540, 1320, 0.045], ['sine', 2610, 2360, 0.065]],
+      peace: [['sine', 630, 850, 0.11], ['triangle', 1040, 1270, 0.11, 0.095]],
+      hairFlip: [['triangle', 420, 780, 0.19], ['sine', 890, 630, 0.16, 0.13]],
+      beckon: [['sine', 560, 850, 0.15], ['sine', 800, 620, 0.18, 0.16]],
+      salute: [['triangle', 560, 560, 0.09], ['triangle', 750, 750, 0.18, 0.105]],
+    }
+    this.playTones(tones[cue], point, listener, facing, cue === 'clink' ? 0.13 : 0.34,
+      cue === 'twinkle' ? 180 : cue === 'clink' ? 26 : 45, 0.006)
+  }
+
   progression(event: ProgressEvent, listener: Vec3, facing: Vec3) {
     switch (event.type) {
       case 'fieldEvent': this.play('supply', event.position, listener, facing, event.warning ? 0.32 : 0.52, 0.85,

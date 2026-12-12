@@ -1,3 +1,4 @@
+import { emoteCooldown, relayEmote, type EmoteSession } from '../../packages/shared/match/emote'
 import { impulseBody } from '../../packages/shared/combat/spatial'
 import { getOperator, pickups } from '../../packages/shared/match/world'
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
@@ -76,6 +77,31 @@ function match(rules: Partial<FfaRules> = {}, ids = ['a', 'b'], onPatchSpill?: (
   stepMatch(session)
   return session
 }
+
+it('relays grounded emotes with the sender’s revision and rate limits starts and cancels', () => {
+  const session = match()
+  const pilot = session.arena('a')
+  const states = new Map<string, EmoteSession>()
+  pilot.movement.grounded = true
+  const before = snapshotPilot(pilot)
+
+  expect(relayEmote(session, states, 'missing', 'peace')).toBeUndefined()
+  expect(relayEmote(session, states, 'a', { id: 'b', emote: 'peace' })).toBeUndefined()
+  expect(relayEmote(session, states, 'a', 'peace')).toEqual({ id: 'a', revision: pilot.life.revision, emote: 'peace' })
+  expect(relayEmote(session, states, 'a', 'salute')).toBeUndefined()
+  expect(relayEmote(session, states, 'a', 'stop')).toMatchObject({ id: 'a', emote: 'stop' })
+  expect(relayEmote(session, states, 'a', 'stop')).toBeUndefined()
+  expect(snapshotPilot(pilot)).toEqual(before)
+
+  session.advance(emoteCooldown)
+  pilot.movement.grounded = false
+  expect(relayEmote(session, states, 'a', 'beckon')).toBeUndefined()
+  pilot.movement.grounded = true
+  pilot.movement.velocity = vec(2, 0, 0)
+  expect(relayEmote(session, states, 'a', 'beckon')).toBeUndefined()
+  pilot.movement.velocity = vec()
+  expect(relayEmote(session, states, 'a', 'beckon')).toMatchObject({ id: 'a', emote: 'beckon' })
+})
 
 function openSupply(session: TestMatch) {
   session.advance(16)

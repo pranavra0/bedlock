@@ -1,3 +1,4 @@
+import { isEmote, type EmoteAction, type EmoteCue } from '../../packages/shared/match/emote'
 import { guidanceTarget } from '../../packages/shared/combat/components'
 import { chestPoint } from '../../packages/shared/combat/aim'
 import { installCombatEntities } from '../../packages/shared/combat/entity-snapshot'
@@ -35,7 +36,7 @@ import {
 
 export type EventPhase = 'predicted' | 'confirmed' | 'remote'
 
-export type PresentedMatch = Pick<MatchSnapshot, 'tick' | 'operators' | 'ffa' | 'progression' | 'holes'>
+export type PresentedMatch = Pick<MatchSnapshot, 'tick' | 'operators' | 'ffa' | 'progression' | 'pickupCues' | 'holes'>
 
 interface InterpolationFrame extends Pick<MatchSnapshot, 'tick' | 'operators'> {
   entities: ReturnType<typeof captureEntityPresentation>
@@ -50,6 +51,7 @@ interface Handlers {
   wrongMap?(map: MapId): void
   /** Someone's appearance or callsign changed. */
   profiles?(): void
+  emote?(cue: EmoteCue): void
 }
 
 const predictedEvents = new Set<CombatEvent['type']>([
@@ -115,6 +117,12 @@ export class MatchConnection {
       this.handlers.wrongMap?.(id)
     })
     room.onMessage<MatchSnapshot>('snapshot', snapshot => this.receive(snapshot))
+    room.onMessage<EmoteCue>('emote', cue => {
+      if (cue && (isEmote(cue.emote) || cue.emote === 'stop') && cue.id !== this.id
+        && this.operators.some(operator => operator.id === cue.id && operator.revision === cue.revision && operator.health > 0)) {
+        this.handlers.emote?.(cue)
+      }
+    })
     room.onMessage('profiles', (table: unknown) => {
       this.profiles = readProfiles(table)
       this.handlers.profiles?.()
@@ -195,6 +203,8 @@ export class MatchConnection {
     return undefined
   }
 
+
+  emote(value: EmoteAction) { this.room?.send('emote', value) }
 
   ready(value: boolean) { this.room?.send('roundReady', value) }
 
@@ -298,8 +308,8 @@ export class MatchConnection {
       this.predictedCues.clear()
       this.viewTick = 0
     }
-    const { tick, operators, ffa, progression, holes } = snapshot
-    const presentation = this.snapshot = { tick, operators, ffa, progression, holes }
+    const { tick, operators, ffa, progression, pickupCues, holes } = snapshot
+    const presentation = this.snapshot = { tick, operators, ffa, progression, pickupCues, holes }
     this.receivedAt = this.now()
     this.frames.push({ tick, operators, entities: captureEntityPresentation(snapshot.entities) })
     if (this.frames.length > 12) this.frames.shift()

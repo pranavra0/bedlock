@@ -1,3 +1,4 @@
+import type { Emote } from '../../packages/shared/match/emote'
 import type { ContactPose } from './impact-feedback'
 import type { Camera, Scene, Vector3 } from 'three'
 import { swordTuning } from '../../packages/content/weapons/pilot'
@@ -18,6 +19,7 @@ interface LocalPose {
   yaw: number
   direction: Vec3
   aiming: boolean
+  interrupt?: boolean
   grounded?: boolean
   /** The camera this frame was framed with, and how far the aim rig has blended to the sights. */
   sights?: { camera: Camera; ads: number }
@@ -56,6 +58,13 @@ export class PilotView {
   rigMountPosition(target: Vector3) { return this.runner.rigMountPosition(target) }
 
   shotOrigin(target: Vector3) { return this.runner.shotOrigin(target) }
+  casingOrigin(target: Vector3) { return this.runner.casingOrigin(target) }
+  pickup() { this.runner.pickup() }
+  emote(id: Emote) { this.runner.emote(id) }
+  stopActing() { this.runner.stopActing() }
+  ringOut(point: Vec3, velocity: Vec3, stage: Vec3, twinkle: (point: Vec3) => void) {
+    this.runner.ringOut(point, velocity, stage, twinkle)
+  }
 
   update(state: PilotViewState & { patches?: PatchCounts; seat?: number }, tick: number, elapsed: number, groundAt: (position: Vec3) => Vec3 | undefined, local?: LocalPose) {
     if (this.revision !== undefined && (this.revision !== state.revision)) {
@@ -74,20 +83,26 @@ export class PilotView {
     if (state.health > 0) this.runner.setWeapon(state.weapon)
     this.runner.update(position, local?.grounded === undefined ? state : { ...state, grounded: local.grounded },
       local?.yaw ?? aim.yaw, local?.direction ?? directionOf(aim.yaw, aim.pitch), elapsed, state.health > 0,
-      state.drone && state.drone.phase !== 'docked' ? state.drone : undefined, windup, state.grounded ? position : groundAt(position), local?.aiming,
-      local ? groundAt : undefined)
+      state.drone && state.drone.phase !== 'docked' ? state.drone : undefined, windup, state.grounded ? position : groundAt(position), local?.aiming ?? aim.ads,
+      local ? groundAt : undefined, local?.interrupt)
     if (local?.sights) this.runner.holdInView(local.sights.camera, local.sights.ads)
   }
 
-  attack(event: CombatEvent) {
-    if (event.type === 'shot') this.runner.fire()
-    else if (event.type === 'melee') this.runner.melee(event.heavy)
+  attack(event: CombatEvent, tick: number) {
+    if (event.type === 'shot') return this.runner.fire(event.weapon, tick)
+    if (event.type === 'melee') this.runner.melee(event.heavy)
     else if (event.type === 'dash') {
       this.runner.dash(event.direction)
       this.runner.ink.dash(event.direction)
     } else if (event.type === 'parry') {
+      this.runner.stopActing()
       this.runner.ink.parry(event.point)
+    } else if (event.type === 'reload' || event.type === 'drone' || event.type === 'tether'
+      || event.type === 'ability' && event.cue === 'cast'
+      || event.type === 'telegraph' && (event.attack === 'guard' || event.attack === 'commit')) {
+      this.runner.stopActing()
     }
+    return false
   }
 
   resetPose() {
@@ -96,9 +111,9 @@ export class PilotView {
   }
   holdContact(duration: number, pose: ContactPose) { this.runner.holdContact(duration, pose) }
   parried() { this.runner.parried() }
-  hurt(duration = 0.035, strength = 1, point?: Vec3, accent?: number, critical = false) {
+  hurt(duration = 0.035, strength = 1, point?: Vec3, accent?: number, critical = false, hit?: Parameters<Runner['hurt']>[4]) {
     if (point) this.runner.ink.ripple(point)
-    this.runner.hurt(duration, strength, accent, critical)
+    this.runner.hurt(duration, strength, accent, critical, hit)
   }
 
   dispose() {

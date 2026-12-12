@@ -5,6 +5,7 @@ import type { CombatWorld } from '../../shared/combat/world'
 import type { Vec3 } from '../../shared/movement/math'
 import type { Rig } from '../rigs/pilot'
 import type { Patch } from '../patches/pilot'
+import { fullCharges, type Ability } from '../abilities/pilot.ts'
 import type { StageSolid } from '../../shared/physics/stage'
 import type { Breakable } from './failures'
 import type { NavigationNode } from './navigation'
@@ -76,13 +77,19 @@ export interface LootLayout {
   trails: readonly LootTrail[]
   /** Each rig starts at one stand that suits it, chosen per round. A stand restocks one of its rigs. */
   rigStands: readonly { position: Vec3; rigs: readonly Rig[] }[]
-  /** Abilities stand at a few of these at a time, moving to another site when one is taken. */
-  abilitySites: readonly Vec3[]
+  /** Sites with an opening ability stock first. Taken abilities restock across the site pool. */
+  abilitySites: readonly { position: Vec3; opening?: Ability }[]
+  /** Charge counts for fresh ability pickups and refills on this map. */
+  abilityCharges?: Partial<Record<Ability, number>>
+  /** Fixed health pickups replace the health rolls in crates and supply capsules. */
+  healing?: { sites: readonly Vec3[]; amount: number; restock: number }
   /** Breakable crates appear at these. */
   crates: readonly Vec3[]
 }
 
 export interface LootTrail { name: string; points: readonly Vec3[]; favor?: readonly Patch[] }
+
+export const pickupCharges = (map: ArenaMap, ability: Ability) => map.loot?.abilityCharges?.[ability] ?? fullCharges(ability)
 
 /** A practice rig stand. It never runs out: flying into it installs the rig. */
 export interface RigStand { rig: Rig; position: Vec3 }

@@ -1,6 +1,6 @@
 import { atCap } from '../combat/cap-moments'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { abilityIds, fullCharges, type Ability } from '../../content/abilities/pilot'
+import { abilityIds, type Ability } from '../../content/abilities/pilot'
 import { patchIds, type Patch } from '../../content/patches/pilot'
 import { rigIds, type Rig } from '../../content/rigs/pilot'
 import { fieldWeapons, pilotWeapons } from '../../content/weapons/pilot'
@@ -10,7 +10,7 @@ import { createVitals, isDead, ticks } from '../combat/rules'
 import { length, plus, scale, vec, type Vec3 } from '../movement/math'
 import { canPlace, groundPosition } from '../physics/stage'
 import type { CrateSize, LootContents } from './ffa'
-import { distance, pop, spawnPickup } from './loot'
+import { distance, freshAbility, pop, spawnPickup } from './loot'
 import { operators, pickup as pickupComponent, supply as supplyComponent, type Match, type Supply } from './world'
 
 /**
@@ -21,6 +21,7 @@ export interface FieldLootState {
   trails: Spot[][]
   stands: (Spot & { rigs: readonly Rig[]; used: boolean })[]
   abilities: Spot[]
+  healing: Spot[]
   /** Loose scatter patches still out. */
   scatter: number[]
   scatterAt: number
@@ -78,9 +79,8 @@ function drawWeapon(match: Match) {
   return { kind: 'weapon' as const, weapon, ammo: stats.magazine, reserve: stats.reserve * stats.magazine }
 }
 
-function drawAbility(match: Match): LootContents {
-  const ability: Ability = weighted(match, abilityIds, match.rules.fieldLoot.abilityWeights)
-  return { kind: 'ability', ability, charges: fullCharges(ability) }
+function drawAbility(match: Match, ability: Ability = weighted(match, abilityIds, match.rules.fieldLoot.abilityWeights)): LootContents {
+  return freshAbility(match, ability)
 }
 
 const pilots = (match: Match) => operators(match).filter(arena => !isDead(arena.vitals))
@@ -91,7 +91,7 @@ const clearOfPilots = (match: Match, point: Vec3, clearance: number) =>
 /** Everything a scatter patch can appear around. */
 function anchors(match: Match) {
   const loot = match.map.loot!
-  return [...loot.trails.flatMap(trail => trail.points), ...loot.crates, ...loot.abilitySites]
+  return [...loot.trails.flatMap(trail => trail.points), ...loot.crates, ...loot.abilitySites.map(site => site.position)]
 }
 
 /** Stocks the map's loot as the round begins: every trail, one of each rig at a stand that suits it, abilities, crates and scatter. */
@@ -103,6 +103,7 @@ export function beginFieldLoot(match: Match, tick: number) {
     trails: layout.trails.map(trail => trail.points.map(() => ({ restockAt: tick }))),
     stands: layout.rigStands.map(stand => ({ rigs: stand.rigs, used: false, restockAt: Infinity })),
     abilities: layout.abilitySites.map(() => ({ restockAt: Infinity })),
+    healing: layout.healing?.sites.map(() => ({ restockAt: tick })) ?? [],
     scatter: [], scatterAt: tick, crateAt: tick,
   }
   match.field = field
@@ -116,11 +117,17 @@ export function beginFieldLoot(match: Match, tick: number) {
       stockStand(match, field.stands.indexOf(stand), rig)
     }
   }
-  const sites = [...layout.abilitySites.keys()]
-  for (let index = 0; index < Math.min(match.rules.startingAbilities, sites.length); index++) {
-    const site = sites.splice(Math.floor(match.random() * sites.length), 1)[0]
-    stockAbility(match, site)
+  const opening = layout.abilitySites.flatMap(({ opening }, index) => opening ? [{ index, ability: opening }] : [])
+  if (opening.length) {
+    for (const { index, ability } of opening) stockAbility(match, index, ability)
+  } else {
+    const sites = [...layout.abilitySites.keys()]
+    for (let index = 0, count = Math.min(match.rules.startingAbilities, sites.length); index < count; index++) {
+      const site = sites.splice(Math.floor(match.random() * sites.length), 1)[0]
+      stockAbility(match, site)
+    }
   }
+  stockHealing(match, tick)
   // Guns lie at a few crate sites from the start, so a gun build can begin right away.
   const gunSites = [...layout.crates.keys()]
   for (let index = 0; index < Math.min(match.rules.fieldLoot.startingWeapons, gunSites.length); index++) {
@@ -146,11 +153,27 @@ function stockStand(match: Match, index: number, rig: Rig) {
   if (at) place(match, stand, at, { kind: 'rig', rig })
 }
 
-function stockAbility(match: Match, index: number) {
-  const at = ground(match, match.map.loot!.abilitySites[index])
+function stockAbility(match: Match, index: number, ability?: Ability) {
+  const at = ground(match, match.map.loot!.abilitySites[index].position)
   const spot = match.field!.abilities[index]
   spot.restockAt = Infinity
-  if (at) place(match, spot, at, drawAbility(match))
+  if (at) place(match, spot, at, drawAbility(match, ability))
+}
+
+function stockHealing(match: Match, tick: number) {
+  const healing = match.map.loot!.healing
+  if (!healing) return
+  for (const [index, spot] of match.field!.healing.entries()) {
+    if (spot.pickup !== undefined) {
+      if (present(match, spot)) continue
+      spot.pickup = undefined
+      spot.restockAt = tick + ticks(healing.restock)
+    }
+    if (tick < spot.restockAt) continue
+    const at = ground(match, healing.sites[index])
+    spot.restockAt = Infinity
+    if (at) place(match, spot, at, { kind: 'health', amount: healing.amount })
+  }
 }
 
 function stockTrails(match: Match, tick: number) {
@@ -206,7 +229,7 @@ function restockAbilities(match: Match, tick: number) {
     spot.restockAt = Infinity
     const free = [...sites.keys()].filter(site => site !== index && spots[site].pickup === undefined
       && spots[site].restockAt === Infinity)
-    if (free.length) stockAbility(match, pick(match, free))
+    stockAbility(match, free.length ? pick(match, free) : index)
   }
 }
 
@@ -296,7 +319,7 @@ export function burstCrate(match: Match, crate: Supply, carry?: Vec3) {
   if (match.random() < rules.crates.ammoChance) contents.push({ kind: 'ammo', amount: 1 })
   if (big && match.random() < rules.bigCrate.allPatchChance) contents.push({ kind: 'allPatch' })
   if (big && match.random() < rules.bigCrate.rigChance) contents.push({ kind: 'rig', rig: pick(match, rigIds) })
-  if (match.random() < rules.crates.healChance) contents.push({ kind: 'health', amount: match.rules.supplyHeal })
+  if (match.random() < rules.crates.healChance && !match.map.loot?.healing) contents.push({ kind: 'health', amount: match.rules.supplyHeal })
   if (match.random() < rules.crates.armorChance) contents.push({ kind: 'armor', amount: match.rules.armor.pickup })
   const from = plus(crate.ground, vec(0, crateShapes[crate.crate!].center.y))
   const push = carry ? scale(vec(carry.x, Math.max(0, carry.y), carry.z), rules.smashCarry) : vec()
@@ -316,6 +339,7 @@ export function advanceFieldLoot(match: Match, tick: number) {
   stockTrails(match, tick)
   restockStands(match, tick)
   restockAbilities(match, tick)
+  stockHealing(match, tick)
   const { crates: crateRules, scatter } = match.rules.fieldLoot
   field.scatter = field.scatter.filter(id => pickupAt(match, id))
   if (tick >= field.scatterAt) {

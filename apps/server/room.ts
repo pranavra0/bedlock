@@ -5,6 +5,7 @@ import { setReady } from '../../packages/shared/match/round'
 import { Room, type Client } from '@colyseus/core'
 import { defaultMapId, isMapId, type MapId } from '../../packages/content/maps'
 import { SNAPSHOT_INTERVAL } from '../../packages/shared/match/protocol'
+import { relayEmote, type EmoteSession } from '../../packages/shared/match/emote'
 import { ProfileTable } from '../../packages/shared/match/profiles'
 
 export interface RoomOptions { map?: unknown }
@@ -16,6 +17,7 @@ export class PilotRoom extends Room<{ metadata: { map: MapId } }> {
   private readonly subscribed = new Set<string>()
   /** Appearances, sent beside the match and never inside its snapshots. */
   protected readonly profiles = new ProfileTable()
+  private readonly emoteSessions = new Map<string, EmoteSession>()
   private roundLocked = false
 
   override onCreate(options?: RoomOptions) {
@@ -32,6 +34,11 @@ export class PilotRoom extends Room<{ metadata: { map: MapId } }> {
       if (this.profiles.change(client.sessionId, appearance, this.session.status)) this.broadcast('profiles', this.profiles.table())
     })
     this.onMessage('input', (client, message: unknown) => { queueInput(this.session, client.sessionId, message) })
+    this.onMessage('emote', (client, message: unknown) => {
+      if (!this.subscribed.has(client.sessionId)) return
+      const cue = relayEmote(this.session, this.emoteSessions, client.sessionId, message)
+      if (cue) this.broadcast('emote', cue, { except: client })
+    })
     this.onMessage('roundReady', (client, ready: unknown) => {
       if (typeof ready !== 'boolean') return
       setReady(this.session, client.sessionId, ready)
@@ -59,6 +66,7 @@ export class PilotRoom extends Room<{ metadata: { map: MapId } }> {
 
   override onLeave(client: Client) {
     this.subscribed.delete(client.sessionId)
+    this.emoteSessions.delete(client.sessionId)
     leaveMatch(this.session, client.sessionId)
     if (this.profiles.leave(client.sessionId)) this.broadcast('profiles', this.profiles.table())
     this.updateLock()

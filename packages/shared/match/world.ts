@@ -1,3 +1,4 @@
+import type { PickupCue } from './ffa'
 import type { MeteorSequence } from './meteor-event'
 import type { FieldEventSchedule } from './field-events'
 import { ffaRules, type FfaRules } from '../../content/match/ffa'
@@ -82,7 +83,7 @@ interface Progress {
 export interface Match extends CombatWorld {
   readonly map: ArenaMap
   readonly votes: Set<string>
-  readonly notices: { owner?: string; event: ProgressEvent }[]
+  readonly notices: { owner?: string; event: ProgressEvent; pickup?: PickupCue }[]
   readonly tieOrder: number[]
   /** The tick each equipment site restocks, or Infinity while its item is out. */
   readonly rules: FfaRules

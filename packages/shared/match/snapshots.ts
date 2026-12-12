@@ -63,6 +63,7 @@ function buildSnapshots(match: Match, ffa: FfaState, roster: ReturnType<typeof o
   const fractures = detach ? match.fractures?.map(part => ({ ...part })) : match.fractures
   const events = match.events.splice(0)
   const snapshots = new Map<string, MatchSnapshot>()
+  const pickupCues = match.notices.flatMap(notice => notice.pickup ? [notice.pickup] : [])
   for (const player of roster) {
     const { id } = player
     if (player.brain) continue
@@ -70,6 +71,7 @@ function buildSnapshots(match: Match, ffa: FfaState, roster: ReturnType<typeof o
       tick: match.tick, ack: player.ack, self: detach ? snapshotPilot(player) : pilotSnapshotView(player), operators: actors,
       entities, fractures, holes: detach ? match.holes.map(hole => ({ ...hole })) : match.holes, events: events.filter(({ owner, event }) => owner === id || event.type !== 'hurt'),
       ffa,
+      ...(pickupCues.length && { pickupCues }),
       progression: match.notices.filter(notice => !notice.owner || notice.owner === id).map(notice => notice.event),
     })
   }

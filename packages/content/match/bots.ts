@@ -16,3 +16,9 @@ export const botProfiles = {
 
 export const botNavigation = { stallTime: 1.2, retryDelay: 6 }
 
+export const botFieldLoot = {
+  equipmentSight: 38, unarmedAbility: 78, refillAbility: 58, spillBonus: 15,
+  healMissingShare: 0.6, healBase: 42, healUrgency: 75,
+  rollRouteDistance: 24, rollClearDistance: 9, rollBailDistance: 7,
+}
+

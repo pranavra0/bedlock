@@ -22,9 +22,9 @@ import {
   type Scene,
 } from 'three'
 import { pilotWeapons } from '../../packages/content/weapons/pilot'
-import { pilotAbilities } from '../../packages/content/abilities/pilot'
+import { pilotAbilities, type Ability } from '../../packages/content/abilities/pilot'
 import { pilotPatches, type Patch } from '../../packages/content/patches/pilot'
-import { allPatchBadgeTexture, patchBadgeTexture } from './patch-badges'
+import { abilityBadgeTexture, allPatchBadgeTexture, patchBadgeTexture } from './patch-badges'
 import { pilotRigs, type Rig } from '../../packages/content/rigs/pilot'
 import type { ProjectileFlight } from '../../packages/shared/combat/projectiles'
 import type { Vec3 } from '../../packages/shared/movement/math'
@@ -92,15 +92,10 @@ const cutout = (key: string, make: () => MeshBasicMaterial) => {
   return material
 }
 
-/** Guns, health, armor and abilities stand on the ground as flat inked cutouts you can read from across the arena. */
+/** Guns, health and armor stand on the ground as flat inked cutouts. */
 function lootCutout(pickup: Loot): { material: MeshBasicMaterial; width: number; height: number } | undefined {
   if (pickup.kind === 'weapon') {
     return { material: cutout(pickup.weapon, () => cutoutMaterial(weaponShapes[pickup.weapon], 2.5)), width: 1.5, height: 0.6 }
-  }
-  if (pickup.kind === 'ability') {
-    const { color } = pilotAbilities[pickup.ability]
-    return { material: cutout('ability:' + pickup.ability, () => cutoutMaterial(symbolShapes.ability, 1, '#' + color.toString(16).padStart(6, '0'))),
-      width: 0.72, height: 0.72 }
   }
   if (pickup.kind === 'health') return { material: cutout('health', () => cutoutMaterial(symbolShapes.health, 1, '#ff4f8b')), width: 0.62, height: 0.62 }
   if (pickup.kind === 'armor') return { material: cutout('armor', () => cutoutMaterial(symbolShapes.armor, 0.9, '#3fe0ee')), width: 0.6, height: 0.66 }
@@ -111,8 +106,8 @@ function lootCutout(pickup: Loot): { material: MeshBasicMaterial; width: number;
 function lootTag(pickup: Loot) {
   if (pickup.kind === 'weapon') return pickupTag(pilotWeapons[pickup.weapon].name, 0x231d3d, '')
   if (pickup.kind === 'ability') {
-    const { name, color, symbol } = pilotAbilities[pickup.ability]
-    return pickupTag(name + ' ' + '•'.repeat(pickup.charges), color, symbol)
+    const { name, color } = pilotAbilities[pickup.ability]
+    return pickupTag(name + ' ' + '•'.repeat(pickup.charges), color, '')
   }
   if (pickup.kind === 'rig') {
     const { name, color, symbol } = pilotRigs[pickup.rig]
@@ -183,8 +178,14 @@ function badgeMaterial(patch: Patch, down: boolean) {
   if (!material) badgeMaterials.set(key, material = new SpriteMaterial({ map: patchBadgeTexture(patch, down), alphaTest: 0.5 }))
   return material
 }
+const abilityBadges = new Map<Ability, SpriteMaterial>()
+function abilityBadge(ability: Ability) {
+  let material = abilityBadges.get(ability)
+  if (!material) abilityBadges.set(ability, material = new SpriteMaterial({ map: abilityBadgeTexture(ability), alphaTest: 0.5 }))
+  return material
+}
 export class FlightView {
-  private readonly loot = new Map<number, { root: Group; model: Group; badge?: Sprite; rig?: RigPickupView }>()
+  private readonly loot = new Map<number, { root: Group; model: Group; badge?: Sprite; badgeLabel?: Sprite; rig?: RigPickupView }>()
   private readonly rigTransitions: RigPickupView[] = []
   private readonly rigDropLandings: { rig: Rig; position: Vector3; age: number }[] = []
   /** The camera's world position, for keeping patch badges a readable size on screen. */
@@ -272,24 +273,22 @@ export class FlightView {
         this.loot.delete(pickup.id)
         continue
       }
-      if (!item) {
-        if (pickup.kind === 'patch') {
-          // A patch is its badge: upright and facing the camera above the ground.
-          const down = Boolean(pickup.down)
-          const root = new Group()
-          const badge = new Sprite(badgeMaterial(pickup.patch, down))
-          root.add(badge)
-          item = { root, model: new Group(), badge }
-          this.loot.set(pickup.id, item)
-          this.scene.add(root)
-        } else if (pickup.kind === 'allPatch') {
-          const root = new Group()
-          const badge = new Sprite(allBadge ??= new SpriteMaterial({ map: allPatchBadgeTexture(), alphaTest: 0.5 }))
-          root.add(badge)
-          item = { root, model: new Group(), badge }
-          this.loot.set(pickup.id, item)
-          this.scene.add(root)
+      if (!item && (pickup.kind === 'patch' || pickup.kind === 'allPatch' || pickup.kind === 'ability')) {
+        const material = pickup.kind === 'patch' ? badgeMaterial(pickup.patch, Boolean(pickup.down))
+          : pickup.kind === 'ability' ? abilityBadge(pickup.ability)
+          : allBadge ??= new SpriteMaterial({ map: allPatchBadgeTexture(), alphaTest: 0.5 })
+        const root = new Group()
+        const badge = new Sprite(material)
+        root.add(badge)
+        item = { root, model: new Group(), badge }
+        if (pickup.kind === 'ability') {
+          const badgeLabel = new Sprite(lootTag(pickup)!.label)
+          badgeLabel.scale.set(2.55, 0.59, 1)
+          root.add(badgeLabel)
+          item.badgeLabel = badgeLabel
         }
+        this.loot.set(pickup.id, item)
+        this.scene.add(root)
       }
       if (!item && pickup.kind === 'rig') {
         const visual = new RigPickupView(pickup.rig, pickup.id)
@@ -342,6 +341,10 @@ export class FlightView {
         const scale = Math.max(badgeSize, range * this.viewHeight * badgeScreenFloor * boost)
         item.badge.scale.setScalar(scale)
         item.badge.position.y = (item.rig ? 1.85 : 0.25) + scale / 2
+        if (item.badgeLabel) {
+          item.badgeLabel.visible = range <= 14
+          item.badgeLabel.position.y = item.badge.position.y + scale / 2 + 0.25
+        }
         continue
       }
       item.model.position.y = 0.48 + Math.sin(now * 0.003 + pickup.id) * 0.065

@@ -23,6 +23,7 @@ import { chromium, type Page } from 'playwright'
 import { browserLaunch } from './browser-launch'
 import { createServer as createVite } from 'vite'
 import { PilotRoom } from '../apps/server/room'
+import type { EmoteCue } from '../packages/shared/match/emote'
 import { FFA_ROOM } from '../packages/shared/match/ffa'
 import { encodeInput, type MatchSnapshot } from '../packages/shared/match/protocol'
 import { minus, plus, unit, vec } from '../packages/shared/movement/math'
@@ -258,6 +259,8 @@ try {
   await waitText(page, '#pilot-weapon', pilotWeapons.pistol.name)
   assert.equal(await page.locator('#ammo-capacity').textContent(), ' / ∞')
   await capture(page, 'practice-ground')
+  await page.keyboard.press('5')
+  await capture(page, 'practice-taunt')
 
   await unlocked(page)
   await page.locator('#open-developer').click()
@@ -382,6 +385,14 @@ try {
   const atStart = await until(() => peers[0].snapshot?.ffa.status === 'live' && peers[0].snapshot)
   const browserId = atStart.operators.find(player => player.seat === 0)!.id
   await waitText(page, '#drone-ability', pilotAbilities.dodgeball.name)
+  const taunts: EmoteCue[] = []
+  peers[0].room.onMessage<EmoteCue>('emote', cue => taunts.push(cue))
+  await until(() => peers[0].snapshot?.operators.find(actor => actor.id === browserId && actor.grounded))
+  await page.waitForTimeout(250)
+  await page.keyboard.press('5')
+  await until(() => taunts.find(cue => cue.id === browserId && cue.emote === 'peace'))
+  await page.keyboard.press('w')
+  await until(() => taunts.find(cue => cue.id === browserId && cue.emote === 'stop'))
   await page.keyboard.press('e')
   // Peers see the deployed gunbot through the operator view and its ball through the entity stream.
   await until(() => [...peers[0].received.values()].some(snapshot => snapshot.operators.some(actor =>
@@ -493,6 +504,8 @@ try {
   await waitText(page, '#pilot-rank', '/')
   const progressed = await until(() => supplier.snapshot?.ffa.ranking.find(row => row.id === browserId && row.patches > 0))
   assert.equal(progressed.id, browserId)
+  await until(() => [...supplier.received.values()].some(frame => frame.pickupCues?.some(pickup =>
+    pickup.collector === browserId && pickup.revision === frame.operators.find(actor => actor.id === browserId)?.revision)))
   testRound.endAt = Math.min(testRound.endAt, testRound.tick + 120)
   testRound.revealAt = testRound.tick + 1
   await waitText(page, '#final-reveal', 'Final: Sumo', 10000)

@@ -6,8 +6,8 @@ import { colosseum, exchange, garden, gorgePath, peak, plaza, ravine, silo, skyI
 
 /**
  * Paradiso's map loot, derived from the routes so it follows the island as it changes:
- * patch chains down every road, tunnel, cavern bridge, the ravine floor and the gorge, crates at road shoulders and
- * cavern bridges, and hand-placed stands and ability sites where each suits what stands there.
+ * short patch chains along roads, tunnels and the ravine, crates at shoulders and bridges, and
+ * hand-placed equipment and healing sites.
  *
  * Kind biases: Stride and Weight on the low lines, Lift and Turn on climbs and in the sky, Thrust on the long roads,
  * Edge and Drone at crossings. Every trail still mixes in any kind (`fieldLoot.trailFavor`).
@@ -22,17 +22,16 @@ export function paradisoLoot({ roads, at, roomWalks }: {
   const crates: Vec3[] = []
 
   /**
-   * Chains of `count` points `spacing` apart, one every `every` units of a path sampled every 2 units, starting `from`
-   * units in. `side` shifts each chain off the centerline, alternating, so a chain reads as a line to steer through.
+   * Two pickups `spacing` apart, repeated every `every` units on a path sampled every 2 units.
+   * `side` alternates which shoulder each pair sits on.
    */
   const chains = (name: string, path: readonly Vec3[], favor: readonly Patch[],
-    { every, from = every / 2, count = 3, spacing = 5, side = 0 }: { every: number; from?: number; count?: number; spacing?: number; side?: number }) => {
+    { every, from, spacing = 5, side = 0 }: { every: number; from: number; spacing?: number; side?: number }) => {
     const step = Math.max(1, Math.round(spacing / 2))
     let chain = 0
-    for (let start = Math.round(from / 2); start + (count - 1) * step < path.length; start += Math.round(every / 2)) {
+    for (let start = Math.round(from / 2); start + step < path.length; start += Math.round(every / 2)) {
       const sway = side * (chain++ % 2 ? 1 : -1)
-      const points = Array.from({ length: count }, (_, i) => {
-        const index = start + i * step
+      const points = [start, start + step].map(index => {
         const a = path[Math.max(0, index - 1)], b = path[Math.min(path.length - 1, index + 1)]
         const dx = b.x - a.x, dz = b.z - a.z, size = Math.hypot(dx, dz) || 1
         const point = path[index]
@@ -60,7 +59,7 @@ export function paradisoLoot({ roads, at, roomWalks }: {
   }
   for (const road of roads) {
     const path = road.samples.map(({ x, y, z }) => vec(x, y, z))
-    chains(road.id, path, roadFavor[road.id] ?? ['thrust'], { every: 46, from: 16, side: Math.min(2, road.half - 2) })
+    chains(road.id, path, roadFavor[road.id] ?? ['thrust'], { every: 68, from: 16, side: Math.min(2, road.half - 2) })
     shoulders(path, 64, road.half - 1.2)
   }
 
@@ -69,7 +68,7 @@ export function paradisoLoot({ roads, at, roomWalks }: {
     const path = railPath(tunnel.path, { spacing: 2 })
     const flume = tunnel.id === 'flume'
     chains(tunnel.id, path, flume ? ['stride', 'lift'] : tunnel.region === 'peak' ? ['lift', 'thrust'] : ['stride', 'weight'],
-      { every: flume ? 34 : 44, from: 14, count: flume ? 3 : 2, spacing: flume ? 6 : 5 })
+      { every: flume ? 60 : 86, from: 14, spacing: flume ? 6 : 5 })
     if (!flume) shoulders(path, 60, tunnel.half - 2.5, 30)
   }
   for (const [index, walk] of roomWalks.entries()) {
@@ -77,17 +76,17 @@ export function paradisoLoot({ roads, at, roomWalks }: {
     if (path.length < 6) continue
     const middle = Math.floor(path.length / 2)
     trails.push({ name: 'Bridge ' + index, favor: ['edge', 'drone'],
-      points: [path[middle - 2], path[middle], path[middle + 2]].map(point => lift(point)) })
+      points: [path[middle - 2], path[middle + 2]].map(point => lift(point)) })
     crates.push(lift(path[Math.min(path.length - 1, middle + 5)], 0.8))
   }
 
   // Under the city: the ravine floor from the Peak shoulder to the bowl, then out down the gorge.
   // The floor runs under the Concourse and the Avenue, so it keeps its own heights rather than the roofed surface.
   const ravinePath = railPath(ravine.slice(2).map(({ x, z, floor }) => vec(x, floor, z)), { spacing: 2 })
-  chains('Ravine', ravinePath, ['stride', 'weight'], { every: 38, from: 12, side: 3 })
+  chains('Ravine', ravinePath, ['stride', 'weight'], { every: 60, from: 12, side: 3 })
   shoulders(ravinePath, 50, 7)
   const gorge = railPath(gorgePath.map(({ x, z }) => vec(x, 0, z)), { spacing: 2 }).map(({ x, z }) => at(x, z))
-  chains('Gorge', gorge, ['stride', 'thrust'], { every: 36, from: 12, side: 2 })
+  chains('Gorge', gorge, ['stride', 'thrust'], { every: 56, from: 12, side: 2 })
   shoulders(gorge, 48, 5)
 
   // The bowl: a ring up the banked wall for riding the quarterpipe, and its floor for the brawl.
@@ -139,11 +138,24 @@ export function paradisoLoot({ roads, at, roomWalks }: {
       { position: vec(colosseum.x, colosseum.floor + 0.6, colosseum.z), rigs: ['anchor', 'keel'] },
       { position: at(silo.x - 6, silo.z, 0.6), rigs: ['anchor', 'kite'] },
     ],
-    // Shared crossings and branches, where a pilot with a rig still has a choice to make.
+    // Stock the exposed junctions first. Restocks can also draw pilots into the caves.
     abilitySites: [
-      at(-104, 70, 0.6), vec(-84, -23.4, -43), vec(-38, -26.4, 78), vec(1, plaza.y + 0.6, 24),
-      at(52, 112, 0.6), vec(66, -22.4, 64), vec(72, -21.4, -48), at(120, -10, 0.6), vec(222, 61.6, 65),
-      vec(-3, exchange.middle + 0.6, 11), at(74, 84, 0.6), vec(-34, 23.6, -54), vec(2, -2.4, 31),
+      { position: vec(1, plaza.y + 0.6, 24), opening: 'dodgeball' },
+      { position: at(-104, 70, 0.6), opening: 'twister' },
+      { position: at(128, -4, 0.6), opening: 'wheel' },
+      { position: at(52, 112, 0.6), opening: 'boombox' },
+      { position: at(37, -36, 0.6), opening: 'meteor' },
+      { position: at(74, 84, 0.6) },
+      { position: vec(-3, exchange.middle + 0.6, 11) },
+      { position: vec(-84, -23.4, -43) },
+      { position: vec(-38, -26.4, 78) },
+      { position: vec(72, -21.4, -48) },
     ],
+    abilityCharges: { wheel: 2 },
+    // Step off the main lines to heal. Each pack comes back to the same place.
+    healing: {
+      amount: 40, restock: 24,
+      sites: [vec(-15, 10.6, 33), at(-82, -78, 0.6), at(133, 5, 0.6), at(-10, 86, 0.6)],
+    },
   }
 }

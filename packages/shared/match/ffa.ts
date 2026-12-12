@@ -130,6 +130,11 @@ export interface FfaState {
   bots?: BotReport[]
 }
 
+export interface PickupCue {
+  collector: string
+  revision: number
+}
+
 export type ProgressEvent =
   | ({ type: 'pickup'; position: Vec3 } & LootContents)
   | { type: 'supplyArrival' | 'supplyBreak' | 'bounty'; position: Vec3 }

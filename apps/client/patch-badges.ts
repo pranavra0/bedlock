@@ -1,5 +1,7 @@
 import { CanvasTexture, SRGBColorSpace } from 'three'
+import { pilotAbilities, type Ability } from '../../packages/content/abilities/pilot'
 import { patchIds, pilotPatches, type Patch } from '../../packages/content/patches/pilot'
+import { abilityGlyphs } from './ability-glyphs'
 import { patchGlyphs } from './patch-glyphs'
 
 const size = 256
@@ -10,6 +12,47 @@ const darker = (color: number) => hex(
   Math.round((color & 0xff) * 0.35),
 )
 const downRed = '#ff3b3b'
+const glyphOutline = 120
+
+function drawGlyph(g: CanvasRenderingContext2D, glyph: Path2D, color: number, fill = hex(color)) {
+  g.lineJoin = 'round'
+  g.lineWidth = glyphOutline
+  g.strokeStyle = darker(color)
+  g.stroke(glyph)
+  g.fillStyle = fill
+  g.fill(glyph)
+}
+
+const abilityTextures = new Map<Ability, CanvasTexture>()
+
+/** The same colored ink as patches, framed so an ability reads as equipment. */
+export function abilityBadgeTexture(ability: Ability) {
+  let texture = abilityTextures.get(ability)
+  if (texture) return texture
+  const { color } = pilotAbilities[ability]
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = size
+  const g = canvas.getContext('2d')!
+  g.beginPath()
+  g.roundRect(24, 24, 208, 208, 41)
+  g.strokeStyle = darker(color)
+  g.lineWidth = 39
+  g.stroke()
+  g.strokeStyle = hex(color)
+  g.lineWidth = 19
+  g.stroke()
+
+  const glyph = new Path2D(abilityGlyphs[ability])
+  g.translate(128, 128)
+  g.scale(0.265, 0.265)
+  g.translate(-256, -256)
+  drawGlyph(g, glyph, color)
+  texture = new CanvasTexture(canvas)
+  texture.colorSpace = SRGBColorSpace
+  texture.anisotropy = 4
+  abilityTextures.set(ability, texture)
+  return texture
+}
 
 /** An oversized, color-filled glyph with a darker outline. Down-patches add a red minus marker. */
 function draw(patch: Patch, down: boolean) {
@@ -22,12 +65,8 @@ function draw(patch: Patch, down: boolean) {
   g.save()
   g.translate(middle - box / 2, middle - box / 2)
   g.scale(box / 512, box / 512)
-  g.lineJoin = 'round'
-  g.lineWidth = 120
-  g.strokeStyle = darker(pilotPatches[patch].color)
-  g.stroke(glyph)
-  g.fillStyle = down ? '#8d8796' : hex(pilotPatches[patch].color)
-  g.fill(glyph)
+  const { color } = pilotPatches[patch]
+  drawGlyph(g, glyph, color, down ? '#8d8796' : hex(color))
   g.restore()
   if (down) {
     const x = size - 58, y = size - 58

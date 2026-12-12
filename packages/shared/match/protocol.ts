@@ -6,7 +6,7 @@ import type { EntitySnapshot } from '../combat/entity-snapshot'
 import type { ArenaState } from '../combat/combat-snapshot'
 import { facingOf, validateAim, type AimInput } from '../combat/aim'
 import { clamp, ticks } from '../combat/rules'
-import type { FfaState, ProgressEvent } from './ffa'
+import type { FfaState, PickupCue, ProgressEvent } from './ffa'
 import { vec } from '../movement/math'
 import { weaponSlots } from '../../content/weapons/pilot'
 import type { PatchCounts } from '../../content/patches/pilot'
@@ -128,5 +128,6 @@ export interface MatchSnapshot {
   holes: TerrainHole[]
   events: CombatEventRecord[]
   progression: ProgressEvent[]
+  pickupCues?: PickupCue[]
   ffa: FfaState
 }

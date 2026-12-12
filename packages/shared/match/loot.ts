@@ -10,7 +10,8 @@ import { addAmmo, addWeapon, freshArsenal, unlimitedReserve, freshSlot, type Wea
 import { droneOf } from '../combat/drone'
 import { barrage } from '../combat/orbital'
 import { fieldWeapons, pilotWeapons, weaponSlots } from '../../content/weapons/pilot'
-import { abilityIds, fullCharges, type Ability } from '../../content/abilities/pilot'
+import { abilityIds, type Ability } from '../../content/abilities/pilot'
+import { pickupCharges } from '../../content/maps/arena'
 import { equipAbility } from '../combat/abilities'
 import { rigIds } from '../../content/rigs/pilot'
 import { equipRig } from '../combat/rig'
@@ -281,7 +282,8 @@ function batPatch(match: Match, entity: string, pickup: FieldLoot) {
     } })
 }
 
-const freshAbility = (ability: Ability): LootContents => ({ kind: 'ability', ability, charges: fullCharges(ability) })
+export const freshAbility = (match: Match, ability: Ability): LootContents =>
+  ({ kind: 'ability', ability, charges: pickupCharges(match.map, ability) })
 
 /**
  * On a map without a loot layout, `startingAbilities` different abilities wait at the supply sites between the rigs
@@ -297,7 +299,7 @@ export function placeStartingAbilities(match: Match) {
     const ability = pool.splice(Math.floor(match.random() * pool.length), 1)[0]
     const site = sites[Math.floor((index + 0.5) * sites.length / count) % sites.length]
     const position = groundPosition(arena.world.terrain, site, 1)
-    if (position) spawnPickup(match, plus(position, vec(1.6, 0, 1.6)), freshAbility(ability))
+    if (position) spawnPickup(match, plus(position, vec(1.6, 0, 1.6)), freshAbility(match, ability))
   }
 }
 
@@ -344,7 +346,7 @@ const pick = <T>(match: Match, items: readonly T[]) => items[Math.floor(match.ra
 
 /** A field weapon with a full load, or an ability. */
 function drawEquipment(match: Match): LootContents {
-  if (match.random() < match.rules.supplyAbilityShare) return freshAbility(pick(match, abilityIds))
+  if (match.random() < match.rules.supplyAbilityShare) return freshAbility(match, pick(match, abilityIds))
   const weapon = pick(match, fieldWeapons)
   const stats = pilotWeapons[weapon]
   return { kind: 'weapon', weapon, ammo: stats.magazine, reserve: stats.reserve * stats.magazine }
@@ -354,7 +356,9 @@ function takePickup(match: Match, pickup: FieldLoot, collector: string) {
   match.entities.destroy('pickup-' + pickup.id)
   const { id: _id, heldFrom: _from, heldUntil: _until, velocity: _velocity, battedBy: _batter, batUntil: _batUntil,
     looseUntil: _loose, ...contents } = pickup
-  match.notices.push({ owner: collector, event: { type: 'pickup', ...contents } })
+  const pilot = getOperator(match, collector)
+  match.notices.push({ owner: collector, event: { type: 'pickup', ...contents },
+    pickup: pilot && { collector, revision: pilot.life.revision } })
 }
 
 /**
@@ -434,8 +438,9 @@ function grant(match: Match, arena: Operator, pickup: FieldLoot) {
       // The same ability tops its charges up; another one swaps in while the gunbot is home, dropping the old one.
       const { abilities } = arena
       if (abilities.equipped === pickup.ability) {
-        if (abilities.charges >= fullCharges(pickup.ability)) return false
-        abilities.charges = Math.min(fullCharges(pickup.ability), abilities.charges + pickup.charges)
+        const full = pickupCharges(match.map, pickup.ability)
+        if (abilities.charges >= full) return false
+        abilities.charges = Math.min(full, abilities.charges + pickup.charges)
         return true
       }
       if (droneOf(arena)?.phase !== 'docked') return false
@@ -602,7 +607,7 @@ export function supplyContents(match: Match): LootContents[] {
   if (match.random() < rules.supplyAllPatchChance) contents.push({ kind: 'allPatch' })
   if (match.random() < rules.supplyEquipmentChance) contents.push(drawEquipment(match))
   if (rules.supplyRigChance > 0 && match.random() < rules.supplyRigChance) contents.push({ kind: 'rig', rig: pick(match, rigIds) })
-  if (match.random() < rules.supplyHealChance) contents.push({ kind: 'health', amount: rules.supplyHeal })
+  if (match.random() < rules.supplyHealChance && !match.map.loot?.healing) contents.push({ kind: 'health', amount: rules.supplyHeal })
   if (match.random() < rules.supplyArmorChance) contents.push({ kind: 'armor', amount: rules.armor.pickup })
   if (match.random() < rules.supplyAmmoChance) contents.push({ kind: 'ammo', amount: 1 })
   return contents

@@ -12,8 +12,9 @@ export const cycleCode = 'KeyX'
 export const dropCode = 'KeyG'
 /** T, or the middle mouse button, calls an orbital strike on the crosshair while a barrage is held. */
 export const strikeCode = 'KeyT'
+export const emoteCodes = ['Digit5', 'Digit6', 'Digit7', 'Digit8']
 const slotCodes = ['Digit1', 'Digit2']
-const shortcutKeys = new Set(['Tab', deployCode, strikeCode, 'KeyM', 'BracketLeft', 'BracketRight', 'F2', 'F3', 'F4', cycleCode, dropCode, ...slotCodes])
+const shortcutKeys = new Set(['Tab', deployCode, strikeCode, 'KeyM', 'BracketLeft', 'BracketRight', 'F2', 'F3', 'F4', cycleCode, dropCode, ...slotCodes, ...emoteCodes])
 
 const movementKeys = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight',
@@ -148,6 +149,20 @@ export class Input {
   bind(action: Binding, done: (code: string | undefined) => void) {
     this.binding = action
     this.onBinding = done
+  }
+
+  get interruptEmote() {
+    if (this.fireHeld || this.aiming || this.dashPressed || this.jump || this.selectSlot !== undefined) return true
+    for (const code of this.keys) if (this.actionKey(code)) return true
+    for (const code of this.edges) {
+      if (this.actionKey(code) || code === 'Mouse0' || code === 'Wheel' || code === reloadCode
+        || code === deployCode || code === cycleCode || code === dropCode || code === strikeCode) return true
+    }
+    return false
+  }
+
+  private actionKey(code: string) {
+    return movementKeys.has(code) || code === meleeCode || code === this.parryCode || code === this.dashCode || code === this.grappleCode
   }
 
   sampleCombat(): CombatInput {

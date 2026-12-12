@@ -185,14 +185,14 @@ class DummyView {
     this.threat = new Pulse(scene)
   }
 
-  event(event: CombatEvent) {
-    if (event.type === 'shot' && event.source === this.target.id) this.runner.fire()
+  event(event: CombatEvent, tick: number) {
+    if (event.type === 'shot' && event.source === this.target.id) this.runner.fire(event.weapon, tick)
     if (event.type === 'melee' && event.source === this.target.id) this.runner.melee(event.heavy)
     if (event.type === 'parry' && event.attacker === this.target.id) this.runner.parried()
     if (event.type === 'hit' && event.target === this.target.id) {
       const duration = event.killed ? 0.14 : event.melee ? event.heavy ? 0.1 : 0.06 : 0.035
       const strength = Math.max(0.65, Math.min(1, (event.strength ?? event.amount) / (event.heavy ? 100 : 75)))
-      this.runner.hurt(duration, strength, undefined, event.headshot)
+      this.runner.hurt(duration, strength, undefined, event.headshot, event.direction && { direction: event.direction })
     }
   }
 
@@ -266,8 +266,8 @@ export class CombatView {
   }
 
   /** A shot drawn from a visible gun starts at its muzzle, which draws its own flash. */
-  event(event: CombatEvent, phase?: EventPhase, shotOrigin?: { point: Vec3; scale: number }) {
-    if (this.training) for (const target of this.targets) target.event(event)
+  event(event: CombatEvent, phase?: EventPhase, shotOrigin?: { point: Vec3; scale: number }, tick = 0) {
+    if (this.training) for (const target of this.targets) target.event(event, tick)
     switch (event.type) {
       case 'shot': {
         const own = event.source === 'player'

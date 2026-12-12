@@ -87,7 +87,9 @@ it('matches the seeded match trace through the scramble, Sumo and results', () =
       queueInput(match, 'local', encodeInput(tick, Math.max(0, frame.tick - 3.5), command(tick, local), tick % 119 !== 0, frame.self.life.revision))
       stepMatch(match)
       frame = matchSnapshots(match).get('local')!
-      run.record(tick, frame)
+      // The gunbot’s pickup animation cues travel alongside the deterministic gameplay state.
+      const { pickupCues: _pickupCues, ...gameplay } = frame
+      run.record(tick, gameplay)
     }
     expect(frame.ffa.status).toBe('finished')
     expect(frame.ffa.result?.placement).toHaveLength(5)
