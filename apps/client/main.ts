@@ -1,5 +1,7 @@
+import { finals } from '../../packages/content/match/finals'
+import { FinalView } from './final-view'
 import { MeteorView } from './meteor-view'
-import { startMeteorEvent } from '../../packages/shared/match/meteor-event'
+import { triggerFieldEvent } from '../../packages/shared/match/field-events'
 import { practiceMotor } from '../../packages/shared/combat/components'
 import { operators } from '../../packages/shared/match/world'
 import { BrowserBenchmark } from './environment/benchmark'
@@ -16,7 +18,8 @@ import { stepPilot, createCombatWorld, practicePolicy, spawnPilot } from '../../
 import { isDead, clamp } from '../../packages/shared/combat/rules'
 import { pilotView } from '../../packages/shared/combat/presentation'
 import { clearBufferedInput, type Pilot } from '../../packages/shared/combat/combatant'
-import { groundPosition, stageSurface } from '../../packages/shared/physics/stage'
+import { groundPosition, hasClearPath, stageSurface } from '../../packages/shared/physics/stage'
+import { tetherAnchor } from '../../packages/shared/combat/rig'
 import { claimPracticePrize, keepPracticePrism, placeRigStands, practiceLoadout, refillPracticeVitals, resetRange as resetPractice, setPracticeLoadout,
   touchRigStands,
   type PracticeLoadout } from '../../packages/shared/combat/practice'
@@ -32,7 +35,7 @@ import { directionOf, facingOf } from '../../packages/shared/combat/aim'
 import { droneOf } from '../../packages/shared/combat/drone'
 import { activeWeapon } from '../../packages/shared/combat/weapons'
 import { botDifficulties, type FfaState, type Loot, type ProgressEvent, type SoloOptions } from '../../packages/shared/match/ffa'
-import { isPatch, patchIds, patchSummary, pilotPatches } from '../../packages/content/patches/pilot'
+import { allPatch, isPatch, patchIds, patchSummary, pilotPatches } from '../../packages/content/patches/pilot'
 import { FixedClock } from '../../packages/shared/movement/clock'
 import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
@@ -42,7 +45,8 @@ import { loadScenery } from './assets/scenery'
 import { GameAudio } from './audio'
 import { AbilityView } from './ability-view'
 import { loadDodgeball } from './dodgeball-view'
-import { FollowCamera } from './camera'
+import { SpeedLines } from './speed-lines'
+import { FollowCamera, nearestRival } from './camera'
 import { LookBack } from './look-back'
 import { CombatView } from './combat-view'
 import { combatExplosion, type ExplosionCue } from './explosion-presets'
@@ -53,20 +57,20 @@ import { setHoles } from './environment/materials'
 import { barrage, solidGround, strikeTarget } from '../../packages/shared/combat/orbital'
 import { sameHoles, type TerrainHole } from '../../packages/shared/physics/holes'
 import { arenaScenes } from './environment/arenas'
+import { withCourseStage } from './environment/courses'
 import { reviewView } from './environment/lookdev'
 import { makeStage } from './environment/stage'
 import { palette } from './environment/palette'
 import { FlightView } from './flight-view'
 import { Input } from './input'
-import { PounceArcs } from './pounce-arc'
-import { pilotName, useCallsigns } from './pilots'
+import { pilots, pilotName, useCallsigns } from './pilots'
 import { PilotView } from './pilot-view'
 import { RagdollWorld } from './character/ragdoll-world'
 import { OpponentViews } from './opponent-view'
 import { MatchConnection, type EventPhase, type PresentedMatch } from './connection'
 import { contactFor, impactFeedback, type ContactPose } from './impact-feedback'
 import { AnimeImpact } from './anime-impact'
-import { botTable, element, Hud, showDeathStatus, text, updateTitanHud } from './ui'
+import { botTable, element, Hud, showDeathStatus, text } from './ui'
 import { persistControls } from './developer-ui'
 import { Menu } from './menu'
 import { createMenuCamera, MenuStage } from './menu-stage'
@@ -108,13 +112,12 @@ async function start() {
   const practiceMap = map.id === 'paradiso' && search.get('traversal') === 'off' ? { ...map, traversal: undefined } : map
   const arenaScene = arenaScenes[map.id]
   if (!graybox && arenaScene.scenery) await loadScenery(arenaScene.scenery)
-  const stage = makeStage(canvas, arenaScene.stage(!graybox), [0, 0, 0], undefined, arenaScene.shadowSpan)
+  const stage = makeStage(canvas, withCourseStage(arenaScene.stage(!graybox), map), [0, 0, 0], undefined, arenaScene.shadowSpan)
   const ragdollWorld = new RagdollWorld(map.createStage, map.failures)
   const { scene, renderer } = stage
   const benchmark = benchmarkBuild ? new BrowserBenchmark(renderer, scene, MatchConnection) : undefined
   if (!graybox) arenaScene.modules?.(scene)
   const wakes = new WakeView(scene, stage.tier)
-  const pounceArcs = new PounceArcs(scene)
   const salvage = map.salvage && new SalvageView(scene, stage.materials, graybox)
   let salvagePhase: 'lifting' | 'docked' | undefined
   const fractures = map.failures.length ? new FailureView(scene, stage.materials, stage.tier, graybox, map.failures) : undefined
@@ -162,6 +165,10 @@ async function start() {
   const field = new FlightView(scene, stage.tier)
   const audio = new GameAudio()
   const camera = new FollowCamera()
+  const grappleMarker = element('grapple-marker')
+  const grappleProjection = new Vector3()
+  const speedLines = new SpeedLines(canvas, scene)
+  const finalView = new FinalView(scene, map)
   if (arenaScene.farPlane) {
     camera.view.far = arenaScene.farPlane
     camera.view.updateProjectionMatrix()
@@ -246,7 +253,6 @@ async function start() {
   const join = element<HTMLButtonElement>('join-match')
   const joinLabel = element('join-match-label')
   const practiceButton = element<HTMLButtonElement>('practice')
-  const practiceBattle = element<HTMLButtonElement>('practice-battle')
   // Paradiso's blockout, the same way: its own map, reached from the home menu.
   const openIsland = element<HTMLButtonElement>('open-island')
   text(openIsland, map.id === 'paradiso' ? 'Leave Paradiso' : 'Paradiso')
@@ -256,7 +262,6 @@ async function start() {
     else next.searchParams.set('map', 'paradiso')
     location.href = next.href
   }
-  const practiceSide = element<HTMLSelectElement>('practice-side')
   const practiceWeapon = element<HTMLSelectElement>('practice-weapon')
   const practiceAbility = element<HTMLSelectElement>('practice-ability')
   const practiceRig = element<HTMLSelectElement>('practice-rig')
@@ -306,7 +311,6 @@ async function start() {
   const pilotInvite = search.get('ffa')
   const newSeed = () => String(crypto.getRandomValues(new Uint32Array(1))[0])
   const settingsKey = 'bedlock-solo'
-  let titanSetup: { side: 'pilot' | 'mech'; bots: number } | undefined
   let joiningRoom = false
   let practice = false
   let watching = false
@@ -490,11 +494,11 @@ async function start() {
     }
   }
 
-  const readyCast = () => !isDead(arena.vitals) && arena.role === 'pilot'
-    && (practice || connection?.ffa?.status === 'live' || connection?.ffa?.status === 'transition' || connection?.ffa?.status === 'boss')
+  const readyCast = () => !isDead(arena.vitals)
+    && (practice || connection?.ffa?.status === 'live')
   let lifeContext = ''
   const updateCastContext = () => {
-    const life = `${arena.life.revision}/${arena.role}/${isDead(arena.vitals)}/${readyCast()}`
+    const life = `${arena.life.revision}/${isDead(arena.vitals)}/${readyCast()}`
     if (lifeContext && lifeContext !== life) input.clear()
     lifeContext = life
   }
@@ -541,17 +545,17 @@ async function start() {
       current.copy(previous)
       ownView.resetPose()
       camera.clearImpact()
+      camera.clearMotion()
     }
-    if (own && sourceIsSelf && (phase !== 'confirmed' || event.type === 'melee')) ownView.attack(event, arena.role)
+    if (own && sourceIsSelf && (phase !== 'confirmed' || event.type === 'melee' || event.type === 'parry')) ownView.attack(event)
     if (own && event.type === 'dash') {
-      ownView.attack(event, arena.role)
-      if (input.locked && !spectating && !reducedMotion.matches) { camera.dash() }
+      ownView.attack(event)
+      if (input.locked && !spectating) { camera.dash(event.direction) }
     }
     if (own && event.type === 'hurt') ownView.hurt(0.035, 0.65)
-    const feel = input.locked && !spectating && !reducedMotion.matches
+    const feel = input.locked && !spectating
+    if (own && feel && event.type === 'shot' && phase !== 'confirmed') camera.weaponKick(event.weapon)
     if (own && feel && phase !== 'confirmed' && event.type === 'melee' && event.charge) camera.blast(event.charge * 0.38)
-    if (own && feel && phase !== 'confirmed' && event.type === 'action' && event.action === 'pounce' && event.phase === 'active') camera.pounce()
-    // A Titan landing or Roar shakes the camera of anyone close enough to feel it, the Titan included.
     // A rocket that meets an airborne pilot directly gets its own bright pop and chime for the shooter.
     if (event.type === 'area' && event.airshot && own) {
       explosions.flash(event.point, 0xffffff, 3.2, 9)
@@ -578,7 +582,13 @@ async function start() {
         else opponents.parried(event.attacker)
       }
     }
-    if (phase === 'remote') opponents.event(owner, event)
+    const accent = event.type === 'hit' ? pilots[connection?.operators.find(actor => actor.id === owner)?.seat ?? 0]?.color : undefined
+    // Hits belong to the attacker in the event stream, but the victim wears the ripple.
+    if (event.type === 'hit') {
+      if (phase !== 'predicted' && event.target !== arena.id && sameLife(event.target, event.targetRevision)) {
+        opponents.event(event.target, event, accent)
+      }
+    } else if (phase === 'remote') opponents.event(owner, event)
     const contact = phase === 'predicted' ? undefined : contactFor(event)
     if (contact) {
       const hold = (id: string, pose: ContactPose) => {
@@ -591,16 +601,16 @@ async function start() {
       if (!connection || sameLife(owner, revision)) hold(owner, contact.pose)
       const localVictim = contact.target === arena.id && sameLife(arena.id, contact.targetRevision)
       if (localVictim && event.type === 'hit') {
-        const duration = event.killed ? 0.14 : event.titan ? 0.12 : event.melee ? event.heavy ? 0.1 : 0.06 : 0.035
-        const fullStrength = event.titan ? 160 : event.heavy ? 100 : 75
+        const duration = event.killed ? 0.14 : event.melee ? event.heavy ? 0.1 : 0.06 : 0.035
+        const fullStrength = event.heavy ? 100 : 75
         const strength = Math.max(0.65, Math.min(1, (event.strength ?? event.amount) / fullStrength))
-        ownView.hurt(duration, strength)
+        ownView.hurt(duration, strength, event.point, accent, event.headshot)
       }
       if (contact.target && sameLife(contact.target, contact.targetRevision)) {
         hold(contact.target, event.type === 'hit' && !event.melee && event.delivery === 'weapon' && !event.killed ? 'current' : 'reaction')
       }
-      if (!reducedMotion.matches && (own && sameLife(owner, revision) || localVictim)
-        && input.locked && !spectating && (!input.aiming || arena.role === 'mech')) {
+      if ((own && sameLife(owner, revision) || localVictim)
+        && input.locked && !spectating && !input.aiming) {
         camera.confirmImpact(impactFeedback.camera[contact.kind] * (localVictim ? 0.65 : 1), contact.duration,
           'direction' in event ? event.direction : event.type === 'impact' ? event.deflection?.direction : undefined)
       }
@@ -613,7 +623,7 @@ async function start() {
     if (phase !== 'predicted') {
       const involved = own && sourceIsSelf || 'target' in event && event.target === arena.id
         || event.type === 'parry' && event.attacker === arena.id
-      anime.event(event, { involved, reduced: reducedMotion.matches })
+      anime.event(event, { involved, reduced: false })
     }
     if (own) hud.event(event, input.facing(), now, reducedMotion.matches)
     audio.event(event, spectating?.position ?? (event.type === 'ability' && event.ability === 'goose' ? camera.view.position : arena.movement.position),
@@ -663,8 +673,6 @@ async function start() {
     element('invite-field').hidden = true
     invite.textContent = 'Invite'
     join.hidden = practiceButton.hidden = openIsland.hidden = Boolean(connection) || practice
-    practiceBattle.disabled = online || joiningRoom
-    element('experimental-settings').hidden = online
     element('practice-settings').hidden = !practice
     element('dev-restart').hidden = online
     text(element('dev-restart'), practice ? 'Restart practice' : connection ? 'Restart match' : 'Start solo')
@@ -681,12 +689,11 @@ async function start() {
   function syncLobby(state: FfaState, players: OperatorState[]) {
     const solo = Boolean(connection?.isSolo)
     const finished = state.status === 'finished'
-    const boss = state.status === 'boss'
+    const final = state.status === 'final'
     const waiting = state.status === 'lobby'
     const counting = state.status === 'countdown'
     const hasVoted = state.ready.includes(arena.id)
     const result = state.result
-    const titan = result
     const label = (id: string | null) => id === arena.id ? 'You' : id && playerLabel(id)
     const roster = element('lobby-roster')
     element('round-lobby').hidden = !(finished || waiting || counting)
@@ -696,23 +703,20 @@ async function start() {
     menu.session(finished ? 'results' : !solo && (waiting || counting) ? 'lobby' : 'pause')
     text(restart, finished ? 'Replay' : 'Restart')
     text(element('lobby-status'), counting ? `Round begins in ${Math.ceil(state.remaining)}`
-      : finished ? titan ? `${titan.winner === 'pilots' ? 'Pilots win' : titan.winner === 'mech' ? 'Titan wins' : 'Draw'} · ${label(titan.mech) ?? 'Pilot'} as Titan · ${titan.mechKills} Titan kills`
-        : 'Round complete'
+      : finished ? result?.winner ? `${label(result.winner) ?? result.winner} ${result.winner === arena.id ? 'win' : 'wins'} · ${finals[result.final ?? 'sumo'].name}` : 'Round complete'
         : '')
     text(playLabel, solo || entered ? 'Resume' : 'Enter match')
     text(ready, finished ? hasVoted ? 'Cancel rematch vote' : 'Vote rematch' : hasVoted ? 'Cancel ready' : 'Ready')
-    if (roster.hidden || state.status === 'live' || boss) return
-    const signature = players.map(player => player.id).join(',') + '/' + state.ready.join(',') + '/' + state.ranking.map(({ id, patches, kills, deaths }) =>
-      `${id}/${patches}/${kills}/${deaths}/${state.ready.includes(id)}`).join(',') + '/' + state.status
+    if (roster.hidden || state.status === 'live' || final) return
+    const signature = players.map(player => player.id).join(',') + '/' + state.ready.join(',') + '/' + JSON.stringify(result?.placement) + '/' + state.status
     if (signature === rosterSignature) return
     rosterSignature = signature
-    roster.replaceChildren(...(finished ? state.ranking : players.map(({ id }) => ({ id, patches: 0, kills: 0, deaths: 0 }))).map((rank, index) => {
+    roster.replaceChildren(...(finished ? result?.placement ?? [] : players).map((rank, index) => {
       const row = document.createElement('li')
       const label = document.createElement('strong')
       const value = document.createElement('span')
-      label.textContent = (finished ? `${index + 1}. ` : '') + (playerLabel(rank.id) ?? rank.id)
-      value.textContent = finished ? `${rank.patches} patches · ${rank.kills} K / ${rank.deaths} D`
-        + (titan ? ` · ${Math.round(titan.damage[rank.id] ?? 0)} boss dmg` : '')
+      label.textContent = (finished ? `${index + 1}. ` : '') + (playerLabel(rank.id) ?? pilotName(rank.seat, rank.id, arena.id))
+      value.textContent = 'score' in rank ? `${rank.score} pts · ${rank.patches} patches (${rank.peakPatches} peak) · ${rank.stolen} stolen · ${rank.spilled} spilled`
         : state.ready.includes(rank.id) ? 'Ready' : 'Not ready'
       row.append(label, value)
       return row
@@ -722,7 +726,7 @@ async function start() {
   /** Tells the local pilot what it collected or spilled, and when a bounty goes up. */
   function progressNotice(event: ProgressEvent) {
     if (event.type === 'bounty') return 'Bounty posted'
-    if (event.type === 'fieldEvent') return event.name.includes('meteor') || event.name.includes('Meteor') ? event.name : event.name + (event.warning ? ' in 5 seconds' : ' is live')
+    if (event.type === 'fieldEvent') return event.name + (event.warning ? ` in ${Math.round(event.seconds ?? 5)} seconds` : ' is live')
     if (event.type === 'spill') return pilotPatches[event.patch].name + ' patch knocked out'
     if (event.type === 'steal') return 'Stole ' + patchSummary(event.patch, false, arena.rig.id)
     if (event.type === 'prismBreak') return event.owner === arena.id ? 'Orbital Barrage · T to strike'
@@ -730,6 +734,7 @@ async function start() {
     if (event.type !== 'pickup') return
     switch (event.kind) {
       case 'patch': return patchSummary(event.patch, event.down, arena.rig.id)
+      case 'allPatch': return allPatch.name + ' patch · ' + allPatch.describe
       case 'health': return 'Health restored'
       case 'armor': return 'Armor +' + event.amount
       case 'ammo': return 'Ammo collected'
@@ -745,7 +750,7 @@ async function start() {
     } else previous.add(arena.movement.position).sub(current)
     current.copy(arena.movement.position)
     const state = snapshot.ffa
-    if (priorStatus !== state.status && state.status === 'transition' && state.candidate === arena.id) {
+    if (priorStatus !== state.status && state.status === 'final') {
       input.clear()
       input.yaw = arena.look.aim.yaw
       input.pitch = arena.look.aim.pitch
@@ -768,10 +773,10 @@ async function start() {
       field.update([], [], [], 0, 0, camera.view.quaternion)
       field.deliveries([], 0, 0, 0)
     }
-    hud.score(state.ranking, snapshot.operators, arena.id, state.result?.damage)
+    hud.score(state.result?.placement ?? (state.status === 'final' ? state.final?.ranking ?? [] : state.ranking), arena.id)
     hud.match(state, snapshot.operators)
     if (debug.checked && state.bots) botTable(state.bots)
-    deathKiller = arena.life.killer === 'fall' ? 'Fall' : arena.life.killer === arena.id ? 'Self damage'
+    deathKiller = arena.life.killer === 'fall' ? 'Fall' : arena.life.killer === 'ring-out' ? 'Ring-out' : arena.life.killer === 'splat' ? 'Splat' : arena.life.killer === arena.id ? 'Self damage'
       : arena.life.killer ? playerLabel(arena.life.killer) ?? 'Opponent' : undefined
     for (const event of snapshot.progression) {
       if (event.type === 'supplyArrival' || event.type === 'supplyBreak') {
@@ -795,17 +800,16 @@ async function start() {
         audio.prismBreak(event.position, listener, input.facing(), event.owner === arena.id)
       }
       audio.progression(event, listener, input.facing())
-      const grower = event.type === 'selection' && snapshot.operators.find(player => player.id === state.candidate)
-      if (grower) audio.titanGrowth(grower.position, spectating?.position ?? arena.movement.position, input.facing())
       const notice = progressNotice(event)
       if (notice) hud.showNotice(notice, performance.now())
     }
     syncLobby(state, snapshot.operators)
     if (priorStatus !== state.status && state.status === 'finished') {
-      const place = state.ranking.findIndex(rank => rank.id === arena.id)
-      const mine = state.ranking[place]
+      const placement = state.result?.placement ?? []
+      const place = placement.findIndex(rank => rank.id === arena.id)
+      const mine = placement[place]
       if (mine) {
-        saveLastMatch({ place: place + 1, pilots: state.ranking.length, patches: mine.patches, kills: mine.kills, deaths: mine.deaths, at: Date.now() })
+        saveLastMatch({ place: place + 1, pilots: placement.length, patches: mine.patches, kills: mine.kills, deaths: mine.deaths, at: Date.now() })
         showLastMatch()
       }
       pause.hidden = capture || Boolean(review)
@@ -825,7 +829,8 @@ async function start() {
     snapshot: receive,
     event(event, phase, owner, tick, revision) {
       const played = handleEvent(event, capture ? captureNow : performance.now(), phase, owner, tick, revision)
-      if (played && capture && (phase !== 'predicted' || event.type === 'ability' || event.type === 'melee' || event.type === 'dash')) captureEvents.push(event)
+      if (played && capture && (phase !== 'predicted' || event.type === 'ability' || event.type === 'melee'
+        || event.type === 'dash' || event.type === 'maneuver' || event.type === 'tether')) captureEvents.push(event)
     },
     closed() { exit(true) },
     wrongMap(id) {
@@ -842,22 +847,17 @@ async function start() {
     if (!connection?.isSolo) return
     void lock()
     options = readOptions()
-    if (titanSetup) {
-      titanSetup = selectedTitanSetup()
-      options.bots = titanSetup.bots
-    }
     updateSettings()
     message.hidden = true
     clock.reset()
     input.clear()
-    connection.restart(options, titanSetup?.side)
+    connection.restart(options)
   }
 
   function exit(disconnected: boolean) {
     const prior = connection
     connection = undefined
     practice = false
-    titanSetup = undefined
     options = undefined
     if (!disconnected) void prior?.leave()
     if (input.locked) document.exitPointerLock()
@@ -885,35 +885,14 @@ async function start() {
     switchArena(range)
     void lock()
   }
-  function enterPracticeBattle(side: 'pilot' | 'mech', bots = 1) {
-    practice = false
-    titanSetup = { side, bots }
-    if (!connection?.isSolo) connection = MatchConnection.solo(handlers, map)
-    options = { ...readOptions(), bots }
-    updateSettings()
-    connection.restart(options, side)
-  }
-  function selectedTitanSetup() {
-    return {
-      side: practiceSide.value === 'pilot' ? 'pilot' as const : 'mech' as const,
-      bots: practiceSide.value === 'squad' ? 4 : 1,
-    }
-  }
   element<HTMLButtonElement>('practice-meteor').onclick = () => {
     if (joiningRoom || connection && !connection.isSolo) return
     practice = false
-    titanSetup = undefined
     if (!connection?.isSolo) connection = MatchConnection.solo(handlers, map)
-    connection.restart(readOptions(), undefined, match => startMeteorEvent(match))
+    connection.restart(readOptions(), match => { triggerFieldEvent(match, 'meteorShower') })
     void lock()
   }
   element<HTMLButtonElement>('practice-meteor').hidden = !map.meteorSites?.length
-  practiceBattle.onclick = () => {
-    if (joiningRoom || connection && !connection.isSolo) return
-    const { side, bots } = selectedTitanSetup()
-    enterPracticeBattle(side, bots)
-    void lock()
-  }
   element('refill-practice-vitals').onclick = () => {
     if (!practice) return
     refillPracticeVitals(range)
@@ -974,7 +953,7 @@ async function start() {
 
   join.onclick = async () => {
     joiningRoom = true
-    play.disabled = join.disabled = practiceButton.disabled = practiceBattle.disabled = true
+    play.disabled = join.disabled = practiceButton.disabled = true
     text(joinLabel, 'Connecting…')
     message.hidden = true
     try {
@@ -992,7 +971,6 @@ async function start() {
       resetJoin()
     } finally {
       joiningRoom = false
-      practiceBattle.disabled = Boolean(connection && !connection.isSolo)
     }
   }
 
@@ -1022,17 +1000,17 @@ async function start() {
   const castSettingsKey = 'bedlock-casting'
   try {
     const saved = JSON.parse(localStorage.getItem(castSettingsKey) ?? '{}')
-    input.restoreBindings(saved.parry, saved.dash)
+    input.restoreBindings(saved.parry, saved.dash, saved.grapple)
   } catch { /* Use defaults when settings cannot be read. */ }
   function saveCasting() {
     try {
       localStorage.setItem(castSettingsKey, JSON.stringify({
-        parry: input.parryCode, dash: input.dashCode,
+        parry: input.parryCode, dash: input.dashCode, grapple: input.grappleCode,
       }))
     } catch { /* The bindings still apply to this session. */ }
   }
   for (const [action, control, hint] of [
-    ['parryCode', 'bind-parry', 'parry-key'], ['dashCode', 'bind-dash', 'dash-key'],
+    ['parryCode', 'bind-parry', 'parry-key'], ['dashCode', 'bind-dash', 'dash-key'], ['grappleCode', 'bind-grapple', 'grapple-key'],
   ] as const) {
     const button = element<HTMLButtonElement>(control)
     const update = (code: string | undefined) => {
@@ -1041,6 +1019,10 @@ async function start() {
       text(button, label)
       text(element(hint), action === 'dashCode' ? dashHint : label)
       if (action === 'parryCode' && code) hud.parryKey = label
+      if (action === 'grappleCode') {
+        hud.grappleKey = label
+        grappleMarker.querySelector('kbd')!.textContent = label
+      }
     }
     update(input[action])
     button.onclick = () => {
@@ -1073,7 +1055,7 @@ async function start() {
 
   // Practice overrides are session-only; each load starts from shared content defaults.
   applySliders(tuning)
-  const devPreferences = persistControls('bedlock-developer-settings-v2', [practiceSide, telemetry, routes], () => {
+  const devPreferences = persistControls('bedlock-developer-settings-v2', [telemetry, routes], () => {
     applySliders(tuning)
     syncDebug()
   })
@@ -1115,7 +1097,8 @@ async function start() {
   switchArena(range)
   resetJoin()
   if (review) {
-    enterPracticeBattle('pilot')
+    connection = MatchConnection.solo(handlers, map)
+    connection.restart({ ...readOptions(), bots: 1 })
     input.yaw = review.yaw
   }
 
@@ -1137,13 +1120,12 @@ async function start() {
     connection?.advanceView(now)
     const state = connection?.ffa
     const live = state?.status === 'live'
-    const boss = state?.status === 'boss'
+    const final = state?.status === 'final'
     const dead = isDead(arena.vitals)
     const engaged = input.locked || capture
     const simStart = capture || benchmark ? performance.now() : 0
     let edge = true
-    const selecting = state?.status === 'transition'
-    const simulate = connection?.isSolo ? Boolean((live || selecting || boss) && (engaged || dead))
+    const simulate = connection?.isSolo ? Boolean((live || final) && (engaged || dead))
       : Boolean(connection?.arena || practice && (input.locked || dead || Boolean(benchmark && capture)))
     const blend = simulate && !review ? clock.advance(elapsed, () => {
       const tickStart = benchmark?.beginTick() ?? 0
@@ -1154,7 +1136,7 @@ async function start() {
       const command = recorded ? { ...recorded,
         combat: edge ? recorded.combat
           : { ...recorded.combat, deployPressed: false, meleePressed: false,
-            parryPressed: false, dashPressed: false, roarPressed: false,
+            parryPressed: false, dashPressed: false, grapplePressed: false,
             reload: false, cycleWeapon: false, dropWeapon: false, selectSlot: undefined },
         movement: edge ? recorded.movement : { ...recorded.movement, jump: false, boostPressed: false },
       } : { movement: input.sample(), combat: input.sampleCombat(), aim: input.sampleAim() }
@@ -1180,7 +1162,7 @@ async function start() {
     const remote = connection?.remoteOperators() ?? []
     rendered.lerpVectors(previous, current, blend)
     connection?.applyCorrection(rendered, elapsed)
-    const candidates = (watching && live) ? availableSpectators() : []
+    const candidates = (watching && (live || final)) ? availableSpectators() : []
     const target = candidates.find(player => player.id === followed) ?? candidates[0]
     followed = target?.id
     spectating = target && (remote.find(player => player.id === target.id && player.health > 0) ?? target)
@@ -1190,15 +1172,16 @@ async function start() {
     const flying = canChase && drone?.phase === 'deployed' && drone.ability === 'goose'
     if (!canChase) camera.clearChase()
     const aftermath = canChase && !flying && camera.gooseAftermath(arena, elapsed,
-      drone?.phase === 'recalling' && drone.ability === 'goose', reducedMotion.matches)
-    const glance = !spectating && !flying && !aftermath && !reducedMotion.matches && arena.role === 'pilot'
+      drone?.phase === 'recalling' && drone.ability === 'goose', false)
+    const glance = !spectating && !flying && !aftermath
       ? lookBack.update(rendered, arena.movement.velocity, remote, elapsed) : undefined
-    const aim = flying || aftermath ? directionOf(input.yaw, input.pitch) : camera.update(rendered, arena, input, elapsed, weapon, glance, reducedMotion.matches)
+    const aim = flying || aftermath ? directionOf(input.yaw, input.pitch)
+      : camera.update(rendered, arena, input, elapsed, weapon, glance, nearestRival(rendered, remote))
     if (spectating) camera.spectate(spectating, arena, elapsed)
     else if (flying) {
       const { cruiseSpeed, topSpeed } = pilotAbilities.goose
       const boost = clamp((length(drone.motion.velocity) - cruiseSpeed) / (topSpeed - cruiseSpeed), 0, 1)
-      camera.chase(drone.pose.position, aim, arena, elapsed, boost, reducedMotion.matches)
+      camera.chase(drone.pose.position, aim, arena, elapsed, boost, false)
     }
     if (shot?.eye && shot.focus) {
       camera.view.position.copy(shot.eye)
@@ -1216,8 +1199,20 @@ async function start() {
     const local = pilotView(arena)
     local.position = rendered
     const alive = local.health > 0
+    const anchor = engaged && alive && !spectating && !review && !shot?.eye && !flying && !aftermath
+      ? tetherAnchor(arena, input.sampleAim()) : undefined
+    grappleMarker.hidden = true
+    if (anchor && hasClearPath(arena.world.terrain, camera.view.position, anchor)) {
+      camera.view.updateMatrixWorld()
+      const projected = grappleProjection.copy(anchor).project(camera.view)
+      if (projected.z >= -1 && projected.z <= 1 && Math.abs(projected.x) < 0.96 && Math.abs(projected.y) < 0.94) {
+        grappleMarker.style.left = (projected.x + 1) * 50 + '%'
+        grappleMarker.style.top = (1 - projected.y) * 50 + '%'
+        grappleMarker.hidden = false
+      }
+    }
     const viewTick = connection?.presentationTick ?? arena.world.tick
-    ownView.update({ ...local, patches: arena.patches }, arena.world.tick, viewElapsed, groundAt, {
+    ownView.update({ ...local, seat: connection?.operators.find(actor => actor.id === arena.id)?.seat, patches: arena.patches }, arena.world.tick, viewElapsed, groundAt, {
       yaw: input.yaw, direction: aim, aiming: input.aiming && !flying && !aftermath, grounded: review?.grounded,
       sights: spectating || review || shot?.eye || flying || aftermath ? undefined : { camera: camera.view, ads: arena.look.aimRig.ads },
     })
@@ -1235,7 +1230,7 @@ async function start() {
     })
     opponents.update(remote, viewTick, camera.view.quaternion, viewElapsed, groundAt)
     wakes.update([local, ...remote], arena.id, camera.view.position)
-    pounceArcs.update(review || shot?.eye ? [] : [local, ...remote], arena.id)
+    stage.water?.update(local, remote, now * .001)
     abilityView.update(arena, local, remote, elapsed, viewTick, connection?.fieldProjectiles())
     effects.update(elapsed, camera.view.quaternion, blend)
     explosions.update(elapsed, camera.view)
@@ -1256,7 +1251,10 @@ async function start() {
       strikes: ranged ? strikeStates(rangeWorld) : connection?.ffa?.strikes ?? [], holes: shownHoles, holders,
       preview: aiming ? strikeTarget(arena) : undefined }, elapsed, camera.view)
     stage.meteorTint(meteors.update(connection?.ffa?.meteor, viewTick, elapsed, camera.view))
+    finalView.update(connection?.ffa?.final, connection?.ffa?.status === 'final', arena.id)
+    finalView.percents(remote)
     sparkles.resize(canvas.clientHeight, camera.view.fov)
+    speedLines.update(!spectating && !review && !flying && !aftermath ? camera.speedFeel : 0, elapsed, camera.view, arena.movement.velocity)
     sparkles.update(elapsed)
     anime.update(elapsed, camera.view, [{ ...local, id: arena.id, position: rendered }, ...remote])
     hud.barrage((connection || ranged) && alive ? charges : 0)
@@ -1289,33 +1287,12 @@ async function start() {
     field.routes(debugVisible && showRoutes ? state?.bots : undefined)
     if (debugVisible) text(element('debug-match'), `Seed ${options?.seed} · ${options?.difficulty} · ${connection?.speed}×`)
 
-    const gameplay = !review && (live || selecting || boss || practice) && alive && engaged && !spectating && !shot?.eye
-    hud.visible(Boolean(gameplay), arena.role === 'mech', flying, aftermath)
+    const gameplay = !review && (live || final || practice) && alive && engaged && !spectating && !shot?.eye
+    hud.visible(Boolean(gameplay), flying, aftermath)
     updateCastContext()
     element('game').dataset.spectating = String(Boolean(spectating))
-    element('pilot-round').hidden = !(live || state?.status === 'transition') || (!engaged && !dead) || Boolean(shot?.eye)
-    element('boss-hud').hidden = !boss || Boolean(review || shot?.eye)
-    if (boss && state) {
-      const mech = connection?.operators.find(player => player.id === state.candidate)
-      const remaining = Math.ceil(state.remaining)
-      text(element('boss-time'), `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`)
-      text(element('boss-health-number'), `${Math.ceil(state.bossHealth)} / ${state.bossMaxHealth}`)
-      element<HTMLElement>('boss-health-fill').style.scale = `${state.bossMaxHealth ? state.bossHealth / state.bossMaxHealth : 0} 1`
-      text(element('boss-survivors'), arena.id === state.candidate ? 'Survive the clock' : 'Kill the Titan')
-      const actions = local.titan
-      if (actions) updateTitanHud(actions)
-      text(element('boss-role'), arena.id === state.candidate
-        ? 'Survive the clock · LMB Smash · RMB hold Pounce · Shift jets/dash · R Roar'
-        : (() => {
-          const target = mech && vec(mech.position.x - rendered.x, 0, mech.position.z - rendered.z)
-          const degrees = target ? (Math.atan2(-target.x, -target.z) - input.yaw) * 180 / Math.PI : 0
-          const bearing = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(((degrees + 360) % 360) / 45) % 8]
-          const range = mech ? Math.round(Math.hypot(mech.position.x - rendered.x, mech.position.z - rendered.z)) : 0
-          return `PILOT TEAM · Titan ${bearing} / ${range} m`
-        })())
-      text(element('boss-label'), mech ? `${pilotName(mech.seat, mech.id, arena.id)} · TITAN` : 'TITAN')
-    }
-    showDeathStatus(arena, Boolean(live || boss || practice), deathKiller)
+    element('pilot-round').hidden = !(live || final) || (!engaged && !dead) || Boolean(shot?.eye)
+    showDeathStatus(arena, Boolean(live || final || practice), deathKiller)
     pause.hidden = capture || Boolean(review) || !menu.developerOpen
       && (input.locked || !element('respawn').hidden) && priorStatus !== 'finished'
     hud.animate(now, camera.view.fov, canvas.clientHeight, input.aiming, weapon)
@@ -1323,8 +1300,8 @@ async function start() {
       hud.update()
       hud.nearbyPickup(fieldState?.pickups ?? [])
       if (connection && !connection.isSolo) {
-        text(element('network-population'), live ? 'Match in progress' : `${connection.operators.length} / 8 · Round ${state?.round ?? 1}`)
-        netStatus.dataset.ready = String(Boolean(live))
+        text(element('network-population'), live || final ? 'Match in progress' : `${connection.operators.length} / 8 · Round ${state?.round ?? 1}`)
+        netStatus.dataset.ready = String(live || final)
         text(element('network-rtt'), connection.rtt === undefined ? '' : `${connection.rtt} ms`)
       }
       lastHud = now
@@ -1363,7 +1340,7 @@ async function start() {
           return
         }
         connection = MatchConnection.solo(handlers, map, benchmark ? () => captureNow : undefined)
-        connection.restart({ seed: setup.seed, bots: setup.bots, difficulty: 'Hard' }, setup.mech ? 'mech' : undefined, match => {
+        connection.restart({ seed: setup.seed, bots: setup.bots, difficulty: 'Hard' }, match => {
           if (benchmark) capturedMatch = match
           for (const pilot of operators(match)) {
             const mark = pilot.brain ? setup.seats?.[pilot.seat - 1] : setup.spawn

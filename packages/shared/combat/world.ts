@@ -1,3 +1,4 @@
+import { collectCapShoves, resolveCapShoves } from './cap-moments'
 import { chestPoint } from './aim'
 import { addGuidanceTarget } from './guidance'
 import { disposeMotor } from '../movement/motor'
@@ -7,15 +8,12 @@ import { clearBufferedInput, createPilot, type Pilot, type PilotOptions } from '
 import { prepareCharacterImpulse, receiveImpulses } from './reaction'
 import { movePilot, resolvePilot } from './motion'
 import { collectMelee, resolveMelee } from './weapons'
-import { collectSweepingStrike, resolveSweepingStrike } from './sweeping-strike'
-import { carryHeld, collectPounce, collectThrown, resolveActionImpacts, resolvePounce, resolveThrown } from './action-motion'
-import { aimedPounce, sweepingStrike } from './operator-actions'
 import type { ArenaInput, CombatEventRecord } from './combat-input'
 import { motorHitboxes, type CombatPose, type CombatTarget } from './hitboxes'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import { createStage, type StageSource } from '../physics/stage'
 import type { ArenaMap } from '../../content/maps/arena'
-import { plus, vec, type Vec3 } from '../movement/math'
+import { vec, type Vec3 } from '../movement/math'
 import { advanceFractures, freshFractures, type FractureState } from './fracture'
 import { syncSalvage, type SalvageRuntime } from './salvage'
 import { clamp, combatTuning, isDead, type Damage } from './rules'
@@ -39,6 +37,7 @@ export interface CombatPolicy {
   /** Ticks between what the shooter saw and the present, for advancing new bolts. */
   latency?(source: string): number
   damaged(damage: Damage, amount: number): void
+  pushed?(source: string, target: string): void
   /** A blade launch (`launch`) or spike landed on a surviving pilot, along `direction`. Called after its damage. */
   knocked?(source: string, target: string, kind: 'launch' | 'spike', direction: Vec3): void
   /** A parry caught `attacker`'s swing. */
@@ -124,14 +123,13 @@ export function spawnPilot(world: CombatWorld, spawn: Vec3, options?: PilotOptio
   world.entities.set(id, health, pilot.vitals)
   world.entities.set(id, hurtbox, { target: pilot, parts: pose => motorHitboxes(pilot, pose),
     protectedUntil: () => pilot.life.spawnProtectedUntil })
-  addGuidanceTarget(world, id, () => pilot.role === 'mech'
-    ? plus(pilot.movement.position, vec(0, pilot.movement.height / 2)) : chestPoint(pilot.movement))
+  addGuidanceTarget(world, id, () => chestPoint(pilot.movement))
   world.entities.set(id, contactGeometry, () => motorHitboxes(pilot))
   addBody(world, id, pilot.movement, pilot.movement, {
     get mass() { return pilot.movement.tuning.mass },
     center: () => chestPoint(pilot.movement),
     contactPoint,
-    areaCenter: point => pilot.role === 'mech' ? contactPoint(point) : chestPoint(pilot.movement),
+    areaCenter: () => chestPoint(pilot.movement),
     available: source => !isDead(pilot.vitals) && (source === id || (
       pilot.life.spawnProtectedUntil <= world.tick && world.policy.allowsInfluence?.(source, id) !== false)),
     prepareImpulse: impulse => prepareCharacterImpulse(pilot, impulse),
@@ -175,28 +173,14 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
     if (input.active === false) clearBufferedInput(pilot)
     return movePilot(pilot, input)
   })
-  // Held bodies ride at their holders' hands once every holder has moved.
-  carryHeld(world)
-
-  // Capture all melee, grab and throw contacts before resolving any. Rotate action initiative for fairness.
+  // Capture all contacts before resolving any. Rotate action initiative for fairness.
   if (rotate && ready.length > 1) ready.push(...ready.splice(0, world.tick % ready.length))
-  const melee = ready.map(({ pilot }) => {
-    return world.entities.get(pilot.id, sweepingStrike)
-      ? collectSweepingStrike(pilot, starts?.get(pilot.id) ?? pilot.movement.position, starts)
-      : collectMelee(pilot, starts)
-  })
-  const pounces = starts && ready.some(({ pilot }) => world.entities.get(pilot.id, aimedPounce)) ? ready.map(({ pilot }) => collectPounce(pilot, starts.get(pilot.id) ?? pilot.movement.position, starts)) : undefined
-  const throws = collectThrown(world)
+  const melee = ready.map(({ pilot }) => collectMelee(pilot, starts))
   const rams = collectRams(world, ready.map(({ pilot }) => pilot), starts)
-  for (const contact of melee) {
-    if (!contact) continue
-    if ('profile' in contact) resolveSweepingStrike(contact)
-    else resolveMelee(contact)
-  }
-  for (const contact of pounces ?? []) if (contact) resolvePounce(contact)
-  resolveThrown(world, throws)
+  const shoves = collectCapShoves(world, ready.map(({ pilot }) => pilot), starts)
+  for (const contact of melee) if (contact) resolveMelee(contact)
   resolveRams(world, rams)
-  for (const { pilot } of ready) resolveActionImpacts(pilot)
+  resolveCapShoves(world, shoves)
   for (const { pilot, input } of ready) resolvePilot(pilot, input.combat)
   for (const { pilot, input } of ready) resolveBarrage(pilot, input.combat)
   advanceDrones(world, ready)

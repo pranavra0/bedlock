@@ -15,7 +15,8 @@ import { equipAbility } from '../combat/abilities'
 import { rigIds } from '../../content/rigs/pilot'
 import { equipRig } from '../combat/rig'
 import { patchCap, patchIds, patchSpill, spillable, type Patch } from '../../content/patches/pilot'
-import { addPatches } from '../combat/patches'
+import { addPatches, magazineSize } from '../combat/patches'
+import { applyRoleProfile } from '../combat/combatant'
 import { type LootContents, supplyFlight } from './ffa'
 import { groundPosition, canPlace, cut, distanceToTerrain, hasClearPath, sweepStage } from '../physics/stage'
 import { burstCrate } from './field-loot'
@@ -49,11 +50,13 @@ export function pop(match: Match, strength = 1) {
   return vec(Math.cos(angle) * speed, patchSpill.pop.lift * (0.8 + 0.4 * match.random()), Math.sin(angle) * speed)
 }
 
+export type SpillVerb = 'damage' | 'launch' | 'spike' | 'parry' | 'death' | 'bounty death' | 'rig overflow'
+
 /**
  * Takes up to `count` random patches off the pilot and throws each from its chest at `velocity()`. They stay out
  * of its own reach for the lockout.
  */
-function spillPatches(match: Match, arena: Operator, count: number, velocity: () => Vec3) {
+function spillPatches(match: Match, arena: Operator, verb: SpillVerb, count: number, velocity: () => Vec3) {
   const at = spillPoint(arena)
   for (let index = 0; index < count; index++) {
     const patch = drawCarried(match, arena)
@@ -61,6 +64,8 @@ function spillPatches(match: Match, arena: Operator, count: number, velocity: ()
     addPatches(arena, patch, -1)
     spawnPickup(match, at, { kind: 'patch', patch }, arena.id, velocity())
     match.notices.push({ owner: arena.id, event: { type: 'spill', patch, position: at } })
+    arena.progress.spilled++
+    match.onPatchSpill?.(verb)
   }
 }
 
@@ -75,14 +80,14 @@ const leakDamage = (arena: Operator) =>
  */
 export function spillOnHit(match: Match, damage: Damage, amount: number) {
   const victim = getOperator(match, damage.target)
-  if (match.status !== 'live' || !victim || victim.role !== 'pilot' || damage.source === damage.target
+  if (match.status !== 'live' || !victim || damage.source === damage.target
     || !getOperator(match, damage.source) || (damage.delivery === 'melee' && damage.heavy)) return
   victim.progress.spill += amount
   const threshold = leakDamage(victim)
   const count = Math.floor(victim.progress.spill / threshold)
   if (!count) return
   victim.progress.spill -= count * threshold
-  spillPatches(match, victim, count, () => pop(match))
+  spillPatches(match, victim, 'damage', count, () => pop(match))
 }
 
 /**
@@ -91,10 +96,10 @@ export function spillOnHit(match: Match, damage: Damage, amount: number) {
  */
 export function knockPatches(match: Match, id: string, kind: 'launch' | 'spike', direction: Vec3) {
   const victim = getOperator(match, id)
-  if (match.status !== 'live' || !victim || victim.role !== 'pilot' || isDead(victim.vitals)) return
+  if (match.status !== 'live' || !victim || isDead(victim.vitals)) return
   const { count, speed, spread } = patchSpill[kind]
   const extra = Math.floor(spillable(victim.patches) / patchSpill.leak.knockPer)
-  spillPatches(match, victim, count + extra, () => plus(scale(direction, speed * (0.85 + 0.3 * match.random())),
+  spillPatches(match, victim, kind, count + extra, () => plus(scale(direction, speed * (0.85 + 0.3 * match.random())),
     vec((match.random() - 0.5) * 2 * spread, (match.random() - 0.5) * spread, (match.random() - 0.5) * 2 * spread)))
 }
 
@@ -102,7 +107,7 @@ export function knockPatches(match: Match, id: string, kind: 'launch' | 'spike',
 export function stealPatch(match: Match, defenderId: string, attackerId: string) {
   const defender = getOperator(match, defenderId)
   const attacker = getOperator(match, attackerId)
-  if (match.status !== 'live' || !defender || !attacker || defender.role !== 'pilot' || attacker.role !== 'pilot'
+  if (match.status !== 'live' || !defender || !attacker
     || isDead(defender.vitals) || isDead(attacker.vitals)) return
   for (let index = 0; index < patchSpill.parry; index++) {
     const patch = drawCarried(match, attacker)
@@ -110,6 +115,9 @@ export function stealPatch(match: Match, defenderId: string, attackerId: string)
     addPatches(attacker, patch, -1)
     const from = spillPoint(attacker)
     match.notices.push({ owner: attacker.id, event: { type: 'spill', patch, position: from } })
+    attacker.progress.spilled++
+    defender.progress.stolen++
+    match.onPatchSpill?.('parry')
     if (addPatches(defender, patch, 1)) {
       match.notices.push({ owner: defender.id, event: { type: 'steal', patch, position: spillPoint(defender) } })
     } else {
@@ -122,7 +130,7 @@ export function stealPatch(match: Match, defenderId: string, attackerId: string)
 /** A parry sends eligible loose patches toward the defender along a clear path. */
 export function pullPatches(match: Match, id: string) {
   const arena = getOperator(match, id)
-  if (match.status !== 'live' || !arena || arena.role !== 'pilot' || isDead(arena.vitals)) return
+  if (match.status !== 'live' || !arena || isDead(arena.vitals)) return
   const at = spillPoint(arena)
   const { radius, speed, catchDelay } = patchSpill.parryPull
   for (const loot of pickups(match)) {
@@ -149,6 +157,8 @@ function shedOverflow(match: Match, arena: Operator) {
     for (let index = 0; index < over; index++) {
       spawnPickup(match, spillPoint(arena), { kind: 'patch', patch }, arena.id, pop(match))
       match.notices.push({ owner: arena.id, event: { type: 'spill', patch, position: spillPoint(arena) } })
+      arena.progress.spilled++
+      match.onPatchSpill?.('rig overflow')
     }
   }
 }
@@ -192,11 +202,11 @@ export function flyLoot(match: Match) {
 export function dropWeapon(match: Match, owner: string, slot: WeaponSlot) {
   const pilot = getOperator(match, owner)
   if (!pilot || !canPlay(match)) return
-  scatter(match, pilot, pilot.movement.position, { kind: 'weapon', weapon: slot.weapon, ammo: slot.ammo, reserve: slot.reserve },
+  scatter(match, pilot, pilot.movement.position, { kind: 'weapon', weapon: slot.weapon, ammo: slot.ammo, reserve: slot.reserve, ...(slot.form && { form: slot.form }) },
     { reach: 1.2, heldFrom: owner })
 }
 
-const canPlay = (match: Match) => match.status === 'live' || match.status === 'boss'
+const canPlay = (match: Match) => match.status === 'live'
 
 /**
  * A death drops the pilot's field weapons, ability and rig, spills half its patches (rounded up; more with a bounty),
@@ -206,13 +216,12 @@ export function died(match: Match, id: string, damage: Damage) {
   const victim = getOperator(match, id)!
   // A held barrage dies with its pilot: the holder is the one everybody hunts.
   match.entities.remove(id, barrage)
-  if (match.status === 'boss' && id !== match.candidate && damage.source === match.candidate) match.mechKills++
-  if (victim.role !== 'pilot' || !canPlay(match)) return
+  if (!canPlay(match)) return
   const at = victim.movement.position
   const { arsenal } = victim.weaponControl
   for (const slot of arsenal.slots) {
     if (slot.weapon !== 'pistol' && slot.ammo + slot.reserve > 0) {
-      scatter(match, victim, at, { kind: 'weapon', weapon: slot.weapon, ammo: slot.ammo, reserve: slot.reserve })
+      scatter(match, victim, at, { kind: 'weapon', weapon: slot.weapon, ammo: slot.ammo, reserve: slot.reserve, ...(slot.form && { form: slot.form }) })
     }
   }
   victim.weaponControl.arsenal = freshArsenal()
@@ -223,7 +232,6 @@ export function died(match: Match, id: string, damage: Damage) {
   if (rig) scatter(match, victim, at, { kind: 'rig', rig })
   equipRig(victim, undefined)
   victim.armor.value = 0
-  if (match.status !== 'live') return
   const state = victim.progress
   const attacker = damage.source !== id ? getOperator(match, damage.source) : undefined
   if (attacker) {
@@ -233,10 +241,11 @@ export function died(match: Match, id: string, damage: Damage) {
       match.notices.push({ event: { type: 'bounty', position: attacker.movement.position } })
     }
   }
-  const share = hasBounty(match, victim) ? patchSpill.bountyShare : patchSpill.deathShare
+  const bounty = hasBounty(match, victim)
+  const share = bounty ? patchSpill.bountyShare : patchSpill.deathShare
   state.streak = 0
   state.spill = 0
-  spillPatches(match, victim, Math.ceil(spillable(victim.patches) * share), () => pop(match, 1.4))
+  spillPatches(match, victim, bounty ? 'bounty death' : 'death', Math.ceil(spillable(victim.patches) * share), () => pop(match, 1.4))
   // A fresh life sheds its down-patches.
   for (const patch of patchIds) if (victim.patches[patch] < 0) addPatches(victim, patch, -victim.patches[patch])
 }
@@ -370,7 +379,7 @@ export function collectLoot(match: Match, starts?: ReturnType<typeof lootCatchSt
     if (pickup.looseUntil !== undefined && match.tick < pickup.looseUntil) continue
     for (let index = 0; index < players.length; index++) {
       const arena = players[(match.tick + index) % players.length]
-      if (arena.role !== 'pilot' || isDead(arena.vitals) || pickup.heldFrom === arena.id
+      if (isDead(arena.vitals) || pickup.heldFrom === arena.id
         || pickup.batUntil !== undefined && match.tick < pickup.batUntil && pickup.battedBy !== arena.id) continue
       // Loot in flight is caught around the chest.
       const at = pickup.velocity ? plus(arena.movement.position, vec(0, 0.85)) : arena.movement.position
@@ -409,11 +418,18 @@ function crossedLoot(match: Match, from: Vec3, to: Vec3, path: { from: Vec3; to:
 function grant(match: Match, arena: Operator, pickup: FieldLoot) {
   const { arsenal } = arena.weaponControl
   switch (pickup.kind) {
-    case 'weapon':
-      // A carried weapon takes the rounds as reserve. A new one needs a free slot.
-      if (arsenal.slots.length >= weaponSlots && !arsenal.slots.some(slot => slot.weapon === pickup.weapon)) return false
-      addWeapon(arsenal, freshSlot(pickup.weapon, pickup.ammo, pickup.reserve))
+    case 'weapon': {
+      // A carried weapon refills and grows by a Drone patch. A new one needs a free slot.
+      const carried = arsenal.slots.find(slot => slot.weapon === pickup.weapon)
+      if (arsenal.slots.length >= weaponSlots && !carried) return false
+      addWeapon(arsenal, { ...freshSlot(pickup.weapon, pickup.ammo, pickup.reserve), ...(pickup.form && { form: pickup.form }) })
+      if (carried) {
+        carried.ammo = Math.max(carried.ammo, magazineSize(arena, carried.weapon))
+        addPatches(arena, 'drone', match.rules.sameWeaponDrone)
+      }
+      applyRoleProfile(arena)
       return true
+    }
     case 'ability': {
       // The same ability tops its charges up; another one swaps in while the gunbot is home, dropping the old one.
       const { abilities } = arena
@@ -439,6 +455,11 @@ function grant(match: Match, arena: Operator, pickup: FieldLoot) {
     }
     case 'patch':
       return pickup.down ? addPatches(arena, pickup.patch, -1, true) < 0 : addPatches(arena, pickup.patch, 1) > 0
+    case 'allPatch': {
+      let added = 0
+      for (const patch of patchIds) added += addPatches(arena, patch, 1)
+      return added > 0
+    }
     case 'health':
       if (arena.vitals.value >= arena.vitals.max) return false
       healVitals(arena.vitals, pickup.amount)
@@ -461,6 +482,7 @@ export function supplyStates(match: Match) {
   }))
 }
 
+/** Capsules descend and land. */
 export function advanceSupplies(match: Match, tick: number) {
   for (const supply of match.entities.values(supplyComponent)) {
     if (tick > supply.landAt) continue
@@ -469,15 +491,10 @@ export function advanceSupplies(match: Match, tick: number) {
     supply.position = plus(supply.ground, vec(0, height))
     if (tick === supply.landAt) match.notices.push({ event: { type: 'supplyArrival', position: supply.ground } })
   }
-  const interval = Math.max(1, ticks(match.rules.supplyInterval))
-  const lead = Math.min(ticks(supplyFlight.approach), Math.floor(interval / 2))
-  const releaseAt = Math.max(match.supplyAt, tick + lead)
-  const capsules = match.entities.values(supplyComponent).filter(supply => !supply.crate).length
-  if (tick >= match.supplyAt - lead && releaseAt < match.endAt && capsules < match.rules.supplyLimit) {
-    match.supplyAt = releaseAt + interval
-    dispatchSupply(match, releaseAt, tick)
-  }
+}
 
+/** Dropships due this tick release their capsules. The supply drop events dispatch them (`field-events.ts`). */
+export function releaseDeliveries(match: Match, tick: number) {
   for (const delivery of deliveries(match)) {
     if (delivery.releaseAt !== tick || supplyOverlapsPilot(match, delivery.release, 1.35, 2.2, 1.35)) continue
     const finale = match.meteor?.strikes.find(strike => strike.giant && !strike.impact)
@@ -530,10 +547,14 @@ function supplyOverlapsPilot(match: Match, point: Vec3, radius: number, below: n
   return false
 }
 
-function dispatchSupply(match: Match, releaseAt: number, tick: number) {
+/**
+ * Sends a dropship to release a capsule at `releaseAt` over the first clear site of `sites` (by default the map's supply
+ * sites), starting from a random one.
+ */
+export function dispatchSupply(match: Match, releaseAt: number, tick: number, sites: readonly Vec3[] = match.map.supplies) {
   const arena = operators(match)[0]
-  if (!arena) return
-  const { supplies } = match.map
+  if (!arena || !sites.length) return
+  const supplies = sites
   const offset = Math.floor(match.random() * supplies.length)
   for (let index = 0; index < supplies.length; index++) {
     const site = supplies[(offset + index) % supplies.length]
@@ -578,6 +599,7 @@ export function supplyContents(match: Match): LootContents[] {
     contents.push(rules.supplyDownChance > 0 && match.random() < rules.supplyDownChance
       ? { kind: 'patch', patch, down: true } : { kind: 'patch', patch })
   }
+  if (match.random() < rules.supplyAllPatchChance) contents.push({ kind: 'allPatch' })
   if (match.random() < rules.supplyEquipmentChance) contents.push(drawEquipment(match))
   if (rules.supplyRigChance > 0 && match.random() < rules.supplyRigChance) contents.push({ kind: 'rig', rig: pick(match, rigIds) })
   if (match.random() < rules.supplyHealChance) contents.push({ kind: 'health', amount: rules.supplyHeal })

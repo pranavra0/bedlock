@@ -9,7 +9,7 @@ import { patchedRig, setPatchCounts } from './patches'
 import { equipRig, rigTuning } from './rig'
 import { setPracticeLoadout } from './practice'
 import { createCombatWorld, disposeCombatWorld, spawnPilot, stepCombat } from './world'
-import { handlingStacks, movementPatches, patchCap, patchEffects } from '../../content/patches/pilot'
+import { headline, movementPatches, patchCap, patchEffects } from '../../content/patches/pilot'
 import { pilotRigs, rigDash, rigMovement } from '../../content/rigs/pilot'
 import { pilotWeapons } from '../../content/weapons/pilot'
 
@@ -49,7 +49,7 @@ it('skates a Keel ground dash on while WASD holds the run, where a standard run 
   const dashed = rigDash('keel').burstSpeed + rigDash('keel').groundSpeed
   expect(speed(keel.pilot)).toBeGreaterThan(dashed - skate.bleed * 0.6)
   expect(speed(keel.pilot)).toBeGreaterThan(keelRun + 5)
-  expect(speed(standard.pilot)).toBeCloseTo(rigMovement(undefined).runSpeed, 1)
+  expect(speed(standard.pilot)).toBeCloseTo(rigMovement(undefined).runSpeed * headline('stride', 0), 1)
 
   // Letting go of WASD stops the skate.
   for (let tick = 0; tick < 30; tick++) stepCombat(keel.world, [{ pilot: keel.pilot, input: run({ wish: false }) }], true, false)
@@ -65,14 +65,14 @@ it('charges a Keel less fuel for a ground dash than for an air dash', () => {
   expect(before - pilot.movement.rocket.fuel).toBeCloseTo(capacity * dash.fuelFraction * dash.groundFuel, 6)
 })
 
-it('reads Lift, Thrust and Turn through the Keel skate, and leaves its jets alone', () => {
+it('reads Lift, Thrust and Turn through the Keel skate, on top of the headline jet stats', () => {
   const k = movementPatches.skate
   const keel = rigMovement('keel')
   const patched = patchedRig('keel', { lift: 2, thrust: 3, turn: 1 })
-  expect(patched.rocket).toEqual(keel.rocket)
-  expect(patched.ground.runSpeed).toBeCloseTo(keel.runSpeed + 3 * k.thrust.runSpeed, 9)
+  expect(patched.rocket.maxSpeed).toBeCloseTo(keel.rocket.maxSpeed * headline('thrust', 3), 9)
+  expect(patched.ground.runSpeed).toBeCloseTo(keel.runSpeed * headline('stride', 0) + 3 * k.thrust.runSpeed, 9)
   expect(patched.dash.groundSpeed).toBeCloseTo(rigDash('keel').groundSpeed + 3 * k.thrust.dashSpeed, 9)
-  expect(patched.ground.slideFriction).toBeCloseTo(keel.slideFriction * (1 - handlingStacks(2) * k.lift.slideFriction), 9)
+  expect(patched.ground.slideFriction).toBeCloseTo(keel.slideFriction * (1 - 2 * k.lift.slideFriction), 9)
   expect(patched.ground.slideSteer).toBeCloseTo(keel.slideSteer + k.turn.slideSteer, 9)
   expect(patched.tuning!.skate!.turnRate).toBeCloseTo(pilotRigs.keel.skate!.turnRate + k.turn.turnRate, 9)
 })
@@ -85,19 +85,20 @@ it('gives every rig Stride on the ground, capped by the rig, and restores it fro
   const counted = patchCap('kite', 'stride')
   expect(counted).toBeLessThan(patchCap('keel', 'stride'))
   const kite = rigMovement('kite')
-  expect(pilot.movement.tuning.runSpeed).toBeCloseTo(kite.runSpeed + handlingStacks(counted) * s.runSpeed, 9)
-  expect(pilot.movement.tuning.slideFriction).toBeCloseTo(kite.slideFriction * (1 - handlingStacks(counted) * s.slideFriction), 9)
-  expect(pilot.movement.tuning.rocket).toEqual(kite.rocket)
+  expect(pilot.movement.tuning.runSpeed).toBeCloseTo(kite.runSpeed * headline('stride', counted), 9)
+  expect(pilot.movement.tuning.slideFriction).toBeCloseTo(kite.slideFriction * (1 - counted * s.slideFriction), 9)
+  expect(pilot.movement.tuning.rocket.maxSpeed).toBeCloseTo(kite.rocket.maxSpeed * headline('thrust', 0), 9)
 
   const saved = snapshotPilot(pilot)
   setPatchCounts(pilot, {})
   applyRoleProfile(pilot)
-  expect(pilot.movement.tuning.runSpeed).toBe(kite.runSpeed)
+  // A fresh pilot runs at the floor.
+  expect(pilot.movement.tuning.runSpeed).toBeCloseTo(kite.runSpeed * headline('stride', 0), 9)
   restorePilot(pilot, saved)
-  expect(pilot.movement.tuning.runSpeed).toBeCloseTo(kite.runSpeed + handlingStacks(counted) * s.runSpeed, 9)
+  expect(pilot.movement.tuning.runSpeed).toBeCloseTo(kite.runSpeed * headline('stride', counted), 9)
   // The Keel's own run speed and Stride stack.
   equipRig(pilot, 'keel')
-  expect(pilot.movement.tuning.runSpeed).toBeCloseTo(rigMovement('keel').runSpeed + handlingStacks(6) * s.runSpeed, 9)
+  expect(pilot.movement.tuning.runSpeed).toBeCloseTo(rigMovement('keel').runSpeed * headline('stride', 6), 9)
   expect(rigTuning(pilot)?.skate).toBeDefined()
 })
 

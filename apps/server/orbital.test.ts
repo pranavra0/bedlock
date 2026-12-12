@@ -16,6 +16,7 @@ import { carveSolid } from '../../packages/shared/physics/holes'
 import { createCombatWorld, disposeCombatWorld, practicePolicy, spawnPilot, stepCombat } from '../../packages/shared/combat/world'
 import { claimPracticePrize, keepPracticePrism, resetRange } from '../../packages/shared/combat/practice'
 import { arenaMaps } from '../../packages/content/maps'
+import { ffaRules } from '../../packages/content/match/ffa'
 import type { StageBox } from '../../packages/shared/physics/stage'
 
 beforeAll(async () => { await RAPIER.init() })
@@ -42,7 +43,7 @@ function press(session: Match, id: string, combat: Record<string, boolean>, pitc
 
 it('sends a Prism after the opening delay and hands its barrage to the last hit', () => {
   const session = dunesMatch()
-  for (let tick = 0; tick < ticks(prismRules.first) + 2; tick++) stepMatch(session)
+  for (let tick = 0; tick < ticks(ffaRules.fieldEvents.prism.first!) + 2; tick++) stepMatch(session)
   const prism = prismState(session)
   expect(prism).toBeTruthy()
   expect(matchSnapshots(session).get('a')!.ffa.prism?.id).toBe(prism!.id)

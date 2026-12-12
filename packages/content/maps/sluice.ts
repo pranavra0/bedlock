@@ -91,11 +91,10 @@ export const sluiceSeats = [
   seat(4, 0, -54), seat(-33, 0, -51), seat(-57, 0, -13), seat(-41, 0, 44),
 ].map(spawn => ({ spawn, yaw: Math.atan2(spawn.x, spawn.z) }))
 
-export const mechSpawn = seat(0, 0, 29)
-export const assaultSpawns = [
-  seat(-18, 0, 41), seat(29, 0, 32), seat(42, 0, 15), seat(39, 0, -53),
-  seat(3, 0, -49), seat(-33, 0, -51), seat(-56, 0, -13), seat(-23, 0, 25),
-]
+const rumbleSeats = [
+  seat(-11, 0, 39), seat(-6, 0, 32), seat(0, 0, 31), seat(8, 0, 32),
+  seat(14, 0, 39), seat(9, 0, 45), seat(2, 0, 47), seat(-6, 0, 46),
+].map(spawn => ({ spawn, yaw: Math.atan2(spawn.x - 2, spawn.z - 39) }))
 
 export const sluiceSupplies = [
   vec(3, 0, 44), vec(-32, 0, 24), vec(35, 0, 32), vec(39, 0, -4), vec(-10, 4.1, -30),
@@ -208,7 +207,8 @@ export const sluiceContains = ({ x, z }: Vec3) => Math.abs(x) < edgeX && Math.ab
 export const sluiceMap: ArenaMap = {
   id: 'sluice', name: 'Sluice',
   createStage: createSluiceStage, solids: sluiceSolids, bounds: sluiceBounds, contains: sluiceContains,
-  seats: sluiceSeats, mechSpawn, assaultSpawns, supplies: sluiceSupplies, patrol: sluicePatrol,
+  seats: sluiceSeats, rumble: { center: vec(2, 0, 39), radius: 20, bottom: -8, top: 26, seats: rumbleSeats },
+  supplies: sluiceSupplies, patrol: sluicePatrol,
   failures: sluiceFailures, salvage: sluiceSalvage,
   routes: world => sluiceRouteVariants[(fractureMask(world) & 3) | (world.salvage?.pose.phase === 'docked' ? 4 : 0)],
   practice: { spawn: sluiceRangeSpawn, starts: sluicePracticeStarts, targets: sluiceRangeTargets, rigs: sluiceRigStands },

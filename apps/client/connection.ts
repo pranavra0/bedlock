@@ -7,7 +7,7 @@ import { freshFractures, syncFractures } from '../../packages/shared/combat/frac
 import { cutHoles } from '../../packages/shared/combat/orbital'
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
 import { isDead, clamp } from '../../packages/shared/combat/rules'
-import { createMatch, disposeMatch, startPracticeBattle, startSolo, stepMatch, type Match } from '../../packages/shared/match/world'
+import { createMatch, disposeMatch, startSolo, stepMatch, type Match } from '../../packages/shared/match/world'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
 import { queueInput } from '../../packages/shared/match/commands'
 import type { Pilot } from '../../packages/shared/combat/combatant'
@@ -20,7 +20,7 @@ import { Vector3 } from 'three'
 import { captureEntityPresentation, interpolateEntities } from './entity-presentation'
 import { isMapId, type ArenaMap, type MapId } from '../../packages/content/maps'
 import { FFA_ROOM, type SoloOptions, type RoundStatus } from '../../packages/shared/match/ffa'
-import { length, minus, plus, scale, unit, vec } from '../../packages/shared/movement/math'
+import { length, minus, plus, scale, unit } from '../../packages/shared/movement/math'
 import { TICK } from '../../packages/shared/movement/tuning'
 import {
   decodeInput,
@@ -53,7 +53,7 @@ interface Handlers {
 }
 
 const predictedEvents = new Set<CombatEvent['type']>([
-  'shot', 'melee', 'reload', 'boost', 'footstep', 'land', 'telegraph', 'area', 'action', 'dash',
+  'shot', 'melee', 'reload', 'boost', 'footstep', 'land', 'telegraph', 'area', 'dash', 'tether', 'maneuver',
 ])
 
 function predicts(event: CombatEvent) {
@@ -64,11 +64,10 @@ function predicts(event: CombatEvent) {
 
 function involvesLocalContact(event: CombatEvent, id: string) {
   return event.type === 'parry' && event.attacker === id
-    || event.type === 'hit' && event.target === id && (event.melee || event.delivery === 'ability' || event.titan)
+    || event.type === 'hit' && event.target === id && (event.melee || event.delivery === 'ability')
 }
 
-function actionCue({ owner, revision, tick, event }: CombatEventRecord) {
-  if (event.type === 'action') return `${owner}/${revision}/${event.actionId ?? tick}/${event.action}/${event.phase}`
+function actionCue({ owner, revision, event }: CombatEventRecord) {
   if (event.type === 'melee' && event.actionId !== undefined) return `${owner}/${revision}/${event.actionId}/melee`
   if (event.type === 'dash') return `${owner}/${revision}/${event.actionId}/dash`
   return undefined
@@ -171,13 +170,12 @@ export class MatchConnection {
   get id() { return this.room?.sessionId ?? 'local' }
   get code() { return this.room?.roomId ?? '' }
 
-  restart(options: SoloOptions, practiceSide?: 'pilot' | 'mech', configure?: (match: Match) => void) {
+  restart(options: SoloOptions, configure?: (match: Match) => void) {
     if (!this.isSolo) return
     if (this.local) disposeMatch(this.local)
     this.local = createMatch(undefined, options, (this.ffa?.round ?? 0) + 1, undefined, this.map.id)
     this.local.debugBots = this.debug
-    if (practiceSide) startPracticeBattle(this.local, this.id, practiceSide)
-    else startSolo(this.local, this.id)
+    startSolo(this.local, this.id)
     configure?.(this.local)
     this.receive(matchSnapshots(this.local).get(this.id)!)
   }
@@ -201,7 +199,7 @@ export class MatchConnection {
   ready(value: boolean) { this.room?.send('roundReady', value) }
 
   step(input: ArenaInput, active: boolean) {
-    const playing = (status?: RoundStatus) => status === 'live' || status === 'transition' || status === 'boss'
+    const playing = (status?: RoundStatus) => status === 'live' || status === 'final'
     if (!this.arena || !playing(this.ffa?.status) || this.local && !playing(this.local.status)) return
     if (!isDead(this.arena.vitals)) {
       const command = encodeInput(++this.sequence, this.operators.length > 1 ? this.viewTick : 0, input, active, this.arena.life.revision)
@@ -238,7 +236,7 @@ export class MatchConnection {
     while (this.remoteEvents.length && this.remoteEvents[0].tick <= this.viewTick) {
       const { owner, revision, event, tick } = this.remoteEvents.shift()!
       // An impact already in the world can outlive its owner's pose revision.
-      const worldImpact = event.type === 'hit' || event.type === 'area' && event.authoritative || event.type === 'death' && event.mech
+      const worldImpact = event.type === 'hit' || event.type === 'area' && event.authoritative
       if ((currentIds.get(owner) === revision || worldImpact && currentIds.has(owner))
         && !(this.isSolo && this.speed > 4)) {
         this.handlers.event(event, 'remote', owner, tick, revision)
@@ -272,7 +270,7 @@ export class MatchConnection {
       const rows = interpolateEntities(left?.entities.byOwner.get(live.id) ?? [], right?.entities.byId, fraction)
       const spatial = spatialView(live.id, rows)
       if (!a) return { ...(b ?? live), ...spatial }
-      if (!b || a.revision !== b.revision || a.role !== b.role || Boolean(a.health) !== Boolean(b.health)) return { ...a, ...spatial }
+      if (!b || a.revision !== b.revision || Boolean(a.health) !== Boolean(b.health)) return { ...a, ...spatial }
       const turn = b.aim.yaw - a.aim.yaw
       const yaw = a.aim.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * fraction
       const pitch = a.aim.pitch + (b.aim.pitch - a.aim.pitch) * fraction
@@ -312,8 +310,6 @@ export class MatchConnection {
       window.clearTimeout(this.startupTimer)
       const { spawn, yaw } = this.map.seats[local.seat]
       this.arena = spawnPilot(createCombatWorld(this.map, { prediction: true, breakable: 'replicated',
-        allowsDamage: (source, target) => this.ffa?.status !== 'boss' && this.ffa?.status !== 'transition' ||
-          (source === this.ffa.candidate) !== (target === this.ffa.candidate),
       }), spawn, {
         id: this.id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH,
       })
@@ -326,7 +322,7 @@ export class MatchConnection {
       const id = world.entities.create(actor.id)
       this.observedOperators.add(id)
       world.entities.set(id, guidanceTarget, {
-        point: () => actor.role === 'mech' ? plus(actor.position, vec(0, actor.height / 2)) : chestPoint(actor),
+        point: () => chestPoint(actor),
         eligible: tick => actor.health > 0 && tick >= (actor.spawnProtectedUntil ?? 0),
       })
     }
@@ -340,7 +336,7 @@ export class MatchConnection {
     syncSalvage(this.arena.world, snapshot.tick, false)
     while (this.pending.length && this.pending[0].sequence <= snapshot.ack) this.pending.shift()
     const round = snapshot.ffa
-    if ((round.status === 'live' || round.status === 'transition' || round.status === 'boss') && !isDead(this.arena.vitals)) {
+    if ((round.status === 'live' || round.status === 'final') && !isDead(this.arena.vitals)) {
       for (const command of this.pending) {
         if (command.revision === this.arena.life.revision) this.predict(command, false)
       }

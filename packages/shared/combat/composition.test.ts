@@ -25,7 +25,7 @@ import { addPropHurtbox, sphereShape } from './hitboxes'
 import { freshRecovery, dashState, healthImpulseMultiplier } from './recovery'
 import { applyDamage } from './damage'
 import { detonate } from './impacts'
-import { resetForPhase, respawn, setRole } from './combatant'
+import { resetForPhase, respawn } from './combatant'
 import { chestPoint } from './aim'
 
 /** A pull field and a launch pad built straight from the spatial mechanics, no ability needed. */
@@ -163,7 +163,7 @@ it.each([false, true])('spends fuel for a longer heavy and replays the release (
   expect(-copy.movement.position.z).toBeLessThan(11 - swordVolume.heavy.reach - swordVolume.heavy.radius)
 })
 
-it('clears dash state at life, role and phase boundaries', () => {
+it('clears dash state at life and phase boundaries', () => {
   const world = arena()
   const pilot = spawnPilot(world, vec(0, 10))
   const second = spawnPilot(world, vec(30, 10), { id: 'second' })
@@ -175,11 +175,7 @@ it('clears dash state at life, role and phase boundaries', () => {
   expect(committed.dash?.readyAt).toBeGreaterThan(0)
 
   for (const reset of [() => resetForPhase(pilot), () => respawn(pilot),
-    () => applyDamage(world, { source: second.id, target: pilot.id, delivery: 'weapon', amount: pilot.vitals.max }), () => {
-    setRole(pilot, 'mech')
-    expect(dashState(pilot)).toEqual({ readyAt: 0 })
-    setRole(pilot, 'pilot')
-  }, () => restorePilot(pilot, { ...committed, dash: undefined })]) {
+    () => applyDamage(world, { source: second.id, target: pilot.id, delivery: 'weapon', amount: pilot.vitals.max }), () => restorePilot(pilot, { ...committed, dash: undefined })]) {
     restorePilot(pilot, committed)
     expect(dashState(pilot)?.commitment).toBeDefined()
     reset()
@@ -367,9 +363,8 @@ it('keeps steering and resistance independent across replay and life changes', (
   restorePilot(copy, { ...initial, defense: { ...initial.defense, recovery: freshRecovery() } })
   expect(copy.defense.recovery).toEqual(freshRecovery())
 
-  for (const reset of [resetForPhase, respawn, () => setRole(pilot, 'mech'),
+  for (const reset of [resetForPhase, respawn,
     () => applyDamage(world, { source: 'opponent', target: pilot.id, delivery: 'weapon', amount: pilot.vitals.max })]) {
-    setRole(pilot, 'pilot')
     pilot.life.spawnProtectedUntil = 0
     world.tick += ticks(launchTuning.resistance)
     impulseBody(world, pilot.id, from)
@@ -381,7 +376,7 @@ it('keeps steering and resistance independent across replay and life changes', (
   expect(pilot.defense.recovery.until).toBe(0)
 })
 
-it('preserves self-explosion response and Titan impulse at low health', () => {
+it('preserves self-explosion response at low health', () => {
   for (const health of [50, 100]) {
     const world = arena()
     const pilot = spawnPilot(world, vec(0, 3))
@@ -395,11 +390,6 @@ it('preserves self-explosion response and Titan impulse at low health', () => {
     expect(pilot.movement.velocity.x).toBeCloseTo(8)
     expect(pilot.defense.recovery.resistUntil).toBe(0)
 
-    setRole(pilot, 'mech')
-    pilot.movement.velocity = vec()
-    impulseBody(world, pilot.id, { vector: vec(14), strong: true, cause: { kind: 'actor', source: 'opponent' } })
-    expect(pilot.movement.velocity.x).toBeCloseTo(14 / pilot.movement.tuning.mass)
-    expect(pilot.defense.recovery.resistUntil).toBeGreaterThan(world.tick)
   }
 })
 
@@ -685,4 +675,27 @@ it('bats any loose object with a blade bat: a light toward the crosshair, a heav
   expect(struck[0].velocity.z).toBeLessThan(-12)
   expect(struck[0].velocity.y).toBeGreaterThan(0)
   expect(world.events.some(({ event }) => event.type === 'impact' && Boolean(event.deflection))).toBe(true)
+})
+
+it('replays a wall run interrupted by an independent pull field', () => {
+  const wall: StageBox = { center: vec(0.7, 5, 0), size: vec(0.4, 10, 40), tone: 'wall' }
+  const server = arena({ authoritative: true }, [wall])
+  const client = arena(undefined, [wall])
+  const local = spawnPilot(server, vec(0, 4), { id: 'runner' })
+  const predicted = spawnPilot(client, vec(0, 4), { id: 'runner' })
+  const run = { ...idle, movement: { ...idle.movement, wish: forward } }
+  local.movement.velocity = vec(0, -1, -9)
+  for (let i = 0; i < 10; i++) stepPilot(local, run)
+  expect(local.movement.mode).toBe('Wall run')
+  testBody(server, 'magnet', vec(-3, 5, -2))
+  spawnForceField(server, 'magnet', vec(-3, 5, -2), 60, skyhook)
+  restorePilot(predicted, JSON.parse(JSON.stringify(snapshotPilot(local))))
+  restoreCombatEntities(client, snapshotCombatEntities(server), predicted.id)
+  for (let i = 0; i < 6; i++) {
+    stepPilot(local, run)
+    stepPilot(predicted, run)
+    expect(snapshotPilot(predicted)).toEqual(snapshotPilot(local))
+  }
+  expect(local.movement.mode).not.toBe('Wall run')
+  expect(local.movement.velocity.x).toBeLessThan(-1)
 })

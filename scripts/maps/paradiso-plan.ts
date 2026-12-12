@@ -1,5 +1,5 @@
 // Draws Paradiso's world plan (packages/content/maps/paradiso/plan.ts) as a plan view and a
-// west-to-east section. Run: npx tsx scripts/maps/paradiso-plan.ts [out.svg]
+// west-to-east section. Run: npx tsx scripts/maps/paradiso-plan.ts <out.svg>
 import { writeFileSync } from 'node:fs'
 import { centralSectionZ, exchange, paradiso, ravine, rooms, sunsetSpires, tunnels } from '../../packages/content/maps/paradiso/island'
 import { sampleHeightfield } from '../../packages/shared/physics/heightfield'
@@ -8,7 +8,8 @@ import {
   type Layer, type LinkKind, type PlanPoint,
 } from '../../packages/content/maps/paradiso/plan'
 
-const out = process.argv[2] ?? 'docs/paradiso/plan.svg'
+const out = process.argv[2]
+if (!out) throw new Error('Usage: npx tsx scripts/maps/paradiso-plan.ts <out.svg>')
 const hex = (color: number) => '#' + color.toString(16).padStart(6, '0')
 
 const kindStyle: Record<LinkKind, { color: number; width: number; dash?: string; label: string }> = {

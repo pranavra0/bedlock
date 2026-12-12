@@ -1,3 +1,4 @@
+import { tuneEvents } from '../packages/content/match/events'
 import { resetMovement } from '../packages/shared/movement/motor'
 import { aimPose, facingOf } from '../packages/shared/combat/aim'
 import { createMatch, getOperator, operators, pickups, type Match } from '../packages/shared/match/world'
@@ -31,7 +32,7 @@ class TestRoom extends PilotRoom {
   private placed = false
 
   protected override createMatch() {
-    testRound = createMatch({ ...ffaRules, countdown: 1, duration: 120, supplyInterval: 7,
+    testRound = createMatch({ ...ffaRules, countdown: 1, duration: 120, fieldEvents: tuneEvents({ supplyDrop: { every: 7 } }),
       supplyDescent: 1.2, supplyHealth: 25, supplyPatchesMin: 4, supplyPatchesMax: 4 }, undefined, 1, 47, 'sluice')
     return testRound
   }
@@ -181,7 +182,7 @@ try {
         await route.fulfill({ contentType: 'text/javascript', body: [
           `export * from ${source}`,
           `import { ffaRules as rules } from ${source}`,
-          'export const ffaRules = { ...rules, duration: 35, transition: 1, bossDuration: 8 }',
+          'export const ffaRules = { ...rules, duration: 35, finalReveal: 5, finalDuration: 8 }',
         ].join('\n') })
       })
   }
@@ -203,10 +204,9 @@ try {
     const { environmentDamage } = await import(paths.damage) as typeof import('../packages/shared/combat/damage')
     const restart = MatchConnection.prototype.restart
     let ffaStarts = 0
-    MatchConnection.prototype.restart = function (options, side, configure) {
-      return restart.call(this, options, side, match => {
+    MatchConnection.prototype.restart = function (options, configure) {
+      return restart.call(this, options, match => {
         configure?.(match)
-        if (side) return
         const pilot = getOperator(match, this.id)!
         if (++ffaStarts === 1) {
           window.addEventListener('bedlock-test-death', () => environmentDamage(pilot, 'fall', 1000), { once: true })
@@ -243,47 +243,12 @@ try {
   await page.locator('#menu-back').click()
   await page.locator('#restart-solo').click()
   await locked(page)
-  await waitText(page, '#lobby-status', 'Titan', 120000)
+  await waitText(page, '#lobby-status', 'Sumo', 120000)
   assert.equal(await page.locator('#lobby-roster li').count(), 8)
   await capture(page, 'solo-results')
   await page.locator('#leave-match').click()
   await page.locator('#open-developer').click()
   await page.locator('#solo-speed').selectOption('1')
-
-  await page.locator('#practice-side').selectOption('pilot')
-  await page.locator('#practice-battle').click()
-  await locked(page)
-  await page.locator('#boss-hud').waitFor({ timeout: 10000 })
-  await page.waitForTimeout(250)
-  await page.keyboard.down('w')
-  await page.mouse.down()
-  await page.waitForTimeout(1000)
-  await page.mouse.up()
-  await page.keyboard.up('w')
-  await capture(page, 'practice-titan-pilots')
-  await unlocked(page)
-  await page.locator('#leave-match').click()
-
-  await page.locator('#open-developer').click()
-  await page.locator('#practice-side').selectOption('squad')
-  await page.locator('#practice-battle').click()
-  await locked(page)
-  await page.locator('#boss-hud').waitFor({ timeout: 10000 })
-  await page.waitForTimeout(250)
-  await waitText(page, '#boss-role', 'Survive the clock')
-  await waitText(page, '#boss-survivors', 'Survive the clock')
-  await waitText(page, '#titan-pounce strong', 'Ready')
-  await page.mouse.down({ button: 'right' })
-  // Hold across rendered frames so a slow software renderer still samples the aim.
-  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
-  await page.mouse.up({ button: 'right' })
-  await page.waitForFunction(() => document.querySelector('#titan-pounce strong')?.textContent !== 'Ready')
-  await page.mouse.down()
-  await page.waitForTimeout(750)
-  await page.mouse.up()
-  await capture(page, 'practice-titan-squad')
-  await unlocked(page)
-  await page.locator('#leave-match').click()
 
   await page.locator('#practice').click()
   await locked(page)
@@ -386,7 +351,7 @@ try {
   await page.locator('#leave-match').click()
   assert.deepEqual(gameRequests, [])
   page.off('request', record)
-  console.log('Chromium solo FFA-to-Titan results, bot spectating, both Titan practice roles, range abilities and a confirmed sword hit passed offline.')
+  console.log('Chromium solo Scramble-to-final results, bot spectating, range abilities and a confirmed sword hit passed offline.')
   }
 
   await page.locator('#open-play').click()
@@ -529,18 +494,21 @@ try {
   const progressed = await until(() => supplier.snapshot?.ffa.ranking.find(row => row.id === browserId && row.patches > 0))
   assert.equal(progressed.id, browserId)
   testRound.endAt = Math.min(testRound.endAt, testRound.tick + 120)
-  await until(() => testRound.status === 'boss', 24000)
+  testRound.revealAt = testRound.tick + 1
+  await waitText(page, '#final-reveal', 'Final: Sumo', 10000)
+  await until(() => testRound.status === 'final', 24000)
+  await waitText(page, '#pilot-phase', 'Sumo', 10000)
   testRound.endAt = Math.min(testRound.endAt, testRound.tick + 120)
-  await waitText(page, '#lobby-status', 'Titan', 24000)
+  await waitText(page, '#lobby-status', 'Sumo', 24000)
   for (const peer of peers) peer.room.send('roundReady', true)
   await page.locator('#round-ready').click()
   await waitText(page, '#network-population', 'Round 2')
   const rematch = await until(() => supplier.snapshot?.ffa.round === 2 && supplier.snapshot)
   assert.equal(rematch.self.abilities.equipped, undefined)
-  assert.equal(rematch.ffa.candidate, null)
+  assert.equal(rematch.ffa.final, undefined)
   assert.ok(rematch.ffa.ranking.every(row => !row.patches && !row.kills && !row.deaths))
   assert.deepEqual(errors, [])
-  console.log(`Chromium plus seven Colyseus peers passed at ${rtt} ms simulated RTT. Gunbot deploy and recall, parry, weapon drops, respawn, Titan result and rematch agreed.`)
+  console.log(`Chromium plus seven Colyseus peers passed at ${rtt} ms simulated RTT. Gunbot deploy and recall, parry, weapon drops, respawn, final result and rematch agreed.`)
 } finally {
   if (drive) clearInterval(drive)
   await context.close()

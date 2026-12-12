@@ -35,10 +35,11 @@ const button = {
   melee: 1 << 6, meleePressed: 1 << 7, boost: 1 << 8,
   parryPressed: 1 << 11,
   deployPressed: 1 << 12, reload: 1 << 13, cycleWeapon: 1 << 14, dropWeapon: 1 << 15, crouch: 1 << 16,
-  fireHeld: 1 << 19, pounceHeld: 1 << 20, roarPressed: 1 << 22,
+  fireHeld: 1 << 19,
   boostPressed: 1 << 24, dashPressed: 1 << 25, forwardHeld: 1 << 26,
+  grapplePressed: 1 << 27, grappleHeld: 1 << 28,
 }
-const maxButtons = (1 << 27) - 1
+const maxButtons = (1 << 29) - 1
 
 export function encodeInput(sequence: number, viewTick: number, input: ArenaInput, active: boolean, revision: number): InputCommand {
   const { movement, combat, aim } = input
@@ -47,7 +48,8 @@ export function encodeInput(sequence: number, viewTick: number, input: ArenaInpu
     buttons = button.active
     const flags = { ...movement, ...combat, ads: aim.ads }
     for (const key of ['jump', 'jumpHeld', 'ads', 'fire', 'melee', 'meleePressed',
-      'boost', 'boostPressed', 'crouch', 'deployPressed', 'parryPressed', 'dashPressed', 'reload', 'cycleWeapon', 'dropWeapon', 'fireHeld', 'pounceHeld', 'roarPressed', 'strikePressed', 'forwardHeld'] as const) {
+      'boost', 'boostPressed', 'crouch', 'deployPressed', 'parryPressed', 'dashPressed', 'reload', 'cycleWeapon', 'dropWeapon', 'fireHeld', 'strikePressed', 'forwardHeld',
+      'grapplePressed', 'grappleHeld'] as const) {
       if (flags[key]) buttons |= button[key]
     }
   }
@@ -86,9 +88,10 @@ export function decodeInput(command: InputCommand, hold = false): ArenaInput & {
     },
     combat: {
       fire: edge(button.fire), actionSequence: active ? command.sequence : undefined, fireHeld: pressed(button.fireHeld),
-      pounceHeld: pressed(button.pounceHeld), roarPressed: edge(button.roarPressed), melee: pressed(button.melee),
+      melee: pressed(button.melee),
       meleePressed: edge(button.meleePressed),
       parryPressed: edge(button.parryPressed), dashPressed: edge(button.dashPressed), deployPressed: edge(button.deployPressed),
+      grapplePressed: edge(button.grapplePressed), grappleHeld: pressed(button.grappleHeld),
       strikePressed: edge(button.strikePressed),
       forwardHeld: pressed(button.forwardHeld),
       reload: edge(button.reload), cycleWeapon: edge(button.cycleWeapon), dropWeapon: edge(button.dropWeapon),
@@ -111,6 +114,8 @@ export type OperatorState = Omit<PilotViewState, 'rockets' | 'abilities' | 'pads
   spawnProtectedUntil?: number
   /** Orbital strikes left, while the pilot holds a barrage. */
   barrage?: number
+  /** Sumo percent, while the percent damage model is installed. */
+  percent?: number
 }
 
 export interface MatchSnapshot {

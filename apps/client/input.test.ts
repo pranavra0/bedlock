@@ -218,20 +218,17 @@ it('sends direct slot selection once and cycles weapons on X or the wheel', () =
   expect(validateInput({ ...selected, selectSlot: 2 })).toBeUndefined()
 })
 
-it('holds Pounce on RMB and sends Roar as a press edge', () => {
-  const mouse = (button: number, down = true) =>
-    documentEvents.dispatchEvent(Object.assign(new Event(down ? 'mousedown' : 'mouseup'), { button }))
-  mouse(0)
-  mouse(2)
-  key('KeyR')
-  const packet = encodeInput(4, 0, { movement: input.sample(), aim: input.sampleAim(), combat: input.sampleCombat() }, true, 7)
-  expect(decodeInput(packet).combat).toMatchObject({ fire: true, fireHeld: true, pounceHeld: true, roarPressed: true })
-  expect(decodeInput(packet, true).combat).toMatchObject({ fire: false, fireHeld: true, pounceHeld: true, roarPressed: false })
-  expect(input.sampleCombat()).toMatchObject({ fireHeld: true, pounceHeld: true, roarPressed: false })
-  mouse(2, false)
-  expect(input.sampleCombat()).toMatchObject({ pounceHeld: false })
-  mouse(2)
-  documentEvents.pointerLockElement = null
-  documentEvents.dispatchEvent(new Event('pointerlockchange'))
-  expect(input.sampleCombat()).toMatchObject({ fireHeld: false, pounceHeld: false })
+it('keeps grapple held across network input gaps and preserves an existing V dash binding', () => {
+  input.restoreBindings('KeyF', 'KeyV')
+  const sample = () => validateInput(encodeInput(1, 0, {
+    movement: input.sample(), aim: input.sampleAim(), combat: input.sampleCombat(),
+  }, true, 4))!
+  expect(input.grappleCode).toBe('KeyB')
+  key('KeyB')
+  key('KeyV')
+  const packet = sample()
+  expect(decodeInput(packet).combat).toMatchObject({ grapplePressed: true, grappleHeld: true, dashPressed: true })
+  expect(decodeInput(packet, true).combat).toMatchObject({ grapplePressed: false, grappleHeld: true, dashPressed: false })
+  key('KeyB', false)
+  expect(decodeInput(sample()).combat).toMatchObject({ grapplePressed: false, grappleHeld: false, dashPressed: false })
 })

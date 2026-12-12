@@ -70,7 +70,7 @@ export function placeRigStands(world: CombatWorld, stands: readonly RigStand[]):
 
 /** A living pilot that reaches a stand for a rig it isn't carrying takes that rig. Returns the rig it took. */
 export function touchRigStands(entity: Pilot, stands: readonly RigStand[]): Rig | undefined {
-  if (isDead(entity.vitals) || entity.role !== 'pilot') return
+  if (isDead(entity.vitals)) return
   const stand = stands.find(({ rig, position }) => rig !== entity.rig.id && length(minus(entity.movement.position, position)) <= rigStandRadius)
   if (!stand) return
   equipRig(entity, stand.rig)

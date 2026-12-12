@@ -1,3 +1,4 @@
+import type { FinalVenue, FinalVenues } from '../match/finals'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import type { TargetDefinition } from '../../shared/combat/practice-targets'
 import type { CombatWorld } from '../../shared/combat/world'
@@ -10,11 +11,12 @@ import type { NavigationNode } from './navigation'
 import type { SalvageSite } from './salvage'
 import type { TraversalNetwork } from '../traversal/network'
 
+/** One place a scramble event can happen (`match/events.ts`): its patch or drop points, and a ball's direction. */
 export interface FieldEventSite {
   name: string
   position: Vec3
-  patches: readonly Vec3[]
-  dodgeball?: { direction: Vec3 }
+  points?: readonly Vec3[]
+  direction?: Vec3
 }
 
 export const mapIds = ['sluice', 'dunes', 'paradiso'] as const
@@ -39,13 +41,14 @@ export interface ArenaMap {
   bounds: { x: number; z: number }
   contains(position: Vec3): boolean
   seats: readonly Seat[]
-  mechSpawn: Vec3
-  assaultSpawns: readonly Vec3[]
+  rumble: FinalVenue
+  /** Venues for the finals that need more than the Colosseum. A final with no venue here is never drawn. */
+  finals?: FinalVenues
   supplies: readonly Vec3[]
   /** Authored map loot: trails, rig stands, ability sites and crates. Without it rigs and abilities start at supply sites. */
   loot?: LootLayout
-  /** Each beat chooses one site from the round seed. Times are fractions of the scramble. */
-  fieldEvents?: readonly { at: number; sites: readonly FieldEventSite[] }[]
+  /** Site pools for the scramble's events, named by each entry's `sites`. A map without an entry's pool never runs it. */
+  eventSites?: Readonly<Record<string, readonly FieldEventSite[]>>
   meteorSites?: readonly { name: string; position: Vec3 }[]
   patrol: readonly Vec3[]
   /** Array index is the wire ID. Empty when the map has nothing breakable. */
@@ -65,7 +68,7 @@ export interface ArenaMap {
 }
 
 /**
- * Where map loot can appear (docs/patch-and-loot-plan.md, `ffaRules.fieldLoot`). Points are a little above the
+ * Where map loot can appear. Points are a little above the
  * floor they stand on; placement grounds them and skips any that find no floor.
  */
 export interface LootLayout {

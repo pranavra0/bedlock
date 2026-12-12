@@ -1,7 +1,7 @@
 import { orbitalBarrage, prismRules } from '../../content/match/prism'
 import { health, motion, ownership, transform } from '../combat/components'
 import { barrage, grantPower, groundUnder, orbitalStrike, prize, spawnPrism } from '../combat/orbital'
-import { isDead, seconds, ticks } from '../combat/rules'
+import { isDead, seconds } from '../combat/rules'
 import { bladeHold, bladeReactions } from '../combat/air-melee'
 import type { CombatWorld } from '../combat/world'
 import { vec } from '../movement/math'
@@ -9,10 +9,8 @@ import { inHole } from '../physics/holes'
 import type { PrismState, StrikeState } from './ffa'
 import { delivery, getOperator, pickup, supply, type Match } from './world'
 
-/** A fresh Prism enters from the sky once the last one has been gone long enough. */
-export function advancePrism(match: Match, tick: number) {
-  if (match.status !== 'live' && match.status !== 'boss') return
-  if (match.entities.query(prize).length || tick < match.prismAt) return
+/** A Prism enters from the sky over a supply site: the `prism` field event (`content/match/events.ts`). Returns its ID. */
+export function spawnPrismAtSupply(match: Match, _tick: number) {
   const id = 'prism-' + ++match.nextId
   const seed = match.seed ^ Math.imul(match.nextId, 0x27d4eb2d)
   const { supplies } = match.map
@@ -22,7 +20,7 @@ export function advancePrism(match: Match, tick: number) {
   const target = spawnPrism(match, id, seed, position, vec(site.x, ground + prismRules.altitude.max, site.z),
     vec(0, -prismRules.speed * 2, 0))
   match.notices.push({ event: { type: 'prismArrival', position } })
-  return target
+  return target && id
 }
 
 /** The last hit breaks the Prism and hands its power to the pilot who landed it. */
@@ -31,7 +29,6 @@ export function claimPrize(match: Match, id: string, source: string) {
   const position = match.entities.get(id, transform)?.position
   if (!power || !position) return
   match.entities.destroy(id)
-  match.prismAt = match.tick + ticks(prismRules.interval)
   const winner = getOperator(match, source)
   if (!winner || isDead(winner.vitals)) return
   grantPower(match, winner.id, power)
@@ -68,10 +65,9 @@ export function dropIntoHoles(match: Match) {
   }
 }
 
-/** A new round: no Prism, no strikes in the air, no barrages held. */
-export function resetPrism(match: Match, tick: number) {
+/** A new round or the final: no Prism, no strikes in the air, no barrages held. */
+export function resetPrism(match: Match) {
   for (const [id] of match.entities.query(prize)) match.entities.destroy(id)
   for (const [id] of match.entities.query(orbitalStrike)) match.entities.destroy(id)
   for (const [id] of match.entities.query(barrage)) match.entities.remove(id, barrage)
-  match.prismAt = tick + ticks(prismRules.first)
 }

@@ -20,7 +20,8 @@ const movementKeys = new Set([
 ])
 export const meleeCode = 'KeyQ'
 const defaultParryCode = 'KeyF'
-type Binding = 'parryCode' | 'dashCode'
+type Binding = 'parryCode' | 'dashCode' | 'grappleCode'
+const bindings: Binding[] = ['parryCode', 'dashCode', 'grappleCode']
 const fixedKeys = new Set([...movementKeys, ...shortcutKeys, reloadCode, meleeCode, 'KeyC', 'KeyH'])
 
 function isBindableLetter(code: unknown): code is string {
@@ -44,6 +45,7 @@ export class Input {
   private fireHeld = false
   parryCode = defaultParryCode
   dashCode?: string
+  grappleCode = 'KeyV'
   private binding?: Binding
   private onBinding?: (code: string | undefined) => void
   private selectSlot?: number
@@ -100,7 +102,6 @@ export class Input {
           this.onBinding?.(undefined)
         } else if (event.code === 'Escape') this.onBinding?.(this[binding])
         else {
-          const bindings: Binding[] = ['parryCode', 'dashCode']
           if (!isBindableLetter(event.code) || bindings.some(action => action !== binding && this[action] === event.code)) return
           this[binding] = event.code
           this.onBinding?.(event.code)
@@ -110,7 +111,7 @@ export class Input {
       }
       if (!this.locked) return
       if (event.code === 'Escape') document.exitPointerLock()
-      if (movementKeys.has(event.code) || shortcutKeys.has(event.code) || event.code === this.dashCode) event.preventDefault()
+      if (movementKeys.has(event.code) || shortcutKeys.has(event.code) || bindings.some(action => this[action] === event.code)) event.preventDefault()
       if (event.repeat) return
       if (this.dashCode && event.code === this.dashCode && this.keys.has(event.code)) return
       if ((event.code === 'ShiftLeft' || event.code === 'ShiftRight')
@@ -136,10 +137,12 @@ export class Input {
     })
   }
 
-  restoreBindings(parry: unknown, dash?: unknown) {
+  restoreBindings(parry: unknown, dash?: unknown, grapple?: unknown) {
     this.parryCode = isBindableLetter(parry) ? parry : defaultParryCode
     const available = (code: unknown): code is string => isBindableLetter(code) && code !== this.parryCode
     this.dashCode = available(dash) ? dash : undefined
+    this.grappleCode = available(grapple) && grapple !== this.dashCode ? grapple
+      : ['KeyV', 'KeyB', 'KeyZ'].find(code => code !== this.parryCode && code !== this.dashCode)!
   }
 
   bind(action: Binding, done: (code: string | undefined) => void) {
@@ -150,8 +153,6 @@ export class Input {
   sampleCombat(): CombatInput {
     const input = {
       fireHeld: this.fireHeld,
-      pounceHeld: this.aiming,
-      roarPressed: this.edges.has(reloadCode),
       reload: this.edges.has(reloadCode),
       cycleWeapon: this.edges.has(cycleCode) || this.edges.has('Wheel'),
       dropWeapon: this.edges.has(dropCode),
@@ -164,6 +165,8 @@ export class Input {
       strikePressed: this.edges.has(strikeCode),
       parryPressed: this.edges.has(this.parryCode),
       dashPressed: this.dashPressed || Boolean(this.dashCode && this.edges.has(this.dashCode)),
+      grapplePressed: this.edges.has(this.grappleCode),
+      grappleHeld: this.keys.has(this.grappleCode),
     }
     this.edges.clear()
     this.dashPressed = false

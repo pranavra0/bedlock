@@ -1,5 +1,6 @@
+# Bedlock
 
-A third-person movement arena shooter inspired by Sidearms.io (RIP)
+An over-the-top anime movement shooter. Build a rig during a City Trial–style scramble, then take it into a final.
 
 ## Run
 
@@ -42,4 +43,4 @@ Browser-test options: `BEDLOCK_PLAYTEST_DIR` (screenshots), `BEDLOCK_PLAYTEST_VI
 
 Bedlock uses a world-owned ECS and a fixed 60 Hz tick for practice, local matches, authoritative multiplayer, and client prediction. Compose gameplay from typed capabilities and keep weapon, ability, and map definitions in `packages/content`.
 
-See [Gameplay simulation](docs/gameplay-simulation.md) for the tick schedule, content examples, and snapshot rules.
+See [Gameplay simulation](docs/gameplay-simulation.md) for the tick schedule, content authoring, and snapshot rules. See [Art direction](ART_BIBLE.md) for the visual style and [asset credits](ASSETS.md) for sources.

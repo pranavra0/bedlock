@@ -24,7 +24,7 @@ import {
 import { pilotWeapons } from '../../packages/content/weapons/pilot'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import { pilotPatches, type Patch } from '../../packages/content/patches/pilot'
-import { patchBadgeTexture } from './patch-badges'
+import { allPatchBadgeTexture, patchBadgeTexture } from './patch-badges'
 import { pilotRigs, type Rig } from '../../packages/content/rigs/pilot'
 import type { ProjectileFlight } from '../../packages/shared/combat/projectiles'
 import type { Vec3 } from '../../packages/shared/movement/math'
@@ -75,6 +75,7 @@ const colors: Record<Loot['kind'], MeshBasicMaterial> = {
   armor: new MeshBasicMaterial({ color: 0xb9c4cc }),
   ammo: new MeshBasicMaterial({ color: 0xe8c86a }),
   rig: new MeshBasicMaterial({ color: 0xc78cff }),
+  allPatch: new MeshBasicMaterial({ color: 0xffffff }),
 }
 const patchMaterials = new Map<string, MeshBasicMaterial>()
 /** A patch is a small jewel in its stat's color. */
@@ -175,6 +176,7 @@ const badgeScreenFloor = 0.035
 const badgeBoostRange = { full: 110, gone: 190 }
 
 const badgeMaterials = new Map<string, SpriteMaterial>()
+let allBadge: SpriteMaterial | undefined
 function badgeMaterial(patch: Patch, down: boolean) {
   const key = patch + (down ? '-' : '+')
   let material = badgeMaterials.get(key)
@@ -276,6 +278,13 @@ export class FlightView {
           const down = Boolean(pickup.down)
           const root = new Group()
           const badge = new Sprite(badgeMaterial(pickup.patch, down))
+          root.add(badge)
+          item = { root, model: new Group(), badge }
+          this.loot.set(pickup.id, item)
+          this.scene.add(root)
+        } else if (pickup.kind === 'allPatch') {
+          const root = new Group()
+          const badge = new Sprite(allBadge ??= new SpriteMaterial({ map: allPatchBadgeTexture(), alphaTest: 0.5 }))
           root.add(badge)
           item = { root, model: new Group(), badge }
           this.loot.set(pickup.id, item)

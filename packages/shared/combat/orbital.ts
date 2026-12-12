@@ -5,7 +5,7 @@ import { TICK } from '../movement/tuning'
 import { stageSurface, sweepStage } from '../physics/stage'
 import { carveStage, inHole, sameHoles, type TerrainHole } from '../physics/holes'
 import { orbitalBarrage, powers, prismRules, type PowerId } from '../../content/match/prism'
-import { aimPose, chestPoint, titanView } from './aim'
+import { aimPose, chestPoint } from './aim'
 import { bladeHold, bladeReactions, dampHeldBody, landSpiked } from './air-melee'
 import type { Pilot } from './combatant'
 import type { CombatInput } from './combat-input'
@@ -164,7 +164,7 @@ function steerHover(world: CombatWorld, drift: Hover, position: Vec3, speed: { v
 /** Where the holder's crosshair meets the arena, if a strike can land there. */
 export function strikeTarget(entity: Pilot) {
   const { world, movement: m, look } = entity
-  const view = entity.role === 'mech' ? titanView(m, m.position, look.aim) : aimPose(look.aimRig, m, m.position, look.aim, look.recoil)
+  const view = aimPose(look.aimRig, m, m.position, look.aim, look.recoil)
   const hit = stageSurface(world.terrain, view.origin, view.direction, orbitalBarrage.range, true)
   if (!hit) return undefined
   const point = plus(view.origin, scale(view.direction, hit.timeOfImpact))

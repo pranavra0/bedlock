@@ -414,20 +414,20 @@ export class AnimeImpact {
           if (event.killed && context.involved) this.word(event.point, 'kill', 1)
           break
         }
-        const heavy = Boolean(event.heavy || event.titan)
+        const heavy = Boolean(event.heavy)
         const kind = heavy ? 'heavy' : 'light'
         const { size, life, color } = animeImpact.arc[kind]
         const roll = (heavy ? 0.6 : 0.3) * (Math.random() < 0.5 ? -1 : 1) + (Math.random() - 0.5) * 0.6
         this.arc(event.point, size, life, color, roll)
         const aftermath = event.direction ? plus(event.point, scale(event.direction, -0.45)) : event.point
-        this.sparks(aftermath, event.direction && scale(event.direction, -1), event.titan ? 34 : heavy ? 15 : 6,
+        this.sparks(aftermath, event.direction && scale(event.direction, -1), heavy ? 15 : 6,
           heavy ? 0.06 : 0.1, heavy ? 8 : 5)
         if (heavy) {
           this.arc(event.point, size * 0.7, life * 0.8, 0xffffff, roll + 0.25)
           this.ring(event.point, animeImpact.ring.heavy, 0xffb070)
         }
-        if (event.killed || event.titan) this.word(event.point, event.killed ? 'kill' : kind, 1)
-        if (event.titan || event.killed) this.screenMoment(event.point, context, event.killed ? 'rgba(255,40,70,0.55)' : 'rgba(255,90,30,0.5)')
+        if (event.killed) this.word(event.point, 'kill', 1)
+        if (event.killed) this.screenMoment(event.point, context, 'rgba(255,40,70,0.55)')
         break
       }
       case 'parry': {

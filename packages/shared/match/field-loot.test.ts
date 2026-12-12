@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
-import { ffaRules } from '../../content/match/ffa'
+import { ffaRules, type FfaRules } from '../../content/match/ffa'
+import { tuneEvents } from '../../content/match/events'
 import { rigIds } from '../../content/rigs/pilot'
 import { ticks } from '../combat/rules'
 import { resetMovement } from '../movement/motor'
@@ -14,13 +15,14 @@ beforeAll(async () => { await RAPIER.init() })
 const open: Match[] = []
 afterEach(() => { for (const match of open.splice(0)) disposeMatch(match) })
 
-function paradisoRound(seed = 24) {
-  const match = createMatch({ ...ffaRules, supplyInterval: 1000 }, undefined, 1, seed, 'paradiso')
+/** A Paradiso round with no Prism and, unless `rules` say otherwise, no supply drops. */
+function paradisoRound(seed = 24, rules: Partial<FfaRules> = {}) {
+  const match = createMatch({ ...ffaRules, fieldEvents: tuneEvents({ supplyDrop: { every: 1000 }, prism: { weight: 0 } }), ...rules },
+    undefined, 1, seed, 'paradiso')
   open.push(match)
   joinMatch(match, 'pilot-a')
   joinMatch(match, 'pilot-b')
   beginRound(match)
-  match.prismAt = match.endAt
   return match
 }
 
@@ -43,12 +45,8 @@ it('stocks trails, one of each rig at a stand that suits it, abilities and crate
 })
 
 it('keeps supply planes coming on a stocked map after abandoned pods fill the capsule limit', () => {
-  const match = paradisoRound()
-  match.rules.supplyInterval = 1
-  match.rules.supplyLifetime = 2
-  match.rules.supplyDescent = 0.1
-  match.rules.supplyLimit = 1
-  match.supplyAt = match.tick + ticks(1)
+  const match = paradisoRound(24, { supplyLifetime: 2, supplyDescent: 0.1, supplyLimit: 1,
+    fieldEvents: tuneEvents({ supplyDrop: { every: 1 }, prism: { weight: 0 } }) })
   const released = new Set<string>()
   for (let index = 0; index < ticks(8); index++) {
     stepMatch(match)

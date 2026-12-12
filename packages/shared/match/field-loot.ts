@@ -1,3 +1,4 @@
+import { atCap } from '../combat/cap-moments'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { abilityIds, fullCharges, type Ability } from '../../content/abilities/pilot'
 import { patchIds, type Patch } from '../../content/patches/pilot'
@@ -13,7 +14,7 @@ import { distance, pop, spawnPickup } from './loot'
 import { operators, pickup as pickupComponent, supply as supplyComponent, type Match, type Supply } from './world'
 
 /**
- * Map loot (docs/patch-and-loot-plan.md, `ffaRules.fieldLoot`) on maps with a `loot` layout. Spots remember the
+ * Map loot on maps with a `loot` layout. Spots remember the
  * pickup standing on them and restock once it has gone, whoever took it, batted it away or let it expire.
  */
 export interface FieldLootState {
@@ -71,12 +72,18 @@ function weighted<T extends string>(match: Match, items: readonly T[], weights: 
   return items.find(item => (roll -= weights[item] ?? 1) < 0) ?? items[items.length - 1]
 }
 
+function drawWeapon(match: Match) {
+  const weapon = pick(match, fieldWeapons)
+  const stats = pilotWeapons[weapon]
+  return { kind: 'weapon' as const, weapon, ammo: stats.magazine, reserve: stats.reserve * stats.magazine }
+}
+
 function drawAbility(match: Match): LootContents {
   const ability: Ability = weighted(match, abilityIds, match.rules.fieldLoot.abilityWeights)
   return { kind: 'ability', ability, charges: fullCharges(ability) }
 }
 
-const pilots = (match: Match) => operators(match).filter(arena => arena.role === 'pilot' && !isDead(arena.vitals))
+const pilots = (match: Match) => operators(match).filter(arena => !isDead(arena.vitals))
 
 const clearOfPilots = (match: Match, point: Vec3, clearance: number) =>
   pilots(match).every(arena => distance(arena.movement.position, point) >= clearance)
@@ -113,6 +120,12 @@ export function beginFieldLoot(match: Match, tick: number) {
   for (let index = 0; index < Math.min(match.rules.startingAbilities, sites.length); index++) {
     const site = sites.splice(Math.floor(match.random() * sites.length), 1)[0]
     stockAbility(match, site)
+  }
+  // Guns lie at a few crate sites from the start, so a gun build can begin right away.
+  const gunSites = [...layout.crates.keys()]
+  for (let index = 0; index < Math.min(match.rules.fieldLoot.startingWeapons, gunSites.length); index++) {
+    const at = ground(match, layout.crates[gunSites.splice(Math.floor(match.random() * gunSites.length), 1)[0]])
+    if (at) spawnPickup(match, at, drawWeapon(match), undefined, undefined, match.endAt)
   }
   stockTrails(match, tick)
   const { crates, scatter } = match.rules.fieldLoot
@@ -253,7 +266,8 @@ function smashCrates(match: Match) {
       const chest = plus(position, vec(0, Math.min(height, 1.8) / 2))
       if (distance(chest, middle) > reach + height / 2) continue
       const needed = crate.crate === 'big' ? bigCrate.smashSpeed : small.smashSpeed
-      if (length(velocity) * impactScale(arena) < needed) continue
+      // Weight at its cap bursts crates on contact (the body check, `capMoments`).
+      if (length(velocity) * impactScale(arena) < needed && !atCap(arena, 'weight')) continue
       match.entities.destroy(crate.id)
       burstCrate(match, crate, velocity)
       break
@@ -275,13 +289,12 @@ export function burstCrate(match: Match, crate: Supply, carry?: Vec3) {
     contents.push(match.random() < downChance ? { kind: 'patch', patch, down: true } : { kind: 'patch', patch })
   }
   if (big || match.random() < rules.crates.equipmentChance) {
-    if (match.random() < match.rules.supplyAbilityShare) contents.push(drawAbility(match))
-    else {
-      const weapon = pick(match, fieldWeapons)
-      const stats = pilotWeapons[weapon]
-      contents.push({ kind: 'weapon', weapon, ammo: stats.magazine, reserve: stats.reserve * stats.magazine })
-    }
+    const weaponShare = big ? rules.bigCrate.weaponShare : 1 - match.rules.supplyAbilityShare
+    if (match.random() >= weaponShare) contents.push(drawAbility(match))
+    else contents.push({ ...drawWeapon(match), ...(big && match.random() < rules.bigCrate.aheadChance && { form: rules.bigCrate.aheadForm }) })
   }
+  if (match.random() < rules.crates.ammoChance) contents.push({ kind: 'ammo', amount: 1 })
+  if (big && match.random() < rules.bigCrate.allPatchChance) contents.push({ kind: 'allPatch' })
   if (big && match.random() < rules.bigCrate.rigChance) contents.push({ kind: 'rig', rig: pick(match, rigIds) })
   if (match.random() < rules.crates.healChance) contents.push({ kind: 'health', amount: match.rules.supplyHeal })
   if (match.random() < rules.crates.armorChance) contents.push({ kind: 'armor', amount: match.rules.armor.pickup })
@@ -297,7 +310,7 @@ export function burstCrate(match: Match, crate: Supply, carry?: Vec3) {
 /** Restocks trails, stands and ability sites, keeps the crates and scatter topped up, and lets pilots smash crates. */
 export function advanceFieldLoot(match: Match, tick: number) {
   const field = match.field
-  if (!field || match.status !== 'live' && match.status !== 'boss' && match.status !== 'transition') return
+  if (!field || match.status !== 'live') return
   smashCrates(match)
   if (tick % cadence) return
   stockTrails(match, tick)

@@ -1,3 +1,4 @@
+import { tuneEvents } from '../match/events'
 import { patchTotal } from '../patches/pilot'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
@@ -42,7 +43,7 @@ it('reaches every enterable node from the first seat, and returns to the ground 
 })
 
 it('anchors every seat, supply site and patrol point to a nearby node', () => {
-  for (const point of [...map.seats.map(seat => seat.spawn), ...map.supplies, ...map.patrol, map.mechSpawn]) {
+  for (const point of [...map.seats.map(seat => seat.spawn), ...map.supplies, ...map.patrol, ...map.rumble.seats.map(seat => seat.spawn)]) {
     const near = nodes.some(({ position, edges }) => edges.length > 0
       && Math.hypot(position.x - point.x, position.z - point.z) < 6.5 && Math.abs(position.y - point.y) < 2.5)
     expect(near, `${point.x.toFixed(1)}, ${point.z.toFixed(1)}`).toBe(true)
@@ -76,7 +77,7 @@ it('keeps grid nodes off steep ground and out of fixture footprints', () => {
 })
 
 it('sends seeded bots on Dunes to supply capsules and into fights', () => {
-  const match = createMatch({ ...ffaRules, duration: 60, supplyInterval: 4 }, { seed: 31, bots: 7, difficulty: 'Hard', botMelee: 'mixed' },
+  const match = createMatch({ ...ffaRules, duration: 60, fieldEvents: tuneEvents({ supplyDrop: { every: 4 } }) }, { seed: 31, bots: 7, difficulty: 'Hard', botMelee: 'mixed' },
     1, undefined, 'dunes')
   matches.push(match)
   startSolo(match, 'inactive')

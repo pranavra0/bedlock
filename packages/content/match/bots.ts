@@ -14,3 +14,5 @@ export const botProfiles = {
     parry: 0.68, parryDelay: [7, 17], aggression: 1.3 },
 }
 
+export const botNavigation = { stallTime: 1.2, retryDelay: 6 }
+

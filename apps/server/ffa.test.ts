@@ -1,16 +1,15 @@
+import { impulseBody } from '../../packages/shared/combat/spatial'
 import { getOperator, pickups } from '../../packages/shared/match/world'
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
-import { mechMovement } from '../../packages/shared/movement/mech'
 import { impulseMovement, resetMovement } from '../../packages/shared/movement/motor'
 import { aimPose } from '../../packages/shared/combat/aim'
 import { isDead, ticks } from '../../packages/shared/combat/rules'
-import { launchFlight } from '../../packages/shared/combat/projectiles'
-import { launcherFlight, pilotWeapons, swordTuning } from '../../packages/content/weapons/pilot'
+import { swordTuning } from '../../packages/content/weapons/pilot'
 import { disposeMatch, joinMatch, leaveMatch, startSolo, stepMatch, createMatch } from '../../packages/shared/match/world'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
 import { queueInput } from '../../packages/shared/match/commands'
 import { setReady } from '../../packages/shared/match/round'
-import { scatter, spawnPickup, supplyStates } from '../../packages/shared/match/loot'
+import { scatter, spawnPickup, supplyStates, type SpillVerb } from '../../packages/shared/match/loot'
 import { setPracticeLoadout } from '../../packages/shared/combat/practice'
 import { droneOf } from '../../packages/shared/combat/drone'
 import { applyDamage, environmentDamage } from '../../packages/shared/combat/damage'
@@ -20,10 +19,11 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { sluiceSolids } from '../../packages/content/maps/sluice'
 import { ffaRules, type FfaRules } from '../../packages/content/match/ffa'
-import { beginBoss } from '../../packages/shared/match/boss'
+import { sumo } from '../../packages/content/match/finals'
+import { tuneEvents } from '../../packages/content/match/events'
 import { minus, plus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { decodeInput, encodeInput, MAX_REWIND_TICKS } from '../../packages/shared/match/protocol'
-import { downFloor, handlingStacks, movementPatches, patchCap, patchEffects, patchSpill, patchTotal, type Patch } from '../../packages/content/patches/pilot'
+import { downFloor, headline, patchCap, patchCosts, patchHeadlines, patchEffects, patchSpill, patchTotal, type Patch } from '../../packages/content/patches/pilot'
 import { equipRig } from '../../packages/shared/combat/rig'
 import { addPatches, setPatchCounts } from '../../packages/shared/combat/patches'
 import { applyRoleProfile } from '../../packages/shared/combat/combatant'
@@ -68,22 +68,12 @@ const sessions: TestMatch[] = []
 beforeAll(async () => { await RAPIER.init() })
 afterEach(() => { for (const session of sessions.splice(0)) disposeMatch(session) })
 
-function match(rules: Partial<FfaRules> = {}, ids = ['a', 'b']) {
-  const session = testMatch({ ...ffaRules, countdown: 0, ...rules }, undefined, 1, 47)
+function match(rules: Partial<FfaRules> = {}, ids = ['a', 'b'], onPatchSpill?: (verb: SpillVerb) => void) {
+  const session = testMatch({ ...ffaRules, countdown: 0, finalWeights: { sumo: 1, drop: 0, gates: 0, gallery: 0 }, ...rules }, undefined, 1, 47, 'sluice', onPatchSpill)
   sessions.push(session)
   for (const id of ids) joinMatch(session, id)
   for (const id of ids) setReady(session, id, true)
   stepMatch(session)
-  return session
-}
-
-/** Starts the Titan practice battle with 'a' as the Titan, as the solo menu does with bots. */
-function titan(rules: Partial<FfaRules> = {}, ids = ['a', 'b']) {
-  const session = testMatch({ ...ffaRules, supplyInterval: 1000, ...rules }, undefined, 1, 47)
-  sessions.push(session)
-  for (const id of ids) joinMatch(session, id)
-  session.candidate = 'a'
-  beginBoss(session)
   return session
 }
 
@@ -105,7 +95,7 @@ function openSupply(session: TestMatch) {
 }
 
 it('shows the inbound ship before registering its capsule and releases at the same position for every pilot', () => {
-  const session = match({ supplyInterval: 1, supplyLimit: 1 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1 } }), supplyLimit: 1 })
   session.advance(30)
   const inbound = session.self().ffa.deliveries[0]
   expect(inbound).toMatchObject({ time: -0.5, released: false })
@@ -123,7 +113,7 @@ it('shows the inbound ship before registering its capsule and releases at the sa
 })
 
 it('keeps the cargo aboard if a pilot enters the release point during approach', () => {
-  const session = match({ supplyInterval: 1, supplyLimit: 1 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1 } }), supplyLimit: 1 })
   session.advance(59)
   const inbound = session.self().ffa.deliveries[0]
   resetMovement(session.arena('a').movement, inbound.release)
@@ -134,7 +124,7 @@ it('keeps the cargo aboard if a pilot enters the release point during approach',
 })
 
 it('breaks a descending capsule and spills its patches and rolled drops once', () => {
-  const session = match({ supplyInterval: 0.15, supplyDescent: 0.1, supplyLimit: 1, supplyHealth: 20,
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 0.15 } }), supplyDescent: 0.1, supplyLimit: 1, supplyHealth: 20,
     supplyPatchesMin: 4, supplyPatchesMax: 4, supplyDownChance: 0 })
   const before = pickups(session).map(loot => loot.id)
   const opened = openSupply(session)
@@ -155,8 +145,8 @@ it('breaks a descending capsule and spills its patches and rolled drops once', (
   expect(state.ffa.ranking.reduce((total, entry) => total + entry.patches, 0)).toBeGreaterThan(0)
 })
 
-it('applies each patch up to its rig cap, lets down-patches go below zero, and spills half on death', () => {
-  const session = match({ supplyInterval: 1000, respawn: 0.1 })
+it('applies each patch up to its rig cap, lets down-patches go below zero, and spills a share on death', () => {
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }), respawn: 0.1 })
   const a = session.arena('a')
   resetMovement(a.movement, vec(4, 0.018, 38))
   stepMatch(session)
@@ -171,12 +161,13 @@ it('applies each patch up to its rig cap, lets down-patches go below zero, and s
   stepMatch(session)
   expect(a.patches).toMatchObject({ lift: 0, thrust: 3, turn: 2, edge: 0, weight: 1 })
   const { weight } = patchEffects
-  const { thrust, turn } = movementPatches.standard
   const base = pilotMovement.rocket
   expect(a.movement.tuning.mass).toBeCloseTo(1 + weight.mass, 9)
-  expect(a.movement.tuning.rocket.acceleration).toBeCloseTo(base.acceleration * (1 + 3 * thrust.acceleration) * (1 - weight.drag), 9)
-  expect(a.movement.tuning.rocket.maxSpeed).toBeCloseTo(base.maxSpeed * (1 + 3 * thrust.topSpeed), 9)
-  expect(a.movement.tuning.rocket.airTurnRate).toBeCloseTo(base.airTurnRate * (1 + handlingStacks(2) * turn.turnRate) * (1 - weight.stiffness), 9)
+  expect(a.movement.tuning.rocket.acceleration).toBeCloseTo(base.acceleration * (1 + 3 * patchHeadlines.thrust.acceleration) * (1 - weight.drag), 9)
+  expect(a.movement.tuning.rocket.maxSpeed).toBeCloseTo(base.maxSpeed * headline('thrust', 3), 9)
+  expect(a.movement.tuning.rocket.airTurnRate).toBeCloseTo(base.airTurnRate * headline('turn', 2) * (1 - weight.stiffness), 9)
+  // Weight's cost is fuel.
+  expect(a.movement.tuning.rocket.consumption).toBeCloseTo(base.consumption * (1 + patchCosts.weight.fuel), 9)
   expect(a.vitals.max).toBe(ffaRules.baseHealth)
   expect(session.self().operators.find(row => row.id === 'a')?.patches).toEqual(a.patches)
 
@@ -201,13 +192,14 @@ it('applies each patch up to its rig cap, lets down-patches go below zero, and s
   const before = session.nextId
   resetMovement(a.movement, vec(10, 0.018, 28))
   environmentDamage(a, 'fall', 500)
-  // Half of the seven carried spill, rounded up, and the death clears the down-patch.
-  expect(patchTotal(a.patches)).toBe(3)
+  // `deathShare` of the seven carried spill, rounded up, and the death clears the down-patch.
+  const spillCount = Math.ceil(7 * patchSpill.deathShare)
+  expect(patchTotal(a.patches)).toBe(7 - spillCount)
   expect(a.patches.edge).toBe(0)
   const spilled = pickups(session).filter(loot => loot.id > before && loot.kind === 'patch')
-  expect(spilled).toHaveLength(4)
+  expect(spilled).toHaveLength(spillCount)
   expect(spilled.every(loot => loot.heldFrom === 'a' && loot.velocity)).toBe(true)
-  expect(session.self().progression.filter(event => event.type === 'spill')).toHaveLength(4)
+  expect(session.self().progression.filter(event => event.type === 'spill')).toHaveLength(spillCount)
   session.advance(ticks(0.1) + 2)
   expect(isDead(a.vitals)).toBe(false)
   expect(a.vitals).toMatchObject({ max: ffaRules.baseHealth, value: ffaRules.baseHealth })
@@ -217,7 +209,8 @@ it('applies each patch up to its rig cap, lets down-patches go below zero, and s
 })
 
 it('spills a patch for every stretch of hostile damage, and none for self damage', () => {
-  const session = match({ supplyInterval: 1000 })
+  const spills: SpillVerb[] = []
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) }, undefined, verb => spills.push(verb))
   const a = session.arena('a')
   resetMovement(a.movement, vec(4, 0.018, 38))
   setPatchCounts(a, { thrust: 3 })
@@ -235,6 +228,7 @@ it('spills a patch for every stretch of hostile damage, and none for self damage
   expect(a.patches.thrust).toBe(2)
   const spilled = pickups(session).filter(loot => loot.kind === 'patch')
   expect(spilled).toMatchObject([{ kind: 'patch', patch: 'thrust', heldFrom: 'a' }])
+  expect(spills).toEqual(['damage'])
   // It pops out and lands. The victim can't pick its own spill straight back up; the attacker can.
   session.advance(ticks(2))
   const landed = pickups(session).find(loot => loot.id === spilled[0].id)!
@@ -246,7 +240,7 @@ it('spills a patch for every stretch of hostile damage, and none for self damage
 })
 
 it('knocks patches out along a launch, where a chaser catches them in the air', () => {
-  const session = match({ supplyInterval: 1000 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const a = session.arena('a')
   const b = session.arena('b')
   resetMovement(a.movement, vec(4, 6, 38))
@@ -270,7 +264,7 @@ it('knocks patches out along a launch, where a chaser catches them in the air', 
 })
 
 it('drives patches down under a spiked pilot', () => {
-  const session = match({ supplyInterval: 1000 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const a = session.arena('a')
   resetMovement(a.movement, vec(4, 8, 38))
   setPatchCounts(a, { weight: 5 })
@@ -287,7 +281,8 @@ it('drives patches down under a spiked pilot', () => {
 })
 
 it('steals a patch on a parry, and throws it at a parrier at its cap', () => {
-  const session = match({ supplyInterval: 1000 })
+  const spills: SpillVerb[] = []
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) }, undefined, verb => spills.push(verb))
   const a = session.arena('a')
   const b = session.arena('b')
   setPatchCounts(a, { turn: 2 })
@@ -306,10 +301,11 @@ it('steals a patch on a parry, and throws it at a parrier at its cap', () => {
   // Nothing left to steal.
   session.policy.parried!('b', 'a')
   expect(patchLoot()).toHaveLength(1)
+  expect(spills).toEqual(['parry', 'parry'])
 })
 
 it('leaks faster from a loaded pilot, and knocks more out of one', () => {
-  const session = match({ supplyInterval: 1000 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const a = session.arena('a')
   resetMovement(a.movement, vec(4, 0.018, 38))
   setPatchCounts(a, { thrust: 5, turn: 5, edge: 6 })
@@ -327,7 +323,7 @@ it('leaks faster from a loaded pilot, and knocks more out of one', () => {
 })
 
 it('bats a loose patch with the blade, and only the batter can take it at first', () => {
-  const session = match({ supplyInterval: 1000 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const a = session.arena('a')
   const b = session.arena('b')
   resetMovement(a.movement, vec(4, 0.018, 38))
@@ -353,7 +349,7 @@ it('bats a loose patch with the blade, and only the batter can take it at first'
 })
 
 it('redirects nearby loose patches on a parry and awards them on a catch', () => {
-  const session = match({ supplyInterval: 1000 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const b = session.arena('b')
   resetMovement(b.movement, vec(4, 0.018, 38))
   resetMovement(session.arena('a').movement, vec(40, 0.018, 40))
@@ -369,8 +365,22 @@ it('redirects nearby loose patches on a parry and awards them on a catch', () =>
   expect(pickups(session).some(loot => loot.id === patchId)).toBe(false)
 })
 
+it('collects an All patch as one of every kind, stopping at the rig caps', () => {
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
+  const b = session.arena('b')
+  resetMovement(b.movement, vec(4, 0.018, 38))
+  resetMovement(session.arena('a').movement, vec(40, 0.018, 40))
+  setPatchCounts(b, { weight: patchCap(b.rig.id, 'weight') })
+  applyRoleProfile(b)
+  const id = spawnPickup(session, b.movement.position, { kind: 'allPatch' })
+  session.advance(1)
+  expect(pickups(session).some(loot => loot.id === id)).toBe(false)
+  expect(b.patches).toMatchObject({ lift: 1, thrust: 1, turn: 1, edge: 1, stride: 1, drone: 1,
+    weight: patchCap(b.rig.id, 'weight') })
+})
+
 it('catches an airborne patch crossing the pilot between tick endpoints', () => {
-  const session = match({ supplyInterval: 1000 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const b = session.arena('b')
   resetMovement(b.movement, vec(4, 6, 38))
   const id = spawnPickup(session, vec(4, 6.85, 36), { kind: 'patch', patch: 'turn' }, undefined, vec(0, 0, 245))
@@ -380,7 +390,7 @@ it('catches an airborne patch crossing the pilot between tick endpoints', () => 
 })
 
 it('pops out the patches over a new rig\'s caps', () => {
-  const session = match({ supplyInterval: 1000 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const a = session.arena('a')
   resetMovement(a.movement, vec(4, 0.018, 38))
   equipRig(a, 'comet')
@@ -396,7 +406,7 @@ it('pops out the patches over a new rig\'s caps', () => {
 })
 
 it('counts kill streaks, posts a bounty, and a bounty death spills more patches', () => {
-  const session = match({ supplyInterval: 1000, respawn: 0.05 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }), respawn: 0.05 })
   const a = session.arena('a')
   const b = session.arena('b')
   for (let kill = 1; kill <= 3; kill++) {
@@ -419,50 +429,8 @@ it('counts kill streaks, posts a bounty, and a bounty death spills more patches'
   expect(a.progress.streak).toBe(0)
 })
 
-it('selects the patch leader as Titan at the time limit even while dead, then starts the showdown', () => {
-  const session = match({ duration: 1.5, respawn: 3, transition: 0.5, supplyInterval: 1000 })
-  const a = session.arena('a')
-  setPatchCounts(a, { thrust: 5, edge: 1 })
-  session.arena('b').life.kills = 99
-  setPatchCounts(session.arena('b'), { lift: 5 })
-  resetMovement(a.movement, vec(10, 0.018, 28))
-  environmentDamage(a, 'fall', 500)
-  expect(patchTotal(a.patches)).toBe(3)
-  setPatchCounts(session.arena('b'), { lift: 2 })
-  launchFlight(a, a.movement.position, vec(0, 1), launcherFlight, { kind: 'launcher' })
-  session.advance(session.endAt - session.tick)
-  const selecting = session.self()
-  expect(selecting.ffa).toMatchObject({ status: 'transition', candidate: 'a' })
-  expect(selecting.progression).toContainEqual(expect.objectContaining({ type: 'selection' }))
-  // Loot on the ground at selection stays for the showdown.
-  expect(selecting.ffa.pickups.length).toBeGreaterThan(0)
-  expect(selecting.operators.find(row => row.id === 'a')?.role).toBe('mech')
-  session.advance(session.endAt - session.tick)
-  expect(session.self().ffa.status).toBe('boss')
-  expect(session.self('b').self.role).toBe('pilot')
-})
-
-it('moves to Titan selection when the room falls below two pilots', () => {
-  const session = match({ supplyInterval: 1000 })
-  setPatchCounts(session.arena('b'), { lift: 5 })
-  leaveMatch(session, 'b')
-  expect(session.self().ffa).toMatchObject({ status: 'transition', candidate: 'a' })
-})
-
-it('breaks exact ties reproducibly when choosing the Titan', () => {
-  const rules = { duration: 0.1 }
-  const a = match(rules, ['a', 'b', 'c'])
-  const b = match(rules, ['a', 'b', 'c'])
-  a.advance(6)
-  b.advance(6)
-  const first = a.self().ffa.ranking
-  expect(first).toEqual(b.self().ffa.ranking)
-  expect(a.self().ffa.candidate).toBe(first[0].id)
-  expect(b.self().ffa.candidate).toBe(a.self().ffa.candidate)
-})
-
 it('acknowledges only simulated commands and replays the same pilot snapshots client-side', () => {
-  const session = match({ supplyInterval: 1000 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const arena = session.arena('a')
   const baseline = session.self()
   const local = spawnPilot(createCombatWorld(sluiceSolids), arena.movement.position)
@@ -496,7 +464,7 @@ it('acknowledges only simulated commands and replays the same pilot snapshots cl
 
 it('rewinds recent target poses and rejects shots into a previous life', () => {
   function shot(useRewind: boolean, age: number, respawn = false) {
-    const session = match({ supplyInterval: 1000, respawn: 0.02 })
+    const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }), respawn: 0.02 })
     const a = session.arena('a')
     const b = session.arena('b')
     resetMovement(a.movement, vec(0, 0.018, 30))
@@ -520,7 +488,7 @@ it('rewinds recent target poses and rejects shots into a previous life', () => {
 })
 
 it('returns a bolt when its latency-catch-up segment crosses a live guard', () => {
-  const session = match({ supplyInterval: 1000 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const shooter = session.arena('a')
   const defender = session.arena('b')
   resetMovement(shooter.movement, vec(0, 0.018, 30))
@@ -537,227 +505,82 @@ it('returns a bolt when its latency-catch-up segment crosses a live guard', () =
     event: expect.objectContaining({ type: 'impact', deflection: expect.objectContaining({ returned: true }) }) }))
 })
 
-it('runs seeded bots through a whole FFA of shooting and pickups into Titan selection', () => {
+it('runs seeded bots through a whole FFA of shooting and pickups into the final', () => {
   const session = testMatch({ ...ffaRules, duration: 8 }, { seed: 79, difficulty: 'Hard', bots: 7 })
   sessions.push(session)
   startSolo(session, 'inactive')
   session.debugBots = true
   session.advance(620)
   const { ffa, events } = session.self('inactive')
-  expect(ffa.status).toBe('transition')
+  expect(ffa.status).toBe('final')
   expect(ffa.bots).toHaveLength(7)
   expect(events.some(({ owner, event }) => owner.startsWith('bot-') && event.type === 'shot')).toBe(true)
 })
 
-it('deploys the Titan, scales boss health, and resets the assault team while it keeps its FFA kit', () => {
-  const session = testMatch({ ...ffaRules, bossDuration: 0.3, supplyInterval: 1000 }, undefined, 1, 47)
-  sessions.push(session)
-  for (const id of ['a', 'b', 'c']) joinMatch(session, id)
-  const pilot = session.arena('b')
-  setPracticeLoadout(pilot, { weapon: 'smg', ability: 'dodgeball' })
-  pilot.vitals.value = 40
-  pilot.defense.guard.readyAt = session.tick + 180
-  session.candidate = 'a'
-  beginBoss(session)
-  const boss = session.self()
-  expect(boss.ffa.status).toBe('boss')
-  expect(boss.ffa.bossMaxHealth).toBe(2 * ffaRules.bossHealthPerPilot)
-  expect(boss.operators.find(player => player.id === 'a')?.role).toBe('mech')
-  expect(boss.operators.filter(player => player.id !== 'a').every(player => player.role === 'pilot')).toBe(true)
-  // The assault team keeps what it earned in the FFA, with gunbots docked.
-  expect(session.self('b').self.drone).toMatchObject({ phase: 'docked' })
-  expect(droneOf(session.arena('c'))).toMatchObject({ phase: 'docked' })
-  expect(pilot.weaponControl.arsenal.slots.map(slot => slot.weapon)).toEqual(['pistol', 'smg'])
-  expect(pilot.abilities.equipped).toBe('dodgeball')
-  expect(pilot.vitals).toMatchObject({ max: ffaRules.baseHealth, value: ffaRules.baseHealth })
-  expect(session.arena('a').movement.tuning).toBe(mechMovement)
-  expect(boss.ffa.supplies).toEqual([])
-})
-
-it('prevents friendly damage among pilots and awards boss damage to the assault team', () => {
-  const session = titan({ bossDuration: 1, supplyInterval: 1000 }, ['a', 'b', 'c'])
-  expect(session.self().ffa.status).toBe('boss')
-  const a = session.arena('a')
-  const b = session.arena('b')
-  const c = session.arena('c')
-  resetMovement(b.movement, vec(0, 0.018, 20))
-  resetMovement(c.movement, vec(0, 0.018, 18.5))
-  c.life.spawnProtectedUntil = 0
-  session.act('b', { meleePressed: true }, vec(0, 0, -1))
-  session.advance(1 + ticks(swordTuning.lightWindup))
-  expect(c.vitals.value).toBe(ffaRules.baseHealth)
-
-  resetMovement(a.movement, vec(0, 0.018, 18))
-  resetMovement(b.movement, vec(0, 0.018, 20))
-  a.life.spawnProtectedUntil = 0
-  session.act('b', { fire: true }, vec(0, 0.15, -1))
-  stepMatch(session)
-  expect(a.vitals.value).toBeLessThan(a.vitals.max)
-  const result = session.self('b').ffa
-  expect(result.bossDamage.b).toBeGreaterThan(0)
-})
-
-it('lets pilots break supply drops during the showdown', () => {
-  const session = titan({ supplyInterval: 0.15, supplyDescent: 0.1, supplyLimit: 1, supplyHealth: 20, bossDuration: 30 })
-  session.advance(16)
-  const supply = session.self('b').ffa.supplies[0]
-  expect(supply).toBeDefined()
-  const pilot = session.arena('b')
-  const ground = minus(supply.position, vec(0, supply.height))
-  resetMovement(pilot.movement, plus(ground, vec(0, 0.018, 3)))
-  resetMovement(session.arena('a').movement, vec(40, 0.018, 40))
-  let broken = false
-  for (let index = 0; index < 76 && !broken; index++) {
-    const { origin } = aimPose(pilot.look.aimRig, pilot.movement, pilot.movement.position, pilot.look.aim, pilot.look.recoil)
-    session.act('b', { fire: true }, unit(minus(plus(ground, vec(0, 0.65)), origin)))
-    stepMatch(session)
-    broken = !supplyStates(session).some(item => item.id === supply.id)
-  }
-  expect(broken).toBe(true)
-})
-
-it('ends on boss timeout or destruction and preserves a disconnected mech as an AI takeover', () => {
-  const timeout = titan({ bossDuration: 0.1, supplyInterval: 1000 })
-  timeout.advance(16)
-  expect(timeout.self().ffa.result?.winner).toBe('mech')
-
-  const destroyed = titan({ bossDuration: 5, supplyInterval: 1000 })
-  destroyed.arena('a').vitals.value = 1
-  resetMovement(destroyed.arena('b').movement, vec(0, 0.018, 20))
-  resetMovement(destroyed.arena('a').movement, vec(0, 0.018, 18.5))
-  destroyed.arena('a').life.spawnProtectedUntil = 0
-  destroyed.act('b', { meleePressed: true }, vec(0, 0, -1))
-  destroyed.advance(1 + ticks(swordTuning.lightWindup))
-  expect(destroyed.self().ffa.result?.winner).toBe('pilots')
-
-  const takeover = titan({ bossDuration: 5, supplyInterval: 1000 })
-  leaveMatch(takeover, 'a')
-  expect(takeover.self('b').ffa).toMatchObject({ status: 'boss', candidate: 'a' })
-  expect(takeover.debugBots).toBe(false)
-  stepMatch(takeover)
-  expect(takeover.self('b').operators.find(player => player.id === 'a')?.role).toBe('mech')
-})
-
-it('respawns pilots during the boss phase and removes a disconnected mech from the rematch roster', () => {
-  const session = titan({ bossDuration: 0.5, bossRespawn: 0.1, supplyInterval: 1000 }, ['a', 'b', 'c'])
-  const pilot = session.arena('b')
-  pilot.vitals.value = 20
-  environmentDamage(pilot, 'a', 20)
-  expect(isDead(pilot.vitals)).toBe(true)
-  session.advance(8)
-  expect(isDead(pilot.vitals)).toBe(false)
-  expect(pilot.role).toBe('pilot')
-  expect(pilot.vitals.value).toBe(pilot.vitals.max)
-
-  leaveMatch(session, 'a')
-  session.advance(30)
-  expect(session.self('b').ffa.status).toBe('finished')
-  setReady(session, 'b', true)
-  setReady(session, 'c', true)
-  stepMatch(session)
-  expect(session.self('b').ffa.round).toBe(2)
-  expect(session.self('b').operators.map(operator => operator.id)).toEqual(['b', 'c'])
-})
-
-it('gives the Titan the win on the clock, and on final departure', () => {
-  const timed = titan({ bossDuration: 0.2 })
-  timed.advance(timed.endAt - timed.tick - 1)
-  expect(timed.self().ffa.status).toBe('boss')
-  stepMatch(timed)
-  const final = timed.self()
-  expect(final.ffa.result?.winner).toBe('mech')
-
-  const departed = titan({ bossDuration: 8 })
-  leaveMatch(departed, 'b')
-  expect(departed.self().ffa.result?.winner).toBe('mech')
-  expect(departed.bossMaxHealth).toBe(ffaRules.bossHealthFloor)
-})
-
-/** Runs an FFA into selection with every pilot placed by hand, and returns the match in `transition`. */
-function selection(ids = ['a', 'b', 'c'], rules: Partial<FfaRules> = {}) {
-  const session = match({ duration: 1, transition: 0.5, supplyInterval: 1000, ...rules }, ids)
-  setPatchCounts(session.arena('a'), { lift: 5 })
-  const places = [vec(10, 0.018, 28), vec(-6, 0.018, 20), vec(4, 0.018, 16)]
-  ids.forEach((id, index) => resetMovement(session.arena(id).movement, places[index]))
+it('reveals Sumo on time and stages pilots on its stage with their builds, cleared abilities and 0%', () => {
+  const session = match({ duration: 2, finalReveal: 1, fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
+  const pilot = session.arena('a')
+  setPracticeLoadout(pilot, { weapon: 'shotgun', ability: 'twister', rig: 'anchor' })
+  addPatches(pilot, 'weight', 3)
+  const revision = pilot.life.revision
+  session.advance(session.revealAt - session.tick - 1)
+  expect(session.self().ffa.final).toBeUndefined()
+  session.advance(1)
+  expect(session.self().ffa).toMatchObject({ status: 'live', final: { id: 'sumo' } })
   session.advance(session.endAt - session.tick)
-  expect(session.status).toBe('transition')
-  return session
-}
+  expect(session.self().ffa).toMatchObject({ status: 'final', supplies: [], pickups: [], final: { id: 'sumo' } })
+  expect(session.self().operators.map(operator => operator.percent)).toEqual([0, 0])
+  expect(pilot.life.revision).toBe(revision + 1)
+  expect(pilot.patches.weight).toBe(3)
+  expect(pilot.rig.id).toBe('anchor')
+  expect(pilot.abilities.equipped).toBeUndefined()
+  expect(pilot.weaponControl.arsenal.slots.some(slot => slot.weapon === 'shotgun')).toBe(true)
+  const seat = session.map.finals!.sumo!.seats[0].spawn
+  expect(pilot.movement.position).toMatchObject({ x: seat.x, z: seat.z })
+})
 
-it('transforms the Titan in place and leaves every pilot where it stood', () => {
-  const session = selection()
-  const a = session.arena('a')
-  const b = session.arena('b')
-  const c = session.arena('c')
-  setPracticeLoadout(b, { weapon: 'smg', ability: 'dodgeball' })
-  b.weaponControl.arsenal.slots[1].ammo = 3
-  b.vitals.value = 40
-  const titanAt = { ...a.movement.position }
-  expect(titanAt.x).toBeCloseTo(10, 0)
-  expect(titanAt.z).toBeCloseTo(28, 0)
-  const before = [b, c].map(pilot => ({ ...pilot.movement.position }))
-  // The growing Titan is rooted and can't be hurt, and pilots can't hurt each other.
-  session.act('a', {}, vec(0, 0, -1))
-  applyDamage(session, { source: 'b', target: 'a', amount: 50, delivery: 'weapon' })
-  applyDamage(session, { source: 'b', target: 'c', amount: 50, delivery: 'weapon' })
-  expect(a.vitals.value).toBe(a.vitals.max)
-  expect(c.vitals.value).toBe(c.vitals.max)
+it('builds Sumo percent instead of health, credits ring-outs to the last hitter and charges self-destructs', () => {
+  const session = match({ duration: 1, finalDuration: 6, finalRespawn: 0.1, fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) }, ['a', 'b', 'c'])
+  addPatches(session.arena('a'), 'weight', 3)
   session.advance(session.endAt - session.tick)
-  expect(session.status).toBe('boss')
-  expect(a.movement.position.x).toBeCloseTo(titanAt.x, 1)
-  expect(a.movement.position.z).toBeCloseTo(titanAt.z, 1)
-  ;[b, c].forEach((pilot, index) => {
-    expect(pilot.movement.position.x).toBeCloseTo(before[index].x, 0)
-    expect(pilot.movement.position.z).toBeCloseTo(before[index].z, 0)
+  const stage = session.map.finals!.sumo!
+  const victim = session.arena('a')
+  victim.life.spawnProtectedUntil = 0
+  // A full health's worth of damage is percent: nobody dies from damage.
+  applyDamage(session, { source: 'c', target: victim.id, amount: victim.vitals.max, delivery: 'weapon' })
+  expect(isDead(victim.vitals)).toBe(false)
+  expect(victim.vitals.value).toBe(victim.vitals.max)
+  stepMatch(session)
+  expect(session.self().operators.find(operator => operator.id === 'a')?.percent).toBe(Math.round(victim.vitals.max * sumo.percent.scale))
+  // b pushes last, then a leaves the blast zones: b scores.
+  impulseBody(session, victim.id, { vector: vec(8), strong: false, cause: { kind: 'actor', source: 'b' } })
+  stepMatch(session)
+  resetMovement(victim.movement, plus(stage.center, vec(0, -stage.center.y + stage.box.min.y - 2, 0)))
+  stepMatch(session)
+  expect(victim.life.killer).toBe('b')
+  expect(isDead(victim.vitals)).toBe(true)
+  session.advance(ticks(session.rules.finalRespawn) + 1)
+  expect(isDead(victim.vitals)).toBe(false)
+  expect(session.self().operators.find(operator => operator.id === 'a')?.percent).toBe(0)
+  expect(victim.patches.weight).toBe(3)
+  // c walks off the side with nobody credited: a self-destruct.
+  const loner = session.arena('c')
+  resetMovement(loner.movement, plus(stage.center, vec(stage.box.max.x - stage.center.x + 2, 0, 0)))
+  stepMatch(session)
+  expect(isDead(loner.vitals)).toBe(true)
+  session.advance(session.endAt - session.tick)
+  expect(session.self().ffa.result).toMatchObject({
+    winner: 'b', placement: [{ id: 'b', score: 1 }, { id: 'a', score: 0 }, { id: 'c', score: -1, selfDestructs: 1 }],
   })
-  // Pilots keep their gear, and are healed and topped up as the clock starts.
-  expect(b.abilities.equipped).toBe('dodgeball')
-  expect(b.weaponControl.arsenal.slots[1]).toMatchObject({ weapon: 'smg', ammo: pilotWeapons.smg.magazine })
-  expect(b.vitals.value).toBe(b.vitals.max)
+  expect(session.self().operators.every(operator => operator.percent === undefined)).toBe(true)
+  for (const id of ['a', 'b', 'c']) setReady(session, id, true)
+  expect(session.status).toBe('countdown')
+  stepMatch(session)
+  expect(session.self().ffa.result).toBeUndefined()
 })
 
-it('pushes a pilot out of the grown Titan unharmed', () => {
-  const session = selection()
-  const a = session.arena('a')
-  const b = session.arena('b')
-  resetMovement(b.movement, plus(a.movement.position, vec(0.4, 0, 0)))
-  session.advance(session.endAt - session.tick + 1)
-  expect(session.status).toBe('boss')
-  expect(b.vitals.value).toBe(b.vitals.max)
-  expect(b.movement.velocity.x).toBeGreaterThan(5)
-  session.advance(30)
-  expect(Math.hypot(b.movement.position.x - a.movement.position.x, b.movement.position.z - a.movement.position.z))
-    .toBeGreaterThan(a.movement.tuning.radius + 1)
-})
-
-it('respawns a pilot killed by the Titan without its gear, away from the Titan, and keeps its patches', () => {
-  const session = titan({ bossRespawn: 0.2, supplyInterval: 1000 }, ['a', 'b', 'c'])
-  const b = session.arena('b')
-  setPatchCounts(b, { turn: 4 })
-  setPracticeLoadout(b, { weapon: 'shotgun', ability: 'twister' })
-  b.armor.value = 20
-  b.life.spawnProtectedUntil = 0
-  applyDamage(session, { source: 'a', target: 'b', amount: 999, delivery: 'melee' })
-  expect(isDead(b.vitals)).toBe(true)
-  expect(session.mechKills).toBe(1)
-  expect(pickups(session).some(loot => loot.kind === 'weapon' && loot.weapon === 'shotgun')).toBe(true)
-  session.advance(ticks(0.2) + 2)
-  expect(isDead(b.vitals)).toBe(false)
-  expect(b.weaponControl.arsenal.slots.map(slot => slot.weapon)).toEqual(['pistol'])
-  expect(b.abilities.equipped).toBeUndefined()
-  expect(b.armor.value).toBe(0)
-  expect(b.patches.turn).toBe(4)
-  expect(b.life.spawnProtectedUntil - session.tick).toBeGreaterThan(ticks(ffaRules.bossSpawnProtection) - 4)
-  const titanAt = session.arena('a').movement.position
-  const seats = session.map.seats.map(seat => Math.hypot(seat.spawn.x - titanAt.x, seat.spawn.z - titanAt.z))
-  expect(Math.hypot(b.movement.position.x - titanAt.x, b.movement.position.z - titanAt.z)).toBeGreaterThan(Math.min(...seats))
-})
-
-it('keeps dropping supplies through the showdown', () => {
-  const session = titan({ supplyInterval: 1, bossDuration: 30 })
-  session.supplyAt = session.tick
-  session.advance(ticks(6))
-  expect(session.status).toBe('boss')
-  const frame = session.self()
-  expect(frame.ffa.supplies.length + frame.ffa.deliveries.length).toBeGreaterThan(0)
+it('awards the remaining pilot the round when opponents leave the scramble', () => {
+  const session = match()
+  leaveMatch(session, 'b')
+  expect(session.self().ffa).toMatchObject({ status: 'finished', result: { winner: 'a', placement: [{ id: 'a' }] } })
 })

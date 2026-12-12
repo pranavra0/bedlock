@@ -2,7 +2,7 @@ import type { Vec3 } from '../../../shared/movement/math'
 
 import { centralSectionZ, colosseum, exchange, garden, islandRim, paradisoBounds, peak, plaza, skyIslands, spire } from './island'
 
-// Routes through the playable ravine blockout. See docs/paradiso-ravine.md.
+// Routes through the playable ravine blockout.
 export type RegionId = 'sunburst' | 'peak' | 'highlands' | 'bloom' | 'ruins' | 'cloudport' | 'underground' | 'garden'
 
 /** The four height bands. A site's layer follows from its height. */

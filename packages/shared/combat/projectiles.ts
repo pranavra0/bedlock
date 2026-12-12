@@ -19,6 +19,7 @@ import { ballisticStep, bounce, flightTerrain } from './trajectory'
 import type { ProjectileAbility } from './abilities'
 import { applyDamage } from './damage'
 import { detonate } from './impacts'
+import { gunHit, rocketDirectHit } from './gun-hits'
 import { body, hurtbox, lifetime, motion, motionController, operatorMotor, ownership, sphere, transform, type ImpulseCause, type Motion, type Ownership, type Transform } from './components'
 import { addBody, bodyContactPoint, impulseBody, swordResponse, redirectContact, redirectedVelocity, replica, takeForce, useRedirect } from './spatial'
 import {
@@ -99,7 +100,7 @@ export function deflectFlight(world: CombatWorld, id: Entity, source: Entity, di
 
 /** Returns a blade-deflectable shot during the opening of a live guard. */
 export function returnGuardedFlight(target: CombatTarget, id: Entity, point: Vec3, direction: Vec3) {
-  if (target.kind !== 'pilot' || target.role !== 'pilot' || target.world.prediction || !catchingShots(target)) return false
+  if (target.kind !== 'pilot' || target.world.prediction || !catchingShots(target)) return false
   const { world, defense: { guard } } = target
   if (!world.entities.get(id, swordResponse)) return false
   const owner = world.entities.get(id, ownership)?.credit
@@ -257,6 +258,7 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
       delivery: pierce.delivery ?? 'ability', ...(headshot && { headshot }),
     })
     if (!isDead(target.vitals)) impulseBody(world, target.id, { vector: piercePush(pierce, direction), strong: false, cause })
+    gunHit(world, source, target.id, pierce, direction, headshot)
     if (actor && ability) abilityCue(actor, ability, 'impact', point)
     contacts.struck.push(target.id)
     contacts.hit = true
@@ -347,7 +349,10 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
       entities.set(receipt, transform, { position: { ...pose.position } })
       entities.set(receipt, impactReceipt, { ...reward, tick })
     }
-    if (blast && (!state.detonateOnExpiry || !world.prediction)) detonate(world, source, cause, pose.position, blast, direct, surface?.normal)
+    if (blast && (!state.detonateOnExpiry || !world.prediction)) {
+      detonate(world, source, cause, pose.position, blast, direct, surface?.normal)
+      if (direct && blast.delivery !== 'ability' && state.style.kind === 'launcher') rocketDirectHit(world, source, direct.id, direction)
+    }
     if (pierce && terrain) {
       stressTerrain(world, pose.position, pierce.terrainStress, 0.8)
       if (actor && ability) abilityCue(actor, ability, 'impact', pose.position)

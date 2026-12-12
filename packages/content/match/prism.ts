@@ -4,8 +4,7 @@
  * over in the air.
  */
 export const prismRules = {
-  /** Seconds into a round before the first Prism, and after one breaks before the next. */
-  first: 30, interval: 50,
+  /** When a Prism enters, and how soon after one breaks: the `prism` entry in `events.ts`. */
   health: 220,
   radius: 1.05,
   mass: 1.6,

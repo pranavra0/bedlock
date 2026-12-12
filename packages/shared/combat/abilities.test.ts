@@ -13,7 +13,7 @@ import { addPropHurtbox, sphereShape } from './hitboxes'
 import { aimPose } from './aim'
 import { decodeInput, encodeInput } from '../match/protocol'
 import { canShoot } from './weapons'
-import { setRole, type Pilot } from './combatant'
+import { type Pilot } from './combatant'
 import { recovering } from './reaction'
 import { pilotSnapshotView, restorePilot, snapshotPilot } from './combat-snapshot'
 import { setPracticeLoadout } from './practice'
@@ -45,10 +45,9 @@ afterEach(() => { for (const arena of arenas.splice(0)) disposeCombatWorld(arena
 
 function stage(solids = [floor], arenaBounds?: { x: number; z: number }) {
   const world = createCombatWorld(solids, { authoritative: true, arenaBounds })
-  const make = (id: string, position: Vec3, yaw = 0, mech = false) => {
+  const make = (id: string, position: Vec3, yaw = 0) => {
     const spawn = { ...position, y: position.y + 0.018 }
     const arena = spawnPilot(world, spawn, { id, spawnYaw: yaw, seed: 1, baseHealth: 100 })
-    if (mech) setRole(arena, 'mech')
     if (world.entities.query(operatorMotor).length === 1) arenas.push(arena)
     return arena
   }
@@ -523,7 +522,8 @@ it.each([
   expect(dot(minus(pilot.movement.position, before), heading)).toBeGreaterThan(0.23)
   const delta = minus(pilot.movement.velocity, control.movement.velocity)
   expect(dot(delta, heading)).toBeCloseTo(pilotDash.burstSpeed)
-  expect(pilot.movement.rocket.fuel).toBeCloseTo(capacity * (1 - pilotDash.fuelFraction))
+  // The dash costs a share of the base tank; a fresh pilot's tank is smaller (patchHeadlines).
+  expect(pilot.movement.rocket.fuel).toBeCloseTo(capacity - pilot.baseline.movement.rocket.capacity * pilotDash.fuelFraction)
   expect(pilot.movement.rocket.refuelIn).toBe(refuelDelay)
 })
 
@@ -533,12 +533,13 @@ it('retains lateral momentum and accounts for dash fuel before sustained jet fue
   const control = make('control', vec(15, 20))
   const dash = dashState(pilot)!
   const { capacity, consumption } = pilot.movement.tuning.rocket
+  const base = pilot.baseline.movement.rocket.capacity
   pilot.movement.velocity = control.movement.velocity = vec(10, 0, 12)
   const boost = { movement: { boost: true } }
   step({ pilot: { ...boost, combat: { dashPressed: true } }, control: boost })
   expect(pilot.movement.velocity.x).toBeCloseTo(control.movement.velocity.x)
   expect(pilot.movement.velocity.z).toBeCloseTo(control.movement.velocity.z * pilotDash.opposingRetention - pilotDash.burstSpeed)
-  expect(pilot.movement.rocket.fuel).toBeCloseTo(capacity * (1 - pilotDash.fuelFraction) - TICK * consumption)
+  expect(pilot.movement.rocket.fuel).toBeCloseTo(capacity - pilot.baseline.movement.rocket.capacity * pilotDash.fuelFraction - TICK * consumption)
   const readyAt = dash.readyAt
   expect(readyAt).toBe(pilot.world.tick + pilotDash.rearmTicks)
   step({ pilot: { combat: { dashPressed: true } } })
@@ -546,12 +547,12 @@ it('retains lateral momentum and accounts for dash fuel before sustained jet fue
   expect(events().filter(event => event.type === 'dash')).toHaveLength(1)
 
   step({}, readyAt - pilot.world.tick - 1)
-  pilot.movement.rocket.fuel = capacity * pilotDash.fuelFraction - 0.01
+  pilot.movement.rocket.fuel = base * pilotDash.fuelFraction - 0.01
   step({ pilot: { combat: { dashPressed: true } } })
   expect(dash.readyAt).toBe(readyAt)
-  expect(pilot.movement.rocket.fuel).toBeCloseTo(capacity * pilotDash.fuelFraction - 0.01)
+  expect(pilot.movement.rocket.fuel).toBeCloseTo(base * pilotDash.fuelFraction - 0.01)
   expect(events().filter(event => event.type === 'dash')).toHaveLength(1)
-  pilot.movement.rocket.fuel = capacity * pilotDash.fuelFraction
+  pilot.movement.rocket.fuel = base * pilotDash.fuelFraction
   step({ pilot: { ...boost, combat: { dashPressed: true } } })
   expect(pilot.movement.rocket.fuel).toBe(0)
   expect(pilot.movement.rocket.boosting).toBe(false)
@@ -614,7 +615,7 @@ it('parries simultaneous swings and holds dash until the commitment ends', () =>
   step({}, Math.max(dash.commitment!.until, dash.readyAt) - pilot.world.tick)
   expect(dash.commitment).toBeUndefined()
   step({ pilot: { combat: { dashPressed: true }, movement: { wish: vec(0, 0, 1) } } })
-  expect(pilot.movement.rocket.fuel).toBeCloseTo(fuel - pilot.movement.tuning.rocket.capacity * pilotDash.fuelFraction)
+  expect(pilot.movement.rocket.fuel).toBeCloseTo(fuel - pilot.baseline.movement.rocket.capacity * pilotDash.fuelFraction)
   expect(pilot.defense.guard).toEqual(guard)
   const bursts = events().filter(event => event.type === 'dash')
   expect(bursts).toHaveLength(2)

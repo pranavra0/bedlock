@@ -46,7 +46,7 @@ const setups: Record<string, CaptureSetup> = {
     seats: [vec(), vec(1.45, 0.018, 29.2), vec(), vec(8, 0.018, 32), vec(), vec(-5, 0.018, 26)],
   },
   engine: {
-    seed: 17, bots: 1, spawn: vec(1, -4.98, 3), yaw: 0, mech: true,
+    seed: 17, bots: 1, spawn: vec(1, -4.98, 3), yaw: 0,
     seats: [vec(), vec(), vec(), vec(), vec(), vec(), vec(4, 10, -15)],
   },
 }
@@ -59,7 +59,7 @@ function aim(from: Vec3, point: Vec3, ads = false) {
 function direction(setup: CaptureSetup, name: string, n: number, latest: CaptureReport): CaptureFrame {
   const player = latest.actors[0]
   const at = player?.position ?? setup.spawn
-  const from = vec(at.x + (setup.mech ? 0 : 0.65), at.y + (player?.height ?? 1.72) * 0.83 + 0.24, at.z)
+  const from = vec(at.x + 0.65, at.y + (player?.height ?? 1.72) * 0.83 + 0.24, at.z)
   const nearest = latest.actors.filter(actor => actor.seat && actor.health > 0).sort((a, b) =>
     length(minus(a.position, at)) - length(minus(b.position, at)))[0]
   const rival = nearest && vec(nearest.position.x, nearest.position.y + nearest.height * 0.68, nearest.position.z)

@@ -190,9 +190,9 @@ class DummyView {
     if (event.type === 'melee' && event.source === this.target.id) this.runner.melee(event.heavy)
     if (event.type === 'parry' && event.attacker === this.target.id) this.runner.parried()
     if (event.type === 'hit' && event.target === this.target.id) {
-      const duration = event.killed ? 0.14 : event.titan ? 0.12 : event.melee ? event.heavy ? 0.1 : 0.06 : 0.035
-      const strength = Math.max(0.65, Math.min(1, (event.strength ?? event.amount) / (event.titan ? 160 : event.heavy ? 100 : 75)))
-      this.runner.hurt(duration, strength)
+      const duration = event.killed ? 0.14 : event.melee ? event.heavy ? 0.1 : 0.06 : 0.035
+      const strength = Math.max(0.65, Math.min(1, (event.strength ?? event.amount) / (event.heavy ? 100 : 75)))
+      this.runner.hurt(duration, strength, undefined, event.headshot)
     }
   }
 
@@ -294,16 +294,37 @@ export class CombatView {
         const origin = plus(event.point, vec(0, -0.68))
         const end = plus(origin, scale(event.direction, -1.25))
         this.pulse().line(origin, end, 0xb9ecff, 0.075, 0.11)
+        this.pulse().shockwave(origin, plus(origin, event.direction), 0xa5eaff, 0.16)
         break
       }
       case 'launch':
         this.pulse().line(event.point, plus(event.point, scale(event.direction, 1.75)), 0xf0ba83, 0.11, 0.19)
         break
       case 'tether':
-        // The line snapping out to its hook, and a burst where the slingshot lets go.
-        if (event.phase === 'hook') this.pulse().line(event.point, event.to, 0xc78cff, 0.05, 0.12)
-        else if (event.phase === 'slingshot') this.pulse().hitStar(event.point, 0xc78cff, 0.9, 0.14)
+        if (event.phase === 'hook') {
+          this.pulse().line(event.point, event.to, 0xcf95ff, 0.065, 0.13)
+          this.pulse().hitStar(event.to, 0xf0c8ff, 0.85, 0.21)
+        } else if (event.phase === 'slingshot') {
+          this.pulse().hitStar(event.point, 0xf0c8ff, 0.95, 0.17)
+          this.pulse().line(event.point, plus(event.point, scale(unit(minus(event.to, event.point)), 1.65)), 0xcd91ff, 0.06, 0.18)
+        }
         break
+      case 'maneuver': {
+        if (event.kind === 'wall-kick') {
+          this.pulse().hitStar(event.point, 0xffde8c, 0.9, 0.16)
+          this.pulse().shockwave(event.point, plus(event.point, event.normal), 0xffc489, 0.22)
+        } else {
+          const skid = plus(event.point, scale(event.normal, 0.13))
+          const side = unit(vec(event.direction.z, 0, -event.direction.x))
+          const tail = scale(event.direction, -Math.min(2.5, 0.09 * event.speed))
+          for (const width of [-0.24, 0.24]) {
+            const shoe = plus(skid, scale(side, width))
+            this.pulse().line(shoe, plus(shoe, tail), 0xffe2a3, 0.065, 0.21)
+          }
+          this.pulse().wave(skid, 0.82, 0xffdfaa, 0.20)
+        }
+        break
+      }
       case 'telegraph': {
         // Sword reads, at chest height: commit snaps a hot star, a feint breaks into a cool scatter,
         // a guard rings a pale halo and a whiff collapses into a small gray puff.
@@ -331,11 +352,6 @@ export class CombatView {
         break
       case 'area':
         if (!event.authoritative) this.pulse().wave(event.point, event.radius, 0xe5cfa9, 1.14)
-        break
-      case 'action':
-        if (event.action === 'leap') this.pulse().wave(event.point, 2.4, 0xffc584, 0.28)
-        if (event.action === 'pounce' && event.phase === 'active') this.pulse().wave(event.point, 3.2, 0xffc584, 0.32)
-        if (event.action === 'roar') this.pulse().wave(event.point, event.phase === 'windup' ? 4 : 16, 0xff8a4a, event.phase === 'windup' ? 0.3 : 0.6)
         break
       case 'ability':
         this.ability(event)

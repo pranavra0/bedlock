@@ -10,6 +10,8 @@ export interface RailRide { rail: number; s: number; speed: number; dir: 1 | -1 
 /** The motor's environmental movement state. Snapshots carry it with the rest of the movement state. */
 export interface TraversalState {
   ride?: RailRide
+  /** Airborne wall-run budget: seconds spent, the wall run on this tick, the last wall run on and wall-to-wall refunds taken. */
+  wallRun?: { spent: number; normal?: Vec3; wall?: Vec3; chains?: number }
   /** Pads and cannons the feet were on last tick, so each fires once per visit. */
   inside: string[]
   /** Speed the motor may hold above its own top speed; see `traversalRules.overspeed`. */
@@ -164,6 +166,7 @@ export function stepRail(motor: MovementMotor, network: TraversalNetwork, input:
   motor.coyoteTime = 0
   motor.surfaceNormal = vec(0, 1, 0)
   motor.acceleration = scale(minus(motor.velocity, before), 1 / TICK)
+  delete motor.traversal.wallRun
   motor.mode = 'Grind'
   state.overspeed = Math.max(state.overspeed, speed)
   if (ended) {
@@ -205,6 +208,7 @@ export function catchRail(motor: MovementMotor, network: TraversalNetwork, cues?
   motor.grounded = true
   motor.sliding = false
   motor.surfaceNormal = vec(0, 1, 0)
+  delete motor.traversal.wallRun
   motor.mode = 'Grind'
   cues?.push({ kind: 'rail', point: motor.position })
   return true

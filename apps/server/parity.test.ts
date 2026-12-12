@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs'
 import { practiceMotor } from '../../packages/shared/combat/components'
 import type { Pilot } from '../../packages/shared/combat/combatant'
 import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from '../../packages/shared/combat/world'
@@ -13,6 +14,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { beforeAll, expect, it } from 'vitest'
 import { pilotRangeSpawn, pilotRangeTargets, yardBoxes } from '../../packages/content/maps/yard'
 import { ffaRules } from '../../packages/content/match/ffa'
+import { tuneEvents } from '../../packages/content/match/events'
 import { encodeInput } from '../../packages/shared/match/protocol'
 import { vec } from '../../packages/shared/movement/math'
 
@@ -20,12 +22,14 @@ beforeAll(async () => { await RAPIER.init() })
 
 // Commit the Sluice Grand Failure balance and topology as deterministic traces.
 // Hash every tick's observable state, including ordered events. Checkpoints localize
-// divergence without storing every snapshot. See docs/gameplay-simulation.md for the migration comparison.
+// divergence without storing every snapshot. See docs/gameplay-simulation.md for the parity workflow.
 function trace() {
   let hash = createHash('sha256')
   const checkpoints: string[] = []
   return {
     record(tick: number, state: unknown) {
+      const tracePath = process.env.BEDLOCK_PARITY_TRACE
+      if (tracePath) appendFileSync(tracePath + (Array.isArray(state) ? '-practice' : '-match'), JSON.stringify(state) + '\n')
       hash.update(JSON.stringify(state))
       if (tick % 120 === 0) {
         checkpoints.push(hash.digest('hex'))
@@ -62,15 +66,16 @@ it('matches the practice range trace', () => {
     }
   } finally { disposeCombatWorld(arena.world) }
   expect(run.checkpoints).toEqual([
-    'c5b1f86f8f3523423b35734ca5810c1eff5db038701c21890ad4d56c09195a19',
-    '4ec91bc3b4d3b730ca65f0c9fa1e07b6462db639d12b1718c03bc4d17c37b6f0',
-    '1b5dd6c475235bd0280f82399ee946ce7c96c004d933cfd51d1d300342dd4aae',
-    '9c3c73cfc5f8ce6bd3badcf3dd0a1f335605599530773c4b7b6cc66d1106321e',
+    '0de9f195780689ebba404ead149e5d3a00022a48b25023024b83230c1aab92e3',
+    '35356ecc8e682bbf3f58cd7ad968f1ec2e4139985d6eac80cd0b2510db6a585b',
+    '87b7aebc988500546b961b95f7b735f461e1d26c5fc7da9c7310762e545db447',
+    '79f388ab72b604aaeeca9cb5ea0f38d996fc108fb7cc18417babca416f3e33c2',
   ])
 }, 15_000)
 
-it('matches the seeded match trace from the FFA into Titan selection', () => {
-  const match = createMatch({ ...ffaRules, duration: 10, supplyInterval: 1.3, respawn: 0.5 },
+it('matches the seeded match trace through the scramble, Sumo and results', () => {
+  const match = createMatch({ ...ffaRules, duration: 10, finalReveal: 2, finalDuration: 4, fieldEvents: tuneEvents({ supplyDrop: { every: 1.3 } }), respawn: 0.5,
+    finalWeights: { sumo: 1, drop: 0, gates: 0, gallery: 0 } },
     { seed: 123, bots: 4, difficulty: 'Hard', botMelee: 'mixed' }, 1, undefined, 'sluice')
   const run = trace()
   try {
@@ -78,21 +83,22 @@ it('matches the seeded match trace from the FFA into Titan selection', () => {
     startSolo(match, 'local')
     const local = getOperator(match, 'local')!
     let frame = matchSnapshots(match).get('local')!
-    for (let tick = 1; tick <= 720; tick++) {
+    for (let tick = 1; tick <= 840; tick++) {
       queueInput(match, 'local', encodeInput(tick, Math.max(0, frame.tick - 3.5), command(tick, local), tick % 119 !== 0, frame.self.life.revision))
       stepMatch(match)
       frame = matchSnapshots(match).get('local')!
       run.record(tick, frame)
     }
-    expect(frame.ffa.status).toBe('transition')
-    expect(frame.ffa.candidate).toBeTruthy()
+    expect(frame.ffa.status).toBe('finished')
+    expect(frame.ffa.result?.placement).toHaveLength(5)
   } finally { disposeMatch(match) }
   expect(run.checkpoints).toEqual([
-    '6ae96af81af4c8d530c4ccaba6301cedc51dc1cd94eeab3263848a9a8b914b5a',
-    '77c3322a48669b69f533422845714417d21256956a1ad35fac7466b32259c41c',
-    'b85b35ab76d20c041feb97bf86898e0f1150ce097d45d7d09281f1bd49075124',
-    '3461198e0bd2b6a3267210c6970c30052416c8363140fbd4618eb1ce80deb0d2',
-    '9069e8fc4b0de7ef2ff4af656fc12656e762f7fa902ee6739deaf1a4c02a4ac0',
-    '5b9cd4e13086370954e04e3a07f14c928e27bac8fe57e00bef888ee1678592a5',
+    '82ac578ff9d74ca040282dd633b25af3f88e2028be940cafb8b8f14196fc54c7',
+    '4622f68327029965bfaf1c0774b7ad192e739a635880dd756f5d85fff36c72a9',
+    '55cafe3bb6af9a7ee875774c4465712579c31daff8ef8f21ab0738e31328a3bc',
+    'bf9cf27435266319788df2a4ea361a9efca1d8b6f8b889e7e684debcf8f48b71',
+    '08b0a12aa7322f3cb8c60344b25bfc15af4b6529cabca80dc73956dd4365319f',
+    '00797887e04da2347255aa6caa1ddab53cea8bb352c5056d37a087720c4230eb',
+    'b8d060c135e47f0270a8f834463582eec9d897df3eda30e547f9badab87cce87',
   ])
 }, 15_000)

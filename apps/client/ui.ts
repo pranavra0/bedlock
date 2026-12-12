@@ -1,50 +1,29 @@
+import { finals } from '../../packages/content/match/finals'
+import { damagePercent } from '../../packages/shared/combat/percent'
+import { courseVenues } from '../../packages/content/maps/courses'
 import { droneTuning } from '../../packages/content/drone/gunbot'
 import { patchBadgeUrl } from './patch-badges'
 import { droneOf } from '../../packages/shared/combat/drone'
 import { ffaRules } from '../../packages/content/match/ffa'
 import { isDead, seconds } from '../../packages/shared/combat/rules'
-import { activeWeapon, hasSlideAmmo, reloadRemaining, canShoot, muzzleObstruction, showingHeavyWindup, weaponSpread } from '../../packages/shared/combat/weapons'
+import { currentWeapon, hasSlideAmmo, reloadRemaining, canShoot, muzzleObstruction, showingHeavyWindup, weaponSpread } from '../../packages/shared/combat/weapons'
+import { formedWeapon } from '../../packages/shared/combat/patches'
 import { guarding, recovering, staggered } from '../../packages/shared/combat/reaction'
 import { canGetUp, exposed, hanging, knockedDown } from '../../packages/shared/combat/air-melee'
 import { hasClearPath } from '../../packages/shared/physics/stage'
 import { respawnRemaining, type Pilot } from '../../packages/shared/combat/combatant'
 import { unlimitedReserve } from '../../packages/shared/combat/pilot'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
-import type { PilotViewState } from '../../packages/shared/combat/presentation'
 import { pilotWeapons, weaponSlots } from '../../packages/content/weapons/pilot'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import { pilotRigs } from '../../packages/content/rigs/pilot'
 import { patchCap, patchIds, patchSummary, pilotPatches } from '../../packages/content/patches/pilot'
 import { burstCharge } from '../../packages/shared/combat/rig'
-import type { BotReport, FfaState, Loot, Rank } from '../../packages/shared/match/ffa'
+import type { BotReport, FfaState, FinalRank, Loot, Rank } from '../../packages/shared/match/ffa'
 import { dot, flat, length, minus, plus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import type { OperatorState } from '../../packages/shared/match/protocol'
 import { pilotName, pilots } from './pilots'
 import { confirmationKind, impactFeedback, type ConfirmationKind } from './impact-feedback'
-
-/** The Titan's four actions: Smash, Pounce with its charge pips, Throw while holding someone, and the Roar meter. */
-export function updateTitanHud(titan: NonNullable<PilotViewState['titan']>) {
-  const row = (id: string, ready: boolean, label: string) => {
-    const node = element(id)
-    node.dataset.ready = String(ready)
-    text(node.querySelector('strong')!, label)
-    return node
-  }
-  const time = (ticks: number) => `${(ticks / 60).toFixed(1)}s`
-  row('titan-smash', titan.strike <= 0, titan.strike > 0 ? time(titan.strike) : 'Ready')
-  const pounce = titan.pounce
-  const pounceRow = row('titan-pounce', pounce.charges > 0, pounce.charges < pounce.max ? time(pounce.recharge) : 'Ready')
-  pounceRow.querySelectorAll('i').forEach((pip, index) => {
-    pip.hidden = index >= pounce.max
-    pip.dataset.full = String(index < pounce.charges)
-  })
-  const grip = element('titan-grip')
-  grip.hidden = !titan.grip
-  if (titan.grip) row('titan-grip', true, time(titan.grip.remaining))
-  const roar = row('titan-roar', titan.energy >= 100 && !titan.roar && !titan.roarWindup,
-    titan.roar ? `${time(titan.roar)} surge` : titan.energy >= 100 ? 'READY' : `${Math.floor(titan.energy)}%`)
-  roar.querySelector('meter')!.value = titan.roar ? 100 : titan.energy
-}
 
 export function element<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T
@@ -64,6 +43,7 @@ const bounce = (node: HTMLElement, value: string, strength = 1.28) => {
 const streakCallouts: Record<number, string> = { 2: 'DOUBLE', 3: 'TRIPLE', 4: 'RAMPAGE', 5: 'UNSTOPPABLE', 6: 'LEGENDARY' }
 
 export class Hud {
+  grappleKey = 'V'
   private readonly reticle = element('reticle')
   private readonly frameCounter = element('frame-counter')
   private readonly scope = element('sniper-scope')
@@ -101,7 +81,6 @@ export class Hud {
   private hitTotal = 0
   private hitKind: ConfirmationKind = 'hit'
   private hitAnimation?: Animation
-  private mech = false
   private streak = 0
   private active = false
   private flying = false
@@ -110,22 +89,19 @@ export class Hud {
 
   constructor(private arena: Pilot) {}
 
-  visible(active: boolean, mech = false, flying = false, aftermath = false) {
+  visible(active: boolean, flying = false, aftermath = false) {
     this.active = active
-    this.mech = mech
     this.flying = flying
     this.reticle.hidden = !active || aftermath
-    this.reticle.classList.toggle('titan', mech)
     this.reticle.classList.toggle('goose', flying)
     this.scope.hidden = !active
     this.aimHud.hidden = !active || flying || aftermath
     this.cues.hidden = !active
     this.fuel.hidden = !active || flying || aftermath
     this.playerHud.hidden = !active
-    this.abilityHud.hidden = !active || mech || flying || aftermath
+    this.abilityHud.hidden = !active || flying || aftermath
     this.gooseHud.hidden = !active || !flying
-    element('pilot-combat-hud').hidden = mech || flying
-    element('titan-combat-hud').hidden = !mech
+    element('pilot-combat-hud').hidden = flying
   }
 
   showScore(active: boolean) { this.scoreboard.hidden = !active }
@@ -179,7 +155,7 @@ export class Hud {
     if (nearby.kind === 'weapon') {
       const carried = slots.some(slot => slot.weapon === nearby.weapon)
       const full = slots.length >= weaponSlots
-      text(this.pickup, pilotWeapons[nearby.weapon].name + (carried ? ' +ammo' : full ? ' · G swap' : ''))
+      text(this.pickup, (nearby.form ? `Form ${nearby.form} ` : '') + pilotWeapons[nearby.weapon].name + (carried ? ' +ammo · +Drone' : full ? ' · G swap' : ''))
     } else if (nearby.kind === 'ability') {
       const ability = pilotAbilities[nearby.ability]
       const docked = droneOf(arena)?.phase === 'docked'
@@ -199,9 +175,8 @@ export class Hud {
     this.update()
   }
 
-  /** Columns: pilot, chips, streak, kills, deaths, and boss damage in the showdown. */
-  score(ranking: Rank[], players: OperatorState[], self: string, damage?: Record<string, number>) {
-    element<HTMLTableElement>('match-score').tHead!.rows[0].cells[5].hidden = !damage
+  score(ranking: (Rank | FinalRank)[], self: string) {
+    element<HTMLTableElement>('match-score').tHead!.rows[0].cells[5].hidden = !ranking.some(rank => 'score' in rank)
     while (this.rows.rows.length > ranking.length) this.rows.deleteRow(-1)
     while (this.rows.rows.length < ranking.length) {
       const row = this.rows.insertRow()
@@ -212,29 +187,33 @@ export class Hud {
     }
     for (const [index, rank] of ranking.entries()) {
       const row = this.rows.rows[index]
-      const seat = players.find(player => player.id === rank.id)!.seat
-      row.style.setProperty('--operator', '#' + pilots[seat].color.toString(16))
-      const values = [pilotName(seat, rank.id, self), rank.patches, rank.streak, rank.kills, rank.deaths, Math.round(damage?.[rank.id] ?? 0)]
+      row.style.setProperty('--operator', '#' + pilots[rank.seat].color.toString(16))
+      const values = [pilotName(rank.seat, rank.id, self), rank.patches, rank.streak,
+        rank.kills, rank.deaths, 'score' in rank ? rank.score : 0]
       values.forEach((value, column) => text(row.cells[column], String(value)))
-      row.cells[5].hidden = !damage
+      row.cells[5].hidden = !('score' in rank)
     }
   }
 
   match(state: FfaState, players: readonly OperatorState[]) {
     const remaining = Math.ceil(state.remaining)
     text(element('pilot-time'), `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`)
-    text(element('pilot-phase'), state.status === 'boss' ? 'Titan' : state.status === 'transition' ? 'Titan next' : '')
-    const index = state.ranking.findIndex(player => player.id === this.arena.id)
-    const rank = state.ranking[index]
-    const selection = element('selection')
-    selection.hidden = state.status !== 'transition'
-    const chosen = players.find(player => player.id === state.candidate)
-    const candidate = state.candidate === this.arena.id ? 'You' : chosen && pilotName(chosen.seat, chosen.id, this.arena.id)
-    text(element('selection-name'), candidate ? `${candidate} ${candidate === 'You' ? 'become' : 'becomes'} the Titan` : '')
+    const final = state.status === 'final'
+    const ranked = final ? state.final?.ranking ?? [] : state.ranking
+    const index = ranked.findIndex(player => player.id === this.arena.id)
+    const rank = ranked[index]
+    const drawn = state.final && finals[state.final.id]
+    const kinds = drawn ? drawn.patches.map(patch => patch[0].toUpperCase() + patch.slice(1)).join(', ') : ''
+    const favored = drawn ? drawn.favors.map(rig => rig === 'standard' ? 'no rig' : pilotRigs[rig].name).join(', ') : ''
+    text(element('pilot-phase'), final && drawn ? drawn.name : '')
+    text(element('final-rules'), final && drawn ? drawn.rules : '')
+    text(element('final-reveal'), state.status === 'live' && drawn ? `Final: ${drawn.name} · ${kinds} · favors ${favored}` : '')
     if (!rank) return
     const armor = players.find(player => player.id === this.arena.id)?.armor ?? 0
-    text(element('pilot-rank'), `${index + 1} / ${state.ranking.length} · ${rank.patches}`)
-    if (rank.streak > this.streak && rank.streak >= 2) this.showNotice(streakCallouts[Math.min(rank.streak, 6)] + ' ×' + rank.streak, performance.now())
+    const progress = !('score' in rank) ? String(rank.patches) : state.final?.id !== 'drop' ? `${rank.score} pts`
+      : (rank as FinalRank).done ? 'down!' : `${rank.score} / ${courseVenues.drop.layers.length} plates`
+    text(element('pilot-rank'), `${index + 1} / ${ranked.length} · ${progress}`)
+    if (!final && rank.streak > this.streak && rank.streak >= 2) this.showNotice(streakCallouts[Math.min(rank.streak, 6)] + ' ×' + rank.streak, performance.now())
     this.streak = rank.streak
     element('armor-count').hidden = armor <= 0
     element('armor-fill').style.scale = armor / ffaRules.armor.cap + ' 1'
@@ -294,14 +273,14 @@ export class Hud {
     ads = ads && !this.flying && !this.reticle.hidden
     const offset = weaponSpread(this.arena) * height * 0.5 / Math.tan(fov * Math.PI / 360)
     this.reticle.style.setProperty('--spread', this.flying ? '8px' : Math.max(4, offset).toFixed(1) + 'px')
-    this.reticle.classList.toggle('ads', ads && !this.mech)
-    const scope = this.active && !this.mech && ads && weapon === 'sniper'
-    const irons = this.active && !this.mech && ads && !scope
+    this.reticle.classList.toggle('ads', ads)
+    const scope = this.active && ads && weapon === 'sniper'
+    const irons = this.active && ads && !scope
     this.scope.hidden = !scope
     this.reticle.classList.toggle('iron', irons)
     this.reticle.classList.toggle('scoped', scope)
     // The gunbot fires from the shoulder: when cover sits between it and the crosshair, the reticle says so.
-    this.reticle.classList.toggle('blocked', this.active && !this.mech && !isDead(this.arena.vitals) && canShoot(this.arena)
+    this.reticle.classList.toggle('blocked', this.active && !isDead(this.arena.vitals) && canShoot(this.arena)
       && Boolean(muzzleObstruction(this.arena)))
     this.hit.hidden = this.hitUntil <= now
     this.hurt.style.opacity = String(Math.max(0, (this.hurtUntil - now) / 365))
@@ -314,7 +293,7 @@ export class Hud {
     const rocket = m.rocket
     const { arsenal } = a.weaponControl
     const slot = arsenal.slots[arsenal.selected]
-    const weapon = pilotWeapons[activeWeapon(a)]
+    const weapon = currentWeapon(a)
     const drone = droneOf(a)
     if (drone?.phase === 'deployed' && drone.ability === 'goose') {
       const remaining = Math.max(0, seconds(drone.recallAt - a.world.tick))
@@ -336,7 +315,11 @@ export class Hud {
     text(element('ammo-capacity'), slot ? ' / ' + (unlimitedReserve(slot.weapon) ? '∞' : slot.reserve) : '')
     this.health.style.scale = health + ' 1'
     this.playerHud.classList.toggle('critical', health <= 0.25)
-    bounce(this.healthCurrent, String(Math.ceil(a.vitals.value)))
+    // Sumo: the percent damage model replaces health with a big percent that reddens as it climbs.
+    const percent = a.world.entities.get(a.id, damagePercent)
+    this.playerHud.classList.toggle('percent', Boolean(percent))
+    this.healthCurrent.style.color = percent ? `hsl(${Math.max(0, 55 - percent.value * 0.4)} 100% ${Math.max(55, 92 - percent.value * 0.25)}%)` : ''
+    bounce(this.healthCurrent, percent ? Math.round(percent.value) + '%' : String(Math.ceil(a.vitals.value)))
     const slideFire = hasSlideAmmo(a)
     bounce(this.ammo, slot ? slideFire ? '∞' : String(slot.ammo).padStart(2, '0') : '', 1.14)
     this.ammo.classList.toggle('low', Boolean(slot && !slideFire && slot.ammo <= Math.ceil(weapon.magazine / 4)))
@@ -363,7 +346,7 @@ export class Hud {
       if (!held) continue
       card.classList.toggle('selected', index === arsenal.selected)
       card.classList.toggle('empty', held.ammo === 0 && held.reserve === 0 && !unlimitedReserve(held.weapon))
-      text(name, pilotWeapons[held.weapon].name)
+      text(name, formedWeapon(a, held).name)
       text(key, String(index + 1))
     }
     // The last charge unequips the ability, but the card stays while the gunbot is still out performing it.
@@ -386,8 +369,10 @@ export class Hud {
       text(element('rig-name'), rig.symbol + ' ' + rig.name)
       const charge = rig.burst ? burstCharge(a) : undefined
       const state = element('rig-state')
-      state.hidden = charge === undefined && !a.rig.tether
-      text(state, a.rig.tether ? 'Line out · dash to slingshot' : charge === undefined ? '' : charge >= 1 ? 'Burst ready' : 'Burst ' + Math.round(charge * 100) + '%')
+      state.hidden = charge === undefined && !rig.tether
+      text(state, rig.tether ? a.rig.tether ? 'Release ' + this.grappleKey + ' to swing out'
+        : a.world.tick < (a.rig.tetherReadyAt ?? 0) ? 'Rewinding line' : 'Hold ' + this.grappleKey + ' to grapple'
+        : charge === undefined ? '' : charge >= 1 ? 'Burst ready' : 'Burst ' + Math.round(charge * 100) + '%')
     }
     this.showPatches(a)
 

@@ -158,7 +158,7 @@ class Keep(Rule):
         super().__init__({})
 
 
-# --- Region palettes (sRGB hex), after docs/paradiso-polish.md's color zones ---------------------------------------
+# --- Region palettes (sRGB hex) ---------------------------------------
 TOMATO, SUNFLOWER, CREAM, MINT, PEACH, SKY, BUTTER, SALMON, LILAC = (
     0xe5533d, 0xf6c33a, 0xfbeed2, 0x8fd9b6, 0xf6b48a, 0x8cc4ee, 0xf7dc84, 0xf2928a, 0xc8b0ea)
 NAVY, WHITE, HAZARD, CONCRETE = 0x2f3e6e, 0xf7f4ec, 0xff8a3d, 0xd9dde2

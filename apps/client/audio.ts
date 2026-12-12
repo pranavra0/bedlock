@@ -22,8 +22,7 @@ const cues = ['footstep', 'footstep-2', 'footstep-3', 'footstep-4', 'orbital-bla
   'gun-pistol', 'gun-smg', 'gun-shotgun', 'gun-sniper', 'gun-launcher', 'reload-start', 'reload-end',
   'blast', 'blast-small', 'death', 'land', 'airshot',
   'twister', 'wheel', 'wheel-ram', 'goose', 'goose-squawk', 'boombox', 'meteor', 'meteor-blast', 'boing', 'boing-big',
-  'titan-pounce-aim', 'titan-pounce', 'titan-roar-windup', 'titan-roar', 'titan-grab', 'titan-throw', 'titan-rescue',
-  'titan-growth', 'crack', 'crumble', 'prism-arrival', 'prism-break', 'supply', 'bounty',
+  'crack', 'crumble', 'prism-arrival', 'prism-break', 'supply', 'bounty',
   'pickup-patch', 'pickup-weapon', 'pickup-ability', 'pickup-armor'] as const
 /** Footsteps rotate through recorded variants so a run never repeats the same step. */
 const footsteps = ['footstep', 'footstep-2', 'footstep-3', 'footstep-4'] as const satisfies readonly Cue[]
@@ -87,11 +86,6 @@ const abilityImpacts: Partial<Record<Ability, Shot>> = {
   twister: { cue: 'blast-small', volume: 0.3 },
   boombox: { cue: 'blast-small', volume: 0.3 },
 }
-const titanActions = {
-  pounceAim: 'titan-pounce-aim', pounce: 'titan-pounce', roarWindup: 'titan-roar-windup', roar: 'titan-roar',
-  hold: 'titan-grab', throw: 'titan-throw', rescue: 'titan-rescue',
-} as const satisfies Record<string, Cue>
-
 /** Filtered-noise one-shots: a band sweep from one center to another. */
 interface Sweep { from: number; to: number; length: number; q: number; volume: number; attack?: number; kind?: BiquadFilterType }
 const sweeps = {
@@ -371,21 +365,23 @@ export class GameAudio {
         this.contactSound('parry', owner, point, listener, facing)
         this.punch(point, listener, 0.2, 0.12)
         break
-      case 'action':
-        if (event.action === 'strike') this.play('swing-heavy', point, listener, facing, 0.5, 0.8, { range: 90 })
-        else if (event.action === 'pounce') this.titan(event.phase === 'windup' ? 'pounceAim' : 'pounce', point, listener, facing)
-        else if (event.action === 'roar') this.titan(event.phase === 'windup' ? 'roarWindup' : 'roar', point, listener, facing)
-        else this.dash(point, listener, facing)
-        break
-      case 'grab': this.titan(event.phase, point, listener, facing); break
       case 'dash': this.dash(point, listener, facing); break
-      case 'tether': if (event.phase !== 'release') this.dash(point, listener, facing); break
+      case 'tether':
+        if (event.phase === 'hook') {
+          this.play('lunge', point, listener, facing, 0.34, 1.35, { range: 55 })
+          this.play('land', event.to, listener, facing, 0.20, 1.72, { range: 45 })
+        } else if (event.phase === 'slingshot') this.play('dash', point, listener, facing, 0.36, 1.4, { range: 62 })
+        break
+      case 'maneuver':
+        this.play(event.kind === 'slide' ? 'lunge' : 'land', point, listener, facing,
+          event.kind === 'slide' ? 0.16 : 0.28, event.kind === 'slide' ? 0.72 : 1.32, { range: 42, jitter: 0.09 })
+        break
       case 'launch': this.dash(point, listener, facing); break
       case 'traverse': this.traverse(event.kind, point, listener, facing); break
       case 'hit':
         if (event.melee) {
-          const heavy = event.heavy || event.titan
-          this.contactSound(heavy ? 'hit-heavy' : 'hit-light', owner, point, listener, facing, event.titan ? 0.78 : 1)
+          const heavy = event.heavy
+          this.contactSound(heavy ? 'hit-heavy' : 'hit-light', owner, point, listener, facing, 1)
           if (heavy && length(minus(point, listener)) < 18) {
             this.duckJet()
             this.punch(point, listener, 0.34, 0.12)
@@ -404,7 +400,7 @@ export class GameAudio {
         if (!event.authoritative) this.play('blast-small', point, listener, facing, 0.3, 1, { range: 90 })
         break
       case 'death':
-        this.play('death', point, listener, facing, event.mech ? 0.6 : 0.42, event.mech ? 0.75 : 1, { range: 120 })
+        this.play('death', point, listener, facing, 0.42, 1, { range: 120 })
         break
       case 'telegraph': {
         const read = telegraphs[event.attack]
@@ -420,10 +416,6 @@ export class GameAudio {
         break
       case 'ability': this.playAbility(event, listener, facing); break
     }
-  }
-
-  private titan(action: keyof typeof titanActions, point: Vec3, listener: Vec3, facing: Vec3) {
-    this.play(titanActions[action], point, listener, facing, action === 'roar' ? 0.6 : 0.45, 1, { range: 160, falloff: 0.05 })
   }
 
   private playAbility(event: Extract<CombatEvent, { type: 'ability' }>, listener: Vec3, facing: Vec3) {
@@ -732,11 +724,6 @@ export class GameAudio {
       : [['triangle', 132, 207, 1.3], ['sine', 228, 348, 0.52, 0.24]], point, listener, facing, 0.37, 120)
   }
 
-  /** The selected pilot's growth into the Titan: a long menacing GOGOGOGO the whole arena hears. */
-  titanGrowth(point: Vec3, listener: Vec3, facing: Vec3) {
-    this.play('titan-growth', point, listener, facing, 0.6, 1, { range: 400, falloff: 0.01 })
-  }
-
   /**
    * The first beam of a barrage coming down: the arena drops out to near silence under a sub drop, a reversed
    * boom sucks in toward the beam, and a dead beat of silence lands on the blast. Heard everywhere.
@@ -814,7 +801,7 @@ export class GameAudio {
         if (event.kind === 'rig') {
           this.playTones([['square', 190, 88, 0.105], ['triangle', 390, 980, 0.15, 0.035],
             ['sine', 760, 1240, 0.11, 0.105]], event.position, listener, facing, 0.48, 110, 0.006, 4800)
-        } else this.pickup(event.kind, event.kind === 'patch' && event.down)
+        } else this.pickup(event.kind === 'allPatch' ? 'patch' : event.kind, event.kind === 'patch' && event.down)
         break
       case 'steal': this.pickup('patch'); break
       case 'bounty': this.play('bounty', event.position, listener, facing, 0.4, 1, { range: 260, falloff: 0.02 }); break

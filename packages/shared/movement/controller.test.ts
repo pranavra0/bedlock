@@ -35,6 +35,55 @@ function advance(player: MovementMotor, ticks: number, input: Partial<MovementIn
 }
 
 describe('movement playground', () => {
+  it('runs on an unfamiliar wall without holding jump, replays mid-run, steers off and kicks off without losing forward speed', () => {
+    const wall: StageBox = { center: vec(0.7, 5, 0), size: vec(0.4, 10, 70), tone: 'wall' }
+    const pilot = setup([floor, wall], vec(0, 4, 0), { ...pilotMovement, runSpeed: 10 })
+    pilot.velocity = vec(0, -2, -9)
+    const run = go
+    advance(pilot, 20, run)
+    expect(pilot.mode).toBe('Wall run')
+    const save = snapshotMovement(pilot)
+    advance(pilot, 12, run)
+    const next = snapshotMovement(pilot)
+    restoreMovement(pilot, save)
+    advance(pilot, 12, run)
+    expect(snapshotMovement(pilot)).toEqual(next)
+    advance(pilot, 1, { wish: vec(-0.6, 0, -0.8) })
+    expect(pilot.traversal.wallRun?.normal).toBeUndefined()
+    advance(pilot, 1, { ...go, jump: true })
+    expect(pilot.velocity.x).toBeLessThan(-4)
+    expect(pilot.velocity.z).toBeLessThan(-10)
+    restoreMovement(pilot, save)
+    advance(pilot, 1, { ...go, jump: true })
+    expect(pilot.velocity.x).toBeLessThan(-4)
+    restoreMovement(pilot, save)
+    advance(pilot, 70, run)
+    expect(pilot.mode).not.toBe('Wall run')
+    expect(pilot.velocity.y).toBeLessThan(-1)
+  })
+
+  it('chains a wall run across a corridor with a partial refund, a limited number of times', () => {
+    const right: StageBox = { center: vec(0.7, 5, 0), size: vec(0.4, 10, 90), tone: 'wall' }
+    const left: StageBox = { center: vec(-3.2, 5, 0), size: vec(0.4, 10, 90), tone: 'wall' }
+    const pilot = setup([floor, right, left], vec(0, 4, 20), { ...pilotMovement, runSpeed: 10 })
+    pilot.velocity = vec(0, -2, -9)
+    const run = go
+    advance(pilot, 50, run)
+    expect(pilot.mode).toBe('Wall run')
+    const before = pilot.traversal.wallRun!.spent
+    advance(pilot, 1, go)
+    advance(pilot, 1, { ...go, jump: true })
+    expect(pilot.velocity.x).toBeLessThan(-2)
+    let crossed = false
+    for (let i = 0; i < 40 && !crossed; i++) {
+      advance(pilot, 1, { wish: vec(-0.5, 0, -0.85) })
+      crossed = pilot.mode === 'Wall run' && (pilot.traversal.wallRun?.normal?.x ?? 0) > 0.9
+    }
+    expect(crossed).toBe(true)
+    expect(pilot.traversal.wallRun!.chains).toBe(1)
+    expect(pilot.traversal.wallRun!.spent).toBeLessThan(before)
+  })
+
   it('runs at the configured speed and hits the target jump height', () => {
     const player = setup()
     advance(player, 20, go)
@@ -86,6 +135,17 @@ describe('movement playground', () => {
     advance(player, 1, { ...go, jump: true })
     if (repeat) expect(player.velocity.y).toBeCloseTo(lift)
     else expect(player.velocity.y).toBeLessThan(lift)
+  })
+
+  it('keeps a glancing wall kick fast and lower than a head-on climb', () => {
+    const wall: StageBox = { center: vec(1, 5, 0), size: vec(0.4, 10, 35), tone: 'wall' }
+    const player = setup([floor, wall], vec(0, 3, 0), { ...pilotMovement, runSpeed: 9 })
+    player.velocity = vec(0, -2, -18)
+    advance(player, 1, { ...go, jump: true })
+    expect(player.mode).toBe('Wall jump')
+    expect(player.velocity.z).toBeLessThan(-17)
+    expect(player.velocity.x).toBeLessThan(-4)
+    expect(player.velocity.y).toBeLessThan(12)
   })
 
   it('mantles a clear ledge but cannot mantle through a low ceiling', () => {
@@ -163,6 +223,19 @@ describe('movement playground', () => {
     expect(player.mode).toBe('Crouch')
     expect(slideTicks).toBeGreaterThan(25)
     expect(slideTicks).toBeLessThan(55)
+  })
+
+  it('carries an early crouch into a slide and jumps out with the carried speed', () => {
+    const player = setup()
+    advance(player, 6, go)
+    const entrySpeed = length(player.velocity)
+    expect(entrySpeed).toBeLessThan(player.tuning.slideStartSpeed)
+    advance(player, 4, { ...go, crouch: true })
+    expect(player.mode).toBe('Slide')
+    const exitSpeed = length(flat(player.velocity))
+    advance(player, 1, { ...go, crouch: true, jump: true })
+    expect(player.mode).toBe('Jump')
+    expect(length(flat(player.velocity))).toBeGreaterThan(exitSpeed - 0.1)
   })
 
   it('uses the lower entry speed only when carrying momentum downhill', () => {

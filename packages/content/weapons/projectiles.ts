@@ -38,7 +38,8 @@ export interface FlightDefinition {
     /** Damage multiplier for a contact on a headshot hitbox. */
     headshot?: number
     /** Upward share added to the push direction, so a shove lifts the target off the ground. */
-    pushLift?: number }
+    pushLift?: number
+    effect?: GunEffect }
   launch?: { strength: number; lift: number }
   blast?: ExplosionDefinition
   /** Ignores actor interception and redirect surfaces; terrain alone ends the flight. */
@@ -47,3 +48,12 @@ export interface FlightDefinition {
   fixedTrajectory?: boolean
   swordDeflectable?: true
 }
+
+/**
+ * What a gun hit does to a pilot beyond damage and push, on the server.
+ * - `hang`: an airborne pilot is held in a hang (Juggle, Pin), refreshed up to the hang's cap.
+ * - `launch`: a launch along the shot at this strength, like a heavy (Slug); `headshotOnly` keeps it to headshots (Rail).
+ * - `pluck`: a headshot knocks one patch straight up.
+ * Any gun hit on a pilot already hanging refreshes the hang, so shots keep a blade combo up.
+ */
+export interface GunEffect { hang?: true; launch?: number; lift?: number; headshotOnly?: true; pluck?: true }

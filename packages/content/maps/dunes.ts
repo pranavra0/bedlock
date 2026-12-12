@@ -173,11 +173,11 @@ export function buildDunes(recipe: DunesRecipe = dunesRecipe): ArenaMap {
     const point = polar(step, recipe.seats.distance)
     return { footprint: { center: point, half: { x: 2.5 } }, height: natural(point.x, point.z), blend: 6 }
   })
-  const mechAt = polar(16, 30)
-  const mechPad: Pad = { footprint: { center: mechAt, half: { x: 3 } }, height: natural(mechAt.x, mechAt.z), blend: 5 }
+  const rumbleCenter = polar(16, 30)
+  const rumblePad: Pad = { footprint: { center: rumbleCenter, half: { x: 3 } }, height: natural(rumbleCenter.x, rumbleCenter.z), blend: 5 }
 
   const fixtures = [towerFixture, ...slabs.map(({ fixture }) => fixture), bunkerFixture, ...sheds]
-  const pads = [...fixtures.flatMap(fixture => fixture.pads), apron, ...seatPads, mechPad]
+  const pads = [...fixtures.flatMap(fixture => fixture.pads), apron, ...seatPads, rumblePad]
   const field = relaxSlopes(heightfield(vec(), { x: recipe.size, z: recipe.size }, recipe.cell, landscape({ ...shape, pads })), {
     maxGrade: groundGrade, fixed: onPad(pads), exempt: shelfFace(damFoot, damNormal, recipe.dam.half), floor,
   })
@@ -203,7 +203,11 @@ export function buildDunes(recipe: DunesRecipe = dunesRecipe): ArenaMap {
     const spawn = grounded(polar(step, recipe.seats.distance))
     return { spawn, yaw: Math.atan2(spawn.x, spawn.z) }
   })
-  const assaultSpawns = seatSteps.map(step => grounded(polar(step, 36)))
+  const rumbleSeats = seatSteps.map(step => {
+    const offset = polar(step, 11)
+    return { spawn: grounded({ x: rumbleCenter.x + offset.x, z: rumbleCenter.z + offset.z }),
+      yaw: Math.atan2(offset.x, offset.z) }
+  })
   const supplies = [
     polar(0, 20), polar(32, 20), polar(0, ring.radius), polar(32, ring.radius),
     { x: damFoot.x + damNormal.x * 17, z: damFoot.z + damNormal.z * 17 },
@@ -234,7 +238,8 @@ export function buildDunes(recipe: DunesRecipe = dunesRecipe): ArenaMap {
   return {
     id: 'dunes', name: 'Dunes',
     createStage: stageTemplate(solids), solids, bounds, contains,
-    seats, mechSpawn: grounded(mechAt), assaultSpawns, supplies,
+    seats, supplies,
+    rumble: { center: grounded(rumbleCenter), radius: 30, bottom: floor - 4, top: grounded(rumbleCenter).y + 38, seats: rumbleSeats },
     patrol: [polar(0, 20), polar(8, 36), polar(0, ring.radius), { x: damFoot.x - damNormal.x * 5, z: damFoot.z - damNormal.z * 5 }, hollow, craterCenter, trenchPath[1],
       polar(32, ring.radius), polar(40, 36), polar(28, 70)].map(point => grounded(point, 0)),
     failures: [],

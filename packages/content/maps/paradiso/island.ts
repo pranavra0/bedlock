@@ -17,7 +17,7 @@ import type { RegionId } from './plan'
 
 /**
  * The island is a heightfield with open cuts and banked approaches. Shared slabs and sweeps provide
- * the surfaces above the ravine and the roofs over Deep Line. See docs/paradiso-ravine.md.
+ * the surfaces above the ravine and the roofs over Deep Line.
  */
 /** Half the heightfield's side. The rim sits inside it; Cloudport's piers reach past it. */
 const half = 204
@@ -1492,6 +1492,11 @@ function build(): ParadisoBuild {
     return { spawn, yaw: facing(spawn, plaza.x, plaza.z) }
   }
   const seats = [seat(7, 26), seat(-100, 84), seat(20, 128), seat(145, -4), seat(-104, -86), seat(46, -52), seat(-64, 8), seat(80, 40)]
+  const rumbleSeats = seats.map((_, index) => {
+    const { cos: x, sin: z } = yawBasis(index * Math.PI / 4)
+    const spawn = at(colosseum.x + x * 12, colosseum.z + z * 12, 0.02)
+    return { spawn, yaw: facing(spawn, colosseum.x, colosseum.z) }
+  })
   const spawn = vec(2, plaza.y + 0.018, 31)
   const spawnYaw = facing(spawn, exchange.x, exchange.z)
   const contains = ({ x, z }: Vec3) => Math.abs(x) < paradisoBounds.x && Math.abs(z) < paradisoBounds.z
@@ -1538,7 +1543,9 @@ function build(): ParadisoBuild {
   const map: ArenaMap = {
     id: 'paradiso', name: 'Paradiso',
     createStage, solids, bounds: paradisoBounds, contains,
-    seats, mechSpawn: at(colosseum.x, colosseum.z, 0.02), assaultSpawns: seats.map(({ spawn }) => spawn),
+    seats,
+    rumble: { center: vec(colosseum.x, colosseum.floor, colosseum.z), radius: colosseum.rimOuter,
+      bottom: colosseum.floor - 5, top: colosseum.rim + 32, seats: rumbleSeats },
     supplies: [
       vec(1, plaza.y, 24), vec(-44, garden.top, 39), at(-104, 70), at(52, 112), at(120, -10), at(-100, -80), at(10, -100),
       ...skyIslands.map(({ x, z, top }) => vec(x, top, z)),
@@ -1553,18 +1560,27 @@ function build(): ParadisoBuild {
       { name: 'Northern Reach', position: at(-100, -80) },
       { name: 'Northern Road', position: at(10, -100) },
     ],
-    fieldEvents: [
-      { at: 0.31, sites: [{
-        name: 'Dodgeball Run at the Colosseum', position: at(46, 68, 10), dodgeball: { direction: direction(0, -0.1, 36) },
-        patches: [at(42, 87), at(40, 95), at(53, 101), at(46, 114), at(52, 117)],
-      }] },
-      { at: 0.78, sites: [
-        { name: 'Cistern Cache', position: vec(-38, -25, 78),
-          patches: [vec(-46, -27, 77), vec(-42, -27, 78), vec(-38, -27, 77), vec(-34, -27, 78), vec(-30, -27, 79)] },
-        { name: 'Beacon Island Cache', position: vec(222, 63, 65),
-          patches: [vec(219, 61, 61), vec(221, 61, 64), vec(223, 61, 67), vec(225, 61, 69), vec(227, 61, 71)] },
-      ] },
-    ],
+    eventSites: {
+      dodgeball: [{
+        name: 'Colosseum', position: at(46, 68, 10), direction: direction(0, -0.1, 36),
+        points: [at(42, 87), at(40, 95), at(53, 101), at(46, 114), at(52, 117)],
+      }],
+      caches: [
+        { name: 'Cistern', position: vec(-38, -25, 78),
+          points: [vec(-46, -27, 77), vec(-42, -27, 78), vec(-38, -27, 77), vec(-34, -27, 78), vec(-30, -27, 79)] },
+        { name: 'Beacon Island', position: vec(222, 63, 65),
+          points: [vec(219, 61, 61), vec(221, 61, 64), vec(223, 61, 67), vec(225, 61, 69), vec(227, 61, 71)] },
+      ],
+      // Open districts a convoy of dropships can unload over: the centre and a ring of offsets to land in.
+      convoys: [
+        { name: 'Central Plaza', position: vec(1, plaza.y, 24) },
+        { name: 'Garden', position: vec(-44, garden.top, 39) },
+        { name: 'Western Reach', position: at(-104, 70) },
+        { name: 'Eastern Reach', position: at(120, -10) },
+        { name: 'Northern Road', position: at(10, -100) },
+      ].map(site => ({ ...site, points: [[0, 0], [7, 0], [-7, 0], [0, 7], [0, -7], [5, 5], [-5, 5], [5, -5], [-5, -5]]
+        .map(([x, z]) => vec(site.position.x + x, site.position.y, site.position.z + z)) })),
+    },
     patrol: [at(24, 30), at(19, 17), at(36, 50), at(40, -10)],
     failures: [],
     routes: () => routes ??= navigation(),

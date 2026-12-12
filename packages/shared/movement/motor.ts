@@ -12,7 +12,7 @@ export const up = vec(0, 1, 0)
 
 const cameraProbe = new RAPIER.Ball(0.20)
 
-export type MovementMode = 'Idle' | 'Run' | 'Crouch' | 'Slide' | 'Jump' | 'Wall jump'
+export type MovementMode = 'Idle' | 'Run' | 'Crouch' | 'Slide' | 'Wall run' | 'Jump' | 'Wall jump'
   | 'Mantle' | 'Airborne' | 'Launch' | 'Boost' | 'Plunge' | 'Grind'
 
 interface RocketState {

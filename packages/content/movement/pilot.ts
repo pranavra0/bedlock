@@ -18,14 +18,25 @@ export const pilotMovement = {
   slideStartSpeed: 7.5,
   slideDownhillStartSpeed: 5.5,
   slideEndSpeed: 5.0,
+  slideApproachSeconds: 0.09,
   slideFriction: 4.5,
+  slideBrake: 18,
   slideSteer: 3.5,
+  slideBankTurn: 1.65,
+  slideJumpLift: 5,
+  wallRun: { seconds: 1.35, reach: 0.32, entry: 5.5, speed: 14, drive: 24, gravity: 0.2,
+    maxRise: 3, maxFall: 10, brake: 38, grip: 2, gripAcceleration: 18, releaseSpeed: 2, away: 0.25, alignment: 0.5,
+    chainDot: -0.3, chainRefund: 0.65, chains: 2 },
   wallReach: 0.52,
+  wallKickReach: 0.18,
   wallNormalY: 0.25,
   wallRepeatDot: 1.01,
   wallPush: 10,
   wallKickCue: 0.25,
   wallJumpHeight: 7,
+  wallGlanceSpeed: 9,
+  wallGlanceHeight: 2.4,
+  wallGlancePush: 5.5,
   mantleMinHeight: 0.45,
   mantleMaxHeight: 2.05,
   mantleReach: 0.9,
@@ -61,7 +72,7 @@ export const pilotMovement = {
     brake: 2,
     /** Maximum commanded powered climb/descent speed (also used by directional flight). */
     hoverClimb: 18,
-    /** Climb-rate response per second; zero retains the legacy vector jets (Titan). */
+    /** Climb-rate response per second; zero keeps the legacy vector jets. */
     verticalResponse: 3.5,
     /** A level ground ignition lifts clear of the ground before settling to level flight. */
     takeoffClimb: 5,
@@ -84,7 +95,7 @@ export const pilotMovement = {
     plungePreviewSeconds: 1.9,
     recoverySeconds: 0.18,
     slide: true,
-    mantle: false,
+    mantle: true,
     wallJump: true,
   },
 }

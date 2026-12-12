@@ -19,7 +19,7 @@ export function detonate(world: CombatWorld, source: Entity, cause: ImpulseCause
   const owner = entities.get(source, operatorMotor)
   const struck = direct && entities.get(direct.id, operatorMotor)
   // A direct hit on a pilot in the air is an airshot: same damage, its own cue.
-  const airshot = Boolean(struck && !struck.movement.grounded && struck.role === 'pilot')
+  const airshot = Boolean(struck && !struck.movement.grounded)
   if (owner) emitCombat(owner, { type: 'area', point, radius, authoritative: true, blast: blast.cue,
     ...(normal && { normal }), ...(direct && { direct: true }), ...(airshot && { airshot }) })
 

@@ -6,7 +6,6 @@ const views = {
   ramp: { eye: [16.8, 3.15, 48], focus: [19, 5.2, 8], pilot: [19, 0.65, 40] },
   high: { eye: [-33, 35, 41], focus: [31, 11, -28], pilot: [-29, 31, 36] },
   down: { eye: [0, 110, 0.01], focus: [0, 0, 0], pilot: [-18, 0, 41] },
-  mech: { eye: [-9, 3.3, 37], focus: [4, 4.5, 19], pilot: [-6, 0, 35] },
 } as const
 
 export function reviewView(name: string | null) {

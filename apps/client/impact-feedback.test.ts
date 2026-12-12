@@ -13,7 +13,6 @@ it('gives ordinary weapon hits a light hitstop and scales powerful impacts by no
   expect(contactFor({ ...hit, melee: true, heavy: true })).toMatchObject({ duration: hitstop.heavy, pose: 'heavy' })
   expect(contactFor({ ...hit, delivery: 'ability', strength: 0 })?.duration).toBe(hitstop.ability[0])
   expect(contactFor({ ...hit, delivery: 'ability', strength: 75 })?.duration).toBe(hitstop.ability[1])
-  expect(contactFor({ ...hit, titan: true, strength: 160 })?.duration).toBe(hitstop.titan[1])
 })
 
 it('samples the strongest pending contact, bounds repeated holds, and resumes with leftover frame time', () => {

@@ -25,7 +25,6 @@ export interface RedirectSurface {
   radius: number
   speed: number
   reuse: number
-  rechargeAirJump?: boolean
   cue?: Ability
 }
 

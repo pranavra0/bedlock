@@ -26,8 +26,7 @@ export function architectureGeometry(parts: readonly ArchitecturePart[], count: 
   for (const { positions, normals, paint, colors, kinds } of parts) {
     let base = Infinity, top = -Infinity
     // The vertical wash uses the bounds of each placed part, including mixed-material models.
-    if (kinds || paint[3] === illustratedKind.concrete
-      || (paint[3] >= illustratedKind.enamel && paint[3] !== illustratedKind.water)) {
+    if (kinds || paint[3] === illustratedKind.concrete || paint[3] >= illustratedKind.enamel) {
       for (let i = 1; i < positions.length; i += 3) {
         base = Math.min(base, positions[i])
         top = Math.max(top, positions[i])
