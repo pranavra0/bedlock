@@ -22,7 +22,7 @@ beforeAll(async () => { await RAPIER.init() })
 
 // Commit the Sluice Grand Failure balance and topology as deterministic traces.
 // Hash every tick's observable state, including ordered events. Checkpoints localize
-// divergence without storing every snapshot. See docs/gameplay-simulation.md for the migration comparison.
+// divergence without storing every snapshot. See docs/gameplay-simulation.md for the parity workflow.
 function trace() {
   let hash = createHash('sha256')
   const checkpoints: string[] = []

@@ -1,7 +1,7 @@
 import type { Rig } from '../rigs/pilot'
 
 /**
- * Patches: stackable flight stats found in supply drops and knocked out of pilots in fights (docs/city-trial-spec.md, C3).
+ * Patches: stackable flight stats found in supply drops and knocked out of pilots in fights.
  * Each one is felt, and they pull against each other: Weight hits harder and shrugs off launches, but flies
  * worse. The rig decides what Lift, Thrust and Turn do and how many of each kind count. The pilot with the most
  * patches in total ranks the scramble.
@@ -38,7 +38,7 @@ export const pilotPatches: Record<Patch, PatchTuning> = {
 export const allPatch = { name: 'All', describe: 'one of every kind' }
 
 /**
- * The one stat each kind visibly moves, on every rig (docs/match-flow-plan.md §3). A fresh pilot is deliberately
+ * The one stat each kind visibly moves, on every rig. A fresh pilot is deliberately
  * weak, as in City Trial: with none of a kind it flies at `floor` of the rig's value, and each patch adds `step`, so
  * a capped kind is about twice the rig's value and a build plays like a different game. Down-patches can push a
  * stat below the floor, never below `minimum`.
@@ -87,7 +87,7 @@ export const patchEffects = {
 }
 
 /**
- * Cap moments (docs/match-flow-plan.md §3c, rough MVP): a kind at the rig's cap unlocks one signature behavior.
+ * Cap moments: a kind at the rig's cap unlocks one signature behavior.
  * - Weight, the body check: moving faster than `minimumSpeed`, touching a pilot or a loose body shoves it along your
  *   line (no damage), harder the faster you go, and crates burst on contact at any speed.
  * - Thrust, the wake: near top speed (`topShare` of the jets' soft speed), passing within `radius` of a pilot buffets
@@ -100,7 +100,7 @@ export const capMoments = {
 }
 
 /**
- * The movement patches read through the rig (docs/city-trial-spec.md §4b): Lift is how much of the rig's trick,
+ * The movement patches read through the rig: Lift is how much of the rig's trick,
  * Thrust how hard it pushes, Turn how well it steers. Each entry is one patch's effect, picked by the rig's
  * mechanic rather than its ID, so a new rig built on an existing mechanic reads them the same way. A rig with none
  * of these mechanics, or no rig, reads them as `standard`. A rig swap reinterprets the same pile.

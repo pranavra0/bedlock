@@ -5,7 +5,7 @@ import type { FinalState } from '../../packages/shared/match/ffa'
 import type { Vec3 } from '../../packages/shared/movement/math'
 
 /**
- * Plain markers for the finals (rough MVP, docs/match-flow-plan.md §2): a ring for each Gate Run gate, the local
+ * Plain markers for the finals (rough MVP): a ring for each Gate Run gate, the local
  * pilot's next gate lit, a ball for each Gunbot Gallery target, gold ones gold, and a percent tag over each rival in
  * Sumo. The courses themselves are stage solids (`environment/courses.ts`).
  */

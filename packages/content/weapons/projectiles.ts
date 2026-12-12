@@ -50,7 +50,7 @@ export interface FlightDefinition {
 }
 
 /**
- * What a gun hit does to a pilot beyond damage and push (docs/match-flow-plan.md §4b), on the server.
+ * What a gun hit does to a pilot beyond damage and push, on the server.
  * - `hang`: an airborne pilot is held in a hang (Juggle, Pin), refreshed up to the hang's cap.
  * - `launch`: a launch along the shot at this strength, like a heavy (Slug); `headshotOnly` keeps it to headshots (Rail).
  * - `pluck`: a headshot knocks one patch straight up.

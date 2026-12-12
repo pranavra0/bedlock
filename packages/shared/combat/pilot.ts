@@ -14,7 +14,7 @@ export interface WeaponSlot {
   reserve: number
   /** The tick the running reload finishes, or zero. */
   reloadAt: number
-  /** A weapon found a form ahead keeps at least this form while carried (docs/match-flow-plan.md §4e). */
+  /** A weapon found a form ahead keeps at least this form while carried. */
   form?: number
 }
 

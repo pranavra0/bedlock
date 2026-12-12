@@ -2,7 +2,7 @@ import { supplyFlight } from '../../shared/match/ffa'
 import { meteorEvent } from './meteor'
 
 /**
- * Scramble events (docs/match-flow-plan.md §5): each entry is one event the scheduler (`shared/match/field-events.ts`)
+ * Scramble events: each entry is one event the scheduler (`shared/match/field-events.ts`)
  * can run. Events never block each other: a meteor shower, the Prism and a cache can all be up at once.
  *
  * Each scramble the scheduler runs every `'always'` entry, then draws `eventDraws` (in `ffaRules`) of the rest by

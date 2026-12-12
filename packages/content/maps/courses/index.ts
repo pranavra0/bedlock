@@ -7,7 +7,7 @@ import { ringCourse } from './ring-course'
 import { sumoStage } from './sumo-stage'
 
 /**
- * The course finals' own maps (docs/match-flow-plan.md §2): the Dropper for Long Drop, the Sky Loop for Gate Run and
+ * The course finals' own maps: the Dropper for Long Drop, the Sky Loop for Gate Run and
  * the Sumo Stage.
  * They're built into every map's world far from the arena, past the draw distance, so one world stays loaded and a
  * final only moves the pilots. Practice can visit each.

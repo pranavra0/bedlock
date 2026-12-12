@@ -4,7 +4,7 @@ import type { StageBox, StageTone } from '../../../shared/physics/stage'
 import type { Seat } from '../arena'
 
 /**
- * Sumo's stage (docs/match-flow-plan.md §2a): one flat platform floating in open air, with clean ledges and no walls,
+ * Sumo's stage: one flat platform floating in open air, with clean ledges and no walls,
  * and two small side platforms a little higher off its ends. A box of blast zones surrounds it; leaving the box is a
  * ring-out. Built far out in the world, away from every map and the other courses.
  */

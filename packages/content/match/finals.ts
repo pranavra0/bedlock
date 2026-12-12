@@ -6,7 +6,7 @@ import type { StageBox, StageSolid } from '../../shared/physics/stage'
 import type { Gadget } from '../traversal/network'
 
 /**
- * Finals (docs/match-flow-plan.md §2). One is drawn per round, revealed at T−60, and decides the match. Each names
+ * Finals. One is drawn per round, revealed at T−60, and decides the match. Each names
  * the patch kinds it reads and the rigs it favors, and runs at a venue the map authors (`ArenaMap.finals`). A map
  * without a venue for a final never draws it. `ffaRules.finalWeights` weights the draw.
  */

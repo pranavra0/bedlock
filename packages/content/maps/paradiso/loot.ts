@@ -5,7 +5,7 @@ import { railPath } from '../../traversal/network'
 import { colosseum, exchange, garden, gorgePath, peak, plaza, ravine, silo, skyIslands, tunnels, type Road } from './island'
 
 /**
- * Paradiso's map loot (docs/patch-and-loot-plan.md), derived from the routes so it follows the island as it changes:
+ * Paradiso's map loot, derived from the routes so it follows the island as it changes:
  * patch chains down every road, tunnel, cavern bridge, the ravine floor and the gorge, crates at road shoulders and
  * cavern bridges, and hand-placed stands and ability sites where each suits what stands there.
  *
@@ -123,7 +123,7 @@ export function paradisoLoot({ roads, at, roomWalks }: {
 
   return {
     trails, crates,
-    // Each stand suits its rigs (docs/patch-and-loot-plan.md): Keel at the head of a banked ground run, Kite on a
+    // Each stand suits its rigs: Keel at the head of a banked ground run, Kite on a
     // launch lip with a landing below, Tether by things to hook, Comet on a long approach, Anchor where a pilot can
     // brake into a tight vertical fight.
     rigStands: [

@@ -6,7 +6,7 @@ import type { EnvironmentKit } from './kit'
 import type { EnvironmentMaterials, Finish } from './materials'
 
 /**
- * Draws a map's traversal network in the shared visual language of docs/paradiso.md: round rails on sleepers
+ * Draws a map's traversal network: round rails on sleepers
  * (express red, urban and subway steel, sky white with gold, stunt yellow), chevron boost plates, launch plates with
  * a ring tilted along the throw, turbines (boost rings with a nacelle and a spinning fan), a cannon barrel with its arc
  * dotted across the sky, and updrafts as columns of rising streaks. Static parts go in the kit; streams and turbine

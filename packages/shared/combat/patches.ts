@@ -8,7 +8,7 @@ import { applyRoleProfile, type Pilot } from './combatant'
 import { operatorMotor, type SubmittedImpulse } from './components'
 
 /**
- * A pilot's patches (docs/city-trial-spec.md, C3). The counts live on the pilot, so snapshots and replay carry them,
+ * A pilot's patches. The counts live on the pilot, so snapshots and replay carry them,
  * and every effect is read from them: the rig's mechanic, dash and jets (Lift, Thrust and Turn, `patchedRig`), the
  * body (Weight), running and sliding (Stride), blade reach (Edge), outgoing melee push (Weight) and the gun (Drone).
  * A count above the rig's cap counts as the cap.
@@ -175,7 +175,7 @@ export function patchedMovement(base: typeof pilotMovement, rig: Rig | undefined
     byKey.set(key, result = {
       ...profile,
       ...ground,
-      // Carried guns add their mass on top (docs/match-flow-plan.md §4d).
+      // Carried guns add their mass on top.
       mass: profile.mass * (Math.max(w.minimumMass, (1 + weight * w.mass) * floaty) + carried),
       rocket: { ...rocket, consumption: rocket.consumption * fuel,
         acceleration: rocket.acceleration * heavy, rampAcceleration: rocket.rampAcceleration * heavy,

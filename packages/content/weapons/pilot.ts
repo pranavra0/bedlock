@@ -14,7 +14,7 @@ interface WeaponStats {
   reload: number
   /** Spare magazines carried with the weapon. */
   reserve: number
-  /** Impulse on the shooter, opposite the aim, per shot. Recoil is movement (docs/match-flow-plan.md §4c). */
+  /** Impulse on the shooter, opposite the aim, per shot. Recoil is movement. */
   kick?: number
   /** Share of body mass the weapon adds while carried: a big gun bends how you fly (§4d). */
   mass?: number
@@ -56,7 +56,7 @@ export function boltFlight(damage: number, { speed = 190, radius = 0.12, range =
 export const permanentWeapon = 'pistol'
 
 /**
- * How a rig reads a gun's kick (docs/match-flow-plan.md §4c). Comet gets back `burst` of its burst charge per unit of
+ * How a rig reads a gun's kick. Comet gets back `burst` of its burst charge per unit of
  * kick. Anchor, in the air, holds `store` × kick as speed for its next dart, heavy or lunge, for `storeSeconds`.
  * Kite keeps the kick as glide speed on its own.
  */
@@ -87,7 +87,7 @@ export const pilotWeapons = {
 export type PilotWeapon = keyof typeof pilotWeapons
 
 /**
- * Weapon forms (docs/match-flow-plan.md §4a): Drone patches transform the held gun. At `weaponFormAt[n]` Drone the
+ * Weapon forms: Drone patches transform the held gun. At `weaponFormAt[n]` Drone the
  * gun reaches form n, which behaves differently, not just better. Forms belong to the pilot's Drone count, so a
  * swapped-in gun shows up at the pilot's level; a weapon found a form ahead keeps that form while carried.
  * Each form overrides the found weapon's stats and flight. First drafts, to tune by playtest.

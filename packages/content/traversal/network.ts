@@ -7,7 +7,7 @@ import { vec, type Vec3 } from '../../shared/movement/math'
  * computes the same rail samples.
  */
 
-/** Rail classes from docs/paradiso.md: express lines, urban shortcuts, sky rails, stunt rails and the subway. */
+/** Rail classes: express lines, urban shortcuts, sky rails, stunt rails and the subway. */
 export type RailKind = 'express' | 'urban' | 'sky' | 'stunt' | 'subway'
 
 export interface RailTuning {

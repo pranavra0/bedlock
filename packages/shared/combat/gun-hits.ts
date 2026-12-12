@@ -8,7 +8,7 @@ import { impulseBody } from './spatial'
 import type { CombatWorld } from './world'
 
 /**
- * Guns in the air fight (docs/match-flow-plan.md §4b), on the server. A gun hit on a pilot already hanging refreshes
+ * Guns in the air fight, on the server. A gun hit on a pilot already hanging refreshes
  * the hang, so shots keep a blade combo up from range. A form's `effect` can start a hang (Juggle, Pin), launch like a
  * heavy (Slug, a Rail headshot), or pluck a patch with a headshot. Launches and plucks move patches through the same
  * `knocked` policy as the blade.

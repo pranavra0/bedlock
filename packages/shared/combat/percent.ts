@@ -2,7 +2,7 @@ import { component } from '../ecs/world'
 import type { CombatWorld } from './world'
 
 /**
- * The percent damage model (docs/match-flow-plan.md §2a): an installed capability, not a mode. A pilot carrying it
+ * The percent damage model: an installed capability, not a mode. A pilot carrying it
  * takes damage as percent instead of health and never dies from damage; only lethal damage (a ring-out or a fall out
  * of the world) ends its life. Each point of damage adds `scale` percent, and every point of percent adds `growth` to
  * the hostile impulses it takes and to its per-tick launch cap, so a high-percent pilot really flies. A respawn

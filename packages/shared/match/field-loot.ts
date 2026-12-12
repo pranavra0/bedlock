@@ -14,7 +14,7 @@ import { distance, pop, spawnPickup } from './loot'
 import { operators, pickup as pickupComponent, supply as supplyComponent, type Match, type Supply } from './world'
 
 /**
- * Map loot (docs/patch-and-loot-plan.md, `ffaRules.fieldLoot`) on maps with a `loot` layout. Spots remember the
+ * Map loot on maps with a `loot` layout. Spots remember the
  * pickup standing on them and restock once it has gone, whoever took it, batted it away or let it expire.
  */
 export interface FieldLootState {
@@ -121,7 +121,7 @@ export function beginFieldLoot(match: Match, tick: number) {
     const site = sites.splice(Math.floor(match.random() * sites.length), 1)[0]
     stockAbility(match, site)
   }
-  // Guns lie at a few crate sites from the start, so a gun build can begin right away (docs/match-flow-plan.md §4e).
+  // Guns lie at a few crate sites from the start, so a gun build can begin right away.
   const gunSites = [...layout.crates.keys()]
   for (let index = 0; index < Math.min(match.rules.fieldLoot.startingWeapons, gunSites.length); index++) {
     const at = ground(match, layout.crates[gunSites.splice(Math.floor(match.random() * gunSites.length), 1)[0]])

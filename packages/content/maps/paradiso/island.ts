@@ -17,7 +17,7 @@ import type { RegionId } from './plan'
 
 /**
  * The island is a heightfield with open cuts and banked approaches. Shared slabs and sweeps provide
- * the surfaces above the ravine and the roofs over Deep Line. See docs/paradiso-ravine.md.
+ * the surfaces above the ravine and the roofs over Deep Line.
  */
 /** Half the heightfield's side. The rim sits inside it; Cloudport's piers reach past it. */
 const half = 204

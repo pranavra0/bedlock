@@ -1,7 +1,7 @@
 import type { ExplosionDefinition, FlightDefinition } from '../weapons/projectiles'
 
 /**
- * Gunbot abilities (docs/city-trial-spec.md §5), after Kirby Air Ride's copy abilities. Pressing E spends a charge
+ * Gunbot abilities, after Kirby Air Ride's copy abilities. Pressing E spends a charge
  * and sends the gunbot to perform the ability; the pilot can't fire either weapon until it docks again. An ability
  * comes with `charges` uses and is gone when they run out. Each is selected by its `kind`, so a new ID with an
  * existing kind needs no new code.

@@ -130,7 +130,6 @@ CUES = {
     'meteor-blast': ([L('bomb4', 0, 3.0), L('bomb1', 0, 2.0, gain=-5)], HARD, 3.0),
     'boing': ([L('boyon1', 0, 0.59)], CLEAN, 0.6),
     'boing-big': ([L('boyoyon1', 0, 1.2)], CLEAN, 1.2),
-    # The Titan.
     # Breakables, pickups and round events.
     'crack': ([L('stone-break1', 0, 0.61)], PUNCH, 0.61),
     'crumble': ([L('rock-break1', 0, 2.8)], PUNCH, 2.8),

@@ -24,7 +24,7 @@ export const ffaRules = {
   supplyEquipmentChance: 0.8, supplyAbilityShare: 0.55,
   /** Picking up a weapon already carried refills it and adds this many Drone patches: finding the same gun grows it. */
   sameWeaponDrone: 1,
-  /** Abilities standing at supply sites when the round starts (docs/city-trial-spec.md §5). */
+  /** Abilities standing at supply sites when the round starts. */
   startingAbilities: 3,
   supplyHealChance: 0.4, supplyHeal: 40,
   supplyArmorChance: 0.35, supplyAmmoChance: 0.5,
@@ -34,7 +34,7 @@ export const ffaRules = {
    */
   startingRigs: true, supplyRigChance: 0.3, rigLifetime: 75,
   /**
-   * Map loot, on maps that author a `loot` layout (docs/patch-and-loot-plan.md). Players know where something
+   * Map loot, on maps that author a `loot` layout. Players know where something
    * could be, never exactly what. Densities are City Trial–like: the field is never empty.
    * - Reliable: patch trails along the routes, restocked `trailRestock` seconds (min–max) after a patch leaves its
    *   spot, drawn `trailFavor` of the time from the trail's favored kinds. Rig stands that restock a rig the stand
@@ -65,7 +65,7 @@ export const ffaRules = {
     abilityWeights: { dodgeball: 3, meteor: 3, twister: 3, boombox: 3, wheel: 1.5, goose: 1 } as Record<string, number>,
   },
   /**
-   * The final's draw weights (docs/match-flow-plan.md §2); the balance harness forces one by zeroing the rest.
+   * The final's draw weights; the balance harness forces one by zeroing the rest.
    * `finalDuration` and `finalRespawn` override the drawn final's own when nonzero.
    */
   finalWeights: { sumo: 1, drop: 1, gates: 1, gallery: 1 } as Record<FinalId, number>,

@@ -68,7 +68,7 @@ export interface ArenaMap {
 }
 
 /**
- * Where map loot can appear (docs/patch-and-loot-plan.md, `ffaRules.fieldLoot`). Points are a little above the
+ * Where map loot can appear. Points are a little above the
  * floor they stand on; placement grounds them and skips any that find no floor.
  */
 export interface LootLayout {

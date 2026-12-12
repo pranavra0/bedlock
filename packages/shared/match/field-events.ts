@@ -12,7 +12,7 @@ import { vec } from '../movement/math'
 import { supply, type Match } from './world'
 
 /**
- * The scramble's event scheduler (docs/match-flow-plan.md §5). Events are content entries (`content/match/events.ts`);
+ * The scramble's event scheduler. Events are content entries (`content/match/events.ts`);
  * this file only knows how to time them and how to apply each effect kind. Every run is independent, so any number
  * can be up at once and none blocks another.
  */

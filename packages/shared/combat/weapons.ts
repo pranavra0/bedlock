@@ -37,7 +37,7 @@ import { airChargeSpeed, beginHeavyCharge, extendHeavyHold, holdSpeed, momentumF
 /** The selected weapon. */
 export function activeWeapon(entity: Pilot): PilotWeapon { return armedWeapon(entity.weaponControl.arsenal) }
 
-/** The selected weapon as it fires: grown into the pilot's form (docs/match-flow-plan.md §4a). */
+/** The selected weapon as it fires: grown into the pilot's form. */
 export function currentWeapon(entity: Pilot): WeaponDefinition {
   const slot = activeSlot(entity.weaponControl.arsenal)
   return slot ? formedWeapon(entity, slot) : pilotWeapons[activeWeapon(entity)]
@@ -650,7 +650,7 @@ function pilotFire(entity: Pilot) {
     launchBolt(entity, from, heading, weapon.flight, model)
     if (pellet < 3) emitCombat(entity, { type: 'shot', from, to: plus(from, scale(heading, 0.7)), source: entity.id, surface: false, weapon: weaponId })
   }
-  // The blast shoves the shooter back along the aim, and the rig reads the kick (docs/match-flow-plan.md §4c).
+  // The blast shoves the shooter back along the aim, and the rig reads the kick.
   if (weapon.kick) {
     impulseBody(entity.world, entity.id, {
       vector: scale(direction, -weapon.kick), strong: false, cause: { kind: 'actor', source: entity.id } })
