@@ -30,11 +30,11 @@ class OpponentView {
     scene.add(this.marker)
   }
 
-  event(event: CombatEvent) {
+  event(event: CombatEvent, accent?: number) {
     this.pilot.attack(event)
     if (event.type === 'impact' && !event.deflection) this.pilot.hurt(0.06, 0.8)
     if (event.type === 'hit' && event.target === this.id) this.pilot.hurt(event.killed ? 0.14 : event.melee ? event.heavy ? 0.1 : 0.06 : 0.035,
-      MathUtils.clamp((event.strength ?? event.amount) / (event.heavy ? 100 : 75), 0.65, 1), event.point)
+      MathUtils.clamp((event.strength ?? event.amount) / (event.heavy ? 100 : 75), 0.65, 1), event.point, accent, event.headshot)
   }
 
   parried() { this.pilot.parried() }
@@ -67,8 +67,8 @@ export class OpponentViews {
   constructor(private readonly scene: Scene, private readonly ragdollWorld: RagdollWorld,
     private readonly appearanceOf?: (id: string) => Appearance) {}
 
-  event(id: string, event: CombatEvent) {
-    this.players.get(id)?.event(event)
+  event(id: string, event: CombatEvent, accent?: number) {
+    this.players.get(id)?.event(event, accent)
   }
 
   parried(id: string) { this.players.get(id)?.parried() }

@@ -23,9 +23,8 @@ export const poseCadence = {
 }
 
 const query = typeof location === 'undefined' ? undefined : new URLSearchParams(location.search)
-/** `?poses=smooth` turns stepping off and `?smear=0` turns smears off, for comparing against the continuous animation. */
+/** `?smear=0` turns smears off, for judging them. Stepped posing is the only style. */
 export const poseStepping = {
-  enabled: query?.get('poses') !== 'smooth',
   smear: query?.get('smear') !== '0',
 }
 
@@ -33,6 +32,7 @@ export const poseStepping = {
 export class PoseStepper {
   private since: number
   private pending = true
+  private soft = false
 
   /** `phase` (0–1) offsets this pilot's beat so a crowd doesn't tick in unison. */
   constructor(phase = Math.random()) {
@@ -43,27 +43,29 @@ export class PoseStepper {
   snap() { this.pending = true }
 
   /**
+   * Samples as soon as one frame on ones has passed: a locomotion change, such as run to air on bumpy ground.
+   * Those can flicker tick to tick, and snapping on every flicker would sample at the display rate.
+   */
+  nudge() { this.soft = true }
+
+  /**
    * Advances by `elapsed` seconds. Returns the time to advance the animation by
    * when the pose should be sampled this frame, or undefined to hold it.
    */
   advance(elapsed: number, interval: number) {
     this.since += elapsed
-    if (!poseStepping.enabled) {
-      this.pending = false
-      const step = this.since
-      this.since = 0
-      return step
-    }
-    if (!this.pending && this.since < interval) return undefined
+    const nudged = this.soft && this.since >= frame
+    if (!this.pending && !nudged && this.since < interval) return undefined
     const step = this.since
-    // Keep the beat's phase on a cadence step; restart it when an event forced the snap.
-    this.since = this.pending ? 0 : Math.min(this.since - interval, interval)
-    this.pending = false
+    // Keep the beat's phase on a cadence step; restart it when a change forced the sample.
+    this.since = this.pending || nudged ? 0 : Math.min(this.since - interval, interval)
+    this.pending = this.soft = false
     return step
   }
 
   reset() {
     this.pending = true
+    this.soft = false
   }
 }
 
@@ -121,6 +123,29 @@ export const swingPoses = {
     { at: 1.27, hold: 3 },
   ] },
 } as const satisfies Record<string, PoseList>
+
+/** A mantle key: a clip time shown until the mantle is `until` of the way through. */
+export interface MantleKey {
+  clip: 'mantleReach' | 'mantleHoist' | 'mantleVault'
+  at: number
+  until: number
+  bones?: BoneOffsets
+}
+
+/**
+ * The ledge mantle, keyed by progress rather than frames, since its length follows the ledge height (0.25–0.46 s):
+ * hands catch the lip, the knees come up as the body hoists, then a crouched step through onto the top.
+ */
+export const mantlePoses: readonly MantleKey[] = [
+  { clip: 'mantleReach', at: 0.3, until: 0.3 },
+  { clip: 'mantleHoist', at: 0.4, until: 0.62 },
+  { clip: 'mantleVault', at: 0.1, until: 1 },
+]
+
+export const mantleAt = (progress: number) => {
+  const index = mantlePoses.findIndex(key => progress < key.until)
+  return index < 0 ? mantlePoses.length - 1 : index
+}
 
 const euler = new Euler()
 const offset = new Quaternion()

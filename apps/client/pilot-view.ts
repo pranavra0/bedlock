@@ -96,9 +96,9 @@ export class PilotView {
   }
   holdContact(duration: number, pose: ContactPose) { this.runner.holdContact(duration, pose) }
   parried() { this.runner.parried() }
-  hurt(duration = 0.035, strength = 1, point?: Vec3) {
+  hurt(duration = 0.035, strength = 1, point?: Vec3, accent?: number, critical = false) {
     if (point) this.runner.ink.ripple(point)
-    this.runner.hurt(duration, strength)
+    this.runner.hurt(duration, strength, accent, critical)
   }
 
   dispose() {

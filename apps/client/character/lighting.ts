@@ -98,6 +98,7 @@ export const characterLightingGLSL = /* glsl */ `
   uniform vec2 uFinishSpec;
   uniform vec4 uActorBands, uFinishResponse;
   uniform float uActorSpecular, uDamageFlash;
+  uniform vec3 uDamageTint;
 
   float actorEdge(vec3 normal, vec3 eye, float width) {
     float edge = abs(dot(normal, eye));

@@ -466,6 +466,7 @@ export const lightingGLSL = /* glsl */ `
 `
 
 export class CelMaterial extends MeshToonMaterial {
+  readonly damageTint = { value: new Color() }
   readonly damageFlash = { value: 0 }
 
   constructor(parameters?: MeshToonMaterialParameters, private readonly finish: number | CharacterFinish = 1) {
@@ -477,7 +478,7 @@ export class CelMaterial extends MeshToonMaterial {
   override onBeforeCompile(shader: Parameters<MeshToonMaterial['onBeforeCompile']>[0]) {
     const actor = typeof this.finish !== 'number'
     Object.assign(shader.uniforms, actor ? { ...atmosphere, ...explosionLightUniforms, ...characterUniforms(this.finish as CharacterFinish),
-      uDamageFlash: this.damageFlash }
+      uDamageTint: this.damageTint, uDamageFlash: this.damageFlash }
       : { ...lighting, uRimScale: { value: this.finish } })
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <lights_toon_pars_fragment>',
@@ -495,7 +496,7 @@ export class CelMaterial extends MeshToonMaterial {
           vec3 outgoingLight = mix(actorShade + totalEmissiveRadiance + blast,
             horizonColor(ray), 0.16 * veil(cameraPosition, world, distanceToEye));
           outgoingLight = waterVeil(outgoingLight, ray, distanceToEye);
-          outgoingLight = mix(outgoingLight, vec3(1.0), uDamageFlash);
+          outgoingLight = mix(outgoingLight, uDamageTint, uDamageFlash);
         ` : /* glsl */ `
           vec3 outgoingLight = aerial(cel(diffuseColor.rgb, world, worldNormal, -ray, uRimScale)
             + totalEmissiveRadiance + blast, world, ray, distanceToEye);

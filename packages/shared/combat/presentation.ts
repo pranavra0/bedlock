@@ -24,9 +24,11 @@ export interface PilotViewState {
   grounded: boolean
   sliding?: boolean
   /** A wall a jump could push off while airborne: its flat normal and the gap from the capsule to its face. */
-  wall?: { normal: Vec3; gap: number }
+  wall?: { normal: Vec3; gap: number; running?: boolean }
   /** Normal of the wall just pushed off, for a moment after a wall jump, so clients can play the push-off. */
   wallKick?: Vec3
+  /** A ledge mantle under way: how far through it, 0 to 1, and the flat direction it climbs. */
+  mantle?: { progress: number; direction: Vec3 }
   aim: AimInput
   meleeWindup?: { from: number; heavy: boolean; fuelCharge?: number; airCharge?: number }
   /** A sword lunge on its way: its line, and whether it is still igniting in place. */
@@ -71,6 +73,7 @@ export interface DroneView {
 function wallView({ movement: m }: Pilot): Pick<PilotViewState, 'wall' | 'wallKick'> {
   const wallKick = m.wallKick > 0 ? m.lastWallNormal ?? undefined : undefined
   if (m.grounded || !m.tuning.rocket.wallJump) return wallKick ? { wallKick } : {}
+  if (m.traversal.wallRun?.normal) return { wall: { normal: m.traversal.wallRun.normal, gap: 0, running: true } }
   // A pilot pressed into a wall has no velocity left to aim the probe with, so test the four axes instead.
   const heading = flat(m.velocity)
   const moving = length(heading) > 0.5
@@ -78,6 +81,12 @@ function wallView({ movement: m }: Pilot): Pick<PilotViewState, 'wall' | 'wallKi
   const normal = probe && unit(flat(probe.hit.normal1))
   const wall = probe && normal && { normal, gap: Math.max(0, probe.hit.time_of_impact * dot(unit(probe.direction), scale(normal, -1))) }
   return { ...(wall && { wall }), ...(wallKick && { wallKick }) }
+}
+
+function mantleView({ movement: { mantle } }: Pilot): Pick<PilotViewState, 'mantle'> {
+  if (!mantle) return {}
+  const climb = flat({ x: mantle.end.x - mantle.start.x, y: 0, z: mantle.end.z - mantle.start.z })
+  return { mantle: { progress: mantle.elapsed / mantle.duration, direction: length(climb) > 1e-3 ? unit(climb) : vec(0, 0, -1) } }
 }
 
 export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'abilities' | 'pads' | 'fields'> {
@@ -96,6 +105,7 @@ export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'a
     // A rail rider takes the slide pose.
     ...((arena.movement.sliding || arena.movement.traversal.ride) && { sliding: true }),
     ...wallView(arena),
+    ...mantleView(arena),
     aim: arena.look.aim, meleeWindup, ...(lunge && { lunge }),
     ...(arena.rig.id && { rig: arena.rig.id }),
     ...(arena.rig.tether && { tether: arena.rig.tether.anchor }),

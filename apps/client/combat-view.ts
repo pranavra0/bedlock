@@ -192,7 +192,7 @@ class DummyView {
     if (event.type === 'hit' && event.target === this.target.id) {
       const duration = event.killed ? 0.14 : event.melee ? event.heavy ? 0.1 : 0.06 : 0.035
       const strength = Math.max(0.65, Math.min(1, (event.strength ?? event.amount) / (event.heavy ? 100 : 75)))
-      this.runner.hurt(duration, strength)
+      this.runner.hurt(duration, strength, undefined, event.headshot)
     }
   }
 

@@ -46,7 +46,7 @@ import { GameAudio } from './audio'
 import { AbilityView } from './ability-view'
 import { loadDodgeball } from './dodgeball-view'
 import { SpeedLines } from './speed-lines'
-import { FollowCamera } from './camera'
+import { FollowCamera, nearestRival } from './camera'
 import { LookBack } from './look-back'
 import { CombatView } from './combat-view'
 import { combatExplosion, type ExplosionCue } from './explosion-presets'
@@ -63,7 +63,7 @@ import { makeStage } from './environment/stage'
 import { palette } from './environment/palette'
 import { FlightView } from './flight-view'
 import { Input } from './input'
-import { pilotName, useCallsigns } from './pilots'
+import { pilots, pilotName, useCallsigns } from './pilots'
 import { PilotView } from './pilot-view'
 import { RagdollWorld } from './character/ragdoll-world'
 import { OpponentViews } from './opponent-view'
@@ -167,7 +167,7 @@ async function start() {
   const camera = new FollowCamera()
   const grappleMarker = element('grapple-marker')
   const grappleProjection = new Vector3()
-  const speedLines = new SpeedLines(canvas)
+  const speedLines = new SpeedLines(canvas, scene)
   const finalView = new FinalView(scene, map)
   if (arenaScene.farPlane) {
     camera.view.far = arenaScene.farPlane
@@ -550,7 +550,7 @@ async function start() {
     if (own && sourceIsSelf && (phase !== 'confirmed' || event.type === 'melee' || event.type === 'parry')) ownView.attack(event)
     if (own && event.type === 'dash') {
       ownView.attack(event)
-      if (input.locked && !spectating) { camera.dash() }
+      if (input.locked && !spectating) { camera.dash(event.direction) }
     }
     if (own && event.type === 'hurt') ownView.hurt(0.035, 0.65)
     const feel = input.locked && !spectating
@@ -582,10 +582,11 @@ async function start() {
         else opponents.parried(event.attacker)
       }
     }
+    const accent = event.type === 'hit' ? pilots[connection?.operators.find(actor => actor.id === owner)?.seat ?? 0]?.color : undefined
     // Hits belong to the attacker in the event stream, but the victim wears the ripple.
     if (event.type === 'hit') {
       if (phase !== 'predicted' && event.target !== arena.id && sameLife(event.target, event.targetRevision)) {
-        opponents.event(event.target, event)
+        opponents.event(event.target, event, accent)
       }
     } else if (phase === 'remote') opponents.event(owner, event)
     const contact = phase === 'predicted' ? undefined : contactFor(event)
@@ -603,12 +604,12 @@ async function start() {
         const duration = event.killed ? 0.14 : event.melee ? event.heavy ? 0.1 : 0.06 : 0.035
         const fullStrength = event.heavy ? 100 : 75
         const strength = Math.max(0.65, Math.min(1, (event.strength ?? event.amount) / fullStrength))
-        ownView.hurt(duration, strength, event.point)
+        ownView.hurt(duration, strength, event.point, accent, event.headshot)
       }
       if (contact.target && sameLife(contact.target, contact.targetRevision)) {
         hold(contact.target, event.type === 'hit' && !event.melee && event.delivery === 'weapon' && !event.killed ? 'current' : 'reaction')
       }
-      if (!reducedMotion.matches && (own && sameLife(owner, revision) || localVictim)
+      if ((own && sameLife(owner, revision) || localVictim)
         && input.locked && !spectating && !input.aiming) {
         camera.confirmImpact(impactFeedback.camera[contact.kind] * (localVictim ? 0.65 : 1), contact.duration,
           'direction' in event ? event.direction : event.type === 'impact' ? event.deflection?.direction : undefined)
@@ -622,7 +623,7 @@ async function start() {
     if (phase !== 'predicted') {
       const involved = own && sourceIsSelf || 'target' in event && event.target === arena.id
         || event.type === 'parry' && event.attacker === arena.id
-      anime.event(event, { involved, reduced: reducedMotion.matches })
+      anime.event(event, { involved, reduced: false })
     }
     if (own) hud.event(event, input.facing(), now, reducedMotion.matches)
     audio.event(event, spectating?.position ?? (event.type === 'ability' && event.ability === 'goose' ? camera.view.position : arena.movement.position),
@@ -1175,7 +1176,7 @@ async function start() {
     const glance = !spectating && !flying && !aftermath
       ? lookBack.update(rendered, arena.movement.velocity, remote, elapsed) : undefined
     const aim = flying || aftermath ? directionOf(input.yaw, input.pitch)
-      : camera.update(rendered, arena, input, elapsed, weapon, glance, reducedMotion.matches)
+      : camera.update(rendered, arena, input, elapsed, weapon, glance, nearestRival(rendered, remote))
     if (spectating) camera.spectate(spectating, arena, elapsed)
     else if (flying) {
       const { cruiseSpeed, topSpeed } = pilotAbilities.goose
@@ -1253,7 +1254,7 @@ async function start() {
     finalView.update(connection?.ffa?.final, connection?.ffa?.status === 'final', arena.id)
     finalView.percents(remote)
     sparkles.resize(canvas.clientHeight, camera.view.fov)
-    speedLines.update(!spectating && !review && !flying && !aftermath ? camera.speedFeel : 0, elapsed)
+    speedLines.update(!spectating && !review && !flying && !aftermath ? camera.speedFeel : 0, elapsed, camera.view, arena.movement.velocity)
     sparkles.update(elapsed)
     anime.update(elapsed, camera.view, [{ ...local, id: arena.id, position: rendered }, ...remote])
     hud.barrage((connection || ranged) && alive ? charges : 0)

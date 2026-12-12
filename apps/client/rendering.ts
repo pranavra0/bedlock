@@ -19,7 +19,7 @@ import { animationClips, model, pilotClipHips, weaponLength, weaponModel } from 
 import { ContactHold, impactFeedback, type ContactPose } from './impact-feedback'
 import { Outfit } from './character/outfit/outfit'
 import { RigView } from './rig-view'
-import { BoneLayer, PoseStepper, poseAt, poseCadence, poseListDuration, swingPoses, type PoseKey } from './character/poses'
+import { BoneLayer, PoseStepper, mantleAt, mantlePoses, poseAt, poseCadence, poseListDuration, swingPoses, type PoseKey } from './character/poses'
 import { BladeMultiples, PoseSmear } from './character/smear'
 import { headline, patchEffects, patchIds, pilotPatches, spillable, type PatchCounts } from '../../packages/content/patches/pilot'
 
@@ -34,6 +34,7 @@ const names = {
   crouch: 'Jump_Land', tuck: 'NinjaJump_Idle_Loop', slide: 'Slide_Loop', slideStart: 'Slide_Start',
   slash: 'Sword_Regular_A', slashAlt: 'Sword_Attack', heavy: 'Sword_Attack', plunge: 'Sword_Dash',
   impact: 'Hit_Chest',
+  mantleReach: 'Jump_Start', mantleHoist: 'NinjaJump_Idle_Loop', mantleVault: 'Jump_Land',
 }
 type Motion = keyof typeof names
 
@@ -49,6 +50,8 @@ type Swing = keyof typeof swordPoses
 const smearArms = /^(clavicle|upperarm|lowerarm|hand|index|middle|ring|pinky|thumb)_/
 const swordPose = (motion?: Motion) => motion === 'slash' || motion === 'slashAlt' || motion === 'heavy' ? swordPoses[motion] : undefined
 const groundedPoseTime = { crouch: 0.27 }
+/** Body pitch through a mantle: chest over the lip on the hoist, upright again stepping through. */
+const mantleLean = { mantleReach: -0.08, mantleHoist: -0.3, mantleVault: -0.16 }
 /** The authored slide drop is 0.83 s. Play it fast so the slide reads as immediate. */
 const slideIntroSeconds = 0.36
 const crouchArm = /^(clavicle|upperarm|lowerarm|hand)_[lr]\.quaternion$/
@@ -130,8 +133,9 @@ interface Pose {
   velocity: Vec3
   grounded: boolean
   sliding?: boolean
-  wall?: { normal: Vec3; gap: number }
+  wall?: { normal: Vec3; gap: number; running?: boolean }
   wallKick?: Vec3
+  mantle?: PilotViewState['mantle']
   boost: Vec3
   plunging: boolean
   carried?: boolean
@@ -302,7 +306,7 @@ export class Runner {
   private impactRecoil = 0
   private damageFlashFor = 0
   private damageFlashStrength = 0
-  private damageFlashDuration = 0
+  private damageAccent = 0xdd9651
   private readonly damageMaterials: CelMaterial[] = []
   private readonly head: Object3D
   private readonly spine: Object3D
@@ -431,7 +435,7 @@ export class Runner {
       // with physics positioning. Both aerial clips rotate the pelvis into a
       // horizontal dive; preserve the authored spine and limb pose and let
       // continuous velocity/thrust lean orient the body instead.
-      let clipTracks = ['jump', 'air'].includes(name)
+      let clipTracks = ['jump', 'air', 'mantleReach', 'mantleHoist'].includes(name)
         ? source.tracks.filter(track => !/pelvis\.position$/i.test(track.name)
           && !/pelvis\.quaternion$/i.test(track.name))
         : source.tracks
@@ -571,10 +575,11 @@ export class Runner {
     if (!this.ragdoll) this.contactHold.request(duration, pose)
   }
 
-  hurt(duration = 0.035, strength = 1) {
+  hurt(duration = 0.035, strength = 1, accent?: number, critical = false) {
     if (this.ragdoll) return
-    this.damageFlashFor = Math.max(this.damageFlashFor, duration)
-    this.damageFlashDuration = Math.max(this.damageFlashDuration, duration)
+    const frames = duration >= 0.14 ? 4 : duration >= 0.1 ? 3 : critical || duration >= 0.06 ? 2 : 1
+    if (accent !== undefined || !this.damageFlashFor) this.damageAccent = accent ?? 0xdd9651
+    this.damageFlashFor = Math.max(this.damageFlashFor, frames / 60 + 0.1)
     this.damageFlashStrength = Math.max(this.damageFlashStrength, MathUtils.clamp(strength, 0.65, 1))
     this.outfit.express(strength > 0.9 ? 'shock' : 'squint', 0.35 + duration * 3)
     if (this.gestureFor > 0 || this.motion === 'plunge' || this.blendFor > 0) return
@@ -612,7 +617,6 @@ export class Runner {
     this.swingMotion = 'slash'
     this.damageFlashFor = 0
     this.damageFlashStrength = 0
-    this.damageFlashDuration = 0
     for (const material of this.damageMaterials) material.damageFlash.value = 0
     for (const material of this.outfit.materials) material.damageFlash.value = 0
     this.outfit.resetFace()
@@ -690,18 +694,18 @@ export class Runner {
     away: DroneAway | undefined, windup?: { age: number; heavy: boolean; duration?: number; fuelCharge?: number; airCharge?: number }, ground?: Vec3, aiming = false,
     groundAt?: (position: Vec3) => Vec3 | undefined) {
     this.body.invalidatePose()
-    this.damageFlashFor = Math.max(0, this.damageFlashFor - elapsed)
-    if (this.damageFlashFor > 0) {
-      const elapsedFlash = this.damageFlashDuration - this.damageFlashFor
-      const plateau = elapsedFlash < 0.018
-      const decay = plateau ? 1 : MathUtils.smoothstep(this.damageFlashFor / this.damageFlashDuration, 0, 0.82)
-      const flash = MathUtils.clamp(this.damageFlashStrength * decay, 0, 1)
-      for (const material of this.damageMaterials) material.damageFlash.value = flash
-      for (const material of this.outfit.materials) material.damageFlash.value = flash
-    } else {
-      this.damageFlashDuration = this.damageFlashStrength = 0
-      for (const material of this.damageMaterials) material.damageFlash.value = 0
-      for (const material of this.outfit.materials) material.damageFlash.value = 0
+    // Sample before advancing so even a slow frame shows the white silhouette.
+    if (this.damageFlashStrength) {
+      const white = this.damageFlashFor > 0.100001
+      const flash = white ? 1 : this.damageFlashStrength * 0.62 * MathUtils.smoothstep(this.damageFlashFor, 0, 0.1)
+      for (const materials of [this.damageMaterials, this.outfit.materials]) {
+        for (const material of materials) {
+          material.damageTint.value.setHex(white ? 0xffffff : this.damageAccent)
+          material.damageFlash.value = flash
+        }
+      }
+      if (!this.damageFlashFor) this.damageFlashStrength = 0
+      this.damageFlashFor = Math.max(0, this.damageFlashFor - elapsed)
     }
     if (alive && this.ragdoll) this.resetCombatPose()
     if (this.ragdoll) {
@@ -713,6 +717,10 @@ export class Runner {
     const lunging = alive && Boolean(pose.lunge)
     const plunging = pose.plunging || lunging
     if (lunging) yaw = Math.atan2(-pose.lunge!.direction.x, -pose.lunge!.direction.z)
+    // A mantle faces the ledge it climbs, whatever the camera does.
+    const mantling = alive && !lunging && pose.mantle ? mantleAt(pose.mantle.progress) : undefined
+    if (mantling !== undefined) yaw = Math.atan2(-pose.mantle!.direction.x, -pose.mantle!.direction.z)
+    const mantleKey = mantling === undefined ? undefined : mantlePoses[mantling]
     const guardStance = alive && Boolean(pose.guarding) && !lunging
     // A missed parry holds the chest-hit reaction open; a knockdown drops into the crouched landing.
     const exposedStance = alive && Boolean(pose.exposed) && !lunging
@@ -789,17 +797,17 @@ export class Runner {
       // A wall jump replays the jump start once. Clients without physics read the cue from the snapshot.
       const pushingOff = Boolean(wallKick) && !this.kicked
       this.kicked = Boolean(wallKick)
-      const motion: Motion = contactMotion ?? (plunging ? 'plunge'
+      const motion: Motion = contactMotion ?? (plunging ? 'plunge' : mantleKey ? mantleKey.clip
         : this.gestureFor && this.gesture ? this.gesture
           : preparing ? heavyCharge ? 'heavy' : this.side ? 'slashAlt' : 'slash'
             : downed ? 'crouch' : exposedStance ? 'impact'
             : guardStance ? 'slashAlt'
-            : grounded ? sliding ? slideMotion : crouching ? 'crouch'
+            : wall?.running ? 'run' : grounded ? sliding ? slideMotion : crouching ? 'crouch'
               : landed || this.motion === 'land' && this.blendFor > 0 ? 'land' : running ? 'run' : 'idle'
               : pushingOff ? 'jump' : crouching || dashing || braking > 0.45 || boosting && speed > 23 || pose.tether && speed > 10
                 ? 'tuck' : this.grounded && velocity.y > 0 || this.motion === 'jump' && this.blendFor > 0 ? 'jump' : 'air')
       const sword = swordPose(motion)
-      const braceInAir = alive && !grounded && !dashing && (motion === 'air' || motion === 'jump')
+      const braceInAir = alive && !grounded && !dashing && !mantleKey && (wall?.running || motion === 'air' || motion === 'jump')
       const braceWall = braceInAir && !wallKick ? wall : undefined
       let wallLean = 0
       if (braceWall) {
@@ -824,10 +832,10 @@ export class Runner {
       const leanLimit = boosting ? 0.42 : sliding ? 0.32 : 0.20
       const strafeLean = MathUtils.clamp(-this.localVelocity.x * 0.008 - forceSide * 0.009, -leanLimit, leanLimit)
       this.lean.rotation.x = MathUtils.damp(this.lean.rotation.x, alive
-        ? plunging ? -0.31 : !grounded ? airLean
+        ? plunging ? -0.31 : mantleKey ? mantleLean[mantleKey.clip] : !grounded ? airLean
           : MathUtils.clamp(this.localVelocity.z * 0.014, -0.13, 0.13) : 0, 9, poseElapsed)
       this.lean.rotation.z = MathUtils.damp(this.lean.rotation.z,
-        alive ? MathUtils.lerp(strafeLean, this.wallLocal.x * 0.035, wallLean) : 0, 10, poseElapsed)
+        alive ? MathUtils.lerp(strafeLean, this.wallLocal.x * (wall?.running ? 0.48 : 0.035), wallLean) : 0, 10, poseElapsed)
 
       // Procedural aim is applied after mixer sampling and removed before it samples again.
       const aimPitch = alive && !plunging && !sword ? Math.asin(direction.y) : 0
@@ -859,10 +867,19 @@ export class Runner {
           this.swingKey = index
         }
       }
+      if (mantleKey) {
+        const action = this.actions.get(motion)!
+        action.paused = true
+        action.time = mantleKey.at
+        if (mantling !== this.mantleKey) this.stepper.snap()
+      }
+      this.mantleKey = mantling ?? -1
       if (!swingKey) this.swingKey = -1
-      // A new motion or a held contact pose shows at once; otherwise the pose waits for its beat.
-      if (motion !== this.steppedMotion || contactMotion) this.stepper.snap()
-      const cadence = swingKey ? Infinity
+      // A held contact pose or a new attack shows at once. A locomotion change waits at least one frame on ones,
+      // so ground contact flickering on rough terrain can't push the skeleton back to the display rate.
+      if (contactMotion || motion !== this.steppedMotion && (sword || motion === 'plunge' || motion === 'impact')) this.stepper.snap()
+      else if (motion !== this.steppedMotion) this.stepper.nudge()
+      const cadence = swingKey || mantleKey ? Infinity
         : motion === 'idle' || motion === 'crouch' ? poseCadence.idle : poseCadence.move
       const step = this.stepper.advance(poseElapsed, cadence)
       if (step !== undefined) {
@@ -901,7 +918,7 @@ export class Runner {
         if (braceInAir) this.wallReach.apply(step, Boolean(braceWall), this.body.position,
           this.wallWorld, this.wallDistance, 1, this.facing)
         else this.wallReach.reset()
-        this.boneLayer.apply(swingKey?.bones)
+        this.boneLayer.apply(swingKey?.bones ?? mantleKey?.bones)
         this.blade.visible = Boolean(sword) || motion === 'plunge'
       }
       if (heavyCharge) {

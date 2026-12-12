@@ -24,6 +24,9 @@ export const pilotMovement = {
   slideSteer: 3.5,
   slideBankTurn: 1.65,
   slideJumpLift: 5,
+  wallRun: { seconds: 1.35, reach: 0.32, entry: 5.5, speed: 14, drive: 24, gravity: 0.2,
+    maxRise: 3, maxFall: 10, brake: 38, grip: 2, gripAcceleration: 18, releaseSpeed: 2, away: 0.25, alignment: 0.5,
+    chainDot: -0.3, chainRefund: 0.65, chains: 2 },
   wallReach: 0.52,
   wallKickReach: 0.18,
   wallNormalY: 0.25,
@@ -92,7 +95,7 @@ export const pilotMovement = {
     plungePreviewSeconds: 1.9,
     recoverySeconds: 0.18,
     slide: true,
-    mantle: false,
+    mantle: true,
     wallJump: true,
   },
 }

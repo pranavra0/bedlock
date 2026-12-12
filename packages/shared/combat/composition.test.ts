@@ -676,3 +676,26 @@ it('bats any loose object with a blade bat: a light toward the crosshair, a heav
   expect(struck[0].velocity.y).toBeGreaterThan(0)
   expect(world.events.some(({ event }) => event.type === 'impact' && Boolean(event.deflection))).toBe(true)
 })
+
+it('replays a wall run interrupted by an independent pull field', () => {
+  const wall: StageBox = { center: vec(0.7, 5, 0), size: vec(0.4, 10, 40), tone: 'wall' }
+  const server = arena({ authoritative: true }, [wall])
+  const client = arena(undefined, [wall])
+  const local = spawnPilot(server, vec(0, 4), { id: 'runner' })
+  const predicted = spawnPilot(client, vec(0, 4), { id: 'runner' })
+  const run = { ...idle, movement: { ...idle.movement, wish: forward } }
+  local.movement.velocity = vec(0, -1, -9)
+  for (let i = 0; i < 10; i++) stepPilot(local, run)
+  expect(local.movement.mode).toBe('Wall run')
+  testBody(server, 'magnet', vec(-3, 5, -2))
+  spawnForceField(server, 'magnet', vec(-3, 5, -2), 60, skyhook)
+  restorePilot(predicted, JSON.parse(JSON.stringify(snapshotPilot(local))))
+  restoreCombatEntities(client, snapshotCombatEntities(server), predicted.id)
+  for (let i = 0; i < 6; i++) {
+    stepPilot(local, run)
+    stepPilot(predicted, run)
+    expect(snapshotPilot(predicted)).toEqual(snapshotPilot(local))
+  }
+  expect(local.movement.mode).not.toBe('Wall run')
+  expect(local.movement.velocity.x).toBeLessThan(-1)
+})

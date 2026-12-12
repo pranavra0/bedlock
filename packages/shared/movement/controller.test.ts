@@ -35,6 +35,55 @@ function advance(player: MovementMotor, ticks: number, input: Partial<MovementIn
 }
 
 describe('movement playground', () => {
+  it('runs on an unfamiliar wall without holding jump, replays mid-run, steers off and kicks off without losing forward speed', () => {
+    const wall: StageBox = { center: vec(0.7, 5, 0), size: vec(0.4, 10, 70), tone: 'wall' }
+    const pilot = setup([floor, wall], vec(0, 4, 0), { ...pilotMovement, runSpeed: 10 })
+    pilot.velocity = vec(0, -2, -9)
+    const run = go
+    advance(pilot, 20, run)
+    expect(pilot.mode).toBe('Wall run')
+    const save = snapshotMovement(pilot)
+    advance(pilot, 12, run)
+    const next = snapshotMovement(pilot)
+    restoreMovement(pilot, save)
+    advance(pilot, 12, run)
+    expect(snapshotMovement(pilot)).toEqual(next)
+    advance(pilot, 1, { wish: vec(-0.6, 0, -0.8) })
+    expect(pilot.traversal.wallRun?.normal).toBeUndefined()
+    advance(pilot, 1, { ...go, jump: true })
+    expect(pilot.velocity.x).toBeLessThan(-4)
+    expect(pilot.velocity.z).toBeLessThan(-10)
+    restoreMovement(pilot, save)
+    advance(pilot, 1, { ...go, jump: true })
+    expect(pilot.velocity.x).toBeLessThan(-4)
+    restoreMovement(pilot, save)
+    advance(pilot, 70, run)
+    expect(pilot.mode).not.toBe('Wall run')
+    expect(pilot.velocity.y).toBeLessThan(-1)
+  })
+
+  it('chains a wall run across a corridor with a partial refund, a limited number of times', () => {
+    const right: StageBox = { center: vec(0.7, 5, 0), size: vec(0.4, 10, 90), tone: 'wall' }
+    const left: StageBox = { center: vec(-3.2, 5, 0), size: vec(0.4, 10, 90), tone: 'wall' }
+    const pilot = setup([floor, right, left], vec(0, 4, 20), { ...pilotMovement, runSpeed: 10 })
+    pilot.velocity = vec(0, -2, -9)
+    const run = go
+    advance(pilot, 50, run)
+    expect(pilot.mode).toBe('Wall run')
+    const before = pilot.traversal.wallRun!.spent
+    advance(pilot, 1, go)
+    advance(pilot, 1, { ...go, jump: true })
+    expect(pilot.velocity.x).toBeLessThan(-2)
+    let crossed = false
+    for (let i = 0; i < 40 && !crossed; i++) {
+      advance(pilot, 1, { wish: vec(-0.5, 0, -0.85) })
+      crossed = pilot.mode === 'Wall run' && (pilot.traversal.wallRun?.normal?.x ?? 0) > 0.9
+    }
+    expect(crossed).toBe(true)
+    expect(pilot.traversal.wallRun!.chains).toBe(1)
+    expect(pilot.traversal.wallRun!.spent).toBeLessThan(before)
+  })
+
   it('runs at the configured speed and hits the target jump height', () => {
     const player = setup()
     advance(player, 20, go)

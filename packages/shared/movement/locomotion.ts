@@ -68,6 +68,10 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
   motor.coyoteTime = motor.grounded ? motor.tuning.coyoteTime : Math.max(0, motor.coyoteTime - TICK)
   motor.wallKick = Math.max(0, motor.wallKick - TICK)
   const burst = options?.burst
+  const run = motor.traversal.wallRun
+  const previousNormal = run?.normal
+  if (motor.grounded) delete motor.traversal.wallRun
+  else if (run) delete run.normal
   if (motor.mantle || tuning.mantle && !burst && !diving && !motor.grounded && (motor.jumpBuffer > 0 || input.jumpHeld) && tryMantle(motor, input)) {
     rocket.boosting = false
     rocket.direction = vec()
@@ -184,6 +188,11 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     } else if (!diving) {
       const glide = options?.glide
       if (motor.grounded) accelerateOnGround(motor, input.wish, steering, options?.acceleration, options?.skate)
+      // Wall running is automatic: fast along a wall and steering with it. Steering off it or crouching drops off.
+      else if (tuning.wallJump && !input.jump && !input.crouch && !burst && !options?.rope
+        && !motor.wallKick && motor.traversal.carry <= 0 && steering >= 1 && runAlongWall(motor, input.wish, previousNormal)) {
+        gravityScale *= motor.tuning.wallRun.gravity
+      }
       else if (glide && length(flat(motor.velocity)) >= glide.minimumSpeed) gravityScale *= glideInAir(motor, input.wish, pitch, steering, glide)
       else accelerateInAir(motor, scale(input.wish, steering), options?.acceleration)
     }
@@ -237,7 +246,8 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
   }
   motor.acceleration = scale(minus(motor.velocity, before), 1 / TICK)
   motor.acceleration.y += 0 // JSON replay normalizes signed zero.
-  motor.mode = rocket.plunge > 0 ? 'Plunge' : rocket.boosting ? 'Boost' : motor.grounded ? groundMode(motor) : motor.airMode
+  if (motor.grounded) delete motor.traversal.wallRun
+  motor.mode = motor.traversal.wallRun?.normal ? 'Wall run' : rocket.plunge > 0 ? 'Plunge' : rocket.boosting ? 'Boost' : motor.grounded ? groundMode(motor) : motor.airMode
   return diving && motor.plunged ? motor.plungeImpactSpeed : landingSpeed
 }
 
@@ -477,6 +487,33 @@ export function probeWall(motor: MovementMotor, heading: Vec3, reach = motor.tun
     if (!closest || hit.time_of_impact < closest.time_of_impact) { closest = hit; direction = approach }
   }
   return closest && { hit: closest, direction }
+}
+
+// Spend one airborne budget even across corners or repeated releases of jump. Kicking across to a wall facing
+// another way refunds part of it, a limited number of times per airtime, so chains run wall to wall but shafts don't climb forever.
+function runAlongWall(motor: MovementMotor, wish: Vec3, previous?: Vec3) {
+  const t = motor.tuning.wallRun
+  const run = motor.traversal.wallRun
+  const v = motor.velocity
+  if (v.y > t.maxRise || v.y < -t.maxFall || !length(wish) || length(flat(v)) < t.entry) return false
+  const wall = probeWall(motor, flat(v), t.reach)
+  if (!wall) return false
+  // Capsule sweeps inside the contact skin can jitter by a few degrees on a flat face.
+  const measured = unit(flat(wall.hit.normal1))
+  const normal = previous && dot(previous, measured) > 0.998 ? previous : measured
+  const chains = run?.chains ?? 0
+  const crossing = Boolean(run?.wall) && dot(run!.wall!, normal) < t.chainDot && chains < t.chains
+  const spent = crossing ? Math.max(0, run!.spent - t.seconds * t.chainRefund) : run?.spent ?? 0
+  if (spent + 1e-8 >= t.seconds) return false
+  const along = reject(flat(v), normal)
+  const speed = length(along)
+  if (speed < t.entry || dot(wish, normal) > t.away || dot(unit(along), wish) < t.alignment || dot(v, normal) > t.releaseSpeed) return false
+  const drive = Math.min(t.drive * TICK, Math.max(0, t.speed - speed))
+  const grip = Math.min(t.grip, wall.hit.time_of_impact / TICK, t.gripAcceleration * TICK - dot(v, normal))
+  motor.velocity = plus(scale(along, 1 + drive / speed), scale(normal, -grip))
+  motor.velocity.y = v.y + Math.min(t.brake * TICK, Math.max(0, -v.y))
+  motor.traversal.wallRun = { spent: spent + TICK, normal, wall: normal, chains: chains + (crossing ? 1 : 0) }
+  return true
 }
 
 function tryWallJump(motor: MovementMotor, input: MovementInput) {
