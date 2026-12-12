@@ -14,6 +14,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { beforeAll, expect, it } from 'vitest'
 import { pilotRangeSpawn, pilotRangeTargets, yardBoxes } from '../../packages/content/maps/yard'
 import { ffaRules } from '../../packages/content/match/ffa'
+import { tuneEvents } from '../../packages/content/match/events'
 import { encodeInput } from '../../packages/shared/match/protocol'
 import { vec } from '../../packages/shared/movement/math'
 
@@ -72,9 +73,9 @@ it('matches the practice range trace', () => {
   ])
 }, 15_000)
 
-it('matches the seeded match trace through the scramble, Rumble and results', () => {
-  const match = createMatch({ ...ffaRules, duration: 10, finalReveal: 2, finalDuration: 4, supplyInterval: 1.3, respawn: 0.5,
-    finalWeights: { rumble: 1, drop: 0, gates: 0, gallery: 0 } },
+it('matches the seeded match trace through the scramble, Sumo and results', () => {
+  const match = createMatch({ ...ffaRules, duration: 10, finalReveal: 2, finalDuration: 4, fieldEvents: tuneEvents({ supplyDrop: { every: 1.3 } }), respawn: 0.5,
+    finalWeights: { sumo: 1, drop: 0, gates: 0, gallery: 0 } },
     { seed: 123, bots: 4, difficulty: 'Hard', botMelee: 'mixed' }, 1, undefined, 'sluice')
   const run = trace()
   try {
@@ -95,9 +96,9 @@ it('matches the seeded match trace through the scramble, Rumble and results', ()
     '1af32f8e2f21b81360176058849eecb1b03f56d267ef1d29797ce0989fb14352',
     '142b3a513d6f05e79cf10a928dd6d1a043a452a3f407e4ba11442627dc2309db',
     'f597577480f2d9bd4fbfcb239f1e4dec2aa328e3399e173920cc2e5273371391',
-    '20c392ca51dd72efd0609874d9f74b1ce737335d1e0333a14eb1a77acf1d6eb0',
-    '3ae397d1b8f6a71fac3410f345a92043ea00d67350a68f7b198a51ad641142f1',
-    '2dd5715dd9f214a20cc08d8901b64ab8637ed150e2fd9251d75d835d2f21cb3c',
-    'd713032ec63cddc46dee5cb6a86a990562f045c3113b255cfba8266f29507a00',
+    'fb71bdf4d8fe93977194eca2a7e56705db6d0dd28bcd37b2ce5f7053a8889969',
+    '483f6d8417af7d9af3792d77542d2f75ee88a02e2f3dbe4dc8ad437758fdd132',
+    '34050f4473d16a41d5f9afa0f3b6c03b5b93058f1b0f29357659d5f07bbe5a0f',
+    '9483d77f2f5647b4179b12bf5628c0037c8f4ce7a3f7c0d9962629a48dd04418',
   ])
 }, 15_000)

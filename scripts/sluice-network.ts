@@ -1,3 +1,4 @@
+import { tuneEvents } from '../packages/content/match/events'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -17,7 +18,7 @@ import type { MatchSnapshot } from '../packages/shared/match/protocol'
 let match!: Match
 class FractureRoom extends PilotRoom {
   protected override createMatch() {
-    match = createMatch({ ...ffaRules, countdown: 0.15, supplyInterval: 60 }, undefined, 1, 19, 'sluice')
+    match = createMatch({ ...ffaRules, countdown: 0.15, fieldEvents: tuneEvents({ supplyDrop: { every: 60 } }) }, undefined, 1, 19, 'sluice')
     return match
   }
 }

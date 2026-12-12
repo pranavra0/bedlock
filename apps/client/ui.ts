@@ -1,4 +1,5 @@
 import { finals } from '../../packages/content/match/finals'
+import { damagePercent } from '../../packages/shared/combat/percent'
 import { courseVenues } from '../../packages/content/maps/courses'
 import { droneTuning } from '../../packages/content/drone/gunbot'
 import { patchBadgeUrl } from './patch-badges'
@@ -313,7 +314,11 @@ export class Hud {
     text(element('ammo-capacity'), slot ? ' / ' + (unlimitedReserve(slot.weapon) ? '∞' : slot.reserve) : '')
     this.health.style.scale = health + ' 1'
     this.playerHud.classList.toggle('critical', health <= 0.25)
-    bounce(this.healthCurrent, String(Math.ceil(a.vitals.value)))
+    // Sumo: the percent damage model replaces health with a big percent that reddens as it climbs.
+    const percent = a.world.entities.get(a.id, damagePercent)
+    this.playerHud.classList.toggle('percent', Boolean(percent))
+    this.healthCurrent.style.color = percent ? `hsl(${Math.max(0, 55 - percent.value * 0.4)} 100% ${Math.max(55, 92 - percent.value * 0.25)}%)` : ''
+    bounce(this.healthCurrent, percent ? Math.round(percent.value) + '%' : String(Math.ceil(a.vitals.value)))
     const slideFire = hasSlideAmmo(a)
     bounce(this.ammo, slot ? slideFire ? '∞' : String(slot.ammo).padStart(2, '0') : '', 1.14)
     this.ammo.classList.toggle('low', Boolean(slot && !slideFire && slot.ammo <= Math.ceil(weapon.magazine / 4)))

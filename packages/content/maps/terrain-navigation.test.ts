@@ -1,3 +1,4 @@
+import { tuneEvents } from '../match/events'
 import { patchTotal } from '../patches/pilot'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
@@ -76,7 +77,7 @@ it('keeps grid nodes off steep ground and out of fixture footprints', () => {
 })
 
 it('sends seeded bots on Dunes to supply capsules and into fights', () => {
-  const match = createMatch({ ...ffaRules, duration: 60, supplyInterval: 4 }, { seed: 31, bots: 7, difficulty: 'Hard', botMelee: 'mixed' },
+  const match = createMatch({ ...ffaRules, duration: 60, fieldEvents: tuneEvents({ supplyDrop: { every: 4 } }) }, { seed: 31, bots: 7, difficulty: 'Hard', botMelee: 'mixed' },
     1, undefined, 'dunes')
   matches.push(match)
   startSolo(match, 'inactive')

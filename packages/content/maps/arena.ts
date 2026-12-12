@@ -11,11 +11,12 @@ import type { NavigationNode } from './navigation'
 import type { SalvageSite } from './salvage'
 import type { TraversalNetwork } from '../traversal/network'
 
+/** One place a scramble event can happen (`match/events.ts`): its patch or drop points, and a ball's direction. */
 export interface FieldEventSite {
   name: string
   position: Vec3
-  patches: readonly Vec3[]
-  dodgeball?: { direction: Vec3 }
+  points?: readonly Vec3[]
+  direction?: Vec3
 }
 
 export const mapIds = ['sluice', 'dunes', 'paradiso'] as const
@@ -46,8 +47,8 @@ export interface ArenaMap {
   supplies: readonly Vec3[]
   /** Authored map loot: trails, rig stands, ability sites and crates. Without it rigs and abilities start at supply sites. */
   loot?: LootLayout
-  /** Each beat chooses one site from the round seed. Times are fractions of the scramble. */
-  fieldEvents?: readonly { at: number; sites: readonly FieldEventSite[] }[]
+  /** Site pools for the scramble's events, named by each entry's `sites`. A map without an entry's pool never runs it. */
+  eventSites?: Readonly<Record<string, readonly FieldEventSite[]>>
   meteorSites?: readonly { name: string; position: Vec3 }[]
   patrol: readonly Vec3[]
   /** Array index is the wire ID. Empty when the map has nothing breakable. */

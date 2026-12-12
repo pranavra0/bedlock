@@ -1,3 +1,4 @@
+import { tuneEvents } from '../packages/content/match/events'
 import { resetMovement } from '../packages/shared/movement/motor'
 import { aimPose, facingOf } from '../packages/shared/combat/aim'
 import { createMatch, getOperator, operators, pickups, type Match } from '../packages/shared/match/world'
@@ -31,7 +32,7 @@ class TestRoom extends PilotRoom {
   private placed = false
 
   protected override createMatch() {
-    testRound = createMatch({ ...ffaRules, countdown: 1, duration: 120, supplyInterval: 7,
+    testRound = createMatch({ ...ffaRules, countdown: 1, duration: 120, fieldEvents: tuneEvents({ supplyDrop: { every: 7 } }),
       supplyDescent: 1.2, supplyHealth: 25, supplyPatchesMin: 4, supplyPatchesMax: 4 }, undefined, 1, 47, 'sluice')
     return testRound
   }
@@ -242,7 +243,7 @@ try {
   await page.locator('#menu-back').click()
   await page.locator('#restart-solo').click()
   await locked(page)
-  await waitText(page, '#lobby-status', 'Colosseum Rumble', 120000)
+  await waitText(page, '#lobby-status', 'Sumo', 120000)
   assert.equal(await page.locator('#lobby-roster li').count(), 8)
   await capture(page, 'solo-results')
   await page.locator('#leave-match').click()
@@ -350,7 +351,7 @@ try {
   await page.locator('#leave-match').click()
   assert.deepEqual(gameRequests, [])
   page.off('request', record)
-  console.log('Chromium solo Scramble-to-Rumble results, bot spectating, range abilities and a confirmed sword hit passed offline.')
+  console.log('Chromium solo Scramble-to-final results, bot spectating, range abilities and a confirmed sword hit passed offline.')
   }
 
   await page.locator('#open-play').click()
@@ -494,11 +495,11 @@ try {
   assert.equal(progressed.id, browserId)
   testRound.endAt = Math.min(testRound.endAt, testRound.tick + 120)
   testRound.revealAt = testRound.tick + 1
-  await waitText(page, '#final-reveal', 'Final: Colosseum Rumble', 10000)
+  await waitText(page, '#final-reveal', 'Final: Sumo', 10000)
   await until(() => testRound.status === 'final', 24000)
-  await waitText(page, '#pilot-phase', 'Colosseum Rumble', 10000)
+  await waitText(page, '#pilot-phase', 'Sumo', 10000)
   testRound.endAt = Math.min(testRound.endAt, testRound.tick + 120)
-  await waitText(page, '#lobby-status', 'Colosseum Rumble', 24000)
+  await waitText(page, '#lobby-status', 'Sumo', 24000)
   for (const peer of peers) peer.room.send('roundReady', true)
   await page.locator('#round-ready').click()
   await waitText(page, '#network-population', 'Round 2')
@@ -507,7 +508,7 @@ try {
   assert.equal(rematch.ffa.final, undefined)
   assert.ok(rematch.ffa.ranking.every(row => !row.patches && !row.kills && !row.deaths))
   assert.deepEqual(errors, [])
-  console.log(`Chromium plus seven Colyseus peers passed at ${rtt} ms simulated RTT. Gunbot deploy and recall, parry, weapon drops, respawn, Rumble result and rematch agreed.`)
+  console.log(`Chromium plus seven Colyseus peers passed at ${rtt} ms simulated RTT. Gunbot deploy and recall, parry, weapon drops, respawn, final result and rematch agreed.`)
 } finally {
   if (drive) clearInterval(drive)
   await context.close()

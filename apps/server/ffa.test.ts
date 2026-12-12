@@ -19,6 +19,8 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { sluiceSolids } from '../../packages/content/maps/sluice'
 import { ffaRules, type FfaRules } from '../../packages/content/match/ffa'
+import { sumo } from '../../packages/content/match/finals'
+import { tuneEvents } from '../../packages/content/match/events'
 import { minus, plus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { decodeInput, encodeInput, MAX_REWIND_TICKS } from '../../packages/shared/match/protocol'
 import { downFloor, headline, patchCap, patchCosts, patchHeadlines, patchEffects, patchSpill, patchTotal, type Patch } from '../../packages/content/patches/pilot'
@@ -67,7 +69,7 @@ beforeAll(async () => { await RAPIER.init() })
 afterEach(() => { for (const session of sessions.splice(0)) disposeMatch(session) })
 
 function match(rules: Partial<FfaRules> = {}, ids = ['a', 'b'], onPatchSpill?: (verb: SpillVerb) => void) {
-  const session = testMatch({ ...ffaRules, countdown: 0, finalWeights: { rumble: 1, drop: 0, gates: 0, gallery: 0 }, ...rules }, undefined, 1, 47, 'sluice', onPatchSpill)
+  const session = testMatch({ ...ffaRules, countdown: 0, finalWeights: { sumo: 1, drop: 0, gates: 0, gallery: 0 }, ...rules }, undefined, 1, 47, 'sluice', onPatchSpill)
   sessions.push(session)
   for (const id of ids) joinMatch(session, id)
   for (const id of ids) setReady(session, id, true)
@@ -93,7 +95,7 @@ function openSupply(session: TestMatch) {
 }
 
 it('shows the inbound ship before registering its capsule and releases at the same position for every pilot', () => {
-  const session = match({ supplyInterval: 1, supplyLimit: 1 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1 } }), supplyLimit: 1 })
   session.advance(30)
   const inbound = session.self().ffa.deliveries[0]
   expect(inbound).toMatchObject({ time: -0.5, released: false })
@@ -111,7 +113,7 @@ it('shows the inbound ship before registering its capsule and releases at the sa
 })
 
 it('keeps the cargo aboard if a pilot enters the release point during approach', () => {
-  const session = match({ supplyInterval: 1, supplyLimit: 1 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1 } }), supplyLimit: 1 })
   session.advance(59)
   const inbound = session.self().ffa.deliveries[0]
   resetMovement(session.arena('a').movement, inbound.release)
@@ -122,7 +124,7 @@ it('keeps the cargo aboard if a pilot enters the release point during approach',
 })
 
 it('breaks a descending capsule and spills its patches and rolled drops once', () => {
-  const session = match({ supplyInterval: 0.15, supplyDescent: 0.1, supplyLimit: 1, supplyHealth: 20,
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 0.15 } }), supplyDescent: 0.1, supplyLimit: 1, supplyHealth: 20,
     supplyPatchesMin: 4, supplyPatchesMax: 4, supplyDownChance: 0 })
   const before = pickups(session).map(loot => loot.id)
   const opened = openSupply(session)
@@ -144,7 +146,7 @@ it('breaks a descending capsule and spills its patches and rolled drops once', (
 })
 
 it('applies each patch up to its rig cap, lets down-patches go below zero, and spills a share on death', () => {
-  const session = match({ supplyInterval: 1000, respawn: 0.1 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }), respawn: 0.1 })
   const a = session.arena('a')
   resetMovement(a.movement, vec(4, 0.018, 38))
   stepMatch(session)
@@ -208,7 +210,7 @@ it('applies each patch up to its rig cap, lets down-patches go below zero, and s
 
 it('spills a patch for every stretch of hostile damage, and none for self damage', () => {
   const spills: SpillVerb[] = []
-  const session = match({ supplyInterval: 1000 }, undefined, verb => spills.push(verb))
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) }, undefined, verb => spills.push(verb))
   const a = session.arena('a')
   resetMovement(a.movement, vec(4, 0.018, 38))
   setPatchCounts(a, { thrust: 3 })
@@ -238,7 +240,7 @@ it('spills a patch for every stretch of hostile damage, and none for self damage
 })
 
 it('knocks patches out along a launch, where a chaser catches them in the air', () => {
-  const session = match({ supplyInterval: 1000 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const a = session.arena('a')
   const b = session.arena('b')
   resetMovement(a.movement, vec(4, 6, 38))
@@ -262,7 +264,7 @@ it('knocks patches out along a launch, where a chaser catches them in the air', 
 })
 
 it('drives patches down under a spiked pilot', () => {
-  const session = match({ supplyInterval: 1000 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const a = session.arena('a')
   resetMovement(a.movement, vec(4, 8, 38))
   setPatchCounts(a, { weight: 5 })
@@ -280,7 +282,7 @@ it('drives patches down under a spiked pilot', () => {
 
 it('steals a patch on a parry, and throws it at a parrier at its cap', () => {
   const spills: SpillVerb[] = []
-  const session = match({ supplyInterval: 1000 }, undefined, verb => spills.push(verb))
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) }, undefined, verb => spills.push(verb))
   const a = session.arena('a')
   const b = session.arena('b')
   setPatchCounts(a, { turn: 2 })
@@ -303,7 +305,7 @@ it('steals a patch on a parry, and throws it at a parrier at its cap', () => {
 })
 
 it('leaks faster from a loaded pilot, and knocks more out of one', () => {
-  const session = match({ supplyInterval: 1000 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const a = session.arena('a')
   resetMovement(a.movement, vec(4, 0.018, 38))
   setPatchCounts(a, { thrust: 5, turn: 5, edge: 6 })
@@ -321,7 +323,7 @@ it('leaks faster from a loaded pilot, and knocks more out of one', () => {
 })
 
 it('bats a loose patch with the blade, and only the batter can take it at first', () => {
-  const session = match({ supplyInterval: 1000 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const a = session.arena('a')
   const b = session.arena('b')
   resetMovement(a.movement, vec(4, 0.018, 38))
@@ -347,7 +349,7 @@ it('bats a loose patch with the blade, and only the batter can take it at first'
 })
 
 it('redirects nearby loose patches on a parry and awards them on a catch', () => {
-  const session = match({ supplyInterval: 1000 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const b = session.arena('b')
   resetMovement(b.movement, vec(4, 0.018, 38))
   resetMovement(session.arena('a').movement, vec(40, 0.018, 40))
@@ -364,7 +366,7 @@ it('redirects nearby loose patches on a parry and awards them on a catch', () =>
 })
 
 it('collects an All patch as one of every kind, stopping at the rig caps', () => {
-  const session = match({ supplyInterval: 1000 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const b = session.arena('b')
   resetMovement(b.movement, vec(4, 0.018, 38))
   resetMovement(session.arena('a').movement, vec(40, 0.018, 40))
@@ -378,7 +380,7 @@ it('collects an All patch as one of every kind, stopping at the rig caps', () =>
 })
 
 it('catches an airborne patch crossing the pilot between tick endpoints', () => {
-  const session = match({ supplyInterval: 1000 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const b = session.arena('b')
   resetMovement(b.movement, vec(4, 6, 38))
   const id = spawnPickup(session, vec(4, 6.85, 36), { kind: 'patch', patch: 'turn' }, undefined, vec(0, 0, 245))
@@ -388,7 +390,7 @@ it('catches an airborne patch crossing the pilot between tick endpoints', () => 
 })
 
 it('pops out the patches over a new rig\'s caps', () => {
-  const session = match({ supplyInterval: 1000 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const a = session.arena('a')
   resetMovement(a.movement, vec(4, 0.018, 38))
   equipRig(a, 'comet')
@@ -404,7 +406,7 @@ it('pops out the patches over a new rig\'s caps', () => {
 })
 
 it('counts kill streaks, posts a bounty, and a bounty death spills more patches', () => {
-  const session = match({ supplyInterval: 1000, respawn: 0.05 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }), respawn: 0.05 })
   const a = session.arena('a')
   const b = session.arena('b')
   for (let kill = 1; kill <= 3; kill++) {
@@ -428,7 +430,7 @@ it('counts kill streaks, posts a bounty, and a bounty death spills more patches'
 })
 
 it('acknowledges only simulated commands and replays the same pilot snapshots client-side', () => {
-  const session = match({ supplyInterval: 1000 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const arena = session.arena('a')
   const baseline = session.self()
   const local = spawnPilot(createCombatWorld(sluiceSolids), arena.movement.position)
@@ -462,7 +464,7 @@ it('acknowledges only simulated commands and replays the same pilot snapshots cl
 
 it('rewinds recent target poses and rejects shots into a previous life', () => {
   function shot(useRewind: boolean, age: number, respawn = false) {
-    const session = match({ supplyInterval: 1000, respawn: 0.02 })
+    const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }), respawn: 0.02 })
     const a = session.arena('a')
     const b = session.arena('b')
     resetMovement(a.movement, vec(0, 0.018, 30))
@@ -486,7 +488,7 @@ it('rewinds recent target poses and rejects shots into a previous life', () => {
 })
 
 it('returns a bolt when its latency-catch-up segment crosses a live guard', () => {
-  const session = match({ supplyInterval: 1000 })
+  const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const shooter = session.arena('a')
   const defender = session.arena('b')
   resetMovement(shooter.movement, vec(0, 0.018, 30))
@@ -503,7 +505,7 @@ it('returns a bolt when its latency-catch-up segment crosses a live guard', () =
     event: expect.objectContaining({ type: 'impact', deflection: expect.objectContaining({ returned: true }) }) }))
 })
 
-it('runs seeded bots through a whole FFA of shooting and pickups into Rumble', () => {
+it('runs seeded bots through a whole FFA of shooting and pickups into the final', () => {
   const session = testMatch({ ...ffaRules, duration: 8 }, { seed: 79, difficulty: 'Hard', bots: 7 })
   sessions.push(session)
   startSolo(session, 'inactive')
@@ -515,8 +517,8 @@ it('runs seeded bots through a whole FFA of shooting and pickups into Rumble', (
   expect(events.some(({ owner, event }) => owner.startsWith('bot-') && event.type === 'shot')).toBe(true)
 })
 
-it('reveals Rumble on time and stages pilots with their builds and cleared abilities', () => {
-  const session = match({ duration: 2, finalReveal: 1, supplyInterval: 1000 })
+it('reveals Sumo on time and stages pilots on its stage with their builds, cleared abilities and 0%', () => {
+  const session = match({ duration: 2, finalReveal: 1, fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const pilot = session.arena('a')
   setPracticeLoadout(pilot, { weapon: 'shotgun', ability: 'twister', rig: 'anchor' })
   addPatches(pilot, 'weight', 3)
@@ -524,39 +526,53 @@ it('reveals Rumble on time and stages pilots with their builds and cleared abili
   session.advance(session.revealAt - session.tick - 1)
   expect(session.self().ffa.final).toBeUndefined()
   session.advance(1)
-  expect(session.self().ffa).toMatchObject({ status: 'live', final: { id: 'rumble' } })
+  expect(session.self().ffa).toMatchObject({ status: 'live', final: { id: 'sumo' } })
   session.advance(session.endAt - session.tick)
-  expect(session.self().ffa).toMatchObject({ status: 'final', supplies: [], pickups: [], final: { id: 'rumble' } })
+  expect(session.self().ffa).toMatchObject({ status: 'final', supplies: [], pickups: [], final: { id: 'sumo' } })
+  expect(session.self().operators.map(operator => operator.percent)).toEqual([0, 0])
   expect(pilot.life.revision).toBe(revision + 1)
   expect(pilot.patches.weight).toBe(3)
   expect(pilot.rig.id).toBe('anchor')
   expect(pilot.abilities.equipped).toBeUndefined()
   expect(pilot.weaponControl.arsenal.slots.some(slot => slot.weapon === 'shotgun')).toBe(true)
-  expect(pilot.movement.position).toMatchObject({ x: session.map.rumble.seats[0].spawn.x, z: session.map.rumble.seats[0].spawn.z })
+  const seat = session.map.finals!.sumo!.seats[0].spawn
+  expect(pilot.movement.position).toMatchObject({ x: seat.x, z: seat.z })
 })
 
-it('scores hostile knockouts and double ring-outs, respawns into Rumble, and ranks score before scramble patches', () => {
-  const session = match({ duration: 1, finalDuration: 3, finalRespawn: 0.1, supplyInterval: 1000 }, ['a', 'b', 'c'])
+it('builds Sumo percent instead of health, credits ring-outs to the last hitter and charges self-destructs', () => {
+  const session = match({ duration: 1, finalDuration: 6, finalRespawn: 0.1, fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) }, ['a', 'b', 'c'])
   addPatches(session.arena('a'), 'weight', 3)
-  addPatches(session.arena('c'), 'edge', 2)
   session.advance(session.endAt - session.tick)
+  const stage = session.map.finals!.sumo!
   const victim = session.arena('a')
   victim.life.spawnProtectedUntil = 0
+  // A full health's worth of damage is percent: nobody dies from damage.
   applyDamage(session, { source: 'c', target: victim.id, amount: victim.vitals.max, delivery: 'weapon' })
-  session.advance(ticks(session.rules.finalRespawn))
   expect(isDead(victim.vitals)).toBe(false)
-  expect(victim.patches.weight).toBe(3)
-  victim.life.spawnProtectedUntil = 0
-  session.policy.knocked?.('c', victim.id, 'spike', vec(0, -1))
+  expect(victim.vitals.value).toBe(victim.vitals.max)
+  stepMatch(session)
+  expect(session.self().operators.find(operator => operator.id === 'a')?.percent).toBe(Math.round(victim.vitals.max * sumo.percent.scale))
+  // b pushes last, then a leaves the blast zones: b scores.
   impulseBody(session, victim.id, { vector: vec(8), strong: false, cause: { kind: 'actor', source: 'b' } })
-  resetMovement(victim.movement, vec(32, 0.12, 39))
+  stepMatch(session)
+  resetMovement(victim.movement, plus(stage.center, vec(0, -stage.center.y + stage.box.min.y - 2, 0)))
   stepMatch(session)
   expect(victim.life.killer).toBe('b')
   expect(isDead(victim.vitals)).toBe(true)
+  session.advance(ticks(session.rules.finalRespawn) + 1)
+  expect(isDead(victim.vitals)).toBe(false)
+  expect(session.self().operators.find(operator => operator.id === 'a')?.percent).toBe(0)
+  expect(victim.patches.weight).toBe(3)
+  // c walks off the side with nobody credited: a self-destruct.
+  const loner = session.arena('c')
+  resetMovement(loner.movement, plus(stage.center, vec(stage.box.max.x - stage.center.x + 2, 0, 0)))
+  stepMatch(session)
+  expect(isDead(loner.vitals)).toBe(true)
   session.advance(session.endAt - session.tick)
   expect(session.self().ffa.result).toMatchObject({
-    winner: 'c', placement: [{ id: 'c', score: 2 }, { id: 'b', score: 2 }, { id: 'a', score: 0 }],
+    winner: 'b', placement: [{ id: 'b', score: 1 }, { id: 'a', score: 0 }, { id: 'c', score: -1, selfDestructs: 1 }],
   })
+  expect(session.self().operators.every(operator => operator.percent === undefined)).toBe(true)
   for (const id of ['a', 'b', 'c']) setReady(session, id, true)
   expect(session.status).toBe('countdown')
   stepMatch(session)

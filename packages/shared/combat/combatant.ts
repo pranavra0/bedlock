@@ -15,6 +15,7 @@ import { type GuardState, type RecoveryState, dashState, freshGuard, freshRecove
 import { type AbilityState, freshAbilities } from './abilities'
 import { cancelStrike } from './practice-targets'
 import { resetDrone } from './drone'
+import { resetPercent } from './percent'
 import { freshRig, type RigState } from './rig'
 import { noPatches, type PatchCounts } from '../../content/patches/pilot'
 import type { AirCharge } from './air-duel'
@@ -227,6 +228,7 @@ export function respawn(entity: Pilot) {
   entity.life.revision++
   applyRoleProfile(entity)
   resetVitals(entity.vitals)
+  resetPercent(entity.world, entity.id)
   const site = entity.world.policy.respawn(entity.id)
   resetMovement(entity.movement, site?.spawn ?? entity.spawn.position)
   entity.look.aim.yaw = site?.yaw ?? entity.spawn.yaw

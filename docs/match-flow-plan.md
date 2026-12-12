@@ -68,7 +68,7 @@ Each final names the **patch kinds it reads** and **the rigs it favors**. The fi
 | Final | Rules | Reads | Favors | Weak |
 |---|---|---|---|---|
 | **Long Drop** | A dropper on its own course map: fall down a shaft of hazard plates to the pool. Touching a plate splats you to the last checkpoint. Deepest wins, first down breaks ties. | Lift, Turn | Anchor, Kite | Keel, heavy Weight |
-| **Colosseum Rumble** | 75 s in the Colosseum: score for launches, spikes and gun knock-outs, and a ring-out over the wall counts double. Guns on: shotgun and launcher pushes credit the last hitter. | Weight, Edge, Drone | Tether, Anchor | Kite |
+| **Sumo** (was Colosseum Rumble) | 75 s on a small floating stage of its own. No health: hits build percent, and percent makes you fly farther. Only ring-outs score (§2a). | Weight, Edge, Drone | Tether, Anchor | Kite |
 | **Gate Run** | A ring course on its own floating track (sweeper, kicker over a gap, halfpipe, slalom). Most gates in 75 s; falling off rejoins past your last gate. Blades and gun pushes knock rivals off the line. | Thrust, Turn, Stride | Comet, Keel, Kite | Anchor |
 | **Gunbot Gallery** | Targets launched across the Colosseum: shoot them or bat them. Patch-shaped targets score more, and returned (parried) shots count double. Rivals' gunbots are worth points too. | Drone, Edge | Anchor, no rig | Comet, Keel |
 
@@ -85,6 +85,35 @@ Later finals (second cut, after playtest):
 **Scoring.** Every final ranks every pilot, and match placement is the final placement. Ties break on scramble patch total, so hoarding still means something without deciding the match.
 
 ---
+
+### 2a. Sumo: the Rumble as a true ring-out final
+
+The user ruled (2026-12-11) that the Rumble becomes a true sumo event on its own minimal course map, with no health: Smash-style percent instead. Ring-out as the whole game was rejected for the scramble, but it is the right shape for a 75 s final.
+
+**The stage.** A course map like the Dropper and the Sky Loop (`packages/content/maps/courses`, `withCourses`): built far out in every map's world, plain presentation.
+- One main platform, about 40 × 24, flat, with clean ledges and no walls, floating in open air. Two small side platforms a little higher, off the ends, give pilots somewhere to recover to and fight over. Nothing else.
+- **Blast zones** form a box around the stage: about 30 below the platform, 60 out to the sides, and 50 above it. Leaving the box is a ring-out. There's no fall death or wall in between.
+- Eight seats spread across the main platform.
+
+**Percent, not health.**
+- In this final, damage adds to the target's **percent** instead of taking health. Nobody dies from damage. Percent starts at 0 and has no cap.
+- Every hostile impulse a pilot takes (blade launch, spike, gun push, shotgun or launcher kick, body check, wake, Wheel ram) is scaled up by percent: `1 + percent × growth`, with growth around 0.01 so 100% roughly doubles a hit. The per-tick launch cap scales the same way, so high-percent pilots really fly.
+- Weight still matters both ways (`impactScale`, `launchCapScale`): heavy pilots hit harder and fly less. Lift's cost (lighter body) now means flying farther: a real trade.
+- Build this as an installed capability (a percent component plus a damage-model hook in `applyDamage`), not as a branch on the final's ID, so a later event or mode can reuse it. The final installs it on every pilot at `beginFinal` and removes it when the final ends.
+- Percent goes in snapshots and prediction, so the HUD can show it. Each pilot's percent shows as a big number on the HUD and a small tag over their head (rough is fine).
+
+**Scoring.**
+- A ring-out scores 1 for the last pilot who hit or pushed the victim within the last ~6 s (`lastHitter`, already tracked).
+- A ring-out with no recent hitter (a self-destruct) costs the victim 1.
+- Launches, spikes and knockouts no longer score on their own; they're how you set up the ring-out.
+- After a ring-out the pilot respawns at 0% on a seat after about 2 s, with brief spawn protection.
+- Ties break on fewer self-destructs, then on total percent dealt.
+
+**Recovery.** Jets and rig tricks are the recovery game: Lift (tank) and the rig's mechanic decide how far back you can come from. Jet fuel refills on landing as usual. If recovery proves too easy, cap air refuel during Sumo rather than adding new rules.
+
+**Gallery** stays in the Paradiso Colosseum (and the Colosseum stays as `ArenaMap.rumble` for it). Only the Rumble moves.
+
+**Bots** (rough): fight near the middle, prefer hitting rivals who are near an edge or at high percent, and head back toward the stage center whenever they're off it.
 
 ## 3. Making patches felt
 
@@ -184,7 +213,7 @@ This is smaller than the above, but it keeps guns from being a sideshow when pat
 - **Shots push loose patches,** using `bladeBat` generalized through an explicit inclusion policy.
 
 ### 4g. Finals that need the gun
-- **The Colosseum Rumble keeps guns on.** Gun launches and pushes count toward ring-outs, credited to the last hitter.
+- **Sumo keeps guns on.** Gun hits build percent, and gun pushes count toward ring-outs, credited to the last hitter.
 - **Gunbot Gallery is in the first set** of four finals. It reads Drone and Edge.
 - **Long Drop and Gate Run stay gun-on.** Recoil is movement there, and shooting a rival off their line is a play.
 
@@ -199,7 +228,7 @@ Keep what already exists: spills by verb, leaking leaders, bounty spills, down-p
 
 Additions:
 - **A leader marker.** The pilot carrying the most patches shows a faint glow (the 16+ glow already exists; make the top pilot distinct). Everyone knows who the piñata is.
-- **Event beats run on the scramble clock.** `advanceFieldEvents` already places beats as fractions of the scramble. They become an event scheduler with content entries (dropships, Dodgeball Run, Cistern Cache, meteor shower, Prism) so new events plug in as data: a name, a warning, a venue or sites, and an effect. **This is the hook for the events you're adding next.**
+- **Event beats run on the scramble clock.** `advanceFieldEvents` already places beats as fractions of the scramble. They become an event scheduler with content entries (dropships, Dodgeball Run, Cistern Cache, meteor shower, Prism) so new events plug in as data: a name, a warning, a venue or sites, and an effect. **This is the hook for the events you're adding next.** Several events must be able to run at once (for example a meteor shower and the Prism, Bedlock's Smash Ball, together), with no rule that one beat blocks another. Each entry's timing, weight, duration and site pool must be easy to tune in content.
 - **The reveal makes chaos useful.** Once the final is known, stealing becomes targeted: knock Weight out of the Rumble favorite.
 
 ---
@@ -231,8 +260,9 @@ Bots aren't players. The harness catches numbers that are badly off, and the use
 | **F2g** | Guns: weapon forms (4a), guns in the air fight (4b), recoil movement (4c), weapon weight (4d), loot (4e), spills (4f). Pistol, shotgun and sniper forms first. | Built (rough MVP): forms for all five weapons, hang/launch/pluck effects, weapon mass, Comet/Anchor recoil reads, gun loot. Awaiting playtest. |
 | **F3** | **Long Drop**, **Gate Run** and **Gunbot Gallery**, weighted draw, bot strategies, rig-matrix report. | Built (rough MVP): all four finals drawn on Paradiso, `npm run balance -- --finals …` reports the rig matrix. Awaiting playtest and more harness seeds. |
 | **F3b** | Long Drop redone as a dropper course and Gate Run moved to its own track, both on course maps. | Built (rough MVP), awaiting playtest. |
+| **F3c** | Sumo (§2a): the Rumble's own course stage, percent damage model, ring-out scoring, bots. | Built (rough MVP): Sumo Stage course, `damagePercent` capability (growth 0.012 per %, 0.6 % per damage), credited ring-outs and self-destructs, 0% respawn, HUD % and rival tags, stage bots. Headless probe: about 15 ring-outs per 75 s at a median of about 150%. Awaiting playtest. |
 | **F4** | Cap moments: Weight and Thrust first; the rest only if those land. Visible builds. | Built (mock): Weight body check + crate bursts, Thrust wake (`capMoments`). Awaiting playtest. |
-| **F5** | Event scheduler: existing beats move onto it as content entries, ready for new events. | A new event is a content entry and a test. |
+| **F5** | Event scheduler: existing beats move onto it as content entries, ready for new events. | Built: `content/match/events.ts` (supply drops, Prism, Dodgeball Run, caches, meteor shower) on a seeded scheduler with overlapping runs, `eventDraws` weighted draws and map site pools; Supply Convoy added as one entry plus one test. Awaiting playtest. |
 | **F6** | Tuning passes from the harness and playtests; second-cut finals. | Ongoing. |
 
 F1 comes first because, until the final reads builds, no amount of patch tuning will feel like City Trial. F5 can move earlier if the new events are ready before F3.
@@ -242,4 +272,4 @@ F1 comes first because, until the final reads builds, no amount of patch tuning 
 2. **Scramble length:** 300 s (recommended) or 360 s?
 3. **Should Stride fold into the rig reading?** Seven kinds dilute the pile. Keel already reads Lift, Thrust and Turn on the ground, so Stride could go, leaving six kinds.- change this some how i guess? unsure but i feel that we need ways to build on the ground - players ought to be able to be creative with ouw they play 
 4. **Match score:** the final alone decides (recommended, as in City Trial), or scramble points carry in? - final alone 
-5. **Colosseum Rumble ring-outs:** an earlier pitch for ring-out as the core loop was rejected, but as a 75 s final it's a test, not the game. Confirm.
+5. **Rumble ring-outs:** settled (2026-12-11). The Rumble becomes Sumo (§2a): its own stage, Smash-style percent, ring-outs only.

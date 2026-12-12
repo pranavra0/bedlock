@@ -115,7 +115,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   if (sword) settleAirReactions(entity)
   if (m.position.y < fallDeathOf(m.physics.world)) {
     applyDamage(world, { source: 'fall', target: id, amount: entity.vitals.max,
-      delivery: 'environment', unarmored: true })
+      delivery: 'environment', unarmored: true, lethal: true })
     return false
   }
   movementEvents(entity, before, grounded, mode)

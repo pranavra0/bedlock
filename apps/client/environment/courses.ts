@@ -10,7 +10,7 @@ import { addTraversal, addTraversalStreams } from './traversal-view'
  * in the world (`packages/content/maps/courses`).
  */
 export function withCourseStage(build: StageBuild, map: ArenaMap): StageBuild {
-  if (!map.finals?.drop && !map.finals?.gates) return build
+  if (!map.finals?.drop && !map.finals?.gates && !map.finals?.sumo) return build
   return (kit, tier) => {
     const finish = build(kit, tier)
     for (const course of courses) for (const solid of course.solids) addStageSolid(kit, solid, 'plain')

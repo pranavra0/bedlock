@@ -1,5 +1,6 @@
 import type { FinalId } from './finals'
 import { pilotHealth } from '../combat/pilot'
+import { fieldEventCatalog, type FieldEventCatalog } from './events'
 export const ffaRules = {
   duration: 300, countdown: 3, finalReveal: 60, resultDuration: 8,
   respawn: 5, pickupRadius: 1.35, lootLifetime: 36,
@@ -10,7 +11,8 @@ export const ffaRules = {
   armor: { cap: 50, share: 0.5, pickup: 25 },
   /** A kill streak this long posts a bounty: that pilot's death spills more patches. */
   bountyThreshold: 3,
-  supplyInterval: 12, supplyLimit: 3, supplyHealth: 60, supplyDescent: 2.5, supplyHeight: 13,
+  /** Capsules down at once before the supply drop event waits. Its timing is the `supplyDrop` entry in `events.ts`. */
+  supplyLimit: 3, supplyHealth: 60, supplyDescent: 2.5, supplyHeight: 13,
   /** Unopened pods expire so abandoned drops cannot stop the supply planes for the rest of the round. */
   supplyLifetime: 36,
   supplyPatchesMin: 4, supplyPatchesMax: 7,
@@ -66,8 +68,11 @@ export const ffaRules = {
    * The final's draw weights (docs/match-flow-plan.md §2); the balance harness forces one by zeroing the rest.
    * `finalDuration` and `finalRespawn` override the drawn final's own when nonzero.
    */
-  finalWeights: { rumble: 1, drop: 1, gates: 1, gallery: 1 } as Record<FinalId, number>,
+  finalWeights: { sumo: 1, drop: 1, gates: 1, gallery: 1 } as Record<FinalId, number>,
   finalDuration: 0, finalRespawn: 0,
+  /** The scramble's events (`events.ts`), and how many of the drawn ones run each scramble on top of the `'always'` ones. */
+  fieldEvents: fieldEventCatalog as FieldEventCatalog,
+  eventDraws: 3,
 }
 
 export type FfaRules = typeof ffaRules

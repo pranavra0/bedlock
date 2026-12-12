@@ -14,7 +14,7 @@ import { createMatch, disposeMatch, getOperator, joinMatch, operators, pickup, s
 export type BalanceMatch = ReturnType<typeof runMatch>
 
 /** Runs one seeded match, forcing `final` by zeroing the other finals' weights. */
-export function runMatch(seed: number, difficulty: BotDifficulty, round = 1, final: FinalId = 'rumble') {
+export function runMatch(seed: number, difficulty: BotDifficulty, round = 1, final: FinalId = 'sumo') {
   const spills: Record<SpillVerb, number> = {
     damage: 0, launch: 0, spike: 0, parry: 0, death: 0, 'bounty death': 0, 'rig overflow': 0,
   }

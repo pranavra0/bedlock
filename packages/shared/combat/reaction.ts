@@ -13,6 +13,7 @@ import { isDead, ticks } from './rules'
 import { endHang } from './air-melee'
 import { sumImpulses } from './spatial'
 import { launchCapScale } from './patches'
+import { percentImpulseScale } from './percent'
 
 export function guarding(entity: Pilot) { return !isDead(entity.vitals) && entity.world.tick < entity.defense.guard.until }
 
@@ -37,7 +38,7 @@ export function isHostileImpulse({ id, life, vitals, world: { policy, tick } }: 
 
 export function prepareCharacterImpulse(entity: Pilot, impulse: Impulse): SubmittedImpulse {
   if (!isHostileImpulse(entity, impulse.cause)) return impulse
-  const multiplier = healthImpulseMultiplier(entity.vitals)
+  const multiplier = healthImpulseMultiplier(entity.vitals) * percentImpulseScale(entity.world, entity.id)
   return { ...impulse, hostile: true, vector: multiplier === 1 ? impulse.vector : scale(impulse.vector, multiplier) }
 }
 
@@ -58,7 +59,8 @@ export function receiveImpulses(entity: Pilot, contributions: readonly Submitted
   const push = sumImpulses(contributions)
   const mass = entity.movement.tuning.mass
   const resisted = strong && tick < state.resistUntil
-  const magnitude = Math.min(launchTuning.maximumImpulse * launchCapScale(entity, contributions) - state.impulseUsed,
+  const cap = launchTuning.maximumImpulse * launchCapScale(entity, contributions) * percentImpulseScale(entity.world, entity.id)
+  const magnitude = Math.min(cap - state.impulseUsed,
     length(push) / mass * (resisted ? launchTuning.repeatedScale : 1))
   if (magnitude <= cut) return
   const direction = unit(push)

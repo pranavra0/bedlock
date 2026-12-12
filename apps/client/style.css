@@ -137,6 +137,8 @@ kbd {
   line-height: .95;
 }
 #player-hud { grid-column: 1; width: 100%; max-width: 10.5rem; justify-self: end; }
+#player-hud.percent .vitals-track { display: none; }
+#player-hud.percent .hud-number { font-size: clamp(2.8rem, 6vw, 4.6rem); }
 #player-hud.critical { color: #ffc0cf; animation: hud-tremble .18s steps(2) infinite; }
 @keyframes hud-tremble { 50% { translate: 1px -1px; } }
 .vitals-track {

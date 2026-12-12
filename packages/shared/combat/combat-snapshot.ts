@@ -6,6 +6,7 @@ import { dashControl } from './components'
 import type { DashControl } from './recovery'
 import { setPatchCounts } from './patches'
 import { droneControl, restoreDrone, type DroneState } from './drone'
+import { damagePercent, type DamagePercent } from './percent'
 import type { Entity } from '../ecs/world'
 
 export type ArenaState = Pick<Pilot, 'look' | 'life' | 'weaponControl' | 'swordControl' | 'defense' | 'abilities' | 'rig' | 'patches' | 'vitals'> & {
@@ -14,6 +15,8 @@ export type ArenaState = Pick<Pilot, 'look' | 'life' | 'weaponControl' | 'swordC
   effects: ReturnType<typeof attachedEffects>
   dash?: DashControl
   drone?: DroneState
+  /** The percent damage model, while installed (Sumo). */
+  percent?: DamagePercent
   surfaceContacts: [Entity, number][]
 }
 
@@ -21,6 +24,7 @@ export function snapshotPilot(entity: Pilot): ArenaState {
   const { look, life, weaponControl, swordControl, defense, abilities, rig, patches, vitals } = entity
   const dash = entity.world.entities.get(entity.id, dashControl)
   const drone = entity.world.entities.get(entity.id, droneControl)
+  const percent = entity.world.entities.get(entity.id, damagePercent)
   return {
     tick: entity.world.tick,
     movement: snapshotMovement(entity.movement),
@@ -28,6 +32,7 @@ export function snapshotPilot(entity: Pilot): ArenaState {
       look, life, weaponControl, swordControl, defense, abilities, rig, patches, vitals,
       ...(dash && { dash }),
       ...(drone && { drone }),
+      ...(percent && { percent }),
       effects: attachedEffects(entity),
       surfaceContacts: [...entity.world.entities.get(entity.id, surfaceContacts) ?? []],
     }),
@@ -40,10 +45,12 @@ export function pilotSnapshotView(entity: Pilot): ArenaState {
   const { tick, entities } = entity.world
   const dash = entities.get(entity.id, dashControl)
   const drone = entities.get(entity.id, droneControl)
+  const percent = entities.get(entity.id, damagePercent)
   return {
     tick, movement: movementView(entity.movement), look, life, weaponControl, swordControl, defense, abilities, rig, patches, vitals,
     ...(dash && { dash }),
     ...(drone && { drone }),
+    ...(percent && { percent }),
     effects: attachedEffects(entity),
     surfaceContacts: [...entities.get(entity.id, surfaceContacts) ?? []],
   }
@@ -51,7 +58,7 @@ export function pilotSnapshotView(entity: Pilot): ArenaState {
 
 export function restorePilot(entity: Pilot, snapshot: ArenaState) {
   const { tick, movement, look, life, weaponControl, swordControl, defense, abilities, rig, patches, vitals,
-    effects, dash, drone, surfaceContacts: contacts } = structuredClone(snapshot)
+    effects, dash, drone, percent, surfaceContacts: contacts } = structuredClone(snapshot)
   entity.world.tick = tick
   // The rig and patches pick the motor profile, so they are restored before applying it.
   setPatchCounts(entity, patches)
@@ -66,6 +73,8 @@ export function restorePilot(entity: Pilot, snapshot: ArenaState) {
   if (rig?.tether) entity.rig.tether = rig.tether
   else delete entity.rig.tether
   entity.world.entities.set(entity.id, dashControl, dash ?? { readyAt: 0 })
+  if (percent) entity.world.entities.set(entity.id, damagePercent, percent)
+  else entity.world.entities.remove(entity.id, damagePercent)
   restoreMovement(entity.movement, movement)
   entity.movement.rocket.fuel = Math.min(entity.movement.tuning.rocket.capacity, entity.movement.rocket.fuel)
   Object.assign(entity.look, look)

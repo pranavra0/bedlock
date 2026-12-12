@@ -1,7 +1,7 @@
 import { finals } from '../../packages/content/match/finals'
 import { FinalView } from './final-view'
 import { MeteorView } from './meteor-view'
-import { startMeteorEvent } from '../../packages/shared/match/meteor-event'
+import { triggerFieldEvent } from '../../packages/shared/match/field-events'
 import { practiceMotor } from '../../packages/shared/combat/components'
 import { operators } from '../../packages/shared/match/world'
 import { BrowserBenchmark } from './environment/benchmark'
@@ -692,7 +692,7 @@ async function start() {
     menu.session(finished ? 'results' : !solo && (waiting || counting) ? 'lobby' : 'pause')
     text(restart, finished ? 'Replay' : 'Restart')
     text(element('lobby-status'), counting ? `Round begins in ${Math.ceil(state.remaining)}`
-      : finished ? result?.winner ? `${label(result.winner) ?? result.winner} ${result.winner === arena.id ? 'win' : 'wins'} · ${finals[result.final ?? 'rumble'].name}` : 'Round complete'
+      : finished ? result?.winner ? `${label(result.winner) ?? result.winner} ${result.winner === arena.id ? 'win' : 'wins'} · ${finals[result.final ?? 'sumo'].name}` : 'Round complete'
         : '')
     text(playLabel, solo || entered ? 'Resume' : 'Enter match')
     text(ready, finished ? hasVoted ? 'Cancel rematch vote' : 'Vote rematch' : hasVoted ? 'Cancel ready' : 'Ready')
@@ -715,7 +715,7 @@ async function start() {
   /** Tells the local pilot what it collected or spilled, and when a bounty goes up. */
   function progressNotice(event: ProgressEvent) {
     if (event.type === 'bounty') return 'Bounty posted'
-    if (event.type === 'fieldEvent') return event.name.includes('meteor') || event.name.includes('Meteor') ? event.name : event.name + (event.warning ? ' in 5 seconds' : ' is live')
+    if (event.type === 'fieldEvent') return event.name + (event.warning ? ` in ${Math.round(event.seconds ?? 5)} seconds` : ' is live')
     if (event.type === 'spill') return pilotPatches[event.patch].name + ' patch knocked out'
     if (event.type === 'steal') return 'Stole ' + patchSummary(event.patch, false, arena.rig.id)
     if (event.type === 'prismBreak') return event.owner === arena.id ? 'Orbital Barrage · T to strike'
@@ -877,7 +877,7 @@ async function start() {
     if (joiningRoom || connection && !connection.isSolo) return
     practice = false
     if (!connection?.isSolo) connection = MatchConnection.solo(handlers, map)
-    connection.restart(readOptions(), match => startMeteorEvent(match))
+    connection.restart(readOptions(), match => { triggerFieldEvent(match, 'meteorShower') })
     void lock()
   }
   element<HTMLButtonElement>('practice-meteor').hidden = !map.meteorSites?.length
@@ -1222,6 +1222,7 @@ async function start() {
       preview: aiming ? strikeTarget(arena) : undefined }, elapsed, camera.view)
     stage.meteorTint(meteors.update(connection?.ffa?.meteor, viewTick, elapsed, camera.view))
     finalView.update(connection?.ffa?.final, connection?.ffa?.status === 'final', arena.id)
+    finalView.percents(remote)
     sparkles.resize(canvas.clientHeight, camera.view.fov)
     speedLines.update(!spectating && !review && !flying && !aftermath ? camera.speedFeel : 0, elapsed)
     sparkles.update(elapsed)

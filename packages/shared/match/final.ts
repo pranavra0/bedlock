@@ -1,10 +1,11 @@
 import RAPIER from '@dimforge/rapier3d-compat'
-import { finalIds, finals, gallery, drop, gates as gateRun, rumble, type DropVenue, type FinalId } from '../../content/match/finals'
+import { finalIds, finals, gallery, drop, gates as gateRun, sumo, type DropVenue, type FinalId } from '../../content/match/finals'
 import type { Seat } from '../../content/maps/arena'
 import { equipAbility } from '../combat/abilities'
 import { respawn, resetForPhase } from '../combat/combatant'
 import { contactSphere, motion, motionController, transform } from '../combat/components'
 import { environmentDamage } from '../combat/damage'
+import { damagePercent, installPercent, removePercent } from '../combat/percent'
 import { addPropHurtbox } from '../combat/hitboxes'
 import { cutHoles } from '../combat/orbital'
 import { topUpAmmo } from '../combat/pilot'
@@ -14,7 +15,7 @@ import { component } from '../ecs/world'
 import { flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { TICK } from '../movement/tuning'
 import type { FinalRank, FinalState } from './ffa'
-import { clearMeteorEvent } from './meteor-event'
+import { clearFieldEvents } from './field-events'
 import { resetPrism } from './prism'
 import { seededRandom } from './random'
 import { closeRound, ranking } from './round'
@@ -27,7 +28,7 @@ export const galleryTarget = component<{ gold: boolean; until: number }>('galler
 export function availableFinals(match: Match) {
   const venues = match.map.finals
   return finalIds.filter(id => (match.rules.finalWeights[id] ?? 0) > 0
-    && (id === 'rumble' || id === 'gallery' || id === 'drop' && venues?.drop || id === 'gates' && venues?.gates))
+    && (id === 'gallery' || id === 'drop' && venues?.drop || id === 'gates' && venues?.gates || id === 'sumo' && venues?.sumo))
 }
 
 /**
@@ -37,7 +38,7 @@ export function availableFinals(match: Match) {
 export function drawFinal(match: Match): FinalId {
   const available = availableFinals(match)
   const fresh = available.filter(id => id !== match.lastFinal)
-  const pool = fresh.length ? fresh : available.length ? available : ['rumble' as const]
+  const pool = fresh.length ? fresh : available.length ? available : ['gallery' as const]
   const weights = pool.map(id => match.rules.finalWeights[id] ?? 1)
   let roll = seededRandom(match.seed ^ Math.imul(match.round, 0x85ebca6b) ^ 0x5bd1e995)() * weights.reduce((a, b) => a + b, 0)
   return pool.find((_, index) => (roll -= weights[index]) < 0) ?? pool[pool.length - 1]
@@ -66,23 +67,29 @@ export function finalSeat(match: Match, pilot: Operator): Seat {
     if (!rank?.score) return seats[pilot.seat % seats.length]
     return rejoin[((rank.gate ?? 0) - 1 + rejoin.length) % rejoin.length]
   }
+  if (match.finalId === 'sumo' && venues?.sumo) return venues.sumo.seats[pilot.seat % venues.sumo.seats.length]
   return match.map.rumble.seats[pilot.seat % match.map.rumble.seats.length]
 }
 
 export function beginFinal(match: Match) {
-  clearMeteorEvent(match)
-  resetPrism(match, match.tick)
+  clearFieldEvents(match)
+  resetPrism(match)
   clearPickupsAndSupplies(match)
   cutHoles(match, [])
   match.field = undefined
   match.lastFinal = match.finalId
   match.finalStart = match.tick
   match.galleryAt = match.tick + ticks(1.5)
-  match.finalRanks = ranking(match).map(rank => ({ ...rank, score: 0, ...(match.finalId === 'gates' && { gate: 0 }) }))
+  match.finalRanks = ranking(match).map(rank => ({ ...rank, score: 0, ...(match.finalId === 'gates' && { gate: 0 }),
+    ...(match.finalId === 'sumo' && { selfDestructs: 0, dealt: 0 }) }))
     .sort((a, b) => match.tieOrder.indexOf(a.seat) - match.tieOrder.indexOf(b.seat))
   match.status = 'final'
   match.endAt = match.tick + ticks(finalDuration(match))
   for (const pilot of operators(match)) {
+    delete pilot.progress.lastHitter
+    // Sumo installs the percent damage model on every pilot for the final; nothing else runs on it.
+    if (match.finalId === 'sumo') installPercent(match, pilot.id, sumo.percent)
+    else removePercent(match, pilot.id)
     resetForPhase(pilot)
     equipAbility(pilot.abilities, undefined)
     pilot.queue.length = 0
@@ -95,7 +102,7 @@ export function beginFinal(match: Match) {
 /** The final's tick, after combat: scoring by contact, the Colosseum fence and the Gallery's targets. */
 export function stepFinal(match: Match) {
   switch (match.finalId) {
-    case 'rumble': checkRingOuts(match); break
+    case 'sumo': checkBlastZones(match); break
     case 'gallery': checkRingOuts(match); advanceGallery(match); break
     case 'drop': advanceDrop(match); break
     case 'gates': advanceGates(match); break
@@ -105,7 +112,8 @@ export function stepFinal(match: Match) {
 
 export function finalRanking(match: Match): FinalRank[] {
   return [...(match.finalRanks ?? [])].sort((a, b) => Number(!getOperator(match, a.id)) - Number(!getOperator(match, b.id))
-    || b.score - a.score || (a.reachedAt ?? Infinity) - (b.reachedAt ?? Infinity) || b.patches - a.patches)
+    || b.score - a.score || (a.reachedAt ?? Infinity) - (b.reachedAt ?? Infinity)
+    || (a.selfDestructs ?? 0) - (b.selfDestructs ?? 0) || (b.dealt ?? 0) - (a.dealt ?? 0) || b.patches - a.patches)
     .map(rank => ({ ...rank }))
 }
 
@@ -115,6 +123,7 @@ export function finalState(match: Match): FinalState {
 }
 
 export function finishFinal(match: Match) {
+  endPercent(match)
   const placement = finalRanking(match)
   const winner = placement[0]?.id
   closeRound(match, { winner: winner && getOperator(match, winner) ? winner : null, placement, final: match.finalId })
@@ -134,30 +143,59 @@ export function checkRingOuts(match: Match) {
   }
 }
 
+/** A hit or hostile push from another pilot: it is credited for a ring-out for `sumo.credit` seconds. */
 export function markFinalHit(match: Match, source: string, target: string) {
   if (match.status !== 'final' || source === target || !getOperator(match, source)) return
   const victim = getOperator(match, target)
-  if (victim) victim.progress.lastHitter = source
+  if (!victim) return
+  victim.progress.lastHitter = source
+  victim.progress.lastHitAt = match.tick
 }
 
-export function scoreFinalKnock(match: Match, source: string, target: string, kind: 'launch' | 'spike') {
-  if (match.status !== 'final' || match.finalId !== 'rumble' || source === target
-    || !getOperator(match, target) || !getOperator(match, source)) return
-  score(match, source, rumble.points[kind])
+/** Sumo's second tiebreak: total percent dealt to rivals. */
+export function countFinalDamage(match: Match, damage: Damage, amount: number) {
+  if (match.status !== 'final' || match.finalId !== 'sumo' || damage.source === damage.target
+    || !getOperator(match, damage.target) || !match.entities.get(damage.target, damagePercent)) return
+  const rank = rankOf(match, damage.source)
+  if (rank) rank.dealt = (rank.dealt ?? 0) + amount
 }
 
+/**
+ * A pilot left play during the final. In Sumo a ring-out scores for the last pilot who hit or pushed the victim
+ * within `sumo.credit` seconds; with nobody credited it is a self-destruct and costs the victim.
+ */
 export function scoreFinalDeath(match: Match, damage: Damage) {
   const victim = getOperator(match, damage.target)!
   victim.armor.value = 0
-  if (match.finalId !== 'rumble') return
-  if (damage.source === 'ring-out' || damage.source === 'fall') {
-    const hitter = victim.progress.lastHitter
-    if (hitter && getOperator(match, hitter)) {
-      score(match, hitter, rumble.points.ringOut)
-      victim.life.killer = hitter
-    }
-  } else if (damage.source !== damage.target) score(match, damage.source, rumble.points.knockout)
+  const { lastHitter: hitter, lastHitAt = -Infinity } = victim.progress
   delete victim.progress.lastHitter
+  delete victim.progress.lastHitAt
+  if (match.finalId !== 'sumo') return
+  if (hitter && hitter !== victim.id && getOperator(match, hitter) && match.tick - lastHitAt <= ticks(sumo.credit)) {
+    score(match, hitter, sumo.points.ringOut)
+    victim.life.killer = hitter
+    return
+  }
+  score(match, victim.id, sumo.points.selfDestruct)
+  const rank = rankOf(match, victim.id)
+  if (rank) rank.selfDestructs = (rank.selfDestructs ?? 0) + 1
+}
+
+/** Sumo: leaving the blast-zone box is a ring-out. */
+function checkBlastZones(match: Match) {
+  const venue = match.map.finals?.sumo
+  if (!venue) return
+  const { min, max } = venue.box
+  for (const pilot of operators(match)) {
+    const { x, y, z } = pilot.movement.position
+    if (isDead(pilot.vitals) || x >= min.x && x <= max.x && y >= min.y && y <= max.y && z >= min.z && z <= max.z) continue
+    environmentDamage(pilot, 'ring-out', pilot.vitals.max)
+  }
+}
+
+/** Takes the percent damage model off every pilot, as a final ends. */
+export function endPercent(match: Match) {
+  for (const [id] of match.entities.query(damagePercent)) removePercent(match, id)
 }
 
 /** A Gallery target broke: whoever landed the last hit scores it. */

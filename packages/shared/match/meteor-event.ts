@@ -33,12 +33,15 @@ export interface MeteorSequence {
 
 const patchCount: Record<MeteorSize, number> = { small: 0, large: 1, giant: tuning.giantPatches }
 
-/** Site, scatter and schedule draws happen once. No per-frame randomness is used. */
+/**
+ * The meteor shower, started by its field event (`field-events.ts`) at the warning: the timeline opens with
+ * `warning` seconds of sky before the first strike. Site, scatter and schedule draws happen once. No per-frame
+ * randomness is used.
+ */
 export function startMeteorEvent(match: Match, tick = match.tick) {
   const sites = match.map.meteorSites
   if (!sites?.length || match.status !== 'live') return
   clearMeteorEvent(match)
-  match.meteorStarted = true
   const random = seededRandom(match.seed ^ Math.imul(match.round, 0x6d2b79f5) ^ tick)
   const pool = [...sites]
   const ordered = Array.from({ length: sites.length }, () => pool.splice(Math.floor(random() * pool.length), 1)[0])
@@ -93,8 +96,6 @@ export function meteorPosition(strike: MeteorStrike, seconds: number): Vec3 {
 
 export function advanceMeteorEvent(match: Match, tick: number) {
   if (match.status !== 'live') { if (match.meteor) clearMeteorEvent(match); return }
-  const scheduled = match.endAt - ticks(match.rules.duration * (1 - tuning.at))
-  if (!match.meteorStarted && tick === scheduled) startMeteorEvent(match, tick)
   const sequence = match.meteor
   if (!sequence) return
   if (tick >= sequence.end) { clearMeteorEvent(match); return }

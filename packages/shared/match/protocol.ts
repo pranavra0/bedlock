@@ -111,6 +111,8 @@ export type OperatorState = Omit<PilotViewState, 'rockets' | 'abilities' | 'pads
   spawnProtectedUntil?: number
   /** Orbital strikes left, while the pilot holds a barrage. */
   barrage?: number
+  /** Sumo percent, while the percent damage model is installed. */
+  percent?: number
 }
 
 export interface MatchSnapshot {

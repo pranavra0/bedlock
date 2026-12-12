@@ -8,9 +8,11 @@ import type { CombatWorld } from './world'
 import { minus, unit } from '../movement/math'
 import { absorbHit, armor } from './armor'
 import { resetDrone } from './drone'
+import { addPercent, damagePercent } from './percent'
 
+/** Environment kills: ring-outs, falls, splats. Lethal under every damage model. */
 export function environmentDamage(entity: Pilot, source: string, amount: number) {
-  applyDamage(entity.world, { source, target: entity.id, amount, delivery: 'environment', unarmored: true })
+  applyDamage(entity.world, { source, target: entity.id, amount, delivery: 'environment', unarmored: true, lethal: true })
 }
 
 export function applyDamage(world: CombatWorld, damage: Damage) {
@@ -31,9 +33,11 @@ export function applyDamage(world: CombatWorld, damage: Damage) {
     ? { source: { ...sourcePosition }, target: { ...targetPosition } }
     : undefined
   const incoming = damage.amount
-  const plate = damage.unarmored ? undefined : entities.get(damage.target, armor)
+  // The percent model takes ordinary damage as percent: no armor, no health lost, no death.
+  const percent = damage.lethal ? undefined : entities.get(damage.target, damagePercent)
+  const plate = damage.unarmored || percent ? undefined : entities.get(damage.target, armor)
   const absorbed = plate ? absorbHit(plate, incoming) : 0
-  const amount = damageVitals(vitals, incoming - absorbed, tick) + absorbed
+  const amount = percent ? addPercent(percent, incoming) : damageVitals(vitals, incoming - absorbed, tick) + absorbed
   if (!amount) return
   const direction = damage.direction ?? (attacker && attacker !== target ? unit(minus(point, strikeOrigin(attacker))) : undefined)
   policy.damaged(damage, amount)

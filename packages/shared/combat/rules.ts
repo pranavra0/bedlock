@@ -29,6 +29,8 @@ export interface Damage {
   direction?: Vec3
   /** Skips armor, as a fall out of the arena does. */
   unarmored?: boolean
+  /** Ends the life whatever the damage model, as a ring-out or a fall out of the world does. */
+  lethal?: boolean
 }
 
 export interface Vitals {

@@ -1,4 +1,5 @@
 import type { MeteorSequence } from './meteor-event'
+import type { FieldEventSchedule } from './field-events'
 import { ffaRules, type FfaRules } from '../../content/match/ffa'
 import { syncSalvage } from '../combat/salvage'
 import { advanceFractures } from '../combat/fracture'
@@ -17,10 +18,11 @@ import { seededRandom } from './random'
 import { beginRound, checkVotes, prepareRoundTick, canPlay, finishRoundTick, respawnSite } from './round'
 import { breakSupply, died, dropWeapon, knockPatches, lootCatchStarts, pullPatches, settleFieldLoot, spillOnHit, stealPatch, type SpillVerb } from './loot'
 import { armor, type Armor } from '../combat/armor'
-import { beginFinal, breakTarget, finalRespawn, finishFinal, markFinalHit, scoreFinalDeath, scoreFinalKnock } from './final'
+import { beginFinal, breakTarget, countFinalDamage, finalRespawn, finishFinal, markFinalHit, scoreFinalDeath } from './final'
+import { sumo } from '../../content/match/finals'
 import type { FinalId } from '../../content/match/finals'
 import { component } from '../ecs/world'
-import { advancePrism, claimPrize, dropIntoHoles } from './prism'
+import { claimPrize, dropIntoHoles } from './prism'
 import { prize, solidGround } from '../combat/orbital'
 
 export type Operator = Pilot & {
@@ -70,6 +72,8 @@ interface Progress {
   streak: number
   lastGround?: Vec3
   lastHitter?: string
+  /** The tick `lastHitter` last hit or pushed this pilot. */
+  lastHitAt?: number
   stolen: number
   spilled: number
   peakPatches: number
@@ -91,9 +95,6 @@ export interface Match extends CombatWorld {
   debugBots: boolean
   random: () => number
   nextId: number
-  supplyAt: number
-  /** The tick the next Prism may enter. */
-  prismAt: number
   endAt: number
   revealAt: number
   /** The round's final, drawn as the round begins and revealed at `revealAt`. */
@@ -106,7 +107,8 @@ export interface Match extends CombatWorld {
   finalRanks?: FinalRank[]
   /** Map loot spawner state for the round (`field-loot.ts`), on maps with a loot layout. */
   meteor?: MeteorSequence
-  meteorStarted?: boolean
+  /** The scramble's events: what's scheduled and what's up (`field-events.ts`). */
+  schedule?: FieldEventSchedule
   field?: FieldLootState
   result?: FfaState['result']
 }
@@ -150,6 +152,7 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
         const site = respawnSite(match, id)
         return { ...site, spawn: solidGround(match, site.spawn) }
       }, respawnTime: () => match.status === 'final' ? finalRespawn(match) : rules.respawn,
+      spawnProtection: () => match.status === 'final' && match.finalId === 'sumo' ? sumo.protection : 0.8,
       latency: source => {
         const viewTick = getOperator(match, source)?.lastInput.viewTick ?? 0
         return viewTick ? Math.max(0, Math.min(MAX_REWIND_TICKS, match.tick - viewTick)) : 0
@@ -158,13 +161,11 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
       rewind: (source, target) => rewindPose(match, source, target),
       damaged: (damage, amount) => {
         markFinalHit(match, damage.source, damage.target)
+        countFinalDamage(match, damage, amount)
         spillOnHit(match, damage, amount)
       },
       pushed: (source, target) => markFinalHit(match, source, target),
-      knocked: (source, target, kind, direction) => {
-        scoreFinalKnock(match, source, target, kind)
-        knockPatches(match, target, kind, direction)
-      },
+      knocked: (_source, target, kind, direction) => knockPatches(match, target, kind, direction),
       parried: (defender, attacker) => {
         stealPatch(match, defender, attacker)
         pullPatches(match, defender)
@@ -187,7 +188,7 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
     votes: new Set(), notices: [],
     random,
     tieOrder: map.seats.map((_, index) => index).sort((a, b) => ties[a] - ties[b] || a - b),
-    nextId: 0, supplyAt: 0, prismAt: Infinity, endAt: 0, revealAt: Infinity, finalId: 'rumble', finalStart: 0, galleryAt: 0,
+    nextId: 0, endAt: 0, revealAt: Infinity, finalId: 'sumo', finalStart: 0, galleryAt: 0,
   }
   return match
 }
@@ -251,7 +252,6 @@ export function stepMatch(match: Match) {
     if (collapsed) settleFieldLoot(match, tick)
   }
   prepareRoundTick(match, tick)
-  if (match.status === 'live') advancePrism(match, tick)
   const active = canPlay(match)
   const catchStarts = match.status === 'live' ? lootCatchStarts(match) : undefined
   const holes = match.holes.length

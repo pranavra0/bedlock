@@ -95,6 +95,9 @@ export interface FinalRank extends Rank {
   done?: boolean
   /** Course finals: the tick the score was reached. The first to a score ranks ahead. */
   reachedAt?: number
+  /** Sumo: ring-outs with nobody credited, and percent dealt to rivals. Both break ties. */
+  selfDestructs?: number
+  dealt?: number
 }
 
 export interface MatchResult {
@@ -136,4 +139,4 @@ export type ProgressEvent =
   | { type: 'steal'; patch: Patch; position: Vec3 }
   | { type: 'prismArrival'; position: Vec3 }
   | { type: 'prismBreak'; position: Vec3; owner: string }
-  | { type: 'fieldEvent'; position: Vec3; name: string; warning: boolean }
+  | { type: 'fieldEvent'; position: Vec3; name: string; warning: boolean; seconds?: number }

@@ -482,6 +482,7 @@ export function supplyStates(match: Match) {
   }))
 }
 
+/** Capsules descend and land. */
 export function advanceSupplies(match: Match, tick: number) {
   for (const supply of match.entities.values(supplyComponent)) {
     if (tick > supply.landAt) continue
@@ -490,15 +491,10 @@ export function advanceSupplies(match: Match, tick: number) {
     supply.position = plus(supply.ground, vec(0, height))
     if (tick === supply.landAt) match.notices.push({ event: { type: 'supplyArrival', position: supply.ground } })
   }
-  const interval = Math.max(1, ticks(match.rules.supplyInterval))
-  const lead = Math.min(ticks(supplyFlight.approach), Math.floor(interval / 2))
-  const releaseAt = Math.max(match.supplyAt, tick + lead)
-  const capsules = match.entities.values(supplyComponent).filter(supply => !supply.crate).length
-  if (tick >= match.supplyAt - lead && releaseAt < match.endAt && capsules < match.rules.supplyLimit) {
-    match.supplyAt = releaseAt + interval
-    dispatchSupply(match, releaseAt, tick)
-  }
+}
 
+/** Dropships due this tick release their capsules. The supply drop events dispatch them (`field-events.ts`). */
+export function releaseDeliveries(match: Match, tick: number) {
   for (const delivery of deliveries(match)) {
     if (delivery.releaseAt !== tick || supplyOverlapsPilot(match, delivery.release, 1.35, 2.2, 1.35)) continue
     const finale = match.meteor?.strikes.find(strike => strike.giant && !strike.impact)
@@ -551,10 +547,14 @@ function supplyOverlapsPilot(match: Match, point: Vec3, radius: number, below: n
   return false
 }
 
-function dispatchSupply(match: Match, releaseAt: number, tick: number) {
+/**
+ * Sends a dropship to release a capsule at `releaseAt` over the first clear site of `sites` (by default the map's supply
+ * sites), starting from a random one.
+ */
+export function dispatchSupply(match: Match, releaseAt: number, tick: number, sites: readonly Vec3[] = match.map.supplies) {
   const arena = operators(match)[0]
-  if (!arena) return
-  const { supplies } = match.map
+  if (!arena || !sites.length) return
+  const supplies = sites
   const offset = Math.floor(match.random() * supplies.length)
   for (let index = 0; index < supplies.length; index++) {
     const site = supplies[(offset + index) % supplies.length]

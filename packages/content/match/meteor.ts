@@ -7,7 +7,8 @@ export type MeteorSize = 'small' | 'large' | 'giant'
  * one slow giant. Meteors come in on a slant shared by the whole event, so the sky reads as one storm.
  */
 export const meteorEvent = {
-  at: 0.55, warning: 5, shower: 14, finale: 6, recovery: 2,
+  /** When it comes is the `meteorShower` entry in `events.ts`. */
+  warning: 5, shower: 14, finale: 6, recovery: 2,
   /** Seconds for the sky to turn red at the start, and to clear again after the giant lands. */
   skyFade: 3,
   smallCount: 40, largeCount: 6,

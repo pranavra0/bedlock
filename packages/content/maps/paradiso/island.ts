@@ -1560,18 +1560,27 @@ function build(): ParadisoBuild {
       { name: 'Northern Reach', position: at(-100, -80) },
       { name: 'Northern Road', position: at(10, -100) },
     ],
-    fieldEvents: [
-      { at: 0.31, sites: [{
-        name: 'Dodgeball Run at the Colosseum', position: at(46, 68, 10), dodgeball: { direction: direction(0, -0.1, 36) },
-        patches: [at(42, 87), at(40, 95), at(53, 101), at(46, 114), at(52, 117)],
-      }] },
-      { at: 0.78, sites: [
-        { name: 'Cistern Cache', position: vec(-38, -25, 78),
-          patches: [vec(-46, -27, 77), vec(-42, -27, 78), vec(-38, -27, 77), vec(-34, -27, 78), vec(-30, -27, 79)] },
-        { name: 'Beacon Island Cache', position: vec(222, 63, 65),
-          patches: [vec(219, 61, 61), vec(221, 61, 64), vec(223, 61, 67), vec(225, 61, 69), vec(227, 61, 71)] },
-      ] },
-    ],
+    eventSites: {
+      dodgeball: [{
+        name: 'Colosseum', position: at(46, 68, 10), direction: direction(0, -0.1, 36),
+        points: [at(42, 87), at(40, 95), at(53, 101), at(46, 114), at(52, 117)],
+      }],
+      caches: [
+        { name: 'Cistern', position: vec(-38, -25, 78),
+          points: [vec(-46, -27, 77), vec(-42, -27, 78), vec(-38, -27, 77), vec(-34, -27, 78), vec(-30, -27, 79)] },
+        { name: 'Beacon Island', position: vec(222, 63, 65),
+          points: [vec(219, 61, 61), vec(221, 61, 64), vec(223, 61, 67), vec(225, 61, 69), vec(227, 61, 71)] },
+      ],
+      // Open districts a convoy of dropships can unload over: the centre and a ring of offsets to land in.
+      convoys: [
+        { name: 'Central Plaza', position: vec(1, plaza.y, 24) },
+        { name: 'Garden', position: vec(-44, garden.top, 39) },
+        { name: 'Western Reach', position: at(-104, 70) },
+        { name: 'Eastern Reach', position: at(120, -10) },
+        { name: 'Northern Road', position: at(10, -100) },
+      ].map(site => ({ ...site, points: [[0, 0], [7, 0], [-7, 0], [0, 7], [0, -7], [5, 5], [-5, 5], [5, -5], [-5, -5]]
+        .map(([x, z]) => vec(site.position.x + x, site.position.y, site.position.z + z)) })),
+    },
     patrol: [at(24, 30), at(19, 17), at(36, 50), at(40, -10)],
     failures: [],
     routes: () => routes ??= navigation(),

@@ -23,11 +23,24 @@ interface FinalBase {
 
 const final = <T extends FinalBase>(definition: T) => definition
 
-export const rumble = final({
-  name: 'Colosseum Rumble', rules: '1 pt per launch, spike or knockout · 2 pts per ring-out',
+/**
+ * Sumo (§2a): no health. Hits build percent, percent makes you fly farther, and only ring-outs score. Runs on its own
+ * floating stage (`maps/courses/sumo-stage.ts`).
+ */
+export const sumo = final({
+  name: 'Sumo', rules: 'Hits build % and % flies farther · ring a rival out for 1 pt · falling off on your own costs 1',
   patches: ['weight', 'edge', 'drone'], favors: ['tether', 'anchor'],
   duration: 75, respawn: 2,
-  points: { launch: 1, spike: 1, knockout: 1, ringOut: 2 },
+  points: { ringOut: 1, selfDestruct: -1 },
+  /** Seconds a hit or hostile push stays credited to its pilot for a ring-out. */
+  credit: 6,
+  /**
+   * The damage model installed on every pilot: each point of damage adds `scale` percent, and each point of percent
+   * adds `growth` to hostile impulses and the launch cap.
+   */
+  percent: { growth: 0.012, scale: 0.6 },
+  /** Spawn protection after a ring-out, in seconds. */
+  protection: 1.2,
 })
 
 /**
@@ -63,12 +76,12 @@ export const gallery = final({
   speed: 9, lift: 13, gravity: 7, lifetime: 7,
 })
 
-export const finals = { rumble, drop, gates, gallery }
+export const finals = { sumo, drop, gates, gallery }
 export type FinalId = keyof typeof finals
 export const finalIds = Object.keys(finals) as FinalId[]
 export type FinalDefinition = typeof finals[FinalId]
 
-/** The Colosseum: a ring-out volume and a seat for each pilot. Rumble and Gallery run here. */
+/** The Colosseum: a ring-out volume and a seat for each pilot. The Gallery runs here. */
 export interface FinalVenue {
   center: Vec3
   radius: number
@@ -109,5 +122,12 @@ export interface DropVenue extends CourseArena {
   finish: number
 }
 
+/** Sumo: a floating stage. `center` is the main platform's top center and `half` its half extents; `box` is the blast zones. */
+export interface SumoVenue extends CourseArena {
+  seats: readonly Seat[]
+  center: Vec3
+  half: { x: number; z: number }
+}
+
 /** The optional final venues a map carries. The Colosseum (`ArenaMap.rumble`) is always there. */
-export interface FinalVenues { drop?: DropVenue; gates?: GateVenue }
+export interface FinalVenues { drop?: DropVenue; gates?: GateVenue; sumo?: SumoVenue }

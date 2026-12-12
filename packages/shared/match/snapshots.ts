@@ -9,6 +9,7 @@ import { ranking } from './round'
 import { supplyStates } from './loot'
 import { prismState, strikeStates } from './prism'
 import { barrage } from '../combat/orbital'
+import { damagePercent } from '../combat/percent'
 import { TICK } from '../movement/tuning'
 import { botReport } from './bot'
 import type { MatchSnapshot, OperatorState } from './protocol'
@@ -51,8 +52,10 @@ function buildSnapshots(match: Match, ffa: FfaState, roster: ReturnType<typeof o
   const actorViews: OperatorState[] = roster.map(pilot => {
     const { id, ...view } = pilotPoseView(pilot)
     const held = match.entities.get(id, barrage)
+    const percent = match.entities.get(id, damagePercent)
     return { id, seat: pilot.seat, ...view, patches: { ...pilot.patches }, armor: pilot.armor.value,
       ...(held && { barrage: held.charges }),
+      ...(percent && { percent: Math.round(percent.value) }),
       ...(pilot.life.spawnProtectedUntil > match.tick && { spawnProtectedUntil: pilot.life.spawnProtectedUntil }) }
   })
   const actors = detach ? structuredClone(actorViews) : actorViews

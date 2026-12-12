@@ -1,4 +1,5 @@
-import type { FinalVenue } from '../../content/match/finals'
+import type { FinalVenue, SumoVenue } from '../../content/match/finals'
+import { damagePercent } from '../combat/percent'
 import { parryTuning } from '../../content/combat/pilot'
 import { patchCap, patchIds } from '../../content/patches/pilot'
 import { warnedSpan } from '../combat/fracture'
@@ -111,6 +112,11 @@ export interface BotSense {
   direct?: boolean
   /** Fall onto the objective: steer to stop over it, and burn the jets to hang when about to miss (Long Drop). */
   settle?: boolean
+  /**
+   * Sumo's stage: fight near the middle, prefer rivals near an edge or at high percent, and fly back to the middle
+   * whenever off the platform.
+   */
+  stage?: SumoVenue
 }
 
 export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pilot & { seat: number })[], pickups: readonly Loot[], supplies: readonly SupplyState[], sense: BotSense = {}): ArenaInput {
@@ -169,6 +175,9 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   if (sense.venue && length(flat(minus(plus(at, scale(wish, 5)), sense.venue.center))) > sense.venue.radius - 2) {
     wish = unit(flat(minus(sense.venue.center, at)))
   }
+  const stage = sense.stage
+  const offStage = Boolean(stage && !overStage(stage, at, 0.5))
+  if (stage && (offStage || !overStage(stage, plus(at, scale(wish, 4)), 3))) wish = unit(flat(minus(stage.center, at)))
   const pathBoost = step?.move === 'launch' || (step?.move === 'ramp' && step.position.y > at.y + 0.4)
   // A clear sightline across Paradiso's ravines is not a walkable fighting lane.
   if (canFight && m.grounded && !pathBoost && length(wish) && !sense.objective
@@ -204,7 +213,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   } else bot.strikeAim = undefined
   const attackWindow = (tick + bot.seat * 13) % (bot.skill.burst + bot.skill.pause) < bot.skill.burst
   const fire = Boolean((shootSupply || reactionReady || shootPrism) && attackWindow)
-  if (recovering(arena)) {
+  if (recovering(arena) && !stage) {
     const landing = safeLanding(arena, wish)
     if (landing) wish = landing
   }
@@ -230,6 +239,9 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     // Race on the jets, hopping to refuel on the track; a bot stuck against a wall climbs over it.
     boosting = m.rocket.fuel > 20 || bot.boostHeld && m.rocket.fuel > 4 || tick < bot.boostUntil && m.rocket.fuel > 4
   }
+  // Off Sumo's platform: burn back toward the middle, climbing while below the deck.
+  const climbBack = Boolean(stage && offStage && at.y < stage.center.y + 3)
+  if (stage && offStage) boosting = m.rocket.fuel > 2
   const deploy = chooseDeploy(bot, arena, tick, reactionReady && attackWindow && enemy || undefined)
   const prismAim = shootPrism && prism ? plus(prism.position, scale(prism.velocity,
     prismRange / currentWeapon(arena).flight.speed * bot.skill.lead)) : undefined
@@ -246,7 +258,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   const settle = canFight ? 1 + 2.5 * Math.max(0, 1 - (tick - target.first) / Math.max(1, bot.skill.reaction * 1.5)) : 1
   const desiredYaw = length(flat(look)) > 0
     ? Math.atan2(-look.x, -look.z) + (canFight ? bot.aimError * settle + drift : 0) : arena.look.aim.yaw
-  const desiredPitch = course && !aimAt ? sense.settle ? 0 : Math.max(-0.4, Math.min(0.7, Math.atan2(course.y + 1.5, Math.max(1, courseFlat))))
+  const desiredPitch = climbBack ? 0.55 : course && !aimAt ? sense.settle ? 0 : Math.max(-0.4, Math.min(0.7, Math.atan2(course.y + 1.5, Math.max(1, courseFlat))))
     : flightTarget ? Math.asin(look.y) : highPursuit && !deploy && !strikeAim && !prismAim ? Math.max(0.35, Math.asin(look.y)) : aimAt
     ? Math.asin(look.y) + bot.pitchError * settle + drift * 0.5 - arena.look.recoil : pathBoost && step.move === 'launch' ? 0.3 : 0
   const { yaw, pitch } = trackAim(bot, arena, desiredYaw, desiredPitch, Boolean(deploy))
@@ -279,8 +291,10 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   const pressing = opening || hanging(arena) && !reflex?.dash
   const light = ready && distance < swordVolume.light.reach + 0.2 && (pressing ? frequency(3) || opening : frequency(1.4))
   const lunge = ready && distance > swordVolume.light.reach + 0.6 && distance < 9 && (opening || frequency(0.6))
+  // In Sumo a rival at high percent is worth a launching heavy.
+  const finisher = Boolean(stage && enemy && (enemy.world.entities.get(enemy.id, damagePercent)?.value ?? 0) > 90)
   if (ready && bot.meleeStyle === 'mixed' && bot.heavyUntil <= tick
-    && distance > 2 && distance < 5.2 && (opening || frequency(style.heavy * 0.5))) {
+    && distance > 2 && distance < 5.2 && (opening || frequency(style.heavy * (finisher ? 2 : 0.5)))) {
     bot.heavyUntil = tick + ticks(swordTuning.heavyWindup) + 1
   }
   const heavy = !parry && !evade && tick < bot.heavyUntil
@@ -439,6 +453,7 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
   }
   for (const [id, contact] of bot.contacts) if (tick - contact.seen > 105) bot.contacts.delete(id)
   const score = (contact: Contact) => range(at, contact.point) + (contact.visible ? 0 : 22) + (contact.id === bot.target?.id ? -10 : 0)
+    - (sense.stage ? preyValue(sense.stage, rivals.find(rival => rival.id === contact.id)) : 0)
   bot.target = [...bot.contacts.values()].sort((a, b) => score(a) - score(b))[0]
   bot.aimError = (bot.random() * 2 - 1) * bot.skill.error
   bot.pitchError = (bot.random() * 2 - 1) * bot.skill.error * 0.75
@@ -449,7 +464,8 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
   }
   for (const [key, until] of bot.blockedGoals) if (tick >= until) bot.blockedGoals.delete(key)
   if (!bot.patrol || range(at, bot.patrol) < 2.5 || bot.blockedGoals.has(bot.patrol)) {
-    const patrol = sense.venue ? sense.venue.seats.map(seat => seat.spawn) : arenaMap(arena.world).patrol
+    const venueSeats = sense.stage?.seats ?? sense.venue?.seats
+    const patrol = venueSeats ? venueSeats.map(seat => seat.spawn) : arenaMap(arena.world).patrol
     const available = bot.blockedGoals.size ? patrol.filter(point => !bot.blockedGoals.has(point)) : patrol
     const choices = available.length ? available : patrol
     bot.patrol = choices[Math.floor(bot.random() * choices.length)]
@@ -525,6 +541,21 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
     if (bot.route[0] && range(at, bot.route[0].position) < 1.65) bot.route.shift()
   }
   bot.goal = goal
+}
+
+/** Over Sumo's main platform, `inset` in from its edges and not below its deck. */
+function overStage(stage: SumoVenue, point: Vec3, inset: number) {
+  return Math.abs(point.x - stage.center.x) < stage.half.x - inset && Math.abs(point.z - stage.center.z) < stage.half.z - inset
+    && point.y > stage.center.y - 1
+}
+
+/** How much a Sumo bot would rather fight this rival: one near an edge, at high percent, or already off the stage. */
+function preyValue(stage: SumoVenue, rival: Pilot | undefined) {
+  if (!rival) return 0
+  const { x, z } = rival.movement.position
+  const edge = Math.max(Math.abs(x - stage.center.x) / stage.half.x, Math.abs(z - stage.center.z) / stage.half.z)
+  const percent = rival.world.entities.get(rival.id, damagePercent)?.value ?? 0
+  return Math.min(1.5, edge) * 14 + Math.min(150, percent) * 0.12
 }
 
 function lootValue(arena: Pilot, loot: Loot, { armor }: BotSense) {
