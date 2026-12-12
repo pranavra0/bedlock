@@ -101,7 +101,7 @@ const rolling = (x: number, z: number) => swell(x, z) + ripple(x, z)
 const cityRise = mound(p(0, 0), 80, 12)
 
 /** Launch Peak: a steep cone, wider to the south where the city climbs onto it, with a flat summit. */
-export const peak = { x: 10, z: -115, height: 62, east: 52, south: 70, north: 46, summit: 70, summitRadius: 20 }
+export const peak = { x: 10, z: -150, height: 132, east: 52, south: 54, north: 37, summit: 140, summitRadius: 20 }
 function peakHeight(x: number, z: number) {
   const dx = x - peak.x, dz = z - peak.z
   const rz = dz > 0 ? peak.south : peak.north
@@ -109,9 +109,9 @@ function peakHeight(x: number, z: number) {
   return t >= 1 ? 0 : peak.height * smooth((1 - t) / 0.65)
 }
 /** The silo: a shaft from the summit down to its floor, inside the Peak. */
-export const silo = { x: 10, z: -115, radius: 12, floor: 4 }
+export const silo = { x: peak.x, z: peak.z, radius: 12, floor: 4 }
 /** The hangar mouth: a slot cut into the Peak's south face, opening into the shaft as a ledge. */
-const mouth = { x: 58, z: -111, floor: 16 }
+const mouth = { x: 58, z: peak.z + 4, floor: 16 }
 
 export const lake = { x: -75, z: 100, radius: 20, water: 0.3 }
 const windmillHill = mound(p(-125, 105), 32, 14)
@@ -147,14 +147,14 @@ function gorgeCut(x: number, z: number, height: number) {
   return reach <= 0 ? floor : lerp(floor, height, transition(reach / gorge.wall, 0.35))
 }
 export const sunsetSpires = [
-  { x: 107, z: 77, height: 41, width: 13, depth: 10, turn: 0.2 },
-  { x: 85, z: 92, height: 27, width: 9, depth: 12, turn: 1.1 },
-  { x: 124, z: 101, height: 35, width: 14, depth: 11, turn: 0.6 },
-  { x: 97, z: 124, height: 34, width: 12, depth: 8, turn: 2.2 },
-  { x: 126, z: 145, height: 48, width: 16, depth: 12, turn: 1.4 },
-  { x: 151, z: 121, height: 25, width: 10, depth: 8, turn: 0.1 },
+  { x: 107, z: 77, height: 97, width: 13, depth: 10, turn: 0.2 },
+  { x: 85, z: 92, height: 60, width: 9, depth: 12, turn: 1.1 },
+  { x: 124, z: 101, height: 81, width: 14, depth: 11, turn: 0.6 },
+  { x: 97, z: 124, height: 74, width: 12, depth: 8, turn: 2.2 },
+  { x: 126, z: 145, height: 118, width: 16, depth: 12, turn: 1.4 },
+  { x: 151, z: 121, height: 68, width: 10, depth: 8, turn: 0.1 },
 ] as const
-export const exchange = { x: -21, z: 8, width: 28, depth: 24, lower: 2, middle: 9, crossing: 16, roof: 24 }
+export const exchange = { x: -21, z: 7, width: 28, depth: 22, lower: 2, middle: 9, crossing: 16, roof: 24 }
 export const plaza = vec(2, 12, 31)
 export const spire = { x: -20, z: -30, base: 10, top: 91 }
 export const garden = { x: -44, z: 31, top: 79, width: 44, depth: 38 }
@@ -464,7 +464,7 @@ export const tunnels: readonly Tunnel[] = [
   tunnel('vault-ramp', 'underground', 8, 10, vec(57, -23, 57), vec(50, -23, 48), vec(40, -16, 36), vec(26, -10, 30), vec(15, -3, 31), vec(7, -3, 31)),
   tunnel('gorge-door', 'underground', 8, 11, vec(75, -23, 68), vec(83, -23, 72), vec(92, -18, 82), vec(98, -21.2, 92)),
   tunnel('north-portal', 'underground', 8, 10, vec(-20, -25, -70), vec(-20, -25, -58), vec(-19, -18, -42), vec(-13, -9, -33), vec(0, -1, -24), vec(4, -1.2, -17)),
-  tunnel('hangar-mouth', 'peak', 7, 16, vec(mouth.x, mouth.floor, mouth.z), vec(32, mouth.floor, -112), vec(12, mouth.floor, -114)),
+  tunnel('hangar-mouth', 'peak', 7, 16, vec(mouth.x, mouth.floor, mouth.z), vec(32, mouth.floor, peak.z + 3), vec(12, mouth.floor, peak.z + 1)),
   { ...tunnel('flume', 'highlands', 4.5, 8,
     vec(-100, 35, -66), vec(-103, 31, -46), vec(-112, 24, -20), vec(-126, 17, 4), vec(-140, 12, 30), vec(-141, 8, 56),
     vec(-124, 4.5, 80), vec(-104, 2.5, 94), vec(-90, 0.8, 100)), trough: true },
@@ -836,6 +836,7 @@ const boost = (id: string, position: Vec3, heading: Point, speed = 40): Gadget =
 export interface ParadisoBuild {
   map: ArenaMap
   /** The region each authored solid belongs to, for the client's colors. The terrain is absent. */
+  cityStyles: ReadonlyMap<StageSolid, 'tower' | 'crown' | 'cat' | 'bolt'>
   regionOf: ReadonlyMap<StageSolid, RegionId>
   /** The ground a pilot stands on: the heightfield, with roofs and tunnel fills read at the ground above them. */
   surface: StageHeightfield
@@ -901,7 +902,7 @@ function build(): ParadisoBuild {
   const landings = {
     exchangeWest: [vec(-51, 7, 6), vec(westFace, exchange.middle, 6), 9, 1.25],
     exchangeRoof: [vec(-47, 18, -19), vec(westFace, exchange.roof, -1), 10, 1.25],
-    exchangeBloom: [vec(westFace, exchange.crossing, 15), vec(-56, 13, 15), 7, 1.2],
+    exchangeBloom: [vec(westFace, exchange.crossing, 12.5), vec(-56, 13, 15), 7, 1.2],
     exchangeEast: [vec(eastFace, exchange.crossing, 8), vec(39, 12, 8), 11, 1.4],
     exchangeLow: [vec(0, exchange.middle, 14), vec(7, 4, 19), 6, 1.2],
     plazaWest: [vec(-11, plaza.y, 40), vec(-25, 9, 45), 8, 1.2],
@@ -946,6 +947,14 @@ function build(): ParadisoBuild {
       opens[index] = natural(x, z)
       if (opens[index] > beyond) opens[index] = landed(x, z, opens[index])
       grounds[index] = opens[index] <= beyond ? beyond : carved(x, z, opens[index])
+      // Grade the ground under the deck, leaving the independently authored
+      // tunnel roofs along the south wall at their original height.
+      const edge = Math.max(Math.abs(x - exchange.x) - exchange.width / 2,
+        Math.abs(z - exchange.z) - exchange.depth / 2)
+      if (edge < 5 && z < exchange.z + exchange.depth / 2 + 1) {
+        const grade = exchange.lower - .3 + 1.1 * Math.max(0, edge - 1.7)
+        grounds[index] = Math.min(grounds[index], grade)
+      }
     }
   }
   const field: StageHeightfield = heightfield(vec(shift, 0, shift), { x: half * 2, z: half * 2 }, cell, (x, z) =>
@@ -1096,39 +1105,49 @@ function build(): ParadisoBuild {
   /** A box standing on the ground at (x, z), `height` tall. */
   const standing = (x: number, z: number, width: number, height: number, depth: number, tone: StageTone = 'facade', base = surfaceAt(x, z)) =>
     block(x, base + height / 2, z, width, height, depth, tone)
-  /**
-   * A town building: collision from below the ground up to its flat roof at `roof`, drawn as a scenery model whose
-   * parapet stands a little proud of the roof. `width` runs along the model's front, which `yaw` turns from +z
-   * toward its street.
-   */
-  const shop = (model: string, x: number, z: number, width: number, depth: number, roof: number, yaw = 0) => {
-    const turned = Math.abs(Math.sin(yaw)) > 0.7
-    const wx = turned ? depth : width, wz = turned ? width : depth
-    const base = rectFooting(x, z, wx, wz) - 0.6
-    const body = block(x, (base + roof) / 2, z, wx, roof - base, wz, 'facade')
-    add('sunburst', body)
-    dress(model, vec(x, base, z), { x: width, y: roof - base + 0.7, z: depth }, yaw, body)
-    return body
+  const cityStyles = new Map<StageSolid, 'tower' | 'crown' | 'cat' | 'bolt'>()
+  const cityPart = (part: StageBox, style: 'tower' | 'crown' | 'cat' | 'bolt' = 'tower') => {
+    cityStyles.set(part, style)
+    add('sunburst', part)
   }
-  /**
-   * A pitched-roof house: a box of collision up to its eaves and a ridged roof over it, drawn as a scenery model.
-   * Its ridge runs along `width`, the model's front, which `yaw` turns from +z.
-   */
-  const house = (model: string, x: number, z: number, width: number, depth: number, height: number, yaw = 0) => {
-    const turned = Math.abs(Math.sin(yaw)) > 0.7
-    const wx = turned ? depth : width, wz = turned ? width : depth
-    const base = rectFooting(x, z, wx, wz) - 0.6
-    const eave = base + height * 0.55, ridge = base + height - 0.4
-    const body = block(x, (base + eave) / 2, z, wx, eave - base, wz, 'facade')
-    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => vec(x + sx * wx / 2, eave, z + sz * wz / 2))
-    const ends = turned ? [vec(x, ridge, z - wz / 2), vec(x, ridge, z + wz / 2)] : [vec(x - wx / 2, ridge, z), vec(x + wx / 2, ridge, z)]
-    const vertices = [...corners, ...ends]
-    const triangles = turned
-      ? [[0, 1, 2], [0, 2, 3], [0, 4, 5], [0, 5, 3], [1, 4, 5], [1, 5, 2], [0, 1, 4], [3, 2, 5]]
-      : [[0, 1, 2], [0, 2, 3], [0, 1, 5], [0, 5, 4], [3, 2, 5], [3, 5, 4], [0, 4, 3], [1, 5, 2]]
-    const roof: StageHull = { vertices, faces: facingOut(vertices, triangles), tone: 'deck' }
-    add('sunburst', body, roof)
-    dress(model, vec(x, base, z), { x: width, y: height, z: depth }, yaw, body, roof)
+  // Each storey specifies its ceiling, use, and optional setbacks from the lot.
+  // Keep the centre clear on through routes.
+  type Storey = [top: number, use: 'solid' | 'arcade' | 'hall' | 'loft', inset?: number, shift?: number]
+  const tower = (x: number, z: number, width: number, depth: number,
+    roof: 'tower' | 'crown' | 'cat' | 'bolt', ...levels: Storey[]) => {
+    let base = rectFooting(x, z, width, depth) - 1
+    levels.forEach(([top, use, inset = 0, shift = 0], i) => {
+      const w = width - inset, d = depth - inset, cx = x + shift
+      const h = top - base - 1, side = i % 2 ? -1 : 1
+      cityPart(deck(cx, top, z, w, d, 1, i % 2 ? 'oxide' : 'deck'), i === levels.length - 1 ? roof : 'tower')
+      const wall = (dx: number, dz: number, sx: number, sz: number, height = h, tone: StageTone = 'facade') =>
+        cityPart(block(cx + dx, base + height / 2, z + dz, sx, height, sz, tone))
+      if (h > 0 && use === 'solid') {
+        wall(0, 0, w, d)
+      } else if (h > 0 && use === 'arcade') {
+        for (const sign of [-1, 1]) {
+          const px = sign * (w / 2 - 1)
+          wall(px, sign * side * (d / 2 - 1), 2, 2, h, 'steel')
+          wall(px, -sign * side * (d / 2 - 2.5), 2, 5)
+        }
+      } else if (h > 0) {
+        // A wide central passage with recessed side rooms. The loft trades
+        // one wall for a balcony reached by running up the inside west wall.
+        for (const sign of [-1, 1]) {
+          const wing = (w - 7) / 2
+          for (const end of [-1, 1]) wall(sign * (3.5 + wing / 2), end * (d / 2 - .5), wing, 1)
+          if (use === 'hall' || sign < 0) wall(sign * (w / 2 - .5), 0, 1, d - 2)
+        }
+        if (use === 'loft') {
+          const px = cx - w / 2 + 3.5
+          cityPart(deck(px, base + 4, z - d / 2 + 3.5, 4.5, 4, .65))
+          add('sunburst', beam(vec(px, base, z + d / 2 - 2), vec(px, base + 4, z - d / 2 + 5.5), 4.5, .6, 'ramp'))
+        } else {
+          wall(side * (w / 2 - 3), 0, 4, 1.5, 2.6)
+        }
+      }
+      base = top
+    })
   }
   /** Steel posts under an elevated rail, about every `spacing` units, from the ground up to just below the rail. */
   const railPosts = (path: readonly Vec3[], spacing: number, skip: (point: Vec3) => boolean = () => false) => {
@@ -1242,10 +1261,10 @@ function build(): ParadisoBuild {
     beam(vec(66, surfaceAt(66, mouth.z), mouth.z), vec(mouth.x - 1, mouth.floor, mouth.z), 10, 1.3, 'ramp'),
   )
   gadgets.push(
-    { kind: 'stream', id: 'silo-exhaust', from: vec(silo.x, silo.floor + 0.5, silo.z), to: vec(silo.x, 94, silo.z), radius: 9, speed: 34, grip: 3.2 },
-    { kind: 'stream', id: 'silo-plume', from: vec(silo.x, 87, silo.z + 1), to: vec(-39, 84, 12), radius: 10, speed: 34, grip: 2.6 },
+    { kind: 'stream', id: 'silo-exhaust', from: vec(silo.x, silo.floor + 0.5, silo.z), to: vec(silo.x, peak.summit + 24, silo.z), radius: 9, speed: 34, grip: 3.2 },
+    { kind: 'stream', id: 'silo-plume', from: vec(silo.x, peak.summit + 17, silo.z + 1), to: vec(-39, 84, 12), radius: 10, speed: 34, grip: 2.6 },
   )
-  const coaster = [p(-2, -96), p(-10, -88), p(-12, -77), p(-12, -69), p(-15, -63)]
+  const coaster = [p(-2, -134), p(-9, -123), p(-11, -107), p(-12, -86), p(-15, -63)]
     .map(({ x, z }) => at(x, z, 1.25))
   const coasterRail = addRail('stunt', 'peak-coaster', coaster)
   add('peak', ...railPosts(coasterRail.path, 10))
@@ -1261,23 +1280,14 @@ function build(): ParadisoBuild {
       return top - surfaceAt(x, z) > 3 ? [pier(x, z, top + 0.2)] : []
     })
 
-  // North crossing: a broad bridge on piers, a building on each bank with a water tower in the ravine between their
-  // roofs, and a banked ramp winding up from the bridge's east end onto the east roof.
+  // Open ravine between the bridge and Exchange.
   const northBridge = [vec(-40, 23, -54), vec(38, 21, -54)] as const
   add('sunburst',
     beam(...northBridge, 12, 1.6, 'deck'),
     ...piersUnder(...northBridge, 1.6, [0.37, 0.79]),
   )
-  shop('hall-a', -25, -42, 16, 10, 27)
-  shop('shop-d', 19, -42, 13, 10, 33)
-  {
-    const base = footing(-1, -41, 7) - 1
-    const legs = column(-1, -41, base, 26, 2.2, 1.7, 'steel')
-    const tank = loft([{ outline: circle(-1, -41, 4.6, 20), y: 25.4 }, { outline: circle(-1, -41, 6.5, 20), y: 27 },
-      { outline: circle(-1, -41, 6.5, 20), y: 30 }], 'deck')
-    add('sunburst', legs, tank)
-    dress('watertower', vec(-1, base, -41), { x: 14, y: 30.6 - base, z: 14 }, 0.4, legs, tank)
-  }
+  tower(-25, -42, 18, 12, 'crown', [27, 'solid'], [38, 'hall'], [49, 'arcade'])
+  tower(19, -42, 16, 12, 'tower', [23, 'arcade'], [33, 'hall'])
   const windUp = curvedRoad([vec(36, 21, -48), vec(36, 23.5, -41), vec(33, 26.5, -34), vec(26, 29.5, -30.5), vec(19, 32, -31.5),
     vec(17.5, 33, -36.4)], 7, { thickness: 1.2, tone: 'ramp', openEnd: 'both', bank: [0, 0.06, 0.1, 0.1, 0.06, 0] })
   add('sunburst', windUp, ...trestle(windUp, 8, surfaceAt, { minimum: 2 }))
@@ -1293,17 +1303,20 @@ function build(): ParadisoBuild {
   // Exchange floors open east-west at both bridge level and the level below. The long sides supply
   // wall-kick faces, with balcony landings and a roof slope for approaches from Bloom.
   const { x, z, width, depth, lower, middle, crossing, roof } = exchange
+  // Fit the walls between slabs so each exterior face has a single owner.
+  const levels = [lower, middle, crossing, roof]
+  const thickness = 1.25
+  for (const side of [z - depth / 2 + 1, z + depth / 2 - 1]) {
+    for (let i = 1; i < levels.length; i++) {
+      const base = levels[i - 1], height = levels[i] - thickness - base
+      cityPart(block(x, base + height / 2, side, width, height, 2, 'facade'))
+    }
+  }
   add('sunburst',
-    ...[lower, middle, crossing, roof].map(y => deck(x, y, z, width, depth, 1.25)),
-    ...[z - depth / 2 + 1, z + depth / 2 - 1].map(side => {
-      // Each long wall is a row of shopfronts, its fronts facing out.
-      const wall = block(x, 12, side, width, 22, 2, 'facade')
-      dress(side < z ? 'hall-b' : 'shop-h', vec(x, 1, side), { x: width, y: 22.6, z: 3 }, side < z ? Math.PI : 0, wall)
-      return wall
-    }),
-    deck(-3, middle, 11, 9, 12, 1.2),
+    ...levels.map(y => deck(x, y, z, width, depth, thickness)),
+    deck(-2.75, middle, 11, 8.5, 12, 1.2),
     beam(...landings.exchangeWest, 'ramp'),
-    deck(-8, lower, 21, 12, 8, 1.1),
+    deck(-8, lower, 21.5, 12, 7, 1.1),
     deck(-16, 6, 25, 10, 8, 1.1),
     beam(...landings.exchangeRoof, 'ramp'),
     beam(...landings.exchangeBloom, 'ramp'),
@@ -1312,14 +1325,45 @@ function build(): ParadisoBuild {
     beam(vec(-15, 6, 27), vec(-11, plaza.y, 34), 6, 1.2, 'ramp'),
     beam(...landings.plazaWest, 'ramp'),
   )
-  // Houses on the town's southern and eastern edges.
-  house('house-a', -14, 64, 15, 13, 13, Math.PI)
-  house('house-b', 5, 71, 13, 12, 12, Math.PI)
-  house('house-a', 68, 25, 14, 12, 12, Math.PI)
-  shop('shop-e', -49, -12, 12, 11, 22, Math.PI / 2)
-  shop('shop-f', -38, -25, 11, 12, 24)
-  shop('shop-b', 33, -11, 12, 11, 19, -Math.PI / 2)
-  shop('shop-g', 52, 19, 12, 11, 18, -Math.PI / 2)
+  // Two climbing runs flank the open valley to Launch Peak. The diagonal
+  // return over the valley crosses well above the downhill flight line.
+  tower(-30, -77, 23, 22, 'bolt', [20, 'arcade'], [30, 'loft'], [41, 'solid', 3], [52, 'hall', 3], [63, 'arcade', 6], [74, 'solid', 9])
+  tower(-37, -106, 18, 17, 'tower', [18, 'solid'], [29, 'hall'], [40, 'solid', 6, 3])
+  tower(21, -79, 24, 22, 'tower', [18, 'arcade'], [29, 'loft'], [40, 'arcade'], [51, 'arcade', 3, 1])
+  tower(44, -99, 21, 21, 'cat', [19, 'arcade'], [30, 'solid', 4], [41, 'solid', 4], [52, 'arcade', 4], [63, 'loft', 4], [74, 'solid', 5], [85, 'hall', 5])
+  tower(52, -69, 16, 16, 'tower', [21, 'arcade'], [32, 'solid', 5, 2])
+  add('sunburst',
+    beam(vec(-26, 22.6, -60), vec(-26, 20, -66), 9, 1, 'ramp'),
+    beam(vec(19, 33, -48), vec(19, 40, -69.5), 9, 1, 'ramp'),
+    beam(vec(-25, 49, -46.5), vec(-25, 52, -67.5), 8, 1, 'deck'),
+    beam(vec(-20, 52, -77), vec(10.5, 51, -79), 9, 1, 'deck'),
+    beam(vec(27, 51, -85), vec(38, 52, -93), 8, 1, 'ramp'),
+    beam(vec(-34, 41, -86.5), vec(-34, 40, -99), 7, 1, 'deck'),
+    beam(vec(52, surfaceAt(52, -40) - 0.3, -40), vec(52, 21, -61), 8, 1, 'ramp'),
+  )
+
+  // Low outer steps lead back to the Exchange and the east gate.
+  tower(-49, -12, 14, 14, 'tower', [22, 'solid'], [32, 'arcade', 4, 2])
+  tower(-38, -26, 15, 13, 'crown', [24, 'arcade'], [34, 'solid', 2], [44, 'hall', 3])
+  tower(24, -15, 19, 17, 'cat', [19, 'arcade'], [29, 'loft'], [39, 'hall'], [49, 'solid', 6], [59, 'arcade', 6])
+  tower(-14, 65, 17, 15, 'bolt', [16, 'arcade'], [26, 'hall'], [36, 'solid', 4])
+  tower(6, 72, 15, 14, 'tower', [14, 'solid'], [24, 'solid', 6, 3])
+  tower(69, 24, 16, 15, 'tower', [19, 'arcade'], [29, 'arcade'], [39, 'solid', 4, 2])
+
+  // Offset stair houses form a second landing above the main roof. Keep
+  // the bridge approaches and the centre of each deck open.
+  for (const [x, z, floor, w, h, d] of [
+    [24, -45, 33, 6, 4, 5], [-36, -104, 40, 5, 6, 6],
+    [56, -71, 32, 6, 4, 5], [7, 74, 24, 5, 3.5, 4],
+    [74, 27, 39, 6, 7, 5], [-48, -14, 32, 6, 4, 5],
+  ]) {
+    cityPart(block(x, floor + h / 2, z, w, h, d, 'facade'))
+    cityPart(deck(x, floor + h + .6, z, w, d, .6))
+  }
+  add('sunburst',
+    beam(vec(-11, plaza.y, 49), vec(-14, 16, 57.5), 8, 1, 'ramp'),
+    beam(vec(57.5, 20, 20), vec(61, 19, 20), 6, 1, 'ramp'),
+  )
   // Gate legs frame the east approach. Both its roof and the side ledge are in jumping reach.
   add('sunburst',
     ...[41, 55].map(legX => {
@@ -1595,6 +1639,7 @@ function build(): ParadisoBuild {
         aerial: { spawn: vec(garden.x, garden.top + 0.018, garden.z), yaw: facing(vec(garden.x, garden.top, garden.z), plaza.x, plaza.z) },
       },
       excursions: {
+        'Sunburst Skyline': { spawn: vec(19, 33.018, -42), yaw: 0 },
         'Underground Switchyard': { spawn: vec(-20, -24.982, -80), yaw: facing(vec(-20, -25, -80), 9, -83) },
         'Sunset Gorge': { spawn: at(106, 113, 0.018), yaw: facing(vec(106, 0, 113), 137, 128) },
         'Beacon Island': { spawn: vec(222, 61.018, 65), yaw: facing(vec(222, 61, 65), 117, 69) },
@@ -1614,7 +1659,7 @@ function build(): ParadisoBuild {
     return road !== undefined && road.distance <= road.road.half
   }
   return {
-    map, regionOf, roads, onRoad: roadWidth, surface: navigationField, groundCover, rimBand,
+    map, regionOf, cityStyles, roads, onRoad: roadWidth, surface: navigationField, groundCover, rimBand,
     water: { lake, flume: flume.path },
     smooth: roundedHulls, dressing, dressed, dressingCollisions,
   }

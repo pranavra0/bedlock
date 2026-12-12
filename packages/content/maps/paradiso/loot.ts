@@ -107,16 +107,21 @@ export function paradisoLoot({ roads, at, roomWalks }: {
       points: [-8, -2, 4].map(dx => vec(exchange.x + exchange.width / 2 + dx, exchange.crossing + 0.6, exchange.z)) },
     { name: 'Garden lawn', favor: ['lift', 'turn'],
       points: [-6, 0, 6].map(dz => vec(garden.x + 8, garden.top + 0.6, garden.z + dz)) },
+    { name: 'West loft', favor: ['turn', 'lift'], points: [vec(-30, 20.6, -75), vec(-38, 24.6, -84.5)] },
+    { name: 'East gallery', favor: ['edge', 'stride'], points: [vec(24, 29.6, -11), vec(24, 29.6, -18)] },
+    { name: 'Skyline climb', favor: ['lift', 'turn'], points: [vec(19, 35.6, -54.14), vec(19, 37.6, -60.29)] },
+    { name: 'Skyline crossing', favor: ['thrust', 'edge'], points: [vec(-12, 52.34, -77.52), vec(-5, 52.11, -78), vec(2, 51.88, -78.44)] },
     { name: 'Peak summit', favor: ['lift', 'thrust'],
-      points: [-5, 0, 5].map(dx => at(peak.x - 12 + dx, -103, 0.6)) },
+      points: [-5, 0, 5].map(dx => at(peak.x - 12 + dx, peak.z + 12, 0.6)) },
     { name: 'Silo floor', favor: ['lift', 'weight'], points: [-4, 4].map(dx => at(silo.x + dx, silo.z + 4, 0.6)) },
     ...skyIslands.map(({ name, x, z, top }) => ({ name, favor: ['lift', 'turn'] as Patch[],
       points: [-4, 0, 4].map(dx => vec(x + dx, top + 0.6, z + dx * 0.5)) })),
   )
   crates.push(
+    vec(-30, 74.8, -77), vec(44, 85.8, -99), vec(24, 59.8, -15), vec(-14, 36.8, 65),
     vec(-12, plaza.y + 0.8, 22), vec(-10, plaza.y + 0.8, 34),
     vec(exchange.x, exchange.lower + 0.8, exchange.z + 6), vec(exchange.x + 6, exchange.roof + 0.8, exchange.z),
-    vec(garden.x - 8, garden.top + 0.8, garden.z - 6), at(peak.x - 18, -100, 0.8), at(silo.x, silo.z - 5, 0.8),
+    vec(garden.x - 8, garden.top + 0.8, garden.z - 6), at(peak.x - 18, peak.z + 15, 0.8), at(silo.x, silo.z - 5, 0.8),
     ...skyIslands.map(({ x, z, top }) => vec(x - 6, top + 0.8, z - 4)),
   )
 
@@ -128,10 +133,10 @@ export function paradisoLoot({ roads, at, roomWalks }: {
     rigStands: [
       { position: vec(39, 20.6, -52), rigs: ['keel', 'comet'] },
       { position: vec(-6, 7.6, 79), rigs: ['keel', 'anchor'] },
-      { position: at(12, -83, 0.6), rigs: ['kite'] },
+      { position: vec(21, 51.6, -79), rigs: ['kite'] },
       { position: vec(-97, 36.6, -89), rigs: ['kite', 'tether'] },
       { position: vec(-39, garden.top + 0.6, 14), rigs: ['kite', 'anchor'] },
-      { position: vec(-1, 30.6, -41), rigs: ['tether'] },
+      { position: vec(-25, 49.6, -42), rigs: ['tether'] },
       { position: vec(114, 1.6, 63), rigs: ['tether', 'anchor'] },
       { position: vec(100, 6.6, -4), rigs: ['comet', 'keel'] },
       { position: vec(-27, 0.6, 159), rigs: ['comet'] },

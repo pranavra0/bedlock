@@ -21,7 +21,6 @@ import { commandDrone, droneOf } from './drone'
 import { pierceDamage, piercePush } from './projectiles'
 import { TICK } from '../movement/tuning'
 import { spendFuel } from '../movement/locomotion'
-import type { FlightDefinition } from '../../content/weapons/projectiles'
 import { dashState, startMovementCommitment } from './recovery'
 import { catchingShots, guarding } from './reaction'
 import type { CombatInput } from './combat-input'
@@ -651,8 +650,9 @@ function pilotFire(entity: Pilot) {
   for (let pellet = 0; pellet < weapon.pellets; pellet++) {
     const heading = blocked ? direction : turn ? patternDirection(direction, turn, pellet, weapon.pellets, spread)
       : spreadDirection(entity, direction, spread)
-    launchBolt(entity, from, heading, weapon.flight, model)
-    if (pellet < 3) emitCombat(entity, { type: 'shot', from, to: plus(from, scale(heading, 0.7)), source: entity.id, surface: false, weapon: weaponId })
+    const hit = launchBolt(entity, from, heading, weapon, model)
+    if (pellet < 3) emitCombat(entity, { type: 'shot', from, to: hit?.point ?? plus(from, scale(heading, 0.7)),
+      source: entity.id, surface: hit?.surface ?? false, ...(hit && { hitscan: true }), weapon: weaponId })
   }
   // The blast shoves the shooter back along the aim, and the rig reads the kick.
   if (weapon.kick) {
@@ -666,15 +666,28 @@ function pilotFire(entity: Pilot) {
  * Launches a docked shot. On the server a piercing bolt first catches up by the shooter's latency
  * against rewound target poses, so a shot that looked like a hit on the shooter's screen lands.
  */
-function launchBolt(entity: Pilot, from: Vec3, direction: Vec3, definition: FlightDefinition, model?: LauncherProjectileModel) {
+function launchBolt(entity: Pilot, from: Vec3, direction: Vec3, weapon: WeaponDefinition, model?: LauncherProjectileModel) {
   const { world } = entity
+  const { flight: definition, hitscan } = weapon
+  const range = definition.range ?? weapon.range
   const latency = definition.pierce && !definition.bounce && !world.prediction ? world.policy.latency?.(entity.id) ?? 0 : 0
-  const catchUp = Math.min(definition.range ?? Infinity, definition.speed * latency * TICK)
+  const catchUp = hitscan ? range : Math.min(range, definition.speed * latency * TICK)
   const style = { kind: 'launcher' as const, ...(model && { model }) }
   if (catchUp > cut) {
-    const trace = traceShot(entity, from, direction, catchUp, combatTargets(entity), { rewind: true })
     const pierce = definition.pierce!
-    if (trace.target) {
+    let targets = combatTargets(entity)
+    let remaining = pierce.hits
+    // Keep the muzzle fixed for falloff and exclude each pierced target from the next ray.
+    while (true) {
+      const trace = traceShot(entity, from, direction, catchUp, targets, { rewind: true })
+      if (world.prediction) return trace
+      if (!trace.target) {
+        if (trace.surface) stressTerrain(world, trace.point, pierce.terrainStress, 0.8)
+        if (hitscan) return trace
+        if (trace.surface) return
+        from = trace.point
+        break
+      }
       if (canDamage(world, entity.id, trace.target)) {
         const travelled = length(minus(trace.point, from))
         const target = trace.target
@@ -682,7 +695,7 @@ function launchBolt(entity: Pilot, from: Vec3, direction: Vec3, definition: Flig
           const id = launchFlight(entity, trace.point, direction, definition, style)
           world.entities.get(id, flight)!.distance = travelled
           returnGuardedFlight(target, id, trace.point, direction)
-          return
+          return hitscan ? trace : undefined
         }
         applyDamage(world, { source: entity.id, target: trace.target.id, delivery: pierce.delivery ?? 'weapon', direction,
           amount: pierceDamage(pierce, travelled, definition.range ?? Infinity) * (trace.headshot ? pierce.headshot ?? 1 : 1),
@@ -691,15 +704,17 @@ function launchBolt(entity: Pilot, from: Vec3, direction: Vec3, definition: Flig
           vector: piercePush(pierce, direction), strong: false, cause: { kind: 'actor', source: entity.id } })
         gunHit(world, entity.id, trace.target.id, pierce, direction, Boolean(trace.headshot))
       }
-      if (pierce.hits <= 1) return
+      if (!hitscan) {
+        if (pierce.hits <= 1) return
+        from = trace.point
+        break
+      }
+      if (--remaining <= 0) return trace
+      targets = targets.filter(target => target !== trace.target)
     }
-    if (trace.surface) {
-      stressTerrain(world, trace.point, pierce.terrainStress, 0.8)
-      return
-    }
-    from = trace.target ? trace.point : plus(from, scale(direction, catchUp))
   }
   launchFlight(entity, from, direction, definition, style)
+  return undefined
 }
 
 function weaponLane(entity: Pilot, range: number) {

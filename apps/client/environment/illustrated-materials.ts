@@ -4,6 +4,7 @@ export const illustratedKind = {
   glass: 18,
   metal: 19,
   stone: 20,
+  plaster: 21,
   sandstone: 22,
 } as const
 

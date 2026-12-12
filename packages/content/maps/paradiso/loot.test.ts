@@ -35,3 +35,11 @@ it('puts a patch a few seconds from every start', () => {
     expect(Math.min(...points.map(point => length(minus(point, spawn)))), 'seat ' + index).toBeLessThan(32)
   }
 })
+
+it('supports the Skyline practice start, climbing trail and high crossing in the saved city', () => {
+  const start = map().practice.excursions!['Sunburst Skyline'].spawn
+  expect(grounds({ ...start, y: start.y + 0.6 })).toBe(true)
+  const trails = layout().trails.filter(t => t.name.startsWith('Skyline') || ['West loft', 'East gallery'].includes(t.name))
+  expect(trails).toHaveLength(4)
+  for (const trail of trails) for (const point of trail.points) expect(grounds(point), trail.name).toBe(true)
+})

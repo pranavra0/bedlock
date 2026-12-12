@@ -93,6 +93,14 @@ const surfaces = {
   metalToy: { color: 0xffffff, kind: illustratedKind.metal },
   // The toy town's decks and bridges in cream concrete, its ramps in road blue-gray.
   townDeck: { color: 0xeadfc8, kind: 11 },
+  towerInk: { color: 0x29213d, kind: 0 },
+  towerPlum: { color: 0x964568, kind: illustratedKind.plaster },
+  towerBlue: { color: 0x40568a, kind: illustratedKind.plaster },
+  towerJade: { color: 0x268486, kind: illustratedKind.plaster },
+  towerClay: { color: 0xd36646, kind: illustratedKind.plaster },
+  towerGlass: { color: 0x52bcd9, kind: illustratedKind.glass },
+  towerLip: { color: 0xfa5850, kind: illustratedKind.enamel },
+  towerLight: { color: 0xfff5c7, kind: 15 },
   townRamp: { color: 0x8e97aa, kind: 11 },
   // The caverns: warm-lit floors and teal stone.
   caveFloor: { color: 0xffd9a8, kind: 11 },
@@ -874,6 +882,15 @@ const fragmentShader = /* glsl */ `
       float tone = surfaceNoise(vWorld.xz * .9 + vWorld.y * .7);
       paint *= mix(vec3(.88, .92, 1.02), vec3(1.08, 1.0, .9), smoothstep(.3, .7, tone));
       paint = mix(paint, grassDeep * 1.1, smoothstep(.72, .92, normal.y) * smoothstep(.45, .6, tone) * .8);
+    } else if (kind == ${illustratedKind.plaster}) {
+      // Stagger the ink dots and fade them before individual dots alias.
+      vec2 p = vec2(dot(vWorld.xz, vec2(normal.z, -normal.x)), vWorld.y);
+      vec2 grid = p * 4.5;
+      float footprint = max(fwidth(grid.x), fwidth(grid.y));
+      grid.x += .5 * mod(floor(grid.y), 2.0);
+      float ink = 1.0 - smoothstep(.13, .29, length(fract(grid) - .5));
+      float wash = surfaceNoise(p * vec2(.36, .14));
+      paint *= 1.0 + (.18 * (wash - .5) - .27 * ink * (1.0 - smoothstep(.15, .5, footprint))) * (1.0 - abs(normal.y));
     #if LAYERED == 0
     } else if (kind == ${illustratedKind.concrete}) {
       float across = abs(normal.z) > .71 ? vWorld.x : vWorld.z;
@@ -925,7 +942,7 @@ const fragmentShader = /* glsl */ `
       vec3 lit;
       #if LAYERED == 1
         if (kind == ${illustratedKind.concrete} || kind >= ${illustratedKind.enamel}) {
-          lit = illustratedSolid(kind, paint, vWorld, normal, eye, height, rimScale, distanceToEye);
+          lit = illustratedSolid(kind == ${illustratedKind.plaster} ? ${illustratedKind.concrete} : kind, paint, vWorld, normal, eye, height, rimScale, distanceToEye);
         } else
       #endif
       if (kind == 15) lit = paint;

@@ -2,7 +2,7 @@ import { isMapId } from './arena.ts'
 import type { Vec3 } from '../../shared/movement/math'
 import type { SolidData, Transform, VisualStyle, WorldDocument } from './world-document'
 
-const visualStyles: readonly VisualStyle[] = ['ground', 'cover', 'plain', 'standard', 'water']
+const visualStyles: readonly VisualStyle[] = ['ground', 'cover', 'plain', 'standard', 'water', 'tower', 'crown', 'cat', 'bolt']
 
 /** Validate at file boundaries; unsupported versions and invalid physics data fail explicitly. */
 export function parseDocument(value: unknown): WorldDocument {

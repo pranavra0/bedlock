@@ -271,6 +271,9 @@ export class CombatView {
     switch (event.type) {
       case 'shot': {
         const own = event.source === 'player'
+        if (event.hitscan && phase !== 'predicted' && shotOrigin) {
+          this.pulse().line(shotOrigin.point, event.to, own ? 0xffe5ad : 0xff9f66, 0.035, 0.12)
+        }
         // Bolts carry the shot itself. Only a shot with no drawn gun gets a
         // streak and flash here; a drawn gun shows its own flash.
         if (shotOrigin) break

@@ -451,7 +451,15 @@ export function turnToward(from: Vec3, to: Vec3, angle: number) {
 
 function accelerateInAir(motor: MovementMotor, wish: Vec3, acceleration = 1) {
   const t = motor.tuning
-  const horizontal = flat(motor.velocity)
+  // Keep the initial kick intact. Only steering directly back into the face
+  // gets extra braking, so releasing or strafing still carries the pilot away.
+  const normal = motor.lastWallNormal
+  let horizontal = flat(motor.velocity)
+  if (normal && motor.airMode === 'Wall jump' && motor.wallKick > 0 && motor.wallKick < t.wallKickCue
+    && -dot(wish, normal) >= t.wallClimb.alignment) {
+    const brake = Math.min(Math.max(0, dot(horizontal, normal)), t.wallClimb.returnAcceleration * acceleration * TICK)
+    horizontal = plus(horizontal, scale(normal, -brake))
+  }
   const added = Math.min(t.airAcceleration * acceleration * TICK, Math.max(0, t.airSpeed - dot(horizontal, wish)))
   const next = plus(horizontal, scale(wish, added))
   const limit = Math.max(t.airSpeed, Math.min(Math.max(t.airMomentumLimit, motor.traversal.overspeed), length(horizontal)))
@@ -527,7 +535,9 @@ function tryWallJump(motor: MovementMotor, input: MovementInput) {
   const along = reject(flat(motor.velocity), normal)
   const glance = smoothstep(motor.tuning.wallGlanceSpeed, motor.tuning.wallGlanceSpeed + 7, length(along))
   const push = motor.tuning.wallPush + (motor.tuning.wallGlancePush - motor.tuning.wallPush) * glance
-  const height = motor.tuning.wallJumpHeight + (motor.tuning.wallGlanceHeight - motor.tuning.wallJumpHeight) * glance
+  const climb = motor.tuning.wallClimb
+  const rise = -dot(input.wish, normal) >= climb.alignment ? climb.height : motor.tuning.wallJumpHeight
+  const height = rise + (motor.tuning.wallGlanceHeight - rise) * glance
   motor.velocity = plus(along, scale(normal, push))
   jumpWithSpeed(motor, height, 'Wall jump')
   motor.wallKick = motor.tuning.wallKickCue

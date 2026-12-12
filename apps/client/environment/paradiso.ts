@@ -67,6 +67,8 @@ export function drawWorldObject(kit: EnvironmentKit, object: WorldObject, docume
   kit.withTransform(matrix, () => {
     if (visual.style === 'ground' && 'heights' in solid) addGround(kit, solid, true, document.landscape, waterBed(document))
     else if (visual.style === 'cover') addCover(kit, solid, document.landscape.surface)
+    else if ((visual.style === 'tower' || visual.style === 'crown' || visual.style === 'cat' || visual.style === 'bolt') && 'size' in solid && !('heights' in solid))
+      drawTowerPart(kit, solid, visual.style)
     else if (visual.style === 'water' && 'vertices' in solid) addIslandWater(kit, solid, document, matrix)
     else addStageSolid(kit, solid, visual.style === 'standard' ? 'standard' : 'plain',
       visual.style === 'standard' ? undefined : paint(solid, object.region as RegionId), visual.smooth)
@@ -313,4 +315,91 @@ function boxHull({ center, size }: StageBox) {
   // Corner index: x * 4 + y * 2 + z, each 0 or 1.
   const quads = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]
   return { vertices, faces: quads.flatMap(([a, b, c, d]) => [a, b, c, a, c, d]) }
+}
+
+// Keep the running surface flush. The crooked clock signs hang outside the
+// roof edge so the whole centre of each crown remains clear for landings.
+function drawTowerPart(kit: EnvironmentKit, solid: StageBox, style: 'tower' | 'crown' | 'cat' | 'bolt') {
+  const { center: c, size: { x: w, y: h, z: d }, tone } = solid
+  const frame = kit.frame(c.x, c.y, c.z)
+  const seed = Math.abs(Math.round(c.x * 13 + c.z * 7))
+  if (tone === 'steel' || tone === 'facade') {
+    const colors = ['towerBlue', 'towerPlum', 'towerJade', 'towerClay'] as const
+    frame.part(tone === 'steel' ? 'towerInk' : colors[seed % colors.length], [0, 0, 0], [w, h, d], true)
+    if (tone === 'steel' || h < 3) return
+
+    // Draw in the plane of each wall so the panes can lean without sticking out.
+    const rows = Math.max(1, Math.floor(h / 4.5))
+    for (let side = 0; side < 4; side++) {
+      const span = side % 2 ? d : w
+      if (span < 1.5) continue
+      const face = kit.frame(c.x, c.y, c.z,
+        new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), side * Math.PI / 2))
+      const depth = (side % 2 ? w : d) / 2
+      const slots = Math.ceil(span / 3.6)
+      const pitch = span / slots
+      for (let row = 0; row < rows; row++) {
+        for (let i = 0; i < slots; i++) {
+          const key = seed + side * 19 + row * 31 + i * 13
+          const x = pitch * (i + .5 - slots / 2)
+          const y = h * ((row + .5) / rows - .5) + (key % 5 - 2) * .11
+          const a = pitch * (.19 + .04 * (key % 4))
+          const b = Math.min(h / rows * .29, .85 + .13 * (key % 6))
+          const lean = (key % 7 - 3) * .036 * pitch
+          const pane = (inset: number) => [
+            [x-a+inset, y-b+inset], [x+a-inset, y-b+inset],
+            [x+a+lean-inset, y+b-inset], [x-a+lean+inset, y+b+lean*.6-inset],
+          ] as const
+          face.profile('towerInk', pane(0), depth + .035, depth - .01)
+          face.profile(key % 5 < 2 ? 'towerLight' : 'towerGlass', pane(.14), depth + .06, depth + .03)
+        }
+      }
+    }
+    return
+  }
+  // Three flush bands share the exact footprint of the climbable slab.
+  const stripe = style !== 'tower' || tone === 'oxide' ? 'towerLip' : 'railGold'
+  frame.part('towerInk', [0, -.2, 0], [w, h - .4, d], true)
+  frame.part(stripe, [0, h / 2 - .31, 0], [w, .18, d])
+  frame.part('townDeck', [0, h / 2 - .11, 0], [w, .22, d], true)
+  if (style === 'tower') return
+
+  if (style === 'cat') {
+    // Twin ears, a sleepy face and a fang on the oversize projecting eaves.
+    const mask = kit.frame(c.x, c.y, c.z + d / 2 + .15)
+    const r = w / 2
+    mask.profile('towerInk', [[-r,-.4], [-r+1,5.8], [-r+5,.5], [r-5,.5], [r-1,5.8], [r,-.4]], .18, -.18)
+    for (const side of [-1, 1]) {
+      const ear = side * (r - 1.5)
+      mask.profile('towerLip', [[ear,4], [ear - side * 2.6,.8], [ear + side * .7,.8]], .22, .18)
+      const eye = side * r * .52
+      mask.profile('towerLight', [[eye-1.6,.07], [eye+1.6,.07], [eye+side*1.4,.43]], .24, .2)
+    }
+    mask.profile('towerLight', [[1,-.35],[2,-.35],[1.3,-1.55]], .21, .13)
+    return
+  }
+  if (style === 'bolt') {
+    // A pair of swept-back wing signs, outside the walkable perimeter.
+    for (const side of [-1, 1]) {
+      const wing = kit.frame(c.x + side * w / 2, c.y, c.z,
+        new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), side * Math.PI / 2))
+      wing.profile('towerLip', [[-4,-.4],[3,-.4],[7,3],[3,2.4],[9,7],[0,4.5]], .22, -.22)
+      wing.profile('railGold', [[-3,0],[2,1.9],[.5,2.4],[7,6],[1,4]], .26, .22)
+    }
+    return
+  }
+
+  const sign = seed % 2 ? 1 : -1
+  const side = c.z < 0 ? 1 : -1
+  const face = kit.frame(c.x + sign * (w / 2 - 2.4), c.y, c.z + side * (d / 2 + .1),
+    new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), side < 0 ? Math.PI : 0))
+  const tip = 4.8 + seed % 4
+  face.profile('towerInk', [[-2,-1], [2,-1], [1.65,2.2], [2.6,2], [sign * 1.4,tip], [-2.6,2], [-1.7,2.3]], .12, -.12)
+  face.profile('towerLip', [[-2.6,2], [sign * 1.4,tip], [2.6,2], [0,3.1]], .16, .12)
+  const dial = Array.from({ length: 12 }, (_, i) => {
+    const a = i * Math.PI / 6
+    return [1.3 * Math.cos(a), .88 + 1.3 * Math.sin(a)] as const
+  })
+  face.profile('towerLight', dial, .2, .16)
+  face.profile('towerInk', [[-.16,.73], [-.82,1.55], [-.05,1.1], [.83,1.78], [.18,.73]], .24, .2)
 }

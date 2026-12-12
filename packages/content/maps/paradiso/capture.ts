@@ -21,7 +21,7 @@ export function captureParadiso(build: ParadisoBuild): WorldDocument {
     const kind = 'heights' in solid ? 'terrain' : 'path' in solid ? 'surface' : 'vertices' in solid ? 'hull' : solid.tone
     const id = named(`${region}/${kind}-${Math.round(pivot.x)}-${Math.round(pivot.y)}-${Math.round(pivot.z)}`)
     const o: WorldObject = { id, name: `${kind} · ${region}`, region, pivot, transform: identity(pivot),
-      visual: build.dressed.has(solid) ? undefined : { solid: data, style: 'heights' in solid ? 'ground' : build.groundCover.has(solid) ? 'cover' : 'plain', smooth: build.smooth.has(solid) },
+      visual: build.dressed.has(solid) ? undefined : { solid: data, style: build.cityStyles.get(solid) ?? ('heights' in solid ? 'ground' : build.groundCover.has(solid) ? 'cover' : 'plain'), smooth: build.smooth.has(solid) },
       collisions: [{ id: `${id}/collision`, solid: data, transform: identity(pivot), order:objects.length, followsVisual:!build.dressed.has(solid) }] }
     objects.push(o); solidIds.set(solid, o)
   }

@@ -37,7 +37,7 @@ export interface ArenaInput {
 }
 
 export type CombatEvent =
-  | { type: 'shot'; from: Vec3; to: Vec3; source: string; surface: boolean; weapon: PilotWeapon }
+  | { type: 'shot'; hitscan?: true; from: Vec3; to: Vec3; source: string; surface: boolean; weapon: PilotWeapon }
   | { type: 'melee'; from: Vec3; to: Vec3; source: string; heavy: boolean; actionId?: number; charge?: number }
   | { type: 'hit'; point: Vec3; headshot: boolean; killed: boolean; amount: number; target: string; targetRevision?: number;
       melee?: boolean; heavy?: boolean; delivery?: Damage['delivery'];

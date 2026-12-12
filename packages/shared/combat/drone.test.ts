@@ -205,3 +205,16 @@ it('lands a 120 ms shooter’s lead on a strafing target only with spawn-time la
   expect(duel(true)).toBeLessThan(pilotHealth)
   expect(duel(false)).toBe(pilotHealth)
 })
+
+it('pierces two distant pilots on the firing tick and stops before the third', () => {
+  const { make, step } = stage()
+  const shooter = make('shooter', vec())
+  setPracticeLoadout(shooter, { weapon: 'sniper' })
+  const first = make('first', vec(0, 0, -40))
+  const second = make('second', vec(0, 0, -46))
+  const third = make('third', vec(0, 0, -52))
+  step({ shooter: { aim: lookAt(shooter, chestPoint(first.movement)), combat: { fire: true } } })
+  expect(first.vitals.value).toBe(pilotHealth - 40)
+  expect(second.vitals.value).toBe(pilotHealth - 40)
+  expect(third.vitals.value).toBe(pilotHealth)
+})

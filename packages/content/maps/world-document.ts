@@ -15,7 +15,7 @@ export type HullData = StageHull & { drape?: number[] }
 export type SolidData = Exclude<StageSolid, StageHeightfield | StageHull> | HullData
   | (Omit<StageHeightfield, 'heights'> & { heights: number[] })
 export interface CollisionGeometry { id: string; solid: SolidData; transform: Transform; order?: number; followsVisual?: boolean }
-export type VisualStyle = 'ground' | 'cover' | 'plain' | 'standard' | 'water'
+export type VisualStyle = 'ground' | 'cover' | 'plain' | 'standard' | 'water' | 'tower' | 'crown' | 'cat' | 'bolt'
 export interface WorldObject {
   id: string
   name: string

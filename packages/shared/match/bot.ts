@@ -253,8 +253,9 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     ? wish : undefined
   const healing = sense.fieldLoot && bot.intent === 'Collect health'
   const deploy = chooseDeploy(bot, arena, tick, !healing && reactionReady && attackWindow && enemy || undefined, rollRoute)
+  const gun = currentWeapon(arena)
   const prismAim = shootPrism && prism ? plus(prism.position, scale(prism.velocity,
-    prismRange / currentWeapon(arena).flight.speed * bot.skill.lead)) : undefined
+    gun.hitscan ? 0 : prismRange / gun.flight.speed * bot.skill.lead)) : undefined
   const aimAt = rollingToGoal ? undefined : deploy?.point ?? strikeAim ?? (shootSupply ? capsuleCenter : prismAim && (!enemy || distance > 14) ? prismAim
     : enemy ? leadAim(bot, arena, enemy) : canFight ? torso(target.point, target.height) : prismAim)
   const camera = aimAt ? aimPose(arena.look.aimRig, m, at, arena.look.aim, arena.look.recoil).origin : origin
@@ -364,6 +365,7 @@ function leadAim(bot: BotBrain, arena: Pilot, enemy: Pilot) {
   const m = enemy.movement
   const point = torso(m.position, m.height)
   const weapon = currentWeapon(arena)
+  if (weapon.hitscan) return point
   const speed = weapon.flight.speed
   const time = range(torso(arena.movement.position, arena.movement.height), point) / speed
   const led = plus(point, scale(m.velocity, time * bot.skill.lead))

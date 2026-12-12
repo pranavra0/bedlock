@@ -33,6 +33,7 @@ export const pilotMovement = {
   wallRepeatDot: 1.01,
   wallPush: 5,
   wallKickCue: 0.25,
+  wallClimb: { alignment: 0.8, returnAcceleration: 24, height: 6.5 },
   wallJumpHeight: 5,
   wallGlanceSpeed: 9,
   wallGlanceHeight: 2.4,

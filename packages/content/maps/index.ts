@@ -19,4 +19,4 @@ export const arenaMaps: Readonly<Record<MapId, ArenaMap>> = {
 }
 
 /** The map players get unless they ask for another. */
-export const defaultMapId: MapId = 'dunes'
+export const defaultMapId: MapId = 'paradiso'

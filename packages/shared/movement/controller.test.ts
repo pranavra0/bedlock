@@ -129,12 +129,27 @@ describe('movement playground', () => {
     advance(player, 8, go)
     advance(player, 1, { ...go, jump: true })
     expect(player.mode).toBe('Wall jump')
-    expect(player.velocity.z).toBeGreaterThan(5)
+    expect(player.velocity.z).toBeCloseTo(tuning.wallPush - tuning.airAcceleration / 60, 2)
     expect(player.lastWallNormal?.z).toBeGreaterThan(0.9)
     const lift = player.velocity.y
     advance(player, 1, { ...go, jump: true })
     if (repeat) expect(player.velocity.y).toBeCloseTo(lift)
     else expect(player.velocity.y).toBeLessThan(lift)
+  })
+
+  it('chains climbs against a tall wall while a released kick clears it', () => {
+    const wall: StageBox = { center: vec(0, 18, -1), size: vec(9, 36, 0.4), tone: 'wall' }
+    const climb = setup([wall], vec(0, 2, -0.44))
+    const exit = setup([wall], vec(0, 2, -0.44))
+    for (const pilot of [climb, exit]) advance(pilot, 1, { ...go, jump: true })
+    advance(exit, 28)
+    expect(exit.position.z).toBeGreaterThan(1.7)
+    for (let i = 0; i < 2; i++) {
+      advance(climb, 28, go)
+      advance(climb, 1, { ...go, jump: true })
+      expect(climb.velocity.y).toBeGreaterThan(16)
+    }
+    expect(climb.position.y).toBeGreaterThan(13)
   })
 
   it('keeps a glancing wall kick fast and lower than a head-on climb', () => {

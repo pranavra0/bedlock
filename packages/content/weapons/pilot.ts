@@ -7,6 +7,8 @@ interface WeaponStats {
   recoil: number
   /** Flat aim range for the lane trace. Flights carry their own range. */
   range: number
+  /** Resolve piercing shots immediately. Speed still applies to sword returns. */
+  hitscan?: boolean
   pellets: number
   magazine: number
   magazineGrowth?: number
@@ -77,7 +79,7 @@ export const pilotWeapons = {
   shotgun: { name: 'Shotgun', rate: 2.2, spread: 0.068, recoil: 0.04, range: 38, pellets: 7,
     magazine: 2, magazineGrowth: 0, reload: 1.5, reserve: 5, kick: 10, mass: 0.12,
     projectileModel: 'bolt', flight: boltFlight(7, { speed: 150, range: 38, falloff: 9, floor: 0.45, push: 4.4, pushLift: 0.35, fuelOnReturn: false }) },
-  sniper: { name: 'Sniper', rate: 1.1, spread: 0.002, recoil: 0.05, range: 155, pellets: 1,
+  sniper: { name: 'Sniper', hitscan: true, rate: 1.1, spread: 0.002, recoil: 0.05, range: 155, pellets: 1,
     magazine: 5, magazineGrowth: 1, reload: 2.1, reserve: 1, mass: 0.14,
     projectileModel: 'bolt', flight: boltFlight(40, { speed: 320, radius: 0.16, range: 155, falloff: 75, hits: 2, push: 4, effect: { pluck: true } }) },
   launcher: { name: 'Rocket launcher', rate: 1.05, spread: 0.004, recoil: 0.034, range: launcherStats.range, pellets: 1,
