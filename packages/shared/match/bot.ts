@@ -109,8 +109,8 @@ export interface BotSense {
   objective?: Vec3
   /** Fly straight at the objective with no route. */
   direct?: boolean
-  /** Hold level flight down the line rather than climbing to the objective (Long Drop). */
-  level?: boolean
+  /** Fall onto the objective: steer to stop over it, and burn the jets to hang when about to miss (Long Drop). */
+  settle?: boolean
 }
 
 export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pilot & { seat: number })[], pickups: readonly Loot[], supplies: readonly SupplyState[], sense: BotSense = {}): ArenaInput {
@@ -215,18 +215,20 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   const closing = canFight && bot.intent === 'Pursue' && ideal < 6 && distance > 9 && distance < style.pursue
   const prismAbove = Boolean(chasePrism && prism && prism.position.y - at.y > 1.5)
   let boosting = m.rocket.fuel > bot.skill.fuel && (pathBoost || highPursuit || closing || prismAbove || tick < bot.boostUntil)
-  // Course finals: Long Drop holds level flight down the line; Gate Run climbs to the next gate and flies the gaps.
+  // Course finals: Long Drop falls onto each hole; Gate Run climbs to the next gate and flies the gaps.
   const course = sense.objective && minus(sense.objective, at)
   const courseFlat = course ? length(flat(course)) : 0
-  if (course && sense.level) {
-    boosting = m.rocket.fuel > bot.skill.fuel && courseFlat > 12
-    wish = courseFlat < 10 ? vec() : unit(flat(course))
+  if (course && sense.settle) {
+    const desired = scale(flat(course), Math.min(1.6, 8 / Math.max(courseFlat, 0.01)))
+    const correction = minus(desired, flat(m.velocity))
+    wish = length(correction) < 0.6 ? vec() : unit(correction)
+    boosting = m.rocket.fuel > 8 && course.y > -9 && course.y < -1.5 && courseFlat > 1.6
   } else if (course) {
     if (sense.direct || courseFlat < 16) wish = unit(flat(course))
     // Stuck under a ledge or against a wall: veer to one side while climbing.
     if (tick < bot.boostUntil && length(wish)) wish = unit(plus(wish, scale(vec(-wish.z, 0, wish.x), bot.side)))
-    // Climb to the gate and fly the long gaps; a bot stuck against a wall climbs over it.
-    boosting = m.rocket.fuel > bot.skill.fuel && (course.y > -1 || courseFlat > 24 || tick < bot.boostUntil) || boosting && m.rocket.fuel > 4
+    // Race on the jets, hopping to refuel on the track; a bot stuck against a wall climbs over it.
+    boosting = m.rocket.fuel > 20 || bot.boostHeld && m.rocket.fuel > 4 || tick < bot.boostUntil && m.rocket.fuel > 4
   }
   const deploy = chooseDeploy(bot, arena, tick, reactionReady && attackWindow && enemy || undefined)
   const prismAim = shootPrism && prism ? plus(prism.position, scale(prism.velocity,
@@ -244,7 +246,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   const settle = canFight ? 1 + 2.5 * Math.max(0, 1 - (tick - target.first) / Math.max(1, bot.skill.reaction * 1.5)) : 1
   const desiredYaw = length(flat(look)) > 0
     ? Math.atan2(-look.x, -look.z) + (canFight ? bot.aimError * settle + drift : 0) : arena.look.aim.yaw
-  const desiredPitch = course && !aimAt ? sense.level ? 0 : Math.max(-0.4, Math.min(0.7, Math.atan2(course.y + 1.5, Math.max(1, courseFlat))))
+  const desiredPitch = course && !aimAt ? sense.settle ? 0 : Math.max(-0.4, Math.min(0.7, Math.atan2(course.y + 1.5, Math.max(1, courseFlat))))
     : flightTarget ? Math.asin(look.y) : highPursuit && !deploy && !strikeAim && !prismAim ? Math.max(0.35, Math.asin(look.y)) : aimAt
     ? Math.asin(look.y) + bot.pitchError * settle + drift * 0.5 - arena.look.recoil : pathBoost && step.move === 'launch' ? 0.3 : 0
   const { yaw, pitch } = trackAim(bot, arena, desiredYaw, desiredPitch, Boolean(deploy))

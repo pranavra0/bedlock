@@ -87,6 +87,19 @@ export const patchEffects = {
 }
 
 /**
+ * Cap moments (docs/match-flow-plan.md §3c, rough MVP): a kind at the rig's cap unlocks one signature behavior.
+ * - Weight, the body check: moving faster than `minimumSpeed`, touching a pilot or a loose body shoves it along your
+ *   line (no damage), harder the faster you go, and crates burst on contact at any speed.
+ * - Thrust, the wake: near top speed (`topShare` of the jets' soft speed), passing within `radius` of a pilot buffets
+ *   it sideways off your line.
+ * The same pilot can't be shoved again for `rehit`.
+ */
+export const capMoments = {
+  weight: { minimumSpeed: 7, radius: 1.1, impulse: 14, perSpeed: 0.7, maximum: 34, lift: 0.3, rehit: 0.5 },
+  thrust: { topShare: 0.75, radius: 3.8, impulse: 11, lift: 0.25, rehit: 0.8 },
+}
+
+/**
  * The movement patches read through the rig (docs/city-trial-spec.md §4b): Lift is how much of the rig's trick,
  * Thrust how hard it pushes, Turn how well it steers. Each entry is one patch's effect, picked by the rig's
  * mechanic rather than its ID, so a new rig built on an existing mechanic reads them the same way. A rig with none

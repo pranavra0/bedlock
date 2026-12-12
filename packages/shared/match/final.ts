@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat'
-import { finalIds, finals, gallery, drop, gates as gateRun, rumble, type FinalId } from '../../content/match/finals'
+import { finalIds, finals, gallery, drop, gates as gateRun, rumble, type DropVenue, type FinalId } from '../../content/match/finals'
 import type { Seat } from '../../content/maps/arena'
 import { equipAbility } from '../combat/abilities'
 import { respawn, resetForPhase } from '../combat/combatant'
@@ -9,7 +9,7 @@ import { addPropHurtbox } from '../combat/hitboxes'
 import { cutHoles } from '../combat/orbital'
 import { topUpAmmo } from '../combat/pilot'
 import { createVitals, isDead, ticks, type Damage } from '../combat/rules'
-import { addBody, impulseBody, swordResponse } from '../combat/spatial'
+import { addBody, swordResponse } from '../combat/spatial'
 import { component } from '../ecs/world'
 import { flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { TICK } from '../movement/tuning'
@@ -48,18 +48,23 @@ export const finalOf = (match: Match) => finals[match.finalId]
 export function finalDuration(match: Match) { return match.rules.finalDuration || finalOf(match).duration }
 export function finalRespawn(match: Match) { return match.rules.finalRespawn || finalOf(match).respawn }
 
-/** Where a pilot starts the final, or rejoins it: a Gate Run pilot comes back at the last gate it passed. */
+/**
+ * Where a pilot starts the final, or rejoins it: a Long Drop pilot at the last checkpoint it reached, a Gate Run pilot
+ * on the track past the last gate it passed.
+ */
 export function finalSeat(match: Match, pilot: Operator): Seat {
   const venues = match.map.finals
-  if (match.finalId === 'drop' && venues?.drop) return venues.drop.seats[pilot.seat % venues.drop.seats.length]
+  const rank = rankOf(match, pilot.id)
+  if (match.finalId === 'drop' && venues?.drop) {
+    const { seats, checkpoints } = venues.drop
+    const reached = checkpoints.filter(checkpoint => (rank?.score ?? 0) >= checkpoint.after).at(-1)
+    const from = reached?.seats ?? seats
+    return from[pilot.seat % from.length]
+  }
   if (match.finalId === 'gates' && venues?.gates) {
-    const { gates, seats } = venues.gates
-    const rank = rankOf(match, pilot.id)
+    const { rejoin, seats } = venues.gates
     if (!rank?.score) return seats[pilot.seat % seats.length]
-    const next = rank.gate ?? 0
-    const last = gates[(next - 1 + gates.length) % gates.length]
-    const ahead = gates[next]
-    return { spawn: last, yaw: Math.atan2(last.x - ahead.x, last.z - ahead.z) }
+    return rejoin[((rank.gate ?? 0) - 1 + rejoin.length) % rejoin.length]
   }
   return match.map.rumble.seats[pilot.seat % match.map.rumble.seats.length]
 }
@@ -100,7 +105,7 @@ export function stepFinal(match: Match) {
 
 export function finalRanking(match: Match): FinalRank[] {
   return [...(match.finalRanks ?? [])].sort((a, b) => Number(!getOperator(match, a.id)) - Number(!getOperator(match, b.id))
-    || b.score - a.score || b.patches - a.patches)
+    || b.score - a.score || (a.reachedAt ?? Infinity) - (b.reachedAt ?? Infinity) || b.patches - a.patches)
     .map(rank => ({ ...rank }))
 }
 
@@ -110,8 +115,6 @@ export function finalState(match: Match): FinalState {
 }
 
 export function finishFinal(match: Match) {
-  // Long Drop scores landings only: still in the air at the whistle scores nothing.
-  if (match.finalId === 'drop') for (const rank of match.finalRanks ?? []) if (!rank.done) Object.assign(rank, { done: true, score: 0 })
   const placement = finalRanking(match)
   const winner = placement[0]?.id
   closeRound(match, { winner: winner && getOperator(match, winner) ? winner : null, placement, final: match.finalId })
@@ -146,11 +149,6 @@ export function scoreFinalKnock(match: Match, source: string, target: string, ki
 export function scoreFinalDeath(match: Match, damage: Damage) {
   const victim = getOperator(match, damage.target)!
   victim.armor.value = 0
-  if (match.finalId === 'drop') {
-    // Falling off the island, or being shot down, scores nothing.
-    const rank = rankOf(match, victim.id)
-    if (rank && !rank.done) Object.assign(rank, { done: true, score: 0 })
-  }
   if (match.finalId !== 'rumble') return
   if (damage.source === 'ring-out' || damage.source === 'fall') {
     const hitter = victim.progress.lastHitter
@@ -178,49 +176,68 @@ function score(match: Match, source: string, points: number) {
   if (rank) rank.score += points
 }
 
+/** A course final's pilots below the course's floor have fallen off. */
+function checkCourseFloor(match: Match, floor: number) {
+  for (const pilot of operators(match)) {
+    if (!isDead(pilot.vitals) && pilot.movement.position.y < floor) environmentDamage(pilot, 'fall', pilot.vitals.max)
+  }
+}
+
+function reach(match: Match, rank: FinalRank, score: number) {
+  rank.score = score
+  rank.reachedAt = match.tick
+}
+
 /**
- * Long Drop: the score is the flat distance from the Spire, frozen at the first landing after the start. Falling off
- * the island scores nothing. Gates along the line kick a pilot along it, in order. It ends once everyone is down.
+ * Long Drop: each plate layer fallen past scores one, and the pool at the bottom one more. Touching a plate splats
+ * the pilot back to its last checkpoint. It ends once everyone is down.
  */
 function advanceDrop(match: Match) {
   const venue = match.map.finals!.drop!
-  const heading = unit(flat(minus(venue.aim, venue.origin)))
-  let flying = false
+  checkCourseFloor(match, venue.floor)
+  let falling = false
   for (const pilot of operators(match)) {
     const rank = rankOf(match, pilot.id)
     if (!rank || rank.done) continue
-    if (isDead(pilot.vitals)) {
-      Object.assign(rank, { done: true, score: 0 })
-      continue
-    }
+    falling = true
+    if (isDead(pilot.vitals)) continue
     const m = pilot.movement
-    const next = rank.gate ?? 0
-    const gate = venue.gates[next]
-    if (gate && length(minus(plus(m.position, vec(0, 0.9)), gate)) < drop.gateRadius) {
-      rank.gate = next + 1
-      impulseBody(match, pilot.id, { vector: scale(heading, drop.gateKick * m.tuning.mass), strong: false, cause: { kind: 'environment' } })
-    }
-    rank.score = Math.round(length(flat(minus(m.position, venue.origin))) * 10) / 10
-    if (!match.map.contains(m.position)) {
-      Object.assign(rank, { done: true, score: 0 })
+    const cleared = venue.layers.filter(layer => m.position.y + m.height < layer.y - 1.5).length
+    if (cleared > rank.score) reach(match, rank, cleared)
+    if (m.position.y < venue.finish) {
+      reach(match, rank, venue.layers.length + 1)
+      rank.done = true
       continue
     }
-    if (m.grounded && match.tick >= match.finalStart + ticks(drop.settle)) rank.done = true
-    else flying = true
+    if (touchesPlate(venue.layers, m.position, m.tuning.radius, m.height)) environmentDamage(pilot, 'splat', pilot.vitals.max)
   }
-  if (!flying) match.endAt = Math.min(match.endAt, match.tick)
+  if (!falling) match.endAt = Math.min(match.endAt, match.tick)
+}
+
+function touchesPlate(layers: DropVenue['layers'], feet: Vec3, radius: number, height: number) {
+  // Standing pilots hover a little over the floor they stand on, so the top reaches further than the sides.
+  const reachOut = radius + drop.touch, above = 0.3
+  for (const layer of layers) {
+    if (feet.y > layer.y + above || feet.y + height < layer.y - 3) continue
+    for (const { center, size } of layer.plates) {
+      if (Math.abs(feet.x - center.x) < size.x / 2 + reachOut && Math.abs(feet.z - center.z) < size.z / 2 + reachOut
+        && feet.y - above < center.y + size.y / 2 && feet.y + height + drop.touch > center.y - size.y / 2) return true
+    }
+  }
+  return false
 }
 
 /** Gate Run: each gate passed in order scores a point, and the course loops. */
 function advanceGates(match: Match) {
-  const { gates } = match.map.finals!.gates!
+  const { gates, floor } = match.map.finals!.gates!
+  checkCourseFloor(match, floor)
   for (const pilot of operators(match)) {
     const rank = rankOf(match, pilot.id)
     if (!rank || isDead(pilot.vitals)) continue
     const next = rank.gate ?? 0
     if (length(minus(plus(pilot.movement.position, vec(0, 0.9)), gates[next])) < gateRun.radius) {
       rank.gate = (next + 1) % gates.length
-      rank.score++
+      reach(match, rank, rank.score + 1)
     }
   }
 }

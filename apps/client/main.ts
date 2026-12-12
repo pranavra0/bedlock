@@ -56,6 +56,7 @@ import { setHoles } from './environment/materials'
 import { barrage, solidGround, strikeTarget } from '../../packages/shared/combat/orbital'
 import { sameHoles, type TerrainHole } from '../../packages/shared/physics/holes'
 import { arenaScenes } from './environment/arenas'
+import { withCourseStage } from './environment/courses'
 import { reviewView } from './environment/lookdev'
 import { makeStage } from './environment/stage'
 import { palette } from './environment/palette'
@@ -110,7 +111,7 @@ async function start() {
   const practiceMap = map.id === 'paradiso' && search.get('traversal') === 'off' ? { ...map, traversal: undefined } : map
   const arenaScene = arenaScenes[map.id]
   if (!graybox && arenaScene.scenery) await loadScenery(arenaScene.scenery)
-  const stage = makeStage(canvas, arenaScene.stage(!graybox), [0, 0, 0], undefined, arenaScene.shadowSpan)
+  const stage = makeStage(canvas, withCourseStage(arenaScene.stage(!graybox), map), [0, 0, 0], undefined, arenaScene.shadowSpan)
   const ragdollWorld = new RagdollWorld(map.createStage, map.failures)
   const { scene, renderer } = stage
   const benchmark = benchmarkBuild ? new BrowserBenchmark(renderer, scene, MatchConnection) : undefined
@@ -764,7 +765,7 @@ async function start() {
     hud.score(state.result?.placement ?? (state.status === 'final' ? state.final?.ranking ?? [] : state.ranking), arena.id)
     hud.match(state, snapshot.operators)
     if (debug.checked && state.bots) botTable(state.bots)
-    deathKiller = arena.life.killer === 'fall' ? 'Fall' : arena.life.killer === 'ring-out' ? 'Ring-out' : arena.life.killer === arena.id ? 'Self damage'
+    deathKiller = arena.life.killer === 'fall' ? 'Fall' : arena.life.killer === 'ring-out' ? 'Ring-out' : arena.life.killer === 'splat' ? 'Splat' : arena.life.killer === arena.id ? 'Self damage'
       : arena.life.killer ? playerLabel(arena.life.killer) ?? 'Opponent' : undefined
     for (const event of snapshot.progression) {
       if (event.type === 'supplyArrival' || event.type === 'supplyBreak') {

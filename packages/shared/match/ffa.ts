@@ -89,10 +89,12 @@ export interface Rank {
 
 export interface FinalRank extends Rank {
   score: number
-  /** Gate Run and Long Drop: the next gate. */
+  /** Gate Run: the next gate. */
   gate?: number
-  /** Long Drop: landed (or fell), so the score is final. */
+  /** Long Drop: reached the bottom, so the score is final. */
   done?: boolean
+  /** Course finals: the tick the score was reached. The first to a score ranks ahead. */
+  reachedAt?: number
 }
 
 export interface MatchResult {

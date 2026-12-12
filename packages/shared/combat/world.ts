@@ -1,3 +1,4 @@
+import { collectCapShoves, resolveCapShoves } from './cap-moments'
 import { chestPoint } from './aim'
 import { addGuidanceTarget } from './guidance'
 import { disposeMotor } from '../movement/motor'
@@ -176,8 +177,10 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
   if (rotate && ready.length > 1) ready.push(...ready.splice(0, world.tick % ready.length))
   const melee = ready.map(({ pilot }) => collectMelee(pilot, starts))
   const rams = collectRams(world, ready.map(({ pilot }) => pilot), starts)
+  const shoves = collectCapShoves(world, ready.map(({ pilot }) => pilot), starts)
   for (const contact of melee) if (contact) resolveMelee(contact)
   resolveRams(world, rams)
+  resolveCapShoves(world, shoves)
   for (const { pilot, input } of ready) resolvePilot(pilot, input.combat)
   for (const { pilot, input } of ready) resolveBarrage(pilot, input.combat)
   advanceDrones(world, ready)

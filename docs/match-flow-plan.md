@@ -46,7 +46,7 @@ lobby → countdown → SCRAMBLE (≈5 min, events) → FINAL REVEAL (T−60 s) 
 
 **How the final is drawn.** Seeded from the match seed, weighted, and never the same as the previous round's final in that room. Later it could become a vote among the last N or show two candidates, but one reveal comes first.
 
-**Where finals happen: staged venues in the same world.** Paradiso already has the Colosseum, the Spire, the caverns and the roads. A final is a content entry that names a venue: spawn points, gates, a ring-out volume and the props it needs. During the final, the rest of the map is fenced off (a ring-out or teleport back). One world stays loaded, the editor can author venues, and nothing needs streaming. Separate arenas stay possible later.
+**Where finals happen.** Arena finals (Rumble, Gallery) use the Colosseum. Course finals (Long Drop, Gate Run) have their own small course maps, built into the same physics world far past the draw distance (`packages/content/maps/courses`), so one world stays loaded and a final only moves the pilots. A dedicated arena (for example a smash-style ring for the Rumble) can follow the same pattern later.
 
 ### Titan removal
 
@@ -67,9 +67,9 @@ Each final names the **patch kinds it reads** and **the rigs it favors**. The fi
 
 | Final | Rules | Reads | Favors | Weak |
 |---|---|---|---|---|
-| **Long Drop** | Leap off the Spire with one dash. Farthest landing wins. Floating gates along the way give a speed kick. | Lift, Thrust | Kite, Comet | Keel, heavy Weight |
+| **Long Drop** | A dropper on its own course map: fall down a shaft of hazard plates to the pool. Touching a plate splats you to the last checkpoint. Deepest wins, first down breaks ties. | Lift, Turn | Anchor, Kite | Keel, heavy Weight |
 | **Colosseum Rumble** | 75 s in the Colosseum: score for launches, spikes and gun knock-outs, and a ring-out over the wall counts double. Guns on: shotgun and launcher pushes credit the last hitter. | Weight, Edge, Drone | Tether, Anchor | Kite |
-| **Gate Run** | A ring course through the caverns and down the main road. Most gates in 75 s, and laps reset the gates. Blades and gun pushes knock rivals off the line. | Thrust, Turn, Stride | Comet, Keel, Kite | Anchor |
+| **Gate Run** | A ring course on its own floating track (sweeper, kicker over a gap, halfpipe, slalom). Most gates in 75 s; falling off rejoins past your last gate. Blades and gun pushes knock rivals off the line. | Thrust, Turn, Stride | Comet, Keel, Kite | Anchor |
 | **Gunbot Gallery** | Targets launched across the Colosseum: shoot them or bat them. Patch-shaped targets score more, and returned (parried) shots count double. Rivals' gunbots are worth points too. | Drone, Edge | Anchor, no rig | Comet, Keel |
 
 Later finals (second cut, after playtest):
@@ -230,7 +230,8 @@ Bots aren't players. The harness catches numbers that are badly off, and the use
 | **F2** | Patch numbers (3a), density and the All patch (3b), pickup HUD and build panel (3d). | The harness shows the 25–35 target. Playtest: "I feel my patches." |
 | **F2g** | Guns: weapon forms (4a), guns in the air fight (4b), recoil movement (4c), weapon weight (4d), loot (4e), spills (4f). Pistol, shotgun and sniper forms first. | Built (rough MVP): forms for all five weapons, hang/launch/pluck effects, weapon mass, Comet/Anchor recoil reads, gun loot. Awaiting playtest. |
 | **F3** | **Long Drop**, **Gate Run** and **Gunbot Gallery**, weighted draw, bot strategies, rig-matrix report. | Built (rough MVP): all four finals drawn on Paradiso, `npm run balance -- --finals …` reports the rig matrix. Awaiting playtest and more harness seeds. |
-| **F4** | Cap moments: Weight and Thrust first; the rest only if those land. Visible builds. | Playtest. |
+| **F3b** | Long Drop redone as a dropper course and Gate Run moved to its own track, both on course maps. | Built (rough MVP), awaiting playtest. |
+| **F4** | Cap moments: Weight and Thrust first; the rest only if those land. Visible builds. | Built (mock): Weight body check + crate bursts, Thrust wake (`capMoments`). Awaiting playtest. |
 | **F5** | Event scheduler: existing beats move onto it as content entries, ready for new events. | A new event is a content entry and a test. |
 | **F6** | Tuning passes from the harness and playtests; second-cut finals. | Ongoing. |
 

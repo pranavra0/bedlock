@@ -2,6 +2,8 @@ import type { Seat } from '../maps/arena'
 import type { Patch } from '../patches/pilot'
 import type { Rig } from '../rigs/pilot'
 import type { Vec3 } from '../../shared/movement/math'
+import type { StageBox, StageSolid } from '../../shared/physics/stage'
+import type { Gadget } from '../traversal/network'
 
 /**
  * Finals (docs/match-flow-plan.md §2). One is drawn per round, revealed at T−60, and decides the match. Each names
@@ -28,22 +30,23 @@ export const rumble = final({
   points: { launch: 1, spike: 1, knockout: 1, ringOut: 2 },
 })
 
-/** Leap off the Spire: farthest landing wins. Gates along the drop line kick a pilot along it. */
+/**
+ * The Dropper: fall down a shaft of hazard plates to the pool at the bottom. Touching a plate splats you back to the
+ * last checkpoint; the walls are safe. Deepest wins, the first one down breaks ties. Runs on its own course map.
+ */
 export const drop = final({
-  name: 'Long Drop', rules: 'Farthest landing from the Spire wins · gates kick you along · falling off scores nothing',
-  patches: ['lift', 'thrust'], favors: ['kite', 'comet'],
-  duration: 35, respawn: Infinity,
-  /** Seconds after the start before landing counts, so the start isn't a landing. */
-  settle: 0.6,
-  /** Speed a gate adds along the drop line. */
-  gateKick: 12, gateRadius: 6,
+  name: 'Long Drop', rules: 'Fall to the bottom first · touching a red plate splats you to the last checkpoint · walls are safe',
+  patches: ['lift', 'turn'], favors: ['anchor', 'kite'],
+  duration: 60, respawn: 0.9,
+  /** How close counts as touching a plate. */
+  touch: 0.12,
 })
 
-/** A ring course: each gate in order scores, and the course loops. */
+/** A ring course on its own track in the sky: each gate in order scores, and the course loops. */
 export const gates = final({
-  name: 'Gate Run', rules: '1 pt per gate, in order · the course loops',
+  name: 'Gate Run', rules: '1 pt per gate, in order · the course loops · falling off puts you back at your last gate',
   patches: ['thrust', 'turn', 'stride'], favors: ['comet', 'keel', 'kite'],
-  duration: 75, respawn: 1.5,
+  duration: 75, respawn: 1.2,
   radius: 7,
 })
 
@@ -74,18 +77,37 @@ export interface FinalVenue {
   seats: readonly Seat[]
 }
 
-/** A course venue: seats at the start and gates in order. Long Drop also names its launch point and landing line. */
-export interface CourseVenue {
+/**
+ * A course map: a self-contained arena for one final, built far from the scramble map in the same world (see
+ * `maps/courses`). Below `floor` a pilot has fallen off.
+ */
+export interface CourseArena {
+  name: string
+  solids: readonly StageSolid[]
+  gadgets: readonly Gadget[]
+  box: { min: Vec3; max: Vec3 }
+  floor: number
+}
+
+/** Gate Run: seats at the start, gates in order, and where a pilot rejoins after passing each gate. */
+export interface GateVenue extends CourseArena {
   seats: readonly Seat[]
   gates: readonly Vec3[]
+  rejoin: readonly Seat[]
+  /** The track's centerline in racing order, round the loop: bots follow it between gates. */
+  line: readonly Vec3[]
 }
 
-export interface DropVenue extends CourseVenue {
-  /** Distance is measured flat from here. */
-  origin: Vec3
-  /** Where bots aim the drop: the far end of good ground along the line. */
-  aim: Vec3
+/** One plate layer of the Dropper: its top, the plates that splat, and the points bots fall toward. */
+export interface DropLayer { y: number; plates: readonly StageBox[]; aims: readonly Vec3[] }
+
+/** The Dropper: seats on the start ledge, layers top down, checkpoints after `after` layers, the finish line. */
+export interface DropVenue extends CourseArena {
+  seats: readonly Seat[]
+  layers: readonly DropLayer[]
+  checkpoints: readonly { after: number; seats: readonly Seat[] }[]
+  finish: number
 }
 
-/** The optional final venues a map authors. The Colosseum (`ArenaMap.rumble`) is always there. */
-export interface FinalVenues { drop?: DropVenue; gates?: CourseVenue }
+/** The optional final venues a map carries. The Colosseum (`ArenaMap.rumble`) is always there. */
+export interface FinalVenues { drop?: DropVenue; gates?: GateVenue }

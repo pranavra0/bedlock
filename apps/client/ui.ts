@@ -1,4 +1,5 @@
 import { finals } from '../../packages/content/match/finals'
+import { courseVenues } from '../../packages/content/maps/courses'
 import { droneTuning } from '../../packages/content/drone/gunbot'
 import { patchBadgeUrl } from './patch-badges'
 import { droneOf } from '../../packages/shared/combat/drone'
@@ -207,8 +208,9 @@ export class Hud {
     text(element('final-reveal'), state.status === 'live' && drawn ? `Final: ${drawn.name} · ${kinds} · favors ${favored}` : '')
     if (!rank) return
     const armor = players.find(player => player.id === this.arena.id)?.armor ?? 0
-    const unit = state.final?.id === 'drop' ? ' m' : ' pts'
-    text(element('pilot-rank'), `${index + 1} / ${ranked.length} · ${'score' in rank ? `${rank.score}${unit}` : rank.patches}`)
+    const progress = !('score' in rank) ? String(rank.patches) : state.final?.id !== 'drop' ? `${rank.score} pts`
+      : (rank as FinalRank).done ? 'down!' : `${rank.score} / ${courseVenues.drop.layers.length} plates`
+    text(element('pilot-rank'), `${index + 1} / ${ranked.length} · ${progress}`)
     if (!final && rank.streak > this.streak && rank.streak >= 2) this.showNotice(streakCallouts[Math.min(rank.streak, 6)] + ' ×' + rank.streak, performance.now())
     this.streak = rank.streak
     element('armor-count').hidden = armor <= 0

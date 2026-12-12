@@ -1,11 +1,12 @@
 import { Group, Mesh, MeshBasicMaterial, SphereGeometry, TorusGeometry, type Scene } from 'three'
-import { gallery, drop, gates as gateRun } from '../../packages/content/match/finals'
+import { gallery, gates as gateRun } from '../../packages/content/match/finals'
 import type { ArenaMap } from '../../packages/content/maps/arena'
 import type { FinalState } from '../../packages/shared/match/ffa'
 
 /**
- * Plain markers for the course finals (rough MVP, docs/match-flow-plan.md §2): a ring for each Gate Run or Long Drop
- * gate, the local pilot's next gate lit, and a ball for each Gunbot Gallery target, gold ones gold.
+ * Plain markers for the finals (rough MVP, docs/match-flow-plan.md §2): a ring for each Gate Run gate, the local
+ * pilot's next gate lit, and a ball for each Gunbot Gallery target, gold ones gold. The courses themselves are stage
+ * solids (`environment/courses.ts`).
  */
 export class FinalView {
   private readonly group = new Group()
@@ -20,7 +21,7 @@ export class FinalView {
   constructor(scene: Scene, map: ArenaMap) {
     scene.add(this.group)
     const venues = map.finals
-    for (const [id, venue, radius] of [['drop', venues?.drop, drop.gateRadius], ['gates', venues?.gates, gateRun.radius]] as const) {
+    for (const [id, venue, radius] of [['gates', venues?.gates, gateRun.radius]] as const) {
       if (!venue) continue
       const geometry = new TorusGeometry(radius, 0.18, 8, 48)
       this.rings.set(id, venue.gates.map((gate, index) => {

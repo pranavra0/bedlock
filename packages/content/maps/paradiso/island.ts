@@ -1497,31 +1497,6 @@ function build(): ParadisoBuild {
     const spawn = at(colosseum.x + x * 12, colosseum.z + z * 12, 0.02)
     return { spawn, yaw: facing(spawn, colosseum.x, colosseum.z) }
   })
-  // Long Drop: the pilots hang abreast off the Spire's top, facing east down the island toward the Cloudport.
-  // Gates along the line kick them on; the island runs out past the runway, so overshooting falls off.
-  const dropOrigin = vec(spire.x, spire.top + 2, spire.z)
-  const dropAim = vec(165, 0, -6)
-  const dropLength = Math.hypot(dropAim.x - dropOrigin.x, dropAim.z - dropOrigin.z)
-  const dropHeading = vec((dropAim.x - dropOrigin.x) / dropLength, 0, (dropAim.z - dropOrigin.z) / dropLength)
-  const alongDrop = (distance: number, y: number, side = 0) =>
-    vec(dropOrigin.x + dropHeading.x * distance - dropHeading.z * side, y, dropOrigin.z + dropHeading.z * distance + dropHeading.x * side)
-  const dropYaw = Math.atan2(-dropHeading.x, -dropHeading.z)
-  const dropVenue = {
-    origin: dropOrigin, aim: dropAim,
-    seats: seats.map((_, index) => ({ spawn: alongDrop(5, dropOrigin.y, (index - 3.5) * 2.4), yaw: dropYaw })),
-    gates: [alongDrop(40, 84), alongDrop(85, 70), alongDrop(130, 54)],
-  }
-  // Gate Run: a loop off the plaza, east down the Cloudport runway and back past the Helix, the Spire's
-  // foot and the sunken city centre. Each gate hangs 4 units over the ground measured under it (heights are the
-  // stage's top surface there; `at` reads the ground under decks).
-  const gateRun = ([[20, 13.7, 10], [60, 10.9, -10], [95, 6.2, -4], [140, 6.2, -4], [140, 6.1, -25], [100, 6.1, -20],
-    [70, 8.1, -20], [40, 16.8, -30], [-8, 12.6, -48], [-45, 15, -40], [-30, 12.7, -10], [10, -0.5, -20]] as const)
-    .map(([x, y, z]) => vec(x, y + 4, z))
-  const runYaw = Math.atan2(8 - gateRun[0].x, 28 - gateRun[0].z)
-  const gateVenue = {
-    gates: gateRun,
-    seats: seats.map((_, index) => ({ spawn: vec(4 + (index % 4) * 2.5, plaza.y + 0.02, 26 + Math.floor(index / 4) * 3), yaw: runYaw })),
-  }
   const spawn = vec(2, plaza.y + 0.018, 31)
   const spawnYaw = facing(spawn, exchange.x, exchange.z)
   const contains = ({ x, z }: Vec3) => Math.abs(x) < paradisoBounds.x && Math.abs(z) < paradisoBounds.z
@@ -1571,7 +1546,6 @@ function build(): ParadisoBuild {
     seats,
     rumble: { center: vec(colosseum.x, colosseum.floor, colosseum.z), radius: colosseum.rimOuter,
       bottom: colosseum.floor - 5, top: colosseum.rim + 32, seats: rumbleSeats },
-    finals: { drop: dropVenue, gates: gateVenue },
     supplies: [
       vec(1, plaza.y, 24), vec(-44, garden.top, 39), at(-104, 70), at(52, 112), at(120, -10), at(-100, -80), at(10, -100),
       ...skyIslands.map(({ x, z, top }) => vec(x, top, z)),

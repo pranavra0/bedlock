@@ -57,14 +57,30 @@ export function prepareRoundTick(match: Match, tick: number) {
   }
 }
 
-/** Bot strategy for the course finals: Long Drop flies straight down the line, Gate Run chases the next gate. */
-function finalCourse(match: Match, id: string): Partial<Pick<BotSense, 'objective' | 'direct' | 'level'>> {
+/**
+ * Bot strategy for the course finals: Long Drop steers for the nearest hole in the next plate down, Gate Run follows
+ * the track to the next gate.
+ */
+function finalCourse(match: Match, id: string): Partial<Pick<BotSense, 'objective' | 'direct' | 'settle'>> {
   if (match.status !== 'final') return {}
   const venues = match.map.finals
-  if (match.finalId === 'drop' && venues?.drop) return { objective: venues.drop.aim, direct: true, level: true }
+  if (match.finalId === 'drop' && venues?.drop) {
+    const at = getOperator(match, id)!.movement.position
+    const layer = venues.drop.layers.find(layer => layer.y < at.y - 0.5)
+    if (!layer) return { objective: at, direct: true, settle: true }
+    const aim = layer.aims.reduce((best, aim) => distance(at, aim) < distance(at, best) ? aim : best)
+    return { objective: aim, direct: true, settle: true }
+  }
   if (match.finalId === 'gates' && venues?.gates) {
     const rank = match.finalRanks?.find(rank => rank.id === id)
-    return { objective: venues.gates.gates[rank?.gate ?? 0], direct: true }
+    const { gates, line } = venues.gates
+    const gate = gates[rank?.gate ?? 0]
+    const at = getOperator(match, id)!.movement.position
+    if (distance(at, gate) < 14) return { objective: gate, direct: true }
+    // Follow the track a little ahead of the nearest point on it, so bots take the bends instead of the void.
+    let nearest = 0
+    for (let index = 1; index < line.length; index++) if (distance(at, line[index]) < distance(at, line[nearest])) nearest = index
+    return { objective: plus(line[(nearest + 6) % line.length], vec(0, 1.2)), direct: true }
   }
   return {}
 }
