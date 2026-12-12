@@ -26,6 +26,7 @@ type Behavior =
   | ({ kind: 'roll' } & RollAbility)
   | ({ kind: 'guided' } & GuidedTuning)
   | ({ kind: 'shout' } & ShoutTuning)
+  | ({ kind: 'chill-wave' } & ChillWaveTuning)
   | { kind: 'railgun'; charge: number; range: number; radius: number; damage: number; impulse: number; recoil: number; recovery: number }
 
 /** A throw that brakes to a stop and leaves an armed contact hazard suspended in place. */
@@ -134,6 +135,18 @@ export interface ShoutTuning {
   duration: number
 }
 
+export interface ChillWaveTuning {
+  range: number
+  halfAngle: number
+  hitHeight: number
+  frontWidth: number
+  travel: number
+  duration: number
+  damage: number
+  chill: { duration: number; steering: number; drag: number }
+  ice: { duration: number; radius: number; steering: number; drag: number; groundReach: number }
+}
+
 type Action = { name: string; symbol: string; description: string; color: number; charges: number }
 type Equipment = Behavior & Action
 
@@ -171,6 +184,10 @@ export const pilotAbilities = {
     contact: { damage: 34, bounceSpeed: 25, restitution: 0.75, momentumKeep: 0.4, lift: 0.48, rehit: 0.65, selfDamage: true } },
   magnet: { name: 'Magnet', symbol: '∩', description: 'The gunbot surrounds you with a magnetic field that pulls in nearby loose patches and loot you can collect', color: 0xbd87ff,
     charges: 2, kind: 'attract', duration: 5, radius: 12, speed: 23, grip: 7 },
+  frostbite: { name: 'Frostbite', symbol: '❄', description: 'Sweep the arena with a freezing wave. Enemies keep their speed but lose steering, and anyone can slide across the ice it leaves behind', color: 0x83dcff,
+    charges: 2, kind: 'chill-wave', range: 26, halfAngle: 0.82, hitHeight: 6, frontWidth: 0.85, travel: 0.38, duration: 0.52,
+    damage: 24, chill: { duration: 2.8, steering: 0.05, drag: 0.04 },
+    ice: { duration: 7, radius: 4.2, steering: 0.16, drag: 0.065, groundReach: 8 } },
 } as const satisfies Record<string, Equipment>
 
 export type Ability = keyof typeof pilotAbilities

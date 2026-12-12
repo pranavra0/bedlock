@@ -39,7 +39,7 @@ it('stocks trails, one of each rig at a stand that suits it, abilities and crate
       && Math.hypot(stand.position.x - item.position.x, stand.position.z - item.position.z) < 0.01)).toBe(true)
   }
   expect(loot.flatMap(item => item.kind === 'ability' ? [item.ability] : []).sort())
-    .toEqual(['boombox', 'dodgeball', 'magnet', 'meteor', 'twister', 'wheel'])
+    .toEqual(['boombox', 'dodgeball', 'frostbite', 'magnet', 'meteor', 'twister', 'wheel'])
   expect(loot).toContainEqual(expect.objectContaining({ kind: 'ability', ability: 'wheel', charges: 2 }))
   const patches = loot.filter(item => item.kind === 'patch')
   expect(patches.length).toBeLessThan(145)

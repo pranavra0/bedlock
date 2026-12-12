@@ -6,7 +6,7 @@ import type { Vec3 } from '../../packages/shared/movement/math'
 import type { Quality } from './environment/palette'
 
 export const abilityInk = {
-  ripple: 0, mirror: 1, pad: 2, orbit: 3, ribbon: 4, mark: 5, flare: 6, pressure: 7, scar: 8, lane: 9, rift: 10,
+  ripple: 0, mirror: 1, pad: 2, orbit: 3, ribbon: 4, mark: 5, flare: 6, pressure: 7, scar: 8, lane: 9, rift: 10, ice: 11,
 } as const
 type Ink = typeof abilityInk[keyof typeof abilityInk]
 
@@ -214,7 +214,18 @@ export function makeAbilityMaterial(tier: Quality) {
           float a = atan(p.y, p.x + .00001);
           float wobble = sin(a * 15. + phase) * .016 + sin(a * 23. - phase) * .011;
           float lip = 1. - smoothstep(.965, 1., r);
-          if (shape == ${abilityInk.mirror}.) {
+          if (shape == ${abilityInk.ice}.) {
+            float edge = r + sin(a * 9. + phase) * .055 + sin(a * 15. - phase) * .029;
+            lip = 1. - smoothstep(.86, .97, edge);
+            float rim = stroke(edge - .88, .024, aa + .027);
+            vec2 plate = p * mat2(.91, .43, -.43, .91);
+            float pane = .5 + .5 * sin(floor((plate.x + plate.y * .64) * 5.) * 2.1 + phase);
+            float crack = stroke(fract((plate.x + abs(fract(plate.y * 2.8) - .5) * .22) * 3.) - .5, .019, aa);
+            float cut = smoothstep(.26, .72, cos(plate.y * 23. + floor(plate.x * 5.) * 5.));
+            float gleam = stroke(plate.y + plate.x * .52 - sin(clock * 2.2 + phase) * 1.1, .032, .13);
+            crest = max(rim * .85, max(crack * cut * .58, gleam * .54));
+            alpha = .51 + pane * .2 + crest * .44;
+          } else if (shape == ${abilityInk.mirror}.) {
             float arc = stroke(r + wobble - .914, .022, aa);
             float cut = smoothstep(-.45, .35, sin(a * 6. + .31));
             float facet = stroke(fract((p.y - p.x * .56) * 2.8 + .5) - .5, .023, aa);

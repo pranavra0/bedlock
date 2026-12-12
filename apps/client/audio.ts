@@ -71,6 +71,7 @@ const gunshots: Record<PilotWeapon, Shot> = {
   launcher: { cue: 'gun-launcher', volume: 0.38 },
 }
 const abilityCasts: Record<Ability, Shot> = {
+  frostbite: { cue: 'swing-heavy', volume: 0.43 },
   railgun: { cue: 'railgun-charge', volume: 0.57 },
   magnet: { cue: 'magnet', volume: 0.38 },
   twister: { cue: 'twister', volume: 0.4 },
@@ -83,6 +84,7 @@ const abilityCasts: Record<Ability, Shot> = {
 }
 /** Ability-specific layers that play alongside any explosion preset. */
 const abilityImpacts: Partial<Record<Ability, Shot>> = {
+  frostbite: { cue: 'crack', volume: 0.56 },
   railgun: { cue: 'railgun-impact', volume: 0.78 },
   wheel: { cue: 'wheel-ram', volume: 0.55 },
   goose: { cue: 'goose-squawk', volume: 0.78 },
@@ -94,6 +96,8 @@ const abilityImpacts: Partial<Record<Ability, Shot>> = {
 /** Filtered-noise one-shots: a band sweep from one center to another. */
 interface Sweep { from: number; to: number; length: number; q: number; volume: number; attack?: number; kind?: BiquadFilterType }
 const sweeps = {
+  frost: { from: 3200, to: 460, length: 0.42, q: 2.4, volume: 0.35, attack: 0.025 },
+  thaw: { from: 920, to: 3900, length: 0.2, q: 7, volume: 0.18 },
   ready: { from: 700, to: 1600, length: 0.12, q: 1.2, volume: 0.14, attack: 0.02 },
 } satisfies Record<string, Sweep>
 
@@ -426,6 +430,14 @@ export class GameAudio {
   private playAbility(event: Extract<CombatEvent, { type: 'ability' }>, listener: Vec3, facing: Vec3) {
     const { ability, cue, point } = event
     if (cue === 'collect') return
+    if (ability === 'frostbite') {
+      if (cue === 'cast') this.sweep(sweeps.frost, point, listener, facing, 100)
+      if (cue === 'recover') {
+        this.play('crack', point, listener, facing, 0.68, 1.38, { range: 85, jitter: 0.09 })
+        this.sweep(sweeps.thaw, point, listener, facing, 55)
+        return
+      }
+    }
     if (cue === 'bounce') {
       this.play('boing', point, listener, facing, 0.42, 1, { range: 76, jitter: 0.08 })
       return

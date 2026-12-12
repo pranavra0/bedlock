@@ -219,7 +219,7 @@ kbd {
   text-align: center;
 }
 #combat-cues > div { padding: .15rem .1rem; color: var(--paper); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
-#pilot-warning { color: var(--pink) !important; }
+#pilot-warning { color: #b8eeff !important; }
 #pilot-warning:empty { display: none; }
 
 #pilot-round {

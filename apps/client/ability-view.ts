@@ -15,6 +15,9 @@ import { distanceToTerrain, hasClearPath, stageSurface } from '../../packages/sh
 import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { AbilityBatch, abilityInk, effectPlane, makeAbilityMaterial, type AbilityInk } from './ability-material'
 import { RailgunEffects, railgunMuzzle, railgunViewOffset } from './railgun-effects'
+import { FrostbiteView } from './frostbite-view'
+import { practiceMotor } from '../../packages/shared/combat/components'
+import { chillOf } from '../../packages/shared/combat/traction'
 import { GunbotForms } from './gunbot-forms'
 import { palette, type Quality } from './environment/palette'
 import { model } from './assets/models'
@@ -46,6 +49,7 @@ export class AbilityView {
   private readonly ends: number[] = []
   private readonly wallMotion = new Map<string, { revision: number; warps?: number; velocity: Vec3; scrapeAt: number }>()
   private readonly railgun: RailgunEffects
+  private readonly frostbite: FrostbiteView
   private readonly forms: GunbotForms
   private readonly direction = new Vector3()
   private readonly point = new Vector3()
@@ -68,6 +72,7 @@ export class AbilityView {
     this.pulses = new AbilityBatch(inkBudget[tier], material)
     this.railgun = new RailgunEffects(scene)
     this.forms = new GunbotForms(scene, tier)
+    this.frostbite = new FrostbiteView(scene, material, tier !== 'low')
     this.footprint.frustumCulled = false
     this.footprint.geometry.setAttribute('position', this.footprintPositions)
     this.clear()
@@ -84,10 +89,17 @@ export class AbilityView {
     this.panels.mesh.material.uniforms.clock.value = this.clock
     this.railgun.update(elapsed)
     this.forms.begin(elapsed)
+    this.frostbite.begin(elapsed)
     this.drawActor(arena, local, arena.world.tick, camera)
     for (const actor of peers) this.drawActor(arena, actor, viewTick)
     for (const id of this.wallMotion.keys()) if (id !== local.id && !peers.some(actor => actor.id === id)) this.wallMotion.delete(id)
     for (const projectile of fieldProjectiles) this.drawProjectile(projectile, viewTick)
+    for (const dummy of arena.world.entities.values(practiceMotor)) {
+      if (dummy.vitals.value > 0 && chillOf(arena.world, dummy.id)?.cue === 'frostbite') {
+        this.frostbite.frozen({ position: dummy.position, velocity: dummy.velocity, height: 1.75 }, ink => this.add(ink))
+      }
+    }
+    this.frostbite.finish()
     this.forms.finish()
     this.finishFrame()
     for (let i = this.ends.length - 1; i >= 0; i--) {
@@ -107,10 +119,15 @@ export class AbilityView {
     this.pulses.show(0)
     this.railgun.clear()
     this.forms.clear()
+    this.frostbite.clear()
     this.finishFrame()
   }
 
   private drawActor(arena: Pilot, actor: PilotViewState, tick: number, camera?: PerspectiveCamera) {
+    for (const surface of actor.slicks ?? []) this.frostbite.surface(surface, tick)
+    if (actor.health > 0 && actor.chill?.cue === 'frostbite' && actor.chill.until > tick) {
+      this.frostbite.frozen(actor, ink => this.add(ink))
+    }
     for (const projectile of actor.abilities ?? []) this.drawProjectile(projectile, tick)
     for (const placed of actor.placeables ?? []) this.drawPlaceable(placed, tick)
     for (const pad of actor.pads) this.drawPad(pad, tick)
@@ -397,6 +414,10 @@ export class AbilityView {
     const tint = pilotAbilities[ability].color
     const direction = to ? unit(minus(to, point)) : up
     switch (ability) {
+      case 'frostbite':
+        this.frostbite.event(arena.world, event, ink => this.pulse(ink))
+        this.light(point, tint, cue === 'cast' ? 1.35 : .78, cue === 'cast' ? 18 : 9)
+        break
       case 'magnet':
         if (cue === 'cast') {
           this.flash(point, 0xbafaff, 1.55)

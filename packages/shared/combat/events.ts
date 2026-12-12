@@ -8,6 +8,6 @@ export function emitCombat(entity: Pilot, event: CombatEvent) {
 }
 
 export function abilityCue(entity: Pilot, ability: Ability, cue: Extract<CombatEvent, { type: 'ability' }>['cue'],
-  point: Vec3, details: { to?: Vec3; radius?: number; duration?: number } = {}) {
+  point: Vec3, details: { to?: Vec3; target?: string; radius?: number; duration?: number } = {}) {
   emitCombat(entity, { type: 'ability', ability, cue, point, source: entity.id, ...details })
 }

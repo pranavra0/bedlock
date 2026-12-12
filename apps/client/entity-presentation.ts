@@ -2,7 +2,7 @@ import type { EntitySnapshot } from '../../packages/shared/combat/entity-snapsho
 import { minus, plus, scale } from '../../packages/shared/movement/math'
 
 export type PresentedEntity = Pick<EntitySnapshot, 'id' | 'transform' | 'motion' | 'lifetime' | 'ownership'
-  | 'flight' | 'radialForce' | 'redirectSurface' | 'sphere'> & {
+  | 'flight' | 'radialForce' | 'redirectSurface' | 'slickSurface' | 'sphere'> & {
   placeable?: Pick<NonNullable<EntitySnapshot['placeable']>, 'cue' | 'thrownAt' | 'armedAt' | 'retractAt'>
 }
 
@@ -13,7 +13,7 @@ export function captureEntityPresentation(rows: readonly EntitySnapshot[]) {
 
   // Detach the rendered fields before the client gives the mutable rows to prediction.
   for (const row of rows) {
-    const { id, transform, motion, lifetime, ownership, flight, radialForce, redirectSurface, sphere, placeable } = row
+    const { id, transform, motion, lifetime, ownership, flight, radialForce, redirectSurface, slickSurface, sphere, placeable } = row
     if (!transform) continue
     const item: PresentedEntity = {
       id, transform: { position: { ...transform.position } },
@@ -28,6 +28,7 @@ export function captureEntityPresentation(rows: readonly EntitySnapshot[]) {
       ...(placeable && { sphere: sphere && { ...sphere }, placeable: {
         cue: placeable.cue, thrownAt: placeable.thrownAt, armedAt: placeable.armedAt, retractAt: placeable.retractAt,
       } }),
+      ...(slickSurface && { slickSurface: { ...slickSurface, normal: { ...slickSurface.normal } } }),
       redirectSurface: redirectSurface && {
         ...redirectSurface, direction: { ...redirectSurface.direction }, normal: { ...redirectSurface.normal },
       },

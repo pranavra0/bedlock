@@ -6,6 +6,7 @@ import { contactGeometry, health, hurtbox, motionController, practiceMotor } fro
 import { addGuidanceTarget } from './guidance'
 import { createVitals, isDead, resetVitals, type Vitals } from './rules'
 import { addBody, sumImpulses, takeForce } from './spatial'
+import { chilled, chillOf, chillTarget } from './traction'
 import type { CombatWorld } from './world'
 
 export function cancelStrike(target: Dummy) {
@@ -57,6 +58,7 @@ export function spawnDummy(world: CombatWorld, definition: TargetDefinition): Du
   world.entities.set(id, motionController, 'practice')
   world.entities.set(id, health, dummy.vitals)
   world.entities.set(id, hurtbox, { target: dummy, parts: () => targetHitboxes })
+  world.entities.set(id, chillTarget, true)
   addGuidanceTarget(world, id, () => dummyStrikeOrigin(dummy))
   world.entities.set(id, contactGeometry, () => targetHitboxes)
   addBody(world, id, dummy, dummy, {
@@ -72,6 +74,7 @@ export function dummyBehavior(dummy: Dummy) { return dummy.practiceBehavior ?? d
 export function dummyStrikeOrigin(dummy: Dummy) { return plus(dummy.position, vec(0, 1.05)) }
 
 export function resetDummy(dummy: Dummy, now: number) {
+  dummy.world.entities.remove(dummy.id, chilled)
   resetVitals(dummy.vitals)
   dummy.position = dummy.previous = dummy.definition.position
   dummy.velocity = vec()
@@ -88,12 +91,25 @@ export function pushDummy(dummy: Dummy, velocity: Vec3) {
 export function stepDummy(dummy: Dummy, now: number, world: RAPIER.World) {
   dummy.previous = dummy.position
   if (isDead(dummy.vitals)) return
+  const chill = chillOf(dummy.world, dummy.id)
   const patrol = dummy.definition.patrol
   const wave = patrol ? Math.sin(2 * Math.PI * (now * TICK / patrol.period + (patrol.phase ?? 0))) : 0
   const goal = patrol ? plus(dummy.definition.position, scale(patrol.offset, wave)) : dummy.definition.position
   if (patrol?.airborne && !dummy.knocked) {
-    dummy.position = goal
-    dummy.velocity = scale(minus(goal, dummy.previous), 1 / TICK)
+    const desired = scale(minus(goal, dummy.previous), 1 / TICK)
+    if (chill) {
+      const pace = 2 * Math.PI * length(patrol.offset) / patrol.period
+      const drive = scale(minus(scale(unit(desired), Math.min(pace, length(desired))), dummy.velocity), chill.steering * TICK)
+      dummy.velocity = plus(dummy.velocity, drive)
+      const travel = length(dummy.velocity) * TICK
+      const heading = unit(dummy.velocity)
+      const hit = travel > 0 && castStageShape(world, dummyStrikeOrigin(dummy), heading, bumper, 0.012, travel, false)
+      dummy.position = plus(dummy.position, scale(heading, hit ? hit.time_of_impact : travel))
+      if (hit) dummy.velocity = vec()
+    } else {
+      dummy.position = goal
+      dummy.velocity = desired
+    }
     return
   }
   const toward = minus(goal, dummy.position)
@@ -103,7 +119,8 @@ export function stepDummy(dummy: Dummy, now: number, world: RAPIER.World) {
     const stride = unit(vec(toward.x, 0, toward.z))
     const limit = (patrol ? Math.max(2.5, 2 * Math.PI * length(patrol.offset) / patrol.period) : 2)
     const pace = Math.min(limit, Math.hypot(toward.x, toward.z) / TICK)
-    dummy.velocity = scale(stride, pace)
+    const desired = scale(stride, pace)
+    dummy.velocity = chill ? plus(dummy.velocity, scale(minus(desired, dummy.velocity), chill.steering * TICK)) : desired
   }
   const horizontal = vec(dummy.velocity.x * TICK, 0, dummy.velocity.z * TICK)
   const travel = length(horizontal)
@@ -117,7 +134,7 @@ export function stepDummy(dummy: Dummy, now: number, world: RAPIER.World) {
     dummy.position = plus(dummy.position, vec(0, 0.16 - floor.timeOfImpact))
     dummy.velocity.y = 0
     if (dummy.knocked) {
-      dummy.velocity = scale(dummy.velocity, 0.88)
+      dummy.velocity = scale(dummy.velocity, 1 - 0.12 * (chill?.drag ?? 1))
       if (length(dummy.velocity) < 0.35) dummy.knocked = false
     }
   } else {

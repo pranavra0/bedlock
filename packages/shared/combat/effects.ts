@@ -2,6 +2,7 @@ import type { ExplosionDefinition } from '../../content/weapons/projectiles'
 import { component, type Component } from '../ecs/world'
 import type { Vec3 } from '../movement/math'
 import type { LandingPreview } from './abilities'
+import { chilled } from './traction'
 import type { Pilot } from './combatant'
 
 export const pendingLanding = component<LandingPreview>('landing preview')
@@ -11,13 +12,16 @@ export const landingImpact = component<(LandingPreview & { damage: number })
 export const landingOf = ({ world, id }: Pilot) => world.entities.get(id, pendingLanding)
 
 export function attachedEffects({ world: { entities }, id }: Pilot) {
+  const chill = entities.get(id, chilled)
   return {
+    ...(chill && { chill }),
     landing: entities.get(id, pendingLanding),
   }
 }
 
 export function restoreEffects({ world: { entities }, id }: Pilot, state: ReturnType<typeof attachedEffects>) {
   entries(state.landing, pendingLanding)
+  entries(state.chill, chilled)
   entities.remove(id, landingImpact)
 
   function entries<T>(value: T | undefined, type: Component<T>) {
@@ -27,7 +31,7 @@ export function restoreEffects({ world: { entities }, id }: Pilot, state: Return
 }
 
 export function clearEffects({ world: { entities }, id }: Pilot) {
-  for (const effect of [pendingLanding, landingImpact]) entities.remove(id, effect)
+  for (const effect of [pendingLanding, landingImpact, chilled]) entities.remove(id, effect)
 }
 
 export function setLanding({ world: { entities }, id }: Pilot, point: Vec3 | undefined, direction: Vec3, radius?: number) {

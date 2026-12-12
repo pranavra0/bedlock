@@ -106,7 +106,7 @@ export function idleInput(aim: Pick<AimInput, 'yaw' | 'pitch' | 'shoulder'>, rev
     yaw: aim.yaw, pitch: aim.pitch, shoulder: aim.shoulder, revision }
 }
 
-export type OperatorState = Omit<PilotViewState, 'rockets' | 'abilities' | 'pads' | 'fields'> & {
+export type OperatorState = Omit<PilotViewState, 'rockets' | 'abilities' | 'pads' | 'fields' | 'slicks'> & {
   seat: number
   /** Patches carried. Their total ranks the FFA. */
   patches: PatchCounts

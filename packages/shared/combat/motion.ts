@@ -27,6 +27,7 @@ import { loadout, practiceMotor, swordControl, weaponControl } from './component
 import { airMeleeCues, canGetUp, dashOutOfReactions, hangMotion, knockedDown, settleAirReactions } from './air-melee'
 import { airChargeSpeed, airTurnScale, chargeMotion, holdHoverSpeed, spendStored } from './air-duel'
 import { impulseBody, redirectContact, redirectedVelocity, takeForce, useRedirect } from './spatial'
+import { chillOf, surfaceGrip } from './traction'
 import { pilotingDrone, rollingWith } from './drone'
 import { catchRail, settleTraversal, stepRail, touchGadgets, type TraversalCue } from '../movement/traversal'
 
@@ -79,7 +80,10 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const before = m.position
   const impulse = takeForce(world, id, launchTuning.maximumImpulse)
   const policy = sword ? actionPolicy(entity) : undefined
-  const steering = launchSteering(entity)
+  const chill = chillOf(world, id)
+  const surface = grounded ? surfaceGrip(world, m.position, m.surfaceNormal) : undefined
+  const steering = launchSteering(entity) * Math.min(chill?.steering ?? 1, surface?.steering ?? 1)
+  const groundDrag = Math.min(chill?.drag ?? 1, surface?.drag ?? 1)
   // A knocked-down pilot lies still. Its dash (the get-up) was read from the real input above.
   const downed = sword && knockedDown(entity)
   const step = downed ? { ...movement, wish: vec(), jump: false, jumpHeld: false, crouch: false, boost: false } : movement
@@ -109,7 +113,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   if (rail !== 'riding') stepMovement(m, rail === 'hopped' ? { ...step, jump: false } : step, lunge,
     steering * (policy?.thrust ?? 1), steering, impulse,
     { lateral: policy?.lateral, boostBlocked: policy?.jetsCut,
-      gravityScale, turnScale: sword ? airTurnScale(entity) : undefined,
+      groundDrag, airDrag: chill?.drag, gravityScale, turnScale: sword ? airTurnScale(entity) : undefined,
       glide: chargeGravity === 1 && m.traversal.carry <= 0 ? rig?.glide : undefined,
       hoverBrake: sword && hoverHold ? (entry, loss) => holdHoverSpeed(entity, hoverHold, entry, loss) : undefined,
       rope: requests?.burst ? undefined : rope, skate: rig?.skate, roll: wheel?.roll, ...requests })
@@ -131,7 +135,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
       delivery: 'environment', unarmored: true, lethal: true })
     return false
   }
-  movementEvents(entity, before, grounded, mode, wallKick)
+  movementEvents(entity, before, grounded, mode, wallKick, groundDrag < 1)
   const redirected = tryBouncePad(entity, before)
   if (!redirected && m.plunged && world.entities.get(id, loadout)) {
     world.entities.set(id, landingImpact, { point: m.position, direction: plungeFacing, damage: meteorDamage(m.plungeDrop) })
@@ -239,7 +243,7 @@ export function resolvePilot(entity: Pilot, combat: CombatInput) {
   }
 }
 
-function movementEvents(entity: Pilot, before: Vec3, grounded: boolean, mode: MovementMotor['mode'], previousWallKick: number) {
+function movementEvents(entity: Pilot, before: Vec3, grounded: boolean, mode: MovementMotor['mode'], previousWallKick: number, slick: boolean) {
   const m = entity.movement
   const { position, grounded: onGround, mode: current } = m
   if (current === 'Boost' && current !== mode) emitCombat(entity, { type: 'boost', point: position })
@@ -252,7 +256,7 @@ function movementEvents(entity: Pilot, before: Vec3, grounded: boolean, mode: Mo
     emitCombat(entity, { type: 'maneuver', kind: 'slide', point: position, normal: m.surfaceNormal,
       direction: unit(m.velocity), speed: length(m.velocity) })
   }
-  if (onGround && (current === 'Run' || current === 'Crouch')) {
+  if (onGround && !slick && (current === 'Run' || current === 'Crouch')) {
     entity.look.stride += length(flat(minus(position, before)))
     if (entity.look.stride >= 2.15) {
       entity.look.stride -= 2.15

@@ -16,3 +16,8 @@ export const unit = (v: Vec3) => {
   return size > 1e-6 ? scale(v, 1 / size) : vec()
 }
 export const reject = (v: Vec3, normal: Vec3) => minus(v, scale(normal, dot(v, normal)))
+export const cross = (a: Vec3, b: Vec3) => vec(
+  a.y * b.z - a.z * b.y,
+  a.z * b.x - a.x * b.z,
+  a.x * b.y - a.y * b.x,
+)

@@ -1,7 +1,19 @@
 import type { Ability } from '../../packages/content/abilities/pilot'
 
 /** Ability paths on a 512 × 512 box. Credits in ASSETS.md. */
+const snowflake = Array.from({ length: 6 }, (_, index) => {
+  const angle = index * Math.PI / 3
+  const c = Math.cos(angle), s = Math.sin(angle)
+  const points = [[234, 48], [278, 48], [278, 88], [322, 62], [344, 100], [278, 140],
+    [278, 250], [234, 250], [234, 140], [168, 100], [190, 62], [234, 88]]
+  return 'M' + points.map(([x, y]) => [
+      Math.round(256 + (x - 256) * c - (y - 256) * s),
+      Math.round(256 + (x - 256) * s + (y - 256) * c),
+    ].join(' ')).join('L') + 'z'
+}).join('') + 'M256 220l31 18v36l-31 18-31-18v-36z'
+
 export const abilityGlyphs: Record<Ability, string> = {
+  frostbite: snowflake,
   railgun: 'M54 154h101l40 36h237l26 24H175l-42 24H54zm0 120h79l42 24h283l-26 24H195l-40 36H54zm218-33h123l38 15-38 15H272z',
   magnet: 'M88 266a168 168 0 0 1 336 0v134h-96V266a72 72 0 0 0-144 0v134H88zm0 154h96v40H88zm240 0h96v40h-96zM271 259l-62 85h42l-10 68 62-91h-42z',
   'spike-ball': 'M256 24l36 110 102-52-18 113 112 61-112 61 18 113-102-52-36 110-36-110-102 52 18-113-112-61 112-61-18-113 102 52z',

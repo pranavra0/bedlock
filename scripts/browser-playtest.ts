@@ -28,12 +28,14 @@ import { FFA_ROOM } from '../packages/shared/match/ffa'
 import { encodeInput, type MatchSnapshot } from '../packages/shared/match/protocol'
 import { minus, plus, unit, vec } from '../packages/shared/movement/math'
 
+// Both runs assert Sumo mechanics and its results screen.
+const finalWeights = { sumo: 1, drop: 0, gates: 0, gallery: 0 }
 let testRound!: Match
 class TestRoom extends PilotRoom {
   private placed = false
 
   protected override createMatch() {
-    testRound = createMatch({ ...ffaRules, countdown: 1, duration: 120, fieldEvents: tuneEvents({ supplyDrop: { every: 7 } }),
+    testRound = createMatch({ ...ffaRules, countdown: 1, duration: 120, finalWeights, fieldEvents: tuneEvents({ supplyDrop: { every: 7 } }),
       supplyDescent: 1.2, supplyHealth: 25, supplyPatchesMin: 4, supplyPatchesMax: 4 }, undefined, 1, 47, 'sluice')
     return testRound
   }
@@ -183,7 +185,7 @@ try {
         await route.fulfill({ contentType: 'text/javascript', body: [
           `export * from ${source}`,
           `import { ffaRules as rules } from ${source}`,
-          'export const ffaRules = { ...rules, duration: 35, finalReveal: 5, finalDuration: 8 }',
+          `export const ffaRules = { ...rules, duration: 35, finalReveal: 5, finalDuration: 8, finalWeights: ${JSON.stringify(finalWeights)} }`,
         ].join('\n') })
       })
   }
@@ -262,6 +264,19 @@ try {
   await page.keyboard.press('5')
   await capture(page, 'practice-taunt')
 
+  await unlocked(page)
+  await page.locator('#open-developer').click()
+  await page.locator('#practice-ability').selectOption('frostbite')
+  await page.locator('#reset-range').click()
+  await page.locator('#menu-back').click()
+  await page.locator('#play').click()
+  await locked(page)
+  await waitText(page, '#drone-ability', pilotAbilities.frostbite.name)
+  await page.keyboard.press('e')
+  await waitText(page, '#drone-action', 'Recall')
+  await capture(page, 'frostbite-wave')
+  await waitText(page, '#drone-action', 'Deploy', 8000)
+  await capture(page, 'frostbite-frozen-range')
   await unlocked(page)
   await page.locator('#open-developer').click()
   await page.locator('#practice-weapon').selectOption('shotgun')

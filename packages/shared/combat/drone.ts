@@ -27,6 +27,7 @@ import type { CombatTurn, CombatWorld } from './world'
 import { operatorMotor } from './components'
 import { placeableThrow, throwPlaceable } from './placeables'
 import { impulseBody } from './spatial'
+import { castChillWave } from './chill-wave'
 
 /**
  * `docked` rides the shoulder and fires the selected weapon. `deployed` performs the ability, `recalling` flies
@@ -254,6 +255,7 @@ export function commandDrone(entity: Pilot, pressed: boolean | undefined) {
       abilityCue(entity, ability, 'cast', chestPoint(entity.movement), { radius: definition.radius })
       break
     case 'shout': shout(entity, ability, definition, loudness, aim); break
+    case 'chill-wave': castChillWave(entity, ability, chestPoint(entity.movement), definition); break
     case 'railgun':
       state.pose.position = from
       abilityCue(entity, ability, 'cast', from, { to: plus(from, scale(aim, definition.range)), duration: definition.charge, radius: definition.radius })
@@ -384,6 +386,7 @@ function perform(entity: Pilot, state: DroneState, forwardHeld: boolean) {
       break
     }
     case 'shout':
+    case 'chill-wave':
       state.pose.position = dockedMuzzle(entity)
       state.motion.velocity = vec()
       break

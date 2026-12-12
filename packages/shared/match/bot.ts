@@ -454,6 +454,8 @@ function chooseDeploy(bot: BotBrain, arena: Pilot, tick: number, enemy?: Pilot, 
   if (kind === 'vortex' && distance > 5 && distance < 15) return deployed(target)
   if (kind === 'projectile' && distance > 6 && distance < 25) return deployed(target)
   if (kind === 'guided' && distance > 14 && distance < 50) return deployed(target)
+  if (kind === 'chill-wave' && distance < definition.range * 0.8 && level < definition.hitHeight * 0.8
+    && hasClearPath(arena.world.terrain, center, target)) return deployed(target)
   if (kind === 'shout' && distance < 8) return deployed(target)
   if (kind === 'roll' && m.grounded && level < 3 && distance > 8 && distance < 30) return deployed(target)
   if (kind === 'plunge' && !m.grounded && center.y > target.y + 4 && length(flat(minus(target, center))) < 10) return deployed(target)

@@ -25,6 +25,8 @@ import { advanceDrones, installDrone, removeDrone } from './drone'
 import { collectRams, resolveRams } from './wheel'
 import { accumulateFields, addBody, advanceFreeBodies, expireSpatial, resolveSpatialImpulses } from './spatial'
 import { advanceHover, advanceStrikes, openPendingHoles, resolveBarrage } from './orbital'
+import { advanceChillWaves, captureChillTargets, expireChill } from './chill-wave'
+import { chillTarget } from './traction'
 import type { TerrainHole } from '../physics/holes'
 
 export interface CombatPolicy {
@@ -136,6 +138,7 @@ export function spawnPilot(world: CombatWorld, spawn: Vec3, options?: PilotOptio
     prepareImpulse: impulse => prepareCharacterImpulse(pilot, impulse),
     impulse: contributions => receiveImpulses(pilot, contributions),
   })
+  world.entities.set(id, chillTarget, true)
   installDrone(world, pilot)
   return pilot
 
@@ -165,6 +168,8 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
 
   // Sample continuous effects against the same pre-motion state.
   accumulateFields(world)
+  expireChill(world)
+  const chillStarts = captureChillTargets(world)
   stepPracticeTargets(world)
   const ordered = [...turns].sort((a, b) => (a.initiative ?? 0) - (b.initiative ?? 0)
     || compareEntities(a.pilot.id, b.pilot.id))
@@ -193,6 +198,7 @@ export function stepCombat(world: CombatWorld, turns: readonly CombatTurn[], act
   advanceHover(world)
   advanceFlights(world)
   advancePlaceables(world, starts)
+  advanceChillWaves(world, chillStarts)
   // Late deliveries still share the same character response budget for this tick.
   resolveSpatialImpulses(world)
   expireSpatial(world)

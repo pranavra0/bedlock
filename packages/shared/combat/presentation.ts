@@ -16,6 +16,7 @@ import type { Rig } from '../../content/rigs/pilot'
 import { ownedSpatial, radialForce, redirectSurface } from './spatial'
 import { projectileGroups, type AbilityProjectile, type ProjectileFlight } from './projectiles'
 import { placeable } from './placeables'
+import { chillOf, slickSurface, surfaceGrip, type SlickSurface } from './traction'
 import { sphere } from './components'
 
 export interface PilotViewState {
@@ -25,6 +26,8 @@ export interface PilotViewState {
   height: number
   grounded: boolean
   sliding?: boolean
+  chill?: { until: number; cue: Ability }
+  slicks?: readonly SlickView[]
   /** A wall a jump could push off while airborne: its flat normal and the gap from the capsule to its face. */
   wall?: { normal: Vec3; gap: number; running?: boolean }
   /** Normal of the wall just pushed off, for a moment after a wall jump, so clients can play the push-off. */
@@ -61,6 +64,8 @@ export interface PilotViewState {
   rig?: Rig
   tether?: Vec3
 }
+
+export type SlickView = Pick<SlickSurface, 'cue' | 'normal' | 'radius' | 'from'> & { point: Vec3; until: number }
 
 export interface PlaceableView {
   id: string
@@ -105,8 +110,11 @@ function mantleView({ movement: { mantle } }: Pilot): Pick<PilotViewState, 'mant
   return { mantle: { progress: mantle.elapsed / mantle.duration, direction: length(climb) > 1e-3 ? unit(climb) : vec(0, 0, -1) } }
 }
 
-export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'abilities' | 'placeables' | 'pads' | 'fields'> {
+export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'abilities' | 'placeables' | 'pads' | 'fields' | 'slicks'> {
   const { tick } = arena.world
+  const chill = chillOf(arena.world, arena.id)
+  const m = arena.movement
+  const skidding = m.grounded && length(flat(m.velocity)) > 3 && (chill || surfaceGrip(arena.world, m.position, m.surfaceNormal))
   const swing = arena.swordControl.swordSwing
   const { fuelCharge, airCharge } = arena.swordControl
   const meleeWindup = isDead(arena.vitals) ? undefined
@@ -119,7 +127,8 @@ export function pilotPoseView(arena: Pilot): Omit<PilotViewState, 'rockets' | 'a
     id: arena.id, position: arena.movement.position, velocity: arena.movement.velocity,
     height: arena.movement.height, grounded: arena.movement.grounded,
     // A rail rider takes the slide pose.
-    ...((arena.movement.sliding || arena.movement.traversal.ride) && { sliding: true }),
+    ...((arena.movement.sliding || arena.movement.traversal.ride || skidding) && { sliding: true }),
+    ...(chill && { chill: { until: chill.until, cue: chill.cue } }),
     ...wallView(arena),
     ...mantleView(arena),
     aim: arena.look.aim, meleeWindup, ...(lunge && { lunge }),
@@ -152,8 +161,10 @@ export function pilotView(arena: Pilot): PilotViewState {
   const pad = ownedSpatial(arena.world, arena.id, redirectSurface)
   const field = ownedSpatial(arena.world, arena.id, radialForce)
   const placed = ownedSpatial(arena.world, arena.id, placeable)
+  const slicks = ownedSpatial(arena.world, arena.id, slickSurface)
   return {
     ...pilotPoseView(arena), rockets: launcher, abilities: ability,
+    slicks: slicks.map(([, surface, , pose, life]) => slickView(surface, pose.position, life.until)),
     placeables: placed.flatMap(([id, state, , pose, life]) =>
       placeableView(id, state, pose.position, arena.world.entities.get(id, sphere)?.radius, life.until) ?? []),
     pads: pad.map(([, surface, , pose, life]) => ({ source: arena.id, point: pose.position, until: life.until,
@@ -164,7 +175,7 @@ export function pilotView(arena: Pilot): PilotViewState {
 
 /** Project the shared entity stream into the actor-based renderer. */
 type SpatialRow = Pick<EntitySnapshot, 'id' | 'transform' | 'motion' | 'lifetime' | 'ownership'
-  | 'flight' | 'radialForce' | 'redirectSurface' | 'sphere'> & {
+  | 'flight' | 'radialForce' | 'redirectSurface' | 'slickSurface' | 'sphere'> & {
   placeable?: Pick<NonNullable<EntitySnapshot['placeable']>, 'cue' | 'thrownAt' | 'armedAt' | 'retractAt'>
 }
 
@@ -175,12 +186,17 @@ function placeableView(id: string, state: NonNullable<SpatialRow['placeable']>, 
   return { id, cue, point, radius, thrownAt, armedAt, retractAt, until }
 }
 
+function slickView({ cue, normal, radius, from }: SlickSurface, point: Vec3, until: number): SlickView {
+  return { cue, normal, radius, from, point, until }
+}
+
 export function spatialView(id: string | undefined, rows: readonly SpatialRow[]) {
   const rockets: ProjectileFlight[] = []
   const abilities: AbilityProjectile[] = []
   const fields: GravityField[] = []
   const pads: BouncePad[] = []
   const placeables: PlaceableView[] = []
+  const slicks: SlickView[] = []
   for (const row of rows) {
     if (row.ownership?.origin !== id || !row.transform) continue
     const point = row.transform.position
@@ -195,6 +211,7 @@ export function spatialView(id: string | undefined, rows: readonly SpatialRow[])
     }
     const until = row.lifetime?.until
     if (until === undefined) continue
+    if (row.slickSurface) slicks.push(slickView(row.slickSurface, point, until))
     if (row.radialForce) fields.push({ point, until, cue: row.radialForce.cue ?? 'twister', radius: row.radialForce.radius })
     if (row.redirectSurface && id !== undefined) pads.push({ point, source: id, until, ...row.redirectSurface })
     if (row.placeable) {
@@ -202,5 +219,5 @@ export function spatialView(id: string | undefined, rows: readonly SpatialRow[])
       if (placed) placeables.push(placed)
     }
   }
-  return { rockets, abilities, fields, pads, placeables }
+  return { rockets, abilities, fields, pads, placeables, slicks }
 }

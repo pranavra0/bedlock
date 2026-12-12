@@ -66,6 +66,7 @@ function predicts(event: CombatEvent) {
 
 function involvesLocalContact(event: CombatEvent, id: string) {
   return event.type === 'parry' && event.attacker === id
+    || event.type === 'ability' && event.target === id
     || event.type === 'hit' && event.target === id && (event.melee || event.delivery === 'ability')
 }
 

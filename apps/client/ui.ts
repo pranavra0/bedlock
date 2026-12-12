@@ -7,6 +7,7 @@ import { droneOf } from '../../packages/shared/combat/drone'
 import { ffaRules } from '../../packages/content/match/ffa'
 import { isDead, seconds, ticks } from '../../packages/shared/combat/rules'
 import { currentWeapon, hasSlideAmmo, reloadRemaining, canShoot, muzzleObstruction, showingHeavyWindup, weaponSpread } from '../../packages/shared/combat/weapons'
+import { chillOf } from '../../packages/shared/combat/traction'
 import { formedWeapon } from '../../packages/shared/combat/patches'
 import { guarding, recovering, staggered } from '../../packages/shared/combat/reaction'
 import { canGetUp, exposed, hanging, knockedDown } from '../../packages/shared/combat/air-melee'
@@ -328,7 +329,8 @@ export class Hud {
     bounce(this.ammo, slot ? slideFire ? '∞' : String(slot.ammo).padStart(2, '0') : '', 1.14)
     this.ammo.classList.toggle('low', Boolean(slot && !slideFire && slot.ammo <= Math.ceil(weapon.magazine / 4)))
     const parry = a.defense.guard.readyAt - a.world.tick
-    text(this.warning, '')
+    const chill = chillOf(a.world, a.id)
+    text(this.warning, chill && health > 0 ? `❄ Frozen · ${seconds(chill.until - a.world.tick).toFixed(1)}s` : '')
     text(this.state, guarding(a) ? 'Parrying' : staggered(a) ? 'Staggered · jets out'
       : knockedDown(a) ? canGetUp(a) ? 'Down · dash to get up' : 'Down' : exposed(a) ? 'Open'
       : hanging(a) ? 'Hanging' : a.world.tick < a.defense.guard.attackAt ? 'Parry recovery'
