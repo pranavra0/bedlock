@@ -326,6 +326,7 @@ kbd {
 .grapple-marker kbd { position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
   padding: 1px 5px; border: 1px solid #a56be2; border-radius: 4px; background: #311b50; color: inherit; }
 .reticle > i, .reticle > b { position: absolute; background: #f7fafa; box-shadow: 0 0 2px #191d1e; }
+.reticle.railgun > i, .reticle.railgun > b { box-shadow: 0 0 0 1px #18142d, 0 0 3px 1px #18142d; }
 .reticle.blocked > i { background: #ff9a6a; }
 .reticle.blocked::after { content: ''; position: absolute; left: -7px; top: 9px; width: 14px; height: 2px;
   background: #ff9a6a; box-shadow: 0 0 2px #191d1e; transform: rotate(-35deg); }

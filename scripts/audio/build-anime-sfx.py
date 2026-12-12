@@ -31,9 +31,10 @@ SOURCES = {
         rock-break1 landing1 mantle1 clasped bomb1 bomb2 bomb3 bomb4 handgun-ready1 handgun-firing1 shotgun-firing1
         shotgun-pumpaction2 sniperrifle--firing1 sniperrifle-boltaction1 machinegun-firing1 machinegun-magazine-remove1
         machinegun-magazine-set1 machinegun-slide1 bullets-bounce1 largerifle-firing1 cannon1 cannon2 missile1
-        shot-struck1 power-up1 wepon-swing1''',
+        shot-struck1 power-up1 wepon-swing1 magic-electron1 magic-electron3 magic-gravity2''',
     'anime': '''eye-shine2 kira2 shakin1 shakin3 dizzy1 costume-drama2 costume-drama3 duck-laugh1 boyon1 boyoyon1
-        hyun1 air-horn1 machdash1 gogogogo1 ban1 conch1 text-impact1 hero1''',
+        hyun1 air-horn1 machdash1 gogogogo1 ban1 conch1 text-impact1 hero1
+        hyoushigi2 drum-japanese1 koto-glissando1''',
     'animal': 'chicken-cry3',
     'various': 'metal-bat1 glass-break2 stone-break1',
     'environment': 'wind4',
@@ -119,6 +120,20 @@ CUES = {
     # A rocket meeting an airborne pilot head on: a home run.
     'airshot': ([L('metal-bat1', 0, 1.1), L('super-arts-hit1', 0, 0.6, gain=-6, fx=SUB + ',' + DECAY(0.08, 0.5))], PUNCH, 1.1),
     # Abilities.
+    # A winding field, stage clappers at lock, then a taiko-backed iaijutsu crack.
+    'railgun-charge': ([L('magic-charge1', 0.02, 0.8, rate=0.72, gain=1),
+                        L('magic-electron1', 0, 0.84, at=0.31, gain=-8, fx='highpass=f=450'),
+                        L('power-up1', 0, 0.73, at=0.43, gain=-4, rate=0.94),
+                        L('hyoushigi2', 0, 0.39, at=0.84, gain=-4)], CLEAN, 1.25),
+    'railgun-fire': ([L('iainuki1', 0, 0.85, gain=1, fx=BITE),
+                      L('largerifle-firing1', 0, 1.12, gain=-2, fx=CHEST),
+                      L('drum-japanese1', 0, 1.18, gain=-3, fx='lowpass=f=720'),
+                      L('magic-electron3', 0, 0.89, at=0.04, gain=-8)], HARD, 1.22),
+    'railgun-impact': ([L('super-arts-hit1', 0, 0.78, gain=1, fx=CHEST + ',' + DECAY(0.10, 0.6)),
+                        L('sword-clash3', 0, 0.6, gain=-3, rate=1.18, fx=BITE),
+                        L('drum-japanese1', 0, 0.58, gain=-2, rate=0.82, fx=SUB)], HARD, 0.74),
+    'magnet': ([L('magic-gravity2', 0, 0.76, gain=-3),
+                L('koto-glissando1', 0, 0.95, at=0.04, gain=-4)], CLEAN, 0.98),
     'twister': ([L('magic-wind1', 0, 0.85), L('wind4', 1.0, 1.6, gain=-3)], CLEAN, 1.6),
     'wheel': ([L('machdash1', 0, 1.2)], CLEAN, 1.2),
     'wheel-ram': ([L('blow4', 0, 0.5), L('super-arts-hit1', 0, 0.8, gain=-4, fx=DECAY(0.1, 0.7))], HARD, 0.8),

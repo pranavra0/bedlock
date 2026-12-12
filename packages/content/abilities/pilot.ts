@@ -26,6 +26,7 @@ type Behavior =
   | ({ kind: 'roll' } & RollAbility)
   | ({ kind: 'guided' } & GuidedTuning)
   | ({ kind: 'shout' } & ShoutTuning)
+  | { kind: 'railgun'; charge: number; range: number; radius: number; damage: number; impulse: number; recoil: number; recovery: number }
 
 /** A throw that brakes to a stop and leaves an armed contact hazard suspended in place. */
 export interface PlaceableTuning {
@@ -162,6 +163,8 @@ export const pilotAbilities = {
   boombox: { name: 'Boombox', symbol: '♫', description: 'Three blasts from the gunbot speaker, each louder than the last. Blows everyone in front away and shakes patches loose', color: 0xff6fd0,
     charges: 3,
     kind: 'shout', range: 10, halfAngle: 0.8, damage: 8, impulse: 24, edge: 0.45, lift: 0.35, crescendo: 0.3, scatter: 16, duration: 0.55 },
+  railgun: { name: 'Railgun', symbol: '⌁', description: 'The gunbot locks its aim and charges a twin-rail cannon. Fires a wide piercing shot with tremendous knockback', color: 0x75e9ff,
+    charges: 1, kind: 'railgun', charge: 1.25, range: 95, radius: 2.15, damage: 62, impulse: 43, recoil: 10, recovery: 0.55 },
   'spike-ball': { name: 'Spike Ball', symbol: '✸', description: 'Throw toward the crosshair. The ball swells to fill the space around it and bounces enemies away', color: 0xffad66,
     charges: 2,
     kind: 'placeable', radius: 0.25, speed: 42, deployTime: 0.55, expansion: { radius: 5.5, time: 0.65 }, armedTime: 8, retractTime: 0.3,

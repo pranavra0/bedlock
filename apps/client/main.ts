@@ -558,7 +558,7 @@ async function start() {
     }
     if (event.type === 'ability') {
       if (own && event.ability === 'goose' && event.cue === 'impact' && sameLife(owner, revision)) camera.gooseImpact(event.point)
-      abilityView.event(arena, event)
+      abilityView.event(arena, event, own && input.locked && !spectating && !review ? camera.view : undefined)
     }
     if (own && sourceIsSelf && 'source' in event) event = { ...event, source: 'player' }
     if (own && (event.type === 'death' || event.type === 'respawn')) updateCastContext()
@@ -598,6 +598,16 @@ async function start() {
       }
     }
     const feel = input.locked && !spectating
+    if (own && feel && event.type === 'ability' && event.ability === 'railgun' && sameLife(owner, revision)) {
+      if (event.cue === 'fire') {
+        camera.shake(.48, .2)
+        camera.blast(.52)
+      } else if (event.cue === 'impact') {
+        camera.shake(1.08, .34)
+        camera.blast(.92)
+        if (!input.aiming) camera.confirmImpact(1.1, .094, event.to && unit(minus(event.to, event.point)))
+      }
+    }
     if (own && feel && event.type === 'shot' && phase !== 'confirmed') camera.weaponKick(event.weapon)
     if (own && feel && phase !== 'confirmed' && event.type === 'melee' && event.charge) camera.blast(event.charge * 0.38)
     // A rocket that meets an airborne pilot directly gets its own bright pop and chime for the shooter.
@@ -1311,7 +1321,7 @@ async function start() {
     opponents.update(remote, viewTick, camera.view.quaternion, viewElapsed, groundAt)
     wakes.update([local, ...remote], arena.id, camera.view.position)
     stage.water?.update(local, remote, now * .001)
-    abilityView.update(arena, local, remote, elapsed, viewTick, connection?.fieldProjectiles())
+    abilityView.update(arena, local, remote, elapsed, viewTick, input.locked && !spectating && !review && !shot?.eye ? camera.view : undefined, connection?.fieldProjectiles())
     effects.update(elapsed, camera.view.quaternion, blend)
     explosions.update(elapsed, camera.view)
     toys.update(elapsed, camera.view.quaternion,

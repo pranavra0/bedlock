@@ -1,7 +1,7 @@
 import {
   type AnimationAction, AnimationMixer, BoxGeometry, BufferAttribute, type BufferGeometry, Color, CylinderGeometry, DoubleSide, Group, LatheGeometry,
-  MathUtils, Matrix4, Mesh, MeshBasicMaterial, Quaternion, ShaderMaterial, SphereGeometry, TorusGeometry, UniformsLib,
-  UniformsUtils, Vector2, Vector3, type Scene,
+  AdditiveBlending, MathUtils, Matrix4, Mesh, MeshBasicMaterial, OctahedronGeometry, PlaneGeometry, Quaternion, ShaderMaterial, SphereGeometry, TorusGeometry, ExtrudeGeometry, Shape, UniformsLib,
+  UniformsUtils, Vector2, Vector3, type Scene, type PerspectiveCamera,
 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
@@ -11,6 +11,10 @@ import { explosionLightingGLSL, explosionLightUniforms } from './explosion-light
 import { palette, style, type Quality } from './environment/palette'
 import { GooseWake } from './goose-wake'
 import { animationClips, model } from './assets/models'
+import { inked } from './character/outfit/paint'
+import { CelMaterial } from './environment/materials'
+import { railgunMuzzle, railgunSeal, railgunViewOffset } from './railgun-effects'
+import { ticks } from '../../packages/shared/combat/rules'
 
 /**
  * The gunbot's ability forms as toy props: Twister's striped funnel, the Big Wheel's glossy balloon tire around a
@@ -198,6 +202,66 @@ function speakerGeometry() {
   ])!
 }
 
+/** A moving sakura and electric-blue circuit under the railgun's open side vanes. */
+function railgunCircuit() {
+  return new ShaderMaterial({
+    transparent: true, depthWrite: false, side: DoubleSide, blending: AdditiveBlending, toneMapped: false,
+    uniforms: { time: { value: 0 }, charge: { value: 0 } },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float time, charge;
+      varying vec2 vUv;
+      void main() {
+        float edge = smoothstep(0.0, 0.12, vUv.x) * (1.0 - smoothstep(0.88, 1.0, vUv.x));
+        float trace = abs(fract(vUv.y * 5.0 - time * (1.8 + charge * 3.2) + vUv.x * 0.75) - 0.5);
+        float glyph = 1.0 - smoothstep(0.04, 0.12, trace);
+        float spine = 1.0 - smoothstep(0.0, 0.10, abs(vUv.x - 0.5));
+        float spark = pow(max(0.0, sin(vUv.y * 49.0 - time * 26.0)), 24.0);
+        vec3 cyan = vec3(0.13, 0.82, 1.0);
+        vec3 pink = vec3(1.0, 0.24, 0.65);
+        vec3 ink = mix(cyan, pink, 0.5 + 0.5 * sin(vUv.y * 13.0 - time * 5.0));
+        float alpha = edge * (0.18 + charge * 0.48) * (glyph + spine * 0.42 + spark * 0.45);
+        gl_FragColor = vec4(ink * (1.2 + charge * 0.8), alpha);
+        #include <colorspace_fragment>
+      }
+    `,
+  })
+}
+
+const railProfile = new Shape()
+railProfile.moveTo(-.22, -.17)
+railProfile.lineTo(1.51, -.095)
+railProfile.lineTo(railgunMuzzle, .015)
+railProfile.lineTo(railgunMuzzle - .1, .12)
+railProfile.lineTo(.24, .22)
+railProfile.lineTo(-.22, .15)
+railProfile.closePath()
+const railHull = new ExtrudeGeometry(railProfile, { depth: .19, bevelSize: .033, bevelThickness: .033, bevelSegments: 2 })
+  .translate(0, 0, -.095).rotateY(-Math.PI / 2)
+const railEnamel = new CelMaterial({ color: 0xe8ebf8 }, 'armor')
+const railMetal = new CelMaterial({ color: 0x252850 }, 'armor')
+const railLacquer = new CelMaterial({ color: 0xa82e50 }, 'armor')
+const railGold = new CelMaterial({ color: 0xe6af6b }, 'armor')
+const railSparks = new OctahedronGeometry(1, 0)
+const railSparkColors = [0x9ef8ff, 0xffa6d1, 0xffe1ab].map(color => new MeshBasicMaterial({ color, toneMapped: false }))
+
+interface RailgunForm {
+  root: Group
+  chassis: Group
+  circuit: ShaderMaterial
+  rails: Group[]
+  seals: ReturnType<typeof railgunSeal>[]
+  sparks: Mesh[]
+  core: Mesh
+  cell: Mesh
+}
+
 /** Twister's funnel: a widening lathe with candy stripes that wind upward. */
 function funnelMaterial(tint: number, speed: number) {
   return new ShaderMaterial({
@@ -258,6 +322,8 @@ export class GunbotForms {
   private readonly rightTip = new Vector3()
   private readonly wakeAcross = new Vector3()
   private readonly speakers: Mesh[] = []
+  private readonly railgunOffset = new Vector3()
+  private readonly railguns: RailgunForm[] = []
   private readonly funnels: { outer: Mesh; inner: Mesh }[] = []
   private readonly wheelShape = wheelGeometry()
   private readonly speakerShape = speakerGeometry()
@@ -273,6 +339,7 @@ export class GunbotForms {
   private wheelCount = 0
   private gooseCount = 0
   private speakerCount = 0
+  private railgunCount = 0
   private funnelCount = 0
   private clock = 0
 
@@ -285,7 +352,7 @@ export class GunbotForms {
   begin(elapsed: number) {
     this.clock += elapsed
     this.elapsed = elapsed
-    this.wheelCount = this.gooseCount = this.speakerCount = this.funnelCount = 0
+    this.wheelCount = this.gooseCount = this.speakerCount = this.railgunCount = this.funnelCount = 0
   }
 
   clear() {
@@ -294,12 +361,13 @@ export class GunbotForms {
     this.finish()
   }
 
-  actor(actor: PilotViewState) {
+  actor(actor: PilotViewState, tick: number, camera?: PerspectiveCamera) {
     const drone = actor.drone
     if (drone?.phase === 'deployed' && actor.health > 0) {
       if (drone.ability === 'wheel') this.drawWheel(actor)
       else if (drone.ability === 'goose') this.drawGoose(actor.id, drone)
       else if (drone.ability === 'boombox') this.drawSpeaker(drone.position, actor)
+      else if (drone.ability === 'railgun') this.drawRailgun(drone, tick, camera)
     }
     for (const field of actor.fields) if (field.cue === 'twister') this.drawFunnel(field)
   }
@@ -308,6 +376,9 @@ export class GunbotForms {
     const hide = (meshes: { visible: boolean }[], from: number) => { for (let i = from; i < meshes.length; i++) meshes[i].visible = false }
     hide(this.wheels, this.wheelCount)
     hide(this.speakers, this.speakerCount)
+    for (let i = this.railgunCount; i < this.railguns.length; i++) {
+      this.railguns[i].root.visible = false
+    }
     for (let i = this.gooseCount; i < this.geese.length; i++) {
       this.geese[i].root.visible = false
       this.geese[i].owner = undefined
@@ -422,6 +493,98 @@ export class GunbotForms {
       position.z - Math.cos(yaw) * Math.cos(pitch)))
     const thump = 1 + Math.max(0, Math.sin(this.clock * 38)) * 0.18
     mesh.scale.set(thump, thump, 1 / thump)
+  }
+
+  private drawRailgun(drone: NonNullable<PilotViewState['drone']>, tick: number, camera?: PerspectiveCamera) {
+    let form = this.railguns[this.railgunCount]
+    if (!form) {
+      const root = new Group()
+      const chassis = new Group()
+      const circuit = railgunCircuit()
+      const breech = inked(new Mesh(new CylinderGeometry(.34, .4, .59, 8).rotateX(Math.PI / 2), railMetal))
+      breech.position.set(0, -.07, -.2)
+      const collar = new Mesh(new TorusGeometry(.34, .048, 6, 12), railGold)
+      collar.position.set(0, -.07, -.51)
+      const cell = new Mesh(railSparks, railSparkColors[1])
+      cell.position.set(0, -.07, -.54)
+      const cellSocket = new Mesh(new TorusGeometry(.215, .032, 6, 8), railEnamel)
+      cellSocket.position.copy(cell.position)
+      chassis.add(breech, collar, cellSocket, cell)
+      const rails = [-1, 1].map(side => {
+        const rail = new Group()
+        const shell = inked(new Mesh(railHull, railEnamel))
+        const conductor = new Mesh(new BoxGeometry(.067, .088, 1.72), railMetal)
+        conductor.position.set(-side * .137, .016, .93)
+        const channel = new Mesh(new PlaneGeometry(.17, 1.78), circuit)
+        channel.rotation.x = Math.PI / 2
+        channel.rotation.y = side * Math.PI / 2
+        channel.position.set(-side * .173, .027, .93)
+        const shroud = new Mesh(new BoxGeometry(.085, .225, .62), railLacquer)
+        shroud.position.set(side * .106, .026, .25)
+        rail.add(shell, conductor, shroud, channel)
+        for (let i = 0; i < 3; i++) {
+          const contact = new Mesh(new BoxGeometry(.09, .11, .055), railGold)
+          contact.position.set(side * .106, .116, .12 + i * .16)
+          rail.add(contact)
+        }
+        chassis.add(rail)
+        return rail
+      })
+      const seals = Array.from({ length: 3 }, () => railgunSeal())
+      const sparks = Array.from({ length: this.tier === 'low' ? 9 : 18 }, (_, i) => new Mesh(railSparks, railSparkColors[i % 3]))
+      const core = new Mesh(railSparks, railSparkColors[0])
+      core.position.z = railgunMuzzle
+      root.add(chassis, core, ...seals, ...sparks)
+      form = { root, chassis, circuit, rails, seals, sparks, core, cell }
+      this.railguns.push(form)
+      this.scene.add(root)
+    }
+    this.railgunCount++
+    const { root, chassis, circuit, rails, seals, sparks, core, cell } = form
+    const age = tick - (drone.castAt ?? tick)
+    const chargeTicks = ticks(pilotAbilities.railgun.charge)
+    const charge = MathUtils.clamp(age / chargeTicks, 0, 1)
+    const charging = age < chargeTicks
+    const lock = MathUtils.smoothstep(charge, .72, .94)
+    const deploy = MathUtils.smoothstep(charge, 0, .18)
+    root.visible = true
+    root.position.copy(drone.position)
+    if (camera) root.position.add(railgunViewOffset(camera, drone.position, this.target, this.railgunOffset))
+    root.lookAt(this.target.copy(root.position).add(drone.facing))
+    chassis.position.z = charging ? -.33 * (1 - deploy) : -.44 * Math.exp(-(age - chargeTicks) * .22)
+    chassis.rotation.z = -.29 * deploy + .2 * lock
+    const cellSize = charging ? .08 + .11 * charge : .06
+    cell.scale.set(cellSize, cellSize, cellSize * .44)
+    cell.rotation.z = Math.PI / 4 + this.clock * (charging ? 2 + 6 * charge : 1)
+    circuit.uniforms.time.value = this.clock
+    circuit.uniforms.charge.value = charging ? charge : .08
+    for (const [i, rail] of rails.entries()) {
+      const side = i ? 1 : -1
+      rail.position.x = side * (.23 + deploy * .26 - lock * .15)
+      rail.rotation.y = side * (.23 * (1 - lock) + (charging ? Math.sin(this.clock * 72) * .012 * charge : 0))
+    }
+    core.visible = charging
+    core.scale.set(.035 + charge * .15, .035 + charge * .15, .08 + charge * .31)
+    core.rotation.z = this.clock * (4 + charge * 8)
+    for (const [i, seal] of seals.entries()) {
+      const gather = MathUtils.smoothstep(charge, i * .09, .83 + i * .07)
+      seal.visible = charging && gather > 0
+      seal.position.z = railgunMuzzle + .07 + (.65 + i * .62) * (1 - gather)
+      seal.scale.setScalar((1.64 + i * .44) * (1 - gather * .71))
+      seal.material.uniforms.time.value = this.clock * (i === 1 ? -4 : 3) + i * 2
+      seal.material.uniforms.strength.value = MathUtils.smoothstep(gather, 0, .17) * (.6 + charge * .6)
+      seal.material.uniforms.petals.value = i === 0 ? 1 : 0
+    }
+    for (const [i, spark] of sparks.entries()) {
+      spark.visible = charging && charge > .13
+      const travel = (charge * (2 + charge * 2.2) + i * .618) % 1
+      const turn = i * 2.4 + travel * 1.4
+      const reach = (1 - travel) ** 1.5 * (1.2 + charge * .9)
+      spark.position.set(Math.cos(turn) * reach, Math.sin(turn) * reach, railgunMuzzle + (1 - travel) * (i % 4 - 1.5))
+      spark.rotation.set(0, Math.PI / 2, turn, 'ZYX')
+      const size = Math.sin(travel * Math.PI) * charge
+      spark.scale.set(.034 * size, .022 * size, .38 * size)
+    }
   }
 
   private drawFunnel(field: GravityField) {

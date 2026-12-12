@@ -2,6 +2,7 @@ import type { Ability } from '../../packages/content/abilities/pilot'
 
 /** Ability paths on a 512 × 512 box. Credits in ASSETS.md. */
 export const abilityGlyphs: Record<Ability, string> = {
+  railgun: 'M54 154h101l40 36h237l26 24H175l-42 24H54zm0 120h79l42 24h283l-26 24H195l-40 36H54zm218-33h123l38 15-38 15H272z',
   magnet: 'M88 266a168 168 0 0 1 336 0v134h-96V266a72 72 0 0 0-144 0v134H88zm0 154h96v40H88zm240 0h96v40h-96zM271 259l-62 85h42l-10 68 62-91h-42z',
   'spike-ball': 'M256 24l36 110 102-52-18 113 112 61-112 61 18 113-102-52-36 110-36-110-102 52 18-113-112-61 112-61-18-113 102 52z',
   // Beach ball by Delapouite. https://game-icons.net/1x1/delapouite/beach-ball.html

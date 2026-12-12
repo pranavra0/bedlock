@@ -21,7 +21,7 @@ const cues = ['footstep', 'footstep-2', 'footstep-3', 'footstep-4', 'orbital-bla
   'confirm-hit', 'confirm-critical', 'confirm-kill', 'confirm-critical-kill',
   'gun-pistol', 'gun-smg', 'gun-shotgun', 'gun-sniper', 'gun-launcher', 'reload-start', 'reload-end',
   'blast', 'blast-small', 'death', 'land', 'airshot',
-  'twister', 'wheel', 'wheel-ram', 'goose', 'goose-squawk', 'boombox', 'meteor', 'meteor-blast', 'boing', 'boing-big',
+  'railgun-charge', 'railgun-fire', 'railgun-impact', 'magnet', 'twister', 'wheel', 'wheel-ram', 'goose', 'goose-squawk', 'boombox', 'meteor', 'meteor-blast', 'boing', 'boing-big',
   'crack', 'crumble', 'prism-arrival', 'prism-break', 'supply', 'bounty',
   'pickup-patch', 'pickup-weapon', 'pickup-ability', 'pickup-armor'] as const
 /** Footsteps rotate through recorded variants so a run never repeats the same step. */
@@ -71,7 +71,8 @@ const gunshots: Record<PilotWeapon, Shot> = {
   launcher: { cue: 'gun-launcher', volume: 0.38 },
 }
 const abilityCasts: Record<Ability, Shot> = {
-  magnet: { cue: 'twister', volume: 0.28 },
+  railgun: { cue: 'railgun-charge', volume: 0.57 },
+  magnet: { cue: 'magnet', volume: 0.38 },
   twister: { cue: 'twister', volume: 0.4 },
   wheel: { cue: 'wheel', volume: 0.36 },
   goose: { cue: 'goose', volume: 0.5 },
@@ -82,6 +83,7 @@ const abilityCasts: Record<Ability, Shot> = {
 }
 /** Ability-specific layers that play alongside any explosion preset. */
 const abilityImpacts: Partial<Record<Ability, Shot>> = {
+  railgun: { cue: 'railgun-impact', volume: 0.78 },
   wheel: { cue: 'wheel-ram', volume: 0.55 },
   goose: { cue: 'goose-squawk', volume: 0.78 },
   dodgeball: { cue: 'boing-big', volume: 0.45 },
@@ -431,8 +433,12 @@ export class GameAudio {
     if (cue === 'impact') {
       const impact = abilityImpacts[ability]
       if (impact) this.play(impact.cue, point, listener, facing, impact.volume, 1, {
-        range: 110, falloff: 0.08, jitter: 0.05, bus: ability === 'goose' ? this.front : this.mix,
+        range: 110, falloff: 0.08, jitter: 0.05, bus: ability === 'goose' || ability === 'railgun' ? this.front : this.mix,
       })
+      return
+    }
+    if (cue === 'fire' && ability === 'railgun') {
+      this.play('railgun-fire', point, listener, facing, 0.76, 1, { range: 160, falloff: 0.045, bus: this.front })
       return
     }
     const cast = abilityCasts[ability]

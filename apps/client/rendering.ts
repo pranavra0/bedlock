@@ -20,6 +20,7 @@ import { CelMaterial } from './environment/materials'
 import { boostWake, SmokeWake } from './rocket-wake-view'
 import { animationClips, model, pilotClipHips, weaponLength, weaponModel } from './assets/models'
 import { ContactHold, impactFeedback, type ContactPose } from './impact-feedback'
+import { inked } from './character/outfit/paint'
 import { Outfit } from './character/outfit/outfit'
 import { RigView } from './rig-view'
 import { BoneLayer, PoseStepper, mantleAt, mantlePoses, poseAt, poseCadence, poseListDuration, swingPoses, type PoseKey } from './character/poses'
@@ -100,7 +101,7 @@ class MagnetMetal extends CelMaterial {
     shader.fragmentShader = 'varying float magnetHeight;\n' + shader.fragmentShader.replace(
       'vec3 actorShade = shadeActor(diffuseColor.rgb, worldNormal, -ray);', /* glsl */ `
         float pole = smoothstep(0.19 - fwidth(magnetHeight), 0.19 + fwidth(magnetHeight), magnetHeight);
-        vec3 alloy = mix(vec3(0.55, 0.026, 0.065), vec3(0.60, 0.72, 0.82), pole);
+        vec3 alloy = mix(vec3(0.77, 0.038, 0.15), vec3(0.62, 0.77, 0.91), pole);
         vec3 reflected = reflect(ray, worldNormal);
         float sky = smoothstep(-0.24, 0.12, reflected.y);
         float silverBand = smoothstep(0.13, 0.26, reflected.y) * (1.0 - smoothstep(0.41, 0.59, reflected.y));
@@ -125,7 +126,7 @@ function gunbotMagnet() {
   const root = new Group()
   const socket = new Mesh(magnetSocket, magnetMount)
   socket.position.set(0, -0.43, -0.09)
-  root.add(socket, new Mesh(magnetBody, magnetMetal))
+  root.add(socket, inked(new Mesh(magnetBody, magnetMetal)))
   for (const [index, x] of [-0.33, 0.33].entries()) {
     const stripe = new Mesh(magnetStripe, magnetPolarity[index])
     stripe.position.set(x, 0.29, 0.122)
@@ -1173,7 +1174,7 @@ export class Runner {
       this.tool.visible = false
       // These forms carry their own silhouettes. Show the gunbot again on the trip home.
       const performing = away.phase === 'deployed' ? away.ability : undefined
-      this.droneModel.visible = performing !== 'wheel' && performing !== 'goose'
+      this.droneModel.visible = performing !== 'wheel' && performing !== 'goose' && performing !== 'railgun'
       this.droneModel.scale.setScalar(performing === 'boombox' ? 0.45 : 0.37)
       this.barrel.set(away.position.x, away.position.y, away.position.z)
       if (!this.dronePlaced || this.drone.position.distanceToSquared(this.barrel) > 64) this.drone.position.copy(this.barrel)
@@ -1186,7 +1187,7 @@ export class Runner {
       this.droneModel.position.y = 0.16 + Math.sin(this.time * (away.phase === 'rebooting' ? 11 : 4.1)) * sway
       if (this.magnet.visible) {
         this.magnet.position.set(0, this.droneModel.position.y + 0.58, 0.34)
-        this.magnet.rotation.set(-0.12, Math.sin(this.time * 3) * 0.2, -0.13)
+        this.magnet.rotation.set(-0.16, Math.sin(this.time * 4) * 0.24, -0.12 + Math.sin(this.time * 5.5) * 0.09)
       }
       this.droneModel.rotation.y = Math.PI
       this.droneSpin = 0

@@ -26,6 +26,7 @@ import { detonate } from './impacts'
 import type { CombatTurn, CombatWorld } from './world'
 import { operatorMotor } from './components'
 import { placeableThrow, throwPlaceable } from './placeables'
+import { impulseBody } from './spatial'
 
 /**
  * `docked` rides the shoulder and fires the selected weapon. `deployed` performs the ability, `recalling` flies
@@ -84,7 +85,7 @@ export function deployedKind(state: DroneState | undefined) {
 /** The deployed gunbot is part of something else (its ball, the pilot's wheel, the speaker on the shoulder). */
 function partOfForm(state: DroneState) {
   const kind = deployedKind(state)
-  return kind === 'projectile' && state.form !== undefined || kind === 'roll' || kind === 'shout'
+  return kind === 'projectile' && state.form !== undefined || kind === 'roll' || kind === 'shout' || kind === 'railgun'
 }
 
 /** Physical: it can be shot, batted and pulled. */
@@ -202,7 +203,7 @@ export function commandDrone(entity: Pilot, pressed: boolean | undefined) {
   if (!placeable && state.phase === 'deployed') {
     const definition = state.ability && pilotAbilities[state.ability]
     if (definition?.kind === 'guided') pop(entity, state, definition)
-    else if (definition?.kind !== 'shout') recall(entity, state)
+    else if (definition?.kind !== 'shout' && definition?.kind !== 'railgun') recall(entity, state)
     return
   }
   const reject = (reason: NonNullable<typeof abilities.rejection>['reason']) => {
@@ -232,7 +233,7 @@ export function commandDrone(entity: Pilot, pressed: boolean | undefined) {
   const loudness = 1 + (fullCharges(ability) - abilities.charges) * (definition.kind === 'shout' ? definition.crescendo : 0)
   recordCast(ability)
   Object.assign(state, { ability, phase: 'deployed', facing: aim, castAt: tick, struck: undefined,
-    recallAt: tick + ticks('duration' in definition ? definition.duration ?? 0 : droneTuning.linger) })
+    recallAt: tick + ticks(definition.kind === 'railgun' ? definition.charge + definition.recovery : 'duration' in definition ? definition.duration ?? 0 : droneTuning.linger) })
   state.pose.position = from
   state.motion.velocity = vec()
   switch (definition.kind) {
@@ -253,6 +254,10 @@ export function commandDrone(entity: Pilot, pressed: boolean | undefined) {
       abilityCue(entity, ability, 'cast', chestPoint(entity.movement), { radius: definition.radius })
       break
     case 'shout': shout(entity, ability, definition, loudness, aim); break
+    case 'railgun':
+      state.pose.position = from
+      abilityCue(entity, ability, 'cast', from, { to: plus(from, scale(aim, definition.range)), duration: definition.charge, radius: definition.radius })
+      break
     default:
   }
   emitCombat(entity, { type: 'drone', phase: 'deploy', source: entity.id, point: from, ability })
@@ -381,6 +386,11 @@ function perform(entity: Pilot, state: DroneState, forwardHeld: boolean) {
     case 'shout':
       state.pose.position = dockedMuzzle(entity)
       state.motion.velocity = vec()
+      break
+    case 'railgun':
+      state.pose.position = dockedMuzzle(entity)
+      state.motion.velocity = vec()
+      if (tick === (state.castAt ?? tick) + ticks(definition.charge)) fireRailgun(entity, state, definition)
       break
     case 'vortex':
       if (twist(entity, state, definition)) return
@@ -597,6 +607,37 @@ function shout(entity: Pilot, ability: Ability, tuning: ShoutTuning, loudness: n
       bat.batted(entity.id, scale(along(contact.offset), tuning.scatter * loudness))
     }
   }
+}
+
+/** A single wide ray, resolved at the end of the tell. Query targets before applying any hit. */
+function fireRailgun(entity: Pilot, state: DroneState, tuning: typeof pilotAbilities.railgun) {
+  const { world } = entity
+  const origin = { ...state.pose.position }
+  const direction = state.facing
+  let reach: number = tuning.range
+  const terrain = sweepStage(world.terrain, origin, direction, new RAPIER.Ball(0.08), reach)
+  if (terrain) reach = Math.max(0, terrain.time_of_impact)
+  const end = plus(origin, scale(direction, reach))
+  abilityCue(entity, 'railgun', 'fire', origin, { to: end, radius: tuning.radius })
+  if (!world.prediction) {
+    const targets = combatTargets(entity).flatMap(target => {
+      if (isDead(target.vitals) || target.id === droneId(entity.id) || !canAffect(entity, target)) return []
+      const point = areaTargetPoint(target, origin)
+      const offset = minus(point, origin)
+      const distance = dot(offset, direction)
+      if (distance < 0 || distance > reach || length(minus(offset, scale(direction, distance))) > tuning.radius + 0.8) return []
+      if (!hasClearPath(world.terrain, origin, point)) return []
+      return [{ target, point, distance }]
+    }).sort((a, b) => a.distance - b.distance || a.target.id.localeCompare(b.target.id))
+    for (const { target, point } of targets) {
+      applyDamage(world, { source: entity.id, target: target.id, point, direction, amount: tuning.damage, delivery: 'ability' })
+      if (!isDead(target.vitals)) impulseBody(world, target.id, { vector: scale(direction, tuning.impulse), strong: true,
+        cause: { kind: 'actor', source: entity.id } })
+      abilityCue(entity, 'railgun', 'impact', point, { to: plus(point, scale(direction, 4)), radius: tuning.radius })
+    }
+  }
+  impulseBody(world, entity.id, { vector: scale(direction, -tuning.recoil), strong: false,
+    cause: { kind: 'actor', source: entity.id } })
 }
 
 function dock(entity: Pilot, state: DroneState) {

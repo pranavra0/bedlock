@@ -5,7 +5,7 @@ import { droneTuning } from '../../packages/content/drone/gunbot'
 import { patchBadgeUrl } from './patch-badges'
 import { droneOf } from '../../packages/shared/combat/drone'
 import { ffaRules } from '../../packages/content/match/ffa'
-import { isDead, seconds } from '../../packages/shared/combat/rules'
+import { isDead, seconds, ticks } from '../../packages/shared/combat/rules'
 import { currentWeapon, hasSlideAmmo, reloadRemaining, canShoot, muzzleObstruction, showingHeavyWindup, weaponSpread } from '../../packages/shared/combat/weapons'
 import { formedWeapon } from '../../packages/shared/combat/patches'
 import { guarding, recovering, staggered } from '../../packages/shared/combat/reaction'
@@ -301,6 +301,10 @@ export class Hud {
       this.gooseTime.classList.toggle('low', remaining < 1.5)
       this.gooseBoost.classList.toggle('boosting', length(drone.motion.velocity) > pilotAbilities.goose.cruiseSpeed + 2)
     }
+    const railgunState = drone?.phase === 'deployed' && drone.ability === 'railgun'
+      ? a.world.tick < (drone.castAt ?? a.world.tick) + ticks(pilotAbilities.railgun.charge) ? 'Charging' : 'Cycling'
+      : undefined
+    this.reticle.classList.toggle('railgun', railgunState !== undefined || drone?.phase === 'recalling' && drone.ability === 'railgun')
     const docked = drone?.phase === 'docked'
     const reloading = reloadRemaining(a)
     const reboot = drone?.phase === 'rebooting' ? Math.max(0, seconds(drone.rebootAt - a.world.tick)) : 0
@@ -332,6 +336,7 @@ export class Hud {
       : reboot ? 'Gunbot rebooting · ' + reboot.toFixed(1) + ' s'
       : a.swordControl.fuelCharge ? 'Heavy melee · release to strike'
       : showingHeavyWindup(a) ? a.swordControl.airCharge ? 'Heavy melee charge · hold to bank speed' : 'Heavy melee charge · hold to spend thrust fuel'
+        : railgunState ? 'Railgun ' + railgunState.toLowerCase()
         : drone && !docked ? 'E · Recall the gunbot to shoot'
         : reloading > 0 ? 'Reloading · ' + reloading.toFixed(1) + ' s'
         : slot && slot.ammo === 0 ? 'R · Reload'
@@ -360,7 +365,7 @@ export class Hud {
     const performing = drone?.phase === 'deployed' ? drone.ability : undefined
     text(element('drone-action'), !ability ? 'No ability' : ability.kind === 'placeable' ? 'Throw' : docked ? 'Deploy'
       : drone?.phase === 'rebooting' ? 'Rebooting' : drone?.phase === 'recalling' ? 'Returning'
-        : performing === 'goose' ? 'Detonate' : performing === 'wheel' ? 'Bail out' : performing === 'boombox' ? 'Blasting' : 'Recall')
+        : performing === 'goose' ? 'Detonate' : performing === 'wheel' ? 'Bail out' : performing === 'boombox' ? 'Blasting' : railgunState ?? 'Recall')
     const rig = a.rig.id && pilotRigs[a.rig.id]
     const rigCard = element('rig-card')
     rigCard.hidden = !rig
