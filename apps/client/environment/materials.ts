@@ -449,9 +449,11 @@ export const lightingGLSL = /* glsl */ `
 
   vec3 celWithDaylight(vec3 paint, vec3 normal, vec3 eye, float rimScale, float incidence, float lit) {
     vec3 fill = mix(uBounceFill, uSkyFill, smoothstep(-.9, .3, normal.y));
+    float wall = 1.0 - smoothstep(.35, .85, abs(normal.y));
     vec3 shadow = vibrance(vibrance(paint, .4) * fill, .6) * .55 + uShadowTint * .012;
+    shadow = mix(shadow, chroma(paint * fill, .55) * .55 + uShadowTint * .012, wall);
     float core = smoothstep(uThreshold - .45, uThreshold - .05, incidence) * (1.0 - lit);
-    shadow = mix(shadow, vibrance(shadow, 1.2) * vec3(1.0, .9, 1.04), core * .5);
+    shadow = mix(shadow, mix(vibrance(shadow, 1.2), chroma(shadow, .7), wall) * vec3(1.0, .9, 1.04), core * .5);
     // The soft review light keeps its flatter, tinted shadow.
     shadow = mix(shadow, mix(paint * vec3(0.24, 0.29, 0.43), uShadowTint, uShade), max(0.0, uShade - .33) * 2.0);
     float face = smoothstep(uThreshold, .95, incidence);
@@ -888,14 +890,10 @@ const fragmentShader = /* glsl */ `
       paint *= mix(vec3(.88, .92, 1.02), vec3(1.08, 1.0, .9), smoothstep(.3, .7, tone));
       paint = mix(paint, grassDeep * 1.1, smoothstep(.72, .92, normal.y) * smoothstep(.45, .6, tone) * .8);
     } else if (kind == ${illustratedKind.plaster}) {
-      // Stagger the ink dots and fade them before individual dots alias.
+      // Keep a faint uneven wash in the plaster without a printed pattern.
       vec2 p = vec2(dot(vWorld.xz, vec2(normal.z, -normal.x)), vWorld.y);
-      vec2 grid = p * 4.5;
-      float footprint = max(fwidth(grid.x), fwidth(grid.y));
-      grid.x += .5 * mod(floor(grid.y), 2.0);
-      float ink = 1.0 - smoothstep(.13, .29, length(fract(grid) - .5));
       float wash = surfaceNoise(p * vec2(.36, .14));
-      paint *= 1.0 + (.18 * (wash - .5) - .27 * ink * (1.0 - smoothstep(.15, .5, footprint))) * (1.0 - abs(normal.y));
+      paint *= 1.0 + .12 * (wash - .5) * (1.0 - abs(normal.y));
     #if LAYERED == 0
     } else if (kind == ${illustratedKind.concrete}) {
       float across = abs(normal.z) > .71 ? vWorld.x : vWorld.z;

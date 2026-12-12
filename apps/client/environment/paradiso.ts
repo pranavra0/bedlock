@@ -351,17 +351,16 @@ function drawTowerPart(kit: EnvironmentKit, solid: StageBox, style: 'tower' | 'c
             [x+a+lean-inset, y+b-inset], [x-a+lean+inset, y+b+lean*.6-inset],
           ] as const
           face.profile('towerInk', pane(0), depth + .035, depth - .01)
-          face.profile(key % 5 < 2 ? 'towerLight' : 'towerGlass', pane(.14), depth + .06, depth + .03)
+          face.profile('towerGlass', pane(.14), depth + .06, depth + .03)
         }
       }
     }
     return
   }
-  // Three flush bands share the exact footprint of the climbable slab.
-  const stripe = style !== 'tower' || tone === 'oxide' ? 'towerLip' : 'railGold'
-  frame.part('towerInk', [0, -.2, 0], [w, h - .4, d], true)
-  frame.part(stripe, [0, h / 2 - .31, 0], [w, .18, d])
-  frame.part('townDeck', [0, h / 2 - .11, 0], [w, .22, d], true)
+  // A muted concrete ledge with a fine shadow reveal keeps the climbable floor legible.
+  frame.part('townRamp', [0, -.08, 0], [w, h - .16, d], true)
+  frame.part('recess', [0, h / 2 - .12, 0], [w, .08, d])
+  frame.part('townRamp', [0, h / 2 - .04, 0], [w, .08, d], true)
   if (style === 'tower') return
 
   if (style === 'cat') {
