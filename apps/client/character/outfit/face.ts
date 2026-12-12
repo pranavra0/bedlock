@@ -137,7 +137,7 @@ export function faceCard(anatomy: Anatomy): FaceCard {
 export function faceMesh(anatomy: Anatomy) {
   const card = faceCard(anatomy)
   const material = new MeshBasicMaterial({
-    transparent: true, depthWrite: false, toneMapped: false, fog: false, polygonOffset: true, polygonOffsetFactor: -2,
+    transparent: true, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2,
     polygonOffsetUnits: -4,
   })
   const mesh = new Mesh(card.geometry, material)

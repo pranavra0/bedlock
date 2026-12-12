@@ -2,6 +2,7 @@ import { AdditiveBlending, BoxGeometry, CylinderGeometry, DoubleSide, Group, Mes
 import { cannonVelocity, type Gadget, type RailKind, type RailLine, type TraversalNetwork } from '../../../packages/content/traversal/network'
 import type { Vec3 } from '../../../packages/shared/movement/math'
 import { pilotMovement } from '../../../packages/shared/movement/pilot'
+import { fieldFogGLSL, fieldFogUniforms } from './field-fog'
 import type { EnvironmentKit } from './kit'
 import type { EnvironmentMaterials, Finish } from './materials'
 
@@ -191,6 +192,7 @@ const streamShader = {
       gl_Position = projectionMatrix * view;
     }`,
   fragmentShader: /* glsl */ `
+    ${fieldFogGLSL}
     uniform float uTime;
     uniform float uLength;
     uniform float uSpeed;
@@ -207,7 +209,8 @@ const streamShader = {
       float ends = smoothstep(0.0, 0.06, vUv.y) * (1.0 - smoothstep(0.9, 1.0, vUv.y));
       // Streaks thin out with distance, so a long stream reads as air up close rather than a ribbon from afar.
       float near = 1.0 - smoothstep(30.0, 95.0, vDistance);
-      gl_FragColor = vec4(vec3(1.0, 0.98, 0.92), body * lit * ends * 0.4 * near);
+      float visibility = 1.0 - fieldFogOpacity(vDistance);
+      gl_FragColor = vec4(vec3(1.0, 0.98, 0.92), body * lit * ends * 0.4 * near * visibility);
     }`,
 }
 
@@ -244,7 +247,7 @@ export function addTraversalStreams(root: Group, materials: EnvironmentMaterials
     const geometry = new CylinderGeometry(gadget.radius, gadget.radius, span, 32, 1, true)
     const material = new ShaderMaterial({
       ...streamShader, transparent: true, depthWrite: false, side: DoubleSide, blending: AdditiveBlending,
-      uniforms: { uTime: materials.atmosphere.uTime, uLength: { value: span }, uSpeed: { value: gadget.speed * 0.6 } },
+      uniforms: { ...fieldFogUniforms, uTime: materials.atmosphere.uTime, uLength: { value: span }, uSpeed: { value: gadget.speed * 0.6 } },
     })
     const mesh = new Mesh(geometry, material)
     mesh.position.copy(from).add(to).multiplyScalar(0.5)

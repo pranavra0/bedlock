@@ -53,7 +53,7 @@ export function addSluiceSteam(root: Object3D, materials: EnvironmentMaterials, 
       varying vec2 vBrush, vKey;
       varying vec3 vAir;
       varying vec4 vPuff;
-      varying float vAge;
+      varying float vAge, vVisibility;
       void main() {
         bool source = emitter.w < 0.0;
         float life = source ? .025 + .008 * sin(uTime * 2.2 + motion.w)
@@ -70,6 +70,7 @@ export function addSluiceSteam(root: Object3D, materials: EnvironmentMaterials, 
         vec4 cameraPuff = viewMatrix * vec4(center, 1.0);
         vec3 ray = center - cameraPosition;
         float distanceToEye = length(ray);
+        vVisibility = 1.0 - fieldFogOpacity(distanceToEye);
         float air = veil(cameraPosition, center, distanceToEye);
         vAir = horizonColor(ray / max(distanceToEye, .01));
         vKey = normalize((mat3(viewMatrix) * uSun).xy + vec2(0.0, .001));
@@ -88,7 +89,7 @@ export function addSluiceSteam(root: Object3D, materials: EnvironmentMaterials, 
       varying vec2 vBrush, vKey;
       varying vec3 vAir;
       varying vec4 vPuff;
-      varying float vAge;
+      varying float vAge, vVisibility;
 
       float lobe(vec2 p, vec2 center, float radius) {
         vec2 q = p - center;
@@ -108,7 +109,7 @@ export function addSluiceSteam(root: Object3D, materials: EnvironmentMaterials, 
         float aa = clamp(fwidth(edge) * .68, .006, .056);
         float core = smoothstep(-aa, aa, edge);
         float soft = smoothstep(-.13, .14, edge);
-        float opacity = mix(core, mix(soft, core, .22), vPuff.z) * vPuff.y;
+        float opacity = mix(core, mix(soft, core, .22), vPuff.z) * vPuff.y * vVisibility;
         if (opacity < .008) discard;
         float light = dot(p, vKey) + grain * .66 - smoothstep(.04, .40, edge) * .21;
         float plane = smoothstep(.16, .21, light);

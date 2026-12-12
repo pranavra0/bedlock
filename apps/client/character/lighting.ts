@@ -2,6 +2,7 @@ import {
   BackSide, Color, MeshBasicMaterial, Vector2, Vector3, Vector4, type MeshStandardMaterial,
 } from 'three'
 import { palette, style } from '../environment/palette'
+import { fieldFogGLSL, fieldFogUniforms } from '../environment/field-fog'
 
 export const characterLooks = {
   production: { keyAzimuth: style.sun.azimuth, keyElevation: style.sun.elevation,
@@ -226,10 +227,12 @@ function actorOutline(color: Color, width: number, near: number, far: number, st
     shader.uniforms.uOutlineStrength = strength
     shader.uniforms.uOutlineViewport = outlineViewport
     shader.uniforms.uOutlineWidth = { value: new Vector4(width, near, far, inkDepth) }
-    shader.vertexShader = 'uniform float uOutlineStrength;\nuniform vec2 uOutlineViewport;\nuniform vec4 uOutlineWidth;\n' + shader.vertexShader
+    Object.assign(shader.uniforms, fieldFogUniforms)
+    shader.vertexShader = 'uniform float uOutlineStrength;\nuniform vec2 uOutlineViewport;\nuniform vec4 uOutlineWidth;\nvarying float vInkDistance;\n' + shader.vertexShader
       .replace('#include <project_vertex>', /* glsl */ `
         #include <project_vertex>
         float distanceToEye = length(mvPosition.xyz);
+        vInkDistance = distanceToEye;
         mvPosition.xyz += mvPosition.xyz / max(distanceToEye, 1e-4) * uOutlineWidth.w;
         gl_Position = projectionMatrix * mvPosition;
         // The back-face normal is flipped. Project the extrusion before measuring its width in pixels.
@@ -247,8 +250,9 @@ function actorOutline(color: Color, width: number, near: number, far: number, st
         // Pilot pressure
         gl_Position.xy -= extrusion * width * 2.0 * gl_Position.w / uOutlineViewport;
       `)
-    shader.fragmentShader = 'uniform float uOutlineStrength;\n' + shader.fragmentShader
+    shader.fragmentShader = fieldFogGLSL + '\nuniform float uOutlineStrength;\nvarying float vInkDistance;\n' + shader.fragmentShader
       .replace('void main() {', 'void main() { if (uOutlineStrength <= 0.0) discard;')
+      .replace('#include <opaque_fragment>', 'outgoingLight = throughFieldFog(outgoingLight, vInkDistance);\n#include <opaque_fragment>')
   }
   return { material: outline, range: far }
 }

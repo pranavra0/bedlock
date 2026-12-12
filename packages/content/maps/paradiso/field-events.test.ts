@@ -90,6 +90,37 @@ it('runs the meteor shower and the Prism at once, neither holding the other back
   } finally { disposeMatch(match) }
 })
 
+it('replicates Fog Bank from the first active tick through the last, and clears it for the final', () => {
+  const match = paradisoMatch({ eventDraws: 0 })
+  try {
+    const run = triggerFieldEvent(match, 'fogBank', match.tick + 1)
+    const fogAt = (tick: number) => {
+      match.tick = tick - 1
+      stepMatch(match)
+      return matchSnapshots(match)
+    }
+    const warning = fogAt(run.warnAt).get('pilot-a')!
+    expect(warning.progression).toContainEqual(expect.objectContaining({ type: 'fieldEvent', name: 'Fog Bank', warning: true, seconds: 5 }))
+    expect(warning.ffa.fog).toBeUndefined()
+
+    const start = fogAt(run.startAt)
+    const fog = start.get('pilot-a')!.ffa.fog!
+    expect(fog).toMatchObject({ start: run.startAt, end: run.startAt + ticks(30), fadeTicks: ticks(2) })
+    expect(start.get('pilot-b')!.ffa.fog).toEqual(fog)
+    expect(start.get('pilot-a')!.progression).toContainEqual(expect.objectContaining({ type: 'fieldEvent', name: 'Fog Bank', warning: false }))
+    expect(fogAt(fog.end - 1).get('pilot-a')!.ffa.fog).toEqual(fog)
+    expect(fogAt(fog.end).get('pilot-a')!.ffa.fog).toBeUndefined()
+
+    const finalAt = match.endAt
+    const late = triggerFieldEvent(match, 'fogBank', finalAt - ticks(8))
+    fogAt(late.warnAt)
+    expect(fogAt(late.startAt).get('pilot-a')!.ffa.fog?.end).toBe(finalAt)
+    const final = fogAt(finalAt).get('pilot-a')!.ffa
+    expect(final.status).toBe('final')
+    expect(final.fog).toBeUndefined()
+  } finally { disposeMatch(match) }
+})
+
 it('sends a Supply Convoy: three dropships over one district, announced, from one content entry', () => {
   const match = paradisoMatch({ eventDraws: 0, fieldEvents: tuneEvents({ supplyDrop: { every: 1000 }, prism: { weight: 0 } }) })
   try {

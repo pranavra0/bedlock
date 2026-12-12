@@ -1,7 +1,8 @@
 import {
   Color, DepthTexture, FogExp2, Group, Matrix4, MeshDepthMaterial, OrthographicCamera, RedFormat,
-  Scene, UnsignedIntType, Vector3, WebGLRenderTarget, type Camera, type WebGLRenderer,
+  MathUtils, Scene, UnsignedIntType, Vector3, WebGLRenderTarget, type Camera, type WebGLRenderer,
 } from 'three'
+import type { FieldFog } from '../../../packages/shared/match/field-events'
 import { addAtmosphere } from './atmosphere'
 import { EnvironmentKit } from './kit'
 import { EnvironmentMaterials, staticShadowLayer } from './materials'
@@ -36,7 +37,7 @@ export function makeStage(canvas: HTMLCanvasElement, build: StageBuild,
   const { renderer } = game
 
   const scene = new Scene()
-  scene.fog = new FogExp2(palette.skyHorizon, style.fog.actorDensity)
+  const fog = scene.fog = new FogExp2(palette.skyHorizon, style.fog.actorDensity)
   const search = new URLSearchParams(location.search)
   const classicFinish = import.meta.env.DEV && search.get('finish') === 'classic'
   const materials = new EnvironmentMaterials(import.meta.env.DEV && search.get('light') === 'soft', tier, !classicFinish)
@@ -85,6 +86,15 @@ export function makeStage(canvas: HTMLCanvasElement, build: StageBuild,
       materials.lighting.uSunTint.value.copy(sunColor).lerp(meteorSun, amount)
       materials.lighting.uGroundShade.value.copy(shadowColor).lerp(meteorShadow, amount)
       fills.forEach((fill, index) => fill.copy(fillColors[index]).lerp(meteorFills[index], amount))
+    },
+    fieldFog(weather: FieldFog | undefined, tick: number) {
+      const { uFieldFogColor, uFieldFogStrength, uFieldFogDensity } = materials.atmosphere
+      const edge = weather ? Math.min(tick - weather.start, weather.end - tick) : 0
+      const strength = MathUtils.smoothstep(edge, 0, Math.max(1, weather?.fadeTicks ?? 1))
+      uFieldFogStrength.value = strength
+      uFieldFogDensity.value = weather?.density ?? 0
+      fog.color.setHex(palette.skyHorizon).lerp(uFieldFogColor.value, strength)
+      fog.density = MathUtils.lerp(style.fog.actorDensity, uFieldFogDensity.value, strength)
     },
     resize(width: number, height: number) {
       game.resize(width, height)

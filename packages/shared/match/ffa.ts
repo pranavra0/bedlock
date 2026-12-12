@@ -1,5 +1,6 @@
 import type { FinalId } from '../../content/match/finals'
 import type { MeteorSequence } from './meteor-event'
+import type { FieldFog } from './field-events'
 import type { Ability } from '../../content/abilities/pilot'
 import type { PilotWeapon } from '../../content/weapons/pilot'
 import type { Rig } from '../../content/rigs/pilot'
@@ -115,6 +116,7 @@ export interface FinalState {
 
 export interface FfaState {
   meteor?: MeteorSequence
+  fog?: FieldFog
   round: number
   status: RoundStatus
   remaining: number

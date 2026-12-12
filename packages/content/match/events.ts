@@ -22,6 +22,7 @@ import { meteorEvent } from './meteor'
  * - `ball`: a neutral, sword-battable Dodgeball along the site's `direction`.
  * - `meteor`: the meteor shower (`meteor.ts`), over the map's `meteorSites`. The run lasts until the shower clears.
  * - `prism`: a Prism enters over a supply site. The run lasts until it breaks.
+ * - `fog`: arena-wide visibility falls off with distance for the duration of the run.
  */
 export type FieldEffect =
   | { kind: 'drop'; count?: number; limited?: boolean }
@@ -29,6 +30,7 @@ export type FieldEffect =
   | { kind: 'ball' }
   | { kind: 'meteor' }
   | { kind: 'prism' }
+  | { kind: 'fog'; density: number; fade: number }
 
 export interface FieldEventDefinition {
   /** The HUD's name for it. With a site the HUD line reads "name: site". */
@@ -83,6 +85,10 @@ export const fieldEventCatalog = {
   supplyConvoy: entry({
     name: 'Supply Convoy', announce: true, lead: 5, window: [0.3, 0.75], weight: 0.8, duration: 0, sites: 'convoys',
     effects: [{ kind: 'drop', count: 3 }],
+  }),
+  fogBank: entry({
+    name: 'Fog Bank', announce: true, lead: 5, window: [0.2, 0.78], weight: 1, duration: 15,
+    effects: [{ kind: 'fog', density: 0.055, fade: 2 }],
   }),
 }
 

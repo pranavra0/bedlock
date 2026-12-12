@@ -36,6 +36,13 @@ export interface FieldEventSchedule {
   next: number
 }
 
+export interface FieldFog {
+  start: number
+  end: number
+  fadeTicks: number
+  density: number
+}
+
 /** What the scheduler needs from each effect kind. Adding an event never touches this; adding an effect kind does. */
 interface EffectRunner<K extends FieldEffect['kind']> {
   /** Whether the map can host it. */
@@ -86,11 +93,23 @@ const effects: { [K in FieldEffect['kind']]: EffectRunner<K> } = {
     start(match, run, _effect, tick) { run.holding = spawnPrismAtSupply(match, tick) },
     holds: (match, run) => Boolean(run.holding && match.entities.get(run.holding, prize)),
   },
+  fog: {},
 }
 
 const runner = (effect: FieldEffect) => effects[effect.kind] as EffectRunner<FieldEffect['kind']>
 
 const catalog = (match: Match) => match.rules.fieldEvents
+
+/** Fog is derived from the active run, so late joiners see the same weather. */
+export function fieldFog(match: Match): FieldFog | undefined {
+  if (match.status !== 'live') return undefined
+  for (const run of match.schedule?.runs ?? []) {
+    if (run.phase !== 'running' || run.endAt === undefined) continue
+    const fog = catalog(match)[run.event].effects.find(effect => effect.kind === 'fog')
+    if (fog) return { start: run.startAt, end: Math.min(run.endAt, match.endAt), fadeTicks: ticks(fog.fade), density: fog.density }
+  }
+  return undefined
+}
 
 /** Whether the map can host the event: its site pool, and what its effects need. */
 export function canHost(match: Match, definition: FieldEventDefinition) {

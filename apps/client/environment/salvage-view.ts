@@ -5,6 +5,7 @@ import {
 import { salvageDeck, salvageRail } from '../../../packages/content/maps/salvage'
 import type { SalvagePose } from '../../../packages/shared/combat/salvage'
 import { addStageSolid } from './architecture'
+import { fieldFogGLSL, fieldFogUniforms } from './field-fog'
 import { EnvironmentKit } from './kit'
 import type { EnvironmentMaterials } from './materials'
 
@@ -51,24 +52,30 @@ export class SalvageView {
     this.coupler = new Mesh(new PlaneGeometry(3.55, 0.28), new ShaderMaterial({
       toneMapped: false,
       uniforms: {
+        ...fieldFogUniforms,
         uSignal: { value: new Color(0xffae59) }, uHot: { value: new Color(0xffe7ae) },
         time: { value: 0 }, loadSignal: { value: 0 },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
+        varying float vDistance;
         void main() {
           vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+          vec4 view = modelViewMatrix * vec4(position, 1.);
+          vDistance = length(view.xyz);
+          gl_Position = projectionMatrix * view;
         }
       `,
       fragmentShader: /* glsl */ `
         uniform vec3 uSignal, uHot;
         uniform float time, loadSignal;
         varying vec2 vUv;
+        varying float vDistance;
+        ${fieldFogGLSL}
         void main() {
           float stripes = smoothstep(.30, .68, sin((vUv.x * 5. + vUv.y * .42 - time * .78) * 6.283));
           vec3 signal = mix(uSignal * (.23 + loadSignal * .18), uHot, stripes * loadSignal);
-          gl_FragColor = vec4(signal, 1.);
+          gl_FragColor = vec4(throughFieldFog(signal, vDistance), 1.);
           #include <colorspace_fragment>
         }
       `,

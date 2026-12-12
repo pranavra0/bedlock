@@ -37,7 +37,7 @@ export class WakeView {
     this.geometry.setAttribute('position', this.positions).setAttribute('color', this.colors)
     this.geometry.setIndex(new BufferAttribute(new Uint32Array(maxPilots * capacity * 6), 1).setUsage(DynamicDrawUsage))
     this.ribbon = new Mesh(this.geometry, new MeshBasicMaterial({
-      vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false, side: DoubleSide, toneMapped: false, fog: false,
+      vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false, side: DoubleSide, toneMapped: false,
     }))
     this.ribbon.frustumCulled = false
     scene.add(this.ribbon)

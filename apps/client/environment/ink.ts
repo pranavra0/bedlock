@@ -3,6 +3,7 @@ import {
 } from 'three'
 import { palette } from './palette'
 import { holeGLSL, holeUniforms } from './materials'
+import { fieldFogGLSL, fieldFogUniforms } from './field-fog'
 
 export type InkPoint = readonly [number, number, number]
 export type InkStroke = { from: InkPoint; to: InkPoint; weight: number }
@@ -19,7 +20,7 @@ export function makeEnvironmentInk(strokes: readonly InkStroke[]) {
   const viewport = new Vector2(1, 1)
   const material = new ShaderMaterial({
     transparent: true, depthWrite: false, toneMapped: false,
-    uniforms: { uViewport: { value: viewport }, uInk: { value: new Color(palette.ink) }, ...holeUniforms },
+    uniforms: { uViewport: { value: viewport }, uInk: { value: new Color(palette.ink) }, ...holeUniforms, ...fieldFogUniforms },
     vertexShader: /* glsl */ `
       attribute vec3 strokeStart, strokeEnd;
       attribute float weight;
@@ -64,11 +65,13 @@ export function makeEnvironmentInk(strokes: readonly InkStroke[]) {
       varying vec3 vStroke;
       varying vec3 vInkWorld;
       ${holeGLSL}
+      ${fieldFogGLSL}
       void main() {
         if (burnedAway(vInkWorld)) discard;
         float aa = min(.75, fwidth(vStroke.x) * .58);
         float coverage = 1.0 - smoothstep(max(0.0, vStroke.y - aa), vStroke.y + aa, abs(vStroke.x));
-        gl_FragColor = vec4(uInk, coverage * vStroke.z);
+        float visibility = 1.0 - fieldFogOpacity(distance(cameraPosition, vInkWorld));
+        gl_FragColor = vec4(uInk, coverage * vStroke.z * visibility);
         #include <colorspace_fragment>
       }
     `,

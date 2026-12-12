@@ -78,7 +78,8 @@ export function addAtmosphere(scene: Scene, materials: EnvironmentMaterials) {
       ${sunShafts}
       void main() {
         vec3 ray = normalize(vRay);
-        gl_FragColor = vec4(waterVeil(scatterSunlight(skyGradient(ray), ray), ray, 180.0), 1.0);
+        vec3 sky = mix(scatterSunlight(skyGradient(ray), ray), uFieldFogColor, uFieldFogStrength);
+        gl_FragColor = vec4(waterVeil(sky, ray, 180.0), 1.0);
         #include <colorspace_fragment>
       }
     `,
@@ -129,7 +130,7 @@ export function addAtmosphere(scene: Scene, materials: EnvironmentMaterials) {
         pigment = mix(mix(uCloud, uCloudLight, .64), pigment, vPigment.w);
         float baseHaze = (1.0 - smoothstep(-.48, -.10, vBrush.z)) * .26 * vPigment.w;
         pigment = mix(pigment, skyGradient(ray), mix(vPigment.x, 1.0, baseHaze));
-        gl_FragColor = vec4(waterVeil(pigment, ray, 180.0), cover);
+        gl_FragColor = vec4(waterVeil(pigment, ray, 180.0), cover * (1.0 - uFieldFogStrength));
         #include <colorspace_fragment>
       }
     `,

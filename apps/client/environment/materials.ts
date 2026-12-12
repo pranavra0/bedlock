@@ -9,6 +9,7 @@ import { explosionLightingGLSL, explosionLightUniforms } from '../explosion-ligh
 import { palette, style, type Quality } from './palette'
 import { makeSurfaceNoise, paintNoiseGLSL } from './noise'
 import { illustratedKind, illustratedMaterialsGLSL } from './illustrated-materials'
+import { fieldFogGLSL, fieldFogUniforms } from './field-fog'
 import { submergedGLSL, waterCausticGLSL, waterGLSL, waterPaint, waterRippleCount, waterSurface, type WaterOptions, type WaterShape } from './water'
 
 export const staticShadowLayer = 1
@@ -267,6 +268,7 @@ export const atmosphereGLSL = /* glsl */ `
   uniform vec4 uFog;
   uniform float uFogMax, uSunWarmth, uTime;
   ${submergedGLSL}
+  ${fieldFogGLSL}
 
   float sunward(vec3 ray) {
     float glance = max(0.0, dot(ray.xz, normalize(uSun.xz)));
@@ -308,6 +310,7 @@ export const atmosphereGLSL = /* glsl */ `
 `
 
 const atmosphere = {
+  ...fieldFogUniforms,
   uTime: { value: 0 },
   uSun: { value: new Vector3(...style.sun.direction).normalize() },
   uSkyHorizon: { value: new Color(palette.skyHorizon) },
@@ -469,7 +472,8 @@ export const lightingGLSL = /* glsl */ `
       float reach = smoothstep(.02, .14, below) * (1.0 - smoothstep(.4, 2.8, below));
       paint *= 1.0 + .36 * waterCaustic(world.xz + world.y * uSun.xz, uTime) * reach * uWaterCamera.y;
     }
-    return waterVeil(mix(paint, hazeColor(ray), veil(cameraPosition, world, distanceToEye)), ray, distanceToEye);
+    vec3 hazed = mix(paint, hazeColor(ray), veil(cameraPosition, world, distanceToEye));
+    return waterVeil(throughFieldFog(hazed, distanceToEye), ray, distanceToEye);
   }
 `
 
@@ -505,6 +509,7 @@ export class CelMaterial extends MeshToonMaterial {
             horizonColor(ray), 0.16 * veil(cameraPosition, world, distanceToEye));
           outgoingLight = waterVeil(outgoingLight, ray, distanceToEye);
           outgoingLight = mix(outgoingLight, uDamageTint, uDamageFlash);
+          outgoingLight = throughFieldFog(outgoingLight, distanceToEye);
         ` : /* glsl */ `
           vec3 outgoingLight = aerial(cel(diffuseColor.rgb, world, worldNormal, -ray, uRimScale)
             + totalEmissiveRadiance + blast, world, ray, distanceToEye);
@@ -992,8 +997,8 @@ const waterFragmentShader = /* glsl */ `
     vec3 normal = normalize(vNormal);
     vec4 water = paintedWater(uColor, vWorld, normal, eye, vWaterPoint, vWaterDepth);
     water.rgb += explosionLight(vWorld, normal, uColor);
-    gl_FragColor = vec4(waterVeil(mix(water.rgb, hazeColor(-eye), veil(cameraPosition, vWorld, distanceToEye)),
-      -eye, distanceToEye), water.a);
+    vec3 hazed = mix(water.rgb, hazeColor(-eye), veil(cameraPosition, vWorld, distanceToEye));
+    gl_FragColor = vec4(waterVeil(throughFieldFog(hazed, distanceToEye), -eye, distanceToEye), water.a);
     #include <colorspace_fragment>
   }
 `

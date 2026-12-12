@@ -2,6 +2,7 @@ import { finals } from '../../packages/content/match/finals'
 import { FinalView } from './final-view'
 import { MeteorView } from './meteor-view'
 import { triggerFieldEvent } from '../../packages/shared/match/field-events'
+import type { FieldEventId } from '../../packages/content/match/events'
 import { practiceMotor } from '../../packages/shared/combat/components'
 import { operators } from '../../packages/shared/match/world'
 import { BrowserBenchmark } from './environment/benchmark'
@@ -911,7 +912,7 @@ async function start() {
     },
   }
 
-  function restartSolo() {
+  function restartSolo(configure?: Parameters<MatchConnection['restart']>[1]) {
     if (!connection?.isSolo) return
     void lock()
     options = readOptions()
@@ -919,7 +920,7 @@ async function start() {
     message.hidden = true
     clock.reset()
     input.clear()
-    connection.restart(options)
+    connection.restart(options, configure)
   }
 
   function exit(disconnected: boolean) {
@@ -953,13 +954,14 @@ async function start() {
     switchArena(range)
     void lock()
   }
-  element<HTMLButtonElement>('practice-meteor').onclick = () => {
+  function practiceEvent(event: FieldEventId) {
     if (joiningRoom || connection && !connection.isSolo) return
     practice = false
     if (!connection?.isSolo) connection = MatchConnection.solo(handlers, map)
-    connection.restart(readOptions(), match => { triggerFieldEvent(match, 'meteorShower') })
-    void lock()
+    restartSolo(match => { triggerFieldEvent(match, event) })
   }
+  element<HTMLButtonElement>('practice-meteor').onclick = () => practiceEvent('meteorShower')
+  element<HTMLButtonElement>('practice-fog').onclick = () => practiceEvent('fogBank')
   element<HTMLButtonElement>('practice-meteor').hidden = !map.meteorSites?.length
   element('refill-practice-vitals').onclick = () => {
     if (!practice) return
@@ -1332,6 +1334,7 @@ async function start() {
       strikes: ranged ? strikeStates(rangeWorld) : connection?.ffa?.strikes ?? [], holes: shownHoles, holders,
       preview: aiming ? strikeTarget(arena) : undefined }, elapsed, camera.view)
     stage.meteorTint(meteors.update(connection?.ffa?.meteor, viewTick, elapsed, camera.view))
+    stage.fieldFog(connection?.ffa?.fog, viewTick)
     finalView.update(connection?.ffa?.final, connection?.ffa?.status === 'final', arena.id)
     finalView.percents(remote)
     sparkles.resize(canvas.clientHeight, camera.view.fov)

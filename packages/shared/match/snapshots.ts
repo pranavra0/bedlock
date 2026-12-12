@@ -1,4 +1,5 @@
 import { finalState } from './final'
+import { fieldFog } from './field-events'
 import { operators, pickups, deliveries } from './world'
 import { combatEntitySnapshotView, snapshotCombatEntities } from '../combat/entity-snapshot'
 import { pilotPoseView } from '../combat/presentation'
@@ -26,6 +27,7 @@ export function withMatchSnapshotViews(match: Match, encode: (snapshots: Readonl
 
 function captureSnapshots(match: Match, detach: boolean) {
   const roster = operators(match)
+  const fog = fieldFog(match)
   const ffa: FfaState = {
     round: match.round, status: match.status,
     remaining: match.status === 'lobby' ? 0 : seconds(match.endAt - match.tick),
@@ -39,6 +41,7 @@ function captureSnapshots(match: Match, detach: boolean) {
       id, release, approach, time: (match.tick - releaseAt) * TICK, released,
     })),
     meteor: match.meteor && structuredClone(match.meteor),
+    ...(fog && { fog }),
     prism: prismState(match),
     strikes: strikeStates(match),
     ...(match.debugBots && { bots: roster.flatMap(pilot => pilot.brain ? [botReport(pilot.brain, pilot)] : []) }),
