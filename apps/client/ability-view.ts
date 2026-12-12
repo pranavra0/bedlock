@@ -15,6 +15,7 @@ import { distanceToTerrain, hasClearPath, stageSurface } from '../../packages/sh
 import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { AbilityBatch, abilityInk, effectPlane, makeAbilityMaterial, type AbilityInk } from './ability-material'
 import { RailgunEffects, railgunMuzzle, railgunViewOffset } from './railgun-effects'
+import { FirebirdView } from './firebird-view'
 import { FrostbiteView } from './frostbite-view'
 import { practiceMotor } from '../../packages/shared/combat/components'
 import { chillOf } from '../../packages/shared/combat/traction'
@@ -49,6 +50,7 @@ export class AbilityView {
   private readonly ends: number[] = []
   private readonly wallMotion = new Map<string, { revision: number; warps?: number; velocity: Vec3; scrapeAt: number }>()
   private readonly railgun: RailgunEffects
+  private readonly firebird: FirebirdView
   private readonly frostbite: FrostbiteView
   private readonly forms: GunbotForms
   private readonly direction = new Vector3()
@@ -72,6 +74,7 @@ export class AbilityView {
     this.pulses = new AbilityBatch(inkBudget[tier], material)
     this.railgun = new RailgunEffects(scene)
     this.forms = new GunbotForms(scene, tier)
+    this.firebird = new FirebirdView(scene)
     this.frostbite = new FrostbiteView(scene, material, tier !== 'low')
     this.footprint.frustumCulled = false
     this.footprint.geometry.setAttribute('position', this.footprintPositions)
@@ -101,6 +104,7 @@ export class AbilityView {
     }
     this.frostbite.finish()
     this.forms.finish()
+    this.firebird.finish()
     this.finishFrame()
     for (let i = this.ends.length - 1; i >= 0; i--) {
       if (this.ends[i] > this.clock) continue
@@ -120,6 +124,7 @@ export class AbilityView {
     this.railgun.clear()
     this.forms.clear()
     this.frostbite.clear()
+    this.firebird.finish()
     this.finishFrame()
   }
 
@@ -135,6 +140,7 @@ export class AbilityView {
     if (actor.drone?.phase === 'deployed' && actor.drone.ability === 'magnet' && actor.health > 0) {
       this.drawMagnet(arena, chestPoint(actor))
     }
+    if (actor.health > 0 && actor.drone?.phase === 'deployed' && actor.drone.ability === 'firebird') this.firebird.wings(actor, tick, this.clock)
     this.forms.actor(actor, tick, camera)
     if ((actor.recovering || actor.staggered) && length(actor.velocity) > 4) this.drawTrail(actor)
     if (actor.guarding) this.drawGuard(actor)
@@ -148,6 +154,7 @@ export class AbilityView {
   }
 
   private drawPlaceable(placed: PlaceableView, tick: number) {
+    if (placed.cue === 'firebird' && tick < placed.until) this.firebird.trail(placed, tick, this.clock)
     if (placed.cue !== 'spike-ball' || tick >= placed.until) return
     let ball = this.spikeBalls[this.spikeBallCount]
     if (!ball) {
@@ -178,7 +185,7 @@ export class AbilityView {
       this.drawGooseDraft(drone)
       return
     }
-    if (drone.phase === 'deployed' && (drone.ability === 'magnet' || drone.ability === 'railgun')) return
+    if (drone.phase === 'deployed' && (drone.ability === 'firebird' || drone.ability === 'magnet' || drone.ability === 'railgun')) return
     const tint = drone.phase === 'rebooting' || !drone.ability ? color.ink : pilotAbilities[drone.ability].color
     const pulse = drone.phase === 'deployed' ? .62 + Math.sin(this.clock * 5) * .08 : .5
     this.add({ shape: abilityInk.orbit, point: drone.position, axis: up, width: pulse, height: pulse, color: tint,
@@ -440,6 +447,12 @@ export class AbilityView {
             color: tint, opacity: .85, life: .5, growth: 4.2 })
           this.streak(point, direction, tint, 4.5, .35)
         }
+        break
+      case 'firebird':
+        this.flash(point, 0xffed82, cue === 'cast' ? 3 : 1.2)
+        this.light(point, tint, 1.6, 15)
+        this.pulse({ shape: abilityInk.pressure, point, axis: direction, width: 1.6, height: 1.6, color: tint, opacity: 1, life: .4, growth: 4 })
+        if (cue === 'impact') this.streak(point, direction, 0xffcc29, 5, .4)
         break
       case 'wheel':
         if (cue === 'cast') {

@@ -95,11 +95,11 @@ it('matches the seeded match trace through the scramble, Sumo and results', () =
     expect(frame.ffa.result?.placement).toHaveLength(5)
   } finally { disposeMatch(match) }
   expect(run.checkpoints).toEqual([
-    'd3a02fd22cb4ee6ea513ce2c72c775bb3fefeb7648435b38bd20f5a213da4a73',
-    'a450ded098ceb1c41e93a63cc6b24fdb704b278034d0045b6c2afebd8cb60118',
-    'b4ab0ed8430c2e3e57061086a8ca8c18c9012f64295d573d56703b531015af55',
-    '1e902533a086011599ed6aa62d753f160f61431c958bc4ffdfa490e424ae0dd6',
-    '6066fc899c9e4115619e7beb10ec8a11be63e08322a0f1e3480467762fba791a',
+    '408bae54ae7a40797fa59c53076cb197401c97ee40e3d397f3cde7c9e1f7ca50',
+    '93e6c9cb687538613cfd4e9418cf6b8dcb3d7f2d80796534d15160741a468964',
+    '58661349584829bb5de2288d2ed4def6988eb1a09c09fc7e7fece6fdce0b2c91',
+    '0daec3fb63f6a79d1732da56d2ec1fb8a7f8c9ff10335ac73ac7d20acbbc5957',
+    '17eb8eda4d632cc702a7f05b40542d520ac6fb79d9631fd9bad702c1baae5c3b',
     '00797887e04da2347255aa6caa1ddab53cea8bb352c5056d37a087720c4230eb',
     'b8d060c135e47f0270a8f834463582eec9d897df3eda30e547f9badab87cce87',
   ])

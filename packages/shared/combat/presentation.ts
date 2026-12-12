@@ -152,7 +152,7 @@ function droneView(arena: Pilot): DroneView | undefined {
   if (!state) return
   return { phase: state.phase, ...(state.ability && { ability: state.ability }), position: state.pose.position,
     facing: state.facing, health: state.vitals.value,
-    ...(state.phase === 'deployed' && state.ability === 'railgun' && { castAt: state.castAt }),
+    ...(state.phase === 'deployed' && (state.ability === 'railgun' || state.ability === 'firebird') && { castAt: state.castAt }),
     ...(state.phase === 'deployed' && state.ability === 'goose' && { speed: length(state.motion.velocity) }) }
 }
 

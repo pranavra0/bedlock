@@ -4,7 +4,7 @@ import { cut } from '../physics/stage'
 import type { Pilot } from './combatant'
 import { operatorMotor } from './components'
 import { applyDamage } from './damage'
-import { droneId, droneOf, rollingWith } from './drone'
+import { droneId, droneOf, overdrive, rollingWith } from './drone'
 import { abilityCue } from './events'
 import { contactCandidates, sphereShape, sweepHitboxes } from './hitboxes'
 import { isDead, ticks } from './rules'
@@ -23,7 +23,7 @@ export function collectRams(world: CombatWorld, pilots: readonly Pilot[], starts
   if (!starts || world.prediction) return []
   const rams: Ram[] = []
   for (const pilot of pilots) {
-    const wheel = rollingWith(pilot)
+    const wheel = rollingWith(pilot) ?? overdrive(pilot)
     const state = droneOf(pilot)
     if (!wheel || !state || isDead(pilot.vitals)) continue
     const m = pilot.movement
@@ -49,15 +49,15 @@ export function collectRams(world: CombatWorld, pilots: readonly Pilot[], starts
 
 export function resolveRams(world: CombatWorld, rams: readonly Ram[]) {
   for (const { pilot, target, hurt, pushable, point, direction, speed } of rams) {
-    const wheel = rollingWith(pilot)
+    const wheel = rollingWith(pilot) ?? overdrive(pilot)
     const state = droneOf(pilot)
     if (!wheel || !state) continue
-    const { ram, roll } = wheel
+    const { ram } = wheel
     state.struck = { ...state.struck, [target]: world.tick + ticks(ram.rehit) }
     const cause = { kind: 'actor', source: pilot.id } as const
     if (hurt) applyDamage(world, { source: pilot.id, target, point, direction,
       amount: Math.round(ram.damage + Math.max(0, speed - ram.minimumSpeed) * ram.damagePerSpeed), delivery: 'ability' })
-    const force = ram.impulse * Math.max(0.6, Math.min(1.4, speed / roll.topSpeed))
+    const force = ram.impulse * Math.max(0.6, Math.min(1.4, speed / ('roll' in wheel ? wheel.roll.topSpeed : wheel.topSpeed)))
     if (pushable) queueImpulse(world, target, { vector: scale(unit(plus(direction, vec(0, ram.lift))), force), strong: true, cause })
     // Running a pilot over knocks patches out along the roll, like a launch.
     if (hurt && world.entities.get(target, operatorMotor)) world.policy.knocked?.(pilot.id, target, 'launch', direction)

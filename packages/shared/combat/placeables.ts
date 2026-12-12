@@ -205,7 +205,7 @@ function resolveContacts(world: CombatWorld, id: Entity, state: Placeable, owner
     applyDamage(world, { source, target, point, direction: away, amount: contact.damage, delivery: 'ability' })
     const movement = entities.get(target, motion)
     const response = entities.get(target, body)
-    if (movement && response && !isDead(box.target.vitals) && response.available?.(source) !== false) {
+    if (!contact.damageOnly && movement && response && !isDead(box.target.vitals) && response.available?.(source) !== false) {
       const velocity = movement.velocity
       const normalSpeed = dot(velocity, away)
       const escaping = Math.max(0, normalSpeed)

@@ -71,6 +71,7 @@ const gunshots: Record<PilotWeapon, Shot> = {
   launcher: { cue: 'gun-launcher', volume: 0.38 },
 }
 const abilityCasts: Record<Ability, Shot> = {
+  firebird: { cue: 'meteor-blast', volume: 0.72 },
   frostbite: { cue: 'swing-heavy', volume: 0.43 },
   railgun: { cue: 'railgun-charge', volume: 0.57 },
   magnet: { cue: 'magnet', volume: 0.38 },
@@ -84,6 +85,7 @@ const abilityCasts: Record<Ability, Shot> = {
 }
 /** Ability-specific layers that play alongside any explosion preset. */
 const abilityImpacts: Partial<Record<Ability, Shot>> = {
+  firebird: { cue: 'wheel-ram', volume: 0.46 },
   frostbite: { cue: 'crack', volume: 0.56 },
   railgun: { cue: 'railgun-impact', volume: 0.78 },
   wheel: { cue: 'wheel-ram', volume: 0.55 },

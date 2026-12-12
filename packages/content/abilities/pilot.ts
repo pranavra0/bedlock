@@ -22,6 +22,8 @@ type Behavior =
   | ({ kind: 'placeable' } & PlaceableTuning)
   | { kind: 'plunge'; range: number; radius: number; waveRange: number; waveHalfAngle: number; hitHeight: number; damage: number; damagePerMeter: number; maxDamage: number; lift: number }
   | ({ kind: 'vortex' } & VortexTuning)
+  | { kind: 'overdrive'; duration: number; runSpeed: number; topSpeed: number; acceleration: number; ram: RollAbility['ram']
+      interval: number; trail: PlaceableTuning }
   | { kind: 'attract'; duration: number; radius: number; speed: number; grip: number }
   | ({ kind: 'roll' } & RollAbility)
   | ({ kind: 'guided' } & GuidedTuning)
@@ -37,7 +39,7 @@ export interface PlaceableTuning {
   expansion?: { radius: number; time: number }
   armedTime: number
   retractTime: number
-  contact: { damage: number; bounceSpeed: number; restitution: number; momentumKeep: number; lift: number; rehit: number; selfDamage?: boolean }
+  contact: { damage: number; bounceSpeed: number; restitution: number; momentumKeep: number; lift: number; rehit: number; selfDamage?: boolean; damageOnly?: boolean }
 }
 
 /** Twister's flight and its funnel. */
@@ -184,6 +186,12 @@ export const pilotAbilities = {
     contact: { damage: 34, bounceSpeed: 25, restitution: 0.75, momentumKeep: 0.4, lift: 0.48, rehit: 0.65, selfDamage: true } },
   magnet: { name: 'Magnet', symbol: '∩', description: 'The gunbot surrounds you with a magnetic field that pulls in nearby loose patches and loot you can collect', color: 0xbd87ff,
     charges: 2, kind: 'attract', duration: 5, radius: 12, speed: 23, grip: 7 },
+  firebird: { name: 'Firebird', symbol: '✦', color: 0xff5025, charges: 1,
+    description: 'Ignite for 10 seconds. Sprint and fly with endless fuel, smash through enemies at speed and leave a burning wake',
+    kind: 'overdrive', duration: 10, runSpeed: 24, topSpeed: 56, acceleration: 2.6,
+    ram: { minimumSpeed: 16, damage: 32, damagePerSpeed: 0.85, impulse: 36, lift: 0.42, keep: 1, rehit: 0.55, radius: 1.85 },
+    interval: 0.05, trail: { radius: 1.45, speed: 0, deployTime: 0, armedTime: 1.6, retractTime: 0,
+      contact: { damage: 7, bounceSpeed: 0, restitution: 0, momentumKeep: 1, lift: 0, rehit: 0.65, damageOnly: true } } },
   frostbite: { name: 'Frostbite', symbol: '❄', description: 'Sweep the arena with a freezing wave. Enemies keep their speed but lose steering, and anyone can slide across the ice it leaves behind', color: 0x83dcff,
     charges: 2, kind: 'chill-wave', range: 26, halfAngle: 0.82, hitHeight: 6, frontWidth: 0.85, travel: 0.38, duration: 0.52,
     damage: 24, chill: { duration: 2.8, steering: 0.05, drag: 0.04 },

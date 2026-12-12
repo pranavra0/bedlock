@@ -28,7 +28,7 @@ import { airMeleeCues, canGetUp, dashOutOfReactions, hangMotion, knockedDown, se
 import { airChargeSpeed, airTurnScale, chargeMotion, holdHoverSpeed, spendStored } from './air-duel'
 import { impulseBody, redirectContact, redirectedVelocity, takeForce, useRedirect } from './spatial'
 import { chillOf, surfaceGrip } from './traction'
-import { pilotingDrone, rollingWith } from './drone'
+import { overdrive, pilotingDrone, rollingWith } from './drone'
 import { catchRail, settleTraversal, stepRail, touchGadgets, type TraversalCue } from '../movement/traversal'
 
 export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean }) {
@@ -110,6 +110,18 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const rail = network ? stepRail(m, network, step, {
     release: Boolean(impulse || requests?.burst || fueledStrike || rope || wheel || downed || m.rocket.plunge > 0 || m.mantle),
     jetsBlocked: policy?.jetsCut }, cues) : 'off'
+  const boost = overdrive(entity)
+  const base = m.tuning
+  if (boost) {
+    const rocket = base.rocket
+    m.rocket.fuel = rocket.capacity
+    m.rocket.depleted = false
+    m.rocket.refuelIn = 0
+    m.tuning = { ...base, runSpeed: boost.runSpeed, groundAcceleration: base.groundAcceleration * boost.acceleration,
+      rocket: { ...rocket, consumption: 0, softSpeed: boost.topSpeed, maxSpeed: Math.max(rocket.maxSpeed, boost.topSpeed),
+        acceleration: rocket.acceleration * boost.acceleration, airTurnRate: rocket.airTurnRate * boost.acceleration,
+        fastTurnRate: rocket.fastTurnRate * boost.acceleration } }
+  }
   if (rail !== 'riding') stepMovement(m, rail === 'hopped' ? { ...step, jump: false } : step, lunge,
     steering * (policy?.thrust ?? 1), steering, impulse,
     { lateral: policy?.lateral, boostBlocked: policy?.jetsCut,
@@ -117,6 +129,7 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
       glide: chargeGravity === 1 && m.traversal.carry <= 0 ? rig?.glide : undefined,
       hoverBrake: sword && hoverHold ? (entry, loss) => holdHoverSpeed(entity, hoverHold, entry, loss) : undefined,
       rope: requests?.burst ? undefined : rope, skate: rig?.skate, roll: wheel?.roll, ...requests })
+  m.tuning = base
   if (network) {
     if (rail === 'off' && !rope && !wheel) catchRail(m, network, cues)
     touchGadgets(m, network, before, cues)

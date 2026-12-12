@@ -25,7 +25,7 @@ import { applyDamage } from './damage'
 import { detonate } from './impacts'
 import type { CombatTurn, CombatWorld } from './world'
 import { operatorMotor } from './components'
-import { placeableThrow, throwPlaceable } from './placeables'
+import { spawnPlaceable, placeableThrow, throwPlaceable } from './placeables'
 import { impulseBody } from './spatial'
 import { castChillWave } from './chill-wave'
 
@@ -86,11 +86,17 @@ export function deployedKind(state: DroneState | undefined) {
 /** The deployed gunbot is part of something else (its ball, the pilot's wheel, the speaker on the shoulder). */
 function partOfForm(state: DroneState) {
   const kind = deployedKind(state)
-  return kind === 'projectile' && state.form !== undefined || kind === 'roll' || kind === 'shout' || kind === 'railgun'
+  return kind === 'projectile' && state.form !== undefined || kind === 'overdrive' || kind === 'roll' || kind === 'shout' || kind === 'railgun'
 }
 
 /** Physical: it can be shot, batted and pulled. */
 const physical = (state: DroneState) => droneActive(state) && !partOfForm(state)
+
+export function overdrive(entity: Pilot) {
+  const state = droneOf(entity)
+  const definition = state?.phase === 'deployed' && state.ability ? pilotAbilities[state.ability] : undefined
+  return definition?.kind === 'overdrive' ? definition : undefined
+}
 
 /** Big Wheel's tuning while the pilot is rolling. */
 export function rollingWith(entity: Pilot) {
@@ -247,6 +253,7 @@ export function commandDrone(entity: Pilot, pressed: boolean | undefined) {
       state.motion.velocity = scale(aim, definition.cruiseSpeed)
       abilityCue(entity, ability, 'cast', from, { to: plus(from, aim) })
       break
+    case 'overdrive':
     case 'roll':
       state.pose.position = chestPoint(entity.movement)
       abilityCue(entity, ability, 'cast', state.pose.position, { duration: definition.duration })
@@ -373,8 +380,15 @@ function perform(entity: Pilot, state: DroneState, forwardHeld: boolean) {
       if (performingAbility(entity)) state.recallAt = tick + ticks(droneTuning.linger)
       drift(entity, state)
       break
+    case 'overdrive':
     case 'roll':
       state.pose.position = chestPoint(entity.movement)
+      if (definition.kind === 'overdrive' && length(entity.movement.velocity) >= definition.ram.minimumSpeed
+        && (tick - (state.castAt ?? tick)) % Math.max(1, ticks(definition.interval)) === 0) {
+        const id = JSON.stringify(['trail', entity.id, entity.life.revision, tick])
+        spawnPlaceable(world, id, state.pose.position, vec(), definition.trail,
+          { origin: entity.id, credit: entity.id, lifecycle: entity.id }, ability)
+      }
       state.motion.velocity = { ...entity.movement.velocity }
       break
     case 'attract': {

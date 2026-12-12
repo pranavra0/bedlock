@@ -15,6 +15,7 @@ const snowflake = Array.from({ length: 6 }, (_, index) => {
 export const abilityGlyphs: Record<Ability, string> = {
   frostbite: snowflake,
   railgun: 'M54 154h101l40 36h237l26 24H175l-42 24H54zm0 120h79l42 24h283l-26 24H195l-40 36H54zm218-33h123l38 15-38 15H272z',
+  firebird: 'M256 466L190 345 82 302l74-9L32 205l107 27L12 52l179 99 65 120 65-120L500 52 373 232l107-27-124 88 74 9-108 43zM256 211l-39-79 39-95 39 95z',
   magnet: 'M88 266a168 168 0 0 1 336 0v134h-96V266a72 72 0 0 0-144 0v134H88zm0 154h96v40H88zm240 0h96v40h-96zM271 259l-62 85h42l-10 68 62-91h-42z',
   'spike-ball': 'M256 24l36 110 102-52-18 113 112 61-112 61 18 113-102-52-36 110-36-110-102 52 18-113-112-61 112-61-18-113 102 52z',
   // Beach ball by Delapouite. https://game-icons.net/1x1/delapouite/beach-ball.html
