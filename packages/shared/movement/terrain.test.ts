@@ -5,6 +5,7 @@ import { flat, length, reject, scale, vec, type Vec3 } from './math'
 import { createMotor, type MovementMotor } from './motor'
 import { stepMovement, type MovementInput } from './locomotion'
 import { pilotMovement } from './pilot'
+import { TICK } from './tuning'
 import { createStage, type StageSolid } from '../physics/stage'
 import { sampleHeightfield } from '../physics/heightfield'
 
@@ -96,5 +97,6 @@ it('refuses to walk up a face steeper than the walkable limit and wall jumps off
   expect(jumper.grounded).toBe(false)
   step(jumper, 1, { wish: north, jump: true })
   expect(jumper.mode).toBe('Wall jump')
-  expect(jumper.velocity.z).toBeGreaterThan(5)
+  // Input still points into the wall, so air steering opposes the kick on this tick.
+  expect(jumper.velocity.z).toBeCloseTo(pilotMovement.wallPush - pilotMovement.airAcceleration * TICK, 2)
 })

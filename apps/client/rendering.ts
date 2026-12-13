@@ -69,7 +69,13 @@ const forward = new Vector3(0, 0, -1)
  * gun sits just past the near plane; the muzzle (the group origin) lies ahead.
  */
 const viewmodel = { scale: 0.34, rear: new Vector3(0.078, -0.072, -0.13) }
-const muzzleFlashSeconds = 0.05
+const gunMotion = {
+  pistol: { kick: 0.24, pitch: 0.20, roll: 0.05, catchAt: 0.06, settleAt: 0.14, overshoot: 0.22, flash: 0.045, width: 0.10, length: 0.19 },
+  smg: { kick: 0.15, pitch: 0.08, roll: 0.09, catchAt: 0.034, settleAt: 0.078, overshoot: 0.12, flash: 0.032, width: 0.08, length: 0.14 },
+  shotgun: { kick: 0.75, pitch: 0.53, roll: 0.09, catchAt: 0.105, settleAt: 0.29, overshoot: 0.32, flash: 0.065, width: 0.28, length: 0.26 },
+  sniper: { kick: 0.51, pitch: 0.16, roll: 0.03, catchAt: 0.11, settleAt: 0.26, overshoot: 0.09, flash: 0.05, width: 0.09, length: 0.42 },
+  launcher: { kick: 0.62, pitch: 0.34, roll: 0.13, catchAt: 0.16, settleAt: 0.38, overshoot: 0.19, flash: 0.08, width: 0.20, length: 0.34 },
+} satisfies Record<PilotWeapon, Record<string, number>>
 const muzzleSpark = new OctahedronGeometry(1)
 
 function magnetShell() {
@@ -359,7 +365,9 @@ export class Runner {
   private readonly muzzleFlash = new Mesh(muzzleSpark, new MeshBasicMaterial({
     color: 0xffc373, transparent: true, depthWrite: false, fog: false,
   }))
-  private muzzleFlashFor = 0
+  private firingWeapon: PilotWeapon = 'pistol'
+  private shotAge = Infinity
+  private shotSide = 1
   /** The gunbot's own world pose; the drawn pose blends it toward the viewmodel. */
   private readonly hipPosition = new Vector3()
   private readonly hipRotation = new Quaternion()
@@ -429,8 +437,6 @@ export class Runner {
   private readonly exitPivot = new Vector3()
   private droneSpin = 0
   private shotAt = -Infinity
-  private recoil = 0
-  private recoilPitch = 0
   private commitFlash = 0
   private committed = false
   private time = 0
@@ -618,13 +624,12 @@ export class Runner {
     if (this.ragdoll || this.exit || tick === this.shotAt) return false
     this.shotAt = tick
     this.stopActing()
-    const kick = { pistol: 0.21, smg: 0.13, shotgun: 0.56, sniper: 0.41, launcher: 0.51 }[weapon]
-    this.recoil = kick
-    this.recoilPitch = kick * (weapon === 'launcher' || weapon === 'shotgun' ? 1.15 : 0.65)
-    this.droneBounceVelocity += kick * 3.8
-    this.muzzleFlashFor = muzzleFlashSeconds
+    this.firingWeapon = weapon
+    this.shotAge = 0
+    this.shotSide *= -1
+    this.droneBounceVelocity += gunMotion[weapon].kick * 3.8
     this.muzzleFlash.rotation.z = Math.random() * Math.PI
-    this.impactRecoil = kick * 0.28
+    this.impactRecoil = gunMotion[weapon].kick * 0.28
     return true
   }
 
@@ -730,7 +735,7 @@ export class Runner {
     this.ragdoll?.dispose()
     this.ragdoll = undefined
     this.exit = this.reaction = this.acting = this.actingKey = undefined
-    this.idleFor = this.droneSpin = this.recoilPitch = 0
+    this.idleFor = this.droneSpin = 0
     this.shotAt = -Infinity
     this.footPlant.restore()
     this.wallReach.reset()
@@ -751,7 +756,7 @@ export class Runner {
     this.motionSampled = false
     this.feltAcceleration.set(0, 0, 0)
     this.kicked = false
-    this.gestureFor = this.blendFor = this.trailFor = this.recoil = this.yawOffset = this.hipYaw = this.slideIntro = 0
+    this.gestureFor = this.blendFor = this.trailFor = this.yawOffset = this.hipYaw = this.slideIntro = 0
     this.contactHold.clear()
     this.swingMotion = 'slash'
     this.damageFlashFor = 0
@@ -763,7 +768,8 @@ export class Runner {
     this.droneOrbit = 0
     this.dronePlaced = false
     this.held = false
-    this.muzzleFlashFor = 0
+    this.shotAge = Infinity
+    this.shotSide = 1
     this.muzzleFlash.visible = false
     this.droneBounce = this.droneBounceVelocity = 0
     this.compression = this.verticalSpeed = this.impactRecoil = 0
@@ -1160,12 +1166,18 @@ export class Runner {
     this.magnet.visible = away?.phase === 'deployed' && away.ability === 'magnet'
     this.held = false
     this.drone.scale.setScalar(1)
-    this.muzzleFlashFor = Math.max(0, this.muzzleFlashFor - elapsed)
-    this.muzzleFlash.visible = this.muzzleFlashFor > 0
+    const motion = gunMotion[this.firingWeapon]
+    const flash = Math.max(0, 1 - this.shotAge / motion.flash)
+    // The gun kicks back, catches past its rest pose, then settles.
+    const kick = 1 - MathUtils.smoothstep(this.shotAge, 0, motion.catchAt)
+    const catchPhase = MathUtils.smoothstep(this.shotAge, motion.catchAt * 0.45, motion.settleAt)
+    const recoil = kick - motion.overshoot * Math.sin(Math.PI * catchPhase)
+    this.shotAge += elapsed
+    this.muzzleFlash.visible = flash > 0 && !away
     if (this.muzzleFlash.visible) {
-      const life = this.muzzleFlashFor / muzzleFlashSeconds
-      this.muzzleFlash.scale.set(0.09 * (0.6 + life * 0.4), 0.09 * (0.6 + life * 0.4), 0.16 * life)
-      this.muzzleFlash.material.opacity = life
+      const width = motion.width * (0.6 + flash * 0.4)
+      this.muzzleFlash.scale.set(width, width, motion.length * flash)
+      this.muzzleFlash.material.opacity = flash
     }
     if (!this.drone.visible) return
     this.droneMixer.update(elapsed)
@@ -1192,7 +1204,7 @@ export class Runner {
       this.droneModel.rotation.y = Math.PI
       this.droneSpin = 0
       this.droneModel.rotation.z = away.phase === 'rebooting' ? Math.sin(this.time * 7) * 0.5 : 0
-      this.recoil = MathUtils.damp(this.recoil, 0, 20, elapsed)
+      this.droneModel.rotation.x = 0
       this.hipPosition.copy(this.drone.position)
       this.hipRotation.copy(this.drone.quaternion)
       return
@@ -1200,7 +1212,6 @@ export class Runner {
     this.held = true
     this.droneModel.visible = true
     this.tool.visible = true
-    this.droneModel.rotation.z = 0
     this.droneOrbit += elapsed * (1.15 + Math.min(speed * 0.2, 1.15) + (boosting ? 0.7 : 0))
     const orbitSin = Math.sin(this.droneOrbit)
     const orbitCos = Math.cos(this.droneOrbit)
@@ -1236,19 +1247,18 @@ export class Runner {
       this.hipPosition.y = MathUtils.damp(this.hipPosition.y, this.barrel.y, 8.5, elapsed)
       this.hipPosition.z = MathUtils.damp(this.hipPosition.z, this.barrel.z, 8.5, elapsed)
     }
-    this.hipRotation.slerp(this.targetRotation, this.recoil > 0.05 ? 1 : 1 - Math.exp(-elapsed * 34))
-    this.drone.position.copy(this.hipPosition).addScaledVector(this.aim, -this.recoil * 0.76)
+    this.hipRotation.slerp(this.targetRotation, kick > 0.25 ? 1 : 1 - Math.exp(-elapsed * 34))
+    const travel = recoil * motion.kick
+    this.drone.position.copy(this.hipPosition).addScaledVector(this.aim, -travel * 0.76)
     this.drone.quaternion.copy(this.hipRotation)
     this.droneModel.position.y = 0.16 + Math.sin(this.time * 4.1) * 0.028
-    this.droneModel.position.z = 0.2 + this.recoil * 0.25
-    this.recoil = MathUtils.damp(this.recoil, 0, this.weapon === 'launcher' || this.weapon === 'sniper' ? 12 : 20, elapsed)
-    this.recoilPitch = MathUtils.damp(this.recoilPitch, 0, 14, elapsed)
-    this.gun.position.z = this.recoil
-    const shotAge = this.muzzleFlashFor / muzzleFlashSeconds
-    const muzzleStretch = MathUtils.smoothstep(shotAge, 0.4, 1) * 0.44
-    const squash = Math.min(0.33, this.recoil * 0.56) * (1 - shotAge * 0.78)
-    this.tool.scale.set(1 + squash * 0.4, 1 + squash * 0.4, 1 + muzzleStretch - squash)
-    this.droneModel.rotation.x = this.recoilPitch
+    this.droneModel.position.z = 0.2 + travel * 0.25
+    this.gun.position.z = travel
+    this.gun.rotation.set(recoil * motion.pitch * 0.36, 0, recoil * motion.roll * this.shotSide)
+    const squash = Math.max(0, travel) * (1 - flash) * 0.52
+    this.tool.scale.set(1 + squash * 0.5, 1 + squash * 0.5, 1 + flash * 0.3 - squash)
+    this.droneModel.rotation.x = recoil * motion.pitch
+    this.droneModel.rotation.z = recoil * motion.roll * this.shotSide
     this.droneModel.rotation.y = Math.PI + Math.PI * 2 * MathUtils.smoothstep(1 - this.droneSpin / 0.48, 0, 1)
     this.droneSpin = Math.max(0, this.droneSpin - elapsed)
   }

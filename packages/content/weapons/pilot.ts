@@ -71,14 +71,14 @@ export const recoilRead = { burst: 0.03, store: 1.1, storeSeconds: 1.2 }
 export const pilotWeapons = {
   [permanentWeapon]: { name: 'Pistol', rate: 4.5, spread: 0.004, recoil: 0.007, range: 100, pellets: 1,
     magazine: 12, reload: 1.3, reserve: Infinity, mass: 0,
-    projectileModel: 'bolt', flight: boltFlight(9) },
+    projectileModel: 'bolt', flight: boltFlight(9, { speed: 270 }) },
   smg: { name: 'SMG', rate: 12, spread: 0.011, recoil: 0.0045, range: 60, pellets: 1,
     magazine: 32, reload: 1.5, reserve: 2, mass: 0.06,
     projectileModel: 'bolt', flight: boltFlight(6, { speed: 175, range: 60, falloff: 18 }) },
   // A two-shell blaster: each blast shoves the target hard and kicks the shooter back.
   shotgun: { name: 'Shotgun', rate: 2.2, spread: 0.068, recoil: 0.04, range: 38, pellets: 7,
     magazine: 2, magazineGrowth: 0, reload: 1.5, reserve: 5, kick: 10, mass: 0.12,
-    projectileModel: 'bolt', flight: boltFlight(7, { speed: 150, range: 38, falloff: 9, floor: 0.45, push: 4.4, pushLift: 0.35, fuelOnReturn: false }) },
+    projectileModel: 'bolt', flight: boltFlight(10, { speed: 150, range: 38, falloff: 9, floor: 0.45, push: 5.5, pushLift: 0.35, fuelOnReturn: false }) },
   sniper: { name: 'Sniper', hitscan: true, rate: 1.1, spread: 0.002, recoil: 0.05, range: 155, pellets: 1,
     magazine: 5, magazineGrowth: 1, reload: 2.1, reserve: 1, mass: 0.14,
     projectileModel: 'bolt', flight: boltFlight(40, { speed: 320, radius: 0.16, range: 155, falloff: 75, hits: 2, push: 4, effect: { pluck: true } }) },
@@ -106,7 +106,7 @@ export const weaponForms: Record<PilotWeapon, readonly [WeaponForm, WeaponForm]>
   // Twin: the gunbot fires from both sides. Ricochet: bolts bounce once off terrain, round corners.
   pistol: [
     { name: 'Twin pistol', pellets: 2, spread: 0.014 },
-    { name: 'Ricochet pistol', pellets: 2, spread: 0.014, flight: boltFlight(9, { ricochet: 1 }) },
+    { name: 'Ricochet pistol', pellets: 2, spread: 0.014, flight: boltFlight(9, { speed: 270, ricochet: 1 }) },
   ],
   // Hose: the stream pushes and holds a pilot in place. Juggle: it hangs an airborne pilot.
   smg: [
@@ -117,7 +117,7 @@ export const weaponForms: Record<PilotWeapon, readonly [WeaponForm, WeaponForm]>
   shotgun: [
     { name: 'Double-kick shotgun', kick: 21 },
     { name: 'Slug shotgun', kick: 24, pellets: 1, spread: 0.003,
-      flight: boltFlight(48, { speed: 170, radius: 0.22, range: 60, falloff: 30, floor: 0.6, effect: { launch: 24, lift: 0.45 } }) },
+      flight: boltFlight(56, { speed: 170, radius: 0.22, range: 60, falloff: 30, floor: 0.6, effect: { launch: 24, lift: 0.45 } }) },
   ],
   // Pin: a body hit stops the target's momentum (a hang). Rail: pierces three, a headshot launches.
   sniper: [

@@ -141995,10 +141995,10 @@
       "id": "sunburst/steel--39--91--86",
       "name": "steel · sunburst",
       "region": "sunburst",
-      "pivot": { "x": -40.5, "y": -91, "z": -87
+      "pivot": { "x": -35.5, "y": -91, "z": -87
       },
       "transform": {
-        "position": { "x": -40.5, "y": -91, "z": -87
+        "position": { "x": -35.5, "y": -91, "z": -87
         },
         "rotation": { "x": 0, "y": 0, "z": 0
         },
@@ -142007,7 +142007,7 @@
       },
       "visual": {
         "solid": {
-          "center": { "x": -40.5, "y": -91, "z": -87
+          "center": { "x": -35.5, "y": -91, "z": -87
           },
           "size": { "x": 2, "y": 220, "z": 2
           },
@@ -142020,14 +142020,14 @@
         {
           "id": "sunburst/steel--39--91--86/collision",
           "solid": {
-            "center": { "x": -40.5, "y": -91, "z": -87
+            "center": { "x": -35.5, "y": -91, "z": -87
             },
             "size": { "x": 2, "y": 220, "z": 2
             },
             "tone": "steel"
           },
           "transform": {
-            "position": { "x": -40.5, "y": -91, "z": -87
+            "position": { "x": -35.5, "y": -91, "z": -87
             },
             "rotation": { "x": 0, "y": 0, "z": 0
             },
@@ -142091,10 +142091,10 @@
       "id": "sunburst/steel--20--91--68",
       "name": "steel · sunburst",
       "region": "sunburst",
-      "pivot": { "x": -19.5, "y": -91, "z": -67
+      "pivot": { "x": -24.5, "y": -91, "z": -67
       },
       "transform": {
-        "position": { "x": -19.5, "y": -91, "z": -67
+        "position": { "x": -24.5, "y": -91, "z": -67
         },
         "rotation": { "x": 0, "y": 0, "z": 0
         },
@@ -142103,7 +142103,7 @@
       },
       "visual": {
         "solid": {
-          "center": { "x": -19.5, "y": -91, "z": -67
+          "center": { "x": -24.5, "y": -91, "z": -67
           },
           "size": { "x": 2, "y": 220, "z": 2
           },
@@ -142116,14 +142116,14 @@
         {
           "id": "sunburst/steel--20--91--68/collision",
           "solid": {
-            "center": { "x": -19.5, "y": -91, "z": -67
+            "center": { "x": -24.5, "y": -91, "z": -67
             },
             "size": { "x": 2, "y": 220, "z": 2
             },
             "tone": "steel"
           },
           "transform": {
-            "position": { "x": -19.5, "y": -91, "z": -67
+            "position": { "x": -24.5, "y": -91, "z": -67
             },
             "rotation": { "x": 0, "y": 0, "z": 0
             },

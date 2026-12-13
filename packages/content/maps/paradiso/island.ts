@@ -1112,11 +1112,11 @@ function build(): ParadisoBuild {
   }
   // Each storey specifies its ceiling, use, and optional setbacks from the lot.
   // Keep the centre clear on through routes.
-  type Storey = [top: number, use: 'solid' | 'arcade' | 'hall' | 'loft', inset?: number, shift?: number]
+  type Storey = [top: number, use: 'solid' | 'arcade' | 'hall' | 'loft', inset?: number, shift?: number, postInset?: number]
   const tower = (x: number, z: number, width: number, depth: number,
     roof: 'tower' | 'crown' | 'cat' | 'bolt', ...levels: Storey[]) => {
     let base = rectFooting(x, z, width, depth) - 1
-    levels.forEach(([top, use, inset = 0, shift = 0], i) => {
+    levels.forEach(([top, use, inset = 0, shift = 0, postInset = 0], i) => {
       const w = width - inset, d = depth - inset, cx = x + shift
       const h = top - base - 1, side = i % 2 ? -1 : 1
       cityPart(deck(cx, top, z, w, d, 1, i % 2 ? 'oxide' : 'deck'), i === levels.length - 1 ? roof : 'tower')
@@ -1127,7 +1127,7 @@ function build(): ParadisoBuild {
       } else if (h > 0 && use === 'arcade') {
         for (const sign of [-1, 1]) {
           const px = sign * (w / 2 - 1)
-          wall(px, sign * side * (d / 2 - 1), 2, 2, h, 'steel')
+          wall(px - sign * postInset, sign * side * (d / 2 - 1), 2, 2, h, 'steel')
           wall(px, -sign * side * (d / 2 - 2.5), 2, 5)
         }
       } else if (h > 0) {
@@ -1327,7 +1327,8 @@ function build(): ParadisoBuild {
   )
   // Two climbing runs flank the open valley to Launch Peak. The diagonal
   // return over the valley crosses well above the downhill flight line.
-  tower(-30, -77, 23, 22, 'bolt', [20, 'arcade'], [30, 'loft'], [41, 'solid', 3], [52, 'hall', 3], [63, 'arcade', 6], [74, 'solid', 9])
+  // Set the Switchyard arcade posts back from the North Portal below.
+  tower(-30, -77, 23, 22, 'bolt', [20, 'arcade', 0, 0, 5], [30, 'loft'], [41, 'solid', 3], [52, 'hall', 3], [63, 'arcade', 6], [74, 'solid', 9])
   tower(-37, -106, 18, 17, 'tower', [18, 'solid'], [29, 'hall'], [40, 'solid', 6, 3])
   tower(21, -79, 24, 22, 'tower', [18, 'arcade'], [29, 'loft'], [40, 'arcade'], [51, 'arcade', 3, 1])
   tower(44, -99, 21, 21, 'cat', [19, 'arcade'], [30, 'solid', 4], [41, 'solid', 4], [52, 'arcade', 4], [63, 'loft', 4], [74, 'solid', 5], [85, 'hall', 5])

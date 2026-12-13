@@ -180,7 +180,8 @@ it('lands a 120 ms shooter’s lead on a strafing target only with spawn-time la
         return compensate && position ? { position, height: target.movement.height } : undefined
       } })
     const shooter = make('shooter', vec())
-    const runner = make('runner', vec(-8, 0, -24))
+    // Leave travel after the initial lag-compensated sweep so this exercises both phases.
+    const runner = make('runner', vec(-8, 0, -36))
     const strafe = { runner: { movement: { wish: vec(1, 0, 0) } } }
     for (let tick = 0; tick < 60; tick++) {
       step(strafe)

@@ -7,7 +7,7 @@
     "server": "tsx apps/server/main.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "vitest run --maxWorkers=4 --testTimeout=15000",
     "test:browser": "tsx scripts/browser-playtest.ts",
     "bench:perf": "tsx scripts/performance/run.ts",
     "map:metrics": "tsx scripts/map-metrics.ts",

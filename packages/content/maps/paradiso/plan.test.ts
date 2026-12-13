@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { editedParadisoMap } from '../edited-paradiso'
 import { paradiso, skyIslands, sunsetSpires, tunnels } from './island'
 import { canPlace, groundPosition, hasClearPath, stageSurface } from '../../../shared/physics/stage'
 import { length, minus, plus, vec } from '../../../shared/movement/math'
@@ -82,8 +83,11 @@ describe('Paradiso plan', () => {
     }
   })
 
-  it('supports two underground loops and their surfaced exits in collision and navigation', () => {
-    const world = createCombatWorld(paradiso().map, { authoritative: true })
+  it.each([
+    { source: 'generated', map: () => paradiso().map },
+    { source: 'saved', map: editedParadisoMap },
+  ])('supports two underground loops and their surfaced exits in the $source map', ({ map }) => {
+    const world = createCombatWorld(map(), { authoritative: true })
     try {
       for (const tunnel of tunnels.filter(tunnel => tunnel.region === 'underground')) {
         const points = railPath(tunnel.path, { spacing: 2 })

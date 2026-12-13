@@ -95,14 +95,16 @@ it('deals full bolt damage to a prop within falloff range and less beyond it', (
   expect(dealt).toBeLessThan(damage)
 })
 
-it('kicks the shotgun shooter back and shoves a struck body away and upward', () => {
+it('lands a full close-range shotgun blast, kicking the shooter back and shoving the target upward', () => {
   const { arena, step } = pilot(vec(40, 0, -8))
   const { world } = arena
   setPracticeLoadout(arena, { weapon: 'shotgun' })
   const prop = world.entities.create('crate')
   const propMotion = { velocity: vec() }
   addBody(world, prop, { position: vec(0.65, 1.2, -4) }, propMotion, { mass: 2 })
-  addPropHurtbox(world, prop, [{ center: vec(), shape: sphereShape(0.9) }], createVitals())
+  const vitals = createVitals()
+  const health = vitals.value
+  addPropHurtbox(world, prop, [{ center: vec(), shape: sphereShape(0.9) }], vitals)
   const level = { ...idle.aim, pitch: 0 }
   step({}, 20, level)
   const before = arena.movement.velocity.z
@@ -110,6 +112,7 @@ it('kicks the shotgun shooter back and shoves a struck body away and upward', ()
   // Aiming down -z, the kick sends the shooter toward +z.
   expect(arena.movement.velocity.z - before).toBeGreaterThan(pilotWeapons.shotgun.kick * 0.5)
   step({}, 4, level)
+  expect(health - vitals.value).toBe(pilotWeapons.shotgun.pellets * pilotWeapons.shotgun.flight.pierce!.damage)
   expect(propMotion.velocity.z).toBeLessThan(-2)
   expect(propMotion.velocity.y).toBeGreaterThan(0)
   expect(activeSlot(arena.weaponControl.arsenal)!.ammo).toBe(pilotWeapons.shotgun.magazine - 1)
