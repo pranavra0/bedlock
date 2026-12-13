@@ -1,3 +1,4 @@
+import { groundPosition } from '../../packages/shared/physics/stage'
 import { colosseum } from '../../packages/content/maps/courses/colosseum'
 import { emoteCooldown, relayEmote, type EmoteSession } from '../../packages/shared/match/emote'
 import { impulseBody } from '../../packages/shared/combat/spatial'
@@ -71,7 +72,7 @@ beforeAll(async () => { await RAPIER.init() })
 afterEach(() => { for (const session of sessions.splice(0)) disposeMatch(session) })
 
 function match(rules: Partial<FfaRules> = {}, ids = ['a', 'b'], onPatchSpill?: (verb: SpillVerb) => void) {
-  const session = testMatch({ ...ffaRules, countdown: 0, finalWeights: { sumo: 1, drop: 0, gates: 0, salvage: 0 }, ...rules }, undefined, 1, 47, 'sluice', onPatchSpill)
+  const session = testMatch({ ...ffaRules, countdown: 0, finalWeights: { sumo: 1, drop: 0, gates: 0, salvage: 0, lastStand: 0 }, ...rules }, undefined, 1, 47, 'sluice', onPatchSpill)
   sessions.push(session)
   for (const id of ids) joinMatch(session, id)
   for (const id of ids) setReady(session, id, true)
@@ -612,7 +613,7 @@ it('awards the remaining pilot the round when opponents leave the scramble', () 
   expect(session.self().ffa).toMatchObject({ status: 'finished', result: { winner: 'a', placement: [{ id: 'a' }] } })
 })
 
-const rush = { duration: 1, finalWeights: { sumo: 0, gates: 0, drop: 0, salvage: 1 } }
+const rush = { duration: 1, finalWeights: { sumo: 0, gates: 0, drop: 0, salvage: 1, lastStand: 0 } }
 
 it('claims shared salvage in entity order, caps cargo and banks once per haul', () => {
   const session = match(rush, ['b', 'a'])
@@ -687,4 +688,60 @@ it('ranks the first pilot to bank a tied score ahead of the seeded leader', () =
   resetMovement(late.movement, colosseum.depots[0])
   stepMatch(session)
   expect(session.self().ffa.final!.ranking.map(rank => [rank.id, rank.score])).toEqual([[early.id, 1], [late.id, 1]])
+})
+
+const stand = { duration: 1, finalRespawn: 0.1, finalWeights: { sumo: 0, gates: 0, drop: 0, salvage: 0, lastStand: 1 } }
+
+it('keeps combat kits in Last Stand and counts waiting pilots until their last life is lost', () => {
+  const session = match(stand, ['a', 'b', 'c'])
+  const a = session.arena('a')
+  const b = session.arena('b')
+  setPracticeLoadout(a, { weapon: 'shotgun', ability: 'twister', rig: 'anchor' })
+  addPatches(a, 'weight', 3)
+  session.advance(session.endAt - session.tick)
+  expect(a.abilities.equipped).toBe('twister')
+  expect(a.rig.id).toBe('anchor')
+  expect(a.patches.weight).toBe(3)
+  expect(a.weaponControl.arsenal.slots.some(slot => slot.weapon === 'shotgun')).toBe(true)
+  for (let lives = 2; lives >= 0; lives--) {
+    a.life.spawnProtectedUntil = 0
+    applyDamage(session, { source: 'c', target: 'a', amount: a.vitals.max, delivery: 'weapon' })
+    expect(isDead(a.vitals)).toBe(true)
+    if (lives) environmentDamage(b, 'fall', b.vitals.max)
+    session.advance(ticks(stand.finalRespawn))
+    expect(session.status).toBe('final')
+    expect(session.self().ffa.final?.ranking.find(rank => rank.id === 'a')?.score).toBe(lives)
+    expect(isDead(a.vitals)).toBe(lives === 0)
+  }
+  expect(a.vitals.respawnAt).toBe(0)
+  const venue = session.map.finals!.lastStand!
+  resetMovement(b.movement, plus(venue.center, vec(0, venue.floor - venue.center.y - 1)))
+  stepMatch(session)
+  expect(session.status).toBe('finished')
+  expect(session.result?.winner).toBe('c')
+  expect(session.result?.placement.map(rank => rank.id)).toEqual(['c', 'b', 'a'])
+})
+
+it('warns before removing Last Stand rings, keeps the core and ranks equal lives by health at timeout', () => {
+  const session = match({ ...stand, finalDuration: 8 })
+  session.advance(session.endAt - session.tick)
+  const venue = session.map.finals!.lastStand!
+  const outer = plus(venue.center, vec(25))
+  expect(groundPosition(session.terrain, outer, 2)).toBeDefined()
+  for (const id of ['a', 'b']) resetMovement(session.arena(id).movement, venue.rejoin[session.arena(id).seat].spawn)
+  session.advance(ticks(1))
+  expect(session.self().ffa.final?.collapse).toEqual({ fallen: 0, warning: 1 })
+  session.advance(ticks(1))
+  expect(groundPosition(session.terrain, outer, 2)).toBeUndefined()
+  session.advance(ticks(4))
+  expect(session.self().ffa.final?.collapse).toEqual({ fallen: 3 })
+  expect(groundPosition(session.terrain, venue.center, 2)).toBeDefined()
+  applyDamage(session, { source: 'b', target: 'a', amount: 10, delivery: 'weapon' })
+  session.advance(ticks(2))
+  expect(session.result?.winner).toBe('b')
+  setReady(session, 'a', true)
+  setReady(session, 'b', true)
+  stepMatch(session)
+  expect(session.status).toBe('live')
+  expect(groundPosition(session.terrain, outer, 2)).toBeDefined()
 })

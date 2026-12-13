@@ -10,7 +10,7 @@ import { type Pilot } from '../combat/combatant'
 import { type BotBrain, createBot } from './bot'
 import { type InputCommand, SPAWN_PITCH, idleInput, MAX_REWIND_TICKS } from './protocol'
 import { type HistoryPose, applyCommands, recordHistory, rewindPose } from './commands'
-import type { CrateSize, Loot, ProgressEvent, SoloOptions, RoundStatus, FfaState, FinalRank } from './ffa'
+import type { CrateSize, Loot, ProgressEvent, SoloOptions, RoundStatus, FfaState, FinalState, FinalRank } from './ffa'
 import type { FieldLootState } from './field-loot'
 import type { StructureTarget } from '../combat/hitboxes'
 import type { Vec3 } from '../movement/math'
@@ -103,6 +103,7 @@ export interface Match extends CombatWorld {
   finalId: FinalId
   /** The last final this room played, which the next draw avoids. */
   lastFinal?: FinalId
+  collapse?: FinalState['collapse']
   finalStart: number
   finalRanks?: FinalRank[]
   /** Map loot spawner state for the round (`field-loot.ts`), on maps with a loot layout. */

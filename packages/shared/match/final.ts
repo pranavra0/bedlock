@@ -1,6 +1,7 @@
+import { syncRings } from '../physics/collapse'
 import { inCourse } from '../../content/maps/courses'
 import { colosseum } from '../../content/maps/courses/colosseum'
-import { finalIds, finals, salvage, drop, gates as gateRun, sumo, type DropVenue, type FinalId } from '../../content/match/finals'
+import { finalIds, finals, lastStand, salvage, drop, gates as gateRun, sumo, type DropVenue, type FinalId } from '../../content/match/finals'
 import type { Seat } from '../../content/maps/arena'
 import { equipAbility } from '../combat/abilities'
 import { respawn, resetForPhase } from '../combat/combatant'
@@ -62,6 +63,10 @@ export function finalSeat(match: Match, pilot: Operator): Seat {
     if (!rank?.score) return seats[pilot.seat % seats.length]
     return rejoin[((rank.gate ?? 0) - 1 + rejoin.length) % rejoin.length]
   }
+  if (match.finalId === 'lastStand' && venues?.lastStand) {
+    const seats = rank?.score === lastStand.lives ? venues.lastStand.seats : venues.lastStand.rejoin
+    return seats[pilot.seat % seats.length]
+  }
   if (match.finalId === 'sumo' && venues?.sumo) return venues.sumo.seats[pilot.seat % venues.sumo.seats.length]
   return colosseum.seats[pilot.seat % colosseum.seats.length]
 }
@@ -74,7 +79,9 @@ export function beginFinal(match: Match) {
   match.field = undefined
   match.lastFinal = match.finalId
   match.finalStart = match.tick
-  match.finalRanks = ranking(match).map(rank => ({ ...rank, score: 0, ...(match.finalId === 'gates' && { gate: 0 }),
+  const startingScore = match.finalId === 'lastStand' ? lastStand.lives : 0
+  match.finalRanks = ranking(match).map(rank => ({ ...rank, score: startingScore,
+    ...(match.finalId === 'gates' && { gate: 0 }),
     ...(match.finalId === 'salvage' && { carried: 0, cargoValue: 0 }),
     ...(match.finalId === 'sumo' && { selfDestructs: 0, dealt: 0 }) }))
     .sort((a, b) => match.tieOrder.indexOf(a.seat) - match.tieOrder.indexOf(b.seat))
@@ -91,7 +98,7 @@ export function beginFinal(match: Match) {
       pilot.life.knockbackImmune = true
     }
     resetForPhase(pilot)
-    equipAbility(pilot.abilities, undefined)
+    equipAbility(pilot.abilities, match.finalId === 'lastStand' ? pilot.abilities.equipped : undefined)
     pilot.queue.length = 0
     pilot.history.clear()
     topUpAmmo(pilot.weaponControl.arsenal)
@@ -102,7 +109,13 @@ export function beginFinal(match: Match) {
 /** The final's tick, after combat: scoring by contact, boundary resets and standings. */
 export function stepFinal(match: Match) {
   switch (match.finalId) {
-    case 'sumo': checkBlastZones(match); break
+    case 'lastStand': {
+      advanceLastStand(match)
+      const contenders = match.finalRanks?.filter(rank => rank.score > 0 && getOperator(match, rank.id))
+      if (contenders && contenders.length <= 1) return finishFinal(match)
+      break
+    }
+    case 'sumo': checkBlastZones(match, 'ring-out'); break
     case 'salvage': advanceSalvage(match); break
     case 'drop': advanceDrop(match); break
     case 'gates': advanceGates(match); break
@@ -110,15 +123,32 @@ export function stepFinal(match: Match) {
   if (match.tick >= match.endAt) finishFinal(match)
 }
 
+function advanceLastStand(match: Match) {
+  const venue = match.map.finals?.lastStand
+  if (!venue) return
+  const interval = (match.endAt - match.finalStart) / (venue.rings.length + 1)
+  const elapsed = match.tick - match.finalStart
+  const fallen = Math.min(venue.rings.length, Math.floor(elapsed / interval))
+  const until = Math.ceil((fallen + 1) * interval) - elapsed
+  match.collapse = { fallen, ...(fallen < venue.rings.length && until <= ticks(lastStand.warning)
+    && { warning: Math.ceil(until / ticks(1)) }) }
+  syncRings(match.terrain, venue, fallen)
+  checkBlastZones(match, 'fall')
+}
+
 export function finalRanking(match: Match): FinalRank[] {
   return [...(match.finalRanks ?? [])].sort((a, b) => Number(!getOperator(match, a.id)) - Number(!getOperator(match, b.id))
-    || b.score - a.score || (a.reachedAt ?? Infinity) - (b.reachedAt ?? Infinity)
+    || b.score - a.score
+    || (b.eliminatedAt ?? 0) - (a.eliminatedAt ?? 0)
+    || (match.finalId === 'lastStand' ? (getOperator(match, b.id)?.vitals.value ?? 0) - (getOperator(match, a.id)?.vitals.value ?? 0) : 0)
+    || (a.reachedAt ?? Infinity) - (b.reachedAt ?? Infinity)
     || (a.selfDestructs ?? 0) - (b.selfDestructs ?? 0) || (b.dealt ?? 0) - (a.dealt ?? 0) || b.patches - a.patches)
     .map(rank => ({ ...rank }))
 }
 
 export function finalState(match: Match): FinalState {
   return { id: match.finalId, ranking: finalRanking(match),
+    ...(match.collapse && { collapse: { ...match.collapse } }),
     ...(match.status === 'final' && match.finalId === 'salvage' && { salvage: salvagePieces(match) }) }
 }
 
@@ -138,10 +168,10 @@ export function markFinalHit(match: Match, source: string, target: string) {
   victim.progress.lastHitAt = match.tick
 }
 
-/** Sumo's second tiebreak: total percent dealt to rivals. */
+/** Damage dealt breaks ties in Last Stand and percent dealt breaks ties in Sumo. */
 export function countFinalDamage(match: Match, damage: Damage, amount: number) {
-  if (match.status !== 'final' || match.finalId !== 'sumo' || damage.source === damage.target
-    || !getOperator(match, damage.target) || !match.entities.get(damage.target, damagePercent)) return
+  if (match.status !== 'final' || (match.finalId !== 'sumo' && match.finalId !== 'lastStand') || damage.source === damage.target
+    || !getOperator(match, damage.target) || (match.finalId === 'sumo' && !match.entities.get(damage.target, damagePercent))) return
   const rank = rankOf(match, damage.source)
   if (rank) rank.dealt = (rank.dealt ?? 0) + amount
 }
@@ -156,6 +186,14 @@ export function scoreFinalDeath(match: Match, damage: Damage) {
   const { lastHitter: hitter, lastHitAt = -Infinity } = victim.progress
   delete victim.progress.lastHitter
   delete victim.progress.lastHitAt
+  if (match.finalId === 'lastStand') {
+    const rank = rankOf(match, victim.id)
+    if (rank && --rank.score === 0) {
+      rank.eliminatedAt = match.tick
+      victim.vitals.respawnAt = 0
+    }
+    return
+  }
   if (match.finalId !== 'sumo') return
   if (hitter && hitter !== victim.id && getOperator(match, hitter) && match.tick - lastHitAt <= ticks(sumo.credit)) {
     score(match, hitter, sumo.points.ringOut)
@@ -167,15 +205,13 @@ export function scoreFinalDeath(match: Match, damage: Damage) {
   if (rank) rank.selfDestructs = (rank.selfDestructs ?? 0) + 1
 }
 
-/** Sumo: leaving the blast-zone box is a ring-out. */
-function checkBlastZones(match: Match) {
-  const venue = match.map.finals?.sumo
+function checkBlastZones(match: Match, cause: 'ring-out' | 'fall') {
+  const venue = match.map.finals?.[match.finalId]
   if (!venue) return
-  const { min, max } = venue.box
   for (const pilot of operators(match)) {
-    const { x, y, z } = pilot.movement.position
-    if (isDead(pilot.vitals) || x >= min.x && x <= max.x && y >= min.y && y <= max.y && z >= min.z && z <= max.z) continue
-    environmentDamage(pilot, 'ring-out', pilot.vitals.max)
+    if (!isDead(pilot.vitals) && !inCourse(venue, pilot.movement.position)) {
+      environmentDamage(pilot, cause, pilot.vitals.max)
+    }
   }
 }
 

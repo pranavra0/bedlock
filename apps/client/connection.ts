@@ -1,3 +1,4 @@
+import { syncRings } from '../../packages/shared/physics/collapse'
 import { isEmote, type EmoteAction, type EmoteCue } from '../../packages/shared/match/emote'
 import { guidanceTarget } from '../../packages/shared/combat/components'
 import { chestPoint } from '../../packages/shared/combat/aim'
@@ -340,6 +341,7 @@ export class MatchConnection {
     const before = this.arena.movement.position
     const revision = this.arena.life.revision
     const warps = this.arena.abilities.warps
+    syncRings(world.terrain, this.map.finals?.lastStand, snapshot.ffa.final?.collapse?.fallen)
     syncFractures(this.arena.world, snapshot.fractures ?? freshFractures(this.arena.world))
     cutHoles(this.arena.world, snapshot.holes ?? [])
     restorePilot(this.arena, snapshot.self)

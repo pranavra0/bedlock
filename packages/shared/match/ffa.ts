@@ -100,6 +100,8 @@ export interface FinalRank extends Rank {
   done?: boolean
   /** The tick the score was reached. The first to a score ranks ahead. */
   reachedAt?: number
+  /** Last Stand ranks eliminated pilots by survival time. */
+  eliminatedAt?: number
   /** Sumo: ring-outs with nobody credited, and percent dealt to rivals. Both break ties. */
   selfDestructs?: number
   dealt?: number
@@ -114,6 +116,7 @@ export interface MatchResult {
 export interface FinalState {
   id: FinalId
   ranking: FinalRank[]
+  collapse?: { fallen: number; warning?: number }
   salvage?: { id: string; value: number; position: Vec3 }[]
 }
 

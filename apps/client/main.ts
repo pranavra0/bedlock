@@ -1,3 +1,4 @@
+import { syncRings } from '../../packages/shared/physics/collapse'
 import { createBellView } from './bell-view'
 import { finals } from '../../packages/content/match/finals'
 import { FinalView } from './final-view'
@@ -76,7 +77,7 @@ import { OpponentViews } from './opponent-view'
 import { MatchConnection, type EventPhase, type PresentedMatch } from './connection'
 import { contactFor, impactFeedback, type ContactPose } from './impact-feedback'
 import { AnimeImpact } from './anime-impact'
-import { botTable, element, Hud, showDeathStatus, text } from './ui'
+import { botTable, element, Hud, lifeCount, showDeathStatus, text } from './ui'
 import { persistControls } from './developer-ui'
 import { Menu } from './menu'
 import { createMenuCamera, MenuStage } from './menu-stage'
@@ -339,6 +340,7 @@ async function start() {
   let joiningRoom = false
   let practice = false
   let watching = false
+  const eliminated = () => isDead(arena.vitals) && arena.vitals.respawnAt === 0
   let showRoutes = false
   const telemetry = element<HTMLInputElement>('dev-telemetry')
   const routes = element<HTMLInputElement>('dev-routes')
@@ -454,7 +456,7 @@ async function start() {
       devPreferences.save()
     }
     if (code === 'Tab' && priorStatus !== 'finished') hud.showScore(true)
-    if (watching && (code === 'BracketLeft' || code === 'BracketRight')) {
+    if ((watching || eliminated()) && (code === 'BracketLeft' || code === 'BracketRight')) {
       const players = availableSpectators()
       if (!players.length) return
       const index = players.findIndex(player => player.id === followed)
@@ -792,7 +794,7 @@ async function start() {
       const label = document.createElement('strong')
       const value = document.createElement('span')
       label.textContent = (finished ? `${index + 1}. ` : '') + (playerLabel(rank.id) ?? pilotName(rank.seat, rank.id, arena.id))
-      value.textContent = 'score' in rank ? `${rank.score} pts · ${rank.patches} patches (${rank.peakPatches} peak) · ${rank.stolen} stolen · ${rank.spilled} spilled`
+      value.textContent = 'score' in rank ? `${result?.final === 'lastStand' ? lifeCount(rank.score) : `${rank.score} pts`} · ${rank.patches} patches (${rank.peakPatches} peak) · ${rank.stolen} stolen · ${rank.spilled} spilled`
         : state.ready.includes(rank.id) ? 'Ready' : 'Not ready'
       row.append(label, value)
       return row
@@ -854,7 +856,7 @@ async function start() {
       field.update([], [], [], 0, 0, camera.view.quaternion)
       field.deliveries([], 0, 0, 0)
     }
-    hud.score(state.result?.placement ?? (state.status === 'final' ? state.final?.ranking ?? [] : state.ranking), arena.id)
+    hud.score(state.result?.placement ?? (state.status === 'final' ? state.final?.ranking ?? [] : state.ranking), arena.id, state.final?.id === 'lastStand')
     hud.match(state, snapshot.operators)
     if (debug.checked && state.bots) botTable(state.bots)
     deathKiller = arena.life.killer === 'fall' ? 'Fall' : arena.life.killer === 'ring-out' ? 'Ring-out' : arena.life.killer === 'splat' ? 'Splat' : arena.life.killer === arena.id ? 'Self damage'
@@ -1269,11 +1271,12 @@ async function start() {
     audio.flushConfirmation()
     if (capture || benchmark) simulationMs = performance.now() - simStart
     const load = arena.world.salvage?.pose
+    syncRings(ragdollWorld.world, map.finals?.lastStand, connection?.ffa?.final?.collapse?.fallen)
     ragdollWorld.step(elapsed, arena.world.fractures, load)
     const remote = connection?.remoteOperators() ?? []
     rendered.lerpVectors(previous, current, blend)
     connection?.applyCorrection(rendered, elapsed)
-    const candidates = (watching && (live || final)) ? availableSpectators() : []
+    const candidates = ((watching || eliminated()) && (live || final)) ? availableSpectators() : []
     const target = candidates.find(player => player.id === followed) ?? candidates[0]
     followed = target?.id
     spectating = target && (remote.find(player => player.id === target.id && player.health > 0) ?? target)

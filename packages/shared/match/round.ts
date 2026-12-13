@@ -1,3 +1,4 @@
+import { syncRings } from '../physics/collapse'
 import { salvage } from '../../content/match/finals'
 import { colosseum } from '../../content/maps/courses/colosseum'
 import { advanceMeteorEvent, awardMeteorImpacts } from './meteor-event'
@@ -50,7 +51,10 @@ export function prepareRoundTick(match: Match, tick: number) {
   const supplies = supplyStates(match)
   const prism = prismState(match)
   const final = match.status === 'final' ? match.finalId : undefined
-  const stage = final === 'sumo' ? match.map.finals?.sumo : undefined
+  const venue = match.map.finals?.lastStand
+  const width = venue?.widths[(match.collapse?.fallen ?? 0) + (match.collapse?.warning ? 1 : 0)]
+  const stage = final === 'lastStand' && venue && width ? { ...venue, half: { x: width, z: width } }
+    : final === 'sumo' ? match.map.finals?.sumo : undefined
   const pieces = final === 'salvage' ? salvagePieces(match) : []
   for (const arena of rivals) {
     const { id, brain: bot, lastSequence } = arena
@@ -161,6 +165,8 @@ export function checkVotes(match: Match) {
 }
 
 export function beginRound(match: Match, tick = match.tick) {
+  match.collapse = undefined
+  syncRings(match.terrain, match.map.finals?.lastStand)
   syncFractures(match, freshFractures(match))
   cutHoles(match, [])
   clearFieldEvents(match)

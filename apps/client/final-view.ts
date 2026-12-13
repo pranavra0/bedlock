@@ -1,4 +1,4 @@
-import { BoxGeometry, EdgesGeometry, LineBasicMaterial, LineSegments, CanvasTexture, Group, Mesh, MeshBasicMaterial, OctahedronGeometry, Sprite, SpriteMaterial, TorusGeometry, type Scene } from 'three'
+import { BoxGeometry, EdgesGeometry, LineBasicMaterial, LineSegments, CanvasTexture, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, OctahedronGeometry, Sprite, SpriteMaterial, TorusGeometry, type Scene } from 'three'
 import { colosseum } from '../../packages/content/maps/courses/colosseum'
 import { salvage, gates as gateRun } from '../../packages/content/match/finals'
 import type { ArenaMap } from '../../packages/content/maps/arena'
@@ -52,6 +52,7 @@ function salvageMarkers() {
 }
 
 export class FinalView {
+  private readonly decks: { group: Group; material: MeshStandardMaterial; droppedAt?: number }[] = []
   private readonly group = new Group()
   private readonly rings = new Map<string, Mesh[]>()
   private readonly markers = salvageMarkers()
@@ -68,6 +69,20 @@ export class FinalView {
     this.group.add(this.markers)
     scene.add(this.group)
     const venues = map.finals
+    for (const [index, panels] of (venues?.lastStand?.rings ?? []).entries()) {
+      const material = new MeshStandardMaterial({ color: index % 2 ? 0x506980 : 0x41566c, roughness: 0.75 })
+      const seam = new LineBasicMaterial({ color: 0x90e1ef })
+      const group = new Group()
+      for (const { center, size } of panels) {
+        const panel = new Mesh(new BoxGeometry(size.x, size.y, size.z), material)
+        panel.position.copy(center)
+        panel.add(new LineSegments(new EdgesGeometry(panel.geometry), seam))
+        panel.receiveShadow = true
+        group.add(panel)
+      }
+      this.group.add(group)
+      this.decks.push({ group, material })
+    }
     for (const [id, venue, radius] of [['gates', venues?.gates, gateRun.radius]] as const) {
       if (!venue) continue
       const geometry = new TorusGeometry(radius, 0.18, 8, 48)
@@ -85,6 +100,19 @@ export class FinalView {
   }
 
   update(state: FinalState | undefined, active: boolean, self: string) {
+    const fallen = state?.collapse?.fallen ?? 0
+    const now = performance.now() / 1000
+    for (const [index, deck] of this.decks.entries()) {
+      const warning = active && index === fallen && state?.collapse?.warning
+      const { group, material } = deck
+      material.emissive.setHex(warning ? 0xff430d : 0)
+      if (warning) material.emissiveIntensity = 0.55 + 0.35 * Math.sin(now * 12)
+      if (index < fallen) deck.droppedAt ??= now
+      else deck.droppedAt = undefined
+      const age = deck.droppedAt === undefined ? 0 : now - deck.droppedAt
+      group.visible = age < 1.2
+      if (group.visible) group.position.y = -24 * age * age
+    }
     this.markers.visible = active && state?.id === 'salvage'
     const rank = state?.ranking.find(entry => entry.id === self)
     for (const [id, rings] of this.rings) {

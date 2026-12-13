@@ -72,7 +72,13 @@ export const salvage = final({
   waveSeconds: 3, returnSeconds: 6, noticeSeconds: 2,
 })
 
-export const finals = { sumo, drop, gates, salvage }
+export const lastStand = final({
+  name: 'Last Stand', rules: '3 lives · full kits · dodge the collapsing edges · last pilot standing wins',
+  patches: ['edge', 'drone', 'weight'], favors: ['anchor', 'tether'],
+  duration: 90, respawn: 2, lives: 3, warning: 4,
+})
+
+export const finals = { sumo, drop, gates, salvage, lastStand }
 export type FinalId = keyof typeof finals
 export const finalIds = Object.keys(finals) as FinalId[]
 export type FinalDefinition = typeof finals[FinalId]
@@ -125,6 +131,12 @@ export interface SumoVenue extends CourseArena {
   half: { x: number; z: number }
 }
 
+export interface LastStandVenue extends SumoVenue {
+  rings: readonly (readonly StageBox[])[]
+  widths: readonly number[]
+  rejoin: readonly Seat[]
+}
+
 export interface SalvageVenue extends CourseArena {
   seats: readonly Seat[]
   depots: readonly Vec3[]
@@ -132,4 +144,4 @@ export interface SalvageVenue extends CourseArena {
 }
 
 /** The optional final venues a map carries. The Colosseum (`ArenaMap.rumble`) is always there. */
-export interface FinalVenues { drop?: DropVenue; gates?: GateVenue; sumo?: SumoVenue; salvage?: SalvageVenue }
+export interface FinalVenues { drop?: DropVenue; gates?: GateVenue; sumo?: SumoVenue; lastStand?: LastStandVenue; salvage?: SalvageVenue }

@@ -1,5 +1,5 @@
 import { powers, type PowerId } from '../../packages/content/match/prism'
-import { finals, salvage } from '../../packages/content/match/finals'
+import { finals, lastStand, salvage } from '../../packages/content/match/finals'
 import { damagePercent } from '../../packages/shared/combat/percent'
 import { courseVenues } from '../../packages/content/maps/courses'
 import { droneTuning } from '../../packages/content/drone/gunbot'
@@ -43,6 +43,8 @@ const bounce = (node: HTMLElement, value: string, strength = 1.28) => {
 }
 
 const streakCallouts: Record<number, string> = { 2: 'DOUBLE', 3: 'TRIPLE', 4: 'RAMPAGE', 5: 'UNSTOPPABLE', 6: 'LEGENDARY' }
+
+export const lifeCount = (lives: number) => lives === 1 ? '1 life' : `${lives} lives`
 
 export class Hud {
   grappleKey = 'V'
@@ -178,7 +180,8 @@ export class Hud {
     this.update()
   }
 
-  score(ranking: (Rank | FinalRank)[], self: string) {
+  score(ranking: (Rank | FinalRank)[], self: string, lives = false) {
+    text(element<HTMLTableElement>('match-score').tHead!.rows[0].cells[5], lives ? 'Lives' : 'Final score')
     element<HTMLTableElement>('match-score').tHead!.rows[0].cells[5].hidden = !ranking.some(rank => 'score' in rank)
     while (this.rows.rows.length > ranking.length) this.rows.deleteRow(-1)
     while (this.rows.rows.length < ranking.length) {
@@ -211,13 +214,14 @@ export class Hud {
     text(element('pilot-phase'), final && drawn ? drawn.name : '')
     const cargo = final && rank && 'carried' in rank ? rank as FinalRank : undefined
     const lost = cargo?.lostUntil && this.arena.world.tick < cargo.lostUntil
-    text(element('final-rules'), lost ? 'Out of bounds · cargo lost' : cargo
+    const warning = final && state.final?.collapse?.warning
+    text(element('final-rules'), warning ? `Move inward · orange floor drops in ${warning}s` : lost ? 'Out of bounds · cargo lost' : cargo
       ? `Cargo ${cargo.carried}/${salvage.capacity} · ${cargo.cargoValue} pts · Gold +${salvage.points.high} · Bank at either depot`
       : final && drawn ? drawn.rules : '')
-    text(element('final-reveal'), state.status === 'live' && drawn ? drawn === salvage ? `Final: ${drawn.name} · ${drawn.rules}` : `Final: ${drawn.name} · ${kinds} · favors ${favored}` : '')
+    text(element('final-reveal'), state.status === 'live' && drawn ? drawn === salvage || drawn === lastStand ? `Final: ${drawn.name} · ${drawn.rules}` : `Final: ${drawn.name} · ${kinds} · favors ${favored}` : '')
     if (!rank) return
     const armor = players.find(player => player.id === this.arena.id)?.armor ?? 0
-    const progress = !('score' in rank) ? String(rank.patches) : cargo ? `${cargo.score} banked` : state.final?.id !== 'drop' ? `${rank.score} pts`
+    const progress = !('score' in rank) ? String(rank.patches) : drawn === lastStand ? lifeCount((rank as FinalRank).score) : cargo ? `${cargo.score} banked` : state.final?.id !== 'drop' ? `${rank.score} pts`
       : (rank as FinalRank).done ? 'down!' : `${rank.score} / ${courseVenues.drop.layers.length} plates`
     text(element('pilot-rank'), `${index + 1} / ${ranked.length} · ${progress}`)
     if (!final && rank.streak > this.streak && rank.streak >= 2) this.showNotice(streakCallouts[Math.min(rank.streak, 6)] + ' ×' + rank.streak, performance.now())

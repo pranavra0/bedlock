@@ -75,7 +75,7 @@ it('matches the practice range trace', () => {
 
 it('matches the seeded match trace through the scramble, Sumo and results', () => {
   const match = createMatch({ ...ffaRules, duration: 10, finalReveal: 2, finalDuration: 4, fieldEvents: tuneEvents({ supplyDrop: { every: 1.3 } }), respawn: 0.5,
-    finalWeights: { sumo: 1, drop: 0, gates: 0, salvage: 0 } },
+    finalWeights: { sumo: 1, drop: 0, gates: 0, salvage: 0, lastStand: 0 } },
     { seed: 123, bots: 4, difficulty: 'Hard', botMelee: 'mixed' }, 1, undefined, 'sluice')
   const run = trace()
   try {
