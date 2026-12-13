@@ -147,6 +147,7 @@ it('bursts a crate a pilot flies through fast and sprays its loot on along the l
   through()
   stepMatch(match)
   expect(supplyStates(match).some(supply => supply.id === crate.id)).toBe(false)
+  expect(pilot.progress.stats.destruction).toBe(1)
   // Nobody, the smasher included, sweeps the burst up before it has flown out along the line.
   const sprayed = match.entities.values(pickupComponent).filter(item => !before.has(item.id))
   expect(sprayed.length).toBeGreaterThanOrEqual(ffaRules.fieldLoot.crates.patches[0])
@@ -191,4 +192,22 @@ it('returns a departing carrier’s relic to the scramble', () => {
   expect(pilot.rig.relics).toHaveLength(1)
   leaveMatch(match, pilot.id)
   expect(pickups(match).filter(item => item.kind === 'relic')).toHaveLength(3)
+})
+
+it('names the stolen relic and both pilots only after the rival collects it', () => {
+  const match = paradisoRound(1)
+  const carrier = getOperator(match, 'pilot-a')!
+  const rival = getOperator(match, 'pilot-b')!
+  const crown = pickups(match).find(item => item.kind === 'relic' && item.relic === 'Crown')!
+  carrier.movement.position = crown.position
+  collectLoot(match)
+  expect(carrier.rig.relics).toEqual(['Crown'])
+  environmentDamage(carrier, 'fall', 10000)
+  expect(match.feed).toHaveLength(1)
+  rival.movement.position = pickups(match).find(item => item.kind === 'relic' && item.relic === 'Crown')!.position
+  collectLoot(match)
+  expect(rival.rig.relics).toEqual(['Crown'])
+  for (const view of matchSnapshots(match).values()) {
+    expect(view.feed?.at(-1)).toMatchObject({ kind: 'theft', actor: rival.id, target: carrier.id, relic: 'Crown' })
+  }
 })

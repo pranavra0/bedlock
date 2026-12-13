@@ -1,3 +1,4 @@
+import { rivalries } from '../../content/match/ffa'
 import { hospitalState } from './hospital'
 import { treatment } from './services'
 import { objective } from './objectives'
@@ -8,7 +9,7 @@ import { combatEntitySnapshotView, snapshotCombatEntities } from '../combat/enti
 import { pilotPoseView } from '../combat/presentation'
 import type { Match } from './world'
 import type { FfaState } from './ffa'
-import { seconds } from '../combat/rules'
+import { seconds, ticks } from '../combat/rules'
 import { ranking } from './round'
 import { supplyStates } from './loot'
 import { prismState, strikeStates } from './prism'
@@ -73,6 +74,7 @@ function buildSnapshots(match: Match, ffa: FfaState, roster: ReturnType<typeof o
   const fractures = detach ? match.fractures?.map(part => ({ ...part })) : match.fractures
   const events = match.events.splice(0)
   const snapshots = new Map<string, MatchSnapshot>()
+  const feed = match.feed.filter(row => match.tick - row.tick < ticks(rivalries.feedSeconds))
   const pickupCues = match.notices.flatMap(notice => notice.pickup ? [notice.pickup] : [])
   for (const player of roster) {
     const { id } = player
@@ -81,6 +83,8 @@ function buildSnapshots(match: Match, ffa: FfaState, roster: ReturnType<typeof o
       tick: match.tick, ack: player.ack, self: detach ? snapshotPilot(player) : pilotSnapshotView(player), operators: actors,
       entities, fractures, holes: detach ? match.holes.map(hole => ({ ...hole })) : match.holes, events: events.filter(({ owner, event }) => owner === id || event.type !== 'hurt'),
       ffa,
+      ...(feed.length && { feed }),
+      ...(match.awards.length && { awards: match.awards }),
       ...(pickupCues.length && { pickupCues }),
       progression: match.notices.filter(notice => !notice.owner || notice.owner === id).map(notice => notice.event),
     })

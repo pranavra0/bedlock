@@ -76,7 +76,7 @@ export function warnedSpan(world: CombatWorld, point: Vec3) {
   })
 }
 
-export function stressTerrain(world: CombatWorld, point: Vec3, damage: number, radius = 0.35) {
+export function stressTerrain(world: CombatWorld, point: Vec3, damage: number, radius = 0.35, source?: string) {
   // The server and an offline range own their topology. Prediction only installs snapshots.
   if (!world.fractures || !world.mutableTerrain) return
   for (const [index, part] of failuresOf(world).entries()) {
@@ -85,7 +85,10 @@ export function stressTerrain(world: CombatWorld, point: Vec3, damage: number, r
     const falloff = Math.max(0, 1 - distanceToPart(part, point) / radius)
     if (!falloff) continue
     state.health = Math.max(0, state.health - Math.ceil(damage * falloff))
-    if (!state.health) state.collapseAt = world.tick + ticks(part.warning)
+    if (!state.health) {
+      state.collapseAt = world.tick + ticks(part.warning)
+      if (source) world.policy.destroyedTerrain?.(source)
+    }
   }
 }
 

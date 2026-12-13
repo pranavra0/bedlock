@@ -202,7 +202,7 @@ function resolveContacts(world: CombatWorld, id: Entity, state: Placeable, owner
     const outward = vec(offset.x, Math.max(0, offset.y), offset.z)
     const away = length(outward) > cut ? unit(outward) : vec(0, 1)
     state.rehitAt.push([target, tick + ticks(contact.rehit)])
-    applyDamage(world, { source, target, point, direction: away, amount: contact.damage, delivery: 'ability' })
+    applyDamage(world, { source, target, point, direction: away, amount: contact.damage, ability: state.cue, delivery: 'ability' })
     const movement = entities.get(target, motion)
     const response = entities.get(target, body)
     if (!contact.damageOnly && movement && response && !isDead(box.target.vitals) && response.available?.(source) !== false) {

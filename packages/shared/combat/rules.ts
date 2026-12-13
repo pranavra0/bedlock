@@ -18,7 +18,14 @@ export const ticks = (duration: number) => Math.max(0, Math.round(duration / TIC
 export const seconds = (tickCount: number) => Math.max(0, tickCount) * TICK
 export const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
 
-export interface Damage {
+export interface HitOrigin {
+  weapon?: import('../../content/weapons/pilot').PilotWeapon
+  ability?: import('../../content/abilities/pilot').Ability
+  reflected?: boolean
+  hazard?: 'meteor' | 'orbital'
+}
+
+export interface Damage extends HitOrigin {
   source: string
   target: string
   amount: number

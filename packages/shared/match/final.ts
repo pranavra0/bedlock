@@ -82,7 +82,13 @@ export function beginFinal(match: Match) {
   match.lastFinal = match.finalId
   match.finalStart = match.tick
   const startingScore = match.finalId === 'lastStand' ? lastStand.lives : 0
-  match.finalRanks = ranking(match).map(rank => ({ ...rank, score: startingScore,
+  const standings = ranking(match)
+  standings.forEach(({ id }, index) => {
+    const stats = getOperator(match, id)!.progress.stats
+    stats.startRank = index
+    delete stats.launch
+  })
+  match.finalRanks = standings.map(rank => ({ ...rank, score: startingScore,
     ...(match.finalId === 'gates' && { gate: 0 }),
     ...(match.finalId === 'salvage' && { carried: 0, cargoValue: 0 }),
     ...(match.finalId === 'sumo' && { selfDestructs: 0, dealt: 0 }) }))

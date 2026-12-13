@@ -7,7 +7,8 @@ import { stepPilot, disposeCombatWorld, createCombatWorld, spawnPilot } from '..
 import { impulseMovement, resetMovement } from '../../packages/shared/movement/motor'
 import { aimPose } from '../../packages/shared/combat/aim'
 import { isDead, ticks } from '../../packages/shared/combat/rules'
-import { swordTuning } from '../../packages/content/weapons/pilot'
+import { advanceFlights, deflectFlight, launchFlight } from '../../packages/shared/combat/projectiles'
+import { pilotWeapons, swordTuning } from '../../packages/content/weapons/pilot'
 import { disposeMatch, joinMatch, leaveMatch, startSolo, stepMatch, createMatch } from '../../packages/shared/match/world'
 import { matchSnapshots } from '../../packages/shared/match/snapshots'
 import { queueInput } from '../../packages/shared/match/commands'
@@ -319,6 +320,7 @@ it('steals a patch on a parry, and throws it at a parrier at its cap', () => {
   expect(a.patches.turn).toBe(1)
   expect(b.patches.turn).toBe(1)
   const views = matchSnapshots(session)
+  for (const view of views.values()) expect(view.feed).toMatchObject([{ kind: 'theft', actor: 'b', target: 'a', item: 'turn' }])
   expect(views.get('b')!.progression).toContainEqual(expect.objectContaining({ type: 'steal', patch: 'turn' }))
   expect(views.get('a')!.progression).toContainEqual(expect.objectContaining({ type: 'spill', patch: 'turn' }))
   addPatches(b, 'turn', 99)
@@ -329,6 +331,7 @@ it('steals a patch on a parry, and throws it at a parrier at its cap', () => {
   // Nothing left to steal.
   session.policy.parried!('b', 'a')
   expect(patchLoot()).toHaveLength(1)
+  expect(session.self().feed).toHaveLength(1)
   expect(spills).toEqual(['parry', 'parry'])
 })
 
@@ -452,7 +455,14 @@ it('counts kill streaks, posts a bounty, and a bounty death spills more patches'
 
   setPatchCounts(a, { edge: 4 })
   applyRoleProfile(a)
-  session.execute('b', 'a')
+  expect(session.self().feed?.at(-1)).toMatchObject({ actor: 'a', wanted: true })
+  const before = patchTotal(b.patches)
+  a.life.spawnProtectedUntil = 0
+  a.vitals.value = 1
+  applyDamage(session, { source: 'b', target: 'a', delivery: 'melee', amount: 1 })
+  expect(session.self().feed?.at(-1)).toMatchObject({ actor: 'b', target: 'a', revenge: true, claimed: true, bonus: 3 })
+  expect(patchTotal(b.patches)).toBe(before + 3)
+  expect(b.progress.stats.revengeOn).toBeUndefined()
   expect(patchTotal(a.patches)).toBe(4 - Math.ceil(4 * patchSpill.bountyShare))
   expect(a.progress.streak).toBe(0)
 })
@@ -586,6 +596,7 @@ it('builds Sumo percent instead of health, credits ring-outs to the last hitter 
   resetMovement(victim.movement, plus(stage.center, vec(0, -stage.center.y + stage.box.min.y - 2, 0)))
   stepMatch(session)
   expect(victim.life.killer).toBe('b')
+  expect(session.self().feed?.at(-1)).toMatchObject({ actor: 'b', target: 'a', finish: 'ring-out' })
   expect(isDead(victim.vitals)).toBe(true)
   session.advance(ticks(session.rules.finalRespawn) + 1)
   expect(isDead(victim.vitals)).toBe(false)
@@ -744,4 +755,38 @@ it('warns before removing Last Stand rings, keeps the core and ranks equal lives
   stepMatch(session)
   expect(session.status).toBe('live')
   expect(groundPosition(session.terrain, outer, 2)).toBeDefined()
+})
+
+it('credits a pushed fall once, measures displacement before death and clears the feed on rematch', () => {
+  const session = match({ duration: 1, finalDuration: 1 })
+  const victim = session.arena('a')
+  session.policy.pushed!('b', 'a', true)
+  victim.movement.position = plus(victim.movement.position, vec(3, 4))
+  environmentDamage(victim, 'fall', 999)
+  expect(session.self().feed).toMatchObject([{ actor: 'b', target: 'a', finish: 'fall' }])
+  expect(session.arena('b').life.kills).toBe(1)
+  session.advance(ticks(2))
+  expect(session.self().awards).toContainEqual({ title: 'launch', id: 'b', value: 5 })
+  for (const id of ['a', 'b']) setReady(session, id, true)
+  expect(session.self().feed).toBeUndefined()
+  expect(session.self().awards).toBeUndefined()
+})
+
+it('keeps reflected hit credit and leaves self damage out of streaks', () => {
+  const session = match()
+  for (const id of ['a', 'b']) session.arena(id).life.spawnProtectedUntil = 0
+  const shooter = session.arena('a')
+  shooter.vitals.value = 1
+  resetMovement(shooter.movement, vec(1, 0.018, 13))
+  const bolt = launchFlight(shooter, vec(1, 1, 11.8), vec(0, 0, -1),
+    { ...pilotWeapons.sniper.flight, radius: .19 }, { kind: 'launcher', model: 'bolt' }, 'sniper')
+  expect(deflectFlight(session, bolt, 'b', vec(0, 0, 1))).toBe(true)
+  advanceFlights(session)
+  applyDamage(session, { source: 'b', target: 'b', amount: 999, delivery: 'weapon', weapon: 'launcher' })
+  expect(session.self().feed).toMatchObject([
+    { actor: 'b', target: 'a', weapon: 'sniper', reflected: true },
+    { target: 'b', finish: 'self' },
+  ])
+  expect(session.arena('b').progress.streak).toBe(0)
+  expect(session.arena('b').progress.stats.revengeOn).toBeUndefined()
 })

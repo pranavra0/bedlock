@@ -311,6 +311,7 @@ function smashCrates(match: Match) {
       // Weight at its cap bursts crates on contact (the body check, `capMoments`).
       if (length(velocity) * impactScale(arena) < needed && !atCap(arena, 'weight')) continue
       match.entities.destroy(crate.id)
+      arena.progress.stats.destruction++
       burstCrate(match, crate, velocity)
       break
     }

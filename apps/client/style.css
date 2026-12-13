@@ -434,3 +434,35 @@ kbd {
 
 #final-reveal, #final-rules { display: block; width: 100%; }
 #final-reveal:empty, #final-rules:empty { display: none; }
+
+#rival-feed {
+  position: absolute;
+  inset: calc(var(--edge) + 1.6rem) var(--edge) auto auto;
+  display: grid;
+  justify-items: end;
+  gap: .22rem;
+  width: min(46vw, 32rem);
+  margin: 0;
+  padding: 0;
+  font-size: clamp(.68rem, 1vw, .85rem);
+}
+#game:not([data-mode="ffa"]) #rival-feed, #game:has(.telemetry:not([hidden])) #rival-feed { display: none; }
+#rival-feed li {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: .25em .6em;
+  gap: .5em;
+  border-radius: 3px;
+  background: #161616c9;
+  color: white;
+  white-space: nowrap;
+}
+#rival-feed .personal { background: #ffffffe6; color: #222; }
+#rival-feed svg { flex: none; height: 1.2em; width: auto; fill: currentColor; }
+#rival-feed b { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 680px) {
+  #rival-feed { top: 5rem; width: calc(100% - 2 * var(--edge)); }
+  #rival-feed li:nth-last-child(n+4) { display: none; }
+}

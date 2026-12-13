@@ -1,3 +1,4 @@
+import { awards, measureLaunch } from './rivalries'
 import { placeServices } from './services'
 import { advanceObjectives, spawnObjectives } from './objectives'
 import { syncRings } from '../physics/collapse'
@@ -106,6 +107,7 @@ function finalCourse(match: Match, id: string, pieces: ReturnType<typeof salvage
 }
 
 export function finishRoundTick(match: Match, catchStarts?: ReturnType<typeof lootCatchStarts>) {
+  if (canPlay(match)) for (const pilot of operators(match)) measureLaunch(match, pilot)
   if (match.status === 'final') return stepFinal(match)
   if (match.status !== 'live') return
   for (const arena of operators(match)) {
@@ -141,6 +143,7 @@ export function closeRound(match: Match, result: MatchResult, tick = match.tick)
   match.status = 'finished'
   match.endAt = tick + ticks(match.rules.resultDuration)
   match.result = result
+  match.awards = awards(match, result)
   for (const player of operators(match)) {
     clearBufferedInput(player)
     clearAbilityEffects(player)
@@ -157,6 +160,8 @@ export function checkVotes(match: Match) {
   if (match.status === 'finished') {
     const players = connected.map(({ id, seat }) => ({ id, seat }))
     match.round++
+    match.feed = []
+    match.awards = []
     match.status = 'lobby'
     for (const id of operators(match).map(player => player.id)) removePilot(match, id)
     for (const { id, seat } of players) {

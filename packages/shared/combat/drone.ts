@@ -535,7 +535,7 @@ function grind(entity: Pilot, state: DroneState, tuning: VortexTuning) {
     if (isDead(target.vitals) || target.id === droneId(entity.id) || !canAffect(entity, target)) continue
     const point = areaTargetPoint(target, state.pose.position)
     if (!inFunnel(tuning, state.pose.position, point)) continue
-    applyDamage(entity.world, { source: entity.id, target: target.id, point, amount: tuning.damage, delivery: 'ability' })
+    applyDamage(entity.world, { source: entity.id, target: target.id, point, amount: tuning.damage, ability: state.ability, delivery: 'ability' })
   }
 }
 
@@ -581,7 +581,7 @@ function pop(entity: Pilot, state: DroneState, tuning: GuidedTuning, normal?: Ve
   const { world } = entity
   const point = { ...state.pose.position }
   abilityCue(entity, state.ability!, 'impact', point, { radius: tuning.blast.radius, to: plus(point, state.facing) })
-  if (!world.prediction) detonate(world, entity.id, { kind: 'actor', source: entity.id }, point, tuning.blast, undefined, normal)
+  if (!world.prediction) detonate(world, entity.id, { kind: 'actor', source: entity.id }, point, tuning.blast, undefined, normal, undefined, { ability: state.ability })
   state.motion.velocity = vec()
   recall(entity, state)
 }
@@ -615,7 +615,7 @@ function shout(entity: Pilot, ability: Ability, tuning: ShoutTuning, loudness: n
     const contact = within(point)
     if (!contact || !hasClearPath(world.terrain, origin, point)) continue
     applyDamage(world, { source: entity.id, target: target.id, point, direction: along(contact.offset),
-      amount: tuning.damage * loudness, delivery: 'ability' })
+      amount: tuning.damage * loudness, ability, delivery: 'ability' })
     if (world.entities.get(target.id, operatorMotor)) world.policy.knocked?.(entity.id, target.id, 'launch', along(contact.offset))
   }
   for (const [, bat, pose] of world.entities.query(bladeBat, transform)) {
@@ -647,7 +647,7 @@ function fireRailgun(entity: Pilot, state: DroneState, tuning: typeof pilotAbili
       return [{ target, point, distance }]
     }).sort((a, b) => a.distance - b.distance || a.target.id.localeCompare(b.target.id))
     for (const { target, point } of targets) {
-      applyDamage(world, { source: entity.id, target: target.id, point, direction, amount: tuning.damage, delivery: 'ability' })
+      applyDamage(world, { source: entity.id, target: target.id, point, direction, amount: tuning.damage, ability: state.ability, delivery: 'ability' })
       if (!isDead(target.vitals)) impulseBody(world, target.id, { vector: scale(direction, tuning.impulse), strong: true,
         cause: { kind: 'actor', source: entity.id } })
       abilityCue(entity, 'railgun', 'impact', point, { to: plus(point, scale(direction, 4)), radius: tuning.radius })

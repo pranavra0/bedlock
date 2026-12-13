@@ -72,7 +72,7 @@ export function advanceChillWaves(world: CombatWorld, starts: ReadonlyMap<Entity
       struck.push(targetId)
       const load = entities.get(source, loadout)
       if (load) load.stats.hits++
-      applyDamage(world, { source, target: targetId, point, amount: tuning.damage, delivery: 'ability' })
+      applyDamage(world, { source, target: targetId, point, amount: tuning.damage, ability: cue, delivery: 'ability' })
       if (isDead(target.vitals)) continue
       const previousChill = entities.get(targetId, chilled)
       const until = tick + ticks(tuning.chill.duration)

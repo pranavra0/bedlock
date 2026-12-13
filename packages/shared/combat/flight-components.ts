@@ -1,5 +1,5 @@
 import type { FlightDefinition } from '../../content/weapons/projectiles'
-import type { LauncherProjectileModel } from '../../content/weapons/pilot'
+import type { LauncherProjectileModel, PilotWeapon } from '../../content/weapons/pilot'
 import { component, type Entity } from '../ecs/world'
 import type { Vec3 } from '../movement/math'
 import type { MeteorSize } from '../../content/match/meteor'
@@ -20,6 +20,8 @@ export interface Flight {
 export type Collider = Pick<FlightDefinition, 'radius' | 'arenaBounded' | 'terrainOnly'>
 export type Trajectory = Pick<FlightDefinition, 'gravity' | 'range' | 'fixedTrajectory' | 'speed'>
 interface Contacts { struck: Entity[]; hit?: boolean; near?: boolean }
+// Server-only provenance for the feed, independent of the current wielder and credit.
+export const firedWith = component<{ weapon: PilotWeapon }>('fired with')
 export const flight = component<Flight>('flight')
 export const trajectory = component<Trajectory>('trajectory')
 export const restitution = component<NonNullable<FlightDefinition['bounce']>>('restitution')

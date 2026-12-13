@@ -76,7 +76,7 @@ export function receiveImpulses(entity: Pilot, contributions: readonly Submitted
   if (entity.world.policy.pushed) {
     for (const impulse of contributions) {
       if (impulse.hostile && impulse.cause.kind === 'actor' && dot(impulse.vector, direction) > cut) {
-        entity.world.policy.pushed(impulse.cause.source, entity.id)
+        entity.world.policy.pushed(impulse.cause.source, entity.id, accepted && impulse.strong)
       }
     }
   }

@@ -6,7 +6,7 @@ import { chestPoint } from './aim'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import { parryTuning, swordDeflection } from '../../content/combat/pilot'
 import type { FlightDefinition } from '../../content/weapons/projectiles'
-import type { LauncherProjectileModel } from '../../content/weapons/pilot'
+import type { LauncherProjectileModel, PilotWeapon } from '../../content/weapons/pilot'
 import { compareEntities, type Entity } from '../ecs/world'
 import { stressTerrain } from './fracture'
 import { sweepStage, cut, hasClearPath } from '../physics/stage'
@@ -24,7 +24,7 @@ import { body, hurtbox, lifetime, motion, motionController, operatorMotor, owner
 import { addBody, bodyContactPoint, impulseBody, swordResponse, redirectContact, redirectedVelocity, replica, takeForce, useRedirect } from './spatial'
 import {
   contactLaunch, explosion, flight, flightContacts, piercing, restitution, trajectory,
-  type Collider, type Flight, type FlightStyle, type Trajectory,
+  firedWith, type Collider, type Flight, type FlightStyle, type Trajectory,
 } from './flight-components'
 import type { CombatWorld } from './world'
 
@@ -117,12 +117,14 @@ export function returnGuardedFlight(target: CombatTarget, id: Entity, point: Vec
   return true
 }
 
-export function launchFlight(pilot: Pilot, position: Vec3, direction: Vec3, definition: FlightDefinition, style: FlightStyle) {
+export function launchFlight(pilot: Pilot, position: Vec3, direction: Vec3, definition: FlightDefinition, style: FlightStyle,
+  weapon?: PilotWeapon) {
   const sequence = style.kind === 'ability' ? ++pilot.abilities.projectileSequence : ++pilot.weaponControl.projectileSequence
   const id = JSON.stringify(['flight', pilot.id, pilot.life.revision, style.kind, sequence])
   const world = pilot.world
   spawnFlight(world, id, position, direction, definition, style,
     { origin: pilot.id, credit: pilot.id, lifecycle: pilot.id })
+  if (weapon && !world.prediction) world.entities.set(id, firedWith, { weapon })
   return id
 }
 
@@ -201,12 +203,17 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
   const life = entities.get(id, lifetime)
   const blast = entities.get(id, explosion)
   const source = owner.credit ?? id
+  const attribution = (): import('./rules').HitOrigin => ({
+    weapon: entities.get(id, firedWith)?.weapon, ability,
+    hazard: state.style.kind === 'meteor' ? 'meteor' as const : undefined,
+    reflected: Boolean(state.reflections),
+  })
   const cause: ImpulseCause = owner.credit === undefined
     ? { kind: 'environment' } : { kind: 'actor', source: owner.credit }
   if (life && life.until <= tick) {
     if (stats) stats.expired++
     if (stats && !contacts?.hit) stats.misses++
-    if (state.detonateOnExpiry && blast && !remote && !world.prediction) detonate(world, source, cause, position, blast)
+    if (state.detonateOnExpiry && blast && !remote && !world.prediction) detonate(world, source, cause, position, blast, undefined, undefined, undefined, attribution())
     return false
   }
 
@@ -253,7 +260,7 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
     if (returned(target, time)) return true
     const point = plus(position, scale(direction, time))
     const headshot = pierce.headshot !== undefined && contactHeadshot(target, point, collider.radius)
-    applyDamage(world, { source, target: target.id, point, direction,
+    applyDamage(world, { ...attribution(), source, target: target.id, point, direction,
       amount: pierceDamage(pierce, state.distance + time, range) * (headshot ? pierce.headshot! : 1),
       delivery: pierce.delivery ?? 'ability', ...(headshot && { headshot }),
     })
@@ -350,11 +357,11 @@ function advanceFlight(world: CombatWorld, id: Entity, state: Flight, pose: Tran
       entities.set(receipt, impactReceipt, { ...reward, tick })
     }
     if (blast && (!state.detonateOnExpiry || !world.prediction)) {
-      detonate(world, source, cause, pose.position, blast, direct, surface?.normal)
+      detonate(world, source, cause, pose.position, blast, direct, surface?.normal, undefined, attribution())
       if (direct && blast.delivery !== 'ability' && state.style.kind === 'launcher') rocketDirectHit(world, source, direct.id, direction)
     }
     if (pierce && terrain) {
-      stressTerrain(world, pose.position, pierce.terrainStress, 0.8)
+      stressTerrain(world, pose.position, pierce.terrainStress, 0.8, source)
       if (actor && ability) abilityCue(actor, ability, 'impact', pose.position)
     }
   }

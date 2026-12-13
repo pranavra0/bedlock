@@ -1,3 +1,4 @@
+import { renderFeed, renderAwards } from './rivalries'
 import { surgeonView } from './surgeon-view'
 import { hospitalGown, hospitalView } from './hospital-view'
 import { advanceHospital, hospitalState, postBill } from '../../packages/shared/match/hospital'
@@ -907,6 +908,8 @@ async function start() {
       const notice = progressNotice(event)
       if (notice) hud.showNotice(notice, performance.now())
     }
+    renderFeed(state.status === 'live' || state.status === 'final' ? snapshot.feed ?? [] : [], arena.id, playerLabel)
+    if (state.status !== priorStatus) renderAwards(snapshot.awards ?? [], playerLabel)
     syncLobby(state, snapshot.operators)
     if (priorStatus !== state.status && state.status === 'finished') {
       const placement = state.result?.placement ?? []

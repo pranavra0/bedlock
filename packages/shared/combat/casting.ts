@@ -64,7 +64,7 @@ function meteorImpact(entity: Pilot, landing: LandingPreview & { damage: number 
   const { point, direction, damage } = landing
   const { radius, waveRange, lift } = pilotAbilities.meteor
   const origin = meteorOrigin(point)
-  stressTerrain(entity.world, origin, damage * 3.7, radius)
+  stressTerrain(entity.world, origin, damage * 3.7, radius, entity.id)
   abilityCue(entity, 'meteor', 'impact', point, { radius, to: plus(point, scale(direction, waveRange)) })
   let hits = 0
   for (const target of combatTargets(entity)) {
@@ -72,7 +72,7 @@ function meteorImpact(entity: Pilot, landing: LandingPreview & { damage: number 
     const center = areaTargetPoint(target, origin)
     if (!meteorContains(landing, center) || !hasClearPath(entity.world.terrain, origin, center)) continue
     hits++
-    applyDamage(entity.world, { source: entity.id, target: target.id, point: center, amount: damage, delivery: 'ability' })
+    applyDamage(entity.world, { source: entity.id, target: target.id, point: center, amount: damage, ability: 'meteor', delivery: 'ability' })
   }
   spatialImpulse(entity.world, entity.id, origin, center => {
     if (meteorContains(landing, center)) return plus(scale(unit(flat(minus(center, point))), 3), vec(0, lift))

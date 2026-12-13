@@ -82,6 +82,7 @@
         <div class="menu-stack" data-menu-page="session" hidden>
           <div id="round-lobby" hidden>
             <p id="lobby-status" role="status"></p>
+            <ul id="match-awards" aria-label="Match awards"></ul>
             <ol id="lobby-roster" aria-label="Pilots"></ol>
           </div>
           <button id="round-ready" type="button" class="command" hidden>Ready</button>
@@ -217,6 +218,7 @@
       </section>
 
       <div class="combat-hud">
+        <ol id="rival-feed" aria-label="Match highlights" aria-live="polite"></ol>
         <div id="frame-counter" aria-label="Frames per second">60 FPS</div>
         <div class="combat-readouts">
           <section id="player-hud" aria-label="Health" hidden>

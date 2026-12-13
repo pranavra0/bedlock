@@ -76,3 +76,5 @@ export const ffaRules = {
 }
 
 export type FfaRules = typeof ffaRules
+
+export const rivalries = { revengePatches: 1, bountyPatches: 2, launchSeconds: 3, feedSeconds: 6, feedRows: 5 }

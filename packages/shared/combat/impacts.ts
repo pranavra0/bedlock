@@ -11,11 +11,12 @@ import { bodyContactPoint, impulseBody, queueImpulse } from './spatial'
 import type { CombatWorld } from './world'
 
 export function detonate(world: CombatWorld, source: Entity, cause: ImpulseCause, point: Vec3, blast: ExplosionDefinition,
-  direct?: CombatTarget, normal?: Vec3, options?: { exclude?: readonly Entity[]; damaged?: Entity[]; closest?: boolean }) {
+  direct?: CombatTarget, normal?: Vec3, options?: { exclude?: readonly Entity[]; damaged?: Entity[]; closest?: boolean },
+  origin?: import('./rules').HitOrigin) {
   if (options && world.prediction) return
   const { radius, selfScale, impulse } = blast
   const { entities } = world
-  stressTerrain(world, point, blast.terrainStress, radius)
+  stressTerrain(world, point, blast.terrainStress, radius, source)
   const owner = entities.get(source, operatorMotor)
   const struck = direct && entities.get(direct.id, operatorMotor)
   // A direct hit on a pilot in the air is an airshot: same damage, its own cue.
@@ -38,7 +39,7 @@ export function detonate(world: CombatWorld, source: Entity, cause: ImpulseCause
     if (!contact?.strength) continue
     const floor = blast.damageFloor ?? 0
     const damage = blast.damage * (floor + contact.strength * (1 - floor)) * (self ? selfScale ?? 1 : 1)
-    const accepted = applyDamage(world, { source, target: target.id, point: center, direction: unit(minus(center, point)),
+    const accepted = applyDamage(world, { ...origin, source, target: target.id, point: center, direction: unit(minus(center, point)),
       amount: damage, delivery: blast.delivery ?? 'weapon', ...(blast.delivery === 'environment' && { unarmored: true }) })
     if (accepted) options?.damaged?.push(target.id)
   }

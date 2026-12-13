@@ -197,3 +197,17 @@
   .slot-list { display: flex; flex-wrap: wrap; gap: 0 1rem; }
 }
 .launch[data-page="pilot"] #primary-action { display: none; }
+
+#match-awards { list-style: none; padding: 0; margin: .75rem 0; display: grid; gap: .3rem; font-size: .8rem; }
+#match-awards:empty { display: none; }
+#match-awards strong {
+  display: inline-block;
+  margin-right: .55rem;
+  padding: .2rem .85rem;
+  min-width: 9rem;
+  color: #321b40;
+  background: linear-gradient(105deg, #ff4258 .55rem, #ffce50 .6rem, #fff9d6);
+  clip-path: polygon(.4rem 0, 100% 0, calc(100% - .4rem) 100%, 0 100%);
+  font: italic 900 .72rem var(--ui);
+  text-transform: uppercase;
+}

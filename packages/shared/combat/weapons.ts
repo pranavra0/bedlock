@@ -660,7 +660,7 @@ function pilotFire(entity: Pilot) {
   for (let pellet = 0; pellet < weapon.pellets; pellet++) {
     const heading = blocked ? direction : turn ? patternDirection(direction, turn, pellet, weapon.pellets, spread)
       : spreadDirection(entity, direction, spread)
-    const hit = launchBolt(entity, from, heading, weapon, model)
+    const hit = launchBolt(entity, from, heading, weapon, weaponId, model)
     if (pellet < 3) emitCombat(entity, { type: 'shot', from, to: hit?.point ?? plus(from, scale(heading, 0.7)),
       source: entity.id, surface: hit?.surface ?? false, ...(hit && { hitscan: true }), weapon: weaponId })
   }
@@ -676,7 +676,7 @@ function pilotFire(entity: Pilot) {
  * Launches a docked shot. On the server a piercing bolt first catches up by the shooter's latency
  * against rewound target poses, so a shot that looked like a hit on the shooter's screen lands.
  */
-function launchBolt(entity: Pilot, from: Vec3, direction: Vec3, weapon: WeaponDefinition, model?: LauncherProjectileModel) {
+function launchBolt(entity: Pilot, from: Vec3, direction: Vec3, weapon: WeaponDefinition, weaponId: PilotWeapon, model?: LauncherProjectileModel) {
   const { world } = entity
   const { flight: definition, hitscan } = weapon
   const range = definition.range ?? weapon.range
@@ -692,7 +692,7 @@ function launchBolt(entity: Pilot, from: Vec3, direction: Vec3, weapon: WeaponDe
       const trace = traceShot(entity, from, direction, catchUp, targets, { rewind: true })
       if (world.prediction) return trace
       if (!trace.target) {
-        if (trace.surface) stressTerrain(world, trace.point, pierce.terrainStress, 0.8)
+        if (trace.surface) stressTerrain(world, trace.point, pierce.terrainStress, 0.8, entity.id)
         if (hitscan) return trace
         if (trace.surface) return
         from = trace.point
@@ -702,12 +702,12 @@ function launchBolt(entity: Pilot, from: Vec3, direction: Vec3, weapon: WeaponDe
         const travelled = length(minus(trace.point, from))
         const target = trace.target
         if (definition.swordDeflectable && target.kind === 'pilot' && catchingShots(target)) {
-          const id = launchFlight(entity, trace.point, direction, definition, style)
+          const id = launchFlight(entity, trace.point, direction, definition, style, weaponId)
           world.entities.get(id, flight)!.distance = travelled
           returnGuardedFlight(target, id, trace.point, direction)
           return hitscan ? trace : undefined
         }
-        applyDamage(world, { source: entity.id, target: trace.target.id, delivery: pierce.delivery ?? 'weapon', direction,
+        applyDamage(world, { source: entity.id, target: trace.target.id, weapon: weaponId, delivery: pierce.delivery ?? 'weapon', direction,
           amount: pierceDamage(pierce, travelled, definition.range ?? Infinity) * (trace.headshot ? pierce.headshot ?? 1 : 1),
           ...(trace.headshot && { headshot: true }), point: trace.point })
         if (pierce.push && !isDead(trace.target.vitals)) impulseBody(world, trace.target.id, {
@@ -723,7 +723,7 @@ function launchBolt(entity: Pilot, from: Vec3, direction: Vec3, weapon: WeaponDe
       targets = targets.filter(target => target !== trace.target)
     }
   }
-  launchFlight(entity, from, direction, definition, style)
+  launchFlight(entity, from, direction, definition, style, weaponId)
   return undefined
 }
 

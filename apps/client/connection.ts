@@ -37,7 +37,7 @@ import {
 
 export type EventPhase = 'predicted' | 'confirmed' | 'remote'
 
-export type PresentedMatch = Pick<MatchSnapshot, 'tick' | 'operators' | 'ffa' | 'progression' | 'pickupCues' | 'holes'>
+export type PresentedMatch = Pick<MatchSnapshot, 'tick' | 'operators' | 'ffa' | 'progression' | 'pickupCues' | 'feed' | 'awards' | 'holes'>
 
 interface InterpolationFrame extends Pick<MatchSnapshot, 'tick' | 'operators'> {
   entities: ReturnType<typeof captureEntityPresentation>
@@ -310,8 +310,8 @@ export class MatchConnection {
       this.predictedCues.clear()
       this.viewTick = 0
     }
-    const { tick, operators, ffa, progression, pickupCues, holes } = snapshot
-    const presentation = this.snapshot = { tick, operators, ffa, progression, pickupCues, holes }
+    const { tick, operators, ffa, progression, pickupCues, feed, awards, holes } = snapshot
+    const presentation = this.snapshot = { tick, operators, ffa, progression, pickupCues, feed, awards, holes }
     this.receivedAt = this.now()
     this.frames.push({ tick, operators, entities: captureEntityPresentation(snapshot.entities) })
     if (this.frames.length > 12) this.frames.shift()

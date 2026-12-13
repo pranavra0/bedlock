@@ -194,7 +194,7 @@ export class Hud {
     for (const [index, rank] of ranking.entries()) {
       const row = this.rows.rows[index]
       row.style.setProperty('--operator', '#' + pilots[rank.seat].color.toString(16))
-      const values = [pilotName(rank.seat, rank.id, self), rank.patches, rank.streak,
+      const values = [pilotName(rank.seat, rank.id, self) + (rank.bounty && !('score' in rank) ? ' · Wanted' : ''), rank.patches, rank.streak,
         rank.kills, rank.deaths, 'score' in rank ? rank.score : 0]
       values.forEach((value, column) => text(row.cells[column], String(value)))
       row.cells[5].hidden = !('score' in rank)

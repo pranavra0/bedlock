@@ -122,6 +122,8 @@ export type OperatorState = Omit<PilotViewState, 'rockets' | 'abilities' | 'pads
 }
 
 export interface MatchSnapshot {
+  feed?: import('./rivalries').FeedRow[]
+  awards?: import('./rivalries').Award[]
   tick: number
   ack: number
   self: ArenaState

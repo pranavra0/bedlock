@@ -40,7 +40,8 @@ export interface CombatPolicy {
   /** Ticks between what the shooter saw and the present, for advancing new bolts. */
   latency?(source: string): number
   damaged(damage: Damage, amount: number): void
-  pushed?(source: string, target: string): void
+  destroyedTerrain?(source: string): void
+  pushed?(source: string, target: string, launched?: boolean): void
   /** A blade launch (`launch`) or spike landed on a surviving pilot, along `direction`. Called after its damage. */
   knocked?(source: string, target: string, kind: 'launch' | 'spike', direction: Vec3): void
   /** A parry caught `attacker`'s swing. */

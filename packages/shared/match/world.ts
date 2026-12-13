@@ -3,6 +3,7 @@ import { patchService, visitService } from './services'
 import { pilotPatches } from '../../content/patches/pilot'
 import { objective } from './objectives'
 import { advanceBell } from './bell'
+import { freshStats, pushed, recordDeath, type Award, type FeedRow, type RivalStats } from './rivalries'
 import type { PickupCue } from './ffa'
 import type { MeteorSequence } from './meteor-event'
 import type { FieldEventSchedule } from './field-events'
@@ -73,6 +74,7 @@ export interface Delivery {
 }
 
 interface Progress {
+  stats: RivalStats
   /** Hostile damage taken toward the next patch spill. */
   spill: number
   streak: number
@@ -86,6 +88,9 @@ interface Progress {
 }
 
 export interface Match extends CombatWorld {
+  feed: FeedRow[]
+  feedSerial: number
+  awards: Award[]
   readonly map: ArenaMap
   readonly votes: Set<string>
   readonly notices: { owner?: string; event: ProgressEvent; pickup?: PickupCue }[]
@@ -169,7 +174,14 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
         countFinalDamage(match, damage, amount)
         spillOnHit(match, damage, amount)
       },
-      pushed: (source, target) => markFinalHit(match, source, target),
+      pushed(source, target, launched) {
+        markFinalHit(match, source, target)
+        pushed(match, source, target, launched)
+      },
+      destroyedTerrain(source) {
+        const pilot = getOperator(match, source)
+        if (pilot) pilot.progress.stats.destruction++
+      },
       knocked: (_source, target, kind, direction) => knockPatches(match, target, kind, direction),
       parried: (defender, attacker) => {
         stealPatch(match, defender, attacker)
@@ -182,7 +194,10 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
         else if (match.entities.get(target.id, prize)) claimPrize(match, target.id, damage.source)
         else if (getOperator(match, target.id)) {
           if (match.status === 'final') scoreFinalDeath(match, damage)
-          else died(match, target.id, damage)
+          if (canPlay(match)) {
+            const actor = recordDeath(match, getOperator(match, target.id)!, damage)
+            if (match.status === 'live') died(match, target.id, actor)
+          }
         }
       },
     },
@@ -191,7 +206,7 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
   const ties = map.seats.map(() => random())
   const match: Match = {
     ...combat, map, rules, solo, seed, round, onPatchSpill, status: 'lobby', debugBots: false,
-    votes: new Set(), notices: [],
+    votes: new Set(), notices: [], feed: [], feedSerial: 0, awards: [],
     random,
     tieOrder: map.seats.map((_, index) => index).sort((a, b) => ties[a] - ties[b] || a - b),
     nextId: 0, endAt: 0, revealAt: Infinity, finalId: 'sumo', finalStart: 0,
@@ -226,7 +241,7 @@ export function joinMatch(match: Match, id: string, assignedSeat?: number) {
   const initial = idleInput(pilot.look.aim, pilot.life.revision)
   const plate = match.entities.set(id, armor, { value: 0, max: match.rules.armor.cap, share: match.rules.armor.share })
   match.entities.set(id, operator, Object.assign(pilot, {
-    seat, connected: true, progress: { spill: 0, streak: 0, stolen: 0, spilled: 0, peakPatches: 0 }, armor: plate,
+    seat, connected: true, progress: { stats: freshStats(), spill: 0, streak: 0, stolen: 0, spilled: 0, peakPatches: 0 }, armor: plate,
     queue: [], lastInput: initial, lastInputAt: match.tick, lastSequence: 0,
     ack: 0, history: new Map(),
   }))

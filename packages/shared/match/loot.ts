@@ -1,3 +1,4 @@
+import { component } from '../ecs/world'
 import { heavensBell as bell } from '../../content/match/bell'
 import { activeShift, gravityShift } from '../combat/gravity'
 import { getOperator, operators } from './world'
@@ -6,6 +7,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { vec, type Vec3, dot, length, minus, plus, scale, unit } from '../movement/math'
 import { TICK } from '../movement/tuning'
 import { delivery, deliveries, pickup as pickupComponent, pickups, supply as supplyComponent, type FieldLoot, type Match, type Operator } from './world'
+import { publish } from './rivalries'
 import { contactSphere, health, hurtbox, lifetime, ownership, transform } from '../combat/components'
 import { bladeBat, orbitPull, orbitRelease, steer, radialForce, swordResponse } from '../combat/spatial'
 import { abilityCue } from '../combat/events'
@@ -126,6 +128,7 @@ export function stealPatch(match: Match, defenderId: string, attackerId: string)
     defender.progress.stolen++
     match.onPatchSpill?.('parry')
     if (addPatches(defender, patch, 1)) {
+      publish(match, { kind: 'theft', actor: defender.id, target: attacker.id, item: patch })
       match.notices.push({ owner: defender.id, event: { type: 'steal', patch, position: spillPoint(defender) } })
     } else {
       const toward = unit(minus(spillPoint(defender), from))
@@ -293,7 +296,7 @@ const canPlay = (match: Match) => match.status === 'live'
  * A death drops the pilot's field weapons, ability and rig, spills half its patches (rounded up; more with a bounty),
  * and moves the streaks and bounty.
  */
-export function died(match: Match, id: string, damage: Damage) {
+export function died(match: Match, id: string, attacker?: Operator) {
   const victim = getOperator(match, id)!
   // A held barrage dies with its pilot: the holder is the one everybody hunts.
   match.entities.remove(id, barrage)
@@ -311,12 +314,11 @@ export function died(match: Match, id: string, damage: Damage) {
   equipAbility(victim.abilities, undefined)
   const rig = victim.rig.id
   releaseRelics(match, victim)
-  if (rig && rig !== legendaryHunt.rig) scatter(match, victim, at, { kind: 'rig', rig })
+  if (rig && rig !== legendaryHunt.rig) scatter(match, victim, at, { kind: 'rig', rig }, { former: id })
   equipRig(victim, undefined)
   victim.armor.value = 0
   const state = victim.progress
-  const attacker = damage.source !== id ? getOperator(match, damage.source) : undefined
-  if (attacker) {
+  if (attacker && !isDead(attacker.vitals)) {
     const killer = attacker.progress
     killer.streak++
     if (killer.streak === match.rules.bountyThreshold) {
@@ -346,7 +348,7 @@ export function died(match: Match, id: string, damage: Damage) {
 }
 
 export function releaseRelics(match: Match, pilot: Operator) {
-  for (const relic of pilot.rig.relics ?? []) scatter(match, pilot, pilot.movement.position, { kind: 'relic', relic })
+  for (const relic of pilot.rig.relics ?? []) scatter(match, pilot, pilot.movement.position, { kind: 'relic', relic }, { former: pilot.id })
   delete pilot.rig.relics
 }
 
@@ -423,7 +425,7 @@ export function placeStartingRigs(match: Match) {
   })
 }
 
-export function scatter(match: Match, arena: Operator, at: Vec3, contents: LootContents, options: { reach?: number; heldFrom?: string } = {}) {
+export function scatter(match: Match, arena: Operator, at: Vec3, contents: LootContents, options: { reach?: number; heldFrom?: string; former?: string } = {}) {
   const angle = match.random() * Math.PI * 2
   const reach = options.reach ?? 2
   const radius = 0.65 + match.random() * (reach - 0.65)
@@ -437,7 +439,8 @@ export function scatter(match: Match, arena: Operator, at: Vec3, contents: LootC
     if (!contains(probe)) continue
     const position = groundPosition(match.terrain, probe, 44)
     if (!position || !canPlace(match.terrain, position, 0.1)) continue
-    spawnPickup(match, position, contents, options.heldFrom)
+    const id = spawnPickup(match, position, contents, options.heldFrom)
+    if (options.former) match.entities.set('pickup-' + id, formerOwner, { id: options.former })
     return
   }
 }
@@ -452,7 +455,14 @@ function drawEquipment(match: Match): LootContents {
   return { kind: 'weapon', weapon, ammo: stats.magazine, reserve: stats.reserve * stats.magazine }
 }
 
+const formerOwner = component<{ id: string }>('former owner')
+
 function takePickup(match: Match, pickup: FieldLoot, collector: string) {
+  const former = match.entities.get('pickup-' + pickup.id, formerOwner)
+  if (former && former.id !== collector && (pickup.kind === 'relic' || pickup.kind === 'rig')) {
+    publish(match, { kind: 'theft', actor: collector, target: former.id, item: pickup.kind,
+      ...(pickup.kind === 'rig' ? { rig: pickup.rig } : { relic: pickup.relic }) })
+  }
   match.entities.destroy('pickup-' + pickup.id)
   const { id: _id, heldFrom: _from, heldUntil: _until, velocity: _velocity, battedBy: _batter, batUntil: _batUntil,
     looseUntil: _loose, ...contents } = pickup
@@ -709,6 +719,7 @@ export function breakSupply(match: Match, id: string, attacker: string) {
   const player = getOperator(match, attacker)
   if (!supply) return
   match.entities.destroy(id)
+  if (player) player.progress.stats.destruction++
   if (supply.crate) return burstCrate(match, supply)
   if (!player) return
   const { ground, position } = supply

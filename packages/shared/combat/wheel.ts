@@ -56,7 +56,7 @@ export function resolveRams(world: CombatWorld, rams: readonly Ram[]) {
     state.struck = { ...state.struck, [target]: world.tick + ticks(ram.rehit) }
     const cause = { kind: 'actor', source: pilot.id } as const
     if (hurt) applyDamage(world, { source: pilot.id, target, point, direction,
-      amount: Math.round(ram.damage + Math.max(0, speed - ram.minimumSpeed) * ram.damagePerSpeed), delivery: 'ability' })
+      amount: Math.round(ram.damage + Math.max(0, speed - ram.minimumSpeed) * ram.damagePerSpeed), ability: state.ability, delivery: 'ability' })
     const force = ram.impulse * Math.max(0.6, Math.min(1.4, speed / ('roll' in wheel ? wheel.roll.topSpeed : wheel.topSpeed)))
     if (pushable) queueImpulse(world, target, { vector: scale(unit(plus(direction, vec(0, ram.lift))), force), strong: true, cause })
     // Running a pilot over knocks patches out along the roll, like a launch.

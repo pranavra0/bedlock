@@ -240,7 +240,7 @@ export function advanceStrikes(world: CombatWorld) {
     if (strike.impactAt > world.tick) continue
     const source = owner.credit ?? id
     const point = pose.position
-    detonate(world, source, { kind: 'actor', source }, point, coreBlast)
+    detonate(world, source, { kind: 'actor', source }, point, coreBlast, undefined, undefined, undefined, { hazard: 'orbital' })
     launchWave(world, source, point)
     world.entities.destroy(id)
     if (world.mutableTerrain && world.holes.length + pending.length < orbitalBarrage.holeLimit) {
