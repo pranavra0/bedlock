@@ -1,3 +1,4 @@
+import type { ObjectiveSite } from '../match/objectives'
 import type { FinalVenue, FinalVenues } from '../match/finals'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import type { TargetDefinition } from '../../shared/combat/practice-targets'
@@ -50,6 +51,8 @@ export interface ArenaMap {
   loot?: LootLayout
   /** Site pools for the scramble's events, named by each entry's `sites`. A map without an entry's pool never runs it. */
   eventSites?: Readonly<Record<string, readonly FieldEventSite[]>>
+  clinic?: { position: Vec3; radius: number; patch: Patch; amount: number }
+  objectives?: readonly ObjectiveSite[]
   meteorSites?: readonly { name: string; position: Vec3 }[]
   patrol: readonly Vec3[]
   /** Array index is the wire ID. Empty when the map has nothing breakable. */

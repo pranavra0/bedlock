@@ -1,3 +1,5 @@
+import { treatment } from './services'
+import { objective } from './objectives'
 import { finalState } from './final'
 import { fieldFog } from './field-events'
 import { operators, pickups, deliveries } from './world'
@@ -40,6 +42,7 @@ function captureSnapshots(match: Match, detach: boolean) {
     deliveries: deliveries(match).map(({ id, release, releaseAt, approach, released }) => ({
       id, release, approach, time: (match.tick - releaseAt) * TICK, released,
     })),
+    ...(match.map.objectives && { objectives: structuredClone(match.entities.values(objective)) }),
     meteor: match.meteor && structuredClone(match.meteor),
     ...(fog && { fog }),
     prism: prismState(match),
@@ -57,6 +60,7 @@ function buildSnapshots(match: Match, ffa: FfaState, roster: ReturnType<typeof o
     const held = match.entities.get(id, barrage)
     const percent = match.entities.get(id, damagePercent)
     return { id, seat: pilot.seat, ...view, patches: { ...pilot.patches }, armor: pilot.armor.value,
+      ...(match.entities.get(id, treatment) && { treated: true }),
       ...(held && { barrage: held.charges, power: held.power }),
       ...(percent && { percent: Math.round(percent.value) }),
       ...(pilot.life.spawnProtectedUntil > match.tick && { spawnProtectedUntil: pilot.life.spawnProtectedUntil }) }

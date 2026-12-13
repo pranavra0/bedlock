@@ -1,3 +1,4 @@
+import { objective } from './objectives'
 import type { SumoVenue } from '../../content/match/finals'
 import { damagePercent } from '../combat/percent'
 import { parryTuning } from '../../content/combat/pilot'
@@ -30,7 +31,7 @@ import { clearWalk, findRoute, holedRoutes, type RouteStep } from './navigation'
 import { barrage } from '../combat/orbital'
 import { orbitalBarrage } from '../../content/match/prism'
 
-import { botFieldLoot, botNavigation, botProfiles as profiles } from '../../content/match/bots'
+import { botObjectives, botFieldLoot, botNavigation, botProfiles as profiles } from '../../content/match/bots'
 
 /** Fighting tendencies. `ideal` is the preferred range, `melee` scales how often the bot reaches for the blade. */
 const styles = {
@@ -531,6 +532,20 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
     const { position } = sense.prism
     const dist = range(at, position)
     if (dist < 110) goals.push({ point: vec(position.x, at.y, position.z), score: 52 - dist * 0.35, intent: 'Prism', id: 'prism' })
+  }
+  const sites = arenaMap(arena.world).objectives
+  if (sites) for (const state of arena.world.entities.values(objective)) {
+    if (state.readyAt) continue
+    const { action, position, name } = sites[state.site]
+    const carry = action.kind === 'carry'
+    const delivering = carry && state.owner === arena.id
+    const point = delivering ? action.goal : carry && state.owner
+      ? rivals.find(p => p.id === state.owner)?.movement.position : state.dropped ?? position
+    if (!point) continue
+    const dist = range(at, point)
+    if (delivering || dist < (carry ? botObjectives.flagSight : Math.min(botObjectives.holdSight, action.visibility))) {
+      goals.push({ point, score: delivering ? botObjectives.deliveryScore : botObjectives.baseScore - dist * botObjectives.distanceCost, intent: name })
+    }
   }
   if (sense.objective) goals.splice(0, goals.length, { point: sense.objective, score: 100, intent: 'Final course' })
   const goalKey = (goal: typeof goals[number]) => goal.id ?? goal.point

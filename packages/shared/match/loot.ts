@@ -19,6 +19,7 @@ import { equipAbility } from '../combat/abilities'
 import { legendaryHunt, relics, rigIds } from '../../content/rigs/pilot'
 import { equipRig } from '../combat/rig'
 import { patchCap, patchIds, patchSpill, spillable, type Patch } from '../../content/patches/pilot'
+import { treatment } from './services'
 import { addPatches, magazineSize } from '../combat/patches'
 import { applyRoleProfile } from '../combat/combatant'
 import { type LootContents, supplyFlight } from './ffa'
@@ -325,8 +326,12 @@ export function died(match: Match, id: string, damage: Damage) {
   state.streak = 0
   state.spill = 0
   spillPatches(match, victim, bounty ? 'bounty death' : 'death', Math.ceil(spillable(victim.patches) * share), () => pop(match, 1.4))
-  // A fresh life sheds its down-patches.
-  for (const patch of patchIds) if (victim.patches[patch] < 0) addPatches(victim, patch, -victim.patches[patch])
+  // A fresh life sheds ordinary down-patches, keeping any remaining treatment.
+  const visit = match.entities.get(id, treatment)
+  for (const patch of patchIds) {
+    const floor = visit?.patch === patch ? visit.floor : 0
+    if (victim.patches[patch] < floor) addPatches(victim, patch, floor - victim.patches[patch])
+  }
 }
 
 export function releaseRelics(match: Match, pilot: Operator) {

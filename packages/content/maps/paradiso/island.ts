@@ -1596,6 +1596,13 @@ function build(): ParadisoBuild {
       ...skyIslands.map(({ x, z, top }) => vec(x, top, z)),
     ],
     loot: paradisoLoot({ roads, at, roomWalks }),
+    objectives: [
+      { name: 'Windbreak flag', position: vec(-226, 51, -36), radius: 5, reward: 2, rest: 45,
+        action: { kind: 'carry', goal: vec(222, 61, 65), destination: 'Beacon Island', returnAfter: 16 } },
+      { name: 'Sunburst Crown', position: vec(-25, 49, -42), radius: 5, reward: 1, rest: 65,
+        action: { kind: 'hold', seconds: 8, visibility: 135 } },
+    ],
+    clinic: { position: vec(155, -10, -15), radius: 3, patch: 'weight', amount: -5 },
     meteorSites: [
       { name: 'Central Plaza', position: vec(1, plaza.y, 24) },
       { name: 'Garden', position: vec(-44, garden.top, 39) },

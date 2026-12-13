@@ -1,3 +1,6 @@
+import { surgeonView } from './surgeon-view'
+import { placeServices, treatment, visitService } from '../../packages/shared/match/services'
+import { createObjectiveView } from './objective-view'
 import { syncRings } from '../../packages/shared/physics/collapse'
 import { createBellView } from './bell-view'
 import { finals } from '../../packages/content/match/finals'
@@ -125,6 +128,8 @@ async function start() {
   const benchmark = benchmarkBuild ? new BrowserBenchmark(renderer, scene, MatchConnection) : undefined
   if (!graybox) arenaScene.modules?.(scene)
   const showBell = createBellView(scene)
+  const showObjectives = createObjectiveView(scene, map.objectives)
+  const showSurgeon = map.clinic && surgeonView(scene, ragdollWorld, map.clinic)
   const wakes = new WakeView(scene, stage.tier)
   const salvage = map.salvage && new SalvageView(scene, stage.materials, graybox)
   let salvagePhase: 'lifting' | 'docked' | undefined
@@ -803,6 +808,7 @@ async function start() {
 
   /** Tells the local pilot what it collected or spilled, and when a bounty goes up. */
   function progressNotice(event: ProgressEvent) {
+    if (event.type === 'objective') return (event.owner ? (event.owner === arena.id ? 'You' : playerLabel(event.owner) ?? 'A pilot') + ' ' : '') + event.message
     if (event.type === 'bounty') return 'Bounty posted'
     if (event.type === 'fieldEvent') return event.name + (event.warning ? ` in ${Math.round(event.seconds ?? 5)} seconds` : ' is live')
     if (event.type === 'spill') return pilotPatches[event.patch].name + ' patch knocked out'
@@ -1004,6 +1010,7 @@ async function start() {
   element('refill-practice-loadout').onclick = applyPracticeLoadout
   const resetRange = () => {
     resetPractice(range, practiceChoice())
+    placeServices(rangeWorld)
     input.clear()
     input.yaw = range.look.aim.yaw
     input.pitch = range.look.aim.pitch
@@ -1243,7 +1250,7 @@ async function start() {
       const recorded = shot?.input
       const command = recorded ? { ...recorded,
         combat: edge ? recorded.combat
-          : { ...recorded.combat, deployPressed: false, meleePressed: false,
+          : { ...recorded.combat, interactPressed: false, deployPressed: false, meleePressed: false,
             parryPressed: false, dashPressed: false, grapplePressed: false,
             reload: false, cycleWeapon: false, dropWeapon: false, selectSlot: undefined },
         movement: edge ? recorded.movement : { ...recorded.movement, jump: false, boostPressed: false },
@@ -1258,6 +1265,8 @@ async function start() {
       else {
         stepPilot(arena, command)
         if (practice && arena === range) {
+          const visit = command.combat.interactPressed && visitService(range)
+          if (visit) hud.showNotice('Surgeon · ' + visit.amount + ' ' + pilotPatches[visit.patch].name, now)
           keepRangePrism()
           touchRangeRigs()
         }
@@ -1364,6 +1373,9 @@ async function start() {
     const self = presented.find(actor => actor.id === arena.id)
     const charges = (held?.charges ?? self?.barrage) ?? 0
     const power = held?.power ?? self?.power
+    showSurgeon?.(camera.view, rendered, ranged || connection?.ffa?.status === 'live',
+      ranged ? Boolean(rangeWorld.entities.get(range.id, treatment)) : Boolean(self?.treated), engaged && alive, elapsed)
+    showObjectives(connection?.ffa?.objectives, camera.view, arena.id, rendered, remote, playerLabel, engaged)
     showBell(arena.world, camera.view, rendered, engaged, (point, fall) => {
       audio.gong(camera.view.position, input.facing(), fall)
       if (reducedMotion.matches) return

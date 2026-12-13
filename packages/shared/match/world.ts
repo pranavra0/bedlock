@@ -1,3 +1,6 @@
+import { visitService } from './services'
+import { pilotPatches } from '../../content/patches/pilot'
+import { objective } from './objectives'
 import { advanceBell } from './bell'
 import type { PickupCue } from './ffa'
 import type { MeteorSequence } from './meteor-event'
@@ -136,7 +139,7 @@ export function deliveries(match: Match) {
 }
 
 export function clearPickupsAndSupplies(match: Match) {
-  for (const type of [pickup, supply, delivery]) {
+  for (const type of [pickup, supply, delivery, objective]) {
     for (const [id] of match.entities.query(type)) match.entities.destroy(id)
   }
 }
@@ -257,7 +260,14 @@ export function stepMatch(match: Match) {
   const active = canPlay(match)
   const catchStarts = match.status === 'live' ? lootCatchStarts(match) : undefined
   const holes = match.holes.length
-  stepCombat(match, applyCommands(match, tick), active)
+  const commands = applyCommands(match, tick)
+  stepCombat(match, commands, active)
+  if (match.status === 'live') for (const { pilot, input } of commands) {
+    if (!input.combat.interactPressed || !pilot.connected) continue
+    const service = visitService(pilot)
+    if (service) match.notices.push({ owner: pilot.id, event: { type: 'objective',
+      message: 'Surgeon · ' + service.amount + ' ' + pilotPatches[service.patch].name } })
+  }
   if (active) advanceBell(match)
   if (match.holes.length !== holes) dropIntoHoles(match)
   if (active) recordHistory(match)

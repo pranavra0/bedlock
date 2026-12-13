@@ -848,6 +848,9 @@ export class GameAudio {
 
   progression(event: ProgressEvent, listener: Vec3, facing: Vec3) {
     switch (event.type) {
+      case 'objective':
+        this.playTones([['triangle', 660, 660, .14], ['triangle', 990, 990, .28, .11]], listener, listener, facing, .32, 500, .01)
+        break
       case 'legendary':
         this.playTones([['triangle', 155, 55, 1.2], ['sine', 440, 440, 1], ['sine', 659, 659, 1, 0.14],
           ['triangle', 880, 880, 1.1, 0.28], ['sine', 1318, 1320, 1.4, 0.42]], listener, listener, facing, 0.5, 500, 0.01)

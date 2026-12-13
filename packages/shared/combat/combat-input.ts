@@ -25,6 +25,7 @@ export interface CombatInput {
   /** Toggles to the next weapon slot. */
   cycleWeapon?: boolean
   /** Drops the selected weapon, unless it is the last one carried. */
+  interactPressed?: boolean
   dropWeapon?: boolean
   /** Calls an orbital strike on the crosshair point while the pilot holds a barrage. */
   strikePressed?: boolean

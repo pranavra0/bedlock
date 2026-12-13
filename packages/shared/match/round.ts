@@ -1,3 +1,5 @@
+import { placeServices } from './services'
+import { advanceObjectives, spawnObjectives } from './objectives'
 import { syncRings } from '../physics/collapse'
 import { salvage } from '../../content/match/finals'
 import { colosseum } from '../../content/maps/courses/colosseum'
@@ -114,6 +116,7 @@ export function finishRoundTick(match: Match, catchStarts?: ReturnType<typeof lo
   awardMeteorImpacts(match)
   const flights = flyLoot(match)
   collectLoot(match, catchStarts, flights)
+  advanceObjectives(match)
   for (const pilot of operators(match)) {
     pilot.progress.peakPatches = Math.max(pilot.progress.peakPatches, patchTotal(pilot.patches))
   }
@@ -185,6 +188,8 @@ export function beginRound(match: Match, tick = match.tick) {
   placeStartingRigs(match)
   placeStartingAbilities(match)
   beginFieldLoot(match, tick)
+  placeServices(match)
+  spawnObjectives(match)
   scheduleFieldEvents(match, tick)
 }
 

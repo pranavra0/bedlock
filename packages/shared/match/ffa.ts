@@ -1,3 +1,4 @@
+import type { ObjectiveState } from './objectives'
 import type { FinalId } from '../../content/match/finals'
 import type { MeteorSequence } from './meteor-event'
 import type { FieldFog } from './field-events'
@@ -121,6 +122,7 @@ export interface FinalState {
 }
 
 export interface FfaState {
+  objectives?: ObjectiveState[]
   meteor?: MeteorSequence
   fog?: FieldFog
   round: number
@@ -144,6 +146,7 @@ export interface PickupCue {
 }
 
 export type ProgressEvent =
+  | { type: 'objective'; message: string; owner?: string }
   | { type: 'legendary'; owner: string; position: Vec3 }
   | ({ type: 'pickup'; position: Vec3 } & LootContents)
   | { type: 'supplyArrival' | 'supplyBreak' | 'bounty'; position: Vec3 }

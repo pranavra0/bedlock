@@ -14,7 +14,7 @@ export const dropCode = 'KeyG'
 export const strikeCode = 'KeyT'
 export const emoteCodes = ['Digit5', 'Digit6', 'Digit7', 'Digit8']
 const slotCodes = ['Digit1', 'Digit2']
-const shortcutKeys = new Set(['Tab', deployCode, strikeCode, 'KeyM', 'BracketLeft', 'BracketRight', 'F2', 'F3', 'F4', cycleCode, dropCode, ...slotCodes, ...emoteCodes])
+const shortcutKeys = new Set(['Tab', 'KeyY', deployCode, strikeCode, 'KeyM', 'BracketLeft', 'BracketRight', 'F2', 'F3', 'F4', cycleCode, dropCode, ...slotCodes, ...emoteCodes])
 
 const movementKeys = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight',
@@ -177,6 +177,7 @@ export class Input {
       meleePressed: this.edges.has(meleeCode),
       deployPressed: this.edges.has(deployCode),
       forwardHeld: this.keys.has('KeyW'),
+      interactPressed: this.edges.has('KeyY'),
       strikePressed: this.edges.has(strikeCode),
       parryPressed: this.edges.has(this.parryCode),
       dashPressed: this.dashPressed || Boolean(this.dashCode && this.edges.has(this.dashCode)),

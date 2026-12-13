@@ -228,7 +228,7 @@ export function launchCapScale(entity: Pilot, contributions: readonly SubmittedI
  */
 export function addPatches(entity: Pilot, patch: Patch, count: number, down = false) {
   const before = entity.patches[patch]
-  const floor = down ? -downFloor : Math.min(0, before)
+  const floor = down ? Math.min(before, -downFloor) : Math.min(0, before)
   const ceiling = Math.max(before, patchCap(entity.rig.id, patch))
   const after = Math.max(floor, Math.min(ceiling, before + count))
   if (after === before) return 0

@@ -5,37 +5,14 @@ import { gravityShift } from '../../packages/shared/combat/gravity'
 import type { CombatWorld } from '../../packages/shared/combat/world'
 import type { Vec3 } from '../../packages/shared/movement/math'
 import { TICK } from '../../packages/shared/movement/tuning'
-import { celestialGong } from './bell-model'
+import { heavensBellModel } from './bell-model'
 import { pressureWave } from './orbital-view'
-import { glyphBadgeCanvas } from './patch-badges'
-
-// Crown, flared body with a cutout highlight, rim and clapper.
-const bellGlyph = `
-  M205 81a51 51 0 1 1 102 0q-51-16-102 0Z
-  M86 327C146 268 88 103 256 103S366 268 426 327Z
-  M156 289L199 280Q191 194 237 139Q164 155 156 289Z
-  M74 354H438L468 406H44Z
-  M201 431H311A55 55 0 0 1 201 431Z
-`
-
-function bellMarker() {
-  const marker = document.createElement('div')
-  marker.style.cssText = 'position:fixed;width:44px;height:44px;pointer-events:none;transform:translate(-50%,-50%);filter:drop-shadow(0 2px 2px #25173888)'
-  marker.innerHTML = `<svg viewBox="0 0 44 44" fill="none">
-    <circle cx="22" cy="22" r="20" stroke="#594816" stroke-width="4"/>
-    <circle cx="22" cy="22" r="20" stroke="#fff3a3" stroke-width="2" pathLength="1" transform="rotate(-90 22 22)"/>
-  </svg>`
-  const badge = glyphBadgeCanvas(bellGlyph, 0xffcf40)
-  badge.style.cssText = 'position:absolute;inset:5px;width:34px;height:34px;transform:rotate(15deg)'
-  marker.append(badge)
-  document.body.append(marker)
-  return { marker, timer: marker.querySelectorAll('circle')[1] }
-}
+import { marker } from './map-marker'
 
 export function createBellView(scene: THREE.Scene) {
   const root = new THREE.Group()
-  const gong = celestialGong()
-  root.add(gong.frame)
+  const model = heavensBellModel()
+  root.add(model.frame)
   scene.add(root)
   const waves = Array.from({ length: 7 }, () => pressureWave())
   for (const wave of waves) scene.add(wave.group)
@@ -44,7 +21,7 @@ export function createBellView(scene: THREE.Scene) {
   stars.frustumCulled = false
   root.add(stars)
   const star = new THREE.Object3D()
-  const { marker, timer } = bellMarker()
+  const pin = marker('bell')
   const screen = new THREE.Vector3(), origin = new THREE.Vector3()
   let last = ''
   return (world: CombatWorld, camera: THREE.Camera, pilot: Vec3, engaged: boolean,
@@ -52,7 +29,7 @@ export function createBellView(scene: THREE.Scene) {
     const row = world.entities.query(gravityShift, transform)[0]
     root.visible = Boolean(row)
     for (const wave of waves) wave.group.visible = false
-    marker.hidden = true
+    pin(camera)
     if (!row) {
       last = ''
       return
@@ -70,7 +47,8 @@ export function createBellView(scene: THREE.Scene) {
       if (elapsed < 1) ring(pose.position, falling)
     }
     last = phase
-    gong.animate(t, waiting ? 0 : Math.exp(-elapsed * 3))
+    model.frame.rotation.y = Math.atan2(camera.position.x - root.position.x, camera.position.z - root.position.z)
+    model.animate(t, waiting ? 0 : Math.exp(-elapsed * 3))
     // Two fronts sweep the island. Smaller concentric breaks travel up each pilot's launch path.
     if (!waiting && elapsed < 3) waves.forEach(({ group, alpha, time }, i) => {
       const local = i >= 2
@@ -103,14 +81,6 @@ export function createBellView(scene: THREE.Scene) {
     screen.copy(root.position)
     screen.y += waiting ? 7 : bell.cloudHeight
     if (screen.distanceTo(camera.position) < 12) return
-    screen.applyMatrix4(camera.matrixWorldInverse)
-    // Clamp behind-camera targets to the edge in the direction of the turn.
-    screen.z = Math.min(-0.01, screen.z)
-    screen.applyMatrix4(camera.projectionMatrix)
-    const edge = Math.max(1, Math.abs(screen.x) / 0.91, Math.abs(screen.y) / 0.76)
-    marker.style.left = (1 + screen.x / edge) * 50 + '%'
-    marker.style.top = (1 - screen.y / edge) * 50 + '%'
-    timer.style.strokeDasharray = (waiting ? 1 : remaining / bell.seconds) + ' 1'
-    marker.hidden = false
+    pin(camera, screen, '', 0, waiting ? undefined : remaining / bell.seconds)
   }
 }

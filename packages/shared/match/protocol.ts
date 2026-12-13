@@ -33,7 +33,7 @@ export interface InputCommand {
 const button = {
   active: 1 << 0, jump: 1 << 1, jumpHeld: 1 << 2, ads: 1 << 3, fire: 1 << 4, strikePressed: 1 << 5,
   melee: 1 << 6, meleePressed: 1 << 7, boost: 1 << 8,
-  parryPressed: 1 << 11,
+  interactPressed: 1 << 9, parryPressed: 1 << 11,
   deployPressed: 1 << 12, reload: 1 << 13, cycleWeapon: 1 << 14, dropWeapon: 1 << 15, crouch: 1 << 16,
   fireHeld: 1 << 19,
   boostPressed: 1 << 24, dashPressed: 1 << 25, forwardHeld: 1 << 26,
@@ -49,7 +49,7 @@ export function encodeInput(sequence: number, viewTick: number, input: ArenaInpu
     const flags = { ...movement, ...combat, ads: aim.ads }
     for (const key of ['jump', 'jumpHeld', 'ads', 'fire', 'melee', 'meleePressed',
       'boost', 'boostPressed', 'crouch', 'deployPressed', 'parryPressed', 'dashPressed', 'reload', 'cycleWeapon', 'dropWeapon', 'fireHeld', 'strikePressed', 'forwardHeld',
-      'grapplePressed', 'grappleHeld'] as const) {
+      'grapplePressed', 'grappleHeld', 'interactPressed'] as const) {
       if (flags[key]) buttons |= button[key]
     }
   }
@@ -92,6 +92,7 @@ export function decodeInput(command: InputCommand, hold = false): ArenaInput & {
       meleePressed: edge(button.meleePressed),
       parryPressed: edge(button.parryPressed), dashPressed: edge(button.dashPressed), deployPressed: edge(button.deployPressed),
       grapplePressed: edge(button.grapplePressed), grappleHeld: pressed(button.grappleHeld),
+      interactPressed: edge(button.interactPressed),
       strikePressed: edge(button.strikePressed),
       forwardHeld: pressed(button.forwardHeld),
       reload: edge(button.reload), cycleWeapon: edge(button.cycleWeapon), dropWeapon: edge(button.dropWeapon),
@@ -111,6 +112,7 @@ export type OperatorState = Omit<PilotViewState, 'rockets' | 'abilities' | 'pads
   /** Patches carried. Their total ranks the FFA. */
   patches: PatchCounts
   armor: number
+  treated?: boolean
   spawnProtectedUntil?: number
   /** Remaining charges and identity of the held Prism power. */
   barrage?: number

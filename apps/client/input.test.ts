@@ -232,3 +232,13 @@ it('keeps grapple held across network input gaps and preserves an existing V das
   key('KeyB', false)
   expect(decodeInput(sample()).combat).toMatchObject({ grapplePressed: false, grappleHeld: false, dashPressed: false })
 })
+
+it('sends one interaction per Y press and never repeats it on held packets', () => {
+  key('KeyY')
+  const packet = encodeInput(1, 0, {
+    movement: input.sample(), aim: input.sampleAim(), combat: input.sampleCombat(),
+  }, true, 1)
+  expect(decodeInput(packet).combat.interactPressed).toBe(true)
+  expect(decodeInput(packet, true).combat.interactPressed).toBe(false)
+  expect(input.sampleCombat().interactPressed).toBe(false)
+})

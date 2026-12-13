@@ -22,3 +22,7 @@ export const botFieldLoot = {
   rollRouteDistance: 24, rollClearDistance: 9, rollBailDistance: 7,
 }
 
+
+export const botObjectives = {
+  flagSight: 85, holdSight: 50, deliveryScore: 110, baseScore: 58, distanceCost: .55,
+}

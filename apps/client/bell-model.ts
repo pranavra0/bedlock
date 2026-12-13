@@ -1,100 +1,82 @@
 import * as THREE from 'three'
 
-/** Stepped enamel, hammered gold and a sun seal on both faces of the bell. */
-export function celestialGong() {
+/** Floating bell with a rolled lip, swinging cherry clapper and little feather wings. */
+export function heavensBellModel() {
   const frame = new THREE.Group()
-  const disc = new THREE.Group()
-  frame.add(disc)
-  const ink = new THREE.MeshBasicMaterial({ color: 0x251738 })
-  const red = new THREE.MeshLambertMaterial({ color: 0xff4226, emissive: 0x71091c, flatShading: true })
-  const gold = new THREE.MeshLambertMaterial({ color: 0xffbc26, emissive: 0xab4d0b, flatShading: true })
-  const silk = new THREE.MeshBasicMaterial({ color: 0xfff4b4 })
-  const box = new THREE.BoxGeometry()
-  function beam(x: number, y: number, w: number, h: number, d: number, material: THREE.Material, angle = 0) {
-    const mesh = new THREE.Mesh(box, material)
-    mesh.position.set(x, y, 0)
-    mesh.scale.set(w, h, d)
-    mesh.rotation.z = angle
-    frame.add(mesh)
+  const body = new THREE.Group()
+  frame.add(body)
+  const paint = (color: number) => new THREE.MeshBasicMaterial({ color })
+  const dark = paint(0x321b40), cream = paint(0xfff9d6), cherry = paint(0xff4258)
+  const ink = new THREE.MeshBasicMaterial({ color: 0x321b40, side: THREE.BackSide })
+  const gold = new THREE.ShaderMaterial({
+    vertexShader: `
+      varying vec3 n;
+      void main() {
+        n = normalMatrix * normal;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }`,
+    fragmentShader: `
+      varying vec3 n;
+      void main() {
+        float light = dot(normalize(n), normalize(vec3(-.55,.7,.45)));
+        vec3 c = light < -.18 ? vec3(.75,.09,.025) :
+                 light < .25 ? vec3(1.,.32,.02) :
+                 light < .89 ? vec3(1.,.68,.055) : vec3(1.,.94,.48);
+        gl_FragColor = vec4(c, 1.);
+        #include <colorspace_fragment>
+      }`,
+  })
+  function outlined(geometry: THREE.BufferGeometry, material: THREE.Material, width: number) {
+    const mesh = new THREE.Mesh(geometry, material)
+    const border = new THREE.Mesh(geometry, ink)
+    border.scale.setScalar(1 + width)
+    mesh.add(border)
+    body.add(mesh)
+    return mesh
   }
-  // Upturned lintel, braided hangers and twin vermilion streamers.
-  beam(0, 4.95, 9.6, 0.52, 0.65, red)
-  beam(0, 5.32, 9.6, 0.34, 0.87, ink)
-  beam(0, 4.63, 9.6, 0.13, 0.76, gold)
-  const tails: THREE.Group[] = []
-  for (const side of [-1, 1]) {
-    beam(side * 5.46, 5.53, 1.55, 0.36, 0.87, ink, side * 0.3)
-    beam(side * 5.44, 5.24, 1.52, 0.21, 0.74, gold, side * 0.3)
-    beam(side * 2.22, 3.93, 0.19, 1.75, 0.2, silk, -side * 0.36)
-    beam(side * 4.8, 4.37, 0.4, 1.6, 0.46, gold)
-    const tail = new THREE.Group()
-    tail.position.set(side * 4.8, 3.7, 0)
-    frame.add(tail)
-    tails.push(tail)
-    const knot = new THREE.Mesh(new THREE.OctahedronGeometry(0.48), gold)
-    knot.scale.y = 1.6
-    tail.add(knot)
-    for (let i = -1; i <= 1; i++) {
-      const ribbon = new THREE.Mesh(box, i ? red : silk)
-      ribbon.scale.set(i ? 0.22 : 0.11, i ? 3.5 : 2.8, 0.12)
-      ribbon.position.set(i * 0.21, -0.48 - ribbon.scale.y / 2, 0)
-      ribbon.rotation.z = i * 0.05
-      tail.add(ribbon)
+  const profile = [[0,-2.1],[3.4,-2.1],[3.72,-2],[3.85,-1.8],[3.82,-1.5],[3.63,-1.3],
+    [3.28,-1.12],[3,-.7],[2.78,.1],[2.7,1.06],[2.56,1.68],[2.28,2.21],[1.86,2.65],
+    [1.24,2.98],[.62,3.14],[0,3.18]]
+  outlined(new THREE.LatheGeometry(profile.map(([r,y]) => new THREE.Vector2(r,y)), 64), gold, .045)
+  outlined(new THREE.TorusGeometry(.72, .29, 12, 36), gold, .12).position.y = 3.48
+  const stripe = new THREE.Mesh(new THREE.TorusGeometry(3.02, .135, 12, 64), cherry)
+  stripe.rotation.x = Math.PI / 2
+  stripe.position.y = -.68
+  body.add(stripe)
+  const ball = new THREE.SphereGeometry(1, 24, 16)
+  const clapper = outlined(ball, cherry, .12)
+  clapper.scale.setScalar(.98)
+  clapper.position.y = -2.3
+  const shine = new THREE.Mesh(ball, cream)
+  shine.scale.set(.24,.14,.1)
+  shine.position.set(-.33,-.24,.88)
+  clapper.add(shine)
+  const wings = [-1, 1].map(side => {
+    const eye = new THREE.Mesh(ball, dark)
+    eye.scale.set(.23,.52,.19)
+    eye.position.set(side * .68,.63,2.62)
+    body.add(eye)
+    const glint = new THREE.Mesh(ball, cream)
+    glint.position.set(-.16,.48,.9)
+    glint.scale.set(.32,.14,.22)
+    eye.add(glint)
+    const wing = new THREE.Group()
+    wing.position.set(side * 2.5, .4, 0)
+    wing.scale.x = side
+    body.add(wing)
+    for (let i = 0; i < 3; i++) {
+      const feather = outlined(ball, cream, .1)
+      feather.scale.set(1.62 - i * .24,.5,.43)
+      feather.rotation.z = .68 - i * .34
+      feather.position.set(1.12 - .1 * i, 1 - .64 * i, 0)
+      wing.add(feather)
     }
-  }
-  const profile = [[0, 1], [0.5, 0.95], [0.95, 0.72], [1.12, 0.38], [1.3, 0.25],
-    [2.88, 0.19], [3.18, 0.32], [3.42, 0.55], [3.85, 0.55], [4, 0.39], [4, 0]]
-  const section = [...profile, ...profile.slice(0, -1).reverse().map(([r, z]) => [r, -z])]
-  const face = new THREE.Mesh(new THREE.LatheGeometry(section.map(([r, z]) => new THREE.Vector2(r, z)), 96),
-    new THREE.ShaderMaterial({
-      side: THREE.DoubleSide, uniforms: { strike: { value: 0 } },
-      vertexShader: `
-        varying vec3 p, n, eye;
-        void main() {
-          p = position;
-          n = normalMatrix * normal;
-          vec4 v = modelViewMatrix * vec4(position, 1.);
-          eye = -v.xyz;
-          gl_Position = projectionMatrix * v;
-        }`,
-      fragmentShader: `
-        varying vec3 p, n, eye;
-        uniform float strike;
-        void main() {
-          float r = length(p.xz);
-          float a = atan(p.z, p.x);
-          vec3 dark = vec3(.018,.009,.046), cream = vec3(1.,.96,.59);
-          vec3 N = normalize(n) * (gl_FrontFacing ? 1. : -1.);
-          float shine = sin(a*3. + r*.54) * .45 + dot(N,normalize(vec3(-.4,.8,.6)));
-          vec3 brass = mix(vec3(.77,.16,.022), vec3(1.,.61,.055), step(.05,shine));
-          brass = mix(brass, cream, step(.68,shine));
-          vec3 c = brass;
-          if (r > 1.06 && r < 3.43) {
-            c = dark;
-            if (r > 1.27 && r < 3.12) {
-              c = mix(vec3(.018,.066,.12), vec3(.027,.24,.29), step(.24,shine));
-              float petal = abs(fract(a*1.90986+.5)-.5);
-              float diamond = abs(r-2.14) + petal*2.15;
-              if (diamond < .79) c = brass;
-              if (diamond < .54) c = vec3(.88,.065,.035);
-              if (diamond < .26) c = cream;
-            }
-            if (abs(r-3.2)<.05 || abs(r-1.21)<.048) c = cream;
-          }
-          if (r > 3.91 || abs(dot(N,normalize(eye))) < .18) c = dark;
-          if (r < .72) c = mix(vec3(1.,.29,.035), cream, step(.27,shine));
-          gl_FragColor = vec4(mix(c,cream,strike),1.);
-          #include <colorspace_fragment>
-        }`,
-    }))
-  face.rotation.x = Math.PI / 2
-  disc.add(face)
-  return { frame, animate(t: number, pulse: number) {
-    frame.position.y = 0.35 + Math.sin(t * 1.8) * 0.22
-    disc.rotation.x = Math.sin(t * 43) * pulse * 0.48
-    face.material.uniforms.strike.value = pulse
-    tails.forEach((tail, i) => {
-      tail.rotation.z = Math.sin(t * 2.8 + i) * 0.14 + (i ? 1 : -1) * (0.12 + pulse * 1.2)
-    })
+    return wing
+  })
+  return { frame, animate(time: number, strike: number) {
+    body.position.y = .28 * Math.sin(time * 2)
+    body.rotation.z = .09 * Math.sin(time * 2.5) + strike * Math.sin(time * 18) * .62
+    clapper.position.x = body.rotation.z * -2
+    wings.forEach(wing => { wing.rotation.z = wing.scale.x * .26 * Math.sin(time * 5) })
   } }
 }

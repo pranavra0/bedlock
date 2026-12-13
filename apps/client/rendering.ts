@@ -1318,6 +1318,8 @@ export class Runner {
     this.outfit.wearPatches(colors, Boolean(patches) && spillable(patches!) >= patchGlowAt)
   }
 
+  hideEquipment() { this.sheath.visible = this.blade.visible = this.drone.visible = false }
+
   visible(value: boolean) {
     this.body.visible = value
     if (value) return
