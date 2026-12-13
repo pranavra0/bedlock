@@ -846,6 +846,11 @@ export class GameAudio {
       cue === 'twinkle' ? 180 : cue === 'clink' ? 26 : 45, 0.006)
   }
 
+  ambulance(point: Vec3, listener: Vec3, facing: Vec3) {
+    this.playTones([['triangle', 520, 910, .38], ['triangle', 910, 520, .42, .38],
+      ['sine', 520, 910, .38, .8], ['sine', 910, 520, .42, 1.18]], point, listener, facing, .19, 95, .035)
+  }
+
   progression(event: ProgressEvent, listener: Vec3, facing: Vec3) {
     switch (event.type) {
       case 'objective':

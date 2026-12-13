@@ -1,5 +1,7 @@
 import { surgeonView } from './surgeon-view'
-import { placeServices, treatment, visitService } from '../../packages/shared/match/services'
+import { hospitalGown, hospitalView } from './hospital-view'
+import { advanceHospital, hospitalState, postBill } from '../../packages/shared/match/hospital'
+import { patchService, placeServices, treatment, visitService } from '../../packages/shared/match/services'
 import { createObjectiveView } from './objective-view'
 import { syncRings } from '../../packages/shared/physics/collapse'
 import { createBellView } from './bell-view'
@@ -137,6 +139,10 @@ async function start() {
   const rangeWorld = createCombatWorld(practiceMap, { targets: map.practice.targets, breakable: 'owned', policy: { ...practicePolicy,
     respawn: id => id === range.id ? { spawn: solidGround(rangeWorld, range.spawn.position), yaw: range.spawn.yaw } : undefined,
     killed(target, damage) {
+      if (rangeWorld.entities.get(target.id, patchService)) {
+        postBill(rangeWorld, target.id, damage.source)
+        return
+      }
       const broke = claimPracticePrize(rangeWorld, target.id, damage.source)
       if (!broke) return
       orbital.shatter(broke)
@@ -255,6 +261,7 @@ async function start() {
     warn: seconds => audio.meteorWarning(camera.view.position, camera.view.position, seconds),
   })
   const sparkles = new Sparkles(scene, 10000)
+  const showHospital = map.clinic && hospitalView(scene, ragdollWorld, sparkles)
   const anime = new AnimeImpact(scene, canvas)
   const singularities = new SingularityView(scene, sparkles, (point, release) => {
     const listener = spectating?.position ?? arena.movement.position
@@ -1265,6 +1272,7 @@ async function start() {
       else {
         stepPilot(arena, command)
         if (practice && arena === range) {
+          advanceHospital(rangeWorld)
           const visit = command.combat.interactPressed && visitService(range)
           if (visit) hud.showNotice('Surgeon · ' + visit.amount + ' ' + pilotPatches[visit.patch].name, now)
           keepRangePrism()
@@ -1336,6 +1344,11 @@ async function start() {
     }
     if (interruptEmote || !alive || !input.locked) stopRelayedEmote()
     const viewTick = connection?.presentationTick ?? arena.world.tick
+    const ranged = practice && !connection
+    const bill = ranged ? hospitalState(rangeWorld) : connection?.ffa?.hospital
+    const patient = bill?.target
+    const mine = patient === arena.id
+    ownView.setAppearance(mine ? hospitalGown(appearance) : appearance)
     ownView.update({ ...local, seat: connection?.operators.find(actor => actor.id === arena.id)?.seat, patches: arena.patches }, arena.world.tick, viewElapsed, groundAt, {
       yaw: input.yaw, direction: aim, interrupt: interruptEmote, aiming: input.aiming && !flying && !aftermath, grounded: review?.grounded,
       sights: spectating || review || shot?.eye || flying || aftermath ? undefined : { camera: camera.view, ads: arena.look.aimRig.ads },
@@ -1352,7 +1365,9 @@ async function start() {
           `${state.collapseAt}/fracture/${index}`)
       }
     })
-    opponents.update(remote, viewTick, camera.view.quaternion, viewElapsed, groundAt)
+    opponents.update(remote, viewTick, camera.view.quaternion, viewElapsed, groundAt, patient)
+    showHospital?.(bill, viewTick, camera.view, elapsed, mine ? rendered : remote.find(p => p.id === patient)?.position,
+      patient && playerLabel(patient) || 'Patient', mine, engaged, at => audio.ambulance(at, camera.view.position, input.facing()))
     wakes.update([local, ...remote], arena.id, camera.view.position)
     stage.water?.update(local, remote, now * .001)
     abilityView.update(arena, local, remote, elapsed, viewTick, input.locked && !spectating && !review && !shot?.eye ? camera.view : undefined, connection?.fieldProjectiles())
@@ -1361,7 +1376,6 @@ async function start() {
     toys.update(elapsed, camera.view.quaternion,
       (point, heading, range) => stageSurface(arena.world.terrain, point, heading, range, false) ?? undefined,
       point => audio.toyCue('clink', point, camera.view.position, input.facing()))
-    const ranged = practice && !connection
     const holes = connection?.holes ?? (ranged ? rangeWorld.holes : [])
     if (!sameHoles(shownHoles, holes)) {
       shownHoles = holes.map(hole => ({ ...hole }))
@@ -1373,7 +1387,7 @@ async function start() {
     const self = presented.find(actor => actor.id === arena.id)
     const charges = (held?.charges ?? self?.barrage) ?? 0
     const power = held?.power ?? self?.power
-    showSurgeon?.(camera.view, rendered, ranged || connection?.ffa?.status === 'live',
+    showSurgeon?.(camera.view, rendered, !bill && (ranged || connection?.ffa?.status === 'live'),
       ranged ? Boolean(rangeWorld.entities.get(range.id, treatment)) : Boolean(self?.treated), engaged && alive, elapsed)
     showObjectives(connection?.ffa?.objectives, camera.view, arena.id, rendered, remote, playerLabel, engaged)
     showBell(arena.world, camera.view, rendered, engaged, (point, fall) => {

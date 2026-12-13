@@ -19,6 +19,8 @@ import { equipAbility } from '../combat/abilities'
 import { legendaryHunt, relics, rigIds } from '../../content/rigs/pilot'
 import { equipRig } from '../combat/rig'
 import { patchCap, patchIds, patchSpill, spillable, type Patch } from '../../content/patches/pilot'
+import { outstanding } from './hospital'
+import { hospital } from '../../content/match/hospital'
 import { treatment } from './services'
 import { addPatches, magazineSize } from '../combat/patches'
 import { applyRoleProfile } from '../combat/combatant'
@@ -34,8 +36,8 @@ export const distance = (a: Vec3, b: Vec3) => length(minus(a, b))
 
 const groundDistance = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z)
 
-/** A pilot on a kill streak of `bountyThreshold` or more carries a bounty: its death spills more patches. */
-export const hasBounty = (match: Match, arena: Operator) => arena.progress.streak >= match.rules.bountyThreshold
+/** Kill streaks and outstanding hospital bills increase the patch spill on death. */
+export const hasBounty = (match: Match, arena: Operator) => arena.progress.streak >= match.rules.bountyThreshold || Boolean(outstanding(match, arena.id))
 
 /** One carried patch picked at random, weighted by how many of each the pilot carries. Down-patches never spill. */
 function drawCarried(match: Match, arena: Operator): Patch | undefined {
@@ -322,6 +324,15 @@ export function died(match: Match, id: string, damage: Damage) {
     }
   }
   const bounty = hasBounty(match, victim)
+  const bill = outstanding(match, id)
+  if (bill) {
+    bill.target = undefined
+    if (attacker) {
+      for (const patch of patchIds) addPatches(attacker, patch, hospital.reward)
+      match.notices.push({ event: { type: 'objective', owner: attacker.id,
+        message: 'collected the Hospital Bill · ' + hospital.reward + '× All Patch' } })
+    }
+  }
   const share = bounty ? patchSpill.bountyShare : patchSpill.deathShare
   state.streak = 0
   state.spill = 0

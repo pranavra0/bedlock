@@ -1,3 +1,4 @@
+import type { HospitalState } from './hospital'
 import type { ObjectiveState } from './objectives'
 import type { FinalId } from '../../content/match/finals'
 import type { MeteorSequence } from './meteor-event'
@@ -122,6 +123,7 @@ export interface FinalState {
 }
 
 export interface FfaState {
+  hospital?: HospitalState
   objectives?: ObjectiveState[]
   meteor?: MeteorSequence
   fog?: FieldFog

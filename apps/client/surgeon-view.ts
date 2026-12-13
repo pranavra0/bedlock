@@ -8,6 +8,20 @@ import type { RagdollWorld } from './character/ragdoll-world'
 import { marker } from './map-marker'
 import { Runner } from './rendering'
 
+export function makeSurgeon(scene: THREE.Scene, physics: RagdollWorld) {
+  return new Runner(scene, physics, false, false, {
+    ...defaultAppearance, body: 'b', hair: 'swept', hairColor: 4, hairTip: 3, eyeColor: 2,
+    items: {
+      faceAccessory: { id: 'mask', tints: [24, 0] },
+      headwear: { id: 'beanie', tints: [24, 17] },
+      outerwear: { id: 'longcoat', tints: [0, 24] },
+      top: { id: 'tee', tints: [24, 17] },
+      bottoms: { id: 'joggers', tints: [24, 31] },
+      shoes: { id: 'sneakers', tints: [0, 24] },
+    },
+  })
+}
+
 export function surgeonView(scene: THREE.Scene, physics: RagdollWorld, clinic: NonNullable<ArenaMap['clinic']>) {
   const { position, radius, patch, amount } = clinic
   const pin = marker('clinic')
@@ -28,17 +42,7 @@ export function surgeonView(scene: THREE.Scene, physics: RagdollWorld, clinic: N
       visited = treated
       return
     }
-    doctor ??= new Runner(scene, physics, false, false, {
-      ...defaultAppearance, body: 'b', hair: 'swept', hairColor: 4, hairTip: 3, eyeColor: 2,
-      items: {
-        faceAccessory: { id: 'mask', tints: [24, 0] },
-        headwear: { id: 'beanie', tints: [24, 17] },
-        outerwear: { id: 'longcoat', tints: [0, 24] },
-        top: { id: 'tee', tints: [24, 17] },
-        bottoms: { id: 'joggers', tints: [24, 31] },
-        shoes: { id: 'sneakers', tints: [0, 24] },
-      },
-    })
+    doctor ??= makeSurgeon(scene, physics)
     if (treated && !visited) doctor.express('happy', 1.5)
     visited = treated
     if (distance < 9 && distance > .2) {

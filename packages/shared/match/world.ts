@@ -1,4 +1,5 @@
-import { visitService } from './services'
+import { advanceHospital, postBill } from './hospital'
+import { patchService, visitService } from './services'
 import { pilotPatches } from '../../content/patches/pilot'
 import { objective } from './objectives'
 import { advanceBell } from './bell'
@@ -175,7 +176,9 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
         pullPatches(match, defender)
       },
       killed(target, damage) {
-        if (match.entities.get(target.id, supply)) breakSupply(match, target.id, damage.source)
+        if (match.entities.get(target.id, patchService)) {
+          postBill(match, target.id, damage.source)
+        } else if (match.entities.get(target.id, supply)) breakSupply(match, target.id, damage.source)
         else if (match.entities.get(target.id, prize)) claimPrize(match, target.id, damage.source)
         else if (getOperator(match, target.id)) {
           if (match.status === 'final') scoreFinalDeath(match, damage)
@@ -268,6 +271,7 @@ export function stepMatch(match: Match) {
     if (service) match.notices.push({ owner: pilot.id, event: { type: 'objective',
       message: 'Surgeon · ' + service.amount + ' ' + pilotPatches[service.patch].name } })
   }
+  if (match.status === 'live') advanceHospital(match)
   if (active) advanceBell(match)
   if (match.holes.length !== holes) dropIntoHoles(match)
   if (active) recordHistory(match)

@@ -1,3 +1,4 @@
+import { hospitalGown } from './hospital-view'
 import type { Emote } from '../../packages/shared/match/emote'
 import type { ContactPose } from './impact-feedback'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
@@ -85,7 +86,7 @@ export class OpponentViews {
   shotOrigin(id: string, target: Vector3) { return this.players.get(id)?.shotOrigin(target) }
 
   update(operators: readonly (OperatorState & PilotViewState)[], tick: number, rotation: Quaternion, elapsed: number,
-    groundAt: (position: Vec3) => Vec3 | undefined) {
+    groundAt: (position: Vec3) => Vec3 | undefined, patient?: string) {
     for (const [id, view] of this.players) {
       if (operators.some(player => player.id === id)) continue
       view.dispose()
@@ -93,7 +94,8 @@ export class OpponentViews {
     }
     for (const operator of operators) {
       let view = this.players.get(operator.id)
-      const appearance = this.appearanceOf?.(operator.id)
+      const base = this.appearanceOf?.(operator.id)
+      const appearance = base && operator.id === patient ? hospitalGown(base) : base
       if (!view) {
         view = new OpponentView(operator.id, this.scene, pilots[operator.seat].color, this.ragdollWorld, appearance)
         this.players.set(operator.id, view)

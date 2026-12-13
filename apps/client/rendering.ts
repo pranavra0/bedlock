@@ -1318,6 +1318,11 @@ export class Runner {
     this.outfit.wearPatches(colors, Boolean(patches) && spillable(patches!) >= patchGlowAt)
   }
 
+  carryCase(prop: Object3D) {
+    const { anatomy } = this.outfit
+    anatomy.frame('hand_r', anatomy.bindPosition('hand_r')).add(prop)
+  }
+
   hideEquipment() { this.sheath.visible = this.blade.visible = this.drone.visible = false }
 
   visible(value: boolean) {

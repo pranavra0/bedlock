@@ -1,3 +1,4 @@
+import { hospitalState } from './hospital'
 import { treatment } from './services'
 import { objective } from './objectives'
 import { finalState } from './final'
@@ -30,6 +31,7 @@ export function withMatchSnapshotViews(match: Match, encode: (snapshots: Readonl
 function captureSnapshots(match: Match, detach: boolean) {
   const roster = operators(match)
   const fog = fieldFog(match)
+  const hospital = hospitalState(match)
   const ffa: FfaState = {
     round: match.round, status: match.status,
     remaining: match.status === 'lobby' ? 0 : seconds(match.endAt - match.tick),
@@ -42,6 +44,7 @@ function captureSnapshots(match: Match, detach: boolean) {
     deliveries: deliveries(match).map(({ id, release, releaseAt, approach, released }) => ({
       id, release, approach, time: (match.tick - releaseAt) * TICK, released,
     })),
+    ...(hospital && { hospital }),
     ...(match.map.objectives && { objectives: structuredClone(match.entities.values(objective)) }),
     meteor: match.meteor && structuredClone(match.meteor),
     ...(fog && { fog }),

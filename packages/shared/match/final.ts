@@ -1,3 +1,4 @@
+import { clearServices } from './services'
 import { syncRings } from '../physics/collapse'
 import { inCourse } from '../../content/maps/courses'
 import { colosseum } from '../../content/maps/courses/colosseum'
@@ -75,6 +76,7 @@ export function beginFinal(match: Match) {
   clearFieldEvents(match)
   resetPrism(match)
   clearPickupsAndSupplies(match)
+  clearServices(match)
   cutHoles(match, [])
   match.field = undefined
   match.lastFinal = match.finalId
