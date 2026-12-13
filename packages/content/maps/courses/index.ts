@@ -1,3 +1,4 @@
+import { colosseum } from './colosseum'
 import type { CourseArena, FinalVenues } from '../../match/finals'
 import type { Vec3 } from '../../../shared/movement/math'
 import { addStageCollider } from '../../../shared/physics/stage'
@@ -8,12 +9,12 @@ import { sumoStage } from './sumo-stage'
 
 /**
  * The course finals' own maps: the Dropper for Long Drop, the Sky Loop for Gate Run and
- * the Sumo Stage.
+ * the Sumo Stage and Salvage Colosseum.
  * They're built into every map's world far from the arena, past the draw distance, so one world stays loaded and a
  * final only moves the pilots. Practice can visit each.
  */
-export const courseVenues: Required<FinalVenues> = { drop: dropper, gates: ringCourse, sumo: sumoStage }
-export const courses: readonly CourseArena[] = [dropper, ringCourse, sumoStage]
+export const courseVenues: Required<FinalVenues> = { drop: dropper, gates: ringCourse, sumo: sumoStage, salvage: colosseum }
+export const courses: readonly CourseArena[] = Object.values(courseVenues)
 
 export const inCourse = (course: CourseArena, { x, y, z }: Vec3) => {
   const { min, max } = course.box
@@ -40,6 +41,7 @@ export function withCourses(map: ArenaMap): ArenaMap {
         [dropper.name]: dropper.seats[3],
         [ringCourse.name]: ringCourse.seats[0],
         [sumoStage.name]: sumoStage.seats[0],
+        [colosseum.name]: colosseum.seats[0],
       },
     },
   }

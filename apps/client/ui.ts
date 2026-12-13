@@ -1,5 +1,5 @@
 import { powers, type PowerId } from '../../packages/content/match/prism'
-import { finals } from '../../packages/content/match/finals'
+import { finals, salvage } from '../../packages/content/match/finals'
 import { damagePercent } from '../../packages/shared/combat/percent'
 import { courseVenues } from '../../packages/content/maps/courses'
 import { droneTuning } from '../../packages/content/drone/gunbot'
@@ -206,13 +206,17 @@ export class Hud {
     const rank = ranked[index]
     const drawn = state.final && finals[state.final.id]
     const kinds = drawn ? drawn.patches.map(patch => patch[0].toUpperCase() + patch.slice(1)).join(', ') : ''
-    const favored = drawn ? drawn.favors.map(rig => rig === 'standard' ? 'no rig' : pilotRigs[rig].name).join(', ') : ''
+    const favored = drawn ? drawn.favors.map(rig => pilotRigs[rig].name).join(', ') : ''
     text(element('pilot-phase'), final && drawn ? drawn.name : '')
-    text(element('final-rules'), final && drawn ? drawn.rules : '')
-    text(element('final-reveal'), state.status === 'live' && drawn ? `Final: ${drawn.name} · ${kinds} · favors ${favored}` : '')
+    const cargo = final && rank && 'carried' in rank ? rank as FinalRank : undefined
+    const lost = cargo?.lostUntil && this.arena.world.tick < cargo.lostUntil
+    text(element('final-rules'), lost ? 'Out of bounds · cargo lost' : cargo
+      ? `Cargo ${cargo.carried}/${salvage.capacity} · ${cargo.cargoValue} pts · Gold +${salvage.points.high} · Bank at either depot`
+      : final && drawn ? drawn.rules : '')
+    text(element('final-reveal'), state.status === 'live' && drawn ? drawn === salvage ? `Final: ${drawn.name} · ${drawn.rules}` : `Final: ${drawn.name} · ${kinds} · favors ${favored}` : '')
     if (!rank) return
     const armor = players.find(player => player.id === this.arena.id)?.armor ?? 0
-    const progress = !('score' in rank) ? String(rank.patches) : state.final?.id !== 'drop' ? `${rank.score} pts`
+    const progress = !('score' in rank) ? String(rank.patches) : cargo ? `${cargo.score} banked` : state.final?.id !== 'drop' ? `${rank.score} pts`
       : (rank as FinalRank).done ? 'down!' : `${rank.score} / ${courseVenues.drop.layers.length} plates`
     text(element('pilot-rank'), `${index + 1} / ${ranked.length} · ${progress}`)
     if (!final && rank.streak > this.streak && rank.streak >= 2) this.showNotice(streakCallouts[Math.min(rank.streak, 6)] + ' ×' + rank.streak, performance.now())

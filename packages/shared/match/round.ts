@@ -1,10 +1,12 @@
+import { salvage } from '../../content/match/finals'
+import { colosseum } from '../../content/maps/courses/colosseum'
 import { advanceMeteorEvent, awardMeteorImpacts } from './meteor-event'
 import { getOperator, operators, pickups, clearPickupsAndSupplies } from './world'
 import { freshFractures, syncFractures } from '../combat/fracture'
 import { isDead, ticks } from '../combat/rules'
 import { removePilot } from '../combat/world'
 import { type Match, joinMatch } from './world'
-import { beginFinal, clearGallery, drawFinal, endPercent, finalSeat, galleryTargets, stepFinal } from './final'
+import { beginFinal, clearSalvage, drawFinal, endPercent, finalSeat, salvagePieces, stepFinal } from './final'
 import { advanceSupplies, releaseDeliveries, supplyStates, collectLoot, type lootCatchStarts, distance, flyLoot, placeStartingAbilities, placeStartingRigs, hasBounty } from './loot'
 import { advanceFieldLoot, beginFieldLoot } from './field-loot'
 import { patchTotal } from '../../content/patches/pilot'
@@ -16,7 +18,7 @@ import { seededRandom } from './random'
 import { flightViews } from '../combat/projectiles'
 import { clearFlights } from '../combat/flight-components'
 import { clearAbilityEffects, clearBufferedInput } from '../combat/combatant'
-import { plus, vec, type Vec3 } from '../movement/math'
+import { plus, vec } from '../movement/math'
 import { hasClearPath } from '../physics/stage'
 import { inHole } from '../physics/holes'
 import { cutHoles } from '../combat/orbital'
@@ -48,17 +50,16 @@ export function prepareRoundTick(match: Match, tick: number) {
   const supplies = supplyStates(match)
   const prism = prismState(match)
   const final = match.status === 'final' ? match.finalId : undefined
-  const venue = final === 'gallery' ? match.map.rumble : undefined
   const stage = final === 'sumo' ? match.map.finals?.sumo : undefined
-  const targets = final === 'gallery' ? galleryTargets(match) : []
+  const pieces = final === 'salvage' ? salvagePieces(match) : []
   for (const arena of rivals) {
     const { id, brain: bot, lastSequence } = arena
     if (!bot || isDead(arena.vitals)) continue
     queueInput(match, id, encodeInput(lastSequence + 1, 0, botCommand(bot, arena, tick, rivals, fieldLoot, supplies,
-      { armor: arena.armor, prism: final === 'gallery' ? nearestTarget(arena.movement.position, targets) : prism, venue,
+      { armor: arena.armor, prism,
         fieldLoot: match.status === 'live' && Boolean(match.field),
         ...(stage && { stage, direct: true }),
-        ...finalCourse(match, arena.id) }), true, arena.life.revision))
+        ...finalCourse(match, arena.id, pieces) }), true, arena.life.revision))
   }
 }
 
@@ -66,8 +67,16 @@ export function prepareRoundTick(match: Match, tick: number) {
  * Bot strategy for the course finals: Long Drop steers for the nearest hole in the next plate down, Gate Run follows
  * the track to the next gate.
  */
-function finalCourse(match: Match, id: string): Partial<Pick<BotSense, 'objective' | 'direct' | 'settle'>> {
+function finalCourse(match: Match, id: string, pieces: ReturnType<typeof salvagePieces>): Partial<Pick<BotSense, 'objective' | 'collect' | 'direct' | 'settle'>> {
   if (match.status !== 'final') return {}
+  if (match.finalId === 'salvage') {
+    const at = getOperator(match, id)!.movement.position
+    const count = match.finalRanks?.find(rank => rank.id === id)?.carried ?? 0
+    const bank = count >= salvage.capacity || count > 0 && match.endAt - match.tick <= ticks(salvage.returnSeconds)
+    const goals = bank || !pieces.length ? colosseum.depots : pieces.map(piece => piece.position)
+    const objective = goals.reduce((best, goal) => distance(at, goal) < distance(at, best) ? goal : best)
+    return { objective, direct: true, collect: true }
+  }
   const venues = match.map.finals
   if (match.finalId === 'drop' && venues?.drop) {
     const at = getOperator(match, id)!.movement.position
@@ -88,12 +97,6 @@ function finalCourse(match: Match, id: string): Partial<Pick<BotSense, 'objectiv
     return { objective: plus(line[(nearest + 6) % line.length], vec(0, 1.2)), direct: true }
   }
   return {}
-}
-
-function nearestTarget(at: Vec3, targets: ReturnType<typeof galleryTargets>) {
-  let best: (typeof targets)[number] | undefined
-  for (const target of targets) if (!best || distance(at, target.position) < distance(at, best.position)) best = target
-  return best
 }
 
 export function finishRoundTick(match: Match, catchStarts?: ReturnType<typeof lootCatchStarts>) {
@@ -126,7 +129,7 @@ export function ranking(match: Match): Rank[] {
 export function closeRound(match: Match, result: MatchResult, tick = match.tick) {
   if (match.status === 'finished') return
   clearFieldEvents(match)
-  clearGallery(match)
+  clearSalvage(match)
   endPercent(match)
   match.status = 'finished'
   match.endAt = tick + ticks(match.rules.resultDuration)

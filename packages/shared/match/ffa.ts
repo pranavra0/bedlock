@@ -90,11 +90,14 @@ export interface Rank {
 
 export interface FinalRank extends Rank {
   score: number
+  carried?: number
+  cargoValue?: number
+  lostUntil?: number
   /** Gate Run: the next gate. */
   gate?: number
   /** Long Drop: reached the bottom, so the score is final. */
   done?: boolean
-  /** Course finals: the tick the score was reached. The first to a score ranks ahead. */
+  /** The tick the score was reached. The first to a score ranks ahead. */
   reachedAt?: number
   /** Sumo: ring-outs with nobody credited, and percent dealt to rivals. Both break ties. */
   selfDestructs?: number
@@ -110,8 +113,7 @@ export interface MatchResult {
 export interface FinalState {
   id: FinalId
   ranking: FinalRank[]
-  /** Gunbot Gallery targets in the air. */
-  targets?: { id: string; gold: boolean; position: Vec3; velocity: Vec3 }[]
+  salvage?: { id: string; value: number; position: Vec3 }[]
 }
 
 export interface FfaState {

@@ -1,4 +1,4 @@
-import type { FinalVenue, SumoVenue } from '../../content/match/finals'
+import type { SumoVenue } from '../../content/match/finals'
 import { damagePercent } from '../combat/percent'
 import { parryTuning } from '../../content/combat/pilot'
 import { patchCap, patchIds } from '../../content/patches/pilot'
@@ -104,13 +104,14 @@ export function createBot(seat: number, seed: number, difficulty: BotDifficulty,
 
 /** What a bot knows about its own progression when choosing loot. */
 export interface BotSense {
-  venue?: FinalVenue
   armor?: Armor
   fieldLoot?: boolean
-  /** The Prism in the air, which every bot wants to break (or, in the Gunbot Gallery, the nearest target). */
+  /** The Prism in the air, which every bot wants to break. */
   prism?: { position: Vec3; velocity: Vec3 }
   /** A course final's point to reach: it replaces every other goal. */
   objective?: Vec3
+  /** Brake near a pickup and climb only when it is above reach. */
+  collect?: boolean
   /** Fly straight at the objective with no route. */
   direct?: boolean
   /** Fall onto the objective: steer to stop over it, and burn the jets to hang when about to miss (Long Drop). */
@@ -175,9 +176,6 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     if (!hasClearPath(arena.world.terrain, origin, plus(origin, scale(wish, 2.2)))) wish = scale(side, -1)
   }
   if (!map.contains(plus(at, scale(wish, 4)))) wish = unit(scale(flat(at), -1))
-  if (sense.venue && length(flat(minus(plus(at, scale(wish, 5)), sense.venue.center))) > sense.venue.radius - 2) {
-    wish = unit(flat(minus(sense.venue.center, at)))
-  }
   const stage = sense.stage
   const offStage = Boolean(stage && !overStage(stage, at, 0.5))
   if (stage && (offStage || !overStage(stage, plus(at, scale(wish, 4)), 3))) wish = unit(flat(minus(stage.center, at)))
@@ -230,7 +228,11 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   // Course finals: Long Drop falls onto each hole; Gate Run climbs to the next gate and flies the gaps.
   const course = sense.objective && minus(sense.objective, at)
   const courseFlat = course ? length(flat(course)) : 0
-  if (course && sense.settle) {
+  if (course && sense.collect) {
+    const desired = scale(flat(course), Math.min(3, 12 / Math.max(courseFlat, 0.01)))
+    wish = unit(minus(desired, flat(m.velocity)))
+    boosting = course.y > 1.6 && m.rocket.fuel > 2
+  } else if (course && sense.settle) {
     const desired = scale(flat(course), Math.min(1.6, 8 / Math.max(courseFlat, 0.01)))
     const correction = minus(desired, flat(m.velocity))
     wish = length(correction) < 0.6 ? vec() : unit(correction)
@@ -493,7 +495,7 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
   }
   for (const [key, until] of bot.blockedGoals) if (tick >= until) bot.blockedGoals.delete(key)
   if (!bot.patrol || range(at, bot.patrol) < 2.5 || bot.blockedGoals.has(bot.patrol)) {
-    const venueSeats = sense.stage?.seats ?? sense.venue?.seats
+    const venueSeats = sense.stage?.seats
     const patrol = venueSeats ? venueSeats.map(seat => seat.spawn) : arenaMap(arena.world).patrol
     const available = bot.blockedGoals.size ? patrol.filter(point => !bot.blockedGoals.has(point)) : patrol
     const choices = available.length ? available : patrol

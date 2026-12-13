@@ -80,7 +80,7 @@ export function restorePilot(entity: Pilot, snapshot: ArenaState) {
   restoreMovement(entity.movement, movement)
   entity.movement.rocket.fuel = Math.min(entity.movement.tuning.rocket.capacity, entity.movement.rocket.fuel)
   Object.assign(entity.look, look)
-  Object.assign(entity.life, life, { killer: life.killer })
+  Object.assign(entity.life, life, { killer: life.killer, damageImmune: life.damageImmune, knockbackImmune: life.knockbackImmune })
   restoreDrone(entity, drone)
   delete entity.swordControl.fuelCharge
   delete entity.swordControl.airCharge

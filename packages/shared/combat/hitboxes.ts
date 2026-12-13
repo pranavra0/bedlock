@@ -4,7 +4,7 @@ import { type Vec3, vec, plus, minus, scale, length } from '../movement/math'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { type Pilot } from './combatant'
 import { pilotMovement } from '../movement/pilot'
-import { body, contactGeometry, contactSphere, health, hurtbox, transform } from './components'
+import { body, contactGeometry, contactSphere, health, hurtbox, life, transform } from './components'
 import type { CombatWorld } from './world'
 import type { Entity } from '../ecs/world'
 import { type Dummy } from './practice-targets'
@@ -109,6 +109,7 @@ export function areaTargetPoint(target: CombatTarget, point: Vec3) {
 }
 
 export function canDamage(world: CombatWorld, source: Entity, target: CombatTarget, environmental = false) {
+  if (world.entities.get(target.id, life)?.damageImmune) return false
   const box = world.entities.get(target.id, hurtbox)
   if (box?.owner !== undefined && box.owner === source) return false
   return environmental || (source === target.id || world.policy.allowsDamage(source, box?.owner ?? target.id))

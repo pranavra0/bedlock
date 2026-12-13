@@ -20,7 +20,7 @@ import { seededRandom } from './random'
 import { beginRound, checkVotes, prepareRoundTick, canPlay, finishRoundTick, respawnSite } from './round'
 import { breakSupply, died, dropWeapon, knockPatches, lootCatchStarts, pullPatches, settleFieldLoot, spillOnHit, stealPatch, type SpillVerb } from './loot'
 import { armor, type Armor } from '../combat/armor'
-import { beginFinal, breakTarget, countFinalDamage, finalRespawn, finishFinal, markFinalHit, scoreFinalDeath } from './final'
+import { beginFinal, countFinalDamage, finalRespawn, finishFinal, markFinalHit, scoreFinalDeath } from './final'
 import { sumo } from '../../content/match/finals'
 import type { FinalId } from '../../content/match/finals'
 import { component } from '../ecs/world'
@@ -104,8 +104,6 @@ export interface Match extends CombatWorld {
   /** The last final this room played, which the next draw avoids. */
   lastFinal?: FinalId
   finalStart: number
-  /** The tick the Gallery throws its next volley. */
-  galleryAt: number
   finalRanks?: FinalRank[]
   /** Map loot spawner state for the round (`field-loot.ts`), on maps with a loot layout. */
   meteor?: MeteorSequence
@@ -175,7 +173,6 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
       killed(target, damage) {
         if (match.entities.get(target.id, supply)) breakSupply(match, target.id, damage.source)
         else if (match.entities.get(target.id, prize)) claimPrize(match, target.id, damage.source)
-        else if (breakTarget(match, target.id, damage.source)) return
         else if (getOperator(match, target.id)) {
           if (match.status === 'final') scoreFinalDeath(match, damage)
           else died(match, target.id, damage)
@@ -190,7 +187,7 @@ export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, roun
     votes: new Set(), notices: [],
     random,
     tieOrder: map.seats.map((_, index) => index).sort((a, b) => ties[a] - ties[b] || a - b),
-    nextId: 0, endAt: 0, revealAt: Infinity, finalId: 'sumo', finalStart: 0, galleryAt: 0,
+    nextId: 0, endAt: 0, revealAt: Infinity, finalId: 'sumo', finalStart: 0,
   }
   return match
 }

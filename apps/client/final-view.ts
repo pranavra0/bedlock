@@ -1,26 +1,71 @@
-import { CanvasTexture, Group, Mesh, MeshBasicMaterial, SphereGeometry, Sprite, SpriteMaterial, TorusGeometry, type Scene } from 'three'
-import { gallery, gates as gateRun } from '../../packages/content/match/finals'
+import { BoxGeometry, EdgesGeometry, LineBasicMaterial, LineSegments, CanvasTexture, Group, Mesh, MeshBasicMaterial, OctahedronGeometry, Sprite, SpriteMaterial, TorusGeometry, type Scene } from 'three'
+import { colosseum } from '../../packages/content/maps/courses/colosseum'
+import { salvage, gates as gateRun } from '../../packages/content/match/finals'
 import type { ArenaMap } from '../../packages/content/maps/arena'
 import type { FinalState } from '../../packages/shared/match/ffa'
 import type { Vec3 } from '../../packages/shared/movement/math'
 
-/**
- * Plain markers for the finals (rough MVP): a ring for each Gate Run gate, the local
- * pilot's next gate lit, a ball for each Gunbot Gallery target, gold ones gold, and a percent tag over each rival in
- * Sumo. The courses themselves are stage solids (`environment/courses.ts`).
- */
+function depotLabel() {
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 64
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = '#093238'
+  ctx.fillRect(0, 0, 256, 64)
+  ctx.fillStyle = '#69ffe0'
+  ctx.font = 'bold 40px sans-serif'
+  ctx.textAlign = 'center'
+  ctx.fillText('▼ DEPOT', 128, 47)
+  const label = new Sprite(new SpriteMaterial({ map: new CanvasTexture(canvas), depthTest: false, depthWrite: false }))
+  label.scale.set(5, 1.25, 1)
+  label.renderOrder = 9
+  return label
+}
+
+function salvageMarkers() {
+  const group = new Group()
+  const { min, max } = colosseum.box
+  const volume = new BoxGeometry(max.x - min.x, max.y - min.y, max.z - min.z)
+  const edge = new LineBasicMaterial({ color: 0xff6045 })
+  const fence = new LineSegments(new EdgesGeometry(volume), edge)
+  fence.position.set((min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2)
+  group.add(fence)
+  const stripe = fence.clone()
+  stripe.scale.y = 0.01
+  stripe.position.y = colosseum.depots[0].y + 1
+  group.add(stripe)
+  volume.dispose()
+  const ring = new TorusGeometry(salvage.depotRadius, 0.13, 8, 48)
+  const mint = new MeshBasicMaterial({ color: 0x43ffbd })
+  for (const depot of colosseum.depots) {
+    const label = depotLabel()
+    label.position.set(depot.x, depot.y + salvage.depotHeight + 1, depot.z)
+    group.add(label)
+    for (const height of [0.15, salvage.depotHeight]) {
+      const hoop = new Mesh(ring, mint)
+      hoop.rotation.x = Math.PI / 2
+      hoop.position.set(depot.x, depot.y + height, depot.z)
+      group.add(hoop)
+    }
+  }
+  return group
+}
+
 export class FinalView {
   private readonly group = new Group()
   private readonly rings = new Map<string, Mesh[]>()
+  private readonly markers = salvageMarkers()
   private readonly targets = new Map<string, Mesh>()
   private readonly dim = new MeshBasicMaterial({ color: 0x9fe8ff, transparent: true, opacity: 0.35, depthWrite: false })
   private readonly lit = new MeshBasicMaterial({ color: 0xfff27a, transparent: true, opacity: 0.9, depthWrite: false })
-  private readonly plain = new MeshBasicMaterial({ color: 0xff6b6b })
+  private readonly plain = new MeshBasicMaterial({ color: 0x93eaff })
   private readonly gold = new MeshBasicMaterial({ color: 0xffd23f })
-  private readonly ball = new SphereGeometry(gallery.radius, 16, 12)
+  private readonly crystal = new OctahedronGeometry(0.55)
   private readonly tags = new Map<string, { sprite: Sprite; canvas: HTMLCanvasElement; texture: CanvasTexture; shown: number }>()
 
   constructor(scene: Scene, map: ArenaMap) {
+    this.markers.visible = false
+    this.group.add(this.markers)
     scene.add(this.group)
     const venues = map.finals
     for (const [id, venue, radius] of [['gates', venues?.gates, gateRun.radius]] as const) {
@@ -40,6 +85,7 @@ export class FinalView {
   }
 
   update(state: FinalState | undefined, active: boolean, self: string) {
+    this.markers.visible = active && state?.id === 'salvage'
     const rank = state?.ranking.find(entry => entry.id === self)
     for (const [id, rings] of this.rings) {
       const shown = active && state?.id === id
@@ -49,12 +95,12 @@ export class FinalView {
       })
     }
     const live = new Set<string>()
-    for (const target of active && state?.targets || []) {
+    for (const target of active && state?.salvage || []) {
       live.add(target.id)
       let mesh = this.targets.get(target.id)
       if (!mesh) {
-        mesh = new Mesh(this.ball, target.gold ? this.gold : this.plain)
-        if (target.gold) mesh.scale.setScalar(1.2)
+        mesh = new Mesh(this.crystal, target.value === salvage.points.high ? this.gold : this.plain)
+        if (target.value === salvage.points.high) mesh.scale.setScalar(1.6)
         this.targets.set(target.id, mesh)
         this.group.add(mesh)
       }

@@ -43,6 +43,7 @@ export function prepareCharacterImpulse(entity: Pilot, impulse: Impulse): Submit
 }
 
 export function receiveImpulses(entity: Pilot, contributions: readonly SubmittedImpulse[]) {
+  if (entity.life.knockbackImmune) return
   const state = entity.defense.recovery
   const { tick } = entity.world
   if (state.impulseTick !== tick) {

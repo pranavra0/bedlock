@@ -63,25 +63,21 @@ export const gates = final({
   radius: 7,
 })
 
-/** Targets thrown across the Colosseum: shoot or bat them. Gold ones score more. */
-export const gallery = final({
-  name: 'Gunbot Gallery', rules: '1 pt per target · 3 per gold target · shoot or blade them',
-  patches: ['drone', 'edge'], favors: ['anchor', 'standard'],
-  duration: 60, respawn: 2,
-  /** A volley every `every` seconds of `volley` targets, `gold` of them gold. */
-  every: 1.6, volley: 3, gold: 0.18,
-  points: { target: 1, gold: 3 },
-  health: 18, goldHealth: 30, radius: 0.9,
-  /** Thrown from the rim toward the middle at `speed`, with `lift` upward, falling at `gravity`, for `lifetime` seconds. */
-  speed: 9, lift: 13, gravity: 7, lifetime: 7,
+export const salvage = final({
+  name: 'Salvage Rush', rules: 'Grab salvage. Bank it at either depot. Most banked wins.',
+  patches: ['stride', 'lift', 'thrust'], favors: ['comet', 'kite'],
+  duration: 60, respawn: 0,
+  capacity: 3, points: { floor: 1, high: 3 },
+  pickupRadius: 1.35, depotRadius: 2.5, depotHeight: 3,
+  waveSeconds: 3, returnSeconds: 6, noticeSeconds: 2,
 })
 
-export const finals = { sumo, drop, gates, gallery }
+export const finals = { sumo, drop, gates, salvage }
 export type FinalId = keyof typeof finals
 export const finalIds = Object.keys(finals) as FinalId[]
 export type FinalDefinition = typeof finals[FinalId]
 
-/** The Colosseum: a ring-out volume and a seat for each pilot. The Gallery runs here. */
+/** The Colosseum: a ring-out volume and a seat for each pilot. */
 export interface FinalVenue {
   center: Vec3
   radius: number
@@ -129,5 +125,11 @@ export interface SumoVenue extends CourseArena {
   half: { x: number; z: number }
 }
 
+export interface SalvageVenue extends CourseArena {
+  seats: readonly Seat[]
+  depots: readonly Vec3[]
+  waves: readonly (readonly { position: Vec3; high: boolean }[])[]
+}
+
 /** The optional final venues a map carries. The Colosseum (`ArenaMap.rumble`) is always there. */
-export interface FinalVenues { drop?: DropVenue; gates?: GateVenue; sumo?: SumoVenue }
+export interface FinalVenues { drop?: DropVenue; gates?: GateVenue; sumo?: SumoVenue; salvage?: SalvageVenue }

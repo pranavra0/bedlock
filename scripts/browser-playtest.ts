@@ -29,7 +29,7 @@ import { encodeInput, type MatchSnapshot } from '../packages/shared/match/protoc
 import { minus, plus, unit, vec } from '../packages/shared/movement/math'
 
 // Both runs assert Sumo mechanics and its results screen.
-const finalWeights = { sumo: 1, drop: 0, gates: 0, gallery: 0 }
+const finalWeights = { sumo: 1, drop: 0, gates: 0, salvage: 0 }
 let testRound!: Match
 class TestRoom extends PilotRoom {
   private placed = false

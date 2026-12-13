@@ -1,3 +1,4 @@
+import { colosseum } from '../../packages/content/maps/courses/colosseum'
 import { emoteCooldown, relayEmote, type EmoteSession } from '../../packages/shared/match/emote'
 import { impulseBody } from '../../packages/shared/combat/spatial'
 import { getOperator, pickups } from '../../packages/shared/match/world'
@@ -20,7 +21,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { sluiceSolids } from '../../packages/content/maps/sluice'
 import { ffaRules, type FfaRules } from '../../packages/content/match/ffa'
-import { sumo } from '../../packages/content/match/finals'
+import { salvage, sumo } from '../../packages/content/match/finals'
 import { tuneEvents } from '../../packages/content/match/events'
 import { minus, plus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { decodeInput, encodeInput, MAX_REWIND_TICKS } from '../../packages/shared/match/protocol'
@@ -70,7 +71,7 @@ beforeAll(async () => { await RAPIER.init() })
 afterEach(() => { for (const session of sessions.splice(0)) disposeMatch(session) })
 
 function match(rules: Partial<FfaRules> = {}, ids = ['a', 'b'], onPatchSpill?: (verb: SpillVerb) => void) {
-  const session = testMatch({ ...ffaRules, countdown: 0, finalWeights: { sumo: 1, drop: 0, gates: 0, gallery: 0 }, ...rules }, undefined, 1, 47, 'sluice', onPatchSpill)
+  const session = testMatch({ ...ffaRules, countdown: 0, finalWeights: { sumo: 1, drop: 0, gates: 0, salvage: 0 }, ...rules }, undefined, 1, 47, 'sluice', onPatchSpill)
   sessions.push(session)
   for (const id of ids) joinMatch(session, id)
   for (const id of ids) setReady(session, id, true)
@@ -609,4 +610,81 @@ it('awards the remaining pilot the round when opponents leave the scramble', () 
   const session = match()
   leaveMatch(session, 'b')
   expect(session.self().ffa).toMatchObject({ status: 'finished', result: { winner: 'a', placement: [{ id: 'a' }] } })
+})
+
+const rush = { duration: 1, finalWeights: { sumo: 0, gates: 0, drop: 0, salvage: 1 } }
+
+it('claims shared salvage in entity order, caps cargo and banks once per haul', () => {
+  const session = match(rush, ['b', 'a'])
+  session.advance(ticks(1))
+  const a = session.arena('a'), b = session.arena('b')
+  const pieces = session.self().ffa.final!.salvage!
+  const rank = (id: string) => session.self().ffa.final!.ranking.find(r => r.id === id)!
+  const visit = (index: number) => {
+    resetMovement(a.movement, minus(pieces[index].position, vec(0, 0.85)))
+    stepMatch(session)
+  }
+  resetMovement(b.movement, minus(pieces[0].position, vec(0, 0.85)))
+  visit(0)
+  expect(rank('a').carried).toBe(1)
+  expect(rank('b').carried).toBe(0)
+  expect(session.self().ffa.final!.salvage).toHaveLength(pieces.length - 1)
+  visit(1)
+  visit(2)
+  visit(3)
+  const value = pieces.slice(0, 3).reduce((sum, item) => sum + item.value, 0)
+  expect(rank('a')).toMatchObject({ carried: 3, cargoValue: value, score: 0 })
+  resetMovement(a.movement, colosseum.depots[0])
+  session.advance(3)
+  expect(rank('a')).toMatchObject({ carried: 0, cargoValue: 0, score: value })
+  visit(3)
+  expect(rank('a').carried).toBe(1)
+  resetMovement(a.movement, plus(colosseum.box.max, vec(2, 0, 0)))
+  stepMatch(session)
+  expect(rank('a')).toMatchObject({ carried: 0, cargoValue: 0, score: value })
+  expect(rank('a').lostUntil).toBeGreaterThan(session.tick)
+  expect(a.movement.position).toEqual(colosseum.seats[a.seat].spawn)
+  resetMovement(b.movement, colosseum.seats[b.seat].spawn)
+  session.advance(ticks(salvage.waveSeconds * 2))
+  expect(session.self().ffa.final!.salvage).toHaveLength(pieces.length)
+})
+
+it('blocks pilot hits and knockback and excludes unbanked cargo from the buzzer standings', () => {
+  const session = match({ ...rush, finalDuration: 2 })
+  session.advance(ticks(2))
+  const a = session.arena('a')
+  const before = { ...a.movement.velocity }
+  applyDamage(session, { source: 'b', target: 'a', amount: 100, delivery: 'weapon' })
+  impulseBody(session, 'a', { cause: { kind: 'actor', source: 'b' }, vector: vec(10, 20), strong: true })
+  expect(a.movement.velocity).toEqual(before)
+  expect(a.vitals.value).toBe(a.vitals.max)
+  const gold = session.self().ffa.final!.salvage!.find(piece => piece.value === salvage.points.high)!
+  resetMovement(a.movement, minus(gold.position, vec(0, 0.85)))
+  stepMatch(session)
+  expect(session.finalRanks!.find(r => r.id === 'a')!.cargoValue).toBe(3)
+  session.advance(session.endAt - session.tick)
+  expect(session.result!.placement.map(rank => rank.score)).toEqual([0, 0])
+})
+
+it('lets a seeded bot collect and bank salvage', () => {
+  const session = testMatch({ ...ffaRules, ...rush }, { seed: 79, difficulty: 'Hard', bots: 1 })
+  sessions.push(session)
+  startSolo(session, 'inactive')
+  session.advance(ticks(15))
+  expect(session.finalRanks!.find(rank => rank.id !== 'inactive')!.score).toBeGreaterThan(0)
+})
+
+it('ranks the first pilot to bank a tied score ahead of the seeded leader', () => {
+  const session = match(rush)
+  session.advance(ticks(1))
+  const [late, early] = session.self().ffa.final!.ranking.map(rank => session.arena(rank.id))
+  const floor = session.self().ffa.final!.salvage!.filter(piece => piece.value === salvage.points.floor)
+  resetMovement(early.movement, minus(floor[0].position, vec(0, 0.85)))
+  resetMovement(late.movement, minus(floor[1].position, vec(0, 0.85)))
+  stepMatch(session)
+  resetMovement(early.movement, colosseum.depots[1])
+  stepMatch(session)
+  resetMovement(late.movement, colosseum.depots[0])
+  stepMatch(session)
+  expect(session.self().ffa.final!.ranking.map(rank => [rank.id, rank.score])).toEqual([[early.id, 1], [late.id, 1]])
 })

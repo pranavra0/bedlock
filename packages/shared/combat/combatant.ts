@@ -63,6 +63,8 @@ export interface LifeState {
   kills: number
   deaths: number
   revision: number
+  damageImmune?: boolean
+  knockbackImmune?: boolean
   spawnProtectedUntil: number
   impactAt: number
   killer?: string

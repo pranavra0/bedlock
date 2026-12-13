@@ -68,7 +68,7 @@ export const ffaRules = {
    * The final's draw weights; the balance harness forces one by zeroing the rest.
    * `finalDuration` and `finalRespawn` override the drawn final's own when nonzero.
    */
-  finalWeights: { sumo: 1, drop: 1, gates: 1, gallery: 1 } as Record<FinalId, number>,
+  finalWeights: { sumo: 1, drop: 1, gates: 1, salvage: 1 } as Record<FinalId, number>,
   finalDuration: 0, finalRespawn: 0,
   /** The scramble's events (`events.ts`), and how many of the drawn ones run each scramble on top of the `'always'` ones. */
   fieldEvents: fieldEventCatalog as FieldEventCatalog,
