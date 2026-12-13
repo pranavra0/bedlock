@@ -37,6 +37,7 @@ export function placement(model: SceneryModel, { at, yaw, size }: Dressing) {
 
 const sceneryFinishes: Readonly<Record<string, Finish>> = {
   watertower: 'paintedToy', mast: 'metalToy', streetlight: 'metalToy',
+  ferris: 'paintedToy', windmill: 'paintedToy', watermill: 'paintedToy', cactus: 'paintedToy',
   rocket: 'paintedToy', blimp: 'paintedToy', lighthouse: 'paintedToy',
 }
 const finishOf = (dressing: Dressing): Finish => dressing.glow ? 'toyGlow' : sceneryFinishes[dressing.model] ?? 'toy'
@@ -67,6 +68,44 @@ function townMaterialKinds(piece: SceneryPiece) {
   return kinds
 }
 
+// The hub stays upright while the golden blades spin behind it. Build in units of the
+// original dressing height so the ornaments follow moves and resizes in the editor.
+function landmarkDetails(kit: EnvironmentKit, item: Dressing, parent: Matrix4) {
+  if (item.model !== 'sunburst' && item.model !== 'cactus') return
+  const { at, yaw } = item
+  const sun = item.model === 'sunburst'
+  const scale = (item.size.y ?? 0) / (sun ? 24 : 34)
+  if (!scale) return
+  const pose = new Matrix4().makeRotationY(yaw).scale(new Vector3(scale, scale, scale)).setPosition(at.x, at.y, at.z)
+  kit.withTransform(parent.clone().multiply(pose), () => {
+    if (!sun) {
+      // Two tiers of pointed prickly pear petals.
+      for (let i = 0; i < 12; i++) {
+        const petal = kit.frame(0, 32.5, 0, new Quaternion().setFromAxisAngle(new Vector3(0,1,0), i * Math.PI / 6))
+        const reach = i % 2 ? 4.3 : 6
+        const tip = i % 2 ? 6 : 3.7
+        petal.profile(i % 2 ? 'towerLip' : 'towerPlum', [[0,0],[3,.2],[reach,tip],[2,tip-.65]], .72, -.72)
+      }
+      return
+    }
+    const oval = (x: number, y: number, w: number, h: number) => Array.from({ length: 24 }, (_, i) => {
+      const a = i * Math.PI / 12
+      return [x + w * Math.cos(a), y + h * Math.sin(a)] as const
+    })
+    const hub = kit.frame(0,12,0)
+    hub.profile('towerInk', oval(0,0,4.8,4.8), 2,-2)
+    for (const side of [0, Math.PI]) {
+      const face = kit.frame(0,12,0,new Quaternion().setFromAxisAngle(new Vector3(0,1,0),side))
+      face.profile('towerLip', oval(0,0,4.45,4.45), 2.2,2)
+      face.profile('towerLight', oval(0,0,3.8,3.8), 2.3,2.2)
+      face.profile('towerInk', oval(-1.35,.6,.46,1.1), 2.4,2.3)
+      face.profile('towerInk', [[.45,.5],[2,1.55],[2.4,1.15],[1.35,.52],[2.4,.05],[2,-.35]], 2.4,2.3)
+      face.profile('towerInk', [[-1.5,-.94],[1.5,-.94],[.7,-2.3],[0,-2.55],[-.7,-2.3]], 2.4,2.3)
+      face.profile('towerLip', oval(0,-1.95,.63,.38), 2.5,2.4)
+    }
+  })
+}
+
 /** Bakes every dressing's still pieces into the kit. Returns the turning ones, for `addSceneryMotion` after the bake. */
 export function addScenery(kit: EnvironmentKit, dressing: readonly Dressing[], parent?: Matrix4) {
   const moving: { dressing: Dressing; model: SceneryModel; transform: Matrix4 }[] = []
@@ -74,6 +113,7 @@ export function addScenery(kit: EnvironmentKit, dressing: readonly Dressing[], p
     const model = sceneryModel(item.model)
     if (!model) continue
     const transform = parent ? parent.clone().multiply(placement(model, item)) : placement(model, item)
+    landmarkDetails(kit, item, parent ?? new Matrix4())
     const motion = motions[item.model] ?? {}
     const still = [...(model.body ? [model.body] : []), ...[...model.parts].filter(([name]) => !motion[name]).map(([, piece]) => piece)]
     for (const piece of still) {

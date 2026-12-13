@@ -4,11 +4,11 @@ export const illustratedKind = {
   glass: 18,
   metal: 19,
   stone: 20,
-  plaster: 21,
+  porcelain: 21,
   sandstone: 22,
 } as const
 
-const { concrete, enamel, glass, stone, sandstone } = illustratedKind
+const { concrete, enamel, glass, porcelain, stone, sandstone } = illustratedKind
 
 export const illustratedMaterialsGLSL = /* glsl */ `
   vec3 illustratedSolid(int kind, vec3 paint, vec3 world, vec3 normal, vec3 eye, float height, float rimScale, float distanceToEye) {
@@ -21,8 +21,8 @@ export const illustratedMaterialsGLSL = /* glsl */ `
     if (kind == ${concrete} || kind == ${stone} || kind == ${sandstone}) {
       float foot = upright * (1.0 - smoothstep(.02, .17, height));
       float wash = upright * (smoothstep(.12, .91, height) - .5);
-      float cool = .13 * foot + .13 * underside;
-      vec3 base = paint * (1.0 + .13 * wash);
+      float cool = .62 * foot + .38 * underside;
+      vec3 base = paint * (1.0 + .34 * wash);
       base = mix(base, base * vec3(.60, .76, 1.04), cool * (1.0 + .65 * (1.0 - sun)));
       if (kind == ${concrete}) return celWithDaylight(base, normal, eye, rimScale, incidence, sun);
 
@@ -42,18 +42,37 @@ export const illustratedMaterialsGLSL = /* glsl */ `
       float roll = smoothstep(-.35, .72, reflection.y);
       float sheen = smoothstep(.82, .97, dot(reflection, uSun)) * sun * focus;
       base *= mix(vec3(.88, .83, .92), vec3(1.09, 1.05, 1.02), roll);
-      return mix(base, mix(paint, uSunTint, .52), .12 * roll + .21 * sheen);
+      float flash = smoothstep(.954, .966, dot(reflection, uSun)) * sun;
+      return mix(base, uSunTint, .04 * roll + .15 * sheen + .43 * flash);
+    }
+
+    if (kind == ${porcelain}) {
+      vec3 shade = mix(vec3(.68,.72,1.12), vec3(1.0), sun);
+      return base * shade * mix(.84, 1.0, smoothstep(.0, .45, height));
     }
 
     if (kind == ${glass}) {
-      // A blue sky wash, with one soft diagonal reflection band on the pane.
-      vec2 across = vec2(normal.z, -normal.x);
-      float diagonal = height + dot(world.xz, across) * .079;
-      float ribbon = 1.0 - smoothstep(.055, .13, abs(fract(diagonal + .5) - .5));
-      float reflectedSky = smoothstep(-.25, .72, reflection.y);
-      base *= vec3(.68, .89, 1.10);
-      float reflectionAmount = .13 + .17 * reflectedSky + .12 * glancing + .14 * ribbon * focus;
-      return mix(base, sky, reflectionAmount * (1.0 - .28 * underside));
+      // Sample a distant painted sky by direction, so adjacent floors share
+      // the same cloud silhouettes and the reflection tracks the chase camera.
+      float elevation = smoothstep(-.38, .52, reflection.y);
+      float dusk = smoothstep(.0, .055, paint.r - paint.g);
+      vec3 zenith = mix(vec3(.07,.40,.88), vec3(.94,.24,.46), dusk);
+      vec3 pane = mix(paint * vec3(.32,.46,.72), zenith, elevation);
+      pane = mix(pane, sky, .24 * glancing + .16 * (1.0 - abs(reflection.y)));
+      vec2 q = reflection.xz * 4.5 / (1.25 + reflection.y)
+        + vec2(uTime * .028, uTime * .011);
+      float cover = cloudNoise(q) * .65 + cloudNoise(q * 2.3 + 4.1) * .35;
+      float edge = max(.012, fwidth(cover));
+      float cloud = smoothstep(.58 - edge, .58 + edge, cover) * smoothstep(-.08, .24, reflection.y);
+      pane = mix(pane, mix(sky, vec3(1.), smoothstep(.58,.67,cover)), cloud * .68);
+
+      // A broad diagonal catchlight with a fine trailing edge.
+      float sweep = dot(reflection.xz, vec2(normal.z, -normal.x)) - .55 * reflection.y;
+      float aa = max(.003, fwidth(sweep));
+      float stripe = 1.0 - smoothstep(.042, .042 + aa, abs(sweep - .32));
+      float line = 1.0 - smoothstep(.006, .006 + aa, abs(sweep - .40));
+      float flash = smoothstep(.988,.998,dot(reflection, uSun)) * sun;
+      return mix(pane * mix(.69, 1., sun), vec3(1.), .30 * stripe + .22 * line * focus + .46 * flash);
     }
 
     // Metal has a sharper cool strip and a warm sliver on the opposite shoulder.

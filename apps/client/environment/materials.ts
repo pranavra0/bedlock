@@ -67,8 +67,6 @@ const surfaces = {
   sandstoneBand: { color: 0xeaad77, kind: illustratedKind.sandstone },
   sandstoneDark: { color: 0xae6d4c, kind: illustratedKind.sandstone },
   cloudport0: regionPlane('cloudport', 0), cloudport1: regionPlane('cloudport', 1), cloudport2: regionPlane('cloudport', 2),
-  tunnelBlue: { color: 0x70b7de, kind: 15 },
-  tunnelAmber: { color: 0xf2bb72, kind: 15 },
   garden0: regionPlane('garden', 0), garden1: regionPlane('garden', 1), garden2: regionPlane('garden', 2),
   pavement: { color: palette.pavement, kind: 1 },
   asphalt: { color: palette.asphalt, kind: 10 },
@@ -95,20 +93,24 @@ const surfaces = {
   metalToy: { color: 0xffffff, kind: illustratedKind.metal },
   // The toy town's decks and bridges in cream concrete, its ramps in road blue-gray.
   townDeck: { color: 0xeadfc8, kind: 11 },
+  towerConcrete: { color: 0xbab9b2, kind: 3 },
   towerInk: { color: 0x29213d, kind: 0 },
-  towerPlum: { color: 0x964568, kind: illustratedKind.plaster },
-  towerBlue: { color: 0x40568a, kind: illustratedKind.plaster },
-  towerJade: { color: 0x268486, kind: illustratedKind.plaster },
-  towerClay: { color: 0xd36646, kind: illustratedKind.plaster },
-  towerGlass: { color: 0x52bcd9, kind: illustratedKind.glass },
+  towerPlum: { color: 0xc13d76, kind: illustratedKind.enamel },
+  towerPorcelain: { color: 0xfff7e9, kind: illustratedKind.porcelain },
+  towerApricot: { color: 0xffac69, kind: illustratedKind.porcelain },
+  towerRose: { color: 0xff7191, kind: illustratedKind.porcelain },
+  towerIndigo: { color: 0x343884, kind: illustratedKind.porcelain },
+  towerMarigold: { color: 0xffb524, kind: illustratedKind.enamel },
+  towerTwilight: { color: 0x482168, kind: illustratedKind.glass },
+  towerGlass: { color: 0x1854aa, kind: illustratedKind.glass },
   towerLip: { color: 0xfa5850, kind: illustratedKind.enamel },
   towerLight: { color: 0xfff5c7, kind: 15 },
   townRamp: { color: 0x8e97aa, kind: 11 },
-  // Warm mineral floors, blue-green walls and deeper violet rock.
-  caveFloor: { color: 0xdcb88f, kind: interiorKind },
-  caveWall: { color: 0x507d91, kind: interiorKind },
+  // Dusty stone paths over indigo rock.
+  caveFloor: { color: 0xad94a0, kind: interiorKind },
+  caveWall: { color: 0x334373, kind: interiorKind },
   caveStone: { color: 0x645984, kind: interiorKind },
-  caveLedge: { color: 0x8d819e, kind: interiorKind },
+  caveLedge: { color: 0x383163, kind: interiorKind },
   toyGlow: { color: 0xffffff, kind: 15 },
   // Paradiso's ground: the color carries zone weights per vertex (desert, paving, cool rock), not a paint.
   islandGround: { color: 0xffffff, kind: 16 },
@@ -196,13 +198,13 @@ export const groundGLSL = /* glsl */ `
     float wash = surfaceNoise(p * .09 + 5.0);
     vec3 sand = mix(groundSand, groundDamp, step(.66, wash) * .45 + step(height, -2.0) * .35);
     float stone = smoothstep(.70, .54, up + (wash - .5) * .10);
-    float strata = surfaceNoise(vec2(p.x + p.y, height * 3.1) * vec2(.06, 1.0));
+    float strata = surfaceNoise(vec2(p.x + p.y, height * .12) * vec2(.06, 1.0));
     return mix(sand, groundRock * (.86 + .2 * strata), stone);
   }
 `
 
 /**
- * Paradiso's zones over the Dunes ground: a toy desert of peach sand and banded coral rock, cream town paving, and
+ * Paradiso's zones over the Dunes ground: a toy desert of peach sand and coral rock, cream town paving, and
  * the cooler rock of the Peak and the Highlands. Needs groundGLSL in scope.
  */
 export const islandGLSL = /* glsl */ `
@@ -221,11 +223,10 @@ export const islandGLSL = /* glsl */ `
     vec3 sand = mix(desertSand, desertWarm, step(.62, wash) * .55 + step(height, -6.0) * .25);
     float drift = dot(p, vec2(.83, .55)) * 2.1 + surfaceNoise(p * .23) * 3.4;
     sand *= 1.0 - smoothstep(.55, .95, sin(drift * 3.14159)) * .06 * close;
-    float steep = smoothstep(.80, .62, up + (wash - .5) * .08);
-    float y = height + surfaceNoise(p * .05) * 3.0;
-    float tone = hash21(vec2(floor(y / 2.6), 7.0));
-    vec3 band = tone < .34 ? desertBandA : tone < .67 ? desertBandB : desertBandC;
-    band *= 1.0 - (1.0 - smoothstep(.0, .08, fract(y / 2.6))) * .12;
+    float steep = 1.0 - smoothstep(.62, .80, up + (wash - .5) * .08);
+    float mineral = surfaceNoise(p * .097 + height * vec2(.026,-.043));
+    vec3 band = mix(desertBandC, desertBandA, smoothstep(.22,.62,mineral));
+    band = mix(band, desertBandB, smoothstep(.62,.68,mineral) * .58);
     return mix(sand, band, steep);
   }
 
@@ -245,8 +246,8 @@ export const islandGLSL = /* glsl */ `
     float grass = smoothstep(-edge, edge, margin);
     float lip = grass * (1.0 - smoothstep(.0, .022 + edge, margin));
     vec3 bare = bareGround(p, normal.y, height);
-    float stone = smoothstep(.72, .54, normal.y + (wash - .5) * .10);
-    float strata = surfaceNoise(vec2(p.x + p.y, height * .7) * vec2(.05, 1.0));
+    float stone = 1.0 - smoothstep(.54, .72, normal.y + (wash - .5) * .10);
+    float strata = surfaceNoise(vec2(p.x + p.y, height * .11) * vec2(.05, 1.0));
     bare = mix(bare, coolRock * (.92 + .1 * strata), zone.z * stone * .8);
     vec3 green = mix(bare, meadow(p, height), grass) * (1.0 - lip * .22);
     float desert = smoothstep(.40, .60, zone.x + (wash - .5) * .35);
@@ -261,6 +262,14 @@ export const islandGLSL = /* glsl */ `
       float pebbles = smoothstep(.67, .81, grit) * smoothstep(.44, .79, deposits) * close;
       vec3 bed = mix(sand * (.89 + .18 * deposits), gravel, pebbles * .81 + stone * .24);
       paint = mix(paint, bed, min(1.0, -zone.x));
+    }
+    // Broken snow line and long blue facets on the high peak.
+    if (height > 32.0) {
+      float flutes = surfaceNoise(p * .18 + height * .009);
+      float snow = smoothstep(78.0, 80.0, height + 23.0 * (flutes - .5) + 9.0 * normal.y);
+      vec3 crag = mix(vec3(.19,.21,.48), vec3(.36,.48,.76), step(.47, flutes));
+      crag *= .82 + .28 * step(.48, wash) + .15 * strata;
+      paint = mix(paint, mix(crag, vec3(.87,.96,1.), snow), smoothstep(32.0, 55.0, height));
     }
     return paint;
   }
@@ -767,6 +776,7 @@ const fragmentShader = /* glsl */ `
     #ifdef USE_COLOR
       paint *= vTint;
     #endif
+    float desertWeight = paint.x;
     if (kind == 1 || kind == 2) {
       vec2 p = vWorld.xz;
       float close = 1.0 - smoothstep(17.0, 67.0, distanceToEye);
@@ -871,34 +881,23 @@ const fragmentShader = /* glsl */ `
     } else if (kind == 16) {
       paint = islandGround(paint, vWorld.xz, normal, vWorld.y, 1.0 - smoothstep(18.0, 64.0, distanceToEye));
     } else if (kind == 13 || kind == ${illustratedKind.sandstone}) {
-      // Island cliffs: tilted sandstone beds over cool rock, streaked by runoff.
-      float across = abs(normal.z) > .71 ? vWorld.x : vWorld.z;
-      float warp = surfaceNoise(vec2(across * .035, vWorld.y * .03));
-      float y = vWorld.y + warp * 3.6 + across * .045;
-      float bed = floor(y / 2.3);
-      float tone = hash21(vec2(bed, 3.0));
-      paint = mix(paint, vec3(${glslColor(palette.cliffBand)}), step(.55, tone) * .8);
-      paint = mix(paint, vec3(${glslColor(palette.cliffCool)}), step(.82, tone) * .7);
-      float within = fract(y / 2.3);
-      paint *= 1.0 - (1.0 - smoothstep(.0, .09, within)) * .22;
-      float close = 1.0 - smoothstep(25.0, 90.0, distanceToEye);
-      float runoff = surfaceNoise(vec2(across * .8, vWorld.y * .045));
-      paint *= 1.0 - smoothstep(.58, .80, runoff) * .20 * (.4 + .6 * close);
-      // Occasional fissures run the full height rather than stepping bed by bed like masonry.
-      float crack = line(across / 9.7 + warp * 1.4, .005 + .004 * close);
-      paint *= 1.0 - crack * .28 * step(.72, hash21(vec2(floor(across / 9.7 + warp * 1.4 + .5), 5.0)));
-      // The underside darkens and cools away from the light.
-      paint = mix(paint, vec3(${glslColor(palette.cliffCool)}) * .7, smoothstep(-6.0, -28.0, vWorld.y) * .6);
+      // Eroded facets follow the rock around corners, without a repeating bed height.
+      float wash = surfaceNoise(vWorld.xz * .084 + vWorld.y * vec2(.033,-.045));
+      float chip = surfaceNoise(vWorld.xz * .32 + vWorld.y * vec2(-.12,.065));
+      float mineral = .78 * wash + .22 * chip;
+      if (kind == ${illustratedKind.sandstone}) {
+        vec3 coral = mix(vec3(.62,.15,.084), vec3(.96,.38,.16), smoothstep(-12.,26.,vWorld.y));
+        coral *= .85 + .15 * crisp(mineral,.42) + .13 * crisp(mineral,.63);
+        paint = mix(mix(coral,paint,.24), vec3(1.,.69,.36), smoothstep(.42,.78,normal.y));
+      } else {
+        paint = mix(paint, vec3(${glslColor(palette.cliffBand)}), crisp(mineral,.58) * .43);
+        paint = mix(paint, vec3(${glslColor(palette.cliffCool)}), (1.0 - smoothstep(-28.,0.,vWorld.y)) * .63);
+      }
     } else if (kind == 14) {
       // Scattered stones: warm and cool rock, with a little moss on their tops.
       float tone = surfaceNoise(vWorld.xz * .9 + vWorld.y * .7);
       paint *= mix(vec3(.88, .92, 1.02), vec3(1.08, 1.0, .9), smoothstep(.3, .7, tone));
       paint = mix(paint, grassDeep * 1.1, smoothstep(.72, .92, normal.y) * smoothstep(.45, .6, tone) * .8);
-    } else if (kind == ${illustratedKind.plaster}) {
-      // Keep a faint uneven wash in the plaster without a printed pattern.
-      vec2 p = vec2(dot(vWorld.xz, vec2(normal.z, -normal.x)), vWorld.y);
-      float wash = surfaceNoise(p * vec2(.36, .14));
-      paint *= 1.0 + .12 * (wash - .5) * (1.0 - abs(normal.y));
     #if LAYERED == 0
     } else if (kind == ${illustratedKind.concrete}) {
       float across = abs(normal.z) > .71 ? vWorld.x : vWorld.z;
@@ -949,24 +948,41 @@ const fragmentShader = /* glsl */ `
     #else
       vec3 lit;
       if (kind == ${interiorKind}) {
-        // Upward planes catch warm ambient light, while soffits fall into a cool band.
-        float up = normal.y;
-        float top = crisp(up, .48);
-        float under = 1.0 - crisp(up, -.35);
-        vec3 bounce = paint * mix(vec3(.66, .69, .82), vec3(1.04, .93, .80), top);
-        bounce *= mix(vec3(1.0), vec3(.72, .66, .86), under);
-        float incidence = dot(normal, uSun);
-        float daylight = surfaceDaylight(vWorld, normal, incidence);
-        lit = mix(bounce, paint * vec3(1.05, 1.00, .93), daylight * .55);
+        float top = crisp(normal.y, .48);
+        // Carry the same stone across the path and down its exposed sides.
+        vec2 stone = vWorld.xz + vWorld.y * vec2(.48, -.71);
+        float pool = surfaceNoise(stone * .065);
+        float chips = surfaceNoise(stone * 1.37);
+        float grain = surfaceNoise(stone * .32) * .76 + chips * .24;
+        float facets = .77 + .22 * crisp(grain, .38) + .16 * crisp(grain, .62);
+        float grit = (crisp(chips, .74) - crisp(1.0 - chips, .76)) * (1.0 - smoothstep(12., 45., distanceToEye));
+        vec3 bounce = mix(vec3(.24,.23,.46), vec3(.92,.85,1.), top);
+        lit = paint * bounce * (.72 + .47 * pool) * (facets + .16 * grit);
+        lit += vec3(.034,.14,.23) * smoothstep(.42,.82,pool);
+        lit = mix(lit, paint * vec3(1.3,1.14,1.), surfaceDaylight(vWorld, normal, dot(normal,uSun)) * .48);
       } else
       #if LAYERED == 1
         if (kind == ${illustratedKind.concrete} || kind >= ${illustratedKind.enamel}) {
-          lit = illustratedSolid(kind == ${illustratedKind.plaster} ? ${illustratedKind.concrete} : kind, paint, vWorld, normal, eye, height, rimScale, distanceToEye);
+          lit = illustratedSolid(kind, paint, vWorld, normal, eye, height, rimScale, distanceToEye);
         } else
       #endif
       if (kind == 15) lit = paint;
       else if (kind >= 12 && kind <= 14 || kind == 16 || kind == ${illustratedKind.sandstone}) lit = celGround(paint, vWorld, normal);
       else lit = cel(paint, vWorld, normal, eye, rimScale);
+      if (kind == 16 && vWorld.y < -3.0) {
+        // Two oblique projections break up the steep walls without stretching the crystals.
+        float fold = surfaceNoise(vWorld.xz * .077 + vWorld.y * vec2(.062,-.039));
+        float facet = surfaceNoise(vWorld.xz * .24 + vWorld.y * vec2(-.13,.09));
+        float seam = abs(.72 * fold + .28 * facet - .59);
+        float glow = smoothstep(.44,.76,facet);
+        vec3 rock = mix(vec3(.021,.018,.075), vec3(.074,.056,.19), smoothstep(.25,.66,fold));
+        rock *= .8 + .3 * crisp(facet,.48);
+        rock += vec3(.018,.16,.23) * glow * (1.0 - smoothstep(.01,.15,seam));
+        rock += vec3(.11,.58,.74) * glow * (1.0 - smoothstep(.002,.012,seam));
+        rock += vec3(.16,.029,.18) * (1.0 - smoothstep(-43.,-14.,vWorld.y));
+        float cave = (1.0 - smoothstep(-14.,-3.,vWorld.y)) * (1.0 - smoothstep(.15,.65,desertWeight));
+        lit = mix(lit, rock, cave);
+      }
       lit += explosionLight(vWorld, normal, paint);
       gl_FragColor = vec4(aerial(lit, vWorld, -eye, distanceToEye), 1.0);
     #endif
