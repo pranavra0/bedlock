@@ -2,7 +2,7 @@ import type { FinalId } from './finals'
 import { pilotHealth } from '../combat/pilot'
 import { fieldEventCatalog, type FieldEventCatalog } from './events'
 export const ffaRules = {
-  duration: 300, countdown: 3, finalReveal: 60, resultDuration: 8,
+  duration: 300, countdown: 3, finalReveal: 60, finalIntro: 6, resultDuration: 8,
   respawn: 5, pickupRadius: 1.35, lootLifetime: 36,
   /** Seconds before a dropped weapon can be collected again by the pilot who dropped it. */
   dropLockout: 1.2,

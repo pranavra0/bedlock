@@ -257,7 +257,7 @@ export function leaveMatch(match: Match, id: string) {
   removePilot(match, id)
   if (match.status === 'countdown' && operators(match).length < 2) match.status = 'lobby'
   if (operators(match).length < 2) {
-    if (match.status === 'live') beginFinal(match)
+    if (match.status === 'live' || match.status === 'finalIntro') beginFinal(match)
     if (match.status === 'final') finishFinal(match)
   }
   checkVotes(match)

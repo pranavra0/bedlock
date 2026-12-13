@@ -41,7 +41,7 @@ export function runMatch(seed: number, difficulty: BotDifficulty, round = 1, fin
     const scrambleEnd = match.endAt
     const revealTick = match.revealAt
     if (match.finalId !== final) throw new Error(`Seed ${seed} drew ${match.finalId}, not ${final}.`)
-    const timeLimit = scrambleEnd + ticks(finals[final].duration) + 1
+    const timeLimit = scrambleEnd + ticks(match.rules.finalIntro) + ticks(finals[final].duration) + 1
     const samples = []
     const pickCounts = Object.fromEntries(patchIds.map(kind => [kind, 0]))
     const rigPicks = Object.fromEntries(rigIds.map(rig => [rig, 0]))

@@ -37,7 +37,7 @@ function captureSnapshots(match: Match, detach: boolean) {
     round: match.round, status: match.status,
     remaining: match.status === 'lobby' ? 0 : seconds(match.endAt - match.tick),
     ready: [...match.votes], ranking: ranking(match),
-    ...((match.status === 'live' && match.tick >= match.revealAt || match.status === 'final' || match.result)
+    ...((match.status === 'live' && match.tick >= match.revealAt || match.status === 'finalIntro' || match.status === 'final' || match.result)
       && { final: finalState(match) }),
     ...(match.result && { result: match.result }),
     pickups: pickups(match),

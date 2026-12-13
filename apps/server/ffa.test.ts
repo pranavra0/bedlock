@@ -73,7 +73,7 @@ beforeAll(async () => { await RAPIER.init() })
 afterEach(() => { for (const session of sessions.splice(0)) disposeMatch(session) })
 
 function match(rules: Partial<FfaRules> = {}, ids = ['a', 'b'], onPatchSpill?: (verb: SpillVerb) => void) {
-  const session = testMatch({ ...ffaRules, countdown: 0, finalWeights: { sumo: 1, drop: 0, gates: 0, salvage: 0, lastStand: 0 }, ...rules }, undefined, 1, 47, 'sluice', onPatchSpill)
+  const session = testMatch({ ...ffaRules, countdown: 0, finalIntro: 0, finalWeights: { sumo: 1, drop: 0, gates: 0, salvage: 0, lastStand: 0 }, ...rules }, undefined, 1, 47, 'sluice', onPatchSpill)
   sessions.push(session)
   for (const id of ids) joinMatch(session, id)
   for (const id of ids) setReady(session, id, true)
@@ -548,7 +548,7 @@ it('runs seeded bots through a whole FFA of shooting and pickups into the final'
   sessions.push(session)
   startSolo(session, 'inactive')
   session.debugBots = true
-  session.advance(620)
+  session.advance(620 + ticks(ffaRules.finalIntro))
   const { ffa, events } = session.self('inactive')
   expect(ffa.status).toBe('final')
   expect(ffa.bots).toHaveLength(7)
@@ -556,7 +556,7 @@ it('runs seeded bots through a whole FFA of shooting and pickups into the final'
 })
 
 it('reveals Sumo on time and stages pilots on its stage with their builds, cleared abilities and 0%', () => {
-  const session = match({ duration: 2, finalReveal: 1, fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
+  const session = match({ duration: 2, finalIntro: 6, finalReveal: 1, fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const pilot = session.arena('a')
   setPracticeLoadout(pilot, { weapon: 'shotgun', ability: 'twister', rig: 'anchor' })
   addPatches(pilot, 'weight', 3)
@@ -566,7 +566,13 @@ it('reveals Sumo on time and stages pilots on its stage with their builds, clear
   session.advance(1)
   expect(session.self().ffa).toMatchObject({ status: 'live', final: { id: 'sumo' } })
   session.advance(session.endAt - session.tick)
-  expect(session.self().ffa).toMatchObject({ status: 'final', supplies: [], pickups: [], final: { id: 'sumo' } })
+  expect(session.self().ffa).toMatchObject({ status: 'finalIntro', remaining: 6, final: { id: 'sumo' } })
+  const frozen = { ...pilot.movement.position }
+  session.advance(ticks(6) - 1)
+  expect(pilot.movement.position).toEqual(frozen)
+  expect(pilot.life.revision).toBe(revision)
+  session.advance(1)
+  expect(session.self().ffa).toMatchObject({ status: 'final', remaining: sumo.duration, supplies: [], pickups: [], final: { id: 'sumo' } })
   expect(session.self().operators.map(operator => operator.percent)).toEqual([0, 0])
   expect(pilot.life.revision).toBe(revision + 1)
   expect(pilot.patches.weight).toBe(3)

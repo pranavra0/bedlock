@@ -211,6 +211,7 @@ export class MatchConnection {
   ready(value: boolean) { this.room?.send('roundReady', value) }
 
   step(input: ArenaInput, active: boolean) {
+    if (this.local?.status === 'finalIntro') return stepMatch(this.local)
     const playing = (status?: RoundStatus) => status === 'live' || status === 'final'
     if (!this.arena || !playing(this.ffa?.status) || this.local && !playing(this.local.status)) return
     if (!isDead(this.arena.vitals)) {
@@ -227,7 +228,7 @@ export class MatchConnection {
   flushSolo() {
     if (!this.local) return
     const gap = this.local.tick - (this.frames.at(-1)?.tick ?? 0)
-    if (gap >= SNAPSHOT_INTERVAL || (gap > 0 && this.local.status === 'finished')) {
+    if (gap >= SNAPSHOT_INTERVAL || (gap > 0 && this.local.status !== this.ffa?.status)) {
       this.receive(matchSnapshots(this.local).get(this.id)!)
     }
   }

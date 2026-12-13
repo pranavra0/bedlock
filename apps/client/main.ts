@@ -1,3 +1,4 @@
+import { renderFinalIntro } from './final-intro'
 import { renderFeed, renderAwards } from './rivalries'
 import { surgeonView } from './surgeon-view'
 import { hospitalGown, hospitalView } from './hospital-view'
@@ -731,6 +732,7 @@ async function start() {
     field.update([], [], [], 0, 0, camera.view.quaternion)
     watching = entered = false
     rosterSignature = ''
+    element('final-intro').hidden = true
     priorStatus = undefined
     round = 0
     deathKiller = undefined
@@ -908,6 +910,7 @@ async function start() {
       const notice = progressNotice(event)
       if (notice) hud.showNotice(notice, performance.now())
     }
+    renderFinalIntro(state, snapshot.operators, arena.id)
     renderFeed(state.status === 'live' || state.status === 'final' ? snapshot.feed ?? [] : [], arena.id, playerLabel)
     if (state.status !== priorStatus) renderAwards(snapshot.awards ?? [], playerLabel)
     syncLobby(state, snapshot.operators)
@@ -1250,7 +1253,7 @@ async function start() {
     const simStart = capture || benchmark ? performance.now() : 0
     interruptEmote = input.interruptEmote
     let edge = true
-    const simulate = connection?.isSolo ? Boolean((live || final) && (engaged || dead))
+    const simulate = connection?.isSolo ? Boolean((live || final || state?.status === 'finalIntro') && (engaged || dead))
       : Boolean(connection?.arena || practice && (input.locked || dead || Boolean(benchmark && capture)))
     const blend = simulate && !review ? clock.advance(elapsed, () => {
       const tickStart = benchmark?.beginTick() ?? 0

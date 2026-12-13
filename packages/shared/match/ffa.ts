@@ -11,7 +11,7 @@ import type { Vec3 } from '../movement/math'
 
 export const FFA_ROOM = 'bedlock_ffa'
 
-export type RoundStatus = 'lobby' | 'countdown' | 'live' | 'final' | 'finished'
+export type RoundStatus = 'lobby' | 'countdown' | 'live' | 'finalIntro' | 'final' | 'finished'
 export const botDifficulties = ['Easy', 'Normal', 'Hard'] as const
 export type BotDifficulty = typeof botDifficulties[number]
 export type BotMeleeStyle = 'off' | 'light' | 'mixed'

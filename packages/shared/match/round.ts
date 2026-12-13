@@ -107,6 +107,7 @@ function finalCourse(match: Match, id: string, pieces: ReturnType<typeof salvage
 }
 
 export function finishRoundTick(match: Match, catchStarts?: ReturnType<typeof lootCatchStarts>) {
+  if (match.status === 'finalIntro' && match.tick >= match.endAt) return beginFinal(match)
   if (canPlay(match)) for (const pilot of operators(match)) measureLaunch(match, pilot)
   if (match.status === 'final') return stepFinal(match)
   if (match.status !== 'live') return
@@ -122,7 +123,11 @@ export function finishRoundTick(match: Match, catchStarts?: ReturnType<typeof lo
   for (const pilot of operators(match)) {
     pilot.progress.peakPatches = Math.max(pilot.progress.peakPatches, patchTotal(pilot.patches))
   }
-  if (match.tick >= match.endAt) beginFinal(match)
+  if (match.tick < match.endAt) return
+  const intro = ticks(match.rules.finalIntro)
+  if (!intro) return beginFinal(match)
+  match.status = 'finalIntro'
+  match.endAt = match.tick + intro
 }
 
 /** Orders pilots by patches carried, then kills, deaths and the seeded seat order. */
