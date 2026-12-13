@@ -1,3 +1,4 @@
+import { milestones, milestoneCount } from '../../content/patches/pilot'
 import { activeShift, heavyTrigger } from './gravity'
 import { fireRateScale, formedWeapon, impactScale, magazineSize, reachScale } from './patches'
 import { recoilThroughRig } from './rig'
@@ -192,6 +193,11 @@ export function prepareSword(entity: Pilot, input: CombatInput) {
   entity.swordControl.meleeAt = now + ticks(swordTuning.repeat)
   const verticalLimit = heavy ? 0.45 : m.grounded ? 0.42 : 0.92
   const aimed = directionOf(yaw, clamp(pitch, -verticalLimit, verticalLimit))
+  const edge = milestones.edge
+  if (heavy && entity.patches.edge >= milestoneCount &&
+      fuelCharge * entity.baseline.movement.rocket.capacity + 1e-8 >= m.tuning.rocket.capacity * edge.tankShare) {
+    launchFlight(entity, chestPoint(m), directionOf(yaw, pitch), edge.flight, { kind: 'launcher', model: 'moonCutter' })
+  }
   entity.swordControl.swordSwing = {
     start, direction: lunge ? lunge.direction : aimed, struck: [],
     ...(heavy && { heavy, actionId: dash?.commitment?.id, launch: directionOf(yaw, pitch) }),

@@ -26,6 +26,9 @@ it('warns the lobby and sends a neutral, sword-battable field ball through the b
     stepMatch(match)
     expect(matchSnapshots(match).get('pilot-a')!.progression).toContainEqual(expect.objectContaining({ type: 'fieldEvent',
       name: 'Dodgeball Run: Colosseum', warning: true, seconds: fieldEventCatalog.dodgeballRun.lead }))
+    expect(matchSnapshots(match).get('pilot-a')!.ffa.events).toContainEqual({
+      name: 'Dodgeball Run', warning: true, position: run.site!.position,
+    })
     const ball = 'field-ball-' + run.id
     expect(match.entities.has(ball)).toBe(false)
 
@@ -33,6 +36,7 @@ it('warns the lobby and sends a neutral, sword-battable field ball through the b
     stepMatch(match)
     const snapshot = matchSnapshots(match).get('pilot-a')!
     expect(snapshot.progression).toContainEqual(expect.objectContaining({ type: 'fieldEvent', warning: false }))
+    expect(snapshot.ffa.events).toContainEqual({ name: 'Dodgeball Run', warning: false, position: run.site!.position })
     expect(snapshot.entities).toContainEqual(expect.objectContaining({ id: ball, flight: expect.anything() }))
     expect(match.entities.get(ball, ownership)).toEqual({})
     let reachedBowl = false
@@ -117,7 +121,10 @@ it('replicates Fog Bank from the first active tick through the last, and clears 
     const late = triggerFieldEvent(match, 'fogBank', finalAt - ticks(8))
     fogAt(late.warnAt)
     expect(fogAt(late.startAt).get('pilot-a')!.ffa.fog?.end).toBe(finalAt)
-    const final = fogAt(finalAt).get('pilot-a')!.ffa
+    const intro = fogAt(finalAt).get('pilot-a')!.ffa
+    expect(intro.status).toBe('finalIntro')
+    expect(intro.fog).toBeUndefined()
+    const final = fogAt(match.endAt).get('pilot-a')!.ffa
     expect(final.status).toBe('final')
     expect(final.fog).toBeUndefined()
   } finally { disposeMatch(match) }

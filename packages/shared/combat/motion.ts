@@ -1,3 +1,6 @@
+import { milestones, milestoneCount } from '../../content/patches/pilot'
+import { component } from '../ecs/world'
+import { detonate } from './impacts'
 import { activeShift, gravityShift } from './gravity'
 import { emitCombat, abilityCue } from './events'
 import { type MovementMotor, impulseMovement } from '../movement/motor'
@@ -33,8 +36,11 @@ import { chillOf, surfaceGrip } from './traction'
 import { overdrive, pilotingDrone, rollingWith } from './drone'
 import { catchRail, settleTraversal, stepRail, touchGadgets, type TraversalCue } from '../movement/traversal'
 
+const shockwaves = component<('weight' | 'thrust')[]>('pending shockwaves')
+
 export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean }) {
   const { world, id } = entity
+  world.entities.remove(id, shockwaves)
   world.entities.remove(id, landingImpact)
   const previousAim = entity.look.aim
   const aim = entity.look.aim = validateAim(input.aim)
@@ -130,9 +136,27 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
         acceleration: rocket.acceleration * boost.acceleration, airTurnRate: rocket.airTurnRate * boost.acceleration,
         fastTurnRate: rocket.fastTurnRate * boost.acceleration } }
   }
+  const control = dashState(entity)
+  const falling = -m.velocity.y
+  const { stride, lift } = milestones
+  if (control && grounded) delete control.airJumpSpent
+  const airJump = control && !control.airJumpSpent && entity.patches.lift >= milestoneCount && !wheel && !recovering(entity)
+    ? { ...lift, onJump() {
+      control.airJumpSpent = true
+      emitCombat(entity, { type: 'milestone', kind: 'lift', point: m.position, direction: vec(0, 1) })
+    } } : undefined
+  if (control && grounded && mode === 'Run' && !wheel && !step.crouch && !step.jump && !step.boost
+      && entity.patches.stride >= milestoneCount && dot(step.wish, m.velocity) > base.runSpeed * stride.entryShare) {
+    control.runningTicks = (control.runningTicks ?? 0) + 1
+    if (control.runningTicks >= stride.ticks) {
+      m.tuning = { ...m.tuning, runSpeed: m.tuning.runSpeed * stride.multiplier }
+      if ((control.runningTicks - stride.ticks) % stride.pulse === 0)
+        emitCombat(entity, { type: 'milestone', kind: 'stride', point: m.position, direction: unit(m.velocity) })
+    }
+  } else if (control) delete control.runningTicks
   if (rail !== 'riding') stepMovement(m, rail === 'hopped' ? { ...step, jump: false } : step, lunge,
     steering * (policy?.thrust ?? 1), steering, impulse,
-    { lateral: policy?.lateral, boostBlocked: policy?.jetsCut,
+    { airJump, lateral: policy?.lateral, boostBlocked: policy?.jetsCut,
       groundDrag, airDrag: chill?.drag, gravityScale, turnScale: sword ? airTurnScale(entity) : undefined,
       glide: chargeGravity === 1 && m.traversal.carry <= 0 ? rig?.glide : undefined,
       hoverBrake: sword && hoverHold ? (entry, loss) => holdHoverSpeed(entity, hoverHold, entry, loss) : undefined,
@@ -158,6 +182,22 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   }
   movementEvents(entity, before, grounded, mode, wallKick, groundDrag < 1)
   const redirected = tryBouncePad(entity, before)
+  const speed = length(flat(m.velocity))
+  const waves: ('weight' | 'thrust')[] = []
+  if (!redirected && !grounded && m.grounded && falling >= milestones.weight.fallSpeed && entity.patches.weight >= milestoneCount)
+    waves.push('weight')
+  if (control) {
+    if (speed < milestones.thrust.reset || entity.patches.thrust < milestoneCount) delete control.supersonic
+    if (!control.supersonic && speed >= milestones.thrust.speed && entity.patches.thrust >= milestoneCount) {
+      control.supersonic = true
+      waves.push('thrust')
+    }
+  }
+  if (waves.length) {
+    world.entities.set(id, shockwaves, waves)
+    for (const kind of waves) emitCombat(entity, { type: 'milestone', kind, point: m.position,
+      direction: kind === 'weight' ? m.surfaceNormal : unit(m.velocity) })
+  }
   if (!redirected && m.plunged && world.entities.get(id, loadout)) {
     world.entities.set(id, landingImpact, { point: m.position, direction: plungeFacing, damage: meteorDamage(m.plungeDrop) })
     if (movement.jumpHeld || movement.jump) {
@@ -256,11 +296,21 @@ function prepareDash(entity: Pilot, dash: DashControl, movement: MovementInput, 
   }
   emitCombat(entity, { type: 'dash', ...(volley && { volley: true as const }), point: chestPoint(m), direction, actionId: sequence })
   const speed = dashSpeed(entity) + (m.grounded ? tuning.groundSpeed : 0)
+  const turn = milestones.turn
+  const incoming = length(m.velocity)
+  if (entity.patches.turn >= milestoneCount && incoming >= turn.minimum && dot(direction, m.velocity) <= incoming * turn.alignment) {
+    emitCombat(entity, { type: 'milestone', kind: 'turn', point: chestPoint(m), direction })
+    return { direction, speed: Math.max(incoming, speed, chargeSpeed, spendStored(entity)), opposingRetention: 0, redirect: true }
+  }
   return { direction, speed, opposingRetention: tuning.opposingRetention, minimumSpeed: Math.max(chargeSpeed, spendStored(entity)) }
 }
 
 export function resolvePilot(entity: Pilot, combat: CombatInput) {
   if (isDead(entity.vitals)) return
+  for (const kind of entity.world.entities.get(entity.id, shockwaves) ?? []) {
+    const point = kind === 'weight' ? plus(entity.movement.position, vec(0, .2)) : chestPoint(entity.movement)
+    detonate(entity.world, entity.id, { kind: 'actor', source: entity.id }, point, milestones[kind].blast, undefined, undefined, {})
+  }
   if (entity.world.entities.get(entity.id, loadout)) resolveLanding(entity)
   if (!entity.world.entities.get(entity.id, weaponControl)) return
   resolvePilotCombat(entity, combat)

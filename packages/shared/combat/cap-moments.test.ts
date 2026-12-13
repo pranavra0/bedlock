@@ -1,3 +1,7 @@
+import { snapshotPilot, restorePilot } from './combat-snapshot'
+import { flightViews } from './projectiles'
+import { addBody } from './spatial'
+import { motion } from './components'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { patchCap } from '../../content/patches/pilot'
@@ -53,4 +57,90 @@ describe('cap moments', () => {
     expect(pushed.x).toBeGreaterThan(4)
     expect(rush(undefined, vec(2.2, 0.016, -14), 70).pushed.x).toBeLessThan(1)
   })
+})
+
+function specialist(height = .016) {
+  const world = createCombatWorld([floor], { authoritative: true })
+  worlds.push(world)
+  const pilot = spawnPilot(world, vec(0,height), { id: 'specialist' })
+  setPatchCounts(pilot, { lift: 3, turn: 3, stride: 3, weight: 3, thrust: 3, edge: 3 })
+  applyRoleProfile(pilot)
+  const command = input(vec())
+  const step = () => stepCombat(world, [{ pilot, input: command }])
+  const cues = (kind: string) => world.events.filter(({event}) => event.type === 'milestone' && event.kind === kind)
+  return { world, pilot, m: pilot.movement, step, command, cues }
+}
+
+it('spends one aerial jump and restores the spent state on replay', () => {
+  const { pilot, m, command, step, cues } = specialist(12)
+  step()
+  command.movement.jump = true
+  step()
+  expect(m.velocity.y).toBeGreaterThan(10)
+  const saved = snapshotPilot(pilot)
+  step()
+  const after = snapshotPilot(pilot)
+  restorePilot(pilot, saved)
+  step()
+  expect(snapshotPilot(pilot)).toEqual(after)
+  expect(cues('lift')).toHaveLength(1)
+})
+
+it('sprints after sustained running and loses the sprint on stop', () => {
+  const { m, command, step, cues } = specialist()
+  command.movement.wish = vec(0,0,-1)
+  for (let i=0;i<80;i++) step()
+  expect(-m.velocity.z).toBeGreaterThan(m.tuning.runSpeed*1.4)
+  expect(cues('stride').length).toBeGreaterThan(0)
+  command.movement.wish = vec()
+  for (let i=0;i<40;i++) step()
+  expect(Math.abs(m.velocity.z)).toBeLessThan(1)
+})
+
+it('carries speed through a straight reverse dash', () => {
+  const { m, command, step, cues } = specialist(10)
+  step()
+  m.velocity = vec(0,0,29)
+  command.movement.wish = vec(0,0,-1)
+  command.combat.dashPressed = true
+  step()
+  expect(cues('turn')).toHaveLength(1)
+  expect(m.velocity.z).toBeLessThan(-28)
+})
+
+it.each(['thrust','weight'])('sends a %s wave through an unfamiliar free body once', kind => {
+  const sonic = kind === 'thrust'
+  const { m, world, step, cues } = specialist(sonic ? 8 : 1)
+  const id = world.entities.create('wind-chime')
+  addBody(world,id,{position:vec(3,sonic ? 9 : 1)},{velocity:vec()},{mass:1})
+  step()
+  m.velocity = sonic ? vec(0,0,-38) : vec(0,-25)
+  for (let i=0;i<6;i++) step()
+  expect(cues(kind)).toHaveLength(1)
+  expect(world.entities.get(id,motion)!.velocity.x).toBeGreaterThan(1)
+})
+
+it('launches exactly one piercing crescent from a full heavy', () => {
+  const { m, world, command, step } = specialist()
+  m.rocket.fuel = m.tuning.rocket.capacity
+  command.combat.melee = command.combat.meleePressed = true
+  step()
+  command.combat.meleePressed = false
+  for (let i=0;i<150 && !flightViews(world).length;i++) step()
+  expect(flightViews(world)).toMatchObject([{ model: 'moonCutter', owner: 'specialist' }])
+})
+
+it('keeps partial heavy charges and builds below the Edge milestone melee-only', () => {
+  for (const edge of [2, 3]) {
+    const { pilot, m, world, command, step } = specialist()
+    pilot.patches.edge = edge
+    m.rocket.fuel = m.tuning.rocket.capacity * (edge === 3 ? .5 : 1)
+    m.rocket.refuelIn = 2
+    command.combat.melee = command.combat.meleePressed = true
+    step()
+    command.combat.meleePressed = false
+    for (let i = 0; i < 150 && !pilot.swordControl.swordSwing; i++) step()
+    expect(pilot.swordControl.swordSwing?.heavy).toBe(true)
+    expect(flightViews(world)).toHaveLength(0)
+  }
 })

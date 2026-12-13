@@ -123,6 +123,7 @@ export interface FinalState {
 }
 
 export interface FfaState {
+  events?: { name: string; position: Vec3; warning: boolean }[]
   hospital?: HospitalState
   objectives?: ObjectiveState[]
   meteor?: MeteorSequence

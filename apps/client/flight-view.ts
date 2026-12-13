@@ -1,3 +1,4 @@
+import { cutterShape, cutterMaterial } from './milestone-view'
 import {
   BackSide,
   BoxGeometry,
@@ -440,16 +441,17 @@ export class FlightView {
       }
       const { root, body, ink, exhaust, streaks } = item
       const lance = projectile.model === 'sunLance'
-      const bolt = lance || projectile.model === 'bolt'
-      body.geometry = lance ? lanceShape : bolt ? boltShape : rocketShape
-      body.material = lance ? lanceShell : bolt ? boltShell : rocketShell
+      const cutter = projectile.model === 'moonCutter'
+      const bolt = cutter || lance || projectile.model === 'bolt'
+      body.geometry = cutter ? cutterShape : lance ? lanceShape : bolt ? boltShape : rocketShape
+      body.material = cutter ? cutterMaterial : lance ? lanceShell : bolt ? boltShell : rocketShell
       exhaust.visible = ink.visible = !bolt
       for (const streak of streaks) streak.visible = !bolt
       root.visible = true
       this.seen.add(projectile.id)
       let launch = this.launches.get(projectile.id)
       if (!launch) {
-        const muzzle = lance ? undefined : muzzleOf?.(actor)
+        const muzzle = lance || cutter ? undefined : muzzleOf?.(actor)
         launch = { offset: new Vector3(), scale: muzzle?.scale ?? 1, from: projectile.distance }
         // A remote shot first seen far down its path has nothing left to merge.
         if (muzzle && projectile.distance < muzzleMerge) launch.offset.copy(muzzle.point).sub(projectile.position)

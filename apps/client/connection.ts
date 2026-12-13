@@ -56,7 +56,7 @@ interface Handlers {
 }
 
 const predictedEvents = new Set<CombatEvent['type']>([
-  'shot', 'melee', 'reload', 'boost', 'footstep', 'land', 'telegraph', 'area', 'dash', 'tether', 'maneuver',
+  'shot', 'melee', 'reload', 'boost', 'footstep', 'land', 'telegraph', 'area', 'dash', 'tether', 'maneuver', 'milestone',
 ])
 
 function predicts(event: CombatEvent) {

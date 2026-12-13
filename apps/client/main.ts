@@ -1,3 +1,5 @@
+import { IslandMap } from './island-map'
+import { MilestoneView } from './milestone-view'
 import { renderFinalIntro } from './final-intro'
 import { renderFeed, renderAwards } from './rivalries'
 import { surgeonView } from './surgeon-view'
@@ -134,6 +136,7 @@ async function start() {
   const showBell = createBellView(scene)
   const showObjectives = createObjectiveView(scene, map.objectives)
   const showSurgeon = map.clinic && surgeonView(scene, ragdollWorld, map.clinic)
+  const milestones = new MilestoneView(scene)
   const wakes = new WakeView(scene, stage.tier)
   const salvage = map.salvage && new SalvageView(scene, stage.materials, graybox)
   let salvagePhase: 'lifting' | 'docked' | undefined
@@ -430,6 +433,7 @@ async function start() {
     if (document.fullscreenElement === document.documentElement) void document.exitFullscreen().catch(() => {})
   }
 
+  const chart = map.id === 'paradiso' ? new IslandMap(map) : undefined
   const input = new Input(canvas, locked => {
     clock.reset()
     previous.copy(current)
@@ -438,6 +442,7 @@ async function start() {
     if (locked) {
       if (!forwardKeyLocked) window.addEventListener('beforeunload', confirmLeave)
       entered = true
+      if (!menu.developerOpen && priorStatus !== 'finished') pause.hidden = true
       play.blur()
       message.hidden = true
     } else {
@@ -453,6 +458,11 @@ async function start() {
     }
     hud.showScore(false)
   }, code => {
+    if (code === 'KeyM' && chart && !(connection?.isSolo && debug.checked)) {
+      chart.toggle()
+      input.clear()
+      return
+    }
     const emote = emotes[emoteCodes.indexOf(code)]
     if (emote && !watching && !spectating && !input.interruptEmote
       && canEmote(connection?.ffa?.status ?? (practice ? 'live' : 'lobby'), arena)
@@ -577,6 +587,7 @@ async function start() {
   }
 
   function handleEvent(event: CombatEvent, now: number, phase: EventPhase | undefined, owner: string, tick: number, revision: number) {
+    if (event.type === 'milestone') milestones.emit(event)
     const own = owner === arena.id
     const actor = own ? undefined : connection?.operators.find(actor => actor.id === owner)
     const sourceIsSelf = 'source' in event && event.source === arena.id
@@ -852,6 +863,7 @@ async function start() {
     }
     if (round !== state.round) {
       round = state.round
+      chart?.reset()
       followed = undefined
       input.yaw = arena.look.aim.yaw
       input.pitch = arena.look.aim.pitch
@@ -1231,6 +1243,7 @@ async function start() {
 
   let last = performance.now()
   let lastHud = last
+  let lastMenuRender = -Infinity
   let reviewFramed = false
   let simulationMs = 0
   let presentationMs = 0
@@ -1377,6 +1390,7 @@ async function start() {
     wakes.update([local, ...remote], arena.id, camera.view.position)
     stage.water?.update(local, remote, now * .001)
     abilityView.update(arena, local, remote, elapsed, viewTick, input.locked && !spectating && !review && !shot?.eye ? camera.view : undefined, connection?.fieldProjectiles())
+    milestones.update(elapsed)
     effects.update(elapsed, camera.view.quaternion, blend)
     explosions.update(elapsed, camera.view)
     toys.update(elapsed, camera.view.quaternion,
@@ -1463,6 +1477,7 @@ async function start() {
     showDeathStatus(arena, Boolean(live || final || practice), deathKiller)
     pause.hidden = capture || Boolean(review) || !menu.developerOpen
       && (input.locked || !element('respawn').hidden) && priorStatus !== 'finished'
+    chart?.draw(Boolean(gameplay && !final && input.locked), camera.view, { id: arena.id, position: rendered }, remote, fieldState, arena.patches)
     hud.animate(now, camera.view.fov, canvas.clientHeight, input.aiming, weapon)
     if (now - lastHud > 42) {
       hud.update()
@@ -1474,6 +1489,12 @@ async function start() {
       }
       lastHud = now
     }
+    // Leave time for menu input when the island preview is expensive to render.
+    const menuPreview = !connection && !practice && !review && !shot?.eye
+    if (menuPreview && map.id === 'paradiso' && !capture) {
+      if (now - lastMenuRender < 100) return
+      lastMenuRender = now
+    }
     const renderStart = capture || benchmark ? performance.now() : 0
     unshaken.copy(camera.view.quaternion)
     if ((connection || practice) && !shot?.eye && !review) {
@@ -1481,7 +1502,7 @@ async function start() {
       meteors.shake(camera.view, input.aiming ? 0.35 : 1)
     }
     benchmark?.beginRender()
-    stage.render(!connection && !practice && !review && !shot?.eye ? menuCamera : camera.view, now * .001)
+    stage.render(menuPreview ? menuCamera : camera.view, now * .001)
     camera.view.quaternion.copy(unshaken)
     if (capture || benchmark) {
       if (shot?.finishGpu) renderer.getContext().finish()

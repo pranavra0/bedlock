@@ -50,10 +50,11 @@ export interface MovementBurst {
   speed: number
   opposingRetention: number
   minimumSpeed?: number
+  redirect?: boolean
 }
 
 export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?: Vec3, thrustScale = 1, steering = 1, externalImpulse?: Vec3,
-  options?: { airJump?: { lift: number; push: number }; acceleration?: number; plungeAffected?: boolean;
+  options?: { airJump?: { lift: number; push: number; onJump?: () => void }; acceleration?: number; plungeAffected?: boolean;
     boostBlocked?: boolean; groundDrag?: number; airDrag?: number; burst?: MovementBurst; lateral?: number; gravityScale?: number; turnScale?: number
     hoverBrake?: (entrySpeed: number, speedLost: number) => void; glide?: GlideTuning; rope?: MovementRope; skate?: SkateTuning; roll?: RollTuning }) {
   input = validatedInput(input)
@@ -92,6 +93,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
       motor.velocity.y += lift
     }
     else if (input.jump && options?.airJump) {
+      options.airJump.onJump?.()
       const horizontal = plus(flat(motor.velocity), scale(input.wish, options.airJump.push))
       const speed = length(horizontal)
       motor.velocity = { ...(speed > motor.tuning.airMomentumLimit
@@ -213,6 +215,7 @@ export function stepMovement(motor: MovementMotor, input: MovementInput, lunge?:
     }
     // Apply after locomotion so ground friction and jet steering leave the new burst intact.
     if (burst) {
+      if (burst.redirect) motor.velocity = vec()
       const opposing = Math.min(0, dot(motor.velocity, burst.direction))
       const carried = Math.max(0, dot(motor.velocity, burst.direction))
       const speed = Math.max(burst.speed, (burst.minimumSpeed ?? 0) - carried)

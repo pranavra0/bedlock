@@ -19,7 +19,7 @@ import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import { pilotWeapons, weaponSlots } from '../../packages/content/weapons/pilot'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import { pilotRigs } from '../../packages/content/rigs/pilot'
-import { patchCap, patchIds, patchSummary, pilotPatches } from '../../packages/content/patches/pilot'
+import { milestones, milestoneCount, patchCap, patchIds, patchSummary, pilotPatches } from '../../packages/content/patches/pilot'
 import { burstCharge } from '../../packages/shared/combat/rig'
 import type { BotReport, FfaState, FinalRank, Loot, Rank } from '../../packages/shared/match/ffa'
 import { dot, flat, length, minus, plus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
@@ -142,7 +142,8 @@ export class Hud {
       badge.className = 'patch-badge'
       badge.src = patchBadgeUrl(id, count < 0)
       badge.alt = ''
-      entry.append(badge, name + ' ' + (count < 0 ? '−' + -count : count + '/' + cap) + (count >= cap ? ' max' : ''))
+      const bonus = id !== 'drone' && count >= milestoneCount ? ' ★ ' + milestones[id].name : ''
+      entry.append(badge, name + ' ' + (count < 0 ? '−' + -count : count + '/' + cap) + (count >= cap ? ' max' : '') + bonus)
       entry.title = patchSummary(id)
       return entry
     }))

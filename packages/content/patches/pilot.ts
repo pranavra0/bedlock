@@ -233,3 +233,18 @@ export function patchSummary(patch: Patch, down = false, rig?: Rig) {
     : !down && patch === 'stride' && rig === 'keel' ? 'Enter downhill slides earlier and carry them farther' : describe
   return name + (down ? ' down' : '') + ' · ' + note
 }
+
+export const milestoneCount = 3
+export const milestones = {
+  lift: { name: 'Sky step', lift: 13, push: 4 },
+  stride: { name: 'Sprint', ticks: 48, multiplier: 1.65, pulse: 15, entryShare: .65 },
+  turn: { name: 'Reversal', minimum: 8, alignment: -0.94 },
+  thrust: { name: 'Sonic boom', speed: 32, reset: 24,
+    blast: { radius: 7, impulse: 22, damage: 0, terrainStress: 0, cue: 'overdrive', impulseFalloff: true } },
+  weight: { name: 'Crater', fallSpeed: 17,
+    blast: { radius: 6, impulse: 25, lift: .55, damage: 22, terrainStress: 90, cue: 'seismic',
+      delivery: 'melee', impulseFalloff: true } },
+  edge: { name: 'Moon cutter', tankShare: 1,
+    flight: { speed: 48, range: 52, radius: .78, swordDeflectable: true,
+      pierce: { damage: 30, push: 12, hits: 4, terrainStress: 20, nearMargin: .3, pushLift: .25 } } },
+} as const

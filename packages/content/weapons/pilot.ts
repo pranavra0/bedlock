@@ -22,7 +22,7 @@ interface WeaponStats {
   mass?: number
 }
 
-export type LauncherProjectileModel = 'bolt' | 'sunLance'
+export type LauncherProjectileModel = 'bolt' | 'sunLance' | 'moonCutter'
 
 export type WeaponDefinition = WeaponStats & { flight: FlightDefinition; projectileModel?: LauncherProjectileModel }
 

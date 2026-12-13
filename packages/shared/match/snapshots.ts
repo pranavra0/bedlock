@@ -33,7 +33,13 @@ function captureSnapshots(match: Match, detach: boolean) {
   const roster = operators(match)
   const fog = fieldFog(match)
   const hospital = hospitalState(match)
+  const events = match.status === 'live' && match.schedule?.runs.flatMap(run => {
+    const definition = match.rules.fieldEvents[run.event]
+    if (!run.site || !definition.announce || (run.phase !== 'warned' && run.phase !== 'running')) return []
+    return [{ name: definition.name, position: { ...run.site.position }, warning: run.phase === 'warned' }]
+  })
   const ffa: FfaState = {
+    ...(events && events.length && { events }),
     round: match.round, status: match.status,
     remaining: match.status === 'lobby' ? 0 : seconds(match.endAt - match.tick),
     ready: [...match.votes], ranking: ranking(match),

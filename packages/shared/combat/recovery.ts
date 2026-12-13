@@ -29,6 +29,9 @@ export interface MovementCommitment {
 }
 
 export interface DashControl {
+  airJumpSpent?: true
+  runningTicks?: number
+  supersonic?: true
   readyAt: number
   bufferedUntil?: number
   bufferedWish?: Vec3
