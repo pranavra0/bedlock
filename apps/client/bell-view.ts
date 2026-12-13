@@ -7,16 +7,27 @@ import type { Vec3 } from '../../packages/shared/movement/math'
 import { TICK } from '../../packages/shared/movement/tuning'
 import { celestialGong } from './bell-model'
 import { pressureWave } from './orbital-view'
+import { glyphBadgeCanvas } from './patch-badges'
+
+// Crown, flared body with a cutout highlight, rim and clapper.
+const bellGlyph = `
+  M205 81a51 51 0 1 1 102 0q-51-16-102 0Z
+  M86 327C146 268 88 103 256 103S366 268 426 327Z
+  M156 289L199 280Q191 194 237 139Q164 155 156 289Z
+  M74 354H438L468 406H44Z
+  M201 431H311A55 55 0 0 1 201 431Z
+`
 
 function bellMarker() {
   const marker = document.createElement('div')
-  marker.style.cssText = 'position:fixed;width:34px;height:34px;pointer-events:none;transform:translate(-50%,-50%);filter:drop-shadow(0 2px 2px #25173888)'
-  marker.innerHTML = `<svg viewBox="0 0 40 40" fill="#ffcf40" stroke="#432038" stroke-width="3" stroke-linejoin="round">
-    <circle cx="20" cy="20" r="17" fill="#281936" opacity=".8"/>
-    <circle cx="20" cy="20" r="17" fill="none" stroke="#fff3a3" pathLength="1" transform="rotate(-90 20 20)"/>
-    <path d="M17 11q3-7 6 0c8 3 3 10 8 14H9c5-4 0-11 8-14Z M17 27a3 3 0 0 0 6 0" stroke-width="1.5"/>
-    <path d="M16 19q0-4 3-5" stroke="white" stroke-width="2" fill="none"/>
+  marker.style.cssText = 'position:fixed;width:44px;height:44px;pointer-events:none;transform:translate(-50%,-50%);filter:drop-shadow(0 2px 2px #25173888)'
+  marker.innerHTML = `<svg viewBox="0 0 44 44" fill="none">
+    <circle cx="22" cy="22" r="20" stroke="#594816" stroke-width="4"/>
+    <circle cx="22" cy="22" r="20" stroke="#fff3a3" stroke-width="2" pathLength="1" transform="rotate(-90 22 22)"/>
   </svg>`
+  const badge = glyphBadgeCanvas(bellGlyph, 0xffcf40)
+  badge.style.cssText = 'position:absolute;inset:5px;width:34px;height:34px;transform:rotate(15deg)'
+  marker.append(badge)
   document.body.append(marker)
   return { marker, timer: marker.querySelectorAll('circle')[1] }
 }

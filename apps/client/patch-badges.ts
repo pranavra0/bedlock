@@ -54,21 +54,26 @@ export function abilityBadgeTexture(ability: Ability) {
   return texture
 }
 
-/** An oversized, color-filled glyph with a darker outline. Down-patches add a red minus marker. */
-function draw(patch: Patch, down: boolean) {
+export function glyphBadgeCanvas(path: string, color: number, fill = hex(color)) {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = size
   const g = canvas.getContext('2d')!
   const middle = size / 2
-  const glyph = new Path2D(patchGlyphs[patch])
+  const glyph = new Path2D(path)
   const box = size - 28
   g.save()
   g.translate(middle - box / 2, middle - box / 2)
   g.scale(box / 512, box / 512)
-  const { color } = pilotPatches[patch]
-  drawGlyph(g, glyph, color, down ? '#8d8796' : hex(color))
+  drawGlyph(g, glyph, color, fill)
   g.restore()
+  return canvas
+}
+
+/** An oversized, color-filled glyph with a darker outline. Down-patches add a red minus marker. */
+function draw(patch: Patch, down: boolean) {
+  const canvas = glyphBadgeCanvas(patchGlyphs[patch], pilotPatches[patch].color, down ? '#8d8796' : undefined)
   if (down) {
+    const g = canvas.getContext('2d')!
     const x = size - 58, y = size - 58
     g.beginPath()
     g.arc(x, y, 46, 0, Math.PI * 2)
