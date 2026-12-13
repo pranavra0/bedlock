@@ -131,7 +131,17 @@ function waterBed(document: WorldDocument) {
 /** Structural steel and oxide keep their own finishes; everything else takes its region's colors. */
 function paint(solid: StageSolid, region: RegionId | undefined): Finish | undefined {
   if (!region || !regions.some(r => r.id === region) || solid.tone === 'steel' || solid.tone === 'oxide') return undefined
-  if (region === 'underground') return solid.tone === 'floor' || solid.tone === 'deck' || solid.tone === 'ramp' ? 'caveFloor' : 'caveStone'
+  if (region === 'underground') {
+    switch (solid.tone) {
+      case 'floor':
+      case 'deck':
+      case 'ramp': return 'caveFloor'
+      case 'wall':
+      case 'facade': return 'caveWall'
+      case 'ledge': return 'caveLedge'
+      default: return 'caveStone'
+    }
+  }
   if (region === 'sunburst' && (solid.tone === 'deck' || solid.tone === 'floor')) return 'townDeck'
   if (region === 'sunburst' && solid.tone === 'ramp') return 'townRamp'
   if (region === 'ruins' && 'vertices' in solid) {

@@ -1,4 +1,4 @@
-import { AdditiveBlending, BoxGeometry, CylinderGeometry, DoubleSide, Group, Mesh, Quaternion, ShaderMaterial, Vector3 } from 'three'
+import { AdditiveBlending, BoxGeometry, CylinderGeometry, DoubleSide, Group, Mesh, PlaneGeometry, Quaternion, ShaderMaterial, Vector3 } from 'three'
 import { cannonVelocity, type Gadget, type RailKind, type RailLine, type TraversalNetwork } from '../../../packages/content/traversal/network'
 import type { Vec3 } from '../../../packages/shared/movement/math'
 import { pilotMovement } from '../../../packages/shared/movement/pilot'
@@ -8,10 +8,9 @@ import type { EnvironmentMaterials, Finish } from './materials'
 
 /**
  * Draws a map's traversal network: round rails on sleepers
- * (express red, urban and subway steel, sky white with gold, stunt yellow), chevron boost plates, launch plates with
- * a ring tilted along the throw, turbines (boost rings with a nacelle and a spinning fan), a cannon barrel with its arc
- * dotted across the sky, and updrafts as columns of rising streaks. Static parts go in the kit; streams and turbine
- * fans are animated meshes added after the bake.
+ * (express red, urban and subway steel, sky white with gold, stunt yellow), chevron boost plates, launch pads with
+ * glowing direction markers, turbines with spinning fans, and updrafts with rising streaks. Static parts go in the kit.
+ * Animated meshes are added after the bake.
  */
 const railLook: Record<RailKind, { tube: Finish; sleeper: Finish }> = {
   express: { tube: 'railRed', sleeper: 'railWhite' },
@@ -128,19 +127,25 @@ function addChevrons(kit: EnvironmentKit, position: Vec3, direction: Vec3, radiu
   }
 }
 
+type LaunchGadget = Extract<Gadget, { kind: 'launch' | 'cannon' }>
+
+function addLaunchBase(kit: EnvironmentKit, { position, radius }: LaunchGadget) {
+  disc(kit, 'steel', { ...position, y: position.y + 0.035 }, radius, 0.12, 32)
+  disc(kit, 'railRed', { ...position, y: position.y + 0.12 }, radius * 0.97, 0.085, 32)
+  disc(kit, 'railWhite', { ...position, y: position.y + 0.19 }, radius * 0.87, 0.07, 32)
+  disc(kit, 'railGold', { ...position, y: position.y + 0.22 }, radius * 0.72, 0.035, 32)
+}
+
 function addGadget(kit: EnvironmentKit, gadget: Gadget) {
   switch (gadget.kind) {
     case 'boost':
       disc(kit, 'railWhite', gadget.position, gadget.radius)
       addChevrons(kit, gadget.position, gadget.direction, gadget.radius)
       break
-    case 'launch': {
-      disc(kit, 'railWhite', gadget.position, gadget.radius)
-      disc(kit, 'railRed', { ...gadget.position, y: gadget.position.y + 0.03 }, gadget.radius * 0.55)
-      const throw_ = v3(gadget.velocity).normalize()
-      torus(kit, 'railGold', v3(gadget.position).addScaledVector(up, 1.1), throw_, gadget.radius * 0.8, 0.14)
+    case 'launch':
+    case 'cannon':
+      addLaunchBase(kit, gadget)
       break
-    }
     case 'ring': {
       // A turbine: a gold intake lip in front, a white cowl, and a red exhaust narrowing behind, so the way it throws
       // reads from any side. Its fan spins in `addTraversalStreams`.
@@ -153,21 +158,6 @@ function addGadget(kit: EnvironmentKit, gadget: Gadget) {
       // A pylon down from the cowl: turbines are mounted, never floated.
       const foot = center.clone().addScaledVector(up, -(r + 0.2))
       kit.frame(foot.x, foot.y - 0.9, foot.z).part('steel', [0, 0, 0], [0.5, 1.8, 0.9])
-      break
-    }
-    case 'cannon': {
-      disc(kit, 'railWhite', gadget.position, gadget.radius)
-      const velocity = cannonVelocity(gadget, pilotMovement.gravity)
-      const aim = v3(velocity).normalize()
-      const muzzle = v3(gadget.position).addScaledVector(up, 0.2)
-      tube(kit, 'railRed', [muzzle, muzzle.clone().addScaledVector(aim, 4.5)], gadget.radius * 0.75, false, 12)
-      torus(kit, 'railGold', muzzle.clone().addScaledVector(aim, 4.5), aim, gadget.radius * 0.8, 0.2)
-      // The flight, dotted across the sky every fifth of a second: bold near the barrel, fading toward the landing.
-      for (let t = 0.5; t < gadget.flight; t += 0.2) {
-        const point = v3(gadget.position).addScaledVector(v3(velocity), t).addScaledVector(up, -pilotMovement.gravity * t * t / 2)
-        const size = 0.7 - 0.5 * t / gadget.flight
-        kit.frame(point.x, point.y, point.z).part('railWhite', [0, 0, 0], [size, size, size])
-      }
       break
     }
     case 'stream':
@@ -214,6 +204,82 @@ const streamShader = {
     }`,
 }
 
+const launchGlow = /* glsl */ `
+  float y = vUv.y;
+  float lane = vUv.x * 16.0;
+  float phase = fract(y - uTime * 0.85 + hash(floor(lane)));
+  float stroke = 1.0 - smoothstep(0.025, 0.14, abs(fract(lane) - 0.5));
+  float streak = stroke * smoothstep(0.25, 0.48, phase) * (1.0 - smoothstep(0.52, 0.64, phase));
+  float lip = smoothstep(0.955, 0.983, y) * (1.0 - smoothstep(0.992, 1.0, y));
+  float glow = 0.23 * exp(-5.0 * y) + 0.56 * lip + 0.35 * streak * sin(y * 3.14159);
+  gl_FragColor = vec4(mix(vec3(1.0, 0.48, 0.06), vec3(1.0, 0.93, 0.53), lip), glow * visibility);
+`
+
+const launchChevron = /* glsl */ `
+  vec2 point = vUv - 0.5;
+  float edge = abs(point.y + 1.15 * abs(point.x) - 0.2);
+  float mark = (1.0 - smoothstep(0.061, 0.076, edge)) * (1.0 - smoothstep(0.345, 0.36, abs(point.x)));
+  float glow = exp(-20.0 * edge) * (1.0 - smoothstep(0.34, 0.5, abs(point.x)));
+  gl_FragColor = vec4(1.0, 0.88, 0.42, (0.87 * mark + 0.22 * glow) * visibility);
+`
+
+function addLaunchGlow(root: Group, materials: EnvironmentMaterials, gadget: LaunchGadget) {
+  const { radius } = gadget
+  const velocity = gadget.kind === 'cannon' ? cannonVelocity(gadget, pilotMovement.gravity) : gadget.velocity
+  const axis = v3(velocity).normalize()
+  const base = v3(gadget.position).addScaledVector(up, 0.24)
+  const height = radius * 0.94
+  const glow = new Mesh(new CylinderGeometry(radius * 0.79, radius * 0.58, height, 32, 1, true), new ShaderMaterial({
+    vertexShader: streamShader.vertexShader,
+    fragmentShader: launchFragment(launchGlow),
+    uniforms: { ...fieldFogUniforms, uTime: materials.atmosphere.uTime },
+    side: DoubleSide, transparent: true, depthWrite: false, blending: AdditiveBlending,
+  }))
+  glow.position.copy(base).addScaledVector(axis, height * 0.5)
+  glow.quaternion.setFromUnitVectors(up, axis)
+  glow.name = 'Launch glow ' + gadget.id
+  glow.renderOrder = 6
+  root.add(glow)
+
+  const mark = new Mesh(new PlaneGeometry(radius * 0.94, radius * 0.75), new ShaderMaterial({
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying float vDistance;
+      uniform vec3 uAxis;
+      void main() {
+        vUv = uv;
+        vec3 center = (modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        vec3 rise = normalize(mat3(viewMatrix) * uAxis);
+        vec3 across = cross(rise, -center);
+        if (dot(across, across) < 0.0001) across = cross(rise, vec3(1.0, 0.0, 0.0));
+        vec3 view = center + normalize(across) * position.x + rise * position.y;
+        vDistance = -view.z;
+        gl_Position = projectionMatrix * vec4(view, 1.0);
+      }`,
+    fragmentShader: launchFragment(launchChevron),
+    uniforms: { ...fieldFogUniforms, uAxis: { value: axis } },
+    side: DoubleSide, transparent: true, depthWrite: false, blending: AdditiveBlending,
+  }))
+  mark.position.copy(base).addScaledVector(axis, height * 0.57)
+  mark.name = 'Launch chevron ' + gadget.id
+  mark.renderOrder = 7
+  root.add(mark)
+}
+
+function launchFragment(shape: string) {
+  return /* glsl */ `
+    ${fieldFogGLSL}
+    varying vec2 vUv;
+    varying float vDistance;
+    uniform float uTime;
+    float hash(float n) { return fract(sin(n * 91.345) * 47453.21); }
+    void main() {
+      float visibility = 1.0 - fieldFogOpacity(vDistance);
+      ${shape}
+    }
+  `
+}
+
 /** A turbine's fan: blades round the rim, leaving the middle open, spinning faster for a faster throw. */
 function addFan(root: Group, materials: EnvironmentMaterials, gadget: Extract<Gadget, { kind: 'ring' }>) {
   const mount = new Group()
@@ -237,10 +303,11 @@ function addFan(root: Group, materials: EnvironmentMaterials, gadget: Extract<Ga
   root.add(mount)
 }
 
-/** Updrafts and wind tunnels: open cylinders of rising streaks, moving at the stream's speed. Turbine fans too. */
+/** Updrafts and wind tunnels: open cylinders of rising streaks, plus animated launch-pad glow and turbine fans. */
 export function addTraversalStreams(root: Group, materials: EnvironmentMaterials, network: TraversalNetwork) {
   for (const gadget of network.gadgets) {
     if (gadget.kind === 'ring') addFan(root, materials, gadget)
+    if (gadget.kind === 'launch' || gadget.kind === 'cannon') addLaunchGlow(root, materials, gadget)
     if (gadget.kind !== 'stream') continue
     const from = v3(gadget.from), to = v3(gadget.to)
     const span = from.distanceTo(to)

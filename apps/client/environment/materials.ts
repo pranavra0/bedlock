@@ -55,6 +55,8 @@ export const holeGLSL = /* glsl */ `
 /** One of a Paradiso region's broad plane colors from the world plan, in the plain painted finish. */
 const regionPlane = (id: RegionId, index: number) => ({ color: regions.find(region => region.id === id)!.palette.planes[index], kind: 11 })
 
+const interiorKind = 23
+
 const surfaces = {
   sunburst0: regionPlane('sunburst', 0), sunburst1: regionPlane('sunburst', 1), sunburst2: regionPlane('sunburst', 2),
   peak0: regionPlane('peak', 0), peak1: regionPlane('peak', 1), peak2: regionPlane('peak', 3),
@@ -65,7 +67,6 @@ const surfaces = {
   sandstoneBand: { color: 0xeaad77, kind: illustratedKind.sandstone },
   sandstoneDark: { color: 0xae6d4c, kind: illustratedKind.sandstone },
   cloudport0: regionPlane('cloudport', 0), cloudport1: regionPlane('cloudport', 1), cloudport2: regionPlane('cloudport', 2),
-  underground0: regionPlane('underground', 1), underground1: regionPlane('underground', 2), underground2: regionPlane('underground', 0),
   tunnelBlue: { color: 0x70b7de, kind: 15 },
   tunnelAmber: { color: 0xf2bb72, kind: 15 },
   garden0: regionPlane('garden', 0), garden1: regionPlane('garden', 1), garden2: regionPlane('garden', 2),
@@ -103,9 +104,11 @@ const surfaces = {
   towerLip: { color: 0xfa5850, kind: illustratedKind.enamel },
   towerLight: { color: 0xfff5c7, kind: 15 },
   townRamp: { color: 0x8e97aa, kind: 11 },
-  // The caverns: warm-lit floors and teal stone.
-  caveFloor: { color: 0xffd9a8, kind: 11 },
-  caveStone: { color: 0x5cc4bf, kind: illustratedKind.stone },
+  // Warm mineral floors, blue-green walls and deeper violet rock.
+  caveFloor: { color: 0xdcb88f, kind: interiorKind },
+  caveWall: { color: 0x507d91, kind: interiorKind },
+  caveStone: { color: 0x645984, kind: interiorKind },
+  caveLedge: { color: 0x8d819e, kind: interiorKind },
   toyGlow: { color: 0xffffff, kind: 15 },
   // Paradiso's ground: the color carries zone weights per vertex (desert, paving, cool rock), not a paint.
   islandGround: { color: 0xffffff, kind: 16 },
@@ -449,9 +452,11 @@ export const lightingGLSL = /* glsl */ `
 
   vec3 celWithDaylight(vec3 paint, vec3 normal, vec3 eye, float rimScale, float incidence, float lit) {
     vec3 fill = mix(uBounceFill, uSkyFill, smoothstep(-.9, .3, normal.y));
+    // Treat the sky and bounce swatches as a tint over neutral indirect light.
+    fill = mix(vec3(1.0), fill, .40);
     float wall = 1.0 - smoothstep(.35, .85, abs(normal.y));
     vec3 shadow = vibrance(vibrance(paint, .4) * fill, .6) * .55 + uShadowTint * .012;
-    shadow = mix(shadow, chroma(paint * fill, .55) * .55 + uShadowTint * .012, wall);
+    shadow = mix(shadow, chroma(paint * fill, .87) * .55 + uShadowTint * .012, wall);
     float core = smoothstep(uThreshold - .45, uThreshold - .05, incidence) * (1.0 - lit);
     shadow = mix(shadow, mix(vibrance(shadow, 1.2), chroma(shadow, .7), wall) * vec3(1.0, .9, 1.04), core * .5);
     // The soft review light keeps its flatter, tinted shadow.
@@ -943,6 +948,17 @@ const fragmentShader = /* glsl */ `
       gl_FragColor = vec4(aerial(paint, vWorld, -eye, distanceToEye), 1.0);
     #else
       vec3 lit;
+      if (kind == ${interiorKind}) {
+        // Upward planes catch warm ambient light, while soffits fall into a cool band.
+        float up = normal.y;
+        float top = crisp(up, .48);
+        float under = 1.0 - crisp(up, -.35);
+        vec3 bounce = paint * mix(vec3(.66, .69, .82), vec3(1.04, .93, .80), top);
+        bounce *= mix(vec3(1.0), vec3(.72, .66, .86), under);
+        float incidence = dot(normal, uSun);
+        float daylight = surfaceDaylight(vWorld, normal, incidence);
+        lit = mix(bounce, paint * vec3(1.05, 1.00, .93), daylight * .55);
+      } else
       #if LAYERED == 1
         if (kind == ${illustratedKind.concrete} || kind >= ${illustratedKind.enamel}) {
           lit = illustratedSolid(kind == ${illustratedKind.plaster} ? ${illustratedKind.concrete} : kind, paint, vWorld, normal, eye, height, rimScale, distanceToEye);
