@@ -30,6 +30,7 @@ export type FieldEffect =
   | { kind: 'ball' }
   | { kind: 'meteor' }
   | { kind: 'prism' }
+  | { kind: 'bell' }
   | { kind: 'fog'; density: number; fade: number }
 
 export interface FieldEventDefinition {
@@ -85,6 +86,10 @@ export const fieldEventCatalog = {
   supplyConvoy: entry({
     name: 'Supply Convoy', announce: true, lead: 5, window: [0.3, 0.75], weight: 0.8, duration: 0, sites: 'convoys',
     effects: [{ kind: 'drop', count: 3 }],
+  }),
+  heavensBell: entry({
+    name: "Heaven's Bell", announce: false, lead: 4, first: 85, weight: 'always', duration: 0,
+    effects: [{ kind: 'bell' }],
   }),
   fogBank: entry({
     name: 'Fog Bank', announce: true, lead: 5, window: [0.2, 0.78], weight: 1, duration: 15,

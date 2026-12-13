@@ -1,3 +1,5 @@
+import { spawnBell } from './bell'
+import { gravityShift } from '../combat/gravity'
 import { pilotAbilities } from '../../content/abilities/pilot'
 import { fieldEventIds, type FieldEffect, type FieldEventDefinition, type FieldEventId } from '../../content/match/events'
 import type { FieldEventSite } from '../../content/maps/arena'
@@ -92,6 +94,13 @@ const effects: { [K in FieldEffect['kind']]: EffectRunner<K> } = {
     available: match => match.map.supplies.length > 0,
     start(match, run, _effect, tick) { run.holding = spawnPrismAtSupply(match, tick) },
     holds: (match, run) => Boolean(run.holding && match.entities.get(run.holding, prize)),
+  },
+  bell: {
+    available: match => match.map.supplies.length > 0,
+    start(match) {
+      const sites = match.map.supplies
+      spawnBell(match, sites[Math.floor(match.schedule!.random() * sites.length)])
+    },
   },
   fog: {},
 }
@@ -212,6 +221,7 @@ export function advanceFieldEvents(match: Match, tick: number) {
 
 /** Ends every run: a final or a new round. The meteor shower and Prism clear with their own resets. */
 export function clearFieldEvents(match: Match) {
+  for (const [id] of match.entities.query(gravityShift)) match.entities.destroy(id)
   match.schedule = undefined
   clearMeteorEvent(match)
 }

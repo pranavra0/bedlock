@@ -282,7 +282,7 @@ function smashCrates(match: Match) {
   const { crates: small, bigCrate } = match.rules.fieldLoot
   for (const crate of crates(match)) {
     const { center } = crateShapes[crate.crate!]
-    const middle = plus(crate.ground, center)
+    const middle = plus(crate.position, center)
     const reach = center.y + 0.7
     for (const arena of pilots(match)) {
       const { position, velocity, height } = arena.movement
@@ -321,7 +321,7 @@ export function burstCrate(match: Match, crate: Supply, carry?: Vec3) {
   if (big && match.random() < rules.bigCrate.rigChance) contents.push({ kind: 'rig', rig: pick(match, rigIds) })
   if (match.random() < rules.crates.healChance && !match.map.loot?.healing) contents.push({ kind: 'health', amount: match.rules.supplyHeal })
   if (match.random() < rules.crates.armorChance) contents.push({ kind: 'armor', amount: match.rules.armor.pickup })
-  const from = plus(crate.ground, vec(0, crateShapes[crate.crate!].center.y))
+  const from = plus(crate.position, vec(0, crateShapes[crate.crate!].center.y))
   const push = carry ? scale(vec(carry.x, Math.max(0, carry.y), carry.z), rules.smashCarry) : vec()
   match.notices.push({ event: { type: 'supplyBreak', position: from } })
   for (const loot of contents) {

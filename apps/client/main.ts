@@ -1,3 +1,4 @@
+import { createBellView } from './bell-view'
 import { finals } from '../../packages/content/match/finals'
 import { FinalView } from './final-view'
 import { MeteorView } from './meteor-view'
@@ -122,6 +123,7 @@ async function start() {
   const { scene, renderer } = stage
   const benchmark = benchmarkBuild ? new BrowserBenchmark(renderer, scene, MatchConnection) : undefined
   if (!graybox) arenaScene.modules?.(scene)
+  const showBell = createBellView(scene)
   const wakes = new WakeView(scene, stage.tier)
   const salvage = map.salvage && new SalvageView(scene, stage.materials, graybox)
   let salvagePhase: 'lifting' | 'docked' | undefined
@@ -983,6 +985,7 @@ async function start() {
     restartSolo(match => { triggerFieldEvent(match, event) })
   }
   element<HTMLButtonElement>('practice-meteor').onclick = () => practiceEvent('meteorShower')
+  element<HTMLButtonElement>('practice-bell').onclick = () => practiceEvent('heavensBell')
   element<HTMLButtonElement>('practice-fog').onclick = () => practiceEvent('fogBank')
   element<HTMLButtonElement>('practice-meteor').hidden = !map.meteorSites?.length
   element('refill-practice-vitals').onclick = () => {
@@ -1352,6 +1355,20 @@ async function start() {
     const self = presented.find(actor => actor.id === arena.id)
     const charges = (held?.charges ?? self?.barrage) ?? 0
     const power = held?.power ?? self?.power
+    showBell(arena.world, camera.view, rendered, engaged, (point, fall) => {
+      audio.gong(camera.view.position, input.facing(), fall)
+      if (reducedMotion.matches) return
+      if (engaged && !review) {
+        anime.resonance(point, fall)
+        camera.shake(fall ? 0.85 : 1.45, fall ? 0.55 : 0.85)
+        camera.blast(fall ? 0.7 : 1)
+      }
+      explosions.flash(point, fall ? 0x8ffaff : 0xffde82, 20, 160)
+      sparkles.burst(point, { count: 520, radius: 4, speed: [22, 95], hue: 'rainbow',
+        size: [0.45, 1.6], life: [0.7, 2.2], gravity: 3, drag: 1.2 })
+      sparkles.burst(rendered, { count: 110, radius: 1.6, speed: [7, 30], hue: fall ? 0.52 : 0.12,
+        size: [0.16, 0.5], life: [0.3, 0.85], gravity: 0, drag: 1.8, shape: 'ring' })
+    })
     singularities.update(arena.world, elapsed, camera.view)
     const holders = [...(charges && alive ? [rendered] : []),
       ...remote.filter(actor => actor.barrage && actor.health > 0).map(actor => actor.position)]

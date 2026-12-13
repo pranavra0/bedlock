@@ -69,9 +69,10 @@ it('plans the same seeded scramble twice: every always-on event plus the drawn o
   })
   expect(plans[0]).toEqual(plans[1])
   const events = plans[0].map(run => run.event)
-  expect(events.slice(0, 2)).toEqual(['supplyDrop', 'prism'])
-  expect(new Set(events).size).toBe(4)
-  for (const run of plans[0].slice(2)) {
+  expect(events.slice(0, 3)).toEqual(['supplyDrop', 'prism', 'heavensBell'])
+  expect(new Set(events).size).toBe(5)
+  expect(plans[0][2].startAt).toBe(ticks(fieldEventCatalog.heavensBell.first!))
+  for (const run of plans[0].slice(3)) {
     const window = fieldEventCatalog[run.event].window!
     expect(run.startAt / ticks(ffaRules.duration)).toBeGreaterThanOrEqual(window[0] - 0.01)
     expect(run.startAt / ticks(ffaRules.duration)).toBeLessThanOrEqual(window[1] + 0.01)

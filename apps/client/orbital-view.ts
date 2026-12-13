@@ -786,6 +786,18 @@ const haloRingFragment = /* glsl */ `
   }
 `
 
+/** A pressure front and iridescent wake using the barrage's atmospheric shaders. */
+export function pressureWave() {
+  const alpha = { value: 0 }, time = { value: 0 }
+  const shell = new Mesh(new IcosahedronGeometry(1, 3), additive(pressureFragment, sphereVertex, { uAlpha: alpha }))
+  const rim = new Mesh(new RingGeometry(0.83, 1, 128),
+    additive(haloRingFragment, uvVertex, { uAlpha: alpha, uTime: time, uInner: { value: 0.83 } }))
+  rim.rotation.x = -Math.PI / 2
+  const group = new Group()
+  group.add(shell, rim)
+  return { group, alpha, time }
+}
+
 /** The burning disc under the halo: streaks of molten orange and gold sweeping round. */
 const discFragment = /* glsl */ `
   uniform float uAlpha, uTime, uInner;

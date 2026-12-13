@@ -1,3 +1,4 @@
+import { gravityShift } from './gravity'
 import { impactReward } from './impact-rewards'
 import type { Component, Entities, Entity } from '../ecs/world'
 import { body, contactSphere, lifetime, motion, motionController, ownership, sphere, transform } from './components'
@@ -9,7 +10,7 @@ import { placeable } from './placeables'
 import type { CombatWorld } from './world'
 
 const columns = {
-  transform, motion, lifetime, ownership, flight, sphere, trajectory, restitution, impactReward,
+  gravityShift, transform, motion, lifetime, ownership, flight, sphere, trajectory, restitution, impactReward,
   piercing, contactLaunch, explosion, flightContacts, radialForce, redirectSurface, contactSphere, effectSlot, swordResponse, placeable, slickSurface, chillWave,
 }
 
@@ -39,7 +40,7 @@ for (const key of Object.keys(columns) as (keyof Payload)[]) codec(key, columns[
 
 function replicatedEntities(world: CombatWorld) {
   return world.entities.query(transform).filter(([id]) =>
-    world.entities.get(id, flight) || world.entities.get(id, radialForce) || world.entities.get(id, redirectSurface) || world.entities.get(id, placeable)
+    world.entities.get(id, gravityShift) || world.entities.get(id, flight) || world.entities.get(id, radialForce) || world.entities.get(id, redirectSurface) || world.entities.get(id, placeable)
     || world.entities.get(id, slickSurface) || world.entities.get(id, chillWave)
     || world.entities.get(id, body) && !world.entities.get(id, motionController))
 }

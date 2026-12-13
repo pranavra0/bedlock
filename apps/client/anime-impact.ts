@@ -468,6 +468,11 @@ export class AnimeImpact {
     }
   }
 
+  resonance(point: Vec3, falling: boolean) {
+    this.screenMoment(point, { involved: true, reduced: false }, falling ? '#92eeff' : '#ffcf61')
+    this.ring(point, { size: 44, life: 0.75 }, falling ? 0x8ffaff : 0xffda63)
+  }
+
   private screenMoment(point: Vec3, context: ImpactContext, ink: string) {
     if (context.reduced || !context.involved) return
     this.screen.impact(ink)

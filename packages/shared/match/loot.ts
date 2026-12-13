@@ -1,3 +1,5 @@
+import { heavensBell as bell } from '../../content/match/bell'
+import { activeShift, gravityShift } from '../combat/gravity'
 import { getOperator, operators } from './world'
 import { createVitals, healVitals, isDead, type Damage, clamp, ticks, seconds } from '../combat/rules'
 import RAPIER from '@dimforge/rapier3d-compat'
@@ -171,6 +173,8 @@ function shedOverflow(match: Match, arena: Operator) {
  */
 export function flyLoot(match: Match) {
   const paths = new Map<number, { from: Vec3; to: Vec3; attractedBy?: { pilot: Operator; cue?: Ability } }>()
+  const sky = match.entities.query(gravityShift, transform).find(([, field]) =>
+    field.start !== undefined && match.tick < field.end!)
   const sources = match.entities.query(radialForce, transform, lifetime, ownership)
   const orbits = sources.filter(([, field, , life]) => field.orbit && life.until > match.tick)
   const fields = sources
@@ -180,6 +184,11 @@ export function flyLoot(match: Match) {
       return pilot && !isDead(pilot.vitals) ? [{ field, pose, pilot, pull: field.lootPull }] : []
     })
   for (const loot of pickups(match)) {
+    const floating = sky && (loot.kind === 'patch' || loot.kind === 'allPatch')
+    if (floating && !loot.velocity) {
+      loot.position = plus(loot.position, vec(0, patchSpill.bat.height))
+      loot.velocity = vec()
+    }
     let attractedBy: { pilot: Operator; cue?: Ability } | undefined
     if (fields.length) {
       const point = loot.velocity ? loot.position : plus(loot.position, vec(0, patchSpill.bat.height))
@@ -217,6 +226,11 @@ export function flyLoot(match: Match) {
     const from = loot.position
     const keep = Math.max(0, 1 - patchSpill.drag * TICK)
     const next = vec(velocity.x * keep, velocity.y * keep - patchSpill.gravity * TICK, velocity.z * keep)
+    if (floating && !attractedBy) {
+      const target = sky[2].position.y + bell.cloudHeight + bell.cloudDepth * Math.sin(loot.id)
+      const lift = Math.max(-bell.liftSpeed, Math.min(bell.liftSpeed, target - from.y))
+      next.y = velocity.y + (lift - velocity.y) * 3 * TICK
+    }
     let step = scale(next, TICK)
     if (!match.map.contains(plus(loot.position, step))) {
       next.x = next.z = 0
@@ -552,7 +566,16 @@ export function supplyStates(match: Match) {
 
 /** Capsules descend and land. */
 export function advanceSupplies(match: Match, tick: number) {
+  const floating = activeShift(match, tick)
   for (const supply of match.entities.values(supplyComponent)) {
+    if (floating) {
+      const height = supply.position.y - supply.ground.y
+      supply.dropHeight = height + Math.max(0, Math.min(bell.liftSpeed * TICK, bell.cloudHeight - height))
+      supply.position = plus(supply.ground, vec(0, supply.dropHeight))
+      supply.dropDuration = Math.max(1, ticks(supply.dropHeight / bell.descent))
+      supply.landAt = tick + supply.dropDuration
+      continue
+    }
     if (tick > supply.landAt) continue
     const height = (supply.dropHeight ?? match.rules.supplyHeight) * (supply.landAt - tick)
       / (supply.dropDuration ?? ticks(match.rules.supplyDescent))
@@ -653,7 +676,10 @@ export function breakSupply(match: Match, id: string, attacker: string) {
   if (!player) return
   const { ground, position } = supply
   match.notices.push({ event: { type: 'supplyBreak', position } })
-  for (const contents of supplyContents(match)) scatter(match, player, ground, contents, { reach: 2.6 })
+  for (const contents of supplyContents(match)) {
+    if (position.y > ground.y + 1) spawnPickup(match, position, contents, undefined, pop(match))
+    else scatter(match, player, ground, contents, { reach: 2.6 })
+  }
 }
 
 /** Rolls what a broken supply drop spills: patches always, the rest by chance. */

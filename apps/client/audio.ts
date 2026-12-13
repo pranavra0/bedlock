@@ -818,6 +818,13 @@ export class GameAudio {
   }
 
   /** The Prism entering the arena. */
+  gong(listener: Vec3, facing: Vec3, fall: boolean) {
+    const root = fall ? 73 : 110
+    const tones: Tone[] = [1, 1.014, 1.52, 2.37, 3.61, 5.87, 8.4].map((ratio, i) =>
+      [i === 0 ? 'triangle' : 'sine', root * ratio * 1.08, root * ratio, 4 / (1 + i * 0.45), 0, 0.012])
+    this.playTones(tones, listener, listener, facing, 0.42, 400, 0.008)
+  }
+
   prismArrival(point: Vec3, listener: Vec3, facing: Vec3) {
     this.play('prism-arrival', point, listener, facing, 0.36, 1, { range: 400, falloff: 0.02 })
   }

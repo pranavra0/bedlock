@@ -1,3 +1,4 @@
+import { advanceBell } from './bell'
 import type { PickupCue } from './ffa'
 import type { MeteorSequence } from './meteor-event'
 import type { FieldEventSchedule } from './field-events'
@@ -257,6 +258,7 @@ export function stepMatch(match: Match) {
   const catchStarts = match.status === 'live' ? lootCatchStarts(match) : undefined
   const holes = match.holes.length
   stepCombat(match, applyCommands(match, tick), active)
+  if (active) advanceBell(match)
   if (match.holes.length !== holes) dropIntoHoles(match)
   if (active) recordHistory(match)
   finishRoundTick(match, catchStarts)

@@ -1,3 +1,4 @@
+import { activeShift, heavyTrigger } from './gravity'
 import { fireRateScale, formedWeapon, impactScale, magazineSize, reachScale } from './patches'
 import { recoilThroughRig } from './rig'
 import { gunHit } from './gun-hits'
@@ -476,7 +477,7 @@ export function collectMelee(entity: Pilot, starts?: ReadonlyMap<string, Vec3>) 
     const response = entities.get(id, body)
     const flying = entities.get(id, flight)
     if (id === entity.id || swing.struck.includes(id) || (entities.get(id, lifetime)?.until ?? Infinity) <= tick
-      || response?.available?.(entity.id) === false || !response && !flying && !entities.get(id, bladeBat)) continue
+      || response?.available?.(entity.id) === false || !response && !flying && !entities.get(id, bladeBat) && !(swing.heavy && entities.get(id, heavyTrigger))) continue
     const radius = entities.get(id, contactSphere)?.radius ?? entities.get(id, sphere)?.radius ?? 0.3
     // A flight is caught anywhere along the step it is about to take, so fast bolts can't skip the blade.
     const velocity = flying ? entities.get(id, motion)?.velocity : undefined
@@ -541,10 +542,14 @@ export function resolveMelee({ entity, swing, origin, contacts, physical, direct
       : launches ? aimedLaunch(away, swing.launch ?? directionOf(entity.look.aim.yaw, entity.look.aim.pitch))
         : unit(plus(away, vec(0, 0.17)))
     const { impulseBonus } = swing.heavy ? swordMomentum.heavy : swordMomentum.light
+    // A simultaneous ringing strike cannot change the other contacts in this batch.
+    const shift = launches ? activeShift(entity.world) : undefined
+    const field = shift?.start === entity.world.tick ? undefined : shift
     const push = (spiking ? pilotSpike.push : launches ? swordTuning.heavyPush : swordTuning.lightPush)
       * (1 + (swing.momentum ?? 0) * impulseBonus) * impactScale(entity)
     if (!physical.has(target.id)) impulseBody(entity.world, target.id, {
-      vector: scale(launch, push),
+      vector: scale(launch, push * (field?.melee ?? 1)),
+      launchLimit: field?.limit,
       strong: launches, cause: { kind: 'actor', source: entity.id },
     })
     if (!damage || target.kind !== 'pilot') continue
@@ -564,6 +569,11 @@ export function resolveMelee({ entity, swing, origin, contacts, physical, direct
     if (!response) continue
     if (!swing.struck.includes(id)) swing.struck.push(id)
     if (response.lastHitAt === world.tick) continue
+    const trigger = world.entities.get(id, heavyTrigger)
+    if (trigger && swing.heavy) {
+      trigger()
+      continue
+    }
     const isFlight = Boolean(world.entities.get(id, flight))
     const bat = world.entities.get(id, bladeBat)
     const aimed = isFlight || bat && !swing.heavy ? batDirection(entity, point) : direction

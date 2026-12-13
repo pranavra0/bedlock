@@ -1,3 +1,4 @@
+import { activeShift, gravityShift } from './gravity'
 import { emitCombat, abilityCue } from './events'
 import { type MovementMotor, impulseMovement } from '../movement/motor'
 import { spendFuel, stepMovement, type MovementBurst, type MovementInput } from '../movement/locomotion'
@@ -78,6 +79,10 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   }
   const plungeFacing = m.rocket.plungeFacing ?? facing
   const before = m.position
+  // The return pulse happens before steering, including on a replay crossing the deadline.
+  if (!grounded) for (const shift of world.entities.values(gravityShift)) {
+    if (shift.end === world.tick) m.velocity.y = Math.min(-shift.returnSpeed, m.velocity.y)
+  }
   const impulse = takeForce(world, id, launchTuning.maximumImpulse)
   const policy = sword ? actionPolicy(entity) : undefined
   const chill = chillOf(world, id)
@@ -88,7 +93,9 @@ export function movePilot(entity: Pilot, input: ArenaInput & { active?: boolean 
   const downed = sword && knockedDown(entity)
   const step = downed ? { ...movement, wish: vec(), jump: false, jumpHeld: false, crouch: false, boost: false } : movement
   const chargeGravity = sword ? chargeMotion(entity, combat.melee) : 1
-  const gravityScale = sword ? Math.min(hangMotion(entity), chargeGravity) : 1
+  const field = activeShift(world)
+  const gravityScale = (sword ? Math.min(hangMotion(entity), chargeGravity) : 1) * (field?.scale ?? 1)
+  if (field) m.rocket.fuel = Math.min(m.tuning.rocket.capacity, m.rocket.fuel + field.fuel * TICK)
   const rig = rigTuning(entity)
   const canGrapple = input.active !== false && !wheel && !downed && !pilotingDrone(entity)
     && !combat.parryPressed && !m.mantle && m.rocket.plunge === 0 && m.rocket.recovery === 0
