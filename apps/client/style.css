@@ -219,6 +219,22 @@ kbd {
   text-align: center;
 }
 #combat-cues > div { padding: .15rem .1rem; color: var(--paper); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+#combat-cues #legendary-banner {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+  bottom: 18vh;
+  width: max-content;
+  max-width: 90vw;
+  text-align: center;
+  background: linear-gradient(110deg, #32194c, #161128 65%, #6a2359);
+  color: #ffe579;
+  border-block: 3px solid #ffbd35;
+  padding: .55rem 2rem;
+  font-weight: 900;
+  font-style: italic;
+  clip-path: polygon(1.5% 0, 100% 0, 98.5% 100%, 0 100%);
+}
 #pilot-warning { color: #b8eeff !important; }
 #pilot-warning:empty { display: none; }
 

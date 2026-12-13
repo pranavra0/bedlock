@@ -64,6 +64,8 @@ export function restorePilot(entity: Pilot, snapshot: ArenaState) {
   setPatchCounts(entity, patches)
   if (rig?.id) entity.rig.id = rig.id
   else delete entity.rig.id
+  if (rig?.relics) entity.rig.relics = [...rig.relics]
+  else delete entity.rig.relics
   entity.rig.burstAt = rig?.burstAt ?? 0
   entity.baseline.health = vitals.max
   Object.assign(entity.vitals, vitals)

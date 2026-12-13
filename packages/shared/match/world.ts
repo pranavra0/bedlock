@@ -18,7 +18,7 @@ import { type CombatWorld, createCombatWorld, spawnPilot, removePilot, disposeCo
 import { arenaMaps, type ArenaMap, type MapId } from '../../content/maps'
 import { seededRandom } from './random'
 import { beginRound, checkVotes, prepareRoundTick, canPlay, finishRoundTick, respawnSite } from './round'
-import { breakSupply, died, dropWeapon, knockPatches, lootCatchStarts, pullPatches, settleFieldLoot, spillOnHit, stealPatch, type SpillVerb } from './loot'
+import { releaseRelics, breakSupply, died, dropWeapon, knockPatches, lootCatchStarts, pullPatches, settleFieldLoot, spillOnHit, stealPatch, type SpillVerb } from './loot'
 import { armor, type Armor } from '../combat/armor'
 import { beginFinal, countFinalDamage, finalRespawn, finishFinal, markFinalHit, scoreFinalDeath } from './final'
 import { sumo } from '../../content/match/finals'
@@ -230,6 +230,8 @@ export function joinMatch(match: Match, id: string, assignedSeat?: number) {
 
 export function leaveMatch(match: Match, id: string) {
   match.votes.delete(id)
+  const pilot = getOperator(match, id)
+  if (pilot && match.status === 'live') releaseRelics(match, pilot)
   removePilot(match, id)
   if (match.status === 'countdown' && operators(match).length < 2) match.status = 'lobby'
   if (operators(match).length < 2) {

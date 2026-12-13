@@ -172,6 +172,7 @@ export const patchCaps: Record<Rig | 'standard', PatchCounts> = {
   anchor: { lift: 6, thrust: 4, turn: 7, edge: 7, weight: 6, stride: 3, drone: 8 },
   tether: { lift: 6, thrust: 6, turn: 5, edge: 6, weight: 8, stride: 4, drone: 5 },
   comet: { lift: 7, thrust: 8, turn: 4, edge: 5, weight: 7, stride: 4, drone: 4 },
+  seraph: { lift: 8, thrust: 8, turn: 8, edge: 8, weight: 8, stride: 8, drone: 8 },
   keel: { lift: 7, thrust: 7, turn: 6, edge: 6, weight: 6, stride: 8, drone: 6 },
 }
 
@@ -222,6 +223,7 @@ const handlingNotices = {
   anchor: { lift: 'Hold braking speed longer and dart for less fuel', thrust: 'Bank more braking speed and dart faster', turn: 'Turn tighter and ready the next dart sooner' },
   comet: { lift: 'Recharge the burst sooner', thrust: 'Hit a faster burst on the straight', turn: 'Hold a tighter arc at speed' },
   tether: { lift: 'Reach farther and stay on the line longer', thrust: 'Reel faster and slingshot harder', turn: 'Catch terrain from a wider approach' },
+  seraph: { lift: 'Extend flight', thrust: 'Dash faster', turn: 'Carve tighter turns' },
   keel: { lift: 'Keep more speed in slides and skates', thrust: 'Build a faster ground approach', turn: 'Keep the slide through tighter corners' },
 } satisfies Record<Rig | 'standard', Record<'lift' | 'thrust' | 'turn', string>>
 

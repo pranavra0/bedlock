@@ -33,6 +33,7 @@ export type LootContents =
     form?: number }
   /** An ability with the uses it has left. */
   | { kind: 'ability'; ability: Ability; charges: number }
+  | { kind: 'relic'; relic: import('../../content/rigs/pilot').Relic }
   | { kind: 'rig'; rig: Rig }
   /** A red `down` patch takes one away. */
   | { kind: 'patch'; patch: Patch; down?: true }
@@ -140,6 +141,7 @@ export interface PickupCue {
 }
 
 export type ProgressEvent =
+  | { type: 'legendary'; owner: string; position: Vec3 }
   | ({ type: 'pickup'; position: Vec3 } & LootContents)
   | { type: 'supplyArrival' | 'supplyBreak' | 'bounty'; position: Vec3 }
   /** The pilot lost a patch to a hit or a death. */

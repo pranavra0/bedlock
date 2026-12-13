@@ -2,7 +2,8 @@ import { atCap } from '../combat/cap-moments'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { abilityIds, type Ability } from '../../content/abilities/pilot'
 import { patchIds, type Patch } from '../../content/patches/pilot'
-import { rigIds, type Rig } from '../../content/rigs/pilot'
+import { seededRandom } from './random'
+import { legendaryHunt, relics, rigIds, type Rig } from '../../content/rigs/pilot'
 import { fieldWeapons, pilotWeapons } from '../../content/weapons/pilot'
 import { health, hurtbox, transform } from '../combat/components'
 import { impactScale } from '../combat/patches'
@@ -140,6 +141,24 @@ export function beginFieldLoot(match: Match, tick: number) {
   for (let index = 0; index < target(match, scatter); index++) spawnScatter(match, tick)
   field.crateAt = tick + ticks(crates.every)
   field.scatterAt = tick + ticks(scatter.every)
+  if (match.map.id === 'paradiso' && match.rules.startingRigs) placeRelics(match)
+}
+
+// A separate draw keeps the event and supply schedules independent of the hunt.
+function placeRelics(match: Match) {
+  const random = seededRandom(match.seed ^ Math.imul(match.round, 0x351ad693) ^ 0x2a67)
+  if (random() >= legendaryHunt.chance) return
+  const sites = match.map.loot!.rigStands.flatMap(({ position }, i) => {
+    const point = !match.field!.stands[i].used && ground(match, position)
+    return point ? [point] : []
+  })
+  const chosen: Vec3[] = []
+  while (chosen.length < relics.length) {
+    const free = sites.filter(site => chosen.every(at => distance(at, site) >= legendaryHunt.minimumSpacing))
+    if (!free.length) return
+    chosen.push(free[Math.floor(random() * free.length)])
+  }
+  relics.forEach((relic, i) => spawnPickup(match, chosen[i], { kind: 'relic', relic }))
 }
 
 const target = (match: Match, { base, perPilot }: { base: number; perPilot: number }) =>

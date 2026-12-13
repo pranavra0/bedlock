@@ -168,6 +168,7 @@ export class Hud {
 
   setArena(arena: Pilot, match: boolean) {
     this.arena = arena
+    element('legendary-banner').hidden = true
     this.noticeUntil = this.hitUntil = this.hurtUntil = this.hitTime = this.hitTotal = this.streak = 0
     this.hitAnimation?.cancel()
     element('range-score').hidden = match
@@ -274,6 +275,16 @@ export class Hud {
       pip.dataset.full = String(i < charges)
       return pip
     }))
+  }
+
+  announceLegendary(pilot: string, local: boolean) {
+    const banner = element('legendary-banner')
+    text(banner, '✦ ' + pilot + ' awakened Seraph ✦ ' + (local ? 'Dash to fire Sun Choir' : 'Dodge the golden volleys'))
+    banner.hidden = false
+    banner.getAnimations().forEach(animation => animation.cancel())
+    const intro = banner.animate([{ scale: '1.5', opacity: 0 }, { scale: '1', opacity: 1, offset: 0.08 },
+      { opacity: 1, offset: 0.87 }, { opacity: 0 }], { duration: 4200 })
+    intro.onfinish = () => { banner.hidden = true }
   }
 
   showNotice(value: string, now: number) {
@@ -383,10 +394,18 @@ export class Hud {
         : performing === 'goose' ? 'Detonate' : performing === 'wheel' ? 'Bail out' : performing === 'boombox' ? 'Blasting' : railgunState ?? 'Recall')
     const rig = a.rig.id && pilotRigs[a.rig.id]
     const rigCard = element('rig-card')
-    rigCard.hidden = !rig
+    const pieces = a.rig.relics
+    const hunt = pieces?.length
+    rigCard.hidden = !rig && !hunt
+    if (hunt && !rig) {
+      rigCard.style.setProperty('--ability-color', '#ffcb42')
+      text(element('rig-name'), '✦ Seraph ' + hunt + '/3')
+      element('rig-state').hidden = false
+      text(element('rig-state'), pieces.join(' + '))
+    }
     if (rig) {
       rigCard.style.setProperty('--ability-color', '#' + rig.color.toString(16).padStart(6, '0'))
-      text(element('rig-name'), rig.symbol + ' ' + rig.name)
+      text(element('rig-name'), rig.symbol + ' ' + rig.name + (hunt ? ' · ✦ ' + hunt + '/3' : ''))
       const charge = rig.burst ? burstCharge(a) : undefined
       const state = element('rig-state')
       state.hidden = charge === undefined && !rig.tether

@@ -9,7 +9,12 @@ import { pilotDash } from '../combat/pilot'
  * - `dash` overrides `pilotDash`.
  * - `glide`, `burst`, `tether`, `hoverHold` and `skate` switch on a rig mechanic.
  */
+export const relics = ['Crown', 'Heart', 'Wings'] as const
+export type Relic = typeof relics[number]
+export const legendaryHunt = { chance: 0.18, minimumSpacing: 55, rig: 'seraph' } as const
+
 export interface RigTuning {
+  dashVolley?: { model: import('../weapons/pilot').LauncherProjectileModel; offsets: number[]; flight: import('../weapons/projectiles').FlightDefinition }
   name: string
   symbol: string
   description: string
@@ -94,14 +99,26 @@ export interface TetherTuning {
 }
 
 export const rigIds = ['kite', 'anchor', 'tether', 'comet', 'keel'] as const
-export type Rig = typeof rigIds[number]
+export const allRigIds = [...rigIds, legendaryHunt.rig] as const
+export type Rig = typeof allRigIds[number]
 
 /** A practice rig stand installs its rig on a pilot this close to it. */
 export const rigStandRadius = 1.8
 
-export const isRig = (value: unknown): value is Rig => rigIds.includes(value as Rig)
+export const isRig = (value: unknown): value is Rig => allRigIds.includes(value as Rig)
 
 export const pilotRigs: Record<Rig, RigTuning> = {
+  seraph: {
+    name: 'Seraph', symbol: '✦', color: 0xffcb42,
+    description: 'Free hover. Dash to fire a piercing Sun Choir volley at your reticle.',
+    rocket: { hoverBias: 0, hoverDeadzone: 0.32, hoverDrag: 50, hoverFuel: 0, consumption: 12,
+      acceleration: 98, softSpeed: 48, maxSpeed: 80, fastTurnRate: 4.8, airTurnRate: 9 },
+    dash: { fuelFraction: 0.08, rearmTicks: 24 },
+    burst: { minimumSpeed: 33, maximumSpeed: 57, charge: 0.9 },
+    dashVolley: { model: 'sunLance', offsets: [-0.14, -0.07, 0, 0.07, 0.14],
+      flight: { speed: 120, range: 95, radius: 0.34, swordDeflectable: true,
+        pierce: { damage: 38, hits: 4, push: 8, pushLift: 0.35, terrainStress: 15, nearMargin: 0.4, delivery: 'ability' } } },
+  },
   kite: {
     name: 'Kite', symbol: '⟡', color: 0x7fe3c4,
     description: 'No hover. Glide off the jets: dives build speed and turns keep it.',
@@ -161,7 +178,7 @@ export function rigMovement(rig: Rig | undefined, base = pilotMovement): typeof 
   return profile
 }
 
-const dashes = Object.fromEntries(rigIds.map(rig => [rig, { ...pilotDash, ...pilotRigs[rig].dash }])) as Record<Rig, typeof pilotDash>
+const dashes = Object.fromEntries(allRigIds.map(rig => [rig, { ...pilotDash, ...pilotRigs[rig].dash }])) as Record<Rig, typeof pilotDash>
 
 export function rigDash(rig: Rig | undefined): typeof pilotDash {
   return rig ? dashes[rig] : pilotDash

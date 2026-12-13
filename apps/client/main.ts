@@ -32,7 +32,7 @@ import { Quaternion, Vector3 } from 'three'
 import { arenaMaps, defaultMapId, isMapId } from '../../packages/content/maps'
 import { fieldWeapons, isWeapon, pilotWeapons } from '../../packages/content/weapons/pilot'
 import { abilityIds, isAbility, pilotAbilities } from '../../packages/content/abilities/pilot'
-import { isRig, pilotRigs, rigIds } from '../../packages/content/rigs/pilot'
+import { isRig, pilotRigs, allRigIds } from '../../packages/content/rigs/pilot'
 import { directionOf, facingOf } from '../../packages/shared/combat/aim'
 import { droneOf } from '../../packages/shared/combat/drone'
 import { activeWeapon } from '../../packages/shared/combat/weapons'
@@ -293,7 +293,7 @@ async function start() {
   const practiceHealth = element<HTMLSelectElement>('practice-health')
   const practicePatch = element<HTMLSelectElement>('practice-patch')
   const practiceStacks = element<HTMLSelectElement>('practice-stacks')
-  practiceRig.replaceChildren(new Option('Standard', ''), ...rigIds.map(id => new Option(pilotRigs[id].name, id)))
+  practiceRig.replaceChildren(new Option('Standard', ''), ...allRigIds.map(id => new Option(pilotRigs[id].name, id)))
   practiceWeapon.replaceChildren(new Option('Pistol only', ''), ...fieldWeapons.map(id => new Option(pilotWeapons[id].name, id)))
   practiceAbility.replaceChildren(new Option('None', ''), ...abilityIds.map(id => new Option(pilotAbilities[id].name, id)))
   practiceHealth.replaceChildren(...[100, 160, range.baseline.health, 200].map(value => new Option(`${value} HP`, String(value))))
@@ -816,6 +816,7 @@ async function start() {
       case 'ammo': return 'Ammo collected'
       case 'weapon': return pilotWeapons[event.weapon].name + ' acquired'
       case 'ability': return pilotAbilities[event.ability].name + ' equipped'
+      case 'relic': return arena.rig.id === 'seraph' ? undefined : 'Seraph ' + event.relic + ' · ' + (arena.rig.relics?.length ?? 0) + '/3'
       case 'rig': return pilotRigs[event.rig].name + ' rig · ' + pilotRigs[event.rig].description
     }
   }
@@ -872,6 +873,11 @@ async function start() {
         const target = new Vector3()
         field.collectRig(event.rig, event.position, ownView.currentRig, () => ownView.rigMountPosition(target))
         ownView.prepareRigPickup(event.rig)
+      }
+      if (event.type === 'legendary') {
+        hud.announceLegendary(event.owner === arena.id ? 'You' : playerLabel(event.owner) ?? 'A pilot', event.owner === arena.id)
+        explosions.flash(event.position, 0xffcf48, 7, 32)
+        if (event.owner === arena.id) ownView.prepareRigPickup('seraph')
       }
       if (event.type === 'prismArrival') {
         orbital.arrive(event.position)

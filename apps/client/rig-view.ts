@@ -1,3 +1,4 @@
+import { animateSeraph, seraphModel } from './seraph'
 import {
   AdditiveBlending, Box3, BufferAttribute, CircleGeometry, Color, ConeGeometry, CylinderGeometry, DataTexture, DoubleSide, Group,
   MathUtils, Mesh, MeshBasicMaterial, RingGeometry, Vector3, type BufferGeometry, type Material, type Object3D,
@@ -28,7 +29,7 @@ const templates = new Map<Rig, Object3D>()
 function template(rig: Rig) {
   const existing = templates.get(rig)
   if (existing) return existing
-  const root = modelScene('rigs').getObjectByName(rig)!.clone(true)
+  const root = rig === 'seraph' ? seraphModel() : modelScene('rigs').getObjectByName(rig)!.clone(true)
   root.position.set(0, 0, 0)
   const groups = new Map<Object3D, Map<Material, BufferGeometry[]>>()
   const pieces: Mesh[] = []
@@ -507,6 +508,9 @@ export class RigView {
     const speed = Math.hypot(velocity.x, velocity.y, velocity.z)
     const flat = Math.hypot(velocity.x, velocity.z)
     switch (this.rig) {
+      case 'seraph':
+        animateSeraph(this.nodes, this.time, this.sinceDash, boosting)
+        break
       case 'kite': {
         const glide = pilotRigs.kite.glide!
         const gliding = !grounded && !boosting && flat >= glide.minimumSpeed

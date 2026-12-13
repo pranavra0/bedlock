@@ -5,6 +5,8 @@ import type { StageBox } from '../physics/stage'
 import type { ArenaInput } from './combat-input'
 import { restorePilot, snapshotPilot } from './combat-snapshot'
 import { health, motion } from './components'
+import { flight } from './flight-components'
+import { addPropHurtbox, sphereShape } from './hitboxes'
 import { addBody } from './spatial'
 import { equipRig, tetherAnchor } from './rig'
 import { createVitals } from './rules'
@@ -77,4 +79,29 @@ it('lets an Anchor hover in place without fuel while its tank stays a budget of 
   expect(pilot.movement.grounded).toBe(false)
   expect(Math.abs(pilot.movement.velocity.z)).toBeLessThan(0.5)
   expect(pilot.movement.rocket.fuel).toBeCloseTo(40)
+})
+
+it('restores hunt progress and fires one piercing volley on a successful Seraph dash', () => {
+  const world = createCombatWorld([floor], { authoritative: true })
+  worlds.push(world)
+  const pilot = spawnPilot(world, vec(0, 4, 0), { id: 'pilot' })
+  pilot.rig.relics = ['Heart']
+  const saved = snapshotPilot(pilot)
+  delete pilot.rig.relics
+  restorePilot(pilot, saved)
+  expect(pilot.rig.relics).toEqual(['Heart'])
+  delete pilot.rig.relics
+  const targets = [-12, -18].map(z => {
+    const id = 'bell' + z
+    world.entities.create(id)
+    addBody(world, id, { position: vec(0, 5, z) }, { velocity: vec() }, { mass: 2 })
+    const vitals = createVitals(150)
+    addPropHurtbox(world, id, [{ center: vec(), shape: sphereShape(0.4) }], vitals)
+    return vitals
+  })
+  equipRig(pilot, 'seraph')
+  for (let i = 0; i < 2; i++) stepCombat(world, [{ pilot, input: input(true) }], true, false)
+  expect(world.entities.values(flight)).toHaveLength(5)
+  for (let i = 0; i < 10; i++) stepCombat(world, [{ pilot, input: input() }], true, false)
+  for (const target of targets) expect(target.value).toBeLessThan(150)
 })

@@ -16,6 +16,7 @@ import { scale, unit, flat, length, plus, vec, type Vec3, minus, dot, reject } f
 import { cut, fallDeathOf } from '../physics/stage'
 import { launchSteering, recovering } from './reaction'
 import { launchTuning, pilotLaunch } from '../../content/combat/pilot'
+import { launchFlight } from './projectiles'
 import { dashSpeed, dashTuning, fireTether, releaseTether, rigTuning, tetherRope } from './rig'
 import { swordTuning } from '../../content/weapons/pilot'
 import { actionPolicy, heavyPhase } from './action-policy'
@@ -247,7 +248,13 @@ function prepareDash(entity: Pilot, dash: DashControl, movement: MovementInput, 
     sword.meleeAt = Math.max(sword.meleeAt, tick + ticks(swordTuning.feintLock))
     emitCombat(entity, { type: 'telegraph', from: chestPoint(m), source: entity.id, attack: 'feint' })
   }
-  emitCombat(entity, { type: 'dash', point: chestPoint(m), direction, actionId: sequence })
+  const volley = rigTuning(entity)?.dashVolley
+  if (volley) {
+    for (const offset of volley.offsets) {
+      launchFlight(entity, chestPoint(m), unit(plus(aim, scale(right, offset))), volley.flight, { kind: 'launcher', model: volley.model })
+    }
+  }
+  emitCombat(entity, { type: 'dash', ...(volley && { volley: true as const }), point: chestPoint(m), direction, actionId: sequence })
   const speed = dashSpeed(entity) + (m.grounded ? tuning.groundSpeed : 0)
   return { direction, speed, opposingRetention: tuning.opposingRetention, minimumSpeed: Math.max(chargeSpeed, spendStored(entity)) }
 }

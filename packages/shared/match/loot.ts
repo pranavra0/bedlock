@@ -16,7 +16,7 @@ import { fieldWeapons, pilotWeapons, weaponSlots } from '../../content/weapons/p
 import { abilityIds, type Ability } from '../../content/abilities/pilot'
 import { pickupCharges } from '../../content/maps/arena'
 import { equipAbility } from '../combat/abilities'
-import { rigIds } from '../../content/rigs/pilot'
+import { legendaryHunt, relics, rigIds } from '../../content/rigs/pilot'
 import { equipRig } from '../combat/rig'
 import { patchCap, patchIds, patchSpill, spillable, type Patch } from '../../content/patches/pilot'
 import { addPatches, magazineSize } from '../combat/patches'
@@ -269,7 +269,8 @@ function canAttractLoot(match: Match, pilot: Operator, loot: FieldLoot) {
     case 'armor': return pilot.armor.value < pilot.armor.max
     case 'ammo': return slots.some(slot => !unlimitedReserve(slot.weapon))
     case 'weapon': return slots.length < weaponSlots || slots.some(slot => slot.weapon === loot.weapon)
-    case 'rig': return pilot.rig.id !== loot.rig
+    case 'relic': return pilot.rig.id !== legendaryHunt.rig && !pilot.rig.relics?.includes(loot.relic)
+    case 'rig': return pilot.rig.id !== legendaryHunt.rig && pilot.rig.id !== loot.rig
     case 'ability': return pilot.abilities.equipped === loot.ability
       && pilot.abilities.charges < pickupCharges(match.map, loot.ability)
   }
@@ -306,7 +307,8 @@ export function died(match: Match, id: string, damage: Damage) {
   if (ability && victim.abilities.charges > 0) scatter(match, victim, at, { kind: 'ability', ability, charges: victim.abilities.charges })
   equipAbility(victim.abilities, undefined)
   const rig = victim.rig.id
-  if (rig) scatter(match, victim, at, { kind: 'rig', rig })
+  releaseRelics(match, victim)
+  if (rig && rig !== legendaryHunt.rig) scatter(match, victim, at, { kind: 'rig', rig })
   equipRig(victim, undefined)
   victim.armor.value = 0
   const state = victim.progress
@@ -327,6 +329,11 @@ export function died(match: Match, id: string, damage: Damage) {
   for (const patch of patchIds) if (victim.patches[patch] < 0) addPatches(victim, patch, -victim.patches[patch])
 }
 
+export function releaseRelics(match: Match, pilot: Operator) {
+  for (const relic of pilot.rig.relics ?? []) scatter(match, pilot, pilot.movement.position, { kind: 'relic', relic })
+  delete pilot.rig.relics
+}
+
 /** Loose loot lies around for `lootLifetime` (`rigLifetime` for a rig) unless `until` says otherwise. */
 export function spawnPickup(match: Match, position: Vec3, contents: LootContents, heldFrom?: string, velocity?: Vec3, until?: number) {
   const id = ++match.nextId
@@ -334,7 +341,8 @@ export function spawnPickup(match: Match, position: Vec3, contents: LootContents
   const pickup = match.entities.set(entity, pickupComponent, { id, position, ...contents,
     ...(heldFrom && { heldFrom, heldUntil: match.tick + ticks(match.rules.dropLockout) }), ...(velocity && { velocity }) })
   match.entities.set(entity, transform, pickup)
-  match.entities.set(entity, lifetime, { until: until ?? match.tick + ticks(contents.kind === 'rig' ? match.rules.rigLifetime : match.rules.lootLifetime) })
+  const seconds = contents.kind === 'rig' ? match.rules.rigLifetime : match.rules.lootLifetime
+  match.entities.set(entity, lifetime, { until: until ?? (contents.kind === 'relic' ? match.endAt : match.tick + ticks(seconds)) })
   if (contents.kind === 'patch') batPatch(match, entity, pickup)
   return id
 }
@@ -527,8 +535,21 @@ function grant(match: Match, arena: Operator, pickup: FieldLoot) {
       if (previous && left > 0) spawnPickup(match, pickup.position, { kind: 'ability', ability: previous, charges: left }, arena.id)
       return true
     }
+    case 'relic': {
+      const rig = arena.rig
+      if (rig.id === legendaryHunt.rig || rig.relics?.includes(pickup.relic)) return false
+      rig.relics = [...(rig.relics ?? []), pickup.relic]
+      if (rig.relics.length === relics.length) {
+        delete rig.relics
+        if (rig.id) spawnPickup(match, pickup.position, { kind: 'rig', rig: rig.id }, arena.id)
+        equipRig(arena, legendaryHunt.rig)
+        arena.armor.value = arena.armor.max
+        match.notices.push({ event: { type: 'legendary', owner: arena.id, position: pickup.position } })
+      }
+      return true
+    }
     case 'rig': {
-      if (arena.rig.id === pickup.rig) return false
+      if (arena.rig.id === legendaryHunt.rig || arena.rig.id === pickup.rig) return false
       const previous = arena.rig.id
       equipRig(arena, pickup.rig)
       if (previous) spawnPickup(match, pickup.position, { kind: 'rig', rig: previous }, arena.id)

@@ -18,6 +18,7 @@ import { clamp, ticks } from './rules'
  * Kite's glide and Anchor's hover are motor tuning (`rigMovement`); Comet's burst and Tether's line live here.
  */
 export interface RigState {
+  relics?: readonly import('../../content/rigs/pilot').Relic[]
   id?: Rig
   /** Tick of the last Comet burst; the next one charges from here. */
   burstAt: number

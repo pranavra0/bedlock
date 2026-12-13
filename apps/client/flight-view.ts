@@ -49,6 +49,8 @@ const rocketInk = new MeshBasicMaterial({ color: palette.rocketInk, side: BackSi
 const streakMaterial = new MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, depthWrite: false, toneMapped: false })
 const streakOffsets = [0, 2.1, 4.2].map(angle => new Vector3(Math.cos(angle) * 0.24, -1.15, Math.sin(angle) * 0.24))
 // Bolts are thin hot tracers stretched along their flight.
+const lanceShape = new OctahedronGeometry().scale(0.18, 1.45, 0.18)
+const lanceShell = new MeshBasicMaterial({ color: 0xffcf42, toneMapped: false })
 const boltShape = new CylinderGeometry(0.035, 0.035, 0.9, 5)
 const boltShell = new MeshBasicMaterial({ color: 0xbff4ff, toneMapped: false })
 /**
@@ -66,8 +68,14 @@ const patchShape = new OctahedronGeometry(0.24)
 const downShape = new ConeGeometry(0.24, 0.46, 4).rotateX(Math.PI)
 const downMaterial = new MeshBasicMaterial({ color: 0xe0383a })
 const cutoutPlane = new PlaneGeometry(1, 1)
+const relicShape = new OctahedronGeometry(0.36)
+const relicHalo = new RingGeometry(0.44, 0.49, 32)
+const relicLight = new MeshBasicMaterial({ color: 0xfff4ae })
+const relicBeam = new CylinderGeometry(0.025, 0.13, 10, 6)
+const relicBeacon = new MeshBasicMaterial({ color: 0xffcf42, transparent: true, opacity: 0.52, depthWrite: false })
 const supplyShape = new BoxGeometry(0.24, 0.24, 0.24)
 const colors: Record<Loot['kind'], MeshBasicMaterial> = {
+  relic: new MeshBasicMaterial({ color: 0xffcb42 }),
   patch: new MeshBasicMaterial({ color: 0x77cbe6 }),
   weapon: new MeshBasicMaterial({ color: 0xddaa7e }),
   ability: new MeshBasicMaterial({ color: 0xddaa7e }),
@@ -104,6 +112,7 @@ function lootCutout(pickup: Loot): { material: MeshBasicMaterial; width: number;
 
 /** Weapons and abilities carry a floating name tag; the rest read by color and shape. */
 function lootTag(pickup: Loot) {
+  if (pickup.kind === 'relic') return pickupTag('Seraph ' + pickup.relic, 0xffcb42, '✦')
   if (pickup.kind === 'weapon') return pickupTag(pilotWeapons[pickup.weapon].name, 0x231d3d, '')
   if (pickup.kind === 'ability') {
     const { name, color } = pilotAbilities[pickup.ability]
@@ -313,6 +322,15 @@ export class FlightView {
           flat?.material ?? (down ? downMaterial : material))
         if (flat) display.scale.set(flat.width, flat.height, 1)
         const pivot = new Group()
+        if (pickup.kind === 'relic') {
+          display.geometry = relicShape
+          display.scale.set(0.73, 1.28, 0.73)
+          const halo = new Mesh(relicHalo, relicLight)
+          const beam = new Mesh(relicBeam, relicBeacon)
+          beam.position.y = 5
+          pivot.add(halo)
+          root.add(beam)
+        }
         pivot.add(display)
         root.add(base, pivot)
         if (labelMaterial) {
@@ -421,16 +439,17 @@ export class FlightView {
         this.projectiles.push(item)
       }
       const { root, body, ink, exhaust, streaks } = item
-      const bolt = projectile.model === 'bolt'
-      body.geometry = bolt ? boltShape : rocketShape
-      body.material = bolt ? boltShell : rocketShell
+      const lance = projectile.model === 'sunLance'
+      const bolt = lance || projectile.model === 'bolt'
+      body.geometry = lance ? lanceShape : bolt ? boltShape : rocketShape
+      body.material = lance ? lanceShell : bolt ? boltShell : rocketShell
       exhaust.visible = ink.visible = !bolt
       for (const streak of streaks) streak.visible = !bolt
       root.visible = true
       this.seen.add(projectile.id)
       let launch = this.launches.get(projectile.id)
       if (!launch) {
-        const muzzle = muzzleOf?.(actor)
+        const muzzle = lance ? undefined : muzzleOf?.(actor)
         launch = { offset: new Vector3(), scale: muzzle?.scale ?? 1, from: projectile.distance }
         // A remote shot first seen far down its path has nothing left to merge.
         if (muzzle && projectile.distance < muzzleMerge) launch.offset.copy(muzzle.point).sub(projectile.position)

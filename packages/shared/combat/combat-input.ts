@@ -45,7 +45,7 @@ export type CombatEvent =
   | { type: 'parry'; point: Vec3; source: string; attacker: string; attackerRevision?: number; heavy: boolean; direction: Vec3 }
   | { type: 'lunge'; from: Vec3; direction: Vec3; source: string; target: string; travel: number }
   | { type: 'drone'; phase: 'deploy' | 'recall' | 'dock' | 'destroyed' | 'reboot'; source: string; point: Vec3; ability?: Ability }
-  | { type: 'dash'; point: Vec3; direction: Vec3; actionId: number }
+  | { type: 'dash'; volley?: true; point: Vec3; direction: Vec3; actionId: number }
   | { type: 'tether'; point: Vec3; to: Vec3; phase: 'hook' | 'release' | 'slingshot' }
   | { type: 'maneuver'; kind: 'slide' | 'wall-kick'; point: Vec3; normal: Vec3; direction: Vec3; speed: number }
   | { type: 'launch'; point: Vec3; target: string; direction: Vec3 }

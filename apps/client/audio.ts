@@ -376,7 +376,11 @@ export class GameAudio {
         this.contactSound('parry', owner, point, listener, facing)
         this.punch(point, listener, 0.2, 0.12)
         break
-      case 'dash': this.dash(point, listener, facing); break
+      case 'dash':
+        if (event.volley) this.playTones([['sawtooth', 330, 54, 0.32], ['sine', 1760, 440, 0.42, 0.04]],
+          point, listener, facing, 0.4, 110, 0.008, 2800)
+        this.dash(point, listener, facing)
+        break
       case 'tether':
         if (event.phase === 'hook') {
           this.play('lunge', point, listener, facing, 0.34, 1.35, { range: 55 })
@@ -844,11 +848,17 @@ export class GameAudio {
 
   progression(event: ProgressEvent, listener: Vec3, facing: Vec3) {
     switch (event.type) {
+      case 'legendary':
+        this.playTones([['triangle', 155, 55, 1.2], ['sine', 440, 440, 1], ['sine', 659, 659, 1, 0.14],
+          ['triangle', 880, 880, 1.1, 0.28], ['sine', 1318, 1320, 1.4, 0.42]], listener, listener, facing, 0.5, 500, 0.01)
+        break
       case 'fieldEvent': this.play('supply', event.position, listener, facing, event.warning ? 0.32 : 0.52, 0.85,
         { range: 500, falloff: 0.005 }); break
       case 'supplyArrival': this.play('supply', event.position, listener, facing, 0.42, 1, { range: 300, falloff: 0.02 }); break
       case 'pickup':
-        if (event.kind === 'rig') {
+        if (event.kind === 'relic') this.playTones([['sine', 880, 880, 0.5], ['sine', 1320, 1320, 0.7, 0.1]],
+          listener, listener, facing, 0.36, 90, 0.005)
+        else if (event.kind === 'rig') {
           this.playTones([['square', 190, 88, 0.105], ['triangle', 390, 980, 0.15, 0.035],
             ['sine', 760, 1240, 0.11, 0.105]], event.position, listener, facing, 0.48, 110, 0.006, 4800)
         } else this.pickup(event.kind === 'allPatch' ? 'patch' : event.kind, event.kind === 'patch' && event.down)

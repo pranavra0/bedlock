@@ -604,6 +604,7 @@ function lootValue(arena: Pilot, loot: Loot, { armor, fieldLoot }: BotSense) {
       return charges <= 1 ? botFieldLoot.refillAbility : 10
     }
     // Any rig beats none; a bot doesn't trade one it already flies.
+    case 'relic': return 110
     case 'rig': return arena.rig.id ? 0 : 48
     case 'patch': return !loot.down && arena.patches[loot.patch] < patchCap(arena.rig.id, loot.patch) ? 57 : 0
     case 'allPatch': return patchIds.some(patch => arena.patches[patch] < patchCap(arena.rig.id, patch)) ? 90 : 0

@@ -4,13 +4,15 @@ import { ffaRules, type FfaRules } from '../../content/match/ffa'
 import { tuneEvents } from '../../content/match/events'
 import { rigIds } from '../../content/rigs/pilot'
 import { equipAbility } from '../combat/abilities'
+import { environmentDamage } from '../combat/damage'
 import { commandDrone } from '../combat/drone'
 import { ticks } from '../combat/rules'
 import { resetMovement } from '../movement/motor'
 import { length, minus, plus, vec } from '../movement/math'
-import { spawnPickup, supplyStates } from './loot'
+import { collectLoot, spawnPickup, supplyStates } from './loot'
+import { matchSnapshots } from './snapshots'
 import { beginRound } from './round'
-import { createMatch, deliveries, disposeMatch, getOperator, joinMatch, pickup as pickupComponent, pickups, stepMatch, type Match } from './world'
+import { createMatch, deliveries, disposeMatch, getOperator, joinMatch, leaveMatch, pickup as pickupComponent, pickups, stepMatch, type Match } from './world'
 
 beforeAll(async () => { await RAPIER.init() })
 
@@ -149,4 +151,44 @@ it('bursts a crate a pilot flies through fast and sprays its loot on along the l
   const sprayed = match.entities.values(pickupComponent).filter(item => !before.has(item.id))
   expect(sprayed.length).toBeGreaterThanOrEqual(ffaRules.fieldLoot.crates.patches[0])
   expect(sprayed.reduce((sum, item) => sum + item.velocity!.x, 0)).toBeGreaterThan(0)
+})
+
+it('assembles one Seraph from three distant relics and announces the pilot to everyone', () => {
+  expect(pickups(paradisoRound()).some(item => item.kind === 'relic')).toBe(false)
+  const match = paradisoRound(1)
+  const pilot = getOperator(match, 'pilot-a')!
+  const pieces = pickups(match).filter(item => item.kind === 'relic')
+  expect(pieces.map(item => item.relic).sort()).toEqual(['Crown', 'Heart', 'Wings'])
+  for (const [i, piece] of pieces.entries()) {
+    for (const prior of pieces.slice(0, i)) expect(length(minus(prior.position, piece.position))).toBeGreaterThanOrEqual(55)
+    pilot.movement.position = piece.position
+    collectLoot(match)
+    if (i < 2) expect(pilot.rig.relics).toHaveLength(i + 1)
+  }
+  expect(pilot.rig.id).toBe('seraph')
+  expect(pilot.rig.relics).toBeUndefined()
+  const snapshots = matchSnapshots(match)
+  expect(snapshots.size).toBe(2)
+  for (const snapshot of snapshots.values()) {
+    expect(snapshot.progression.filter(event => event.type === 'legendary')).toEqual([
+      { type: 'legendary', owner: pilot.id, position: pieces[2].position },
+    ])
+  }
+  spawnPickup(match, pilot.movement.position, { kind: 'rig', rig: 'kite' })
+  collectLoot(match)
+  expect(pilot.rig.id).toBe('seraph')
+  environmentDamage(pilot, 'fall', 10000)
+  expect(pilot.rig.id).toBeUndefined()
+  expect(pickups(match).some(item => item.kind === 'relic' || item.kind === 'rig' && item.rig === 'seraph')).toBe(false)
+})
+
+it('returns a departing carrier’s relic to the scramble', () => {
+  const match = paradisoRound(1)
+  joinMatch(match, 'pilot-c')
+  const pilot = getOperator(match, 'pilot-a')!
+  pilot.movement.position = pickups(match).find(item => item.kind === 'relic')!.position
+  collectLoot(match)
+  expect(pilot.rig.relics).toHaveLength(1)
+  leaveMatch(match, pilot.id)
+  expect(pickups(match).filter(item => item.kind === 'relic')).toHaveLength(3)
 })
