@@ -2,6 +2,7 @@ import {
   Color, DoubleSide, LOD, Mesh, Object3D, SkinnedMesh, Vector2, Vector4, type BufferGeometry, type Material, type MeshToonMaterialParameters,
 } from 'three'
 import { CelMaterial } from '../../environment/materials'
+import { readQuality } from '../../environment/palette'
 import { outfitOutline, type CharacterFinish } from '../lighting'
 
 /** Cel material for a generated outfit piece. */
@@ -109,8 +110,12 @@ export class GarmentMaterial extends CelMaterial {
   }
 }
 
+// Low retains the pilot silhouette and hit feedback, skipping the second skinning pass per garment.
+const detailInk = typeof location === 'undefined' || readQuality(location.search) !== 'low'
+
 /** Adds the pilot's ink line to a generated mesh, skinned or rigid. `welded` is an attribute of smooth normals for the hull. */
 export function inked<T extends Mesh>(mesh: T, clip = false, cloth = clip, welded?: string) {
+  if (!detailInk) return mesh
   const fill = (mesh.material as CelMaterial).color
   const { material, range } = outfitOutline(fill, clip, cloth, welded)
   const outline = (mesh as unknown as SkinnedMesh).isSkinnedMesh

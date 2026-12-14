@@ -22,7 +22,7 @@ import type { ArenaInput } from './combat-input'
 import { setPracticeLoadout } from './practice'
 import { droneOf } from './drone'
 import { createVitals, isDead, ticks } from './rules'
-import { addPropHurtbox, sphereShape } from './hitboxes'
+import { addPropHurtbox, sphereShape, sweepTarget, traceShot } from './hitboxes'
 import { freshRecovery, dashState, healthImpulseMultiplier } from './recovery'
 import { applyDamage } from './damage'
 import { detonate } from './impacts'
@@ -56,6 +56,17 @@ function testBody(world: CombatWorld, id: string, position: Vec3, mass = 1) {
   addBody(world, id, { position }, { velocity: vec() }, { mass })
   return world.entities.get(id, motion)!
 }
+
+it('hits an offset spherical prop crossed between distant sweep endpoints', () => {
+  const world = arena()
+  const pilot = spawnPilot(world, vec(), { id: 'observer' })
+  testBody(world, 'orb', vec(3, 2, -12))
+  const orb = addPropHurtbox(world, 'orb', [{ center: vec(-3), shape: sphereShape(1) }], createVitals())
+  const start = vec(0, 2)
+  expect(sweepTarget(sphereShape(0.5), start, forward, orb, 24)).toBeCloseTo(10.5)
+  expect(traceShot(pilot, start, forward, 24, [orb]).target).toBe(orb)
+  expect(sweepTarget(sphereShape(0.5), start, forward, orb, 10)).toBeUndefined()
+})
 
 it.each([false, true])('uses one sword sample across prop and pilot contacts (heavy: %s)', heavy => {
   const world = arena()

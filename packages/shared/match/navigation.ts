@@ -66,12 +66,63 @@ export function holedRoutes(nodes: readonly NavigationNode[], holes: readonly Te
   return carved
 }
 
+// Route arrays are stable until topology changes, including when a shaft opens.
+const byX = new WeakMap<readonly NavigationNode[], number[]>()
+
+function nearestNodes(navigation: readonly NavigationNode[], position: Vec3, mode: 'anchors' | 'fallback') {
+  let order = byX.get(navigation)
+  if (!order) {
+    order = Array.from(navigation.keys()).filter(i => navigation[i].edges.length)
+    order.sort((a, b) => navigation[a].position.x - navigation[b].position.x)
+    byX.set(navigation, order)
+  }
+  let left = -1, right = order.length
+  while (right - left > 1) {
+    const mid = (left + right) >>> 1
+    if (navigation[order[mid]].position.x < position.x) left = mid
+    else right = mid
+  }
+
+  // The old fallback search started at node zero even when it had no edges.
+  const fallback = mode === 'fallback'
+  const count = fallback ? 1 : 12
+  const nearest = fallback ? [{ index: 0, cost: distance(navigation[0].position, position) }] : []
+  // Walk outwards. Both distance metrics are bounded below by the X gap.
+  while (left >= 0 || right < order.length) {
+    const lo = left >= 0 ? position.x - navigation[order[left]].position.x : Infinity
+    const hi = right < order.length ? navigation[order[right]].position.x - position.x : Infinity
+    const limit = nearest[count - 1]?.cost ?? Infinity
+    if (Math.min(lo, hi) > limit) break
+    const index = order[lo <= hi ? left-- : right++]
+    if (fallback && index === 0) continue
+    const point = navigation[index].position
+    const vertical = Math.abs(point.y - position.y) * 5
+    const dz = point.z - position.z
+    if (!fallback && vertical + Math.abs(dz) > limit) continue
+    const cost = fallback ? distance(point, position) : Math.hypot(point.x - position.x, 0, dz) + vertical
+    if (cost > limit) continue
+    // Equal costs must retain graph order, including ties at the cutoff.
+    let slot = nearest.length
+    while (slot) {
+      const prev = nearest[slot - 1]
+      if (prev.cost < cost || (prev.cost === cost && prev.index < index)) break
+      slot--
+    }
+    if (slot >= count) continue
+    nearest.splice(slot, 0, { index, cost })
+    if (nearest.length > count) nearest.pop()
+  }
+  return nearest
+}
+
 function anchors(arena: Pilot, position: Vec3, navigation: readonly NavigationNode[]) {
-  return navigation.map((node, index) => ({ index,
-    cost: length(flat(minus(node.position, position))) + Math.abs(node.position.y - position.y) * 5 }))
-    .filter(({ index }) => navigation[index].edges.length > 0)
-    .sort((a, b) => a.cost - b.cost).slice(0, 12)
-    .filter(({ index }) => clearWalk(arena, position, navigation[index].position)).slice(0, 3)
+  const nearest = nearestNodes(navigation, position, 'anchors')
+  const reachable = []
+  for (const anchor of nearest) {
+    if (clearWalk(arena, position, navigation[anchor.index].position)) reachable.push(anchor)
+    if (reachable.length === 3) break
+  }
+  return reachable
 }
 
 export function findRoute(arena: Pilot, from: Vec3, to: Vec3): RouteStep[] {
@@ -80,8 +131,7 @@ export function findRoute(arena: Pilot, from: Vec3, to: Vec3): RouteStep[] {
   if (!navigation.length) return []
   const sources = anchors(arena, from, navigation)
   const destinations = anchors(arena, to, navigation)
-  const closest = (point: Vec3) => navigation.reduce((best, node, i) =>
-    node.edges.length && distance(node.position, point) < distance(navigation[best].position, point) ? i : best, 0)
+  const closest = (point: Vec3) => nearestNodes(navigation, point, 'fallback')[0].index
   if (!sources.length) sources.push({ index: closest(from), cost: 0 })
   const precise = destinations.length > 0
   if (!precise) destinations.push({ index: closest(to), cost: 0 })

@@ -491,10 +491,14 @@ export function collectLoot(match: Match, starts?: ReturnType<typeof lootCatchSt
       }
     }
     if (pickup.looseUntil !== undefined && match.tick < pickup.looseUntil) continue
+    const path = flights?.get(pickup.id)
+    const radius = match.rules.pickupRadius
     for (let index = 0; index < players.length; index++) {
       const arena = players[(match.tick + index) % players.length]
+      // A swept pickup can cross a pilot even when the endpoints are far apart.
+      const foot = arena.movement.position
+      if (!path && (Math.abs(foot.x - pickup.position.x) > radius || Math.abs(foot.z - pickup.position.z) > radius)) continue
       if (isDead(arena.vitals) || lootLocked(match, arena, pickup)) continue
-      const path = flights?.get(pickup.id)
       // Loot in flight is caught around the chest.
       const at = pickup.velocity ? plus(arena.movement.position, vec(0, 0.85)) : arena.movement.position
       const near = distance(at, pickup.position) <= match.rules.pickupRadius

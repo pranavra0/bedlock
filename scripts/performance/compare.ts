@@ -21,7 +21,7 @@ const [beforePath = 'PERF_BASELINE.json', afterPath = 'PERF_BEST.json'] = proces
 const [before, after] = await Promise.all([beforePath, afterPath].map(async path =>
   JSON.parse(await readFile(path, 'utf8')) as Report))
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
-for (const field of ['viewport', 'quality', 'count', 'warmup', 'throttle', 'nominalReplayHz']) {
+for (const field of ['map', 'viewport', 'quality', 'count', 'warmup', 'throttle', 'nominalReplayHz']) {
   if (!same(before.configuration[field], after.configuration[field])) throw new Error('Different configuration for ' + field)
 }
 if (!same(before.device, after.device) || !same(before.hardware, after.hardware)) {

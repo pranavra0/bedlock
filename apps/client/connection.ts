@@ -321,7 +321,8 @@ export class MatchConnection {
       const local = snapshot.operators.find(operator => operator.id === this.id)
       if (!local) return
       window.clearTimeout(this.startupTimer)
-      const { spawn, yaw } = this.map.seats[local.seat]
+      const seat = this.map.seats[local.seat] ?? this.map.extraSeats?.[local.seat - this.map.seats.length]
+      const { spawn, yaw } = seat ?? { spawn: local.position, yaw: local.aim.yaw }
       this.arena = spawnPilot(createCombatWorld(this.map, { prediction: true, breakable: 'replicated',
       }), spawn, {
         id: this.id, spawnYaw: yaw, spawnPitch: SPAWN_PITCH,

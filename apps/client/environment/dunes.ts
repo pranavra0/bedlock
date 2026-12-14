@@ -20,7 +20,7 @@ export function dunesStage(dressed: boolean): StageBuild {
     const field = solids.find((solid): solid is StageHeightfield => 'heights' in solid)
     return (root, materials) => {
       materials.setCloudShade(cloudShade)
-      if (field) addMeadow(root, materials, field, solids, tier)
+      if (field) kit.updateMeadow = addMeadow(root, materials, field, solids, tier)
     }
   }
 }

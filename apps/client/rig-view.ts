@@ -183,6 +183,7 @@ export class RigPickupView {
   }
 
   collect(target: () => Vector3) {
+    this.display.visible = true
     this.motion = 'collect'
     this.motionAge = 0
     this.start.copy(this.root.position)

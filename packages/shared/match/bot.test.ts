@@ -1,4 +1,6 @@
 import { addWeapon, freshSlot } from '../combat/pilot'
+import { routeGraph, type NavigationNode } from '../../content/maps/navigation'
+import { findRoute } from './navigation'
 import { sluiceMap } from '../../content/maps/sluice'
 import { createStage, type StageBox } from '../physics/stage'
 import RAPIER from '@dimforge/rapier3d-compat'
@@ -10,12 +12,26 @@ import type { BotDifficulty } from './ffa'
 
 beforeAll(async () => { await RAPIER.init() })
 
-function testWorld(width = 150) {
+function testWorld(width = 150, routes: readonly NavigationNode[] = []) {
   const solids: StageBox[] = [{ center: vec(0, -0.5), size: vec(width, 1, 150), tone: 'floor' }]
-  const routes = [] as const
   return createCombatWorld({ ...sluiceMap, solids, createStage: () => createStage(solids),
     patrol: [vec(10, 0, 0)], routes: () => routes, contains: () => true })
 }
+
+it.each([0, 5])('breaks equal route costs in graph order from height %s', height => {
+  // The X search encounters the left node first. The right node wins the tie
+  // both on foot and when airborne with no walkable source anchor.
+  const { nodes, link } = routeGraph({ goal: vec(0, -3, 30), right: vec(1), left: vec(-1) })
+  link('right', 'goal')
+  link('left', 'goal')
+  const world = testWorld(150, nodes)
+  try {
+    const from = vec(0, height)
+    const pilot = spawnPilot(world, from, { id: 'route-bot', seed: 1 })
+    const route = findRoute(pilot, from, vec(0, 5, 30))
+    expect(route.map(step => step.position)).toEqual([nodes[1].position, nodes[0].position])
+  } finally { disposeCombatWorld(world) }
+})
 
 it.each<BotDifficulty>(['Easy', 'Normal', 'Hard'])('%s bots leave attack gaps even against a vulnerable opponent', difficulty => {
   const world = testWorld()

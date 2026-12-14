@@ -203,8 +203,7 @@ export function sweepHitboxes(shape: RAPIER.Shape, origin: Vec3, direction: Vec3
   const padding = shape instanceof RAPIER.Ball ? shape.radius + cut : undefined
   for (const hitbox of parts) {
     const center = plus(position, hitbox.center)
-    if (padding !== undefined && hitbox.shape instanceof RAPIER.Cuboid
-      && !overlapsBallSweep(origin, end, padding, center, hitbox.shape.halfExtents)) continue
+    if (padding !== undefined && !overlapsSweep(origin, end, padding, center, hitbox.shape)) continue
     const hit = shape.castShape(origin, upright, direction, hitbox.shape, center, upright, still, 0, distance, true)
     if (hit && hit.time_of_impact < (nearest?.time_of_impact ?? Infinity)) nearest = hit
   }
@@ -216,15 +215,18 @@ export function sweepHitboxes(shape: RAPIER.Shape, origin: Vec3, direction: Vec3
 export function ballOverlapPoint(shape: RAPIER.Ball, origin: Vec3, position: Vec3, parts: readonly Hitbox[]) {
   for (const part of parts) {
     const center = plus(position, part.center)
-    if (part.shape instanceof RAPIER.Cuboid
-      && !overlapsBallSweep(origin, origin, shape.radius, center, part.shape.halfExtents)) continue
+    if (!overlapsSweep(origin, origin, shape.radius + cut, center, part.shape)) continue
     const contact = shape.contactShape(origin, upright, part.shape, center, upright, 0)
     if (contact && contact.distance <= 0) return contact.point2
   }
   return undefined
 }
 
-function overlapsBallSweep(start: Vec3, end: Vec3, radius: number, center: Vec3, half: Vec3) {
+// Reject separated bounds before crossing into Rapier. Unknown shapes always get the exact test.
+function overlapsSweep(start: Vec3, end: Vec3, radius: number, center: Vec3, shape: RAPIER.Shape) {
+  if (shape instanceof RAPIER.Ball) radius += shape.radius
+  else if (!(shape instanceof RAPIER.Cuboid)) return true
+  const half = shape instanceof RAPIER.Cuboid ? shape.halfExtents : still
   return Math.min(start.x, end.x) <= center.x + half.x + radius && Math.max(start.x, end.x) >= center.x - half.x - radius
     && Math.min(start.y, end.y) <= center.y + half.y + radius && Math.max(start.y, end.y) >= center.y - half.y - radius
     && Math.min(start.z, end.z) <= center.z + half.z + radius && Math.max(start.z, end.z) >= center.z - half.z - radius
@@ -241,8 +243,11 @@ export function combatTargets(entity: Pilot) {
 function castHitboxes(ray: RAPIER.Ray, position: Vec3, parts: readonly Hitbox[], limit: number) {
   let distance = limit
   let headshot = false
+  const end = Number.isFinite(limit) ? ray.pointAt(limit) : undefined
   for (const part of parts) {
-    const impact = part.shape.castRay(ray, plus(position, part.center), upright, distance, true)
+    const center = plus(position, part.center)
+    if (end && !overlapsSweep(ray.origin, end, cut, center, part.shape)) continue
+    const impact = part.shape.castRay(ray, center, upright, distance, true)
     if (impact < 0 || impact >= distance) continue
     distance = impact
     headshot = Boolean(part.headshot)

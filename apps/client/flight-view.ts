@@ -217,7 +217,7 @@ export class FlightView {
   private readonly route = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0xe5c58b }))
   private lastRoutes?: readonly BotReport[]
 
-  constructor(private readonly scene: Scene, tier: Quality = 'high') {
+  constructor(private readonly scene: Scene, private readonly tier: Quality = 'high') {
     this.wake = new SmokeWake(scene, tier)
     scene.add(this.route)
     this.route.visible = false
@@ -347,11 +347,13 @@ export class FlightView {
       item.root.position.copy(pickup.position)
       item.root.position.y -= pickup.kind === 'rig' ? 0.02 : 0.088
       if (item.rig) {
-        item.rig.update(elapsed)
         const range = this.eye.distanceTo(item.root.position)
         const forward = this.direction.set(0, 0, -1).applyQuaternion(camera)
         const toward = this.toward.subVectors(item.root.position, this.eye)
         const directlyLooking = range < 90 && range > 0 && forward.dot(toward.normalize()) > 0.992
+        // The badge and landing ring remain readable beyond model range.
+        item.model.visible = this.tier !== 'low' || directlyLooking || range < (item.model.visible ? 36 : 32)
+        if (item.model.visible) item.rig.update(elapsed)
         item.rig.labelVisible(range <= 14 || directlyLooking)
       }
       if (item.badge) {

@@ -60,3 +60,12 @@ export const scenarios: Scenario[] = [
   { name: 'visibility', setup: base, frame: index => ({ ...wide(index), ...input(index) }) },
   { name: 'rematches', setup: battle, rematchEvery: 180, frame: index => input(index, { move: true, fire: true }) },
 ]
+
+export function islandScenarios(seats: readonly { spawn: typeof base.spawn }[]): Scenario[] {
+  const setup = { ...base, bots: seats.length - 1, spawn: seats[0].spawn }
+  return [
+    { name: 'island-battle', setup: { ...setup, seats: apron.map(p => vec(p.x, setup.spawn.y, p.z)) },
+      frame: index => input(index, { fire: true, cast: true, turn: true }) },
+    { name: 'island-overlook', setup, frame: index => ({ ...input(index), eye: vec(90, 85, 140 - index % 180 / 4), focus: vec(0, 10, 0) }) },
+  ]
+}

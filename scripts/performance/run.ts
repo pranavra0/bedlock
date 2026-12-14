@@ -13,16 +13,18 @@ import { staticAssets } from '../../apps/server/static-assets'
 import { chromium, type CDPSession, type Page } from 'playwright'
 import { build } from 'vite'
 import { browserLaunch } from '../browser-launch'
-import { scenarios } from './scenarios'
+import { arenaMaps } from '../../packages/content/maps'
+import { islandScenarios, scenarios } from './scenarios'
 import { BenchmarkRoom, capacity, downlinkJitter, FFA_ROOM, joinPeers, simulationWork, tickWork } from './server'
 import { distribution } from './statistics'
 
 const { values: flags } = parseArgs({ options: {
+  map: { type: 'string', default: 'paradiso' },
   out: { type: 'string', default: 'PERF_BEST.json' },
   trials: { type: 'string', default: '3' },
   frames: { type: 'string', default: '240' },
   warmup: { type: 'string', default: '90' },
-  quality: { type: 'string', default: 'medium' },
+  quality: { type: 'string', default: 'high' },
   width: { type: 'string', default: '960' },
   scenes: { type: 'string' },
   software: { type: 'boolean' },
@@ -40,7 +42,10 @@ const warmup = Number(flags.warmup)
 const width = Number(flags.width)
 const throttle = Number(flags.cpu)
 const viewport = { width, height: Math.round(width * 0.5625) }
-const selected = scenarios.filter(scene => !flags.scenes || flags.scenes.split(',').includes(scene.name))
+if (flags.map !== 'sluice' && flags.map !== 'paradiso') throw new Error('Unknown map.')
+const map = flags.map
+const suite = map === 'paradiso' ? islandScenarios(arenaMaps.paradiso.seats) : scenarios
+const selected = suite.filter(scene => !flags.scenes || flags.scenes.split(',').includes(scene.name))
 if (![trials, count, width, throttle].every(value => Number.isInteger(value) && value > 0)
   || !Number.isInteger(warmup) || warmup < 0 || !['low', 'medium', 'high'].includes(flags.quality!)) {
   throw new Error('Invalid trial count, frame count, warmup, width, throttle, or quality.')
@@ -125,8 +130,8 @@ async function open(capture: boolean) {
       }
     })
     const start = performance.now()
-    await page.goto(origin + '/?map=sluice&quality=' + flags.quality + (capture ? '&capture' : ''), { waitUntil: 'load' })
-    await page.waitForFunction(() => Boolean(window.bedlockBenchmark))
+    await page.goto(origin + '/?map=' + map + '&quality=' + flags.quality + (capture ? '&capture' : ''), { waitUntil: 'load' })
+    await page.waitForFunction(() => Boolean(window.bedlockBenchmark), undefined, { timeout: 120000 })
     const readyMs = performance.now() - start
     const navigation = await page.evaluate(() => {
       const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming
@@ -190,7 +195,7 @@ const results = {
   schema: 1, revision: shortRevision(), dirty: Boolean(execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim()),
   hardware: { cpu: cpus()[0].model, logicalCpus: cpus().length, ramBytes: totalmem(), platform: platform(),
     kernel: release(), browser: browser.version(), args: launch.args, headless: Boolean(flags.headless) },
-  configuration: { viewport, quality: flags.quality, trials, count, warmup, throttle, network: flags.network, nominalReplayHz: 60 },
+  configuration: { map, viewport, quality: flags.quality, trials, count, warmup, throttle, network: flags.network, nominalReplayHz: 60 },
   startup: [] as unknown[], scenarios: {} as Record<string, unknown[]>, variance: {} as Record<string, unknown>, network: [] as unknown[],
   serverCapacity: [] as unknown[], device: undefined as Reading['device'] | undefined,
 }
@@ -204,7 +209,7 @@ try {
       results.startup.push(startup)
       const reloadStart = performance.now()
       await page.reload()
-      await page.waitForFunction(() => Boolean(window.bedlockBenchmark))
+      await page.waitForFunction(() => Boolean(window.bedlockBenchmark), undefined, { timeout: 120000 })
       Object.assign(startup, { warmReloadReadyMs: performance.now() - reloadStart })
       for (const scene of selected) {
         if (flags['retained-heap'] && scene.rematchEvery) await replay(page, scene, false, scene.rematchEvery + 1)
@@ -271,10 +276,15 @@ try {
       cdp.on('Network.webSocketFrameSent', ({ response }) => {
         if (sampling) tx += Buffer.byteLength(response.payloadData, response.opcode === 2 ? 'base64' : 'utf8')
       })
+      await page.locator('#open-play').click()
       await page.locator('#join-match').click()
-      await page.waitForFunction(() => document.getElementById('room-code')?.textContent?.startsWith('Room '))
-      const code = (await page.locator('#room-code').innerText()).slice(5)
-      peers = await joinPeers(origin, code)
+      await page.waitForFunction(() => document.getElementById('network-population')?.textContent?.startsWith('1 / 8'))
+      await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }))
+      await page.locator('#invite-match').click()
+      const code = new URL(await page.locator('#invite-link').inputValue()).searchParams.get('ffa')
+      if (!code) throw new Error('Missing room invite.')
+      peers = await joinPeers(origin, code, map)
+      await page.waitForFunction(() => document.getElementById('network-population')?.textContent?.startsWith('8 / 8'))
       await page.locator('#round-ready').click()
       await page.locator('#play').click()
       await page.waitForFunction(() => document.pointerLockElement?.id === 'view')
@@ -309,7 +319,7 @@ try {
       restore()
     }
   }
-  results.serverCapacity = capacity(Math.max(240, count))
+  results.serverCapacity = capacity(Math.max(240, count), undefined, map)
   await save()
 } finally {
   await browser.close()

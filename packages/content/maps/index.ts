@@ -20,3 +20,9 @@ export const arenaMaps: Readonly<Record<MapId, ArenaMap>> = {
 
 /** The map players get unless they ask for another. */
 export const defaultMapId: MapId = 'paradiso'
+
+/** Preserve the original starts and respawn pool for standard rooms. */
+export function withCapacity(map: ArenaMap, count: number): ArenaMap {
+  if (!map.extraSeats || !Number.isInteger(count) || count <= map.seats.length) return map
+  return { ...map, seats: [...map.seats, ...map.extraSeats].slice(0, count), extraSeats: undefined }
+}

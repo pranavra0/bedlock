@@ -20,7 +20,7 @@ import type { FieldLootState } from './field-loot'
 import type { StructureTarget } from '../combat/hitboxes'
 import type { Vec3 } from '../movement/math'
 import { type CombatWorld, createCombatWorld, spawnPilot, removePilot, disposeCombatWorld, stepCombat } from '../combat/world'
-import { arenaMaps, type ArenaMap, type MapId } from '../../content/maps'
+import { arenaMaps, withCapacity, type ArenaMap, type MapId } from '../../content/maps'
 import { seededRandom } from './random'
 import { beginRound, checkVotes, prepareRoundTick, canPlay, finishRoundTick, respawnSite } from './round'
 import { releaseRelics, breakSupply, died, dropWeapon, knockPatches, lootCatchStarts, pullPatches, settleFieldLoot, spillOnHit, stealPatch, type SpillVerb } from './loot'
@@ -151,9 +151,10 @@ export function clearPickupsAndSupplies(match: Match) {
 }
 
 export function createMatch(rules: FfaRules = ffaRules, solo?: SoloOptions, round = 1,
-  seed = solo?.seed ?? Math.floor(Math.random() * 0x100000000), mapId: MapId = 'sluice',
+  seed = solo?.seed ?? Math.floor(Math.random() * 0x100000000), source: MapId | ArenaMap = 'sluice',
   onPatchSpill?: Match['onPatchSpill']): Match {
-  const map = arenaMaps[mapId]
+  const base = typeof source === 'string' ? arenaMaps[source] : source
+  const map = solo ? withCapacity(base, solo.bots + 1) : base
   const combat = createCombatWorld(map, {
     authoritative: true, breakable: 'owned',
     policy: {

@@ -3,10 +3,11 @@ import {
   Mesh, MeshBasicMaterial, Vector3, type Scene,
 } from 'three'
 import type { PilotViewState } from '../../packages/shared/combat/presentation'
+import { pilots } from './pilots'
 import type { Quality } from './environment/palette'
 
 const capacity = 24
-const maxPilots = 8
+const maxPilots = pilots.length
 const spacing = 1.05
 /** Ribbon half-width at the pilot, tapering to nothing at the tail. */
 const ribbonWidth = 0.2

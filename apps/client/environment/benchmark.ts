@@ -28,6 +28,7 @@ interface Frame {
 
 export class BrowserBenchmark {
   private active = false
+  private readonly batches = new Map<string, { calls: number; triangles: number }>()
   private frames: Frame[] = []
   private work = this.emptyWork()
   private gpu: number[] = []
@@ -44,6 +45,18 @@ export class BrowserBenchmark {
   constructor(private readonly renderer: WebGLRenderer, private readonly scene: Scene, connection: typeof MatchConnection) {
     const gl = this.gl = renderer.getContext() as WebGL2RenderingContext
     this.timer = gl.getExtension('EXT_disjoint_timer_query_webgl2')
+    const submit = renderer.renderBufferDirect.bind(renderer)
+    renderer.renderBufferDirect = (camera, scene, geometry, material, object, group) => {
+      const info = renderer.info.render
+      const { calls, triangles } = info
+      submit(camera, scene, geometry, material, object, group)
+      if (!this.active || this.frames.length) return
+      const key = object.name || object.parent?.name || material.name || material.type + '/' + geometry.type
+      let batch = this.batches.get(key)
+      if (!batch) this.batches.set(key, batch = { calls: 0, triangles: 0 })
+      batch.calls += info.calls - calls
+      batch.triangles += info.triangles - triangles
+    }
     const useProgram = gl.useProgram
     gl.useProgram = (program) => {
       if (this.active) this.shaderSwitches++
@@ -82,6 +95,7 @@ export class BrowserBenchmark {
   }
 
   start() {
+    this.batches.clear()
     this.active = true
     this.frames = []
     this.work = this.emptyWork()
@@ -110,6 +124,7 @@ export class BrowserBenchmark {
       },
       resources: {
         ...this.renderer.info.memory,
+        firstFrameBatches: Object.fromEntries(this.batches),
         programs: this.renderer.info.programs?.length ?? 0,
         ...estimateSceneMemory(this.scene),
         framebufferBytesEstimate: gl.drawingBufferWidth * gl.drawingBufferHeight * 8 * Math.max(1, gl.getParameter(gl.SAMPLES)),

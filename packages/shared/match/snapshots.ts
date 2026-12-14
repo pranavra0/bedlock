@@ -39,6 +39,7 @@ function captureSnapshots(match: Match, detach: boolean) {
     return [{ name: definition.name, position: { ...run.site.position }, warning: run.phase === 'warned' }]
   })
   const ffa: FfaState = {
+    ...(!match.solo && (match.status === 'lobby' || match.status === 'countdown' || match.status === 'finished') && { capacity: match.map.seats.length }),
     ...(events && events.length && { events }),
     round: match.round, status: match.status,
     remaining: match.status === 'lobby' ? 0 : seconds(match.endAt - match.tick),

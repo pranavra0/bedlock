@@ -25,6 +25,7 @@ import { meshShore, type WaterShape } from './water'
  */
 export function paradisoStage(dressed: boolean): StageBuild {
   return (kit, tier) => {
+    if (tier === 'low') kit.architectureCellSize = 48
     const document = paradisoDocument
     const moving = document.objects.flatMap(object => drawWorldObject(kit, object, document, dressed))
     const traversal = documentTraversal(document)
@@ -35,7 +36,7 @@ export function paradisoStage(dressed: boolean): StageBuild {
       addSceneryMotion(root, materials, moving)
       materials.setCloudShade(0.28)
       const bed = waterBed(document)
-      addMeadow(root, materials, decodeSolid(document.landscape.surface) as StageHeightfield,
+      kit.updateMeadow = addMeadow(root, materials, decodeSolid(document.landscape.surface) as StageHeightfield,
         [...documentSolids({ ...document,objects:document.objects.filter(o => !o.visual || !('solid' in o.visual) || o.visual.style !== 'cover') }).filter(s => !('heights' in s)),
           ...document.objects.flatMap(o => o.visual && 'solid' in o.visual && o.visual.style === 'standard' && 'path' in o.visual.solid ? [decodeSolid(o.visual.solid)] : [])], tier, (x, z, y, up) => {
           if (y < paradisoUnderside + 5 || bed(x, z, y) > .35) return false

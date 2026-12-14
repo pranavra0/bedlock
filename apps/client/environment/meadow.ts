@@ -312,6 +312,7 @@ export function addMeadow(root: Object3D, materials: EnvironmentMaterials, field
     }
   }
 
+  const patches: { mesh: Mesh; x: number; z: number }[] = []
   const blades = clumpGeometry()
   const material = new ShaderMaterial({
     toneMapped: false,
@@ -337,7 +338,8 @@ export function addMeadow(root: Object3D, materials: EnvironmentMaterials, field
     const [tx, tz] = key.split(',').map(Number)
     geometry.boundingSphere = new Sphere(new Vector3((tx + .5) * tile, list[1], (tz + .5) * tile), tile * .75 + 6)
     const clumps = new Mesh(geometry, material)
-    clumps.name = 'Dunes meadow'
+    clumps.name = 'Meadow'
+    patches.push({ mesh: clumps, x: (tx + .5) * tile, z: (tz + .5) * tile })
     root.add(clumps)
   }
   blades.dispose()
@@ -349,5 +351,15 @@ export function addMeadow(root: Object3D, materials: EnvironmentMaterials, field
     mesh.computeBoundingSphere()
     mesh.name = 'Dunes stones'
     root.add(mesh)
+  }
+
+  // The shader fades by horizontal distance. Skip whole tiles beyond that
+  // radius before the GPU has to transform any of their blades.
+  return (eye: Vector3) => {
+    for (const patch of patches) {
+      const dx = Math.max(0, Math.abs(eye.x - patch.x) - tile / 2)
+      const dz = Math.max(0, Math.abs(eye.z - patch.z) - tile / 2)
+      patch.mesh.visible = dx * dx + dz * dz <= reach * reach
+    }
   }
 }

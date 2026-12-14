@@ -152,8 +152,13 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
     bot.stalledAt = undefined
     bot.blockedGoals.clear()
   }
+  // Large matches spread initial route searches across the planning interval.
+  // Movement and combat inputs still run every tick.
+  if (!bot.plannedAt && rivals.length > botNavigation.staggerAbove) {
+    bot.plannedAt = tick + bot.seat % botNavigation.planTicks
+  }
   if (tick >= bot.plannedAt && !isDead(arena.vitals)) {
-    bot.plannedAt = tick + 9
+    bot.plannedAt = tick + botNavigation.planTicks
     planBot(bot, arena, tick, rivals, pickups, supplies, sense)
   }
   const node = bot.route[0]
@@ -486,7 +491,16 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
   for (const [id, contact] of bot.contacts) if (tick - contact.seen > 105) bot.contacts.delete(id)
   const score = (contact: Contact) => range(at, contact.point) + (contact.visible ? 0 : 22) + (contact.id === bot.target?.id ? -10 : 0)
     - (sense.stage ? preyValue(sense.stage, rivals.find(rival => rival.id === contact.id)) : 0)
-  bot.target = [...bot.contacts.values()].sort((a, b) => score(a) - score(b))[0]
+  let best: Contact | undefined
+  let bestScore = Infinity
+  for (const candidate of bot.contacts.values()) {
+    const value = score(candidate)
+    if (value < bestScore) {
+      best = candidate
+      bestScore = value
+    }
+  }
+  bot.target = best
   bot.aimError = (bot.random() * 2 - 1) * bot.skill.error
   bot.pitchError = (bot.random() * 2 - 1) * bot.skill.error * 0.75
   const contact = bot.target
@@ -511,13 +525,16 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
       intent: retreat ? 'Disengage' : 'Pursue', id: contact.id })
   }
   for (const loot of pickups) {
-    const dist = range(at, loot.position)
     const equipment = sense.fieldLoot && (loot.kind === 'ability' || loot.kind === 'health' || loot.kind === 'weapon')
-    if (dist > (equipment ? botFieldLoot.equipmentSight : 27) || sense.fieldLoot && loot.heldFrom === arena.id
-      || !hasClearPath(arena.world.terrain, from, loot.position)) continue
+    const sight = equipment ? botFieldLoot.equipmentSight : 27
+    if (Math.abs(at.x - loot.position.x) > sight || Math.abs(at.z - loot.position.z) > sight
+      || sense.fieldLoot && loot.heldFrom === arena.id) continue
+    const dist = range(at, loot.position)
+    if (dist > sight) continue
     const value = lootValue(arena, loot, sense)
+    if (!value || !hasClearPath(arena.world.terrain, from, loot.position)) continue
     const spill = sense.fieldLoot && loot.kind === 'patch' && loot.heldFrom ? botFieldLoot.spillBonus : 0
-    if (value) goals.push({ point: loot.position, score: value + spill - dist * 1.1, intent: 'Collect ' + loot.kind, id: loot.id })
+    goals.push({ point: loot.position, score: value + spill - dist * 1.1, intent: 'Collect ' + loot.kind, id: loot.id })
   }
   for (const supply of supplies) {
     const point = minus(supply.position, vec(0, supply.height))

@@ -2,7 +2,7 @@ import { colosseum } from './colosseum'
 import type { CourseArena, FinalVenues } from '../../match/finals'
 import type { Vec3 } from '../../../shared/movement/math'
 import { addStageCollider } from '../../../shared/physics/stage'
-import type { ArenaMap } from '../arena'
+import type { ArenaMap, Seat } from '../arena'
 import { dropper } from './dropper'
 import { ringCourse } from './ring-course'
 import { lastStandStage } from './last-stand'
@@ -51,3 +51,12 @@ export function withCourses(map: ArenaMap): ArenaMap {
 }
 
 export { dropper, ringCourse, sumoStage }
+
+// Each course has space for another row 1.25 units ahead of and behind its original starts.
+export function courseSeat(seats: readonly Seat[], index: number): Seat {
+  const seat = seats[index % seats.length]
+  if (index < seats.length) return seat
+  const { spawn, yaw } = seat
+  const offset = index < 2 * seats.length ? 1.25 : -1.25
+  return { yaw, spawn: { x: spawn.x + Math.sin(yaw) * offset, y: spawn.y, z: spawn.z + Math.cos(yaw) * offset } }
+}

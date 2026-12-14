@@ -3,7 +3,7 @@ import { withMatchSnapshotViews } from '../../packages/shared/match/snapshots'
 import { queueInput } from '../../packages/shared/match/commands'
 import { setReady } from '../../packages/shared/match/round'
 import { Room, type Client } from '@colyseus/core'
-import { defaultMapId, isMapId, type MapId } from '../../packages/content/maps'
+import { arenaMaps, withCapacity, defaultMapId, isMapId, type MapId } from '../../packages/content/maps'
 import { SNAPSHOT_INTERVAL } from '../../packages/shared/match/protocol'
 import { relayEmote, type EmoteSession } from '../../packages/shared/match/emote'
 import { ProfileTable } from '../../packages/shared/match/profiles'
@@ -13,7 +13,10 @@ export interface RoomOptions { map?: unknown }
 export class PilotRoom extends Room<{ metadata: { map: MapId } }> {
   override maxMessagesPerSecond = 150
   protected session!: Match
-  protected createMatch(map: MapId) { return createMatch(undefined, undefined, 1, undefined, map) }
+  protected createMatch(map: MapId) {
+    const arena = withCapacity(arenaMaps[map], Number(process.env.BEDLOCK_MAX_PLAYERS))
+    return createMatch(undefined, undefined, 1, undefined, arena)
+  }
   private readonly subscribed = new Set<string>()
   /** Appearances, sent beside the match and never inside its snapshots. */
   protected readonly profiles = new ProfileTable()

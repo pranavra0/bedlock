@@ -201,6 +201,8 @@ export function beginRound(match: Match, tick = match.tick) {
   placeServices(match)
   spawnObjectives(match)
   scheduleFieldEvents(match, tick)
+  // Build lazy route graphs during setup, before the first live bot command.
+  if (operators(match).some(player => player.brain)) match.map.routes(match)
 }
 
 /** The scramble seat farthest from danger, or the pilot’s assigned final seat. */

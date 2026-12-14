@@ -1589,6 +1589,10 @@ function build(): ParadisoBuild {
     id: 'paradiso', name: 'Paradiso',
     createStage, solids, bounds: paradisoBounds, contains,
     seats,
+    extraSeats: [
+      seat(1, 26), seat(-94, 84), seat(25, 133), seat(151, -4), seat(-95, -84), seat(46, -43), seat(-55, 8), seat(86, 40),
+      seat(1, 32), seat(-106, 84), seat(15, 123), seat(150, 4), seat(-110, -86), seat(41, -57), seat(-70, 14), seat(72, 44),
+    ],
     rumble: { center: vec(colosseum.x, colosseum.floor, colosseum.z), radius: colosseum.rimOuter,
       bottom: colosseum.floor - 5, top: colosseum.rim + 32, seats: rumbleSeats },
     supplies: [

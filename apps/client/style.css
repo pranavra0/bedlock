@@ -393,6 +393,8 @@ kbd {
 #match-score { width: 100%; border-collapse: collapse; text-align: right; font: 600 .8125rem var(--ui); }
 #match-score th, #match-score td { padding: .4rem .25rem; border-bottom: 1px solid var(--line); }
 #match-score th:first-child, #match-score td:first-child { text-align: left; }
+.scoreboard:has(#match-score tbody tr:nth-child(9)) { top: 50%; max-height: 90%; overflow: auto; }
+#match-score:has(tbody tr:nth-child(9)) :is(th, td) { padding-block: min(.2rem, .3vh); }
 #match-score thead { color: var(--muted); }
 #match-score tbody th { color: var(--paper); font-weight: 700; border-left: 6px solid var(--operator); }
 
@@ -488,6 +490,7 @@ kbd {
   background: #111c;
   text-align: left;
 }
+#final-intro ol:has(li:nth-child(9)) li { padding-block: .3vh; margin-top: .2vh; font-size: min(1em, 2vh); }
 #final-intro li > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #final-intro li b:last-child { text-align: right; }
 #final-intro .personal { background: #ffffffe6; color: #222; }

@@ -22,6 +22,34 @@ class ArchitectureBatch {
     this.count += positions.length / 3
   }
 
+  *cells(size: number) {
+    if (!size) {
+      if (this.count) yield architectureGeometry(this.parts, this.count)
+      return
+    }
+    // Keep each part intact for its vertical paint gradient. Oversized parts
+    // (e.g. terrain) must not expand the bounds of a neighborhood.
+    const cells = new Map<string, ArchitectureBatch>()
+    for (const part of this.parts) {
+      const p = part.positions
+      if (!p.length) continue
+      let left = Infinity, right = -Infinity, front = Infinity, back = -Infinity
+      for (let i = 0; i < p.length; i += 3) {
+        left = Math.min(left, p[i])
+        right = Math.max(right, p[i])
+        front = Math.min(front, p[i + 2])
+        back = Math.max(back, p[i + 2])
+      }
+      const key = Math.max(right - left, back - front) > size ? 'large'
+        : Math.floor((left + right) / (2 * size)) + ',' + Math.floor((front + back) / (2 * size))
+      let cell = cells.get(key)
+      if (!cell) cells.set(key, cell = new ArchitectureBatch())
+      cell.parts.push(part)
+      cell.count += p.length / 3
+    }
+    for (const cell of cells.values()) yield architectureGeometry(cell.parts, cell.count)
+  }
+
   geometry() {
     if (this.count) return architectureGeometry(this.parts, this.count)
     return undefined
@@ -51,6 +79,8 @@ export class EnvironmentKit {
     try { draw() } finally { this.transform = previous }
   }
 
+  updateMeadow?: (eye: Vector3) => void
+  architectureCellSize = 0
   private readonly arena = new ArchitectureBatch()
   private readonly setting = new ArchitectureBatch()
   private readonly shadow: number[] = []
@@ -163,10 +193,9 @@ export class EnvironmentKit {
 
   build({ bakeShadow = true, drawInk = true } = {}) {
     const material = this.materials.get('architecture')
-    const arena = this.arena.geometry()
-    if (arena) {
+    for (const arena of this.arena.cells(this.architectureCellSize)) {
       const mesh = new Mesh(arena, material)
-      mesh.name = 'Sluice platform and transfer works'
+      mesh.name = 'Static architecture'
       this.scene.add(mesh)
     }
     const setting = this.setting.geometry()

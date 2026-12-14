@@ -2,7 +2,7 @@ import { performance } from 'node:perf_hooks'
 import { Client, type Room } from '@colyseus/sdk'
 import { WebSocketClient } from '@colyseus/ws-transport'
 import { PilotRoom } from '../../apps/server/room'
-import { sluiceSeats } from '../../packages/content/maps/sluice'
+import { arenaMaps, type MapId } from '../../packages/content/maps'
 import { facingOf } from '../../packages/shared/combat/aim'
 import { queueInput } from '../../packages/shared/match/commands'
 import { FFA_ROOM } from '../../packages/shared/match/ffa'
@@ -18,7 +18,7 @@ export const tickWork: number[] = []
 export const simulationWork: number[] = []
 
 export class BenchmarkRoom extends PilotRoom {
-  protected override createMatch() { return createMatch({ ...ffaRules, countdown: 1 }, undefined, 1, 147, 'sluice') }
+  protected override createMatch(map: MapId) { return createMatch({ ...ffaRules, countdown: 1 }, undefined, 1, 147, map) }
 
   override setFixedTimestep(step: Parameters<PilotRoom['setFixedTimestep']>[0], rate?: number,
     options?: Parameters<PilotRoom['setFixedTimestep']>[2]) {
@@ -46,13 +46,15 @@ function input(tick: number, seat: number, revision: number) {
   }, true, revision)
 }
 
-export async function joinPeers(origin: string, code: string) {
+export async function joinPeers(origin: string, code: string, map: MapId) {
   const client = new Client(origin)
   const peers: Room[] = []
   try {
-    for (let index = 1; index < sluiceSeats.length; index++) {
+    for (let index = 1; index < arenaMaps[map].seats.length; index++) {
       const peer = await client.joinById(code)
       peers.push(peer)
+      peer.onMessage('map', () => {})
+      peer.onMessage('profiles', () => {})
       let sequence = 0
       peer.onMessage<MatchSnapshot>('snapshot', snapshot => {
         if (snapshot.ffa.status === 'live') {
@@ -89,10 +91,10 @@ export function downlinkJitter() {
   return () => { WebSocketClient.prototype.raw = original }
 }
 
-export function capacity(ticks: number, capture: (match: Match) => unknown = matchSnapshots) {
+export function capacity(ticks: number, capture: (match: Match) => unknown = matchSnapshots, map: MapId = 'sluice') {
   const run = () => {
-    const match = createMatch({ ...ffaRules, countdown: 0 }, undefined, 1, 147, 'sluice')
-    const ids = sluiceSeats.map((_, seat) => 'peer-' + seat)
+    const match = createMatch({ ...ffaRules, countdown: 0 }, undefined, 1, 147, map)
+    const ids = match.map.seats.map((_, seat) => 'peer-' + seat)
     try {
       for (const [seat, id] of ids.entries()) joinMatch(match, id, seat)
       for (const id of ids) setReady(match, id, true)

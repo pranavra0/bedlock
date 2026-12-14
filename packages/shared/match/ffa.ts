@@ -123,6 +123,7 @@ export interface FinalState {
 }
 
 export interface FfaState {
+  capacity?: number
   events?: { name: string; position: Vec3; warning: boolean }[]
   hospital?: HospitalState
   objectives?: ObjectiveState[]

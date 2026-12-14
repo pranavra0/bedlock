@@ -14,7 +14,7 @@ export const botProfiles = {
     parry: 0.68, parryDelay: [7, 17], aggression: 1.3 },
 }
 
-export const botNavigation = { stallTime: 1.2, retryDelay: 6 }
+export const botNavigation = { planTicks: 9, staggerAbove: 8, stallTime: 1.2, retryDelay: 6 }
 
 export const botFieldLoot = {
   firstWeapon: 88, equipmentSight: 38, unarmedAbility: 78, refillAbility: 58, spillBonus: 15,

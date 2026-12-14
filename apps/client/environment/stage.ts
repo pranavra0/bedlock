@@ -65,6 +65,8 @@ export function makeStage(canvas: HTMLCanvasElement, build: StageBuild,
   const fillColors = fills.map(fill => fill.clone())
   const meteorFills = [new Color(0xc87890), new Color(0xff9a78)]
   finish?.(root, materials)
+  const eye = new Vector3()
+  const updateMeadow = kit.updateMeadow
   const waterMeshes = kit.waterMeshes.filter(mesh => mesh.parent)
   const water = waterMeshes.length ? new WaterView(root, waterMeshes, materials) : undefined
 
@@ -102,6 +104,7 @@ export function makeStage(canvas: HTMLCanvasElement, build: StageBuild,
       water?.resize(height * renderer.getPixelRatio())
     },
     render(camera: Camera, seconds: number) {
+      updateMeadow?.(camera.getWorldPosition(eye))
       atmosphere.update(camera)
       materials.atmosphere.uTime.value = seconds
       water?.camera(camera)

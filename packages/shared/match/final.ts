@@ -1,6 +1,6 @@
 import { clearServices } from './services'
 import { syncRings } from '../physics/collapse'
-import { inCourse } from '../../content/maps/courses'
+import { courseSeat, inCourse } from '../../content/maps/courses'
 import { colosseum } from '../../content/maps/courses/colosseum'
 import { finalIds, finals, lastStand, salvage, drop, gates as gateRun, sumo, type DropVenue, type FinalId } from '../../content/match/finals'
 import type { Seat } from '../../content/maps/arena'
@@ -57,19 +57,19 @@ export function finalSeat(match: Match, pilot: Operator): Seat {
     const { seats, checkpoints } = venues.drop
     const reached = checkpoints.filter(checkpoint => (rank?.score ?? 0) >= checkpoint.after).at(-1)
     const from = reached?.seats ?? seats
-    return from[pilot.seat % from.length]
+    return courseSeat(from, pilot.seat)
   }
   if (match.finalId === 'gates' && venues?.gates) {
     const { rejoin, seats } = venues.gates
-    if (!rank?.score) return seats[pilot.seat % seats.length]
+    if (!rank?.score) return courseSeat(seats, pilot.seat)
     return rejoin[((rank.gate ?? 0) - 1 + rejoin.length) % rejoin.length]
   }
   if (match.finalId === 'lastStand' && venues?.lastStand) {
     const seats = rank?.score === lastStand.lives ? venues.lastStand.seats : venues.lastStand.rejoin
-    return seats[pilot.seat % seats.length]
+    return courseSeat(seats, pilot.seat)
   }
-  if (match.finalId === 'sumo' && venues?.sumo) return venues.sumo.seats[pilot.seat % venues.sumo.seats.length]
-  return colosseum.seats[pilot.seat % colosseum.seats.length]
+  if (match.finalId === 'sumo' && venues?.sumo) return courseSeat(venues.sumo.seats, pilot.seat)
+  return courseSeat(colosseum.seats, pilot.seat)
 }
 
 export function beginFinal(match: Match) {

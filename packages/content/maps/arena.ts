@@ -43,6 +43,8 @@ export interface ArenaMap {
   bounds: { x: number; z: number }
   contains(position: Vec3): boolean
   seats: readonly Seat[]
+  /** Additional starts for larger matches. */
+  extraSeats?: readonly Seat[]
   rumble: FinalVenue
   /** Venues for the finals that need more than the Colosseum. A final with no venue here is never drawn. */
   finals?: FinalVenues

@@ -131,7 +131,6 @@ export function terrainNavigation({ field, spacing, maxGrade, contains, blockers
       link(kept[index], kept[other], Math.abs(points[other].y - points[index].y) > rampRise ? 'ramp' : 'run')
     }
   }
-  const groundCount = nodes.length
 
   // Fixture waypoints and their authored moves.
   const offsets = fixtures.map(links => {
@@ -149,7 +148,13 @@ export function terrainNavigation({ field, spacing, maxGrade, contains, blockers
   function joinGround(index: number) {
     const position = nodes[index].position
     const nearby: { node: number; distance: number }[] = []
-    for (let node = 0; node < groundCount; node++) {
+    // A 1.6-cell radius reaches at most two grid steps from the nearest cell.
+    const x = Math.round((position.x - field.center.x) / spacing)
+    const z = Math.round((position.z - field.center.z) / spacing)
+    for (let i = x - 2; i <= x + 2; i++) for (let k = z - 2; k <= z + 2; k++) {
+      const candidate = grid.get(i + ',' + k)
+      if (candidate === undefined || kept[candidate] < 0) continue
+      const node = kept[candidate]
       const other = nodes[node].position
       const distance = Math.sqrt((other.x - position.x) ** 2 + (other.z - position.z) ** 2)
       if (distance < spacing * 1.6) nearby.push({ node, distance })

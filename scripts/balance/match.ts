@@ -11,7 +11,7 @@ import { createBot } from '../../packages/shared/match/bot'
 import type { BotDifficulty } from '../../packages/shared/match/ffa'
 import type { SpillVerb } from '../../packages/shared/match/loot'
 import { beginRound, ranking } from '../../packages/shared/match/round'
-import { createMatch, disposeMatch, getOperator, joinMatch, operators, pickup, stepMatch } from '../../packages/shared/match/world'
+import { createMatch, disposeMatch, getOperator, joinMatch, operators, pickup, stepMatch, type Match } from '../../packages/shared/match/world'
 
 export type BalanceMatch = ReturnType<typeof runMatch>
 
@@ -20,7 +20,8 @@ export type BalanceMatch = ReturnType<typeof runMatch>
  * every pilot is given a rig in rotation (no rig counts as one), so each rig plays each final on comparable builds.
  * Patches over the dealt rig's caps are dropped without spilling.
  */
-export function runMatch(seed: number, difficulty: BotDifficulty, round = 1, final: FinalId = 'sumo', deal = false) {
+export function runMatch(seed: number, difficulty: BotDifficulty, round = 1, final: FinalId = 'sumo', deal = false,
+  observeScramble?: (match: Match) => void) {
   const spills: Record<SpillVerb, number> = {
     damage: 0, launch: 0, spike: 0, parry: 0, death: 0, 'bounty death': 0, 'rig overflow': 0,
   }
@@ -68,6 +69,7 @@ export function runMatch(seed: number, difficulty: BotDifficulty, round = 1, fin
       stepMatch(match)
       if (match.nextId !== nextId) nextExpiry = match.tick + 1
       if (live) {
+        observeScramble?.(match)
         for (const [seat, pilot] of roster.entries()) {
           if (!firstGun[seat] && pilot.weaponControl.arsenal.slots.length > 1) firstGun[seat] = match.tick
         }

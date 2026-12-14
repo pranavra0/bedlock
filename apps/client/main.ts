@@ -337,6 +337,8 @@ async function start() {
   const seed = element<HTMLInputElement>('solo-seed')
   const botMelee = element<HTMLSelectElement>('solo-bot-melee')
   const botCount = element<HTMLInputElement>('solo-count')
+  const maxBots = map.seats.length + (map.extraSeats?.length ?? 0) - 1
+  botCount.max = String(maxBots)
   const difficulty = element<HTMLSelectElement>('solo-difficulty')
   const speed = element<HTMLSelectElement>('solo-speed')
   const debug = element<HTMLInputElement>('solo-debug')
@@ -383,7 +385,7 @@ async function start() {
     const selected: SoloOptions = {
       botMelee: botMelee.value === 'off' || botMelee.value === 'light' ? botMelee.value : 'mixed' as const,
       seed: Math.trunc(clamp(seed.valueAsNumber || 0, 0, 0xffffffff)),
-      bots: Math.trunc(clamp(botCount.valueAsNumber || 7, 1, 7)),
+      bots: Math.trunc(clamp(botCount.valueAsNumber || 7, 1, maxBots)),
       difficulty: botDifficulties.find(value => value === difficulty.value) ?? 'Normal',
     }
     seed.value = String(selected.seed)
@@ -1241,6 +1243,12 @@ async function start() {
   let renderMs = 0
   let capturedMatch: Match | undefined
   function draw(now: number, shot?: CaptureFrame) {
+    // Leave time for menu input when the island preview is expensive to render.
+    const menuPreview = !connection && !practice && !review && !shot?.eye
+    if (menuPreview && map.id === 'paradiso' && !capture) {
+      if (now - lastMenuRender < 100) return
+      lastMenuRender = now
+    }
     hud.frame(now)
     const drawStart = benchmark ? performance.now() : 0
     benchmark?.beginFrame()
@@ -1479,17 +1487,11 @@ async function start() {
       hud.update()
       hud.nearbyPickup(fieldState?.pickups ?? [])
       if (connection && !connection.isSolo) {
-        text(element('network-population'), live || final ? 'Match in progress' : `${connection.operators.length} / 8 · Round ${state?.round ?? 1}`)
+        text(element('network-population'), live || final ? 'Match in progress' : `${connection.operators.length} / ${state?.capacity ?? map.seats.length} · Round ${state?.round ?? 1}`)
         netStatus.dataset.ready = String(live || final)
         text(element('network-rtt'), connection.rtt === undefined ? '' : `${connection.rtt} ms`)
       }
       lastHud = now
-    }
-    // Leave time for menu input when the island preview is expensive to render.
-    const menuPreview = !connection && !practice && !review && !shot?.eye
-    if (menuPreview && map.id === 'paradiso' && !capture) {
-      if (now - lastMenuRender < 100) return
-      lastMenuRender = now
     }
     const renderStart = capture || benchmark ? performance.now() : 0
     unshaken.copy(camera.view.quaternion)
