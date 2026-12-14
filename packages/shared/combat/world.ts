@@ -70,7 +70,6 @@ export interface CombatWorld {
   readonly fractures?: FractureState[]
   /** Shafts burned through the arena this round. The server owns them; clients install them from snapshots. */
   readonly holes: TerrainHole[]
-  prismIndex: number
   tick: number
   salvage?: SalvageRuntime
 }
@@ -88,7 +87,7 @@ export function createCombatWorld(source: StageSource | ArenaMap, options: {
   const map = isArenaMap(source) ? source : undefined
   const world: CombatWorld = {
     policy: options.policy ?? { ...practicePolicy, allowsDamage: options.allowsDamage ?? practicePolicy.allowsDamage,
-      allowsInfluence: options.allowsDamage }, authoritative: options.authoritative ?? false, prismIndex: 0, tick: 0,
+      allowsInfluence: options.allowsDamage }, authoritative: options.authoritative ?? false, tick: 0,
     terrain: map ? map.createStage() : createStage(source as StageSource), map,
     arenaBounds: options.arenaBounds ?? map?.bounds, entities: new Entities(), events: [],
     prediction: options.prediction ?? false, holes: [], mutableTerrain: options.breakable === 'owned', fractures: options.breakable ? freshFractures({ map }) : undefined,

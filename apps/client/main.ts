@@ -296,15 +296,6 @@ async function start() {
   const join = element<HTMLButtonElement>('join-match')
   const joinLabel = element('join-match-label')
   const practiceButton = element<HTMLButtonElement>('practice')
-  // Paradiso's blockout, the same way: its own map, reached from the home menu.
-  const openIsland = element<HTMLButtonElement>('open-island')
-  text(openIsland, map.id === 'paradiso' ? 'Leave Paradiso' : 'Paradiso')
-  openIsland.onclick = () => {
-    const next = new URL(location.href)
-    if (map.id === 'paradiso') next.searchParams.delete('map')
-    else next.searchParams.set('map', 'paradiso')
-    location.href = next.href
-  }
   const practiceWeapon = element<HTMLSelectElement>('practice-weapon')
   const practiceAbility = element<HTMLSelectElement>('practice-ability')
   const practiceRig = element<HTMLSelectElement>('practice-rig')
@@ -776,7 +767,7 @@ async function start() {
     element('round-lobby').hidden = ready.hidden = !online
     element('invite-field').hidden = true
     invite.textContent = 'Invite'
-    join.hidden = practiceButton.hidden = openIsland.hidden = Boolean(connection) || practice
+    join.hidden = practiceButton.hidden = Boolean(connection) || practice
     element('practice-settings').hidden = !practice
     element('dev-restart').hidden = online
     text(element('dev-restart'), practice ? 'Restart practice' : connection ? 'Restart match' : 'Start solo')
@@ -787,7 +778,7 @@ async function start() {
     netStatus.hidden = !online
     text(playLabel, connection || practice ? 'Resume' : 'Solo')
     play.hidden = online
-    play.disabled = join.disabled = practiceButton.disabled = openIsland.disabled = false
+    play.disabled = join.disabled = practiceButton.disabled = false
   }
 
   function syncLobby(state: FfaState, players: OperatorState[]) {

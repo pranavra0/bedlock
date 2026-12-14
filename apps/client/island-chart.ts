@@ -2,7 +2,7 @@ import { paradisoDocument } from '../../packages/content/maps/edited-paradiso'
 import { decodeSolid, transformPoint, transformedSolid } from '../../packages/content/maps/world-document'
 import type { StageHeightfield } from '../../packages/shared/physics/stage'
 import type { ArenaMap } from '../../packages/content/maps/arena'
-import { colosseum, garden, lake, paradiso, skyIslands } from '../../packages/content/maps/paradiso/island'
+import { garden, lake, paradiso, skyIslands } from '../../packages/content/maps/paradiso/island'
 import { regions, type PlanPoint, type RegionId } from '../../packages/content/maps/paradiso/plan'
 import { sampleHeightfield } from '../../packages/shared/physics/heightfield'
 
@@ -118,10 +118,6 @@ export function islandChart(map: ArenaMap) {
     c.fillRect(-x/2+1,-z/2+1,x-2,z-2)
     c.restore()
   }
-  disc(colosseum.x,colosseum.z,colosseum.wall,'#b66353')
-  stroke('#ffdb93',5)
-  disc(colosseum.x,colosseum.z,colosseum.inner,'#f9c577')
-  stroke('#fff1bb',2)
   for (const line of lines) {
     if (line.region !== 'underground') continue
     path(line.points)

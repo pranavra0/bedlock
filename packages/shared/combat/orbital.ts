@@ -4,7 +4,7 @@ import { dot, length, minus, plus, reject, scale, unit, vec, type Vec3 } from '.
 import { TICK } from '../movement/tuning'
 import { stageSurface, sweepStage } from '../physics/stage'
 import { carveStage, inHole, sameHoles, type TerrainHole } from '../physics/holes'
-import { blackHole, orbitalBarrage, powerRotation, powers, prismRules, type PowerId } from '../../content/match/prism'
+import { blackHole, orbitalBarrage, powerIds, powers, prismRules, type PowerId } from '../../content/match/prism'
 import { aimPose, chestPoint } from './aim'
 import { bladeHold, bladeReactions, dampHeldBody, landSpiked } from './air-melee'
 import type { Pilot } from './combatant'
@@ -49,7 +49,7 @@ const prismShape = new RAPIER.Ball(prismRules.radius)
 
 /** A Prism at `position`, moving at `velocity` and drifting first toward `goal`. Its last hit wins `power`. */
 export function spawnPrism(world: CombatWorld, id: Entity, seed: number, position: Vec3, goal: Vec3,
-  velocity = vec(), power: PowerId = powerRotation[world.prismIndex++ % powerRotation.length]) {
+  velocity = vec(), power: PowerId = powerIds[Math.floor(hashUnit(seed, 0x50524953) * powerIds.length)]) {
   world.entities.create(id)
   addBody(world, id, { position }, { velocity }, { mass: prismRules.mass })
   world.entities.set(id, motionController, 'hover')
@@ -222,7 +222,6 @@ function launchSingularity(entity: Pilot) {
 }
 
 export function resetPowers(world: CombatWorld) {
-  world.prismIndex = 0
   for (const [id, field] of world.entities.query(radialForce)) if (field.orbit) world.entities.destroy(id)
 }
 

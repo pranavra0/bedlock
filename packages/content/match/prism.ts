@@ -74,4 +74,4 @@ export const blackHole = {
 }
 
 export const powers = { orbital: orbitalBarrage, blackHole }
-export const powerRotation = Object.keys(powers) as PowerId[]
+export const powerIds = Object.keys(powers) as PowerId[]
