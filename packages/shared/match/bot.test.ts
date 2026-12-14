@@ -1,3 +1,4 @@
+import { addWeapon, freshSlot } from '../combat/pilot'
 import { sluiceMap } from '../../content/maps/sluice'
 import { createStage, type StageBox } from '../physics/stage'
 import RAPIER from '@dimforge/rapier3d-compat'
@@ -69,5 +70,24 @@ it('moves on from a loot goal when repeated recoveries make no progress', () => 
     for (let tick = 2; tick <= 100; tick++) botCommand(bot, pilot, tick, [], [loot], [])
     expect(bot.intent).toBe('Patrol')
     expect(botCommand(bot, pilot, 110, [], [loot], []).movement.wish.x).toBeGreaterThan(0)
+  } finally { disposeCombatWorld(world) }
+})
+
+it('detours for a first gun but passes up a gun that cannot fit', () => {
+  const world = testWorld()
+  try {
+    const pilot = spawnPilot(world, vec(), { id: 'scavenger', seed: 1 })
+    pilot.movement.grounded = true
+    const loot = [
+      { id: 1, kind: 'patch', patch: 'lift', position: vec(0, 0.1, -12) },
+      { id: 2, kind: 'weapon', weapon: 'shotgun', ammo: 4, reserve: 8, position: vec(30, 0.1, 0) },
+    ] as const
+    const bot = createBot(0, 10, 'Normal')
+    botCommand(bot, pilot, 1, [], loot, [], { fieldLoot: true })
+    expect(bot.intent).toBe('Collect weapon')
+    addWeapon(pilot.weaponControl.arsenal, freshSlot('smg'))
+    const loaded = createBot(0, 10, 'Normal')
+    botCommand(loaded, pilot, 1, [], [{ ...loot[1], position: vec(3, 0.1, 0) }], [], { fieldLoot: true })
+    expect(loaded.intent).toBe('Patrol')
   } finally { disposeCombatWorld(world) }
 })

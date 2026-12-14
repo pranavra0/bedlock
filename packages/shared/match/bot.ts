@@ -6,7 +6,7 @@ import { patchCap, patchIds } from '../../content/patches/pilot'
 import { warnedSpan } from '../combat/fracture'
 import { aimPose, facingOf } from '../combat/aim'
 import { isDead, ticks } from '../combat/rules'
-import { activeWeapon, chargingMelee, currentWeapon } from '../combat/weapons'
+import { activeWeapon, chargingMelee, currentWeapon, shouldTopOff } from '../combat/weapons'
 import { heavyPhase } from '../combat/action-policy'
 import { groundPosition, hasClearPath } from '../physics/stage'
 import { recovering, staggered } from '../combat/reaction'
@@ -16,7 +16,7 @@ import type { Pilot } from '../combat/combatant'
 import { arenaMap } from '../combat/world'
 import { pickupCharges } from '../../content/maps/arena'
 import type { NavigationNode } from '../../content/maps/navigation'
-import { pilotWeapons, swordTuning, swordVolume } from '../../content/weapons/pilot'
+import { pilotWeapons, weaponSlots, swordTuning, swordVolume } from '../../content/weapons/pilot'
 import { pilotAbilities, type PlaceableTuning } from '../../content/abilities/pilot'
 import { unlimitedReserve } from '../combat/pilot'
 import type { Armor } from '../combat/armor'
@@ -320,7 +320,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   return {
     movement: { wish, facing: facingOf(yaw), boost: boosting, boostPressed, jump: false, jumpHeld: rebound, crouch: false },
     aim: { yaw, pitch, ads: Boolean(shootSupply || canFight && distance > 14 && bot.style !== 'duelist'), shoulder: 1 },
-    combat: { fire: fire && !parry, melee: heavy, meleePressed: melee, parryPressed: parry, dashPressed: evade || Boolean(reflex?.dash) || skate,
+    combat: { fire: fire && !parry, reload: !fire && shouldTopOff(arena), melee: heavy, meleePressed: melee, parryPressed: parry, dashPressed: evade || Boolean(reflex?.dash) || skate,
       deployPressed: Boolean(deploy || bail), forwardHeld: Boolean(guided && flightTarget && length(flightTarget) > 14 && dot(look, guided.facing) > .94),
       strikePressed, ...(selectSlot !== undefined && { selectSlot }) },
   }
@@ -512,7 +512,7 @@ function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pi
   }
   for (const loot of pickups) {
     const dist = range(at, loot.position)
-    const equipment = sense.fieldLoot && (loot.kind === 'ability' || loot.kind === 'health')
+    const equipment = sense.fieldLoot && (loot.kind === 'ability' || loot.kind === 'health' || loot.kind === 'weapon')
     if (dist > (equipment ? botFieldLoot.equipmentSight : 27) || sense.fieldLoot && loot.heldFrom === arena.id
       || !hasClearPath(arena.world.terrain, from, loot.position)) continue
     const value = lootValue(arena, loot, sense)
@@ -610,7 +610,7 @@ function preyValue(stage: SumoVenue, rival: Pilot | undefined) {
 function lootValue(arena: Pilot, loot: Loot, { armor, fieldLoot }: BotSense) {
   switch (loot.kind) {
     case 'weapon': return arena.weaponControl.arsenal.slots.some(slot => slot.weapon === loot.weapon) ? 45
-      : arena.weaponControl.arsenal.slots.length < 2 ? 55 : 14
+      : arena.weaponControl.arsenal.slots.length >= weaponSlots ? 0 : fieldLoot ? botFieldLoot.firstWeapon : 55
     case 'ability': {
       const { equipped, charges } = arena.abilities
       if (!fieldLoot) return equipped ? 10 : 50

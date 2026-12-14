@@ -299,14 +299,15 @@ export class Hud {
     this.notice.animate([{ scale: '1.9', opacity: 0 }, { scale: '0.92', opacity: 1, offset: 0.35 }, { scale: '1' }], { duration: 300, easing: 'ease-out' })
   }
 
-  animate(now: number, fov: number, height: number, ads: boolean, weapon: string) {
-    ads = ads && !this.flying && !this.reticle.hidden
+  animate(now: number, fov: number, height: number, zoom: number, weapon: string) {
+    const ads = zoom > 0.5 && !this.flying && !this.reticle.hidden
     const offset = weaponSpread(this.arena) * height * 0.5 / Math.tan(fov * Math.PI / 360)
     this.reticle.style.setProperty('--spread', this.flying ? '8px' : Math.max(4, offset).toFixed(1) + 'px')
     this.reticle.classList.toggle('ads', ads)
     const scope = this.active && ads && weapon === 'sniper'
     const irons = this.active && ads && !scope
     this.scope.hidden = !scope
+    if (scope) this.scope.style.opacity = String(Math.min(1, (zoom - 0.5) * 2.5))
     this.reticle.classList.toggle('iron', irons)
     this.reticle.classList.toggle('scoped', scope)
     // The gunbot fires from the shoulder: when cover sits between it and the crosshair, the reticle says so.

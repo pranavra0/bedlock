@@ -57,6 +57,16 @@ export function hasSlideAmmo(entity: Pilot) {
   return Boolean(slot) && inGroundedSlide(entity) && slot!.ammo > 0 && !slot!.reloadAt
 }
 
+/** Request a top-off through ordinary input so prediction and replays see the same command. */
+export function shouldTopOff(entity: Pilot) {
+  const { arsenal, fireAt, fireBufferedUntil } = entity.weaponControl
+  const now = entity.world.tick
+  const slot = activeSlot(arsenal)
+  return Boolean(slot && !slot.reloadAt && now >= Math.max(fireAt, arsenal.switchUntil)
+    && now > fireBufferedUntil && !inGroundedSlide(entity) && slot.ammo < magazineSize(entity, slot.weapon)
+    && (unlimitedReserve(slot.weapon) || slot.reserve > 0) && canShoot(entity))
+}
+
 export function reloadRemaining(entity: Pilot) {
   return seconds((activeSlot(entity.weaponControl.arsenal)?.reloadAt ?? 0) - entity.world.tick)
 }
@@ -368,9 +378,12 @@ export function resolvePilotCombat(entity: Pilot, input: CombatInput) {
   if (!slot) return
   const weapon = formedWeapon(entity, slot)
   if (input.fire) control.fireBufferedUntil = now + ticks(0.08)
+  else if (input.reload) control.fireBufferedUntil = 0
   const firing = actionPolicy(entity).fire && control.fireBufferedUntil >= now
   const hasReserve = unlimitedReserve(slot.weapon) || slot.reserve > 0
-  const wantsReload = input.reload || firing && slot.ammo === 0
+  // A loaded round can interrupt a top-off. Empty magazines still require the full reload.
+  if (firing && slot.ammo > 0 && canShoot(entity)) slot.reloadAt = 0
+  const wantsReload = firing ? slot.ammo === 0 : input.reload
   // The gunbot reloads on the shoulder, so a reload can't start while it is away.
   if (wantsReload && canShoot(entity) && (!sliding || slot.ammo === 0) && slot.ammo < magazineSize(entity, slot.weapon) && !slot.reloadAt && hasReserve) startReload()
   if (!firing || slot.ammo === 0 || slot.reloadAt || now < Math.max(control.fireAt, arsenal.switchUntil) || !canShoot(entity)) return

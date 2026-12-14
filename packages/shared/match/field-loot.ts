@@ -129,11 +129,19 @@ export function beginFieldLoot(match: Match, tick: number) {
     }
   }
   stockHealing(match, tick)
-  // Guns lie at a few crate sites from the start, so a gun build can begin right away.
-  const gunSites = [...layout.crates.keys()]
-  for (let index = 0; index < Math.min(match.rules.fieldLoot.startingWeapons, gunSites.length); index++) {
-    const at = ground(match, layout.crates[gunSites.splice(Math.floor(match.random() * gunSites.length), 1)[0]])
-    if (at) spawnPickup(match, at, drawWeapon(match), undefined, undefined, match.endAt)
+  // Give each pilot a nearby route to a gun, then scatter the extras.
+  const starts = operators(match).map(pilot => pilot.movement.position)
+  const gunSites = [...layout.crates]
+  const count = Math.max(match.rules.fieldLoot.startingWeapons, starts.length)
+  for (let placed = 0; placed < count && gunSites.length;) {
+    const start = starts[placed]
+    const index = start ? gunSites.reduce((best, point, i) =>
+      distance(start, point) < distance(start, gunSites[best]) ? i : best, 0)
+      : Math.floor(match.random() * gunSites.length)
+    const at = ground(match, gunSites.splice(index, 1)[0])
+    if (!at) continue
+    spawnPickup(match, at, drawWeapon(match), undefined, undefined, match.endAt)
+    placed++
   }
   stockTrails(match, tick)
   const { crates, scatter } = match.rules.fieldLoot
@@ -332,7 +340,7 @@ export function burstCrate(match: Match, crate: Supply, carry?: Vec3) {
     contents.push(match.random() < downChance ? { kind: 'patch', patch, down: true } : { kind: 'patch', patch })
   }
   if (big || match.random() < rules.crates.equipmentChance) {
-    const weaponShare = big ? rules.bigCrate.weaponShare : 1 - match.rules.supplyAbilityShare
+    const weaponShare = spec.weaponShare
     if (match.random() >= weaponShare) contents.push(drawAbility(match))
     else contents.push({ ...drawWeapon(match), ...(big && match.random() < rules.bigCrate.aheadChance && { form: rules.bigCrate.aheadForm }) })
   }

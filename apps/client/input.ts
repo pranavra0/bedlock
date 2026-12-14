@@ -34,6 +34,7 @@ export class Input {
   yaw = 0
   pitch = -0.07
   sensitivity = 1
+  zoomSensitivity = 1
   shoulder = 1
   locked = false
   aiming = false
@@ -91,8 +92,8 @@ export class Input {
     }, { passive: true })
     document.addEventListener('mousemove', (event) => {
       if (!this.locked) return
-      this.yaw -= event.movementX * 0.0022 * this.sensitivity
-      this.pitch = Math.max(-1.25, Math.min(1.15, this.pitch - event.movementY * 0.0022 * this.sensitivity))
+      this.yaw -= event.movementX * 0.0022 * this.sensitivity * this.zoomSensitivity
+      this.pitch = Math.max(-1.25, Math.min(1.15, this.pitch - event.movementY * 0.0022 * this.sensitivity * this.zoomSensitivity))
     })
     window.addEventListener('keydown', (event) => {
       if (this.binding) {

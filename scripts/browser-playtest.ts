@@ -252,6 +252,7 @@ try {
   await page.locator('#leave-match').click()
   await page.locator('#open-developer').click()
   await page.locator('#solo-speed').selectOption('1')
+  await page.locator('#menu-back').click()
 
   await page.locator('#practice').click()
   await locked(page)

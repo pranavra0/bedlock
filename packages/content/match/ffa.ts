@@ -53,12 +53,12 @@ export const ffaRules = {
     trailRestock: [22, 34], trailFavor: 0.7,
     scatter: { base: 3, perPilot: 0.75, every: 1, reach: [4, 11], lifetime: 60, clearance: 9 },
     crates: { base: 4, perPilot: 1.1, every: 2, clearance: 18, spacing: 8, health: 25, smashSpeed: 10,
-      patches: [3, 4], downChance: 0.12, downAfter: 50, equipmentChance: 0.25, healChance: 0.12, armorChance: 0.1, ammoChance: 0.3 },
+      patches: [3, 4], downChance: 0.12, downAfter: 50, equipmentChance: 0.55, weaponShare: 0.65, healChance: 0.12, armorChance: 0.1, ammoChance: 0.3 },
     bigCrate: { chance: 0.12, health: 150, smashSpeed: 22, patches: [7, 10], downChance: 0.2, rigChance: 0.35, allPatchChance: 0.5,
       /** A big crate's weapon may come a form ahead: it fires at `aheadForm` while carried, whatever the Drone count. */
       weaponShare: 0.6, aheadChance: 0.5, aheadForm: 2 },
-    /** Field weapons lying at crate sites when the round starts, so a gun build can begin right away. */
-    startingWeapons: 4,
+    /** Minimum opening guns. Larger lobbies get one site per pilot. */
+    startingWeapons: 8,
     /** Seconds after a burst before anyone can collect its loot, so it flies out before the smasher sweeps it up. */
     smashCarry: 0.55, burstLoose: 0.3,
     rigRestock: 40, abilityRestock: 12,

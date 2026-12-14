@@ -43,6 +43,7 @@ export function runMatch(seed: number, difficulty: BotDifficulty, round = 1, fin
     if (match.finalId !== final) throw new Error(`Seed ${seed} drew ${match.finalId}, not ${final}.`)
     const timeLimit = scrambleEnd + ticks(match.rules.finalIntro) + ticks(finals[final].duration) + 1
     const samples = []
+    const firstGun = roster.map(() => 0)
     const pickCounts = Object.fromEntries(patchIds.map(kind => [kind, 0]))
     const rigPicks = Object.fromEntries(rigIds.map(rig => [rig, 0]))
     const expired = { positive: 0, down: 0, other: 0 }
@@ -67,6 +68,9 @@ export function runMatch(seed: number, difficulty: BotDifficulty, round = 1, fin
       stepMatch(match)
       if (match.nextId !== nextId) nextExpiry = match.tick + 1
       if (live) {
+        for (const [seat, pilot] of roster.entries()) {
+          if (!firstGun[seat] && pilot.weaponControl.arsenal.slots.length > 1) firstGun[seat] = match.tick
+        }
         for (const { event } of match.notices) {
           if (event.type === 'steal') stolen++
           if (event.type === 'pickup' && event.kind === 'patch' && !event.down) pickCounts[event.patch]++
@@ -91,7 +95,7 @@ export function runMatch(seed: number, difficulty: BotDifficulty, round = 1, fin
       match.notices.length = 0
     }
     if (!reveal || !builds || !match.result) throw new Error(`Seed ${seed} did not finish the full match.`)
-    return { seed, round, final, samples, reveal, builds, leaderTicks, liveDamage, damage, spills, stolen, pickCounts, rigPicks, expired,
+    return { seed, round, final, samples, firstGun, reveal, builds, leaderTicks, liveDamage, damage, spills, stolen, pickCounts, rigPicks, expired,
       result: match.result }
 
     function dealRigs() {

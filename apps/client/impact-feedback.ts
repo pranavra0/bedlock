@@ -4,8 +4,8 @@ export type Hit = Extract<CombatEvent, { type: 'hit' }>
 export type ContactPose = 'current' | 'reaction' | 'light' | 'heavy'
 
 export const impactFeedback = {
-  hitstop: { weapon: 0.02, light: 0.055, heavy: 0.095, parry: 0.11, deflection: 0.055, ability: [0.04, 0.085] },
-  damageFlash: { weapon: 0.035, light: 0.06, heavy: 0.3, ability: [0.08, 0.1], finishing: 0.14 },
+  hitstop: { weapon: 0.02, weaponPeak: 0.05, light: 0.055, heavy: 0.095, parry: 0.11, deflection: 0.055, ability: [0.04, 0.085] },
+  damageFlash: { weapon: 0.065, light: 0.06, heavy: 0.3, ability: [0.08, 0.1], finishing: 0.14 },
   finishingHold: 0.035,
   rearm: 0.075,
   recoveryRate: 24,
@@ -58,7 +58,7 @@ export function contactFor(event: CombatEvent): ImpactContact | undefined {
         duration: scaledDuration(hitstop.ability, strength, 75) + (event.killed ? impactFeedback.finishingHold : 0) }
     }
     if (event.delivery === 'weapon') return { ...target, pose, kind: 'light',
-      duration: hitstop.weapon + (event.killed ? impactFeedback.finishingHold : 0) }
+      duration: scaledDuration([hitstop.weapon, hitstop.weaponPeak], strength - 10, 50) + (event.killed ? impactFeedback.finishingHold : 0) }
   }
   if (event.type === 'parry') return { kind: 'parry', duration: hitstop.parry, pose: 'reaction',
     target: event.attacker, targetRevision: event.attackerRevision }

@@ -45,7 +45,7 @@ import { abilityIds, isAbility, pilotAbilities } from '../../packages/content/ab
 import { isRig, pilotRigs, allRigIds } from '../../packages/content/rigs/pilot'
 import { directionOf, facingOf } from '../../packages/shared/combat/aim'
 import { droneOf } from '../../packages/shared/combat/drone'
-import { activeWeapon } from '../../packages/shared/combat/weapons'
+import { activeWeapon, shouldTopOff } from '../../packages/shared/combat/weapons'
 import { botDifficulties, type FfaState, type Loot, type ProgressEvent, type SoloOptions } from '../../packages/shared/match/ffa'
 import { allPatch, isPatch, patchIds, patchSummary, pilotPatches } from '../../packages/content/patches/pilot'
 import { FixedClock } from '../../packages/shared/movement/clock'
@@ -1277,6 +1277,7 @@ async function start() {
         || command.combat.reload || command.combat.dashPressed || command.combat.deployPressed || command.combat.parryPressed
         || command.combat.grappleHeld || command.combat.strikePressed || command.combat.cycleWeapon
         || command.combat.dropWeapon || command.combat.selectSlot !== undefined)
+      if (!recorded && !command.combat.fire && shouldTopOff(arena)) command.combat.reload = true
       edge = false
       if (connection) connection.step(command, engaged && !watching)
       else {
@@ -1318,6 +1319,10 @@ async function start() {
       ? lookBack.update(rendered, arena.movement.velocity, remote, elapsed) : undefined
     const aim = flying || aftermath ? directionOf(input.yaw, input.pitch)
       : camera.update(rendered, arena, input, elapsed, weapon, glance, nearestRival(rendered, remote))
+    // Match screen-space mouse travel at the reticle throughout the zoom transition.
+    const lens = Math.min(camera.fov, camera.view.fov)
+    input.zoomSensitivity = canChase && !flying && !aftermath && arena.look.aimRig.ads > 0.001
+      ? Math.tan(lens * Math.PI / 360) / Math.tan(camera.fov * Math.PI / 360) : 1
     if (spectating) camera.spectate(spectating, arena, elapsed)
     else if (flying) {
       const { cruiseSpeed, topSpeed } = pilotAbilities.goose
@@ -1469,7 +1474,7 @@ async function start() {
     pause.hidden = capture || Boolean(review) || !menu.developerOpen
       && (input.locked || !element('respawn').hidden) && priorStatus !== 'finished'
     chart?.draw(Boolean(gameplay && !final && input.locked), camera.view, { id: arena.id, position: rendered }, remote, fieldState, arena.patches)
-    hud.animate(now, camera.view.fov, canvas.clientHeight, input.aiming, weapon)
+    hud.animate(now, camera.view.fov, canvas.clientHeight, arena.look.aimRig.ads, weapon)
     if (now - lastHud > 42) {
       hud.update()
       hud.nearbyPickup(fieldState?.pickups ?? [])

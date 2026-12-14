@@ -32,13 +32,21 @@ export function balanceReport(matches: BalanceMatch[], difficulty: BotDifficulty
   const bestIn = (rig: typeof rigs[number]) => played.filter((_, column) => best[column][0] === rig)
   const worstIn = (rig: typeof rigs[number]) => played.filter((_, column) => best[column].at(-1) === rig)
 
+  const firstGun = matches.flatMap(match => match.firstGun)
   const formsAt = (form: number) => builds.filter(build => build.form >= form).length
   const gunWinners = matches.filter(match => (winnerOf(match)?.form ?? 1) >= 2).length
   const damage = (kind: string) => sum(matches.map(match => match.damage[kind] ?? 0))
 
   return [
     '# Finals balance',
-    `${matches.length} seeded matches on Paradiso with eight ${difficulty} bots, ${ffaRules.duration} s scrambles, each final forced in turn. Bots pick rigs and patches at random; they play each final with its course strategy.${dealt ? ' Rigs were dealt in rotation the tick before each final, with patches clamped to the dealt rig\'s caps.' : ''}`,
+    `${matches.length} seeded matches on Paradiso with eight ${difficulty} bots, ${ffaRules.duration} s scrambles, each final forced in turn. Bots choose loot with their usual priorities and use the course strategy for each final.${dealt ? ' Rigs were dealt in rotation the tick before each final, with patches clamped to the dealt rig\'s caps.' : ''}`,
+    '## Scramble progression',
+    'Each row counts pilots who have found a field gun at least once and the positive patches they still hold.',
+    table(['Seconds', 'Found gun', 'Mean patches', 'Under 5 patches'], matches[0].samples.map(({ seconds }, i) => {
+      const totals = matches.flatMap(match => match.samples[i].totals)
+      return [seconds, rate(firstGun.filter(t => t > 0 && t <= ticks(seconds)).length, firstGun.length),
+        mean(totals), rate(totals.filter(total => total < 5).length, totals.length)]
+    })),
     '## Rig matrix',
     'Win rate: final wins over scramble-end builds flying the rig (no rig is `standard`). Every rig should be best in at least one final and worst in at least one.',
     table(['Rig', ...played.map(final => finals[final].name), 'Best in', 'Worst in'], rigs.map((rig, row) => [

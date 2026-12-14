@@ -8,6 +8,7 @@ it('gives ordinary weapon hits a light hitstop and scales powerful impacts by no
   const { hitstop, finishingHold } = impactFeedback
   expect(contactFor(hit)).toMatchObject({ kind: 'light', duration: hitstop.weapon, pose: 'current', target: 'victim' })
   expect(contactFor({ ...hit, killed: true })?.duration).toBeCloseTo(hitstop.weapon + finishingHold)
+  expect(contactFor({ ...hit, strength: 80 })?.duration).toBeCloseTo(hitstop.weaponPeak)
   expect(confirmationKind({ ...hit, killed: true, headshot: true })).toBe('criticalKill')
   expect(contactFor({ ...hit, melee: true })).toMatchObject({ duration: hitstop.light, pose: 'light' })
   expect(contactFor({ ...hit, melee: true, heavy: true })).toMatchObject({ duration: hitstop.heavy, pose: 'heavy' })

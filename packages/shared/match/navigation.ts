@@ -77,6 +77,7 @@ function anchors(arena: Pilot, position: Vec3, navigation: readonly NavigationNo
 export function findRoute(arena: Pilot, from: Vec3, to: Vec3): RouteStep[] {
   const navigation = holedRoutes(arenaMap(arena.world).routes(arena.world), arena.world.holes)
   if (distance(from, to) < 15 && clearWalk(arena, from, to)) return [{ position: to, move: 'run' }]
+  if (!navigation.length) return []
   const sources = anchors(arena, from, navigation)
   const destinations = anchors(arena, to, navigation)
   const closest = (point: Vec3) => navigation.reduce((best, node, i) =>

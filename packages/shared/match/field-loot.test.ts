@@ -34,6 +34,12 @@ it('stocks trails, one of each rig at a stand that suits it, abilities and crate
   const match = paradisoRound()
   const loot = pickups(match)
   const { rigStands } = match.map.loot!
+  const guns = loot.filter(item => item.kind === 'weapon')
+  expect(guns).toHaveLength(ffaRules.fieldLoot.startingWeapons)
+  for (const id of ['pilot-a', 'pilot-b']) {
+    const start = getOperator(match, id)!.movement.position
+    expect(guns.some(gun => length(minus(gun.position, start)) < 38)).toBe(true)
+  }
   const rigs = loot.filter(item => item.kind === 'rig')
   expect(rigs.map(item => item.kind === 'rig' && item.rig).sort()).toEqual([...rigIds].sort())
   for (const item of rigs) {

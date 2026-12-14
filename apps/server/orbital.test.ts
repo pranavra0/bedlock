@@ -13,7 +13,7 @@ import { barrage, groundUnder, prize, strikeTarget } from '../../packages/shared
 import { applyDamage } from '../../packages/shared/combat/damage'
 import { resetMovement } from '../../packages/shared/movement/motor'
 import { isDead, ticks } from '../../packages/shared/combat/rules'
-import { prismRules, orbitalBarrage } from '../../packages/content/match/prism'
+import { prismRules, orbitalBarrage, powers } from '../../packages/content/match/prism'
 import { vec } from '../../packages/shared/movement/math'
 import { carveSolid } from '../../packages/shared/physics/holes'
 import { createCombatWorld, disposeCombatWorld, practicePolicy, spawnPilot, stepCombat } from '../../packages/shared/combat/world'
@@ -76,7 +76,7 @@ it('keeps a Prism hovering off the practice start and arms the pilot who breaks 
     expect(keepPracticePrism(world, pilot.spawn.position)).toBeUndefined()
     const prism = prismState(world)!
     applyDamage(world, { source: pilot.id, target: prism.id, amount: prismRules.health, delivery: 'weapon' })
-    expect(world.entities.get(pilot.id, barrage)?.charges).toBe(orbitalBarrage.charges)
+    expect(world.entities.get(pilot.id, barrage)).toMatchObject({ power: prism.power, charges: powers[prism.power].charges })
     stepCombat(world, [])
     expect(keepPracticePrism(world, pilot.spawn.position)).toBeTruthy()
     expect(prismState(world)!.id).not.toBe(prism.id)

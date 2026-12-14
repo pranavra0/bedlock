@@ -6,7 +6,7 @@ import { addPropHurtbox, sphereShape } from './hitboxes'
 import { addBody } from './spatial'
 import { stepPilot, disposeCombatWorld, createCombatWorld, practicePolicy, spawnPilot, type CombatPolicy } from './world'
 import { impulseMovement } from '../movement/motor'
-import { canShoot, chargingMelee } from './weapons'
+import { canShoot, chargingMelee, shouldTopOff } from './weapons'
 import type { Pilot } from './combatant'
 import { restorePilot, snapshotPilot } from './combat-snapshot'
 import type { ArenaInput } from './combat-input'
@@ -369,4 +369,18 @@ it('charges a deliberately held lunge after slash recovery, even if the tap buff
   step({}, ticks(swordTuning.heavyWindup))
   expect(events().filter(event => event.type === 'melee' && event.heavy)).toHaveLength(1)
   expect(events().filter(event => event.type === 'telegraph' && event.attack === 'heavy')).toHaveLength(1)
+})
+
+it('tops off between bursts and fires a loaded round immediately when interrupted', () => {
+  const { arena, step } = pilot()
+  const slot = activeSlot(arena.weaponControl.arsenal)!
+  const full = slot.ammo
+  step({ fire: true })
+  expect(shouldTopOff(arena)).toBe(false)
+  step({}, ticks(1 / pilotWeapons.pistol.rate))
+  expect(shouldTopOff(arena)).toBe(true)
+  step({ reload: true })
+  expect(slot.reloadAt).toBeGreaterThan(arena.world.tick)
+  step({ fire: true })
+  expect(slot).toMatchObject({ ammo: full - 2, reloadAt: 0 })
 })
