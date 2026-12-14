@@ -862,7 +862,6 @@ export class GameAudio {
         break
       case 'fieldEvent': this.play('supply', event.position, listener, facing, event.warning ? 0.32 : 0.52, 0.85,
         { range: 500, falloff: 0.005 }); break
-      case 'supplyArrival': this.play('supply', event.position, listener, facing, 0.42, 1, { range: 300, falloff: 0.02 }); break
       case 'pickup':
         if (event.kind === 'relic') this.playTones([['sine', 880, 880, 0.5], ['sine', 1320, 1320, 0.7, 0.1]],
           listener, listener, facing, 0.36, 90, 0.005)
