@@ -9,7 +9,7 @@ import { patchedRig, setPatchCounts } from './patches'
 import { equipRig, rigTuning } from './rig'
 import { setPracticeLoadout } from './practice'
 import { createCombatWorld, disposeCombatWorld, spawnPilot, stepCombat } from './world'
-import { headline, movementPatches, patchCap, patchEffects } from '../../content/patches/pilot'
+import { headline, patchPower, movementPatches, patchEffects } from '../../content/patches/pilot'
 import { pilotRigs, rigDash, rigMovement } from '../../content/rigs/pilot'
 import { pilotWeapons } from '../../content/weapons/pilot'
 
@@ -69,7 +69,7 @@ it('reads Lift, Thrust and Turn through the Keel skate, on top of the headline j
   const k = movementPatches.skate
   const keel = rigMovement('keel')
   const patched = patchedRig('keel', { lift: 2, thrust: 3, turn: 1 })
-  expect(patched.rocket.maxSpeed).toBeCloseTo(keel.rocket.maxSpeed * headline('thrust', 3), 9)
+  expect(patched.rocket.maxSpeed).toBeCloseTo(keel.rocket.maxSpeed * headline('momentum', 3), 9)
   expect(patched.ground.runSpeed).toBeCloseTo(keel.runSpeed * headline('stride', 0) + 3 * k.thrust.runSpeed, 9)
   expect(patched.dash.groundSpeed).toBeCloseTo(rigDash('keel').groundSpeed + 3 * k.thrust.dashSpeed, 9)
   expect(patched.ground.slideFriction).toBeCloseTo(keel.slideFriction * (1 - 2 * k.lift.slideFriction), 9)
@@ -77,17 +77,16 @@ it('reads Lift, Thrust and Turn through the Keel skate, on top of the headline j
   expect(patched.tuning!.skate!.turnRate).toBeCloseTo(pilotRigs.keel.skate!.turnRate + k.turn.turnRate, 9)
 })
 
-it('gives every rig Stride on the ground, capped by the rig, and restores it from a snapshot', () => {
+it('gives every rig Stride on the ground, independent of rig, and restores it from a snapshot', () => {
   const { pilot } = grounded('kite')
   const s = patchEffects.stride
   setPatchCounts(pilot, { stride: 6 })
   applyRoleProfile(pilot)
-  const counted = patchCap('kite', 'stride')
-  expect(counted).toBeLessThan(patchCap('keel', 'stride'))
+  const counted = patchPower(6, pilotRigs.kite.growth?.stride)
   const kite = rigMovement('kite')
   expect(pilot.movement.tuning.runSpeed).toBeCloseTo(kite.runSpeed * headline('stride', counted), 9)
-  expect(pilot.movement.tuning.slideFriction).toBeCloseTo(kite.slideFriction * (1 - counted * s.slideFriction), 9)
-  expect(pilot.movement.tuning.rocket.maxSpeed).toBeCloseTo(kite.rocket.maxSpeed * headline('thrust', 0), 9)
+  expect(pilot.movement.tuning.slideFriction).toBeCloseTo(kite.slideFriction * Math.max(s.minimumSlideFriction, 1 - counted * s.slideFriction), 9)
+  expect(pilot.movement.tuning.rocket.maxSpeed).toBeCloseTo(kite.rocket.maxSpeed * headline('momentum', 0), 9)
 
   const saved = snapshotPilot(pilot)
   setPatchCounts(pilot, {})
@@ -98,7 +97,7 @@ it('gives every rig Stride on the ground, capped by the rig, and restores it fro
   expect(pilot.movement.tuning.runSpeed).toBeCloseTo(kite.runSpeed * headline('stride', counted), 9)
   // The Keel's own run speed and Stride stack.
   equipRig(pilot, 'keel')
-  expect(pilot.movement.tuning.runSpeed).toBeCloseTo(rigMovement('keel').runSpeed * headline('stride', 6), 9)
+  expect(pilot.movement.tuning.runSpeed).toBeCloseTo(rigMovement('keel').runSpeed * headline('stride', patchPower(6, pilotRigs.keel.growth?.stride)), 9)
   expect(rigTuning(pilot)?.skate).toBeDefined()
 })
 
@@ -122,7 +121,7 @@ it('fires faster and loads bigger magazines with Drone patches', () => {
   }
   const plain = shots(0)
   const drone = shots(5)
-  const rate = 1 + 5 * patchEffects.drone.rate
+  const rate = 1 + patchPower(5) * patchEffects.drone.rate
   expect(drone.fired).toBeGreaterThanOrEqual(Math.floor(plain.fired * rate))
   expect(drone.fired).toBeGreaterThan(plain.fired)
   expect(plain.loaded).toBe(pilotWeapons.smg.magazine)

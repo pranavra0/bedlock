@@ -19,6 +19,8 @@ export interface RigTuning {
   symbol: string
   description: string
   color: number
+  /** Multipliers on growth beyond three stacks. Omitted stats grow at the standard rate. */
+  growth?: Partial<Record<'lift' | 'thrust' | 'turn' | 'stride', number>>
   rocket: Partial<typeof pilotMovement.rocket>
   ground?: Partial<GroundTuning>
   dash: Partial<typeof pilotDash>
@@ -121,45 +123,50 @@ export const pilotRigs: Record<Rig, RigTuning> = {
   },
   kite: {
     name: 'Kite', symbol: '⟡', color: 0x7fe3c4,
-    description: 'No hover. Glide off the jets: dives build speed and turns keep it.',
+    description: 'Dive to gain speed. No hover. Strong Lift and Turn, weak Stride.',
+    growth: { lift: 1.35, turn: 1.25, thrust: 0.75, stride: 0.6 },
     // Weaker jets and no hover: altitude is the fuel. Fast turns at speed lose almost nothing.
-    rocket: { hover: false, acceleration: 45, softSpeed: 30, maxSpeed: 58, fastTurnRate: 2.6, fastLateral: 0.7, consumption: 40 },
+    rocket: { hover: false, acceleration: 43, softSpeed: 26, maxSpeed: 58, fastTurnRate: 2.6, fastLateral: 0.7, consumption: 48 },
     dash: { burstSpeed: 17 },
-    glide: { minimumSpeed: 9, gravity: 0.3, divePitch: -0.3, diveGain: 0.9, turnRate: 2.4, drag: 2 },
+    glide: { minimumSpeed: 8, gravity: 0.24, divePitch: -0.3, diveGain: 0.9, turnRate: 2.4, drag: 2 },
   },
   anchor: {
     name: 'Anchor', symbol: '⚓', color: 0xf0a85a,
-    description: 'Hovers in place for free and keeps the speed it stopped. Dart or swing out to spend it.',
+    description: 'Free hover banks speed for darts and swings. Strong Turn, weak Thrust.',
+    growth: { turn: 1.4, lift: 1.15, thrust: 0.65, stride: 0.8 },
     // A hummingbird: hover holds altitude at level pitch, stops dead and burns no fuel. Fuel still refills only
-    // while the jets are off, so the tank is a budget of darts (about six or seven).
+    // while the jets are off, so the tank is a budget of darts (about three before Lift).
     // Level-ish camera pitches hold altitude. Top speed is low.
     rocket: { hoverBias: 0, hoverDeadzone: 0.3, hoverDrag: 42, hoverFuel: 0, brake: 3, airTurnRate: 7.5, fastTurnRate: 2.4,
-      softSpeed: 22, maxSpeed: 38 },
+      acceleration: 74, softSpeed: 18, maxSpeed: 38 },
     dash: { burstSpeed: 14, fuelFraction: 0.15, rearmTicks: 5 },
-    hoverHold: { minimumSpeed: 6, store: 0.85, seconds: 1.5 },
+    hoverHold: { minimumSpeed: 6, store: 0.72, seconds: 1.25 },
   },
   tether: {
     name: 'Tether', symbol: '⥉', color: 0xc78cff,
-    description: 'Hold grapple to hook into terrain and swing. Let go to slingshot.',
-    rocket: {},
+    description: 'Grapple and release to slingshot. Strong Lift and Thrust, weak Stride.',
+    growth: { lift: 1.25, thrust: 1.15, turn: 0.8, stride: 0.75 },
+    rocket: { capacity: 68, acceleration: 42, airTurnRate: 7, fastTurnRate: 2.8 },
     dash: { burstSpeed: 15 },
     tether: { range: 42, terrainCone: 0.14, reel: 19, pull: 86, duration: 2.2, rearm: 0.34,
       slingshot: 1.2, releaseKick: 6, releaseDistance: 2.8 },
   },
   comet: {
     name: 'Comet', symbol: '☄', color: 0xff6f61,
-    description: 'One charged burst that crosses the map. Wide turns, high top speed.',
-    rocket: { airTurnRate: 3, fastTurnRate: 0.6, fastLateral: 0.15, softSpeed: 34, maxSpeed: 66, acceleration: 56 },
+    description: 'Charge a long burst. Strong Thrust, wide turns even with Turn upgrades.',
+    growth: { thrust: 1.3, turn: 0.55, lift: 0.8 },
+    rocket: { airTurnRate: 2.6, fastTurnRate: 0.55, fastLateral: 0.1, softSpeed: 42, maxSpeed: 76, acceleration: 68 },
     dash: { fuelFraction: 0.3, rearmTicks: 30, opposingRetention: 0.6 },
-    burst: { minimumSpeed: 20, maximumSpeed: 48, charge: 3.5 },
+    burst: { minimumSpeed: 16, maximumSpeed: 54, charge: 3.5 },
   },
   keel: {
     name: 'Keel', symbol: '⛸', color: 0x5fd0ff,
-    description: 'Lives on the ground: fast runs, long slides, and ground dashes that skate on. Weak jets; climb by ramps and wall kicks.',
+    description: 'Skate out of ground dashes. Strong Stride, weak Lift. Climb by ramps and wall kicks.',
+    growth: { stride: 1.3, turn: 1.15, lift: 0.55, thrust: 0.85 },
     // A small, weak tank that refills fast on the ground. Ramps push harder than the jets do in the air.
-    rocket: { capacity: 65, acceleration: 34, rampAcceleration: 60, rampSpeed: 38, groundRefuel: 75, softSpeed: 25, maxSpeed: 52 },
+    rocket: { capacity: 55, acceleration: 45, rampAcceleration: 82, rampSpeed: 38, groundRefuel: 75, softSpeed: 20, maxSpeed: 42 },
     // Slides keep their speed and start downhill sooner, so a dune face or a street slope pays out.
-    ground: { runSpeed: 12, groundAcceleration: 72, slideFriction: 1.4, slideSteer: 6, slideDownhillStartSpeed: 3.5 },
+    ground: { runSpeed: 14, groundAcceleration: 88, slideFriction: 1.4, slideSteer: 6, slideDownhillStartSpeed: 3.5 },
     // A ground dash goes further and costs less than an air one.
     dash: { burstSpeed: 15, groundSpeed: 8, groundFuel: 0.6, fuelFraction: 0.14 },
     skate: { bleed: 3.5, turnRate: 2.6 },

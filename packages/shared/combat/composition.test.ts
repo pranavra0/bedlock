@@ -1,3 +1,4 @@
+import { addPatches } from './patches'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { pilotAbilities } from '../../content/abilities/pilot'
@@ -137,6 +138,8 @@ it.each([false, true])('spends fuel for a longer heavy and replays the release (
   const world = arena()
   const pilot = spawnPilot(world, vec())
   const copy = spawnPilot(arena({ prediction: true }), pilot.spawn.position)
+  // One Lift provides enough fuel for the full 40-tick extension.
+  addPatches(pilot, 'lift', 1)
   const prop = testBody(world, 'distant test prop', vec(0, 1, -11))
   const vitals = createVitals()
   addPropHurtbox(world, 'distant test prop', [{ center: vec(), shape: sphereShape(0.25) }], vitals)
@@ -453,7 +456,7 @@ it('returns an unfamiliar blast flight and rewards the airborne defender once pe
   const world = arena({ authoritative: true })
   const defender = spawnPilot(world, vec(0, 10), { id: 'defender' })
   const shooter = spawnPilot(world, vec(0, 10, 12), { id: 'shooter' })
-  defender.movement.rocket.fuel = 50
+  defender.movement.rocket.fuel = 25
   defender.movement.rocket.refuelIn = 1
   for (const id of ['test flare A', 'test flare B']) {
     spawnFlight(world, id, vec(0, 11, 2), forward, { ...launcherFlight, speed: 180, radius: 0.3 },
@@ -462,7 +465,7 @@ it('returns an unfamiliar blast flight and rewards the airborne defender once pe
   stepPilot(defender, { ...idle, combat: { ...idle.combat, parryPressed: true } })
   for (const id of ['test flare A', 'test flare B']) expect(world.entities.get(id, ownership)?.credit).toBe(defender.id)
   expect(defender.vitals.value).toBe(defender.vitals.max)
-  expect(defender.movement.rocket.fuel).toBe(50 + airCombatFuel.fraction * defender.baseline.movement.rocket.capacity)
+  expect(defender.movement.rocket.fuel).toBe(25 + airCombatFuel.fraction * defender.baseline.movement.rocket.capacity)
   expect(world.events.filter(({ event }) => event.type === 'impact' && event.deflection?.returned)).toHaveLength(1)
 })
 

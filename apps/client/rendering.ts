@@ -25,7 +25,7 @@ import { Outfit } from './character/outfit/outfit'
 import { RigView } from './rig-view'
 import { BoneLayer, PoseStepper, mantleAt, mantlePoses, poseAt, poseCadence, poseListDuration, swingPoses, type PoseKey } from './character/poses'
 import { BladeMultiples, PoseSmear } from './character/smear'
-import { headline, patchEffects, patchIds, pilotPatches, spillable, type PatchCounts } from '../../packages/content/patches/pilot'
+import { headline, patchPower, patchEffects, patchIds, pilotPatches, spillable, type PatchCounts } from '../../packages/content/patches/pilot'
 
 /** A pilot carrying this many patches glows faintly. */
 const patchGlowAt = 16
@@ -1308,8 +1308,8 @@ export class Runner {
    * grows the blade to its reach, and Weight grows the body, so a build reads from across the map.
    */
   setPatches(patches: PatchCounts | undefined) {
-    this.blade.scale.setScalar(headline('edge', patches?.edge ?? 0))
-    this.body.scale.setScalar(Math.max(0.85, 1 + (patches?.weight ?? 0) * patchEffects.weight.body))
+    this.blade.scale.setScalar(headline('edge', patchPower(patches?.edge ?? 0)))
+    this.body.scale.setScalar(Math.max(0.85, 1 + patchPower(patches?.weight ?? 0) * patchEffects.weight.body))
     const colors: number[] = []
     for (const id of patchIds) {
       const count = patches?.[id] ?? 0

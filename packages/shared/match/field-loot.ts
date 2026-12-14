@@ -1,4 +1,4 @@
-import { atCap } from '../combat/cap-moments'
+import { hasCapMoment } from '../combat/cap-moments'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { abilityIds, type Ability } from '../../content/abilities/pilot'
 import { patchIds, type Patch } from '../../content/patches/pilot'
@@ -316,8 +316,8 @@ function smashCrates(match: Match) {
       const chest = plus(position, vec(0, Math.min(height, 1.8) / 2))
       if (distance(chest, middle) > reach + height / 2) continue
       const needed = crate.crate === 'big' ? bigCrate.smashSpeed : small.smashSpeed
-      // Weight at its cap bursts crates on contact (the body check, `capMoments`).
-      if (length(velocity) * impactScale(arena) < needed && !atCap(arena, 'weight')) continue
+      // Body check bursts crates on contact (the body check, `capMoments`).
+      if (length(velocity) * impactScale(arena) < needed && !hasCapMoment(arena, 'weight')) continue
       match.entities.destroy(crate.id)
       arena.progress.stats.destruction++
       burstCrate(match, crate, velocity)

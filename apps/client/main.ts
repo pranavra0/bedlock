@@ -47,7 +47,7 @@ import { directionOf, facingOf } from '../../packages/shared/combat/aim'
 import { droneOf } from '../../packages/shared/combat/drone'
 import { activeWeapon, shouldTopOff } from '../../packages/shared/combat/weapons'
 import { botDifficulties, type FfaState, type Loot, type ProgressEvent, type SoloOptions } from '../../packages/shared/match/ffa'
-import { allPatch, isPatch, patchIds, patchSummary, pilotPatches } from '../../packages/content/patches/pilot'
+import { allPatch, isPatch, patchCap, patchIds, patchSummary, pilotPatches } from '../../packages/content/patches/pilot'
 import { FixedClock } from '../../packages/shared/movement/clock'
 import { dot, length, minus, plus, scale, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
 import { pilotMovement } from '../../packages/shared/movement/pilot'
@@ -302,6 +302,7 @@ async function start() {
   const practiceHealth = element<HTMLSelectElement>('practice-health')
   const practicePatch = element<HTMLSelectElement>('practice-patch')
   const practiceStacks = element<HTMLSelectElement>('practice-stacks')
+  practiceStacks.replaceChildren(...Array.from({ length: patchCap }, (_, i) => new Option(String(i + 1))))
   practiceRig.replaceChildren(new Option('Standard', ''), ...allRigIds.map(id => new Option(pilotRigs[id].name, id)))
   practiceWeapon.replaceChildren(new Option('Pistol only', ''), ...fieldWeapons.map(id => new Option(pilotWeapons[id].name, id)))
   practiceAbility.replaceChildren(new Option('None', ''), ...abilityIds.map(id => new Option(pilotAbilities[id].name, id)))

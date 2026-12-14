@@ -4,7 +4,7 @@ import { addBody } from './spatial'
 import { motion } from './components'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { patchCap } from '../../content/patches/pilot'
+import { capMoments } from '../../content/patches/pilot'
 import { vec, type Vec3 } from '../movement/math'
 import type { StageBox } from '../physics/stage'
 import type { ArenaInput } from './combat-input'
@@ -30,7 +30,7 @@ function rush(kind: 'weight' | 'thrust' | undefined, bystander: Vec3, speed: num
   const runner = spawnPilot(world, vec(0, 0.016, 0), { id: 'runner' })
   const other = spawnPilot(world, bystander, { id: 'other' })
   if (kind) {
-    setPatchCounts(runner, { [kind]: patchCap(undefined, kind) })
+    setPatchCounts(runner, { [kind]: capMoments.threshold })
     applyRoleProfile(runner)
   }
   const health = other.vitals.value

@@ -19,7 +19,7 @@ import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import { pilotWeapons, weaponSlots } from '../../packages/content/weapons/pilot'
 import { pilotAbilities } from '../../packages/content/abilities/pilot'
 import { pilotRigs } from '../../packages/content/rigs/pilot'
-import { milestones, milestoneCount, patchCap, patchIds, patchSummary, pilotPatches } from '../../packages/content/patches/pilot'
+import { capMoments, milestones, milestoneCount, patchCap, patchIds, patchSummary, pilotPatches } from '../../packages/content/patches/pilot'
 import { burstCharge } from '../../packages/shared/combat/rig'
 import type { BotReport, FfaState, FinalRank, Loot, Rank } from '../../packages/shared/match/ffa'
 import { dot, flat, length, minus, plus, unit, vec, type Vec3 } from '../../packages/shared/movement/math'
@@ -134,7 +134,6 @@ export class Hud {
     element('patch-list').replaceChildren(...carried.map(id => {
       const { name, color } = pilotPatches[id]
       const count = a.patches[id]
-      const cap = patchCap(a.rig.id, id)
       const entry = document.createElement('span')
       // Down-patches show red, below zero.
       entry.style.color = count < 0 ? '#ff5a5a' : '#' + color.toString(16).padStart(6, '0')
@@ -143,8 +142,9 @@ export class Hud {
       badge.src = patchBadgeUrl(id, count < 0)
       badge.alt = ''
       const bonus = id !== 'drone' && count >= milestoneCount ? ' ★ ' + milestones[id].name : ''
-      entry.append(badge, name + ' ' + (count < 0 ? '−' + -count : count + '/' + cap) + (count >= cap ? ' max' : '') + bonus)
-      entry.title = patchSummary(id)
+      const extra = count >= capMoments.threshold ? (id === 'weight' ? ' + Body check' : id === 'thrust' ? ' + Wake' : '') : ''
+      entry.append(badge, name + ' ' + (count < 0 ? '−' + -count : count + '/' + patchCap) + (count >= patchCap ? ' max' : '') + bonus + extra)
+      entry.title = patchSummary(id, count < 0, a.rig.id)
       return entry
     }))
   }

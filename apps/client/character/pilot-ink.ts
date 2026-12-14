@@ -144,7 +144,7 @@ export class PilotInk {
       this.fault.set(0, 0)
     }
     const charged = state.health > 0 && (state.parryReady ||
-      patchIds.some(id => (state.patches?.[id] ?? 0) >= patchCap(state.rig, id)))
+      patchIds.some(id => (state.patches?.[id] ?? 0) >= patchCap))
     // A short answering beat, staggered by seat.
     const phase = (time * .72 + seat * .13) % 1
     const beat = (at: number) => Math.max(0, 1 - Math.abs(phase - at) * 11) ** 2

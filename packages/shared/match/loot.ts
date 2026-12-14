@@ -59,7 +59,7 @@ export function pop(match: Match, strength = 1) {
   return vec(Math.cos(angle) * speed, patchSpill.pop.lift * (0.8 + 0.4 * match.random()), Math.sin(angle) * speed)
 }
 
-export type SpillVerb = 'damage' | 'launch' | 'spike' | 'parry' | 'death' | 'bounty death' | 'rig overflow'
+export type SpillVerb = 'damage' | 'launch' | 'spike' | 'parry' | 'death' | 'bounty death'
 
 /**
  * Takes up to `count` random patches off the pilot and throws each from its chest at `velocity()`. They stay out
@@ -146,7 +146,7 @@ export function pullPatches(match: Match, id: string) {
   for (const loot of pickups(match)) {
     if (loot.kind !== 'patch' || loot.down || loot.heldFrom === id
       || loot.batUntil !== undefined && match.tick < loot.batUntil && loot.battedBy !== id
-      || arena.patches[loot.patch] >= patchCap(arena.rig.id, loot.patch)) continue
+      || arena.patches[loot.patch] >= patchCap) continue
     const point = loot.velocity ? loot.position : plus(loot.position, vec(0, patchSpill.bat.height))
     const toward = minus(at, point)
     const gap = length(toward)
@@ -155,21 +155,6 @@ export function pullPatches(match: Match, id: string) {
     const travel = gap / speed
     loot.velocity = plus(scale(toward, 1 / travel), vec(0, patchSpill.gravity * travel / 2))
     loot.looseUntil = Math.max(loot.looseUntil ?? 0, match.tick + ticks(catchDelay))
-  }
-}
-
-/** After a rig swap, patches over the new rig's caps pop out. */
-function shedOverflow(match: Match, arena: Operator) {
-  for (const patch of patchIds) {
-    const over = arena.patches[patch] - patchCap(arena.rig.id, patch)
-    if (over <= 0) continue
-    addPatches(arena, patch, -over)
-    for (let index = 0; index < over; index++) {
-      spawnPickup(match, spillPoint(arena), { kind: 'patch', patch }, arena.id, pop(match))
-      match.notices.push({ owner: arena.id, event: { type: 'spill', patch, position: spillPoint(arena) } })
-      arena.progress.spilled++
-      match.onPatchSpill?.('rig overflow')
-    }
   }
 }
 
@@ -269,8 +254,8 @@ function canAttractLoot(match: Match, pilot: Operator, loot: FieldLoot) {
   if (lootLocked(match, pilot, loot) || loot.looseUntil !== undefined && match.tick < loot.looseUntil) return false
   const slots = pilot.weaponControl.arsenal.slots
   switch (loot.kind) {
-    case 'patch': return !loot.down && pilot.patches[loot.patch] < patchCap(pilot.rig.id, loot.patch)
-    case 'allPatch': return patchIds.some(patch => pilot.patches[patch] < patchCap(pilot.rig.id, patch))
+    case 'patch': return !loot.down && pilot.patches[loot.patch] < patchCap
+    case 'allPatch': return patchIds.some(patch => pilot.patches[patch] < patchCap)
     case 'health': return pilot.vitals.value < pilot.vitals.max
     case 'armor': return pilot.armor.value < pilot.armor.max
     case 'ammo': return slots.some(slot => !unlimitedReserve(slot.weapon))
@@ -583,7 +568,6 @@ function grant(match: Match, arena: Operator, pickup: FieldLoot) {
       const previous = arena.rig.id
       equipRig(arena, pickup.rig)
       if (previous) spawnPickup(match, pickup.position, { kind: 'rig', rig: previous }, arena.id)
-      shedOverflow(match, arena)
       return true
     }
     case 'patch':

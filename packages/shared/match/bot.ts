@@ -476,7 +476,7 @@ function chooseDeploy(bot: BotBrain, arena: Pilot, tick: number, enemy?: Pilot, 
 }
 
 function planBot(bot: BotBrain, arena: Pilot, tick: number, rivals: readonly (Pilot & { seat: number })[], pickups: readonly FieldLoot[], supplies: readonly SupplyState[], sense: BotSense) {
-  const patchRoom = patchIds.some(patch => arena.patches[patch] < patchCap(arena.rig.id, patch))
+  const patchRoom = patchIds.some(patch => arena.patches[patch] < patchCap)
   const { position: at, height, grounded } = arena.movement
   const from = torso(at, height)
   for (const contact of bot.contacts.values()) contact.visible = false
@@ -638,8 +638,8 @@ function lootValue(arena: Pilot, loot: Loot, { armor, fieldLoot }: BotSense) {
     // Any rig beats none; a bot doesn't trade one it already flies.
     case 'relic': return 110
     case 'rig': return arena.rig.id ? 0 : 48
-    case 'patch': return !loot.down && arena.patches[loot.patch] < patchCap(arena.rig.id, loot.patch) ? 57 : 0
-    case 'allPatch': return patchIds.some(patch => arena.patches[patch] < patchCap(arena.rig.id, patch)) ? 90 : 0
+    case 'patch': return !loot.down && arena.patches[loot.patch] < patchCap ? 57 : 0
+    case 'allPatch': return patchIds.some(patch => arena.patches[patch] < patchCap) ? 90 : 0
     case 'health': {
       const missing = arena.vitals.max - arena.vitals.value
       if (!fieldLoot) return missing > 0 ? 30 + 40 * (1 - arena.vitals.value / arena.vitals.max) : 0

@@ -72,7 +72,7 @@ it('pops and brakes both pilots on an air-light contact and refreshes the combo 
   const target = make('target', vec(0, 30, -2), Math.PI)
   const bystander = make('bystander', vec(12, 30, 0))
   for (const pilot of [attacker, target, bystander]) {
-    pilot.movement.rocket.fuel = 50
+    pilot.movement.rocket.fuel = 25
     pilot.movement.rocket.refuelIn = 1
     pilot.movement.velocity = vec(16, -2, 0)
   }
@@ -82,8 +82,8 @@ it('pops and brakes both pilots on an air-light contact and refreshes the combo 
   expect(hanging(target)).toBe(true)
   expect(hanging(attacker)).toBe(true)
   expect(hanging(bystander)).toBe(false)
-  expect(attacker.movement.rocket.fuel).toBe(50 + attacker.movement.tuning.rocket.capacity * pilotHang.fuel)
-  expect(target.movement.rocket.fuel).toBe(50 + target.movement.tuning.rocket.capacity * pilotHang.fuel)
+  expect(attacker.movement.rocket.fuel).toBe(25 + attacker.movement.tuning.rocket.capacity * pilotHang.fuel)
+  expect(target.movement.rocket.fuel).toBe(25 + target.movement.tuning.rocket.capacity * pilotHang.fuel)
   const saved = snapshotPilot(attacker)
   expect(saved.defense.hang?.refreshes).toBe(0)
   delete attacker.defense.hang

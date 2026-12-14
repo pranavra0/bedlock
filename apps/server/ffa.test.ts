@@ -174,7 +174,7 @@ it('breaks a descending capsule and spills its patches and rolled drops once', (
   expect(state.ffa.ranking.reduce((total, entry) => total + entry.patches, 0)).toBeGreaterThan(0)
 })
 
-it('applies each patch up to its rig cap, lets down-patches go below zero, and spills a share on death', () => {
+it('applies each patch up to the shared cap, lets down-patches go below zero, and spills a share on death', () => {
   const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }), respawn: 0.1 })
   const a = session.arena('a')
   resetMovement(a.movement, vec(4, 0.018, 38))
@@ -192,8 +192,8 @@ it('applies each patch up to its rig cap, lets down-patches go below zero, and s
   const { weight } = patchEffects
   const base = pilotMovement.rocket
   expect(a.movement.tuning.mass).toBeCloseTo(1 + weight.mass, 9)
-  expect(a.movement.tuning.rocket.acceleration).toBeCloseTo(base.acceleration * (1 + 3 * patchHeadlines.thrust.acceleration) * (1 - weight.drag), 9)
-  expect(a.movement.tuning.rocket.maxSpeed).toBeCloseTo(base.maxSpeed * headline('thrust', 3), 9)
+  expect(a.movement.tuning.rocket.acceleration).toBeCloseTo(base.acceleration * (patchHeadlines.thrust.accelerationFloor + 3 * patchHeadlines.thrust.acceleration) * (1 - weight.drag), 9)
+  expect(a.movement.tuning.rocket.maxSpeed).toBeCloseTo(base.maxSpeed * headline('momentum', 3), 9)
   expect(a.movement.tuning.rocket.airTurnRate).toBeCloseTo(base.airTurnRate * headline('turn', 2) * (1 - weight.stiffness), 9)
   // Weight's cost is fuel.
   expect(a.movement.tuning.rocket.consumption).toBeCloseTo(base.consumption * (1 + patchCosts.weight.fuel), 9)
@@ -201,11 +201,11 @@ it('applies each patch up to its rig cap, lets down-patches go below zero, and s
   expect(session.self().operators.find(row => row.id === 'a')?.patches).toEqual(a.patches)
 
   addPatches(a, 'thrust', 99)
-  expect(a.patches.thrust).toBe(patchCap(undefined, 'thrust'))
+  expect(a.patches.thrust).toBe(patchCap)
   lay('thrust')
   const loose = pickups(session).filter(loot => loot.kind === 'patch').length
   stepMatch(session)
-  expect(a.patches.thrust).toBe(patchCap(undefined, 'thrust'))
+  expect(a.patches.thrust).toBe(patchCap)
   expect(pickups(session).filter(loot => loot.kind === 'patch')).toHaveLength(loose)
   for (const loot of pickups(session)) session.entities.destroy('pickup-' + loot.id)
 
@@ -396,18 +396,18 @@ it('redirects nearby loose patches on a parry and awards them on a catch', () =>
   expect(pickups(session).some(loot => loot.id === patchId)).toBe(false)
 })
 
-it('collects an All patch as one of every kind, stopping at the rig caps', () => {
+it('collects an All patch as one of every kind, stopping at the shared cap', () => {
   const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const b = session.arena('b')
   resetMovement(b.movement, vec(4, 0.018, 38))
   resetMovement(session.arena('a').movement, vec(40, 0.018, 40))
-  setPatchCounts(b, { weight: patchCap(b.rig.id, 'weight') })
+  setPatchCounts(b, { weight: patchCap })
   applyRoleProfile(b)
   const id = spawnPickup(session, b.movement.position, { kind: 'allPatch' })
   session.advance(1)
   expect(pickups(session).some(loot => loot.id === id)).toBe(false)
   expect(b.patches).toMatchObject({ lift: 1, thrust: 1, turn: 1, edge: 1, stride: 1, drone: 1,
-    weight: patchCap(b.rig.id, 'weight') })
+    weight: patchCap })
 })
 
 it('catches an airborne patch crossing the pilot between tick endpoints', () => {
@@ -420,20 +420,19 @@ it('catches an airborne patch crossing the pilot between tick endpoints', () => 
   expect(pickups(session).some(loot => loot.id === id)).toBe(false)
 })
 
-it('pops out the patches over a new rig\'s caps', () => {
+it('keeps a full stack and six Drone through a rig swap', () => {
   const session = match({ fieldEvents: tuneEvents({ supplyDrop: { every: 1000 } }) })
   const a = session.arena('a')
   resetMovement(a.movement, vec(4, 0.018, 38))
   equipRig(a, 'comet')
-  setPatchCounts(a, { thrust: patchCap('comet', 'thrust'), weight: 2 })
+  setPatchCounts(a, { thrust: patchCap, drone: 6 })
   applyRoleProfile(a)
   scatter(session, a, a.movement.position, { kind: 'rig', rig: 'kite' }, { reach: 0.7 })
   stepMatch(session)
   expect(a.rig.id).toBe('kite')
-  expect(a.patches).toMatchObject({ thrust: patchCap('kite', 'thrust'), weight: 2 })
+  expect(a.patches).toMatchObject({ thrust: patchCap, drone: 6 })
   const shed = pickups(session).filter(loot => loot.kind === 'patch')
-  expect(shed).toHaveLength(patchCap('comet', 'thrust') - patchCap('kite', 'thrust'))
-  expect(shed.every(loot => loot.kind === 'patch' && loot.patch === 'thrust' && loot.heldFrom === 'a')).toBe(true)
+  expect(shed).toHaveLength(0)
 })
 
 it('counts kill streaks, posts a bounty, and a bounty death spills more patches', () => {

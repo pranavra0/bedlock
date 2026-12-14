@@ -3,14 +3,14 @@ import type { Rig } from '../rigs/pilot'
 /**
  * Patches: stackable flight stats found in supply drops and knocked out of pilots in fights.
  * Each one is felt, and they pull against each other: Weight hits harder and shrugs off launches, but flies
- * worse. The rig decides what Lift, Thrust and Turn do and how many of each kind count. The pilot with the most
+ * worse. The rig decides what Lift, Thrust and Turn do. The pilot with the most
  * patches in total ranks the scramble.
  *
  * - Lift, Thrust and Turn read through the rig (`movementPatches`): how much of its trick, how hard it pushes, how
  *   well it steers. With no rig they are a bigger tank, acceleration and top speed, and air turning.
  * - `edge`: share of the blade's reach.
  * - `weight`: body mass, outgoing melee push (`push`), and a share of acceleration (`drag`) and turning (`stiffness`) lost.
- * - `stride`: running, sliding and the grounded dash, on every rig. The caps decide how far a rig can take it.
+ * - `stride`: running, sliding and the grounded dash, on every rig.
  * - `drone`: fire rate and magazine size, the way to build toward the gun.
  *
  * Red down-patches take one away and can go below zero to `downFloor`, so a negative Weight is a lighter pilot.
@@ -32,30 +32,30 @@ export const pilotPatches: Record<Patch, PatchTuning> = {
 }
 
 /**
- * The All patch: rare rainbow loot that adds one of every kind, up to the rig's caps. It lives in big crates and
+ * The All patch: rare rainbow loot that adds one of every kind, up to the shared cap. It lives in big crates and
  * dropship capsules, and once collected it is just seven patches, so it spills as seven.
  */
 export const allPatch = { name: 'All', describe: 'one of every kind' }
 
 /**
- * The one stat each kind visibly moves, on every rig. A fresh pilot is deliberately
- * weak, as in City Trial: with none of a kind it flies at `floor` of the rig's value, and each patch adds `step`, so
- * a capped kind is about twice the rig's value and a build plays like a different game. Down-patches can push a
- * stat below the floor, never below `minimum`.
- * - Thrust: cruise, ramp and top speed, plus `acceleration` per patch so the speed is reachable.
+ * Start at `floor` of the rig value and add `step` per unit of patch power.
+ * Down-patches can push a stat below the floor, never below `minimum`.
+ * - Thrust: cruise, ramp and momentum ceiling, plus `acceleration` per patch so the speed is reachable.
  * - Lift: the jet tank. Turn: air turning, slow and fast. Stride: run speed. Edge: blade reach.
  */
 export const patchHeadlines = {
-  thrust: { floor: 0.72, step: 0.21, acceleration: 0.1 },
-  lift: { floor: 0.7, step: 0.22 },
-  turn: { floor: 0.8, step: 0.18 },
-  stride: { floor: 0.8, step: 0.22 },
-  edge: { floor: 0.85, step: 0.19 },
-  minimum: 0.5,
+  // The motor also clamps launches and skates. Leave room above powered cruise.
+  momentum: { floor: 0.72, step: 0.215 },
+  thrust: { floor: 0.52, step: 0.24, accelerationFloor: 0.72, acceleration: 0.19 },
+  lift: { floor: 0.46, step: 0.27 },
+  turn: { floor: 0.6, step: 0.23 },
+  stride: { floor: 0.65, step: 0.26 },
+  edge: { floor: 0.72, step: 0.22 },
+  minimum: 0.36,
 }
 
-/** A headline kind's multiplier at a count. */
-export function headline(kind: 'thrust' | 'lift' | 'turn' | 'stride' | 'edge', count: number) {
+/** A headline kind's multiplier at a given patch power. */
+export function headline(kind: 'momentum' | 'thrust' | 'lift' | 'turn' | 'stride' | 'edge', count: number) {
   const { floor, step } = patchHeadlines[kind]
   return Math.max(patchHeadlines.minimum, floor + count * step)
 }
@@ -75,7 +75,7 @@ export const patchCosts = {
 /** One Weight, Stride or Drone patch's effect beyond the headline. Shares are fractions of the base value. */
 export const patchEffects = {
   /** `drag` is the share of jet acceleration lost; `body` is the visual body scale added: a heavy pilot looks heavy. */
-  weight: { mass: 0.2, push: 0.15, drag: 0.04, stiffness: 0.045, minimumMass: 0.6, body: 0.06 },
+  weight: { mass: 0.24, push: 0.18, drag: 0.05, stiffness: 0.055, minimumMass: 0.6, body: 0.06 },
   /**
    * Share of ground acceleration added, share of slide friction removed, grounded dash speed added, and share of
    * the grounded dash's fuel removed. Run speed is the headline.
@@ -83,11 +83,11 @@ export const patchEffects = {
   stride: { groundAcceleration: 0.085, slideFriction: 0.14, minimumSlideFriction: 0.3, dashSpeed: 1,
     dashFuel: 0.09, minimumDashFuel: 0.35, downhillEntry: 0.5, minimumDownhillEntry: 2.5, slideSteer: 0.35 },
   /** Share of fire rate added, and rounds added to every magazine. */
-  drone: { rate: 0.06, magazine: 1 },
+  drone: { rate: 0.1, magazine: 1 },
 }
 
 /**
- * Cap moments: a kind at the rig's cap unlocks one signature behavior.
+ * Body check and wake stay available from eight stacks through the shared cap.
  * - Weight, the body check: moving faster than `minimumSpeed`, touching a pilot or a loose body shoves it along your
  *   line (no damage), harder the faster you go, and crates burst on contact at any speed.
  * - Thrust, the wake: near top speed (`topShare` of the jets' soft speed), passing within `radius` of a pilot buffets
@@ -95,6 +95,7 @@ export const patchEffects = {
  * The same pilot can't be shoved again for `rehit`.
  */
 export const capMoments = {
+  threshold: 8,
   weight: { minimumSpeed: 7, radius: 1.1, impulse: 14, perSpeed: 0.7, maximum: 34, lift: 0.3, rehit: 0.5 },
   thrust: { topShare: 0.75, radius: 3.8, impulse: 11, lift: 0.25, rehit: 0.8 },
 }
@@ -107,7 +108,7 @@ export const capMoments = {
  *
  * Shares are fractions of the rig's value; other numbers add to it. `minimum…` and `maximum…` bound the result.
  * These sit on top of the headline stats every rig gets (`patchHeadlines`): speed, tank, turning and run speed.
- * Every patch counts fully: stacks are linear, so a capped kind is a big change.
+ * Use patchPower for both the headline and mechanic so late stacks have diminishing returns.
  */
 export const movementPatches = {
   standard: {
@@ -117,18 +118,18 @@ export const movementPatches = {
   /** Kite. */
   glide: {
     /** Share of the glide's gravity removed. */
-    lift: { gravity: 0.18, minimumGravity: 0.26, minimumSpeed: 0.75, speedFloor: 7.5 },
+    lift: { gravity: 0.16, minimumGravity: 0.22, minimumSpeed: 1, speedFloor: 5 },
     /** Dive gain added. */
-    thrust: { diveGain: 0.17 },
+    thrust: { diveGain: 0.29 },
     /** Glide turn rate (rad/s) added, and share of glide drag removed. */
-    turn: { turnRate: 0.45, drag: 0.16, minimumDrag: 0.3 },
+    turn: { turnRate: 0.62, drag: 0.16, minimumDrag: 0.3 },
   },
   /** Anchor. */
   hoverHold: {
     /** Seconds the held hover speed lasts, and share of the dart's fuel cost removed. */
-    lift: { seconds: 0.32, dashFuel: 0.13, minimumDashFuel: 0.55 },
+    lift: { seconds: 0.55, dashFuel: 0.13, minimumDashFuel: 0.55 },
     /** Share of the stopped speed held, and dart speed added. */
-    thrust: { store: 0.05, maximumStore: 1, burstSpeed: 1.7 },
+    thrust: { store: 0.09, maximumStore: 1, burstSpeed: 2.8 },
     /** Ticks off the dart's rearm. */
     turn: { rearmTicks: 1.6, minimumRearmTicks: 2 },
   },
@@ -137,43 +138,42 @@ export const movementPatches = {
     /** Share of the burst's recharge removed. */
     lift: { charge: 0.14, minimumCharge: 0.45 },
     /** Top burst speed added. */
-    thrust: { maximumSpeed: 3.4 },
-    /** Fast turn rate (rad/s) added to its wide turns. Comet's Turn cap keeps it low. */
-    turn: { fastTurnRate: 0.15 },
+    thrust: { maximumSpeed: 5.5 },
+    /** Fast turn rate (rad/s) added to its wide turns. */
+    turn: { fastTurnRate: 0.09 },
   },
   /** Keel. */
   skate: {
     /** Share of slide friction and of the skate's bleed removed. */
     lift: { slideFriction: 0.17, bleed: 0.17, minimum: 0.3 },
     /** Run speed and grounded dash speed added. */
-    thrust: { runSpeed: 1.35, dashSpeed: 1.7 },
+    thrust: { runSpeed: 1.6, dashSpeed: 2.4 },
     /** Slide steer and skate turn rate (rad/s) added. */
-    turn: { slideSteer: 1.3, turnRate: 0.42 },
+    turn: { slideSteer: 1.3, turnRate: 0.65 },
   },
   /** Tether. */
   tether: {
     /** Line range and seconds the line holds. */
-    lift: { range: 4.5, duration: 0.32 },
+    lift: { range: 7, duration: 0.45 },
     /** Reel speed added, and slingshot multiplier added. */
-    thrust: { reel: 1.7, slingshot: 0.085 },
+    thrust: { reel: 3, slingshot: 0.14 },
     /** Extra terrain reach and a wider terrain search in radians. */
     turn: { terrainReach: 3, terrainCone: 0.085 },
   },
 }
 
-/**
- * How many of each kind count, by rig. A pilot collects up to the cap; after a rig swap anything over the new cap
- * falls out (`shedOverflow`). The caps are the rig's shape: Comet builds Thrust and Weight, Kite Lift and Turn,
- * Keel Stride. The air rigs take little Stride.
+/** Shared across every stat and rig. Swapping changes what the stacks do. */
+export const patchCap = 19
+export const milestoneCount = 3
+
+/** Counts drive unlocks, scoring and loot. Only continuous stats use this curve.
+ * The first three pickups give full power. Nine more earn half the remaining gain.
+ * A rig can favor a stat after the first milestone without losing any stacks on swaps.
  */
-export const patchCaps: Record<Rig | 'standard', PatchCounts> = {
-  standard: { lift: 6, thrust: 6, turn: 6, edge: 6, weight: 6, stride: 5, drone: 8 },
-  kite: { lift: 8, thrust: 5, turn: 7, edge: 5, weight: 4, stride: 3, drone: 5 },
-  anchor: { lift: 6, thrust: 4, turn: 7, edge: 7, weight: 6, stride: 3, drone: 8 },
-  tether: { lift: 6, thrust: 6, turn: 5, edge: 6, weight: 8, stride: 4, drone: 5 },
-  comet: { lift: 7, thrust: 8, turn: 4, edge: 5, weight: 7, stride: 4, drone: 4 },
-  seraph: { lift: 8, thrust: 8, turn: 8, edge: 8, weight: 8, stride: 8, drone: 8 },
-  keel: { lift: 7, thrust: 7, turn: 6, edge: 6, weight: 6, stride: 8, drone: 6 },
+export function patchPower(count: number, growth = 1) {
+  if (count <= milestoneCount) return count
+  const extra = Math.min(count, patchCap) - milestoneCount
+  return milestoneCount + growth * 9 * extra / (9 + extra)
 }
 
 /** A down-patch can push a kind this far below zero. */
@@ -215,10 +215,8 @@ export const patchTotal = (patches: PatchCounts) => patchIds.reduce((sum, id) =>
 /** Patches a pilot carries that can spill: the positive ones. */
 export const spillable = (patches: PatchCounts) => patchIds.reduce((sum, id) => sum + Math.max(0, patches[id]), 0)
 
-export const patchCap = (rig: Rig | undefined, patch: Patch) => patchCaps[rig ?? 'standard'][patch]
-
 const handlingNotices = {
-  standard: { lift: 'More fuel between landings', thrust: 'Accelerate harder and carry more speed', turn: 'Carve a tighter return arc' },
+  standard: { lift: 'More fuel, less mass against launches', thrust: 'Accelerate harder and carry more speed', turn: 'Carve a tighter return arc' },
   kite: { lift: 'Glide lower and at slower speeds', thrust: 'Build more speed in the dive', turn: 'Glide through tighter turns' },
   anchor: { lift: 'Hold braking speed longer and dart for less fuel', thrust: 'Bank more braking speed and dart faster', turn: 'Turn tighter and ready the next dart sooner' },
   comet: { lift: 'Recharge the burst sooner', thrust: 'Hit a faster burst on the straight', turn: 'Hold a tighter arc at speed' },
@@ -234,7 +232,6 @@ export function patchSummary(patch: Patch, down = false, rig?: Rig) {
   return name + (down ? ' down' : '') + ' · ' + note
 }
 
-export const milestoneCount = 3
 export const milestones = {
   lift: { name: 'Sky step', lift: 13, push: 4 },
   stride: { name: 'Sprint', ticks: 48, multiplier: 1.65, pulse: 15, entryShare: .65 },

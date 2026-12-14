@@ -1,4 +1,4 @@
-import { capMoments, patchCap } from '../../content/patches/pilot'
+import { capMoments } from '../../content/patches/pilot'
 import { compareEntities, component, type Entity } from '../ecs/world'
 import { dot, flat, length, minus, plus, scale, unit, vec, type Vec3 } from '../movement/math'
 import { cut } from '../physics/stage'
@@ -12,7 +12,7 @@ import type { CombatWorld } from './world'
 
 /**
  * Cap moments (`capMoments`): Weight's body check and Thrust's wake. Like Big Wheel's rams they're collected from the
- * completed movement pass and resolved after, server-side. Each is keyed by the kind being at the pilot's rig cap, so
+ * completed movement pass and resolved after, server-side. Each is keyed by the kind being at or above the unlock threshold, so
  * any rig gets it for free.
  */
 export interface CapShove { pilot: Pilot; target: Entity; vector: Vec3 }
@@ -20,17 +20,14 @@ export interface CapShove { pilot: Pilot; target: Entity; vector: Vec3 }
 /** When a pilot may next shove each body. */
 const shoved = component<Record<Entity, number>>('cap shoved')
 
-export const atCap = (pilot: Pilot, kind: 'weight' | 'thrust') => {
-  const cap = patchCap(pilot.rig.id, kind)
-  return cap > 0 && pilot.patches[kind] >= cap
-}
+export const hasCapMoment = (pilot: Pilot, kind: 'weight' | 'thrust') => pilot.patches[kind] >= capMoments.threshold
 
 export function collectCapShoves(world: CombatWorld, pilots: readonly Pilot[], starts: ReadonlyMap<Entity, Vec3> | undefined): CapShove[] {
   if (!starts || world.prediction) return []
   const shoves: CapShove[] = []
   for (const pilot of pilots) {
     if (isDead(pilot.vitals)) continue
-    const weight = atCap(pilot, 'weight'), thrust = atCap(pilot, 'thrust')
+    const weight = hasCapMoment(pilot, 'weight'), thrust = hasCapMoment(pilot, 'thrust')
     if (!weight && !thrust) continue
     const m = pilot.movement
     const speed = length(m.velocity)
@@ -73,7 +70,7 @@ export function collectCapShoves(world: CombatWorld, pilots: readonly Pilot[], s
 export function resolveCapShoves(world: CombatWorld, shoves: readonly CapShove[]) {
   for (const { pilot, target, vector } of shoves) {
     const ready = Object.fromEntries(Object.entries(world.entities.get(pilot.id, shoved) ?? {}).filter(([, until]) => until > world.tick))
-    const rehit = atCap(pilot, 'weight') ? capMoments.weight.rehit : capMoments.thrust.rehit
+    const rehit = hasCapMoment(pilot, 'weight') ? capMoments.weight.rehit : capMoments.thrust.rehit
     world.entities.set(pilot.id, shoved, { ...ready, [target]: world.tick + ticks(rehit) })
     queueImpulse(world, target, { vector, strong: false, cause: { kind: 'actor', source: pilot.id } })
     if (world.entities.get(target, operatorMotor)) world.policy.pushed?.(pilot.id, target)

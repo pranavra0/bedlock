@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { Color, Mesh, MeshBasicMaterial } from 'three'
-import { noPatches } from '../../../packages/content/patches/pilot'
+import { noPatches, patchCap } from '../../../packages/content/patches/pilot'
 import { vec } from '../../../packages/shared/movement/math'
 import { PilotInk } from './pilot-ink'
 
@@ -17,12 +17,13 @@ it('keeps a hit on the moving pilot and roughens the stroke below 35% health', (
   expect(ink.damage.value).toBe(0)
 })
 
-it('pulses for a ready parry or a rig-specific patch cap', () => {
+it('pulses for a ready parry or the shared patch cap', () => {
   const ink = new PilotInk()
   const time = .14 / .72
-  const patches = { ...noPatches(), lift: 6 }
+  const patches = { ...noPatches(), lift: patchCap - 1 }
   ink.update({ ...pose, patches, rig: 'kite' }, time, 0)
   const base = ink.border.value
+  patches.lift++
   ink.update({ ...pose, patches }, time, 0)
   expect(ink.border.value).toBeGreaterThan(base)
   ink.update({ ...pose, parryReady: true }, time, 0)
