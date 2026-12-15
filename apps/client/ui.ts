@@ -46,6 +46,17 @@ const streakCallouts: Record<number, string> = { 2: 'DOUBLE', 3: 'TRIPLE', 4: 'R
 
 export const lifeCount = (lives: number) => lives === 1 ? '1 life' : `${lives} lives`
 
+export function renderHealth(value: number, max: number, percent?: { value: number }) {
+  const health = value / max
+  const current = element('health-current')
+  const panel = element('player-hud')
+  element('health-fill').style.scale = health + ' 1'
+  panel.classList.toggle('critical', health <= .25)
+  panel.classList.toggle('percent', Boolean(percent))
+  current.style.color = percent ? `hsl(${Math.max(0, 55 - percent.value * 0.4)} 100% ${Math.max(55, 92 - percent.value * 0.25)}%)` : ''
+  bounce(current, percent ? Math.round(percent.value) + '%' : String(Math.ceil(value)))
+}
+
 export class Hud {
   grappleKey = 'V'
   private readonly reticle = element('reticle')
@@ -60,8 +71,6 @@ export class Hud {
   private readonly fuel = element('fuel')
   private readonly fuelMeter = element<HTMLMeterElement>('fuel-fill')
   private readonly playerHud = element('player-hud')
-  private readonly health = element('health-fill')
-  private readonly healthCurrent = element('health-current')
   private readonly ammo = element('ammo')
   private readonly state = element('weapon-state')
   private readonly reload = element('reload-progress')
@@ -348,13 +357,9 @@ export class Hud {
     this.fuel.classList.toggle('spent', rocket.fuel < m.tuning.rocket.capacity)
     text(element('pilot-weapon'), docked ? weapon.name : 'Gunbot ' + drone?.phase)
     text(element('ammo-capacity'), slot ? ' / ' + (unlimitedReserve(slot.weapon) ? '∞' : slot.reserve) : '')
-    this.health.style.scale = health + ' 1'
-    this.playerHud.classList.toggle('critical', health <= 0.25)
     // Sumo: the percent damage model replaces health with a big percent that reddens as it climbs.
     const percent = a.world.entities.get(a.id, damagePercent)
-    this.playerHud.classList.toggle('percent', Boolean(percent))
-    this.healthCurrent.style.color = percent ? `hsl(${Math.max(0, 55 - percent.value * 0.4)} 100% ${Math.max(55, 92 - percent.value * 0.25)}%)` : ''
-    bounce(this.healthCurrent, percent ? Math.round(percent.value) + '%' : String(Math.ceil(a.vitals.value)))
+    renderHealth(a.vitals.value, a.vitals.max, percent)
     const slideFire = hasSlideAmmo(a)
     bounce(this.ammo, slot ? slideFire ? '∞' : String(slot.ammo).padStart(2, '0') : '', 1.14)
     this.ammo.classList.toggle('low', Boolean(slot && !slideFire && slot.ammo <= Math.ceil(weapon.magazine / 4)))
@@ -461,4 +466,16 @@ export function botTable(bots: readonly BotReport[]) {
     }
     return row
   }))
+}
+
+export async function copyInvite(url: URL, invite: HTMLElement) {
+  try {
+    await navigator.clipboard.writeText(url.href)
+    invite.textContent = 'Invite copied'
+  } catch {
+    const field = element<HTMLInputElement>('invite-link')
+    element('invite-field').hidden = false
+    field.value = url.href
+    field.select()
+  }
 }

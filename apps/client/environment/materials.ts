@@ -493,6 +493,39 @@ export const lightingGLSL = /* glsl */ `
   }
 `
 
+// Both the illustrated architecture and the pilot materials sample the same fixtures.
+const indoor = {
+  uIndoor: {value:false}, uPool:{value:Array.from({length:8},()=>new Vector3())},
+  uLamp:{value:[new Vector4(),new Vector4()]}, uBeam:{value:[new Vector4(),new Vector4()]},
+  uOptics:{value:0},
+}
+const indoorGLSL = /* glsl */ `
+  uniform bool uIndoor;
+  uniform int uOptics;
+  uniform vec3 uPool[8];
+  uniform vec4 uLamp[2],uBeam[2];
+  vec3 museumLight(vec3 p, vec3 n, vec3 paint, vec3 base) {
+    vec3 lit=base*.068 + vec3(.005,.006,.008);
+    for(int i=0;i<8;i++) {
+      vec3 ray=uPool[i]-p;
+      float d=max(.01,length(ray));
+      float pool=(1.-smoothstep(1.,6.,d))*(.2+.8*max(0.,dot(n,ray/d)));
+      vec3 tint=i<4?vec3(.98,.47,.19):vec3(.08,.85,.69);
+      lit+=tint*(paint+.11)*pool;
+    }
+    for (int i=0;i<2;i++) {
+      vec3 delta=p-uLamp[i].xyz;
+      float d=max(length(delta),.001);
+      if(d>=uLamp[i].w) continue;
+      float cone=smoothstep(uBeam[i].w,uBeam[i].w+.045,dot(delta/d,uBeam[i].xyz));
+      float facing=.18+.82*max(0.,dot(n,-delta/d));
+      lit+=vec3(1.,.88,.66)*(paint+.13)*cone*facing*(1.-d/uLamp[i].w);
+    }
+    if(uOptics==1) return vec3(.37,1.,.6)*dot(lit+paint*.5+.08,vec3(.3,.6,.1));
+    return lit;
+  }
+`
+
 export class CelMaterial extends MeshToonMaterial {
   readonly damageTint = { value: new Color() }
   readonly damageFlash = { value: 0 }
@@ -505,12 +538,12 @@ export class CelMaterial extends MeshToonMaterial {
 
   override onBeforeCompile(shader: Parameters<MeshToonMaterial['onBeforeCompile']>[0]) {
     const actor = typeof this.finish !== 'number'
-    Object.assign(shader.uniforms, actor ? { ...atmosphere, ...explosionLightUniforms, ...characterUniforms(this.finish as CharacterFinish),
+    Object.assign(shader.uniforms, actor ? { ...indoor, ...atmosphere, ...explosionLightUniforms, ...characterUniforms(this.finish as CharacterFinish),
       uDamageTint: this.damageTint, uDamageFlash: this.damageFlash }
       : { ...lighting, uRimScale: { value: this.finish } })
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <lights_toon_pars_fragment>',
-        (actor ? atmosphereGLSL + characterLightingGLSL + explosionLightingGLSL : lightingGLSL) + '\nvarying vec3 vViewPosition;')
+        (actor ? indoorGLSL + atmosphereGLSL + characterLightingGLSL + explosionLightingGLSL : lightingGLSL) + '\nvarying vec3 vViewPosition;')
       .replace(/#include <lights_toon_fragment>[\s\S]*?(?=#include <opaque_fragment>)/, /* glsl */ `
         mat3 toWorld = transpose(mat3(viewMatrix));
         vec3 fromEye = toWorld * -vViewPosition;
@@ -521,6 +554,7 @@ export class CelMaterial extends MeshToonMaterial {
         vec3 blast = explosionLight(world, worldNormal, diffuseColor.rgb);
         ${actor ? /* glsl */ `
           vec3 actorShade = ${this.finish === 'cloth' ? 'shadeCloth' : 'shadeActor'}(diffuseColor.rgb, worldNormal, -ray);
+          if(uIndoor) actorShade=uOptics==2?vec3(1.,.22,.045)+actorShade*.5:museumLight(world,worldNormal,diffuseColor.rgb,actorShade);
           vec3 outgoingLight = mix(actorShade + totalEmissiveRadiance + blast,
             horizonColor(ray), 0.16 * veil(cameraPosition, world, distanceToEye));
           outgoingLight = waterVeil(outgoingLight, ray, distanceToEye);
@@ -555,6 +589,20 @@ export class EnvironmentMaterials {
     lighting.uThreshold.value = soft ? 0.15 : style.sun.threshold
     lighting.uRimStrength.value = soft ? 0.31 : style.rim.strength
     lighting.uShade.value = soft ? 0.48 : style.shadow.tint
+  }
+
+  /** Indoor palette and two moving cones on the same batched, illustrated surfaces. */
+  nightLighting(pools: readonly Vector3[]) {
+    const material = this.get('architecture')
+    material.defines.NIGHT = 1
+    indoor.uIndoor.value=true
+    indoor.uPool.value=[...pools]
+    Object.assign(material.uniforms,indoor)
+    const lamps=indoor.uLamp.value, directions=indoor.uBeam.value
+    material.uniforms.uShadowTint = { value: new Color(0x7960c6) }
+    material.uniforms.uRimTint = { value: new Color(0x82dfff) }
+    material.needsUpdate = true
+    return { lamps, directions, optics:indoor.uOptics }
   }
 
   get(finish: MaterialFinish) {
@@ -692,6 +740,9 @@ const vertexShader = /* glsl */ `
 `
 
 const fragmentShader = /* glsl */ `
+  #ifdef NIGHT
+    ${indoorGLSL}
+  #endif
   ${lightingGLSL}
   #if LAYERED == 1
     ${illustratedMaterialsGLSL}
@@ -983,6 +1034,9 @@ const fragmentShader = /* glsl */ `
         float cave = (1.0 - smoothstep(-14.,-3.,vWorld.y)) * (1.0 - smoothstep(.15,.65,desertWeight));
         lit = mix(lit, rock, cave);
       }
+      #ifdef NIGHT
+        lit = museumLight(vWorld,normal,paint,lit);
+      #endif
       lit += explosionLight(vWorld, normal, paint);
       gl_FragColor = vec4(aerial(lit, vWorld, -eye, distanceToEye), 1.0);
     #endif

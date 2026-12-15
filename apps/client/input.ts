@@ -195,11 +195,19 @@ export class Input {
     return { yaw: this.yaw, pitch: this.pitch, ads: this.aiming, shoulder: this.shoulder }
   }
 
+  held(code: string) { return this.keys.has(code) }
+
+  axes() {
+    return {
+      z: Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS')),
+      x: Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA')),
+    }
+  }
+
   sample(): MovementInput {
     const facing = this.facing()
     const right = vec(Math.cos(this.yaw), 0, -Math.sin(this.yaw))
-    const ahead = Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS'))
-    const across = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA'))
+    const { x: across, z: ahead } = this.axes()
     const shiftHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
     const boost = shiftHeld && this.shiftStartedAt !== undefined
       && (this.dashCode !== undefined || performance.now() - this.shiftStartedAt >= shiftHoldThresholdMs)

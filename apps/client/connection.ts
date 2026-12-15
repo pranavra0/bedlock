@@ -22,7 +22,7 @@ import { Vector3 } from 'three'
 import { captureEntityPresentation, interpolateEntities } from './entity-presentation'
 import { isMapId, type ArenaMap, type MapId } from '../../packages/content/maps'
 import { FFA_ROOM, type SoloOptions, type RoundStatus } from '../../packages/shared/match/ffa'
-import { length, minus, plus, scale, unit } from '../../packages/shared/movement/math'
+import { length, minus, plus, scale, unit, type Vec3 } from '../../packages/shared/movement/math'
 import { TICK } from '../../packages/shared/movement/tuning'
 import {
   decodeInput,
@@ -284,9 +284,7 @@ export class MatchConnection {
       const spatial = spatialView(live.id, rows)
       if (!a) return { ...(b ?? live), ...spatial }
       if (!b || a.revision !== b.revision || Boolean(a.health) !== Boolean(b.health)) return { ...a, ...spatial }
-      const turn = b.aim.yaw - a.aim.yaw
-      const yaw = a.aim.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * fraction
-      const pitch = a.aim.pitch + (b.aim.pitch - a.aim.pitch) * fraction
+      const { yaw, pitch, position, velocity } = interpolateMotion(a, b, a.aim, b.aim, fraction)
       const from = a.drone, to = b.drone
       const drone = from?.speed !== undefined && to?.speed !== undefined ? { ...from,
         position: plus(from.position, scale(minus(to.position, from.position), fraction)),
@@ -295,8 +293,8 @@ export class MatchConnection {
       } : from
       return {
         ...a, ...spatial, drone,
-        position: a.warps === b.warps ? plus(a.position, scale(minus(b.position, a.position), fraction)) : a.position,
-        velocity: plus(a.velocity, scale(minus(b.velocity, a.velocity), fraction)),
+        position: a.warps === b.warps ? position : a.position,
+        velocity,
         aim: { ...a.aim, yaw, pitch },
       }
     })
@@ -392,5 +390,22 @@ export class MatchConnection {
       }
       this.handlers.event(entry.event, 'predicted', this.id, entry.tick, entry.revision)
     }
+  }
+}
+
+export function serverEndpoint() {
+  return import.meta.env.VITE_BEDLOCK_ENDPOINT
+    || (import.meta.env.DEV ? `${location.protocol}//${location.hostname}:2567` : location.origin)
+}
+
+type Pose = { position: Vec3; velocity: Vec3 }
+type Look = { yaw: number; pitch: number }
+export function interpolateMotion(a: Pose, b: Pose, from: Look, to: Look, fraction: number) {
+  const turn = to.yaw - from.yaw
+  return {
+    yaw: from.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * fraction,
+    pitch: from.pitch + (to.pitch - from.pitch) * fraction,
+    position: plus(a.position, scale(minus(b.position, a.position), fraction)),
+    velocity: plus(a.velocity, scale(minus(b.velocity, a.velocity), fraction)),
   }
 }

@@ -1,6 +1,6 @@
 import { element } from './ui'
 
-export type Page = 'home' | 'play' | 'pilot' | 'session' | 'settings' | 'developer'
+export type Page = 'home' | 'play' | 'spies' | 'pilot' | 'session' | 'settings' | 'developer'
 type Context = 'home' | 'pause' | 'lobby' | 'results'
 
 export class Menu {
@@ -18,7 +18,7 @@ export class Menu {
 
   constructor() {
     for (const [id, page] of [
-      ['open-play', 'play'], ['open-pilot', 'pilot'], ['home-settings', 'settings'], ['pause-settings', 'settings'],
+      ['spies', 'spies'], ['open-play', 'play'], ['open-pilot', 'pilot'], ['home-settings', 'settings'], ['pause-settings', 'settings'],
       ['match-config', 'developer'], ['open-developer', 'developer'],
     ] as const) element(id).onclick = () => this.open(page)
     element('menu-back').onclick = () => this.back()
@@ -69,7 +69,7 @@ export class Menu {
     for (const [name, section] of this.sections) section.hidden = name !== page
     if (page === 'play' || page === 'session') this.sections.get(page)?.prepend(element('primary-action'))
     this.title.textContent = {
-      home: 'Bedlock', play: 'Play', pilot: 'Pilot', settings: 'Settings', developer: 'Developer',
+      home: 'Bedlock', play: 'Play', spies: 'Spies vs. Mercs', pilot: 'Pilot', settings: 'Settings', developer: 'Developer',
       session: { home: 'Bedlock', pause: 'Paused', lobby: 'Multiplayer', results: 'Results' }[this.context],
     }[page]
     element('menu-back').hidden = this.history.length === 0

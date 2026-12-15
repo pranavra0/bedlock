@@ -144,6 +144,18 @@ export class WallReach {
     for (const limb of this.limbs) limb.plant = 0
   }
 
+  grip(anchor: Vec3, facing: Vector3) {
+    this.reset()
+    this.bodyRight.set(-facing.z, 0, facing.x)
+    for (const limb of this.limbs) {
+      if (!limb.arm) continue
+      limb.locate()
+      this.target.copy(anchor).addScaledVector(this.bodyRight, limb.side * .19)
+      this.pole.copy(this.bodyRight).multiplyScalar(limb.side).addScaledVector(facing, -.55)
+      limb.solve(this.target, this.pole, facing, 1, 1)
+    }
+  }
+
   /** The wall vector points toward the face. Pass the last face while the brace releases. */
   apply(elapsed: number, active: boolean, feet: Vector3, wall: Vector3, reach: number, scale: number, facing: Vector3) {
     const toward = wall.dot(facing)

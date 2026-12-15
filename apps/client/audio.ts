@@ -202,7 +202,7 @@ export class GameAudio {
   private cinematic?: CinematicSounds
   private theme?: AudioBufferSourceNode
 
-  resume() {
+  resume(samples?: readonly Cue[]) {
     if (!this.context) {
       const context = new AudioContext()
       this.context = context
@@ -235,8 +235,8 @@ export class GameAudio {
       const reverbReturn = context.createGain()
       reverbReturn.gain.value = 0.3
       this.space.connect(reverb).connect(reverbTone).connect(reverbReturn).connect(this.master)
-      for (const kind of rewardSamples) this.rewards.set(kind, rewardSample(context, kind))
-      for (const cue of cues) {
+      if (!samples) for (const kind of rewardSamples) this.rewards.set(kind, rewardSample(context, kind))
+      for (const cue of samples ?? cues) {
         void fetch(import.meta.env.BASE_URL + 'sfx/' + cue + '.ogg').then(response => response.arrayBuffer())
           .then(data => context.decodeAudioData(data)).then(buffer => {
             this.sounds.set(cue, buffer)
@@ -257,7 +257,7 @@ export class GameAudio {
     if (this.master && this.context) this.master.gain.setTargetAtTime(value * headroom, this.context.currentTime, 0.05)
   }
 
-  queueConfirmation(event: Hit) {
+  queueConfirmation(event: Pick<Hit, 'killed' | 'headshot' | 'melee'>) {
     if (event.melee && !event.killed) return
     const kind = confirmationKind(event)
     const pending = this.pendingConfirmation

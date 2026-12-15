@@ -210,7 +210,7 @@ interface Pose {
   sliding?: boolean
   wall?: { normal: Vec3; gap: number; running?: boolean }
   wallKick?: Vec3
-  mantle?: PilotViewState['mantle']
+  mantle?: PilotViewState['mantle'] & { grip?: Vec3 }
   boost: Vec3
   plunging: boolean
   carried?: boolean
@@ -1105,10 +1105,11 @@ export class Runner {
           this.footPlant.apply(groundAt, position.y, 0.32, (this.compression),
             1 - MathUtils.smoothstep(speed, 0.9, 2.5))
         }
-        if (braceInAir) this.wallReach.apply(step, Boolean(braceWall), this.body.position,
+        if (mantleKey && pose.mantle?.grip) this.wallReach.grip(pose.mantle.grip, this.facing)
+        else if (braceInAir) this.wallReach.apply(step, Boolean(braceWall), this.body.position,
           this.wallWorld, this.wallDistance, 1, this.facing)
         else this.wallReach.reset()
-        this.boneLayer.apply(actingKey?.bones ?? swingKey?.bones ?? mantleKey?.bones)
+        this.boneLayer.apply(actingKey?.bones ?? swingKey?.bones ?? (pose.mantle?.grip ? undefined : mantleKey?.bones))
         this.blade.visible = Boolean(sword) || motion === 'plunge'
       }
       if (heavyCharge) {
@@ -1321,6 +1322,11 @@ export class Runner {
   carryCase(prop: Object3D) {
     const { anatomy } = this.outfit
     anatomy.frame('hand_r', anatomy.bindPosition('hand_r')).add(prop)
+  }
+
+  hideBody() {
+    this.body.visible = this.shadow.visible = false
+    this.blade.visible = this.sheath.visible = false
   }
 
   hideEquipment() { this.sheath.visible = this.blade.visible = this.drone.visible = false }

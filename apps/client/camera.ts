@@ -1,4 +1,4 @@
-import { cameraDistance } from '../../packages/shared/movement/motor'
+import { cameraDistance, type MovementMotor } from '../../packages/shared/movement/motor'
 import { aimPose, facingOf } from '../../packages/shared/combat/aim'
 import { combatTargets, traceShot } from '../../packages/shared/combat/hitboxes'
 import { currentWeapon } from '../../packages/shared/combat/weapons'
@@ -161,6 +161,26 @@ export class FollowCamera {
   clearChase() {
     this.gooseHold = 0
     this.gooseBurst = false
+  }
+
+  shoulderView(motor: MovementMotor, eye: Vec3, aim: Pick<Input, 'yaw' | 'pitch'>, firstPerson: boolean, elapsed: number) {
+    const view = this.view
+    view.rotation.set(aim.pitch, aim.yaw, 0, 'YXZ')
+    view.position.copy(eye)
+    const back = view.getWorldDirection(this.cameraForward).negate()
+    if (!firstPerson) {
+      // Clip the whole diagonal boom, including the over-shoulder offset.
+      this.side.set(1, 0, 0).applyQuaternion(view.quaternion)
+      back.addScaledVector(this.side, .24).normalize()
+      const room = Math.max(0, cameraDistance(motor, eye, back, 2.22) - .08)
+      this.boom = Math.min(room, MathUtils.damp(this.boom, room, 15, elapsed))
+      view.position.addScaledVector(back, this.boom)
+      view.lookAt(this.lookAt.copy(eye).addScaledVector(view.getWorldDirection(this.offset), 12))
+    } else this.boom = 0
+    this.shakeFor = Math.max(0, this.shakeFor - elapsed)
+    this.applyShake(1)
+    this.fovToward(this.fov, elapsed)
+    return this.boom
   }
 
   spectate(operator: Pick<OperatorState, 'position' | 'height' | 'aim'>, arena: Pilot, elapsed: number, ragdoll?: Vec3) {

@@ -40,7 +40,9 @@ function direction(out: Vector3, azimuth: number, elevation: number) {
   out.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el))
 }
 
-export function setCharacterLook(look: CharacterLook) {
+export function setCharacterLook(look: CharacterLook, rim: number = palette.rim, sky: number = palette.skyRim) {
+  rimTint.value.setHex(rim)
+  skyRimTint.value.setHex(sky)
   direction(pilotLighting.uActorKey.value, look.keyAzimuth, look.keyElevation)
   direction(pilotLighting.uActorRim.value, look.rimAzimuth, look.rimElevation)
   pilotLighting.uActorBands.value.set(look.threshold, look.fill, look.softness, look.rim)

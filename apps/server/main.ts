@@ -1,3 +1,4 @@
+import { SpyRoom } from './spies'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { staticAssets } from './static-assets'
@@ -23,6 +24,7 @@ const server = new Server({
     app.use(staticAssets(dist, { maxAge: 0 }))
   } : undefined,
 })
+server.define('spies', SpyRoom)
 server.define(FFA_ROOM, PilotRoom).filterBy(['map'])
 await server.listen(port, host)
 console.log(`Bedlock ${serveClient ? 'game and web' : 'game'} server listening on ${host}:${port}`)

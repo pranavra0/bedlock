@@ -218,7 +218,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
       bot.strikeReadyAt = tick + 75 + Math.floor(bot.random() * 60)
     }
   } else bot.strikeAim = undefined
-  const attackWindow = (tick + bot.seat * 13) % (bot.skill.burst + bot.skill.pause) < bot.skill.burst
+  const attackWindow = inBurst(bot, tick)
   const fire = Boolean((shootSupply || reactionReady || shootPrism) && attackWindow)
   if (recovering(arena) && !stage) {
     const landing = safeLanding(arena, wish)
@@ -280,7 +280,7 @@ export function botCommand(bot: BotBrain, arena: Pilot, tick: number, rivals: re
   const desiredPitch = climbBack ? 0.55 : course && !aimAt ? sense.settle ? 0 : Math.max(-0.4, Math.min(0.7, Math.atan2(course.y + 1.5, Math.max(1, courseFlat))))
     : flightTarget ? Math.asin(look.y) : highPursuit && !deploy && !strikeAim && !prismAim ? Math.max(0.35, Math.asin(look.y)) : aimAt
     ? Math.asin(look.y) + bot.pitchError * settle + drift * 0.5 - arena.look.recoil : pathBoost && step.move === 'launch' ? 0.3 : 0
-  const { yaw, pitch } = trackAim(bot, arena, desiredYaw, desiredPitch, Boolean(deploy))
+  const { yaw, pitch } = trackAim(bot, arena.look.aim, desiredYaw, desiredPitch, Boolean(deploy))
   const warning = warnedSpan(arena.world, at)
   if (warning) {
     wish = vec(0, 0, at.z < warning.bounds.z ? -1 : 1)
@@ -358,9 +358,13 @@ function airReflex(bot: BotBrain, arena: Pilot, tick: number) {
   return { dash, side: reflex.side }
 }
 
+export function inBurst(bot: BotBrain, tick: number) {
+  return (tick + bot.seat * 13) % (bot.skill.burst + bot.skill.pause) < bot.skill.burst
+}
+
 /** Turns the bot's aim toward the desired aim at a bounded rate, so fast movement can outrun its tracking. */
-function trackAim(bot: BotBrain, arena: Pilot, yaw: number, pitch: number, snap: boolean) {
-  const current = bot.aim ?? { yaw: arena.look.aim.yaw, pitch: arena.look.aim.pitch }
+export function trackAim(bot: BotBrain, initial: { yaw: number; pitch: number }, yaw: number, pitch: number, snap: boolean) {
+  const current = bot.aim ?? initial
   const limit = bot.skill.track * TICK
   const turn = Math.atan2(Math.sin(yaw - current.yaw), Math.cos(yaw - current.yaw))
   const step = (delta: number) => Math.max(-limit, Math.min(limit, delta * 0.45))

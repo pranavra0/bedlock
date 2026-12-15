@@ -20,6 +20,7 @@ interface LocalPose {
   direction: Vec3
   aiming: boolean
   interrupt?: boolean
+  hideBody?: boolean
   grounded?: boolean
   /** The camera this frame was framed with, and how far the aim rig has blended to the sights. */
   sights?: { camera: Camera; ads: number }
@@ -33,10 +34,10 @@ export class PilotView {
   private readonly wallSurface: WallSurfaceAt = (origin, direction, distance) =>
     stageSurface(this.ragdollWorld.world, origin, direction, distance)
 
-  constructor(private readonly scene: Scene, private readonly ragdollWorld: RagdollWorld, appearance?: Appearance) {
+  constructor(private readonly scene: Scene, private readonly ragdollWorld: RagdollWorld, appearance?: Appearance, private readonly tactical = false) {
     this.appearance = appearance
     this.runner = new Runner(scene, ragdollWorld, true, true, appearance, this.wallSurface)
-    this.runner.installInk()
+    if (!this.tactical) this.runner.installInk()
   }
 
   /** Restyles the pilot; a different base body rebuilds the rig. */
@@ -44,10 +45,10 @@ export class PilotView {
     if (appearance === this.appearance) return
     this.appearance = appearance
     this.runner.ink.dispose()
-    if (this.runner.setAppearance(appearance)) return this.runner.installInk()
+    if (this.runner.setAppearance(appearance)) return this.tactical ? undefined : this.runner.installInk()
     this.runner.dispose()
     this.runner = new Runner(this.scene, this.ragdollWorld, true, true, appearance, this.wallSurface)
-    this.runner.installInk()
+    if (!this.tactical) this.runner.installInk()
     this.revision = undefined
   }
 
@@ -66,12 +67,12 @@ export class PilotView {
     this.runner.ringOut(point, velocity, stage, twinkle)
   }
 
-  update(state: PilotViewState & { patches?: PatchCounts; seat?: number }, tick: number, elapsed: number, groundAt: (position: Vec3) => Vec3 | undefined, local?: LocalPose) {
+  update(state: PilotViewState & { mantle?: { grip?: Vec3 }; patches?: PatchCounts; seat?: number }, tick: number, elapsed: number, groundAt: (position: Vec3) => Vec3 | undefined, local?: LocalPose) {
     if (this.revision !== undefined && (this.revision !== state.revision)) {
       this.runner.resetCombatPose()
     }
     this.revision = state.revision
-    this.runner.ink.update(state, seconds(tick), elapsed, this.reducedMotion.matches)
+    if (!this.tactical) this.runner.ink.update(state, seconds(tick), elapsed, this.reducedMotion.matches)
     const { position, aim, meleeWindup } = state
     const age = meleeWindup && seconds(tick - meleeWindup.from)
     const duration = meleeWindup?.heavy ? swordTuning.heavyWindup : swordTuning.lightWindup
@@ -85,6 +86,8 @@ export class PilotView {
       local?.yaw ?? aim.yaw, local?.direction ?? directionOf(aim.yaw, aim.pitch), elapsed, state.health > 0,
       state.drone && state.drone.phase !== 'docked' ? state.drone : undefined, windup, state.grounded ? position : groundAt(position), local?.aiming ?? aim.ads,
       local ? groundAt : undefined, local?.interrupt)
+    if (local?.hideBody) this.runner.hideBody()
+    if (this.tactical && !local?.sights) this.runner.hideEquipment()
     if (local?.sights) this.runner.holdInView(local.sights.camera, local.sights.ads)
   }
 

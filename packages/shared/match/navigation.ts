@@ -13,7 +13,7 @@ const footLine = vec(0, 0.6)
 /** tan(35°): the steepest straight shortcut a bot takes on a map with rolling ground. */
 const shortcutGrade = 0.7
 
-export function hasFloor(arena: Pilot, position: Vec3, depth = 0.85) {
+export function hasFloor(arena: Pick<Pilot, 'world'>, position: Vec3, depth = 0.85) {
   return !hasClearPath(arena.world.terrain, plus(position, vec(0, 0.35)), plus(position, vec(0, -depth)))
 }
 
@@ -22,7 +22,7 @@ export function hasFloor(arena: Pilot, position: Vec3, depth = 0.85) {
  * 0.5 of rise. A map with `slopedShortcuts` allows a 35° grade, and its floor may sag a little
  * below the straight line, as it does across a gentle hollow.
  */
-export function clearWalk(arena: Pilot, from: Vec3, to: Vec3) {
+export function clearWalk(arena: Pick<Pilot, 'world'>, from: Vec3, to: Vec3) {
   const delta = minus(to, from)
   const sloped = arena.world.map?.slopedShortcuts === true
   if (Math.abs(delta.y) > (sloped ? Math.max(0.5, length(flat(delta)) * shortcutGrade) : 0.5)) return false
@@ -115,7 +115,7 @@ function nearestNodes(navigation: readonly NavigationNode[], position: Vec3, mod
   return nearest
 }
 
-function anchors(arena: Pilot, position: Vec3, navigation: readonly NavigationNode[]) {
+function anchors(arena: Pick<Pilot, 'world'>, position: Vec3, navigation: readonly NavigationNode[]) {
   const nearest = nearestNodes(navigation, position, 'anchors')
   const reachable = []
   for (const anchor of nearest) {
@@ -125,8 +125,12 @@ function anchors(arena: Pilot, position: Vec3, navigation: readonly NavigationNo
   return reachable
 }
 
-export function findRoute(arena: Pilot, from: Vec3, to: Vec3): RouteStep[] {
+export function findRoute(arena: Pick<Pilot, 'world'>, from: Vec3, to: Vec3): RouteStep[] {
   const navigation = holedRoutes(arenaMap(arena.world).routes(arena.world), arena.world.holes)
+  return routeOnGraph(arena, navigation, from, to)
+}
+
+export function routeOnGraph(arena: Pick<Pilot, 'world'>, navigation: readonly NavigationNode[], from: Vec3, to: Vec3): RouteStep[] {
   if (distance(from, to) < 15 && clearWalk(arena, from, to)) return [{ position: to, move: 'run' }]
   if (!navigation.length) return []
   const sources = anchors(arena, from, navigation)

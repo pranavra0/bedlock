@@ -83,10 +83,10 @@ import { pilots, pilotName, useCallsigns } from './pilots'
 import { PilotView } from './pilot-view'
 import { RagdollWorld } from './character/ragdoll-world'
 import { OpponentViews } from './opponent-view'
-import { MatchConnection, type EventPhase, type PresentedMatch } from './connection'
+import { serverEndpoint, MatchConnection, type EventPhase, type PresentedMatch } from './connection'
 import { contactFor, impactFeedback, type ContactPose } from './impact-feedback'
 import { AnimeImpact } from './anime-impact'
-import { botTable, element, Hud, lifeCount, showDeathStatus, text } from './ui'
+import { botTable, copyInvite, element, Hud, lifeCount, showDeathStatus, text } from './ui'
 import { persistControls } from './developer-ui'
 import { Menu } from './menu'
 import { createMenuCamera, MenuStage } from './menu-stage'
@@ -104,6 +104,19 @@ const message = element('pause-message')
 const search = new URL(location.href).searchParams
 
 async function start() {
+  if (search.has('spies')) {
+    const { startSpies } = await import('./spies')
+    await startSpies(canvas, search.get('spies'))
+    return
+  }
+  for (const mode of ['practice', 'host']) {
+    element('ops-' + mode).onclick = () => {
+      location.search = new URLSearchParams({
+        spies: '', mode, role: element<HTMLSelectElement>('ops-role').value,
+        difficulty: element<HTMLSelectElement>('ops-skill').value,
+      }).toString()
+    }
+  }
   if (search.has('editor')) {
     const { startWorldEditor } = await import('./world-editor/editor')
     await startWorldEditor(canvas)
@@ -115,6 +128,7 @@ async function start() {
     return
   }
   const menu = new Menu()
+  element<HTMLButtonElement>('open-play').disabled = false
   const benchmarkBuild = import.meta.env.MODE === 'benchmark'
   const capture = (import.meta.env.DEV || benchmarkBuild) && search.has('capture')
   const captureEvents: CombatEvent[] = []
@@ -1090,8 +1104,7 @@ async function start() {
     text(joinLabel, 'Connecting…')
     message.hidden = true
     try {
-      const endpoint = import.meta.env.VITE_BEDLOCK_ENDPOINT
-        || (import.meta.env.DEV ? `${location.protocol}//${location.hostname}:2567` : location.origin)
+      const endpoint = serverEndpoint()
       let joining: MatchConnection | undefined
       joining = await MatchConnection.connect(endpoint, pilotInvite, {
         ...handlers, closed() { if (connection === joining) handlers.closed() },
@@ -1112,15 +1125,7 @@ async function start() {
     const url = new URL(location.href)
     url.searchParams.set('ffa', connection.code)
     url.searchParams.set('map', map.id)
-    try {
-      await navigator.clipboard.writeText(url.href)
-      invite.textContent = 'Invite copied'
-    } catch {
-      const field = element<HTMLInputElement>('invite-link')
-      element('invite-field').hidden = false
-      field.value = url.href
-      field.select()
-    }
+    await copyInvite(url, invite)
   }
 
   function slider(id: string, update: (value: number) => string) {
@@ -1227,7 +1232,11 @@ async function start() {
   }
   window.addEventListener('resize', resize)
   resize()
+  // The front menu can open while the arena assets are loading.
+  const initialPage = menu.current.page
   switchArena(range)
+  if (initialPage === 'play' || initialPage === 'spies') menu.open('play')
+  if (initialPage === 'spies') menu.open('spies')
   resetJoin()
   if (review) {
     connection = MatchConnection.solo(handlers, map)

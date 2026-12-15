@@ -334,12 +334,15 @@ function movementEvents(entity: Pilot, before: Vec3, grounded: boolean, mode: Mo
       direction: unit(m.velocity), speed: length(m.velocity) })
   }
   if (onGround && !slick && (current === 'Run' || current === 'Crouch')) {
-    entity.look.stride += length(flat(minus(position, before)))
-    if (entity.look.stride >= 2.15) {
-      entity.look.stride -= 2.15
-      emitCombat(entity, { type: 'footstep', point: position })
-    }
+    if (takeStep(entity, before)) emitCombat(entity, { type: 'footstep', point: position })
   }
+}
+
+export function takeStep(entity: Pilot, before: Vec3) {
+  entity.look.stride += length(flat(minus(entity.movement.position, before)))
+  if (entity.look.stride < 2.15) return false
+  entity.look.stride -= 2.15
+  return true
 }
 
 function tryBouncePad(entity: Pilot, before: Vec3) {

@@ -350,7 +350,7 @@ function validatedInput(input: MovementInput): MovementInput {
   }
 }
 
-function updateCrouch(motor: MovementMotor, held: boolean) {
+export function updateCrouch(motor: MovementMotor, held: boolean) {
   const t = motor.tuning
   if (held) {
     setHeight(motor, t.crouchingHeight)
@@ -411,6 +411,12 @@ function accelerateOnGround(motor: MovementMotor, wish: Vec3, steering = 1, acce
     }
   }
   const speed = standing ? t.runSpeed : t.crouchSpeed
+  driveOnGround(motor, wish, speed, steering, acceleration, tangent, carried)
+}
+
+export function driveOnGround(motor: MovementMotor, wish: Vec3, speed: number, steering = 1, acceleration = 1,
+  tangent = unit(reject(wish, motor.surfaceNormal)), carried = reject(motor.velocity, motor.surfaceNormal)) {
+  const t = motor.tuning
   const difference = minus(scale(tangent, speed), carried)
   const rate = length(wish) ? t.groundAcceleration * acceleration : t.groundFriction
   motor.velocity = plus(carried, scale(unit(difference), Math.min(length(difference), rate * TICK * steering)))
