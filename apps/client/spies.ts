@@ -2,7 +2,8 @@ import { Client } from '@colyseus/sdk'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { Color, Scene } from 'three'
 import { apexRelay, type Appearance, appearanceForId } from '../../packages/content/cosmetics/appearance'
-import { drop, gates, pipe, rules as r, sites, solids } from '../../packages/content/match/spies'
+import { defaultInfiltrationMap, infiltrationMap, rules as r } from '../../packages/content/match/spies'
+import { gear, kits, mercWeapons, readLoadout, type Loadout } from '../../packages/content/match/infiltration-gear'
 import { directionOf, facingOf } from '../../packages/shared/combat/aim'
 import type { CombatEvent } from '../../packages/shared/combat/combat-input'
 import {
@@ -35,7 +36,8 @@ import { Menu } from './menu'
 import { PilotView } from './pilot-view'
 import { pilots } from './pilots'
 import { loadAppearance } from './profile'
-import { copyInvite, element, renderHealth, text } from './ui'
+import { copyInvite, element, text } from './ui'
+import { setupSpyVoice } from './spy-voice'
 import './spies.css'
 
 // Anchor the ink, HUD and team roster in Bedlock's pilot palette.
@@ -44,6 +46,7 @@ const teamSeat = (spy: boolean, slot: number) => (spy ? [6, 5] : [0, 3])[slot % 
 function uniform(base: Appearance, spy: boolean): Appearance {
   if (!spy) {
     const relay = apexRelay(base)
+    relay.items.shoes = { id: 'sneakers', tints: [5, 21] }
     for (const item of Object.values(relay.items)) item.tints = item.tints.map((t) => t === 7 ? 10 : t)
     return relay
   }
@@ -53,7 +56,7 @@ function uniform(base: Appearance, spy: boolean): Appearance {
     items: {
       top: { id: 'turtleneck', tints: [5, 21, 23] },
       bottoms: { id: 'joggers', tints: [4, 5, 21] },
-      shoes: { id: 'relay-boots', tints: [5, 21, 23] },
+      shoes: { id: 'sneakers', tints: [5, 21] },
       faceAccessory: { id: 'visor', tints: [23, 5, 21] },
     },
   }
@@ -73,9 +76,13 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
   const brief = element('pause'), note = element('lobby-status'), play = element<HTMLButtonElement>('play')
   element('round-lobby').hidden = element('leave-match').hidden = false
   element('open-developer').hidden = element('pause-settings').hidden = true
+  element('frame-counter').hidden = true
   element('leave-match').onclick = () => location.assign('./')
   text(element('pause-title'), 'Spies vs. Mercs')
-  text(note, 'Loading Pelagic Museum…')
+  text(note, 'Loading infiltration…')
+  const loadoutKey = 'bedlock-infiltration-kit'
+  let loadout: Loadout = readLoadout(undefined)
+  try { loadout = readLoadout(JSON.parse(localStorage.getItem(loadoutKey) ?? 'null')) } catch { /* use defaults */ }
   const params = new URLSearchParams(location.search)
   const role = params.get('role') === 'merc' ? 'merc' : 'spy'
   const skill = params.get('difficulty')
@@ -83,21 +90,62 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
   const practice = !invite && params.get('mode') !== 'host'
   const hud = document.createElement('div')
   hud.id = 'ops'
-  hud.innerHTML = '<section></section><strong></strong><aside></aside>'
+  hud.innerHTML = `
+    <div class="ops-location"><b></b><span></span></div>
+    <div class="ops-round">
+      <div><time></time><span></span></div>
+      <div class="ops-objective"><b></b><span></span></div>
+    </div>
+    <strong class="ops-prompt"></strong>
+    <meter class="ops-progress" min="0" max="1" aria-label="Interaction progress" hidden></meter>
+    <aside class="ops-contacts" aria-label="Sensor contacts"></aside>
+    <div class="ops-vitals"><span>Health</span><b class="ops-light"></b><meter min="0" max="100" low="25" aria-label="Health"></meter></div>
+    <div class="ops-equipment">
+      <div class="ops-weapon"><b></b><span></span></div>
+      <div class="ops-mode"></div>
+      <ol aria-label="Equipment slots"></ol>
+    </div>
+    <footer></footer>`
   element('game').append(hud)
-  const objectives = hud.querySelector('section')!,
-    prompt = hud.querySelector('strong')!,
-    sounds = hud.querySelector('aside')!
+  const roleLabel = hud.querySelector<HTMLElement>('.ops-location b')!, area = hud.querySelector<HTMLElement>('.ops-location span')!
+  const timer = hud.querySelector('time')!, leg = hud.querySelector<HTMLElement>('.ops-round span')!
+  const objective = hud.querySelector<HTMLElement>('.ops-objective b')!, lives = hud.querySelector<HTMLElement>('.ops-objective span')!
+  const prompt = hud.querySelector<HTMLElement>('.ops-prompt')!, progress = hud.querySelector<HTMLMeterElement>('.ops-progress')!
+  const sounds = hud.querySelector('aside')!, radio = hud.querySelector('footer')!
+  const health = hud.querySelector<HTMLMeterElement>('.ops-vitals meter')!
+  const lightStatus = hud.querySelector<HTMLElement>('.ops-light')!
+  const equipment = hud.querySelector('.ops-equipment ol')!
+  const weaponLabel = hud.querySelector<HTMLElement>('.ops-weapon b')!, ammo = hud.querySelector<HTMLElement>('.ops-weapon span')!
+  const modeLabel = hud.querySelector<HTMLElement>('.ops-mode')!
   try {
     await Promise.all([RAPIER.init(), loadModels()])
+    const appearance = loadAppearance()
+    const client = new Client(serverEndpoint())
+    const room = practice ? undefined : invite
+      ? await client.joinById(invite, { appearance, loadout })
+      : await client.create('spies', {
+        role, difficulty, appearance, loadout,
+        interceptable: params.get('radio') === '1', map: params.get('map'),
+      })
+    if (room && room.name !== 'spies') {
+      await room.leave()
+      throw Error('Wrong room type')
+    }
+    const selectedMap = room ? infiltrationMap(await room.request('infiltration-map'))
+      : infiltrationMap(params.get('map')) ?? defaultInfiltrationMap
+    if (!selectedMap) {
+      await room?.leave()
+      throw Error('This infiltration map is unavailable')
+    }
+    const map = selectedMap
+    const { breaker, drop, name: mapName, roomName, sites, solids } = map
     const game = makeGameRenderer(canvas), scene = new Scene(), follow = new FollowCamera(), camera = follow.view
     camera.near = .035
-    const station = buildStation(scene)
+    const station = buildStation(scene, map)
 
     const reduced = matchMedia('(prefers-reduced-motion: reduce)')
     const physics = new RagdollWorld(solids), audio = new GameAudio()
     const actors = new Map<string, ReturnType<typeof actor>>()
-    const appearance = loadAppearance()
     let profiles = new Map<string, Appearance>()
     const resize = () => {
       camera.aspect = innerWidth / innerHeight
@@ -109,27 +157,60 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
     window.addEventListener('resize', resize)
     const terrain = createStage(solids), motor = createMotor(terrain, vec())
     const ground = (p: Vec3) => groundPosition(terrain, p, 10)
-    const local = practice ? new Infiltration(difficulty) : undefined
-    const client = new Client(serverEndpoint())
-    const room = practice
-      ? undefined
-      : invite
-      ? await client.joinById(invite, { appearance })
-      : await client.create('spies', { role, difficulty, appearance })
+    const local = practice ? new Infiltration(difficulty, map) : undefined
     const id = room?.sessionId ?? 'local'
-    local?.join(id, role === 'spy')
-    if (room) {
-      if (room.name !== 'spies') {
-        await room.leave()
-        throw Error('Wrong room type')
+    local?.join(id, role === 'spy', loadout)
+    const setup = document.createElement('details')
+    setup.className = 'ops-kit'
+    setup.innerHTML = '<summary>Loadouts</summary>'
+    const applyKit = () => {
+      localStorage.setItem(loadoutKey, JSON.stringify(loadout))
+      local?.loadout(id, loadout)
+      room?.send('loadout', loadout)
+    }
+    for (const role of ['spy', 'merc'] as const) {
+      const field = document.createElement('fieldset')
+      const legend = document.createElement('legend')
+      text(legend, role === 'spy' ? 'Spy' : 'Merc')
+      field.append(legend)
+      const selects = loadout[role].map((item, i) => {
+        const select = document.createElement('select')
+        select.setAttribute('aria-label', legend.textContent + ' equipment ' + (i + 1))
+        for (const option of kits[role]) select.add(new Option(gear[option].label, option, false, option === item))
+        select.onchange = () => {
+          const value = kits[role].find((option) => option === select.value)!
+          const previous = loadout[role].indexOf(value)
+          if (previous >= 0) {
+            loadout[role][previous] = loadout[role][i]
+            selects[previous].value = loadout[role][i]
+          }
+          loadout[role][i] = value
+          applyKit()
+        }
+        field.append(select)
+        return select
+      })
+      if (role === 'merc') {
+        const select = document.createElement('select')
+        select.setAttribute('aria-label', 'Merc weapon')
+        for (const [key, w] of Object.entries(mercWeapons)) select.add(new Option(w.label, key, false, key === loadout.weapon))
+        select.onchange = () => { loadout.weapon = readLoadout({ weapon: select.value }).weapon; applyKit() }
+        field.append(select)
       }
-      room.onMessage('profiles', (table) => {
+      setup.append(field)
+    }
+    setup.append('Changes apply on your next spawn.')
+    note.after(setup)
+    if (room) {
+      const showProfiles = (table: unknown) => {
         profiles = readProfiles(table)
         for (const [key, a] of actors) {
           const profile = profiles.get(key)
           if (profile) a.view.setAppearance(uniform(profile, a.spy))
         }
-      })
+      }
+      room.onMessage('profiles', showProfiles)
+      void room.request('profiles').then(showProfiles).catch(() => {})
       const url = new URL(location.pathname, location.origin)
       url.searchParams.set('spies', room.roomId)
       history.replaceState(null, '', url)
@@ -137,20 +218,25 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
       const copy = element('invite-match')
       copy.onclick = () => copyInvite(url, copy)
     }
+    const voice = room && setupSpyVoice(room, setup, hud)
     let frame: SpyFrame | undefined, seq = 0, light = false, closed = false, lastHit = 0
-    let vision = 0, gadget = 0
-    const opened = [false, false]
+    let vision = 0, gadget = 0, lastSlot = 0, alternate = 0, exit = false, signal = false
+    const opened = new Set<string>()
     let pending: Command[] = []
-    let heardThrough = 0
-    let lastRoster = '', lastLabels = '', lastSounds = ''
+    const heard = new Map<string, number>()
+    let lastRoster = '', lastLabels = '', lastSignals = ''
     let previous: SpyFrame | undefined, received = 0
     const input = new Input(canvas, (locked) => {
       brief.hidden = locked
       if (!locked) menu.focus()
     }, (code) => {
+      voice?.press(code)
       if (code === 'KeyV') vision = (vision + 1) % 3
-      if (/^Digit[123]$/.test(code)) gadget = Number(code.at(-1))
+      if (/^Digit[1234]$/.test(code)) gadget = lastSlot = Number(code.at(-1))
       if (code === 'KeyF') light = !light
+      if (code === 'KeyX') alternate = (alternate + 1) % 3
+      if (code === 'KeyG') exit = true
+      if (code === 'KeyZ') signal = true
     })
     const sliders = ['sensitivity', 'fov', 'volume'].map((key) => element<HTMLInputElement>(key))
     persistControls('bedlock-player-settings', sliders, () => {
@@ -162,6 +248,8 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
       audio.resume([
         'gun-pistol',
         'gun-smg',
+        'gun-shotgun',
+        'blast-small',
         'swing-light',
         'death',
         'confirm-hit',
@@ -174,6 +262,7 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
       void canvas.requestPointerLock()
     }
     room?.onLeave(() => {
+      voice?.dispose()
       closed = true
       document.exitPointerLock()
       brief.hidden = false
@@ -182,6 +271,9 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
     })
     function receive(s: SpyFrame) {
       const me = s.players.find((p) => p.id === id)!
+      voice?.players(s.seats.filter(p => !p.bot && p.id !== id).map(p => ({
+        id: p.id, name: profiles.get(p.id)?.callsign || 'Pilot ' + (p.slot + 1),
+      })), me.health && !s.winner ? s.life : undefined)
       if (frame?.life !== s.life) {
         pending = []
         input.zoomSensitivity = me.spy ? 1 : r.turnScale
@@ -189,19 +281,25 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
         input.pitch = me.pitch
         input.clear()
         light = false
-        vision = gadget = 0
+        vision = gadget = lastSlot = alternate = 0
         follow.clearMotion()
+      }
+      if (frame?.view && !s.view) {
+        input.yaw = me.yaw
+        input.pitch = me.pitch
       }
       previous = room ? frame : undefined
       received = performance.now()
       frame = s
       pending = pending.filter((c) => c.seq > s.ack)
-      s.opened.forEach((open, i) => {
-        if (opened[i] !== open) {
-          setGate(terrain, i, open)
-          opened[i] = open
-        }
-      })
+      for (const door of map.doors) {
+        const open = s.openDoors.includes(door.id)
+        if (opened.has(door.id) === open) continue
+        setGate(terrain, door, open)
+        setGate(physics.world, door, open)
+        if (open) opened.add(door.id)
+        else opened.delete(door.id)
+      }
       motor.position = { ...me.position }
       motor.velocity = { ...s.velocity }
       motor.grounded = s.grounded
@@ -209,16 +307,16 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
       motor.surfaceNormal = s.surfaceNormal
       setHeight(motor, me.height)
       syncCollider(motor)
-      if (me.health && !s.held && s.stun <= 0 && !s.pause) {
-        for (const c of pending) move(motor, c, me.spy)
+      if (me.health && !s.held && s.stun <= 0 && !s.pause && !s.view) {
+        for (const c of pending) move(motor, c, me.spy, s.gassed, map)
       }
       if (!input.locked) {
         text(
           note,
-          'Pelagic Museum · ' + s.difficulty + ' bots · ' +
-            (me.spy
-              ? 'Hold E at two sites. Return B to tickets. C crawls, Space grips, click stuns, E takes down. V cycles optics. 1 smoke · 2 flash · 3 chaff.'
-              : 'Defend two sites. F light · V motion / EM · 1 sensor · 2 flash · click fire · R reload.'),
+          mapName + ' · ' + (me.spy
+            ? 'Recover three disks with E and take them to the bank. C crawl · Space climb · Alt walk · click stun.'
+            : 'Stop the spies from banking three disks. F flashlight · click fire · right click aim · Q strike · R reload.') +
+            ' V optics · 1–4 gear · X mode · G exit feed · Z callout.',
         )
         const roster = s.seats.slice().sort((a, b) => a.slot - b.slot).map((p) => {
           const pilot = pilots[teamSeat(p.spy, p.slot)]
@@ -258,14 +356,16 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
         if (local && !input.locked) return
         if (!s.pause && me.health) {
           const motion = input.sample()
-          const command = {
+          const command: Command = {
             seq: ++seq,
             yaw: input.yaw,
             pitch: input.pitch,
             ...input.axes(),
             fire: input.sampleCombat().fire,
             vision,
-            gadget,
+            gadget, alternate, exit, signal, zoom: !me.spy && input.aiming,
+            melee: input.held('KeyQ'),
+            walk: input.held('AltLeft') || input.held('AltRight'),
             reload: input.held('KeyR'),
             light,
             jump: motion.jump || !!motion.jumpHeld,
@@ -274,11 +374,12 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
             use: input.held('KeyE'),
           }
           gadget = 0
+          exit = signal = false
           if (room) {
             room.send('input', { life: s.life, command })
             pending.push(command)
             if (pending.length > 30) pending.shift()
-            move(motor, s.held || s.stun > 0 ? idle : command, me.spy)
+            if (!s.view) move(motor, s.held || s.stun > 0 ? idle : command, me.spy, s.gassed, map)
           } else local!.input(id, s.life, command)
         }
         if (local) {
@@ -292,30 +393,25 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
       const origin = eye(motor), dir = directionOf(yaw, pitch)
       const anchor = me.spy && me.climbing ? plus(origin, vec(0, -.28)) : origin
       const distance = follow.shoulderView(
-        motor,
-        anchor,
-        { yaw, pitch: pitch + s.recoil },
-        !me.spy && !!me.health,
-        elapsed,
+        motor, anchor, { yaw, pitch: pitch + s.recoil }, !me.spy && !!me.health, elapsed, !me.spy && input.aiming,
       )
+      if (s.view) {
+        camera.position.copy(s.view.point)
+        camera.rotation.set(s.view.pitch, s.view.yaw, 0, 'YXZ')
+      }
       physics.step(elapsed)
       station.update(s, me.spy)
       canvas.style.filter = s.blind > 0
-        ? 'brightness(0) invert(.85)'
-        : !me.spy && s.vision === 1
-        ? 'grayscale(1) contrast(1.45)'
-        : !me.spy && s.vision === 2
-        ? 'sepia(1)'
-        : me.spy && s.vision === 2
-        ? 'contrast(1.3)'
-        : 'none'
-      // The listener receives only a sector for hostile sprints, even through cover.
-      for (const step of s.audibleSteps) {
-        if (step.tick <= heardThrough) continue
-        const point = plus(origin, scale(facingOf(step.bearing), r.hearing / 2))
-        audio.event({ type: 'footstep', point, heavy: true }, origin, dir)
+        ? 'brightness(0) invert(' + Math.min(.94, .2 + s.blind / 130).toFixed(3) + ')'
+        : s.view ? 'contrast(1.08) saturate(.54)' : 'none'
+      for (const event of s.evidence) {
+        const key = [event.tick, event.kind, event.bearing, event.distance].join('/')
+        if (heard.has(key)) continue
+        heard.set(key, event.tick)
+        const p = plus(plus(origin, scale(facingOf(event.bearing), event.distance)), vec(0, event.elevation * 3))
+        audio.infiltration(event.kind, p, origin, dir, event.muffled)
       }
-      heardThrough = s.tick
+      for (const [key, tick] of heard) if (s.tick - tick > 200) heard.delete(key)
       let beam = 0
       for (const [key, a] of actors) {
         a.layer.visible = false
@@ -340,14 +436,14 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
         }
         a.layer.visible = true
         const pose = own ? motor : p
-        const suspended = p.climbing && Math.abs(p.position.z - pipe.z) < .52 &&
-          Math.abs(p.position.x - pipe.x) < pipe.half && p.position.y < 2.3
+        const suspended = p.climbing && map.grips.find(grip => Math.abs(p.position.z - grip.z) < grip.depth &&
+          Math.abs(p.position.x - grip.x) < grip.half && p.position.y < grip.maxY)
         const gripFacing = suspended ? vec(0, 0, -1) : facingOf(p.yaw)
-        const weapon = p.spy ? 'pistol' : 'smg'
-        const aim = { yaw: own ? yaw : p.yaw, pitch: own ? pitch : p.pitch, ads: true, shoulder: 1 }
+        const weapon = p.weapon
+        const aim = { yaw: own ? yaw : p.yaw, pitch: own ? pitch : p.pitch, ads: !p.spy || s.tick - p.shot < 30 && !!p.shot, shoulder: 1 }
         const facing = own ? dir : directionOf(p.yaw, p.pitch)
         const from = eye(pose)
-        if (p.light) {
+        if (p.light && beam < station.lamps.length) {
           station.lamps[beam].set(from.x, from.y, from.z, r.beam)
           station.directions[beam++].set(facing.x, facing.y, facing.z, Math.cos(r.beamAngle))
         }
@@ -364,7 +460,7 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
         if (p.shot && a.shot !== p.shot && s.tick - p.shot < 6) {
           const event: CombatEvent = { type: 'shot', weapon, from, to: from, source: p.id, surface: false }
           a.view.attack(event, p.shot)
-          audio.event(event, origin, dir)
+          if (own || p.spy === me.spy) audio.event(event, origin, dir)
           a.shot = p.shot
         }
         if (p.hurt && a.hurt !== p.hurt && s.tick - p.hurt < 6) {
@@ -383,7 +479,7 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
                 progress: Math.abs(p.velocity.y) < .2 ? .16 : .55,
                 direction: gripFacing,
                 grip: suspended
-                  ? vec(pose.position.x, pipe.y - .33, pipe.z)
+                  ? vec(pose.position.x, suspended.y - .33, suspended.z)
                   : plus(plus(pose.position, vec(0, 1.57)), scale(gripFacing, .34)),
               }
               : undefined,
@@ -408,9 +504,10 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
             ? {
               yaw,
               direction: dir,
-              aiming: true,
-              hideBody: !!me.health && distance < .9,
-              sights: !me.spy && me.health ? { camera, ads: 1 } : undefined,
+              aiming: aim.ads,
+              tacticalRaised: aim.ads,
+              hideBody: !!me.health && !s.view && distance < .9,
+              sights: !me.spy && me.health && !s.view ? { camera, ads: input.aiming ? 1 : .84 } : undefined,
             }
             : undefined,
         )
@@ -421,79 +518,78 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
         lastHit = s.hit
       }
       const seconds = Math.ceil(s.remaining / 60)
-      for (const key of ['pilot-round', 'player-hud', 'aim-hud', 'reticle']) element(key).hidden = !input.locked
       hud.hidden = !input.locked
-      text(element('pilot-time'), Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'))
-      text(element('pilot-phase'), 'R' + s.round + ' · ' + s.lives + ' spy lives')
-      renderHealth(me.health, r.health)
-      text(
-        element('pilot-weapon'),
-        (me.spy ? ['Stun', 'Night', 'Thermal'] : ['Rifle', 'Motion', 'EM'])[s.vision] + (me.spy ? '' : ' · ' + s.ammo),
-      )
-      text(
-        element('weapon-state'),
-        s.reload > 0
-          ? 'Reloading'
-          : s.ready > 0
-          ? (s.ready / 60).toFixed(1) + 's'
-          : s.gadgetReady > 0
-          ? 'Cooling'
-          : (me.spy ? 'S F C · ' : 'T F · ') + s.charges.slice(0, me.spy ? 3 : 2).join(' / '),
-      )
+      element('reticle').hidden = !input.locked || !me.health || !!s.view
+      hud.dataset.side = me.spy ? 'spy' : 'merc'
+      timer.classList.toggle('urgent', seconds <= 30 && !s.winner)
+      text(timer, Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'))
+      text(leg, 'Leg ' + ((s.round - 1) % 2 + 1) + '/2')
+      text(roleLabel, me.spy ? 'Spy' : 'Merc')
+      text(area, roomName(me.position))
+      text(objective, s.secured + ' / ' + r.required + ' disks banked')
+      text(lives, s.lives + ' spy ' + (s.lives === 1 ? 'life' : 'lives'))
+      health.value = me.health
+      const lightOn = me.spy ? s.inLight : me.light
+      lightStatus.classList.toggle('lit', lightOn)
+      text(lightStatus, me.health && !s.view ? me.spy ? lightOn ? 'Lit' : 'Shadow' : lightOn ? 'Lamp on' : '' : '')
+      text(weaponLabel, s.view ? s.view.mobile ? 'Remote camera' : 'Security feed'
+        : me.spy ? 'Stun pistol' : mercWeapons[s.weapon].label)
+      text(ammo, s.view || me.spy ? '' : s.ammo + ' / ' + s.reserve)
+      const optic = me.spy ? ['Normal', 'Night vision', 'Thermal'][s.vision] : ['Normal', 'Motion', 'EM vision'][s.vision]
+      const mode = alternate ? ' · Gear mode ' + (alternate + 1) : ''
+      text(modeLabel, s.view ? '' : optic + (s.reload > 0 ? ' · Reloading' : s.gadgetReady > 0 ? ' · Gear cooldown' : mode))
       const kind = confirmationKind({ headshot: false, killed: s.killed })
       element('hit-marker').className = kind
       element('hit-marker').hidden = !s.hit ||
         (s.tick - s.hit) * 1000 / 60 >= impactFeedback.confirmation[kind].visibleMs
       hud.classList.toggle('hurt', !!s.hurt && s.tick - s.hurt < 14)
-      const labels = sites.map(({ point, name, color }, i) => {
-        if (i === 1 && s.stolen) {
-          point = drop
-          name = 'B · Return disk'
-        }
-        const fraction = s.progress[i], d = minus(point, origin), angle = yaw - Math.atan2(-d.x, -d.z)
-        const arrow = Math.cos(angle) < -.7
-          ? '↓'
-          : Math.abs(Math.sin(angle)) < .25
-          ? '↑'
-          : Math.sin(angle) > 0
-          ? '→'
-          : '←'
-        const near = length(d) <= r.reach && hasClearPath(terrain, origin, point)
-        const label = fraction >= 1
-          ? 'Done'
-          : i === 2 && s.purging
-          ? 'Venting'
-          : fraction
-          ? 'Alert ' + Math.floor(fraction * 100) + '%'
-          : near && me.spy
-          ? ['E · Hack', 'E · Steal', 'E · Prime'][i]
-          : arrow + ' ' + Math.ceil(length(d)) + 'm'
-        return '<div style="color:#' + new Color(color).getHexString() + '">' + name + '<b>' + label + '</b></div>'
-      }).join('')
-      if (labels !== lastLabels) objectives.innerHTML = lastLabels = labels
-      const directions = s.sounds.map((a) => '<i style="transform:rotate(' + (yaw - a) + 'rad)">▲</i>').join('')
-      if (directions !== lastSounds) sounds.innerHTML = lastSounds = directions
+      const labels = s.kit.map((key, i) =>
+        '<li class="' + (lastSlot === i + 1 ? 'selected ' : '') + (!s.charges[i] && key !== 'camnet' ? 'empty' : '') +
+        '"><kbd>' + (i + 1) + '</kbd><span>' + gear[key].label + '</span><b>' +
+        (key === 'camnet' ? 'Feed' : s.charges[i]) + '</b></li>').join('')
+      if (labels !== lastLabels) equipment.innerHTML = lastLabels = labels
+      const signals = s.contacts.map(({ bearing, kind, range, elevation }) =>
+        '<i class="' + kind + '" style="transform:rotate(' + ((s.view?.yaw ?? yaw) - bearing) +
+        'rad)" title="' + range + ' m">' + (elevation > 0 ? '↑' : elevation < 0 ? '↓' : '·') + '</i>').join('')
+      if (signals !== lastSignals) sounds.innerHTML = lastSignals = signals
+      text(radio, s.callouts.map((call) => (call.intercepted ? 'Intercepted · ' : 'Teammate · ') + call.room).join(' / '))
+      const nearDisk = s.disks.findIndex((disk, i) => {
+        const p = disk.dropped ?? sites[i].point
+        return !disk.carried && !disk.banked && length(minus(origin, p)) <= r.vaultReach && hasClearPath(terrain, origin, p)
+      })
+      progress.hidden = !me.health || !!s.winner || !(s.recovery || s.assisting)
+      progress.value = s.recovery || s.assisting
       const rear = me.spy && s.players.some((p) => !p.spy && p.health && behind(origin, eye(p), p.yaw))
       text(
         prompt,
-        s.winner
-          ? s.winner + ' win · Swap in ' + Math.ceil(s.pause / 60)
+        s.matchWinner
+          ? (s.matchWinner === 'Draw' ? 'Draw' : s.matchWinner + ' wins') + ' · ' + s.legs.map((leg) => leg.count).join('–')
+          : s.winner
+          ? s.winner + ' win the round · Swap in ' + Math.ceil(s.pause / 60)
           : !me.health
-          ? 'Respawn ' + Math.ceil(s.respawn / 60)
+          ? 'Respawn ' + Math.max(0, Math.ceil(s.respawn / 60))
+          : s.view
+          ? s.view.mobile ? 'Q · Distract     E · Gas     G · Exit feed' : 'G · Exit feed'
           : s.held
           ? 'Grabbed'
           : s.grabbing
           ? 'Hold E · Restrain'
-          : s.alarmed
-          ? 'Sensor tripped'
           : s.stun > 0
           ? 'Stunned ' + (s.stun / 60).toFixed(1)
-          : me.spy && !s.opened[1] && length(minus(origin, gates[1].center)) < r.reach
+          : s.gassed || s.poisoned
+          ? 'Gas exposure'
+          : s.alarmed && !me.spy
+          ? 'Security alarm'
+          : me.spy && !s.opened[1] && length(minus(origin, map.doors[1].solid.center)) < r.reach
           ? 'E · Break grille'
-          : s.purging && me.spy && length(minus(origin, sites[2].point)) < r.reach
-          ? 'Valve primed · Move away'
+          : me.spy && !s.opened[0] && length(minus(origin, breaker)) < r.reach
+          ? 'E · ' + map.breakerLabel
           : s.carrying
-          ? 'Return disk to tickets'
+          ? 'Return disk to ' + map.bankLabel + ' · ' + Math.ceil(length(minus(origin, drop))) + ' m'
+          : me.spy && nearDisk >= 0
+          ? 'Hold E · Recover disk from ' + sites[nearDisk].name
+          : s.assisting
+          ? 'Hold E · Assist teammate'
           : rear
           ? 'Hold E · Grab'
           : '',
@@ -507,7 +603,7 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
     text(
       note,
       practice
-        ? 'Unable to load Pelagic Museum. Check WebGL and reload.'
+        ? 'Unable to load the map. Check WebGL and reload.'
         : 'Unable to enter. Check the server and invite.',
     )
   }

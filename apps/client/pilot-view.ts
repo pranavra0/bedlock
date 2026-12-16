@@ -21,6 +21,7 @@ interface LocalPose {
   aiming: boolean
   interrupt?: boolean
   hideBody?: boolean
+  tacticalRaised?: boolean
   grounded?: boolean
   /** The camera this frame was framed with, and how far the aim rig has blended to the sights. */
   sights?: { camera: Camera; ads: number }
@@ -36,7 +37,7 @@ export class PilotView {
 
   constructor(private readonly scene: Scene, private readonly ragdollWorld: RagdollWorld, appearance?: Appearance, private readonly tactical = false) {
     this.appearance = appearance
-    this.runner = new Runner(scene, ragdollWorld, true, true, appearance, this.wallSurface)
+    this.runner = new Runner(scene, ragdollWorld, true, !tactical, appearance, this.wallSurface)
     if (!this.tactical) this.runner.installInk()
   }
 
@@ -47,7 +48,7 @@ export class PilotView {
     this.runner.ink.dispose()
     if (this.runner.setAppearance(appearance)) return this.tactical ? undefined : this.runner.installInk()
     this.runner.dispose()
-    this.runner = new Runner(this.scene, this.ragdollWorld, true, true, appearance, this.wallSurface)
+    this.runner = new Runner(this.scene, this.ragdollWorld, true, !this.tactical, appearance, this.wallSurface)
     if (!this.tactical) this.runner.installInk()
     this.revision = undefined
   }
@@ -87,7 +88,11 @@ export class PilotView {
       state.drone && state.drone.phase !== 'docked' ? state.drone : undefined, windup, state.grounded ? position : groundAt(position), local?.aiming ?? aim.ads,
       local ? groundAt : undefined, local?.interrupt)
     if (local?.hideBody) this.runner.hideBody()
-    if (this.tactical && !local?.sights) this.runner.hideEquipment()
+    if (this.tactical) {
+      if (local?.sights) this.runner.tacticalWeapon(local.direction, !!state.health)
+      else this.runner.tacticalWeapon(local?.direction ?? directionOf(aim.yaw, aim.pitch),
+        Boolean(state.health && (local?.tacticalRaised ?? aim.ads)))
+    }
     if (local?.sights) this.runner.holdInView(local.sights.camera, local.sights.ads)
   }
 

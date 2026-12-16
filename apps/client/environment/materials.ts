@@ -494,34 +494,74 @@ export const lightingGLSL = /* glsl */ `
 `
 
 // Both the illustrated architecture and the pilot materials sample the same fixtures.
+const indoorBoxCount = 56
+const indoorFixtureCount = 12
 const indoor = {
-  uIndoor: {value:false}, uPool:{value:Array.from({length:8},()=>new Vector3())},
-  uLamp:{value:[new Vector4(),new Vector4()]}, uBeam:{value:[new Vector4(),new Vector4()]},
-  uOptics:{value:0},
+  uIndoor: { value: false },
+  uPool: { value: Array.from({ length: indoorFixtureCount }, () => new Vector3()) },
+  uLamp: { value: Array.from({ length: 2 }, () => new Vector4()) },
+  uBeam: { value: Array.from({ length: 2 }, () => new Vector4()) },
+  uFlare: { value: Array.from({ length: 8 }, () => new Vector4()) },
+  uSignature: { value: Array.from({ length: 2 }, () => new Vector4()) },
+  uOccluderCount: { value: 0 },
+  uOccluderMin: { value: Array.from({ length: indoorBoxCount }, () => new Vector3()) },
+  uOccluderMax: { value: Array.from({ length: indoorBoxCount }, () => new Vector3()) },
+  uOptics: { value: 0 },
+  uDarkAdaptation: { value: 0 },
 }
 const indoorGLSL = /* glsl */ `
   uniform bool uIndoor;
-  uniform int uOptics;
-  uniform vec3 uPool[8];
-  uniform vec4 uLamp[2],uBeam[2];
+  uniform int uOptics, uOccluderCount;
+  uniform float uDarkAdaptation;
+  uniform vec3 uPool[${indoorFixtureCount}], uOccluderMin[${indoorBoxCount}], uOccluderMax[${indoorBoxCount}];
+  uniform vec4 uLamp[2], uBeam[2], uFlare[8], uSignature[2];
+
+  bool indoorShadow(vec3 from, vec3 to) {
+    vec3 ray = to - from;
+    vec3 inverseRay = 1. / (sign(ray + 1e-6) * max(abs(ray), vec3(1e-6)));
+    for (int i = 0; i < ${indoorBoxCount}; i++) {
+      if (i >= uOccluderCount) break;
+      vec3 a = (uOccluderMin[i] - from) * inverseRay;
+      vec3 b = (uOccluderMax[i] - from) * inverseRay;
+      vec3 lo = min(a,b), hi = max(a,b);
+      float enter = max(lo.x, max(lo.y, lo.z)), exit = min(hi.x, min(hi.y, hi.z));
+      if (enter < .995 && exit > max(.005, enter)) return true;
+    }
+    return false;
+  }
+
   vec3 museumLight(vec3 p, vec3 n, vec3 paint, vec3 base) {
-    vec3 lit=base*.068 + vec3(.005,.006,.008);
-    for(int i=0;i<8;i++) {
-      vec3 ray=uPool[i]-p;
-      float d=max(.01,length(ray));
-      float pool=(1.-smoothstep(1.,6.,d))*(.2+.8*max(0.,dot(n,ray/d)));
-      vec3 tint=i<4?vec3(.98,.47,.19):vec3(.08,.85,.69);
-      lit+=tint*(paint+.11)*pool;
+    vec3 samplePoint = p + n * .035;
+    float adjusted = uDarkAdaptation * (1. - smoothstep(.4, 3.3, distance(p, cameraPosition)));
+    vec3 lit = base * (.004 + adjusted * .033) + vec3(.00022, .00025, .00028);
+    for (int i = 0; i < ${indoorFixtureCount}; i++) {
+      vec3 ray = uPool[i] - p;
+      float d = max(.01, length(ray));
+      if (d >= 5.5 || indoorShadow(samplePoint, uPool[i])) continue;
+      float pool = (1. - smoothstep(.5, 5.5, d)) * (.10 + .90 * max(0., dot(n, ray/d)));
+      vec3 tint = i < 4 ? vec3(1., .61, .31) : vec3(.35, .82, .71);
+      lit += tint * (paint + .10) * pool * 1.6;
     }
-    for (int i=0;i<2;i++) {
-      vec3 delta=p-uLamp[i].xyz;
-      float d=max(length(delta),.001);
-      if(d>=uLamp[i].w) continue;
-      float cone=smoothstep(uBeam[i].w,uBeam[i].w+.045,dot(delta/d,uBeam[i].xyz));
-      float facing=.18+.82*max(0.,dot(n,-delta/d));
-      lit+=vec3(1.,.88,.66)*(paint+.13)*cone*facing*(1.-d/uLamp[i].w);
+    for (int i = 0; i < 2; i++) {
+      vec3 delta = p - uLamp[i].xyz;
+      float d = max(length(delta), .001);
+      if (d >= uLamp[i].w) continue;
+      float cone = smoothstep(uBeam[i].w, uBeam[i].w + .045, dot(delta/d, uBeam[i].xyz));
+      if (cone <= .001 || indoorShadow(samplePoint, uLamp[i].xyz)) continue;
+      float facing = .14 + .86 * max(0., dot(n, -delta/d));
+      lit += vec3(1., .90, .71) * (paint + .13) * cone * facing * pow(1. - d/uLamp[i].w, 1.6) * 1.6;
     }
-    if(uOptics==1) return vec3(.37,1.,.6)*dot(lit+paint*.5+.08,vec3(.3,.6,.1));
+    for (int i = 0; i < 8; i++) {
+      vec3 ray = uFlare[i].xyz - p;
+      float d = max(length(ray), .001);
+      if (d >= uFlare[i].w || indoorShadow(samplePoint, uFlare[i].xyz)) continue;
+      lit += vec3(1., .36, .10) * (paint + .12) * (.19 + .81 * max(0., dot(n, ray/d))) *
+        (1. - smoothstep(.2, uFlare[i].w, d));
+    }
+    float luma = dot(lit, vec3(.22, .70, .08));
+    if (uOptics == 1) return vec3(.39, .90, .63) * (luma * .42 + dot(paint, vec3(.16,.34,.04)) + .013);
+    if (uOptics == 2) return vec3(.38, .49, .58) * (luma * .22 + dot(paint, vec3(.04,.055,.02)) + .004);
+    if (uOptics >= 3) return vec3(luma) * .68 + lit * .24;
     return lit;
   }
 `
@@ -554,11 +594,18 @@ export class CelMaterial extends MeshToonMaterial {
         vec3 blast = explosionLight(world, worldNormal, diffuseColor.rgb);
         ${actor ? /* glsl */ `
           vec3 actorShade = ${this.finish === 'cloth' ? 'shadeCloth' : 'shadeActor'}(diffuseColor.rgb, worldNormal, -ray);
-          if(uIndoor) actorShade=uOptics==2?vec3(1.,.22,.045)+actorShade*.5:museumLight(world,worldNormal,diffuseColor.rgb,actorShade);
-          vec3 outgoingLight = mix(actorShade + totalEmissiveRadiance + blast,
+          if (uIndoor) {
+            actorShade = museumLight(world, worldNormal, diffuseColor.rgb, actorShade);
+            for (int i = 0; i < 2; i++) {
+              if (uSignature[i].w <= 0. || distance(world, uSignature[i].xyz) > uSignature[i].w) continue;
+              vec3 signal = uOptics == 2 ? vec3(.78,.22,.05) : uOptics == 3 ? vec3(.53,.29,.20) : vec3(.20,.43,.54);
+              actorShade = mix(actorShade, signal * (.23 + .77 * abs(dot(worldNormal, ray))), .78);
+            }
+          }
+          vec3 outgoingLight = uIndoor ? actorShade : mix(actorShade + totalEmissiveRadiance + blast,
             horizonColor(ray), 0.16 * veil(cameraPosition, world, distanceToEye));
           outgoingLight = waterVeil(outgoingLight, ray, distanceToEye);
-          outgoingLight = mix(outgoingLight, uDamageTint, uDamageFlash);
+          outgoingLight = mix(outgoingLight, uDamageTint, uIndoor ? 0. : uDamageFlash);
           outgoingLight = throughFieldFog(outgoingLight, distanceToEye);
         ` : /* glsl */ `
           vec3 outgoingLight = aerial(cel(diffuseColor.rgb, world, worldNormal, -ray, uRimScale)
@@ -596,13 +643,22 @@ export class EnvironmentMaterials {
     const material = this.get('architecture')
     material.defines.NIGHT = 1
     indoor.uIndoor.value=true
-    indoor.uPool.value=[...pools]
+    indoor.uPool.value = Array.from({ length: indoorFixtureCount }, (_, i) => pools[i] ?? new Vector3(0, -100, 0))
     Object.assign(material.uniforms,indoor)
     const lamps=indoor.uLamp.value, directions=indoor.uBeam.value
     material.uniforms.uShadowTint = { value: new Color(0x7960c6) }
     material.uniforms.uRimTint = { value: new Color(0x82dfff) }
     material.needsUpdate = true
-    return { lamps, directions, optics:indoor.uOptics }
+    return {
+      lamps, directions, optics: indoor.uOptics, adaptation: indoor.uDarkAdaptation, flares: indoor.uFlare.value, signatures: indoor.uSignature.value,
+      setOccluders(boxes: readonly { center: { x: number; y: number; z: number }; size: { x: number; y: number; z: number } }[]) {
+        indoor.uOccluderCount.value = Math.min(boxes.length, indoorBoxCount)
+        boxes.slice(0, indoorBoxCount).forEach(({ center: c, size: s }, i) => {
+          indoor.uOccluderMin.value[i].set(c.x - s.x / 2, c.y - s.y / 2, c.z - s.z / 2)
+          indoor.uOccluderMax.value[i].set(c.x + s.x / 2, c.y + s.y / 2, c.z + s.z / 2)
+        })
+      },
+    }
   }
 
   get(finish: MaterialFinish) {
@@ -1035,10 +1091,11 @@ const fragmentShader = /* glsl */ `
         lit = mix(lit, rock, cave);
       }
       #ifdef NIGHT
-        lit = museumLight(vWorld,normal,paint,lit);
+        gl_FragColor = vec4(museumLight(vWorld, normal, paint, lit), 1.0);
+      #else
+        lit += explosionLight(vWorld, normal, paint);
+        gl_FragColor = vec4(aerial(lit, vWorld, -eye, distanceToEye), 1.0);
       #endif
-      lit += explosionLight(vWorld, normal, paint);
-      gl_FragColor = vec4(aerial(lit, vWorld, -eye, distanceToEye), 1.0);
     #endif
     #include <colorspace_fragment>
   }

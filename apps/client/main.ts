@@ -114,6 +114,7 @@ async function start() {
       location.search = new URLSearchParams({
         spies: '', mode, role: element<HTMLSelectElement>('ops-role').value,
         difficulty: element<HTMLSelectElement>('ops-skill').value,
+        ...(mode === 'host' && element<HTMLInputElement>('ops-radio').checked ? { radio: '1' } : {}),
       }).toString()
     }
   }

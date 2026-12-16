@@ -819,6 +819,20 @@ export class Runner {
     this.tool.visible = !(this.weapon === 'sniper' && t > 0.5)
   }
 
+  tacticalWeapon(direction: Vec3, ready: boolean) {
+    this.sheath.visible = this.blade.visible = false
+    this.shadow.visible = false
+    this.droneModel.visible = this.magnet.visible = false
+    if (!ready || !this.held || !this.weapon) {
+      this.drone.visible = false
+      return
+    }
+    this.pilot.getObjectByName('hand_r')!.getWorldPosition(this.drone.position)
+    this.drone.position.addScaledVector(direction, .16)
+    this.drone.quaternion.setFromUnitVectors(forward, this.aim.copy(direction))
+    this.drone.scale.setScalar(.63)
+  }
+
   private startRagdoll(velocity: Vec3) {
     // Leaving the mixer untouched preserves all sampled bones, including the
     // ones the ragdoll does not drive. The dead update path never advances it.

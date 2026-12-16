@@ -163,7 +163,7 @@ export class FollowCamera {
     this.gooseBurst = false
   }
 
-  shoulderView(motor: MovementMotor, eye: Vec3, aim: Pick<Input, 'yaw' | 'pitch'>, firstPerson: boolean, elapsed: number) {
+  shoulderView(motor: MovementMotor, eye: Vec3, aim: Pick<Input, 'yaw' | 'pitch'>, firstPerson: boolean, elapsed: number, zoom = false) {
     const view = this.view
     view.rotation.set(aim.pitch, aim.yaw, 0, 'YXZ')
     view.position.copy(eye)
@@ -179,7 +179,7 @@ export class FollowCamera {
     } else this.boom = 0
     this.shakeFor = Math.max(0, this.shakeFor - elapsed)
     this.applyShake(1)
-    this.fovToward(this.fov, elapsed)
+    this.fovToward(zoom ? this.fov * .74 : this.fov, elapsed)
     return this.boom
   }
 

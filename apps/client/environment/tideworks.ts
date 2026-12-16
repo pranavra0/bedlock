@@ -2,6 +2,7 @@ import {
   BoxGeometry,
   CanvasTexture,
   Color,
+  BackSide,
   CylinderGeometry,
   Mesh,
   MeshBasicMaterial,
@@ -9,22 +10,24 @@ import {
   Scene,
   SphereGeometry,
   SRGBColorSpace,
-  TorusGeometry,
+  ShaderMaterial,
   Vector3,
 } from 'three'
-import { drop, gates, museum, pools, rules, sites, solids } from '../../../packages/content/match/spies'
+import { pelagic, type InfiltrationMap } from '../../../packages/content/match/spies'
 import type { SpyFrame } from '../../../packages/shared/match/spies'
 import { characterLooks, setCharacterLook } from '../character/lighting'
-import { explosionLightUniforms, setExplosionLight } from '../explosion-lighting'
 import { addStageSolid } from './architecture'
 import { EnvironmentKit } from './kit'
 import { EnvironmentMaterials } from './materials'
 
-export function buildStation(scene: Scene) {
+export function buildStation(scene: Scene, map: InfiltrationMap) {
+  const { breaker, cameras, drop, landmarks, museum, security, sites, solids } = map
+  const gates = map.doors.map(door => door.solid)
+  const pools = map.fixtures.map(fixture => fixture.point)
   const materials = new EnvironmentMaterials()
   const fixtures = pools.map((p) => new Vector3().copy(p))
   const lights = materials.nightLighting(fixtures)
-  setCharacterLook({ ...characterLooks.hard, fill: .24, rim: .06, outline: .18 }, 0x345050, 0x674235)
+  setCharacterLook({ ...characterLooks.hard, fill: .21, rim: 0, outline: 0 }, 0x345050, 0x674235)
   const kit = new EnvironmentKit(scene, materials)
   const box = new BoxGeometry()
   const floor = kit.frame(0, 0, 0)
@@ -108,7 +111,7 @@ export function buildStation(scene: Scene) {
   museum.forEach(({ region }, i) => {
     const solid = solids[i], { center: c, size: s } = solid
     if (region === 'Pipe') {
-      const tube = new Mesh(new CylinderGeometry(.15, .15, s.x, 16), new MeshBasicMaterial({ color: 0x75432c }))
+      const tube = new Mesh(new CylinderGeometry(.15, .15, s.x, 16), new MeshBasicMaterial({ color: 0x422a19 }))
       tube.rotation.z = Math.PI / 2
       tube.position.copy(c)
       scene.add(tube)
@@ -126,18 +129,10 @@ export function buildStation(scene: Scene) {
         frame.part('recess', [0, side * (s.y / 2 - .17), 0], [s.x + .18, .36, s.z + .18])
         for (const sign of [-1, 1]) frame.part('plainSteel', [side * s.x / 2, 0, sign * s.z / 2], [.16, s.y, .16])
       }
-      const reflection = new Mesh(
-        new PlaneGeometry(s.x, s.y * .6),
-        new MeshBasicMaterial({ map: paint.map, transparent: true, opacity: .16, depthWrite: false }),
-      )
-      reflection.rotation.x = -Math.PI / 2
-      reflection.scale.y = -1
-      reflection.position.set(c.x, .018, c.z + s.z / 2 + s.y * .3)
-      scene.add(reflection)
       return
     }
     if (
-      region === 'Manifold' || region === 'Pump' || region === 'Coats' || region === 'Reading' || region === 'Cases'
+      region === 'Manifold' || region === 'Pump' || region === 'Cases'
     ) {
       const count = Math.ceil(s.x / .9)
       for (let j = 0; j < count; j++) {
@@ -170,6 +165,7 @@ export function buildStation(scene: Scene) {
     mesh.position.set(x, y, z)
     mesh.scale.set(w, h, d)
     scene.add(mesh)
+    return mesh
   }
   const doors = gates.map(({ center, size }, i) => {
     const mesh = new Mesh(box, new MeshBasicMaterial({ color: i ? 0xb65c35 : 0x275660 }))
@@ -184,144 +180,162 @@ export function buildStation(scene: Scene) {
     }
     return mesh
   })
-  for (let i = 0; i < 24; i++) {
-    const z = 3.25 - i * .5, y = (i + 1) / 6
-    floor.part('plainSteel', [6, y - .1, z], [4, .2, .51])
-    floor.part('roadPaint', [6, y, z + .21], [3.8, .01, .04])
+  const bulbs = pools.map((p, i) => {
+    floor.part('recess', [p.x, p.y + .12, p.z], [1.75, .2, .42])
+    const bulb = stripe(p.x, p.y, p.z, 1.53, .06, .27, map.fixtures[i].emergency ? 0xe6b36d : 0x73b6ab)
+    for (const dx of [-.75, .75]) floor.part('plainSteel', [p.x + dx, (p.y + 6.9) / 2, p.z], [.05, 6.9 - p.y, .05])
+    return bulb
+  })
+  stripe(drop.x, drop.y, drop.z + .7, .75, .1, .25, 0x6caa9f)
+  stripe(breaker.x, breaker.y, breaker.z + .13, .35, .49, .08, 0x916b42)
+  const wires = security.map(({ point, end }) => {
+    const mesh = new Mesh(box, new MeshBasicMaterial({ color: 0xc34a36, transparent: true, opacity: .55 }))
+    const span = new Vector3().copy(end).sub(point)
+    mesh.position.copy(new Vector3().copy(point).lerp(end, .5))
+    mesh.scale.set(span.length(), .013, .015)
+    mesh.quaternion.setFromUnitVectors(new Vector3(1, 0, 0), span.normalize())
+    scene.add(mesh)
+    return mesh
+  })
+  for (const feed of cameras) {
+    floor.part('plainSteel', [feed.point.x, feed.point.y + .13, feed.point.z], [.34, .22, .29])
+    stripe(feed.point.x, feed.point.y + .04, feed.point.z, .058, .05, .038, 0x92442a)
   }
-  for (const side of [-1, 1]) {
-    for (let z = -16; z <= 20; z += 4) {
-      floor.part('recess', [28 * side, 1.22, z], [4, .05, .15])
-      stripe(28 * side, 1.18, z, .84, .02, .06, 0xff8242)
-    }
-    for (const x of [8.55, 11.45]) floor.part('towerMarigold', [side * x, 1.32, 16], [.1, 2.64, .78])
-    stripe(side * 10, 2.7, 16, 3, .08, .72, 0xff9234)
-    for (let x = 18; x <= 24; x++) floor.part('towerIndigo', [x, 1.5, -5 + side * .42], [.81, 2.95, .28])
-  }
-  // Raised conduits lead from the chiller pumps to the valve room.
-  for (let i = 0; i < 3; i++) {
-    const tube = new Mesh(
-      new CylinderGeometry(.105, .105, 11, 12),
-      new MeshBasicMaterial({ color: [0x773229, 0x385156, 0x343c49][i] }),
-    )
-    tube.rotation.z = Math.PI / 2
-    tube.position.set(19.7, 3.35, 6 + i * .45)
-    scene.add(tube)
-    for (const x of [15, 19, 23]) floor.part('plainSteel', [x, 3.42, 6 + i * .45], [.1, .43, .27])
-  }
-  for (const side of [-1, 1]) {
-    for (let z = -15; z < 20; z += 2.5) {
-      floor.part('recess', [side * 29.94, .57, z], [.08, .92, 2.36])
-      floor.part('plainSteel', [side * 29.88, .22, z], [.08, .06, 2.36])
-    }
-    for (const x of [8, 11]) {
-      floor.part('plainSteel', [x * side, 6.75, -4], [.18, .5, 22])
-    }
-    for (const z of [-16, -10, -4, 2, 8, 14]) {
-      floor.part('recess', [side * 9.5, 6.82, z], [4, .35, .25])
-    }
-    for (let x = 1; x <= 8; x += 2) {
-      floor.part('recess', [x * side, 3.42, -12], [.18, .19, 8])
-    }
-    // Backlit instruments recessed into the archive's north wall.
-    for (let x = 1; x <= 3; x++) {
-      floor.part('recess', [x * side, 5.06, -15.44], [.96, .65, .12])
-      for (let j = -3; j <= 3; j++) {
-        stripe(x * side + j * .11, 5, -15.36, .064, .12 + (x + j + 4) % 4 * .06, .025, 0xc6873b)
-      }
-    }
-  }
-  for (const p of pools.slice(0, 4)) {
-    floor.part('recess', [p.x, 3.1, p.z], [1.8, .12, .36])
-    stripe(p.x, 3.02, p.z, 1.55, .04, .24, 0xfeb363)
-    for (const dx of [-.76, .76]) floor.part('plainSteel', [p.x + dx, 5.05, p.z], [.035, 3.9, .035])
-  }
-  stripe(drop.x, drop.y, drop.z, .82, .5, .24, sites[1].color)
-  floor.part('recess', [0, .42, 17], [1, .84, .48])
-  function sign(label: string, x: number, y: number, z: number, yaw = 0) {
+  function sign(label: string, x: number, y: number, z: number, yaw: number) {
     const canvas = document.createElement('canvas')
     canvas.width = 768
     canvas.height = 160
     const g = canvas.getContext('2d')!
-    g.fillStyle = '#07191e'
+    g.fillStyle = '#13201d'
     g.fillRect(0, 0, 768, 160)
-    g.fillStyle = '#74dcc3'
-    g.font = 'bold 32px system-ui'
-    g.fillText('PELAGIC    /    OCEAN MUSEUM', 32, 46)
-    g.fillStyle = '#f9e4c3'
-    g.font = 'bold 68px system-ui'
-    g.fillText(label, 30, 125, 705)
-    const map = new CanvasTexture(canvas)
-    map.colorSpace = SRGBColorSpace
-    const mesh = new Mesh(new PlaneGeometry(4.6, .96), new MeshBasicMaterial({ map }))
+    g.fillStyle = '#658779'
+    g.font = '600 28px system-ui'
+    g.fillText(map.name.toUpperCase(), 34, 51)
+    g.fillStyle = '#bfad84'
+    g.font = '600 58px system-ui'
+    g.fillText(label.toUpperCase(), 32, 120, 700)
+    const texture = new CanvasTexture(canvas)
+    texture.colorSpace = SRGBColorSpace
+    const mesh = new Mesh(new PlaneGeometry(3.6, .75), new MeshBasicMaterial({ map: texture, color: 0x879087 }))
     mesh.position.set(x, y, z)
     mesh.rotation.y = yaw
     scene.add(mesh)
   }
-  sign('←  A   REEF', -5, 2.05, 16.36)
-  sign('C   COOLING  →', 5, 2.05, 16.36)
-  sign('B   DISK RETURN', 0, 3.14, 16.36)
-  sign('B   ARCHIVE   ↗', 0, 2.55, -2.89)
-  sign('B   ARCHIVE', 0, 5.92, -15.42)
-  sign('A   REEF', -21, 2.25, -16.36, Math.PI)
-  sign('C   COOLING', 21, 2.25, -16.36, Math.PI)
-  sign('LOW ACCESS  →', 19, 2.1, 12.36)
-  sign('←  KELP FOREST', -20, 3.15, 11.56)
-  sign('A   BLACKOUT', -22, 2.06, -8.96)
-  sign('C   PURGE', 21, 2.2, -4.34)
-  const clouds: Mesh<SphereGeometry, MeshBasicMaterial>[] = []
-  const sphere = new SphereGeometry(1, 24, 16)
-  const panels = sites.map(({ point: p, color }, i) => {
-    const console = kit.frame(p.x, p.y, p.z)
-    console.part('recess', [0, -.55, 0], [.7, 1, .45])
-    if (i === 2) {
-      const ring = new Mesh(new TorusGeometry(.46, .065, 10, 32), new MeshBasicMaterial({ color: 0xef6243 }))
-      ring.position.copy(p)
-      scene.add(ring)
-      for (const y of [.24, 1.7]) console.part('plainSteel', [0, y - 1, 0], [.32, .14, .32])
-      console.part('plainSteel', [0, 0, 0], [.15, 1.9, .15])
-    } else console.part('towerPorcelain', [0, 0, 0], [1.14, .84, .24])
-    const screen = new Mesh(box, new MeshBasicMaterial({ color }))
-    screen.position.copy(p)
-    screen.scale.set(i === 2 ? .3 : 1, i === 2 ? .3 : .7, .26)
-    scene.add(screen)
-    for (let bar = 0; bar <= i && i !== 2; bar++) console.part('recess', [(bar - i / 2) * .2, 0, 0], [.1, .42, .28])
-    return { screen, tint: new Color(color), origin: { ...p, y: p.y + 2 } }
+  if (map.id === pelagic.id) {
+    for (const x of [15, 16, 17]) {
+      floor.part('plainSteel', [x, 4.51, .2], [.16, .16, 9.5])
+      for (const z of [-3.9, .2, 4.3]) floor.part('plainSteel', [x, 4.6, z], [.29, .31, .25])
+    }
+  }
+  for (let i = -2; i <= 2; i++) {
+    floor.part('roadPaint', [drop.x + i * .75, .011, drop.z - .65], [.42, .012, .12])
+  }
+  for (const { label, point, yaw } of landmarks) sign(label, point.x, point.y, point.z, yaw)
+  const panels = sites.map(({ point, color }) => {
+    const frame = kit.frame(point.x, point.y - .48, point.z)
+    frame.part('recess', [0, 0, 0], [.62, .73, .55])
+    const mesh = new Mesh(box, new MeshBasicMaterial({ color }))
+    mesh.position.copy(point)
+    mesh.scale.set(.32, .15, .27)
+    scene.add(mesh)
+    return mesh
   })
+
   const { ink } = kit.build({ bakeShadow: false })
+  const occluders = solids.slice(0, museum.length).filter((s) => !s.rotation && s.tone !== 'floor' &&
+    s.center.y < 6.9 && s.size.y > .24)
+  const fogGeometry = new SphereGeometry(1, 20, 14)
+  const fogMaterial = new ShaderMaterial({
+    transparent: true, depthWrite: false, side: BackSide,
+    uniforms: { uThin: { value: 0 } },
+    vertexShader: `
+      varying vec3 vPoint, vCenter;
+      void main() {
+        vec4 world = modelMatrix * vec4(position, 1.);
+        vPoint = world.xyz;
+        vCenter = modelMatrix[3].xyz;
+        gl_Position = projectionMatrix * viewMatrix * world;
+      }
+    `,
+    fragmentShader: `
+      uniform float uThin;
+      varying vec3 vPoint, vCenter;
+      void main() {
+        vec3 ray = normalize(vPoint - cameraPosition);
+        vec3 offset = vCenter - cameraPosition;
+        float radius = distance(vPoint, vCenter);
+        float depth = clamp(dot(offset, ray), 0., distance(vPoint, cameraPosition));
+        float miss = length(offset - ray * depth);
+        float core = sqrt(max(0., 1. - miss * miss / (radius * radius)));
+        float drift = .94 + .06 * sin(vPoint.x * 2.7 + sin(vPoint.y * 4. + vPoint.z * 3.));
+        gl_FragColor = vec4(vec3(.19, .223, .205), mix(.97, .29, uThin) * smoothstep(.05, .82, core) * drift);
+        #include <colorspace_fragment>
+      }
+    `,
+  })
+  const devices = new Map<string, Mesh>()
+  let previousDoors = ''
+  const deviceColor = new Color()
   return {
-    ...lights,
-    ink,
-    update({ progress, opened, effects, vision, stolen }: SpyFrame, spy: boolean) {
-      lights.optics.value = spy ? vision : 0
+    ...lights, ink,
+    update(frame: SpyFrame, spy: boolean) {
+      const { opened, effects, vision, disks } = frame
+      lights.optics.value = spy ? vision : vision ? vision + 2 : 0
+      lights.adaptation.value = spy || vision || frame.view ? 0 : frame.adapted
+      fogMaterial.uniforms.uThin.value = (spy && vision === 2) || (!spy && vision === 2) ? 1 : 0
+      const signature = opened.join(',')
+      if (signature !== previousDoors) {
+        lights.setOccluders([...gates.filter((_, i) => !opened[i]), ...occluders])
+        previousDoors = signature
+      }
       doors.forEach((d, i) => d.visible = !opened[i])
-      tanks.forEach((t) => t.color.setScalar(progress[0] === 1 ? .04 : 1))
+      wires.forEach((w) => w.visible = !opened[0])
+      tanks.forEach((t) => t.color.setHex(opened[0] ? vision ? 0x616660 : 0x191d1c : vision ? 0xa9b5ae : 0x84908a))
+      bulbs.forEach((b, i) => b.visible = !opened[0] || map.fixtures[i].emergency)
       fixtures.forEach((f, i) => {
         f.copy(pools[i])
-        if (progress[0] === 1) f.y = -100
+        if (opened[0] && !map.fixtures[i].emergency) f.y = -100
       })
-      clouds.forEach((m) => m.visible = false)
-      effects.forEach(({ kind, point }, i) => {
-        if (!clouds[i]) {
-          const cloud = new Mesh(sphere, new MeshBasicMaterial({ transparent: true, depthWrite: false, side: 2 }))
-          scene.add(cloud)
-          clouds.push(cloud)
-        }
-        const m = clouds[i]
-        m.visible = true
-        m.position.copy(point)
-        m.scale.setScalar(kind === 'trap' ? .14 : kind === 'flash' ? .3 : rules.radius)
-        m.material.color.setHex(kind === 'trap' ? 0xff6421 : kind === 'chaff' ? 0x7baaff : 0xadb4ae)
-        m.material.opacity = kind === 'chaff' || spy && vision === 2 ? .14 : .87
-      })
-      explosionLightUniforms.uExplosionCount.value = panels.length
-      panels.forEach(({ screen, tint, origin }, i) => {
-        const active = progress[i] < 1 && !(i === 1 && stolen)
-        if (active) screen.material.color.copy(tint)
-        else screen.material.color.setHex(0x172334)
-        setExplosionLight(i, origin, rules.lightRadius, active ? 1.65 : 0, 0, tint)
+      panels.forEach((m, i) => {
+        const d = disks[i]
+        m.visible = !d.carried && !d.banked
+        m.position.copy(d.dropped ?? sites[i].point)
       })
       for (const lamp of lights.lamps) lamp.w = 0
+      for (const flare of lights.flares) flare.w = 0
+      for (const actor of lights.signatures) actor.w = 0
+      let flare = 0, hot = 0
+      for (const p of frame.players) {
+        if (p.signature && hot < lights.signatures.length) lights.signatures[hot++].set(
+          p.position.x, p.position.y + p.height / 2, p.position.z, p.height * .72,
+        )
+      }
+      const active = new Set(effects.map((effect) => effect.id))
+      for (const [id, mesh] of devices) {
+        if (active.has(id)) continue
+        scene.remove(mesh)
+        if (mesh.material instanceof MeshBasicMaterial) mesh.material.dispose()
+        devices.delete(id)
+      }
+      for (const { id, kind, point, radius } of effects) {
+        const fog = (kind === 'gas' || kind === 'smoke') && radius > .2
+        let mesh = devices.get(id)
+        if (!mesh) {
+          mesh = fog
+            ? new Mesh(fogGeometry, fogMaterial)
+            : new Mesh(box, new MeshBasicMaterial())
+          devices.set(id, mesh)
+          scene.add(mesh)
+        }
+        mesh.position.copy(point)
+        mesh.scale.setScalar(fog ? radius : kind === 'pack' ? .36 : kind === 'flash' ? .22 : .135)
+        if (mesh.material instanceof MeshBasicMaterial) mesh.material.color.copy(deviceColor.setHex(
+          kind === 'flare' ? 0xff9147 : kind === 'flash' ? 0xddc5a4 : kind === 'chaff' ? 0x587080 : 0x41362a,
+        ))
+        if (kind === 'flare' && radius > .2 && flare < lights.flares.length) {
+          lights.flares[flare++].set(point.x, point.y + .055, point.z, radius)
+        }
+      }
     },
   }
 }

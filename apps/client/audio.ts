@@ -345,6 +345,19 @@ export class GameAudio {
     if (near > 0) this.duck(1 - (1 - depth) * near, hold)
   }
 
+  infiltration(kind: 'step' | 'shot' | 'alarm' | 'blast', point: Vec3, listener: Vec3, facing: Vec3, muffled: boolean) {
+    if (kind === 'alarm') {
+      this.playTones([['triangle', 740, 920, .11], ['triangle', 920, 740, .17, .13]],
+        point, listener, facing, muffled ? .14 : .28, 28, 0)
+      return
+    }
+    const cue = kind === 'step' ? footsteps[this.step = (this.step + 1) % footsteps.length]
+      : kind === 'shot' ? 'gun-smg' : 'blast-small'
+    this.play(cue, point, listener, facing, (kind === 'step' ? .46 : .57) * (muffled ? .47 : 1), 1, {
+      range: kind === 'blast' ? 40 : 26, jitter: kind === 'step' ? .07 : .02, cutoff: muffled ? 980 : 20000,
+    })
+  }
+
   event(event: CombatEvent, listener: Vec3, facing: Vec3, phase?: EventPhase,
     owner = 'source' in event ? event.source : '') {
     if (phase === 'confirmed' && event.type === 'shot') return
@@ -936,7 +949,8 @@ export class GameAudio {
   }
 
   private play(cue: Cue, point: Vec3, listener: Vec3, facing: Vec3, volume: number, rate = 1,
-    { range = 85, falloff = 0.15, jitter = 0, bus = this.mix }: { range?: number; falloff?: number; jitter?: number; bus?: GainNode } = {}) {
+    { range = 85, falloff = 0.15, jitter = 0, bus = this.mix, cutoff = 20000 }:
+    { range?: number; falloff?: number; jitter?: number; bus?: GainNode; cutoff?: number } = {}) {
     const context = this.context
     const buffer = this.sounds.get(cue)
     if (!context || context.state !== 'running' || !buffer) return
@@ -945,7 +959,7 @@ export class GameAudio {
     const source = context.createBufferSource()
     source.buffer = buffer
     source.playbackRate.value = rate * (1 - jitter + Math.random() * jitter * 2)
-    const { input, release } = this.route(placement, volume, bus)
+    const { input, release } = this.route(placement, volume, bus, cutoff)
     source.connect(input)
     source.onended = () => { source.disconnect(); release() }
     source.start()

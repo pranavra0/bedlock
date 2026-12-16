@@ -19,6 +19,8 @@
     "@colyseus/ws-transport": "^0.18.5",
     "@dimforge/rapier3d-compat": "^0.21.0",
     "express": "^5.3.0",
+    "mediasoup": "^3.34.1",
+    "mediasoup-client": "^3.27.1",
     "three": "^0.187.0"
   },
   "devDependencies": {
@@ -30,5 +32,8 @@
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"
+  },
+  "allowScripts": {
+    "mediasoup@3.34.1": true
   }
 }
