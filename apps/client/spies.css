@@ -149,3 +149,29 @@
   background: #111a;
   color: white;
 }
+
+.ops-link, .ops-grid {
+  position: absolute;
+  top: calc(var(--edge) + 4.55rem);
+  padding: .35rem .55rem;
+  font-size: .7rem;
+  background: var(--ops-panel);
+}
+.ops-link { left: var(--edge); color: var(--ops-accent); }
+.ops-grid { right: var(--edge); color: #ffbd86; border-right: 2px solid; }
+.ops-link:empty, .ops-grid:empty { display: none; }
+@media (max-width: 650px) {
+  .ops-grid { top: calc(var(--edge) + 5.55rem); }
+}
+.ops-plan {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(86vw, 95vh, 56rem);
+  height: auto;
+  border: 1px solid var(--ops-accent);
+  box-shadow: 0 1rem 5rem #000b;
+}
+.ops-location small { color: var(--ops-muted); }

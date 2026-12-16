@@ -1,4 +1,4 @@
-import { element } from './ui'
+import { element } from './element'
 
 export type Page = 'home' | 'play' | 'spies' | 'pilot' | 'session' | 'settings' | 'developer'
 type Context = 'home' | 'pause' | 'lobby' | 'results'

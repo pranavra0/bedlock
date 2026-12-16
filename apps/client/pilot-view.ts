@@ -68,7 +68,7 @@ export class PilotView {
     this.runner.ringOut(point, velocity, stage, twinkle)
   }
 
-  update(state: PilotViewState & { mantle?: { grip?: Vec3 }; patches?: PatchCounts; seat?: number }, tick: number, elapsed: number, groundAt: (position: Vec3) => Vec3 | undefined, local?: LocalPose) {
+  update(state: PilotViewState & { tactical?: { stride: number; reach: number }; mantle?: { grip?: Vec3 }; patches?: PatchCounts; seat?: number }, tick: number, elapsed: number, groundAt: (position: Vec3) => Vec3 | undefined, local?: LocalPose) {
     if (this.revision !== undefined && (this.revision !== state.revision)) {
       this.runner.resetCombatPose()
     }

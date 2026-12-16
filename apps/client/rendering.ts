@@ -204,6 +204,7 @@ class BladeCharge {
 }
 
 interface Pose {
+  tactical?: { stride: number; reach: number }
   height: number
   velocity: Vec3
   grounded: boolean
@@ -1083,7 +1084,7 @@ export class Runner {
       // so ground contact flickering on rough terrain can't push the skeleton back to the display rate.
       if (contactMotion || motion !== this.steppedMotion && (sword || motion === 'plunge' || motion === 'impact')) this.stepper.snap()
       else if (motion !== this.steppedMotion) this.stepper.nudge()
-      const cadence = swingKey || mantleKey || actingKey ? Infinity
+      const cadence = pose.tactical && !actingKey && !swingKey ? 1 / 30 : swingKey || mantleKey || actingKey ? Infinity
         : motion === 'idle' || motion === 'crouch' ? poseCadence.idle : poseCadence.move
       const step = this.stepper.advance(poseElapsed, cadence)
       if (step !== undefined) {
@@ -1120,10 +1121,25 @@ export class Runner {
             1 - MathUtils.smoothstep(speed, 0.9, 2.5))
         }
         if (mantleKey && pose.mantle?.grip) this.wallReach.grip(pose.mantle.grip, this.facing)
+        else if (pose.tactical?.reach && alive && grounded) {
+          const extension = .22 + .32 * pose.tactical.reach
+          this.wallReach.grip({
+            x: position.x + this.facing.x * extension,
+            y: position.y + height * (.74 - .18 * pose.tactical.reach),
+            z: position.z + this.facing.z * extension,
+          }, this.facing)
+        }
         else if (braceInAir) this.wallReach.apply(step, Boolean(braceWall), this.body.position,
           this.wallWorld, this.wallDistance, 1, this.facing)
         else this.wallReach.reset()
         this.boneLayer.apply(actingKey?.bones ?? swingKey?.bones ?? (pose.mantle?.grip ? undefined : mantleKey?.bones))
+        if (pose.tactical && motion === 'crouch' && running && !actingKey) {
+          const swing = Math.sin(pose.tactical.stride) * Math.min(1, speed) * .31
+          this.boneLayer.apply({
+            thigh_l: [0, 0, swing], thigh_r: [0, 0, -swing],
+            calf_l: [0, 0, -Math.max(0, swing)], calf_r: [0, 0, Math.min(0, swing)],
+          })
+        }
         this.blade.visible = Boolean(sword) || motion === 'plunge'
       }
       if (heavyCharge) {

@@ -79,16 +79,23 @@ function blockedNodes(field: StageHeightfield, vertices: readonly { x: number; y
     let low: { x: number; z: number }, high: { x: number; z: number }
     if ('path' in solid) {
       const reach = solid.width / 2 + .6
-      const xs = solid.path.map(p => p.x), zs = solid.path.map(p => p.z)
-      low = { x: Math.min(...xs) - reach, z: Math.min(...zs) - reach }
-      high = { x: Math.max(...xs) + reach, z: Math.max(...zs) + reach }
-      inside = (x, y, z) => solid.path.some((p, i) => {
+      // Test just the grid cells around each segment. A winding path's
+      // overall bounds can cover most of the island.
+      solid.path.forEach((p, i) => {
         const q = solid.path[i + 1] ?? p
         const dx = q.x - p.x, dz = q.z - p.z
-        const t = Math.max(0, Math.min(1, ((x - p.x) * dx + (z - p.z) * dz) / Math.max(1e-6, dx * dx + dz * dz)))
-        const along = p.y + (q.y - p.y) * t
-        return Math.hypot(x - p.x - dx * t, z - p.z - dz * t) < reach && y > along - solid.thickness - .2 && y < along + 1
+        const lengthSquared = Math.max(1e-6, dx * dx + dz * dz)
+        mark(
+          { x: Math.min(p.x, q.x) - reach, z: Math.min(p.z, q.z) - reach },
+          { x: Math.max(p.x, q.x) + reach, z: Math.max(p.z, q.z) + reach },
+          (x, y, z) => {
+            const t = Math.max(0, Math.min(1, ((x - p.x) * dx + (z - p.z) * dz) / lengthSquared))
+            const along = p.y + (q.y - p.y) * t
+            return Math.hypot(x - p.x - dx * t, z - p.z - dz * t) < reach && y > along - solid.thickness - .2 && y < along + 1
+          },
+        )
       })
+      continue
     } else if ('vertices' in solid) {
       const xs = solid.vertices.map(v => v.x), zs = solid.vertices.map(v => v.z)
       low = { x: Math.min(...xs) - .5, z: Math.min(...zs) - .5 }
@@ -114,6 +121,11 @@ function blockedNodes(field: StageHeightfield, vertices: readonly { x: number; y
         return Math.abs(local.x) < extent.x / 2 + .4 && Math.abs(local.y) < extent.y / 2 + .1 && Math.abs(local.z) < extent.z / 2 + .4
       }
     }
+    mark(low, high, inside)
+  }
+
+  function mark(low: { x: number; z: number }, high: { x: number; z: number },
+    inside: (x: number, y: number, z: number) => boolean) {
     const col0 = Math.max(0, Math.floor((low.x - center.x) / cellX + cols / 2))
     const col1 = Math.min(cols, Math.ceil((high.x - center.x) / cellX + cols / 2))
     const row0 = Math.max(0, Math.floor((low.z - center.z) / cellZ + rows / 2))

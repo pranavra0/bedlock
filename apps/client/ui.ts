@@ -1,3 +1,4 @@
+import { element } from './element'
 import { powers, type PowerId } from '../../packages/content/match/prism'
 import { finals, lastStand, salvage } from '../../packages/content/match/finals'
 import { damagePercent } from '../../packages/shared/combat/percent'
@@ -27,9 +28,7 @@ import type { OperatorState } from '../../packages/shared/match/protocol'
 import { pilotName, pilots } from './pilots'
 import { confirmationKind, impactFeedback, type ConfirmationKind } from './impact-feedback'
 
-export function element<T extends HTMLElement = HTMLElement>(id: string): T {
-  return document.getElementById(id) as T
-}
+export { element }
 export const text = (node: HTMLElement, value: string) => {
   if (node.textContent !== value) node.textContent = value
 }

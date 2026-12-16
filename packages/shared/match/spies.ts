@@ -129,7 +129,7 @@ function agent(slot: number, pilot: Pilot, spy: boolean, loadout = readLoadout(u
     callout: { room: '', until: 0, intercepted: false },
     grabbedBy: '' as Entity, grabStart: 0, takedown: 0,
     shot: 0, footstep: 0, hurt: 0, hit: 0, killed: false, alarm: 0,
-    peak: 0, recovering: -1, recovery: 0, assisting: 0, assistTarget: '' as Entity, bash: 0, adapted: 0, cam: '' as Entity, cameraYaw: 0, cameraPitch: 0,
+    peak: 0, silent: false, recovering: -1, recovery: 0, assisting: 0, assistTarget: '' as Entity, bash: 0, adapted: 0, cam: '' as Entity, cameraYaw: 0, cameraPitch: 0,
   }
 }
 type Agent = ReturnType<typeof agent>
@@ -168,6 +168,9 @@ export class Infiltration {
   private serial = 0
   private noises: { point: Vec3; tick: number; kind: SoundKind; owner?: Entity; guardOnly?: boolean }[] = []
   lives = r.lives
+  private powerUntil = 0
+  private relayReady = 0
+  private breaches = new Map<number, number>()
   opened: boolean[]
   round = 1
   remaining = ticks(r.round)
@@ -263,6 +266,8 @@ export class Infiltration {
     this.lives = r.lives
     this.opened.forEach((open, i) => { if (open) setGate(this.world.terrain, this.map.doors[i], false) })
     this.opened.fill(false)
+    this.powerUntil = this.relayReady = 0
+    this.breaches.clear()
     const entities = this.world.entities
     for (const [id] of this.devices) entities.destroy(id)
     for (const [id] of entities.query(thrown)) entities.destroy(id)
@@ -511,7 +516,7 @@ export class Infiltration {
       }
     }
     for (const [, beam] of e.query(laser)) {
-      if (this.opened[0] || beam.ready > now || this.jammed(beam.from, true) || this.jammed(beam.to, true)) continue
+      if (this.powerUntil > now || beam.ready > now || this.jammed(beam.from, true) || this.jammed(beam.to, true)) continue
       const found = rows.find(([, a, v]) => a.spy && v.value &&
         lineDistance(beam.from, beam.to, plus(a.motor.position, vec(0, a.motor.height * .8))) < .38 &&
         hasClearPath(this.world.terrain, beam.from, eye(a.motor)))
@@ -662,7 +667,7 @@ export class Infiltration {
       }
       if (!a.spy && !a.reload && a.reserve && a.ammo < weapon.magazine && (c.reload || !a.ammo)) a.reload = now + ticks(weapon.reload)
       if (a.spy && c.use) {
-        blackout ||= this.inside(origin, this.map.breaker, r.reach)
+        blackout ||= now >= this.relayReady && this.inside(origin, this.map.breaker, r.reach)
         grille ||= this.grilleReach(origin, r.reach)
         const rear = foes.find(([, b]) => behind(origin, eye(b.motor), b.pilot.look.aim.yaw) &&
           hasClearPath(terrain, origin, eye(b.motor)))
@@ -733,6 +738,10 @@ export class Infiltration {
       }
     }
     this.resolve(hits)
+    if (blackout) {
+      this.powerUntil = now + ticks(r.outage)
+      this.relayReady = this.powerUntil + ticks(r.relayCooldown)
+    }
     this.recoverDisks(hits)
     this.assist(hits)
     for (const [i, open] of [blackout, grille].entries()) {
@@ -766,9 +775,15 @@ export class Infiltration {
         !c.x && !c.z && !c.jump && !hits.some((h) => h.target === id) && a.motor.grounded
         ? items.findIndex((d) => !d.banked && !d.carrier && this.inside(point, d.dropped ?? this.map.sites[d.index].point, r.vaultReach))
         : -1
+      if (index >= 0 && index !== a.recovering) a.silent = c.walk
       a.recovery = index < 0 ? 0 : index === a.recovering ? a.recovery + 1 : 1
       a.recovering = index
-      if (index >= 0 && a.recovery >= ticks(r.recover)) {
+      if (index >= 0 && a.recovery >= ticks(a.silent ? r.silentRecover : r.recover)) {
+        const rack = this.map.sites[index].point
+        if (!items[index].dropped && !a.silent && this.powerUntil <= now && !this.jammed(rack, true)) {
+          this.breaches.set(index, now + ticks(r.breachNotice))
+          this.alarm(rack)
+        }
         items[index].carrier = id
         items[index].dropped = undefined
         a.recovery = 0
@@ -812,7 +827,7 @@ export class Infiltration {
     const adapted = !me.spy && !vision && !view ? me.adapted / ticks(r.darkAdaptation) : 0
     const darkReach = r.darkSight + (r.darkAdaptedSight - r.darkSight) * adapted
     const devices = this.devices
-    const lights = this.map.fixtures.filter(fixture => !this.opened[0] || fixture.emergency).map(fixture => fixture.point)
+    const lights = this.map.fixtures.filter(fixture => this.powerUntil <= now || fixture.emergency).map(fixture => fixture.point)
     const flares = devices.filter(([, d]) => d.kind === 'flare')
     const inLight = (point: Vec3) => lights.some(q => this.inside(point, q, r.fixtureRadius)) ||
       flares.some(([, flare, pose]) => this.inside(point, pose.position, flare.radius))
@@ -854,6 +869,7 @@ export class Infiltration {
       }
       return [{
         id: key, slot: a.slot, revision: a.life, climbing: m.mode === 'Mantle', grounded: m.grounded,
+        working: !!a.recovery || !!a.assisting, courier: a.spy === me.spy && this.disks.some(d => d.carrier === key),
         velocity: m.velocity, hurt: a.hurt, staggered: !!a.grabbedBy || a.stun > now, spy: a.spy,
         position: m.position, height: m.height, yaw: a.pilot.look.aim.yaw, pitch: a.pilot.look.aim.pitch,
         light: !!v.value && !a.spy && a.cmd.light && !a.cam && a.stun <= now, shot: a.shot,
@@ -906,8 +922,10 @@ export class Infiltration {
       players, vision, adapted, inLight: me.spy && alive && (inLight(body) || swept(body)), blind: view ? 0 : me.blind - now,
       ammo: me.ammo, reserve: me.reserve, weapon: me.weapon, kit: [...me.kit],
       reload: me.reload - now, recoil: me.recoil, charges: [...me.charges], gadgetReady: me.gadgetReady - now,
+      outage: Math.max(0, this.powerUntil - now), relayCooldown: Math.max(0, this.relayReady - now),
+      breaches: [...this.breaches].filter(([, until]) => until > now).map(([index]) => index),
       opened: [...this.opened], openDoors: this.map.doors.filter((_, i) => this.opened[i]).map(door => door.id), lives: this.lives, carrying: this.disks.some((d) => d.carrier === id),
-      disks: diskState, recovery: me.recovery / ticks(r.recover), secured: diskState.filter((d) => d.banked).length,
+      disks: diskState, silent: me.silent, recovery: me.recovery / ticks(me.silent ? r.silentRecover : r.recover), secured: diskState.filter((d) => d.banked).length,
       effects, sounds: evidence.map((s) => s.bearing), evidence, contacts, callouts, view,
       alarmed: evidence.some((sound) => sound.kind === 'alarm'), masked: me.gasSafe > now, cloaked: me.cloak > now,
       gassed: me.gasSlow, poisoned: me.poisoned > now, assisting: me.assisting / ticks(r.buddyTime),

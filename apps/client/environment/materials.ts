@@ -494,8 +494,8 @@ export const lightingGLSL = /* glsl */ `
 `
 
 // Both the illustrated architecture and the pilot materials sample the same fixtures.
-const indoorBoxCount = 56
-const indoorFixtureCount = 12
+const indoorBoxCount = 84
+const indoorFixtureCount = 16
 const indoor = {
   uIndoor: { value: false },
   uPool: { value: Array.from({ length: indoorFixtureCount }, () => new Vector3()) },
@@ -533,12 +533,12 @@ const indoorGLSL = /* glsl */ `
   vec3 museumLight(vec3 p, vec3 n, vec3 paint, vec3 base) {
     vec3 samplePoint = p + n * .035;
     float adjusted = uDarkAdaptation * (1. - smoothstep(.4, 3.3, distance(p, cameraPosition)));
-    vec3 lit = base * (.004 + adjusted * .033) + vec3(.00022, .00025, .00028);
+    vec3 lit = base * (.009 + .012 * max(n.y, 0.) + adjusted * .033) + vec3(.00022, .00025, .00028);
     for (int i = 0; i < ${indoorFixtureCount}; i++) {
       vec3 ray = uPool[i] - p;
       float d = max(.01, length(ray));
       if (d >= 5.5 || indoorShadow(samplePoint, uPool[i])) continue;
-      float pool = (1. - smoothstep(.5, 5.5, d)) * (.10 + .90 * max(0., dot(n, ray/d)));
+      float pool = (1. - .86 * smoothstep(1.6, 5.5, d)) * (.10 + .90 * max(0., dot(n, ray/d)));
       vec3 tint = i < 4 ? vec3(1., .61, .31) : vec3(.35, .82, .71);
       lit += tint * (paint + .10) * pool * 1.6;
     }
@@ -561,7 +561,8 @@ const indoorGLSL = /* glsl */ `
     float luma = dot(lit, vec3(.22, .70, .08));
     if (uOptics == 1) return vec3(.39, .90, .63) * (luma * .42 + dot(paint, vec3(.16,.34,.04)) + .013);
     if (uOptics == 2) return vec3(.38, .49, .58) * (luma * .22 + dot(paint, vec3(.04,.055,.02)) + .004);
-    if (uOptics >= 3) return vec3(luma) * .68 + lit * .24;
+    if (uOptics == 3) return vec3(.55, .79, 1.) * (luma + .009);
+    if (uOptics == 4) return vec3(1., .62, .27) * (luma * .75 + .012);
     return lit;
   }
 `

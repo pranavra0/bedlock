@@ -1,3 +1,4 @@
+import { floorPlan } from './spy-map'
 import { Client } from '@colyseus/sdk'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { Color, Scene } from 'three'
@@ -27,7 +28,7 @@ import { loadModels } from './assets/models'
 import { GameAudio } from './audio'
 import { FollowCamera } from './camera'
 import { RagdollWorld } from './character/ragdoll-world'
-import { interpolateMotion, serverEndpoint } from './connection'
+import { interpolateMotion, serverEndpoint } from './network'
 import { persistControls } from './developer-ui'
 import { buildStation } from './environment/tideworks'
 import { makeGameRenderer } from './game-renderer'
@@ -67,7 +68,7 @@ function actor(scene: Scene, physics: RagdollWorld, base: Appearance, spy: boole
   const layer = new Scene()
   scene.add(layer)
   const view = new PilotView(layer, physics, uniform(base, spy), true)
-  return { layer, view, spy, shot: 0, hurt: 0, takedown: 0, footstep: 0 }
+  return { layer, view, spy, stride: 0, reach: 0, shot: 0, hurt: 0, takedown: 0, footstep: 0 }
 }
 
 export async function startSpies(canvas: HTMLCanvasElement, invite: string | null) {
@@ -91,11 +92,14 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
   const hud = document.createElement('div')
   hud.id = 'ops'
   hud.innerHTML = `
-    <div class="ops-location"><b></b><span></span></div>
+    <canvas class="ops-plan" aria-label="Tactical map" hidden></canvas>
+    <div class="ops-location"><b></b><span></span><small>Tab · Map</small></div>
     <div class="ops-round">
       <div><time></time><span></span></div>
       <div class="ops-objective"><b></b><span></span></div>
     </div>
+    <div class="ops-link"></div>
+    <div class="ops-grid"></div>
     <strong class="ops-prompt"></strong>
     <meter class="ops-progress" min="0" max="1" aria-label="Interaction progress" hidden></meter>
     <aside class="ops-contacts" aria-label="Sensor contacts"></aside>
@@ -111,6 +115,8 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
   const timer = hud.querySelector('time')!, leg = hud.querySelector<HTMLElement>('.ops-round span')!
   const objective = hud.querySelector<HTMLElement>('.ops-objective b')!, lives = hud.querySelector<HTMLElement>('.ops-objective span')!
   const prompt = hud.querySelector<HTMLElement>('.ops-prompt')!, progress = hud.querySelector<HTMLMeterElement>('.ops-progress')!
+  const partner = hud.querySelector<HTMLElement>('.ops-link')!
+  const grid = hud.querySelector<HTMLElement>('.ops-grid')!
   const sounds = hud.querySelector('aside')!, radio = hud.querySelector('footer')!
   const health = hud.querySelector<HTMLMeterElement>('.ops-vitals meter')!
   const lightStatus = hud.querySelector<HTMLElement>('.ops-light')!
@@ -118,7 +124,7 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
   const weaponLabel = hud.querySelector<HTMLElement>('.ops-weapon b')!, ammo = hud.querySelector<HTMLElement>('.ops-weapon span')!
   const modeLabel = hud.querySelector<HTMLElement>('.ops-mode')!
   try {
-    await Promise.all([RAPIER.init(), loadModels()])
+    await Promise.all([RAPIER.init(), loadModels(['pilot', 'pilot-b', 'hair', 'drone', 'katana', 'rifle', 'smg', 'shotgun'])])
     const appearance = loadAppearance()
     const client = new Client(serverEndpoint())
     const room = practice ? undefined : invite
@@ -138,6 +144,12 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
       throw Error('This infiltration map is unavailable')
     }
     const map = selectedMap
+    const plan = hud.querySelector<HTMLCanvasElement>('.ops-plan')!
+    const drawPlan = floorPlan(plan, map)
+    let nextPlanUpdate = 0
+    window.addEventListener('keyup', event => {
+      if (event.code === 'Tab') plan.hidden = true
+    })
     const { breaker, drop, name: mapName, roomName, sites, solids } = map
     const game = makeGameRenderer(canvas), scene = new Scene(), follow = new FollowCamera(), camera = follow.view
     camera.near = .035
@@ -471,16 +483,20 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
           if (own && !reduced.matches) follow.shake(.045, .18)
           a.hurt = p.hurt
         }
+        const speed = Math.hypot(pose.velocity.x, pose.velocity.z)
+        a.stride += Math.min(elapsed, .05) * (p.climbing ? Math.abs(pose.velocity.y) : speed) * 4.6
+        a.reach = p.working ? Math.min(1, a.reach + elapsed * 6) : 0
         a.view.update(
           {
             ...p,
+            tactical: { stride: a.stride, reach: a.reach },
             mantle: p.climbing
               ? {
-                progress: Math.abs(p.velocity.y) < .2 ? .16 : .55,
+                progress: suspended || Math.abs(p.velocity.y) < .2 ? .16 : .48 + .16 * Math.sin(a.stride),
                 direction: gripFacing,
                 grip: suspended
                   ? vec(pose.position.x, suspended.y - .33, suspended.z)
-                  : plus(plus(pose.position, vec(0, 1.57)), scale(gripFacing, .34)),
+                  : plus(plus(pose.position, vec(0, 1.57 + .12 * Math.cos(a.stride))), scale(gripFacing, .34)),
               }
               : undefined,
             seat: teamSeat(p.spy, p.slot),
@@ -519,6 +535,12 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
       }
       const seconds = Math.ceil(s.remaining / 60)
       hud.hidden = !input.locked
+      plan.hidden = !input.held('Tab') || !me.health || !!s.view
+      if (plan.hidden) nextPlanUpdate = 0
+      else if (now >= nextPlanUpdate) {
+        drawPlan(s, id, yaw)
+        nextPlanUpdate = now + 80
+      }
       element('reticle').hidden = !input.locked || !me.health || !!s.view
       hud.dataset.side = me.spy ? 'spy' : 'merc'
       timer.classList.toggle('urgent', seconds <= 30 && !s.winner)
@@ -526,6 +548,18 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
       text(leg, 'Leg ' + ((s.round - 1) % 2 + 1) + '/2')
       text(roleLabel, me.spy ? 'Spy' : 'Merc')
       text(area, roomName(me.position))
+      const buddy = s.players.find(p => p.id !== id && p.spy === me.spy)
+      const bearingTo = (point: Vec3) => {
+        const d = minus(point, origin)
+        const angle = yaw - Math.atan2(-d.x, -d.z)
+        return '↑↗→↘↓↙←↖'[(Math.round(angle * 4 / Math.PI) % 8 + 8) % 8] + ' ' + Math.ceil(length(d)) + ' m'
+      }
+      text(partner, !buddy || s.view || !me.health ? '' : !buddy.health ? 'Partner down' :
+        (buddy.courier ? 'Carrier' : buddy.working ? 'Partner busy' : 'Partner') + ' · ' +
+        roomName(buddy.position) + '  ' + bearingTo(buddy.position) + ' · ' + Math.ceil(buddy.health) + ' HP')
+      text(grid, s.outage ? 'Blackout · ' + Math.ceil(s.outage / 60) + 's'
+        : s.breaches.length ? 'Rack alarm · ' + s.breaches.map(i => sites[i].name).join(' / ')
+        : s.relayCooldown ? 'Relay resets in ' + Math.ceil(s.relayCooldown / 60) + 's' : '')
       text(objective, s.secured + ' / ' + r.required + ' disks banked')
       text(lives, s.lives + ' spy ' + (s.lives === 1 ? 'life' : 'lives'))
       health.value = me.health
@@ -582,12 +616,14 @@ export async function startSpies(canvas: HTMLCanvasElement, invite: string | nul
           ? 'Security alarm'
           : me.spy && !s.opened[1] && length(minus(origin, map.doors[1].solid.center)) < r.reach
           ? 'E · Break grille'
-          : me.spy && !s.opened[0] && length(minus(origin, breaker)) < r.reach
+          : me.spy && !s.relayCooldown && length(minus(origin, breaker)) < r.reach
           ? 'E · ' + map.breakerLabel
           : s.carrying
-          ? 'Return disk to ' + map.bankLabel + ' · ' + Math.ceil(length(minus(origin, drop))) + ' m'
+          ? 'Return disk to ' + map.bankLabel + ' · ' + bearingTo(drop)
           : me.spy && nearDisk >= 0
-          ? 'Hold E · Recover disk from ' + sites[nearDisk].name
+          ? s.recovery ? (s.silent ? 'Silent copy' : 'Copying') + ' · ' + sites[nearDisk].name
+            : s.disks[nearDisk].dropped ? 'Hold E · Retrieve disk'
+            : s.outage ? 'Hold E · Copy without alarm' : 'Hold E · Fast + alarm    Alt + E · Silent'
           : s.assisting
           ? 'Hold E · Assist teammate'
           : rear

@@ -89,9 +89,58 @@ it('plays both legs on the Annex with bot backfill, recovery, banking and a role
     game.leave('guest')
     expect(game.snapshot('host').seats.filter(seat => seat.bot)).toHaveLength(3)
     game.leave('host')
-    for (let i = 0; i < 120 * 60 && !game.matchWinner; i++) game.step()
+    for (let i = 0; i < 150 * 60 && !game.matchWinner; i++) game.step()
     expect(game.round).toBe(2)
     expect(game.legs.map(leg => leg.count)).toEqual([rules.required, rules.required])
     expect(game.matchWinner).toBeTruthy()
   } finally { disposeCombatWorld(game.world) }
+})
+
+it('reports only noisy rack copies and keeps the shutter open after security returns', () => {
+  const game = new Infiltration()
+  try {
+    for (const id of ['a', 'b', 'c', 'd']) game.join(id)
+    const place = (id: string, point: typeof serviceAnnex.drop) =>
+      resetMovement(game.world.entities.get(id, operative)!.motor, vec(point.x, .02, point.z))
+    const use = (id: string, walk = false) => {
+      const actor = game.world.entities.get(id, operative)!
+      game.input(id, actor.life, { ...idle, seq: actor.cmd.seq + 1, use: true, walk })
+    }
+    place('a', serviceAnnex.stations[0])
+    place('b', serviceAnnex.stations[1])
+    for (let i = 0; i < rules.silentRecover * 60; i++) {
+      use('a')
+      use('b', true)
+      game.step()
+      if (i === rules.recover * 60 - 1) {
+        expect(game.snapshot('a').carrying).toBe(true)
+        expect(game.snapshot('b').carrying).toBe(false)
+      }
+    }
+    expect(game.snapshot('b').carrying).toBe(true)
+    expect(game.snapshot('c').breaches).toEqual([0])
+    expect(game.snapshot('a').players.find(p => p.id === 'b')?.courier).toBe(true)
+    place('a', vec(2.9, 0, -.96))
+    use('a')
+    game.step()
+    expect(game.snapshot('c').outage).toBe(rules.outage * 60)
+    for (let i = 0; i < rules.outage * 60; i++) game.step()
+    expect(game.snapshot('c')).toMatchObject({ outage: 0, relayCooldown: rules.relayCooldown * 60, breaches: [] })
+    expect(game.opened[0]).toBe(true)
+  } finally { disposeCombatWorld(game.world) }
+})
+
+it('lets spies crawl through both sorting belts while a standing patrol must go around', () => {
+  const terrain = createStage(serviceAnnex.solids)
+  try {
+    const motor = createMotor(terrain, vec())
+    for (const side of [-1, 1]) {
+      for (const spy of [true, false]) {
+        resetMovement(motor, vec(side * 24.2, .02, 16))
+        const command = { ...idle, yaw: side * Math.PI / 2, z: 1, crouch: true }
+        for (let i = 0; i < 180; i++) move(motor, command, spy, false, serviceAnnex)
+        expect(serviceAnnex.roomName(motor.position) === 'Dispatch').toBe(spy)
+      }
+    }
+  } finally { terrain.free() }
 })

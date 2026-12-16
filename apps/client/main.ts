@@ -83,18 +83,17 @@ import { pilots, pilotName, useCallsigns } from './pilots'
 import { PilotView } from './pilot-view'
 import { RagdollWorld } from './character/ragdoll-world'
 import { OpponentViews } from './opponent-view'
-import { serverEndpoint, MatchConnection, type EventPhase, type PresentedMatch } from './connection'
+import { serverEndpoint } from './network'
+import { MatchConnection, type EventPhase, type PresentedMatch } from './connection'
 import { contactFor, impactFeedback, type ContactPose } from './impact-feedback'
 import { AnimeImpact } from './anime-impact'
 import { botTable, copyInvite, element, Hud, lifeCount, showDeathStatus, text } from './ui'
 import { persistControls } from './developer-ui'
-import { Menu } from './menu'
+import type { Menu } from './menu'
 import { createMenuCamera, MenuStage } from './menu-stage'
 import { PilotEditor, type EditorFocus } from './pilot-editor'
 import { loadAppearance, loadLastMatch, saveAppearance, saveLastMatch } from './profile'
 import { appearanceForId } from '../../packages/content/cosmetics/appearance'
-import './style.css'
-import './menu.css'
 
 const canvas = element<HTMLCanvasElement>('view')
 const play = element<HTMLButtonElement>('play')
@@ -103,46 +102,25 @@ const pause = element('pause')
 const message = element('pause-message')
 const search = new URL(location.href).searchParams
 
-async function start() {
-  if (search.has('spies')) {
-    const { startSpies } = await import('./spies')
-    await startSpies(canvas, search.get('spies'))
-    return
-  }
-  for (const mode of ['practice', 'host']) {
-    element('ops-' + mode).onclick = () => {
-      location.search = new URLSearchParams({
-        spies: '', mode, role: element<HTMLSelectElement>('ops-role').value,
-        difficulty: element<HTMLSelectElement>('ops-skill').value,
-        ...(mode === 'host' && element<HTMLInputElement>('ops-radio').checked ? { radio: '1' } : {}),
-      }).toString()
-    }
-  }
-  if (search.has('editor')) {
-    const { startWorldEditor } = await import('./world-editor/editor')
-    await startWorldEditor(canvas)
-    return
-  }
-  if (search.get('lookdev') === 'character') {
-    const { startCharacterLookdev } = await import('./character/lookdev')
-    await startCharacterLookdev(canvas, search)
-    return
-  }
-  const menu = new Menu()
-  element<HTMLButtonElement>('open-play').disabled = false
+export async function startBedlock(menu: Menu) {
   const benchmarkBuild = import.meta.env.MODE === 'benchmark'
   const capture = (import.meta.env.DEV || benchmarkBuild) && search.has('capture')
   const captureEvents: CombatEvent[] = []
   let captureNow = 0
   const review = import.meta.env.DEV ? reviewView(search.get('lookdev')) : undefined
-  const [, , dodgeball] = await Promise.all([RAPIER.init(), loadModels(), loadDodgeball()])
   // One map per page load: a room on another map reloads the page on that map.
   const requestedMap = search.get('map')
-  const map = arenaMaps[isMapId(requestedMap) ? requestedMap : defaultMapId]
-  const graybox = (map.id === 'paradiso' || import.meta.env.DEV) && search.has('graybox')
+  const mapId = isMapId(requestedMap) ? requestedMap : defaultMapId
+  const graybox = (mapId === 'paradiso' || import.meta.env.DEV) && search.has('graybox')
+  const arenaScene = arenaScenes[mapId]
+  // Start downloads before the map getter builds the island on the main thread.
+  const assets = Promise.all([
+    RAPIER.init(), loadModels(), loadDodgeball(),
+    !graybox && arenaScene.scenery ? loadScenery(arenaScene.scenery) : undefined,
+  ])
+  const map = arenaMaps[mapId]
   const practiceMap = map.id === 'paradiso' && search.get('traversal') === 'off' ? { ...map, traversal: undefined } : map
-  const arenaScene = arenaScenes[map.id]
-  if (!graybox && arenaScene.scenery) await loadScenery(arenaScene.scenery)
+  const [, , dodgeball] = await assets
   const stage = makeStage(canvas, withCourseStage(arenaScene.stage(!graybox), map), [0, 0, 0], undefined, arenaScene.shadowSpan)
   const ragdollWorld = new RagdollWorld(map.createStage, map.failures)
   const { scene, renderer } = stage
@@ -1575,18 +1553,3 @@ async function start() {
     }
   } else renderer.setAnimationLoop(now => draw(now))
 }
-
-start().catch(error => {
-  console.error(error)
-  if (['character', 'arc-shot'].includes(search.get('lookdev') ?? '')) {
-    const status = document.createElement('p')
-    status.className = 'character-controls'
-    status.setAttribute('role', 'alert')
-    status.textContent = 'Could not initialize look development. Check WebGL 2 support and reload.'
-    canvas.parentElement!.append(status)
-    return
-  }
-  playLabel.textContent = 'Unavailable'
-  message.hidden = false
-  message.textContent = 'Could not initialize the arena. Check WebGL 2 support and reload the game.'
-})

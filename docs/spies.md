@@ -18,8 +18,12 @@ merc weapon. An edit takes effect on the next spawn during a live round.
   mode used for your next compatible deployment. Z sends your room name to your teammate.
   A tracker dart lets the spies intercept those callouts.
 - **Spies** use C to crouch and cushion drops. Hold Space while facing a climbable edge. Let go to drop. Click to stun. Hold E behind a guard or while dropping onto one for a takedown.
-  Hold E at a disk, then carry it to Dispatch. The Relay breaker opens the
-  Dispatch shutter and cuts non-emergency lights and security lasers.
+  Hold E for 0.8 seconds to steal a disk. A powered rack reports its name for five seconds.
+  Start with Alt held for a silent 2.4-second copy. Moving or firing cancels either copy.
+  Return to Dispatch to bank automatically. A dropped disk never triggers a rack alarm.
+  Cut power at Relay to open the Dispatch shutter for the leg. Non-emergency lights,
+  security lasers and rack alarms go offline for 24 seconds. After power returns,
+  the breaker takes another 32 seconds to reset.
 - **Mercs** use F for the flashlight, right mouse to aim, click to fire, Q to strike, and R to
   reload. Change mine modes with X before placing one. Mode 1 is an explosive beam,
   mode 2 detects motion, and mode 3 poisons. Sensors have beam and proximity modes.
@@ -30,6 +34,18 @@ merc weapon. An edit takes effect on the next spawn during a live round.
   body stays where you entered the feed.
 
 ## Routes
+
+![Pelagic Service Annex from the spy starting position](service-annex.png)
+
+Hold Tab for a north-up floor plan. The white arrow shows your facing and the green
+diamond marks your partner. The overlay combines both floors. Grey numbers in the
+legend indicate unavailable racks according to your team's current information.
+
+Reef Vault in the west and Turbine Hall in the east have a north patrol entrance,
+a crossing back to the inner wing, and high catwalks overlooking the racks.
+Spies can crouch under the sorting belts at the south end to slip into Dispatch.
+Try having one spy cut the power while their partner starts a fast copy.
+Mercs can split between watching the south entrances and sweeping the last alarm.
 
 The west loop links the Wet Lab and Cold Store. The east loop links Fabrication and
 the Pump Room. North Service joins both loops behind the Relay. On the south side,

@@ -1,3 +1,4 @@
+import { interpolateMotion } from './network'
 import { syncRings } from '../../packages/shared/physics/collapse'
 import { isEmote, type EmoteAction, type EmoteCue } from '../../packages/shared/match/emote'
 import { guidanceTarget } from '../../packages/shared/combat/components'
@@ -22,7 +23,7 @@ import { Vector3 } from 'three'
 import { captureEntityPresentation, interpolateEntities } from './entity-presentation'
 import { isMapId, type ArenaMap, type MapId } from '../../packages/content/maps'
 import { FFA_ROOM, type SoloOptions, type RoundStatus } from '../../packages/shared/match/ffa'
-import { length, minus, plus, scale, unit, type Vec3 } from '../../packages/shared/movement/math'
+import { length, minus, plus, scale, unit } from '../../packages/shared/movement/math'
 import { TICK } from '../../packages/shared/movement/tuning'
 import {
   decodeInput,
@@ -390,22 +391,5 @@ export class MatchConnection {
       }
       this.handlers.event(entry.event, 'predicted', this.id, entry.tick, entry.revision)
     }
-  }
-}
-
-export function serverEndpoint() {
-  return import.meta.env.VITE_BEDLOCK_ENDPOINT
-    || (import.meta.env.DEV ? `${location.protocol}//${location.hostname}:2567` : location.origin)
-}
-
-type Pose = { position: Vec3; velocity: Vec3 }
-type Look = { yaw: number; pitch: number }
-export function interpolateMotion(a: Pose, b: Pose, from: Look, to: Look, fraction: number) {
-  const turn = to.yaw - from.yaw
-  return {
-    yaw: from.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * fraction,
-    pitch: from.pitch + (to.pitch - from.pitch) * fraction,
-    position: plus(a.position, scale(minus(b.position, a.position), fraction)),
-    velocity: plus(a.velocity, scale(minus(b.velocity, a.velocity), fraction)),
   }
 }

@@ -1,5 +1,5 @@
 import type { Room } from '@colyseus/sdk'
-import { Device, type types } from 'mediasoup-client'
+import type { types } from 'mediasoup-client'
 
 type Track = types.ConsumerOptions & { source: string }
 type Start = { caps: types.RtpCapabilities; send: types.TransportOptions; recv: types.TransportOptions }
@@ -144,6 +144,7 @@ export function setupSpyVoice(room: Room, parent: HTMLElement, hud: HTMLElement)
       track.addEventListener('ended', () => stop('Microphone disconnected · Z callout'), { signal })
       const options = await request<Start>('start', { accept: consent.checked })
       if (signal.aborted) return
+      const { Device } = await import('mediasoup-client')
       const device = await Device.factory()
       await device.load({ routerRtpCapabilities: options.caps })
       if (signal.aborted) return

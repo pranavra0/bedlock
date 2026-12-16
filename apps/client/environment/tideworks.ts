@@ -289,12 +289,12 @@ export function buildStation(scene: Scene, map: InfiltrationMap) {
         previousDoors = signature
       }
       doors.forEach((d, i) => d.visible = !opened[i])
-      wires.forEach((w) => w.visible = !opened[0])
-      tanks.forEach((t) => t.color.setHex(opened[0] ? vision ? 0x616660 : 0x191d1c : vision ? 0xa9b5ae : 0x84908a))
-      bulbs.forEach((b, i) => b.visible = !opened[0] || map.fixtures[i].emergency)
+      wires.forEach((w) => w.visible = !frame.outage)
+      tanks.forEach((t) => t.color.setHex(frame.outage > 0 ? vision ? 0x616660 : 0x191d1c : vision ? 0xa9b5ae : 0x84908a))
+      bulbs.forEach((b, i) => b.visible = !frame.outage || map.fixtures[i].emergency)
       fixtures.forEach((f, i) => {
         f.copy(pools[i])
-        if (opened[0] && !map.fixtures[i].emergency) f.y = -100
+        if (frame.outage > 0 && !map.fixtures[i].emergency) f.y = -100
       })
       panels.forEach((m, i) => {
         const d = disks[i]

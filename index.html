@@ -6,6 +6,8 @@
     <meta name="description" content="Bedlock development game" />
     <meta name="theme-color" content="#22211f" />
     <link rel="icon" href="data:," />
+    <link rel="preload" as="fetch" crossorigin href="/models/pilot.glb" />
+    <link rel="preload" as="fetch" crossorigin href="/models/pilot-b.glb" />
     <title>Bedlock</title>
   </head>
   <body>
@@ -284,6 +286,6 @@
       </div>
 
     </main>
-    <script type="module" src="/apps/client/main.ts"></script>
+    <script type="module" src="/apps/client/bootstrap.ts"></script>
   </body>
 </html>
